@@ -5,7 +5,6 @@ unsigned mode: register the app with the backend before deploying this check.
 """
 
 import math
-import os
 import re
 import secrets
 import time
@@ -13,12 +12,11 @@ import time
 import jwt
 from cryptography.exceptions import InvalidSignature
 from fastapi import HTTPException, Request
-from redis.exceptions import RedisError
 
-import db
-from plugin_transport_wire import CLOCK_SKEW_SECONDS, check_launch, decode_token, nonce_key, verify_keyring
+from plugin_transport_wire import CLOCK_SKEW_SECONDS, check_launch, decode_token, nonce_key
 
-APP_ID = 'notion-crm'  # The app's id in Omi, which the backend signs its links for.
+from .notion_crm_auth import APP_ID, claim_nonce, verification_keys
+
 BROWSER_COOKIE = '__Host-omi_notion_setup'
 BROWSER_COOKIE_SECONDS = 3600
 # Everything started from one signed link ends this long after the backend issued it.
@@ -31,19 +29,18 @@ def _unavailable() -> HTTPException:
 
 def launch_claims(request: Request, uid: str, omi_token: str, scope: str) -> dict | None:
     """The claims of a link the backend signed for this account and address, else None."""
-    try:
-        keys = verify_keyring(os.getenv('OMI_PLUGIN_VERIFY_KEYS', ''))
-    except ValueError:
-        raise _unavailable() from None
+    keys = verification_keys()
     try:
         claims = decode_token(omi_token, APP_ID, scope, keys)
         check_launch(request, omi_token, uid, claims)
     except (ValueError, jwt.PyJWTError):
+        if scope == 'status':
+            _refuse_missing_key(omi_token, keys)
         return None
     return claims
 
 
-def refuse_missing_key(omi_token: str) -> None:
+def _refuse_missing_key(omi_token: str, keys: dict) -> None:
     """503 for a whole, unexpired proof that no key here verifies: the backend signs with a key we lack."""
     if not re.fullmatch(r'[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){2}', omi_token):
         return  # No proof, or one garbled by phone builds before Sep 20 2026.
@@ -54,7 +51,8 @@ def refuse_missing_key(omi_token: str) -> None:
     expires = proof['payload'].get('exp')
     if type(expires) is not int or expires <= time.time() - CLOCK_SKEW_SECONDS:
         return
-    key = verify_keyring(os.getenv('OMI_PLUGIN_VERIFY_KEYS', '')).get(proof['header'].get('kid'))
+    kid = proof['header'].get('kid')
+    key = keys.get(kid) if isinstance(kid, str) else None
     if key is None:
         raise _unavailable()
     try:
@@ -74,13 +72,7 @@ def seconds_left(grant: dict) -> int:
 
 def spend_grant(grant: dict) -> bool:
     """Spend a setup link on its first saved connection. False when it was already used or its time is up."""
-    left = seconds_left(grant)
-    if left <= 0:
-        return False
-    try:
-        return bool(db.r.set(grant['nonce'], '1', nx=True, ex=left))
-    except RedisError:
-        raise _unavailable() from None
+    return claim_nonce(grant['nonce'], seconds_left(grant))
 
 
 def browser_secret(request: Request) -> str:

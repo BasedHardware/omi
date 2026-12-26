@@ -65,12 +65,11 @@ def enable(monkeypatch, notion, service_keys, connected):
         'external_integration': {'setup_completed_url': BASE + '/setup/notion-crm'},
     }
     enabled = []
-    monkeypatch.setattr(apps, 'get_available_app_by_id', lambda app_id, uid: record)
+    monkeypatch.setattr(apps, 'get_available_app_by_id', lambda app_id, uid, *, fresh: record)
     monkeypatch.setattr(apps, 'safe_request_targets', lambda url: [(url, {'headers': {}, 'extensions': {}})])
     monkeypatch.setattr(apps, 'get_pinned_delivery_client', lambda: Service())
     monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
-    monkeypatch.setattr(apps, 'enable_app', lambda uid, app_id: enabled.append(app_id) or True)
-    monkeypatch.setattr(apps, 'increase_app_installs_count', lambda app_id: None)
+    monkeypatch.setattr(apps, 'enable_app', lambda uid, app_id, counted: enabled.append(app_id))
     api = FastAPI()
     api.include_router(apps.router)
     api.dependency_overrides[apps.auth.get_current_user_uid] = lambda: UID

@@ -14,7 +14,7 @@ import os
 import sys
 from types import ModuleType
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 
@@ -83,6 +83,11 @@ from utils.conversations.search import (
 )
 
 
+@pytest.fixture
+def plain_search(monkeypatch):
+    monkeypatch.setenv('OMI_LEXICAL_RECALL_ENABLED', 'false')
+
+
 class TestMergeConversationSearchIds:
     def test_keyword_hits_first_then_vector_deduplicated(self):
         assert merge_conversation_search_ids(['k1', 'k2'], ['v1', 'k2', 'v2']) == ['k1', 'k2', 'v1', 'v2']
@@ -105,6 +110,7 @@ class TestMergeConversationSearchIds:
         assert vector_ids == ['v1']
 
 
+@pytest.mark.usefixtures('plain_search')
 class TestKeywordSearchConversationIds:
     def test_returns_ids_from_search_items(self):
         with patch.object(search_module, 'search_conversations') as mock_search:
@@ -139,6 +145,7 @@ class TestKeywordSearchConversationIds:
                 include_discarded=False,
                 start_date=100,
                 end_date=200,
+                read_budget=ANY,
             )
 
 

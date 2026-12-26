@@ -3240,6 +3240,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get public => 'सार्वजनिक';
 
   @override
+  String get transcriptEditLimitReached =>
+      'या ट्रान्सक्रिप्टची संपादन मर्यादा पूर्ण झाली आहे. तुमचा बदल जतन झाला नाही.';
+
+  @override
   String get failedToSaveCheckConnection => 'जतन करण्यात अयशस्वी. कृपया आपल्या कनेक्शन तपासा।';
 
   @override
@@ -13277,10 +13281,13 @@ class AppLocalizationsMr extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omi सह तुमचे फोन कॉल रेकॉर्ड करा';
+
+  @override
   String get paywallTrialHeadline => 'तुमची मोफत चाचणी कशी काम करते ते येथे आहे.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'अमर्यादित सारांश, कायमस्वरूपी जतन केलेले';
+  String get paywallTrialSlideSummariesTitle => 'अमर्यादित सारांश, Pro वर नेहमी खुले';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13308,7 +13315,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'बोलणाऱ्यांची नावे, आपोआप ओळखली जातात';
 
   @override
-  String get paywallTrialSlideAskTitle => 'प्रत्येक संभाषणात अमर्यादित प्रश्न';
+  String get paywallTrialSlideAskTitle => 'दरमहा 1,000 प्रश्न, प्रत्येक संभाषणाबद्दल';
 
   @override
   String get paywallTrialBubbleFollowUp => 'या मीटिंगमधून फॉलो-अप ईमेल तयार करा.';
@@ -13353,7 +13360,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get paywallTrialProofLabel => 'लोक काय म्हणतात';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'दरमहा Omi ला 1,000 प्रश्न';
 
   @override
   String get paywallTrialBilledMonthly => 'मासिक बिल';
@@ -14202,25 +14209,16 @@ class AppLocalizationsMr extends AppLocalizations {
   String get processingPaused => 'प्रक्रिया थांबवली आहे. तुम्ही या महिन्याची मर्यादा गाठली आहे.';
 
   @override
-  String get processingStored =>
-      'तुमची रेकॉर्डिंग आणि प्रतिलेख जतन केले आहेत. तुम्ही प्रक्रिया करण्याची निवड करेपर्यंत प्रतीक्षेतील रेकॉर्डिंग प्रतीक्षेतच राहतील.';
+  String get processingStored => 'तुमची रेकॉर्डिंग नंतरसाठी जतन केली जातात.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration प्रतीक्षेत · आता प्रक्रिया केल्यास या महिन्याचा सुमारे $percent% वापर होईल';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'सुमारे $hours तासांची प्रक्रिया · या महिन्याच्या कोट्याचा $percent%.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, या महिन्याच्या वेळेतील $percent%.';
   }
 
   @override
   String get processingNewestFirst =>
       'आम्ही उपलब्ध कोट्यात नवीन रेकॉर्डिंग आधी प्रक्रिया करू. उरलेली प्रतीक्षेत राहतील.';
-
-  @override
-  String get processingAction => 'प्रतीक्षेतील रेकॉर्डिंगवर प्रक्रिया करा';
 
   @override
   String get processingProgress => 'तुमच्या प्रतीक्षेतील रेकॉर्डिंगवर प्रक्रिया होत आहे…';
@@ -16107,6 +16105,39 @@ class AppLocalizationsMr extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'सुरक्षित ठेवले आहे · प्रक्रिया थांबली आहे';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count जुन्या नोंदी',
+      one: '1 जुनी नोंद',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 दिवसांपेक्षा जुनी · हटवलेली नाही';
+
+  @override
+  String get olderNotesTitle => '30 दिवसांपेक्षा जुन्या';
+
+  @override
+  String get olderNotesPlan => 'मोफत प्लॅन मागील 30 दिवसांच्या नोंदी दाखवतो. Pro जुन्या नोंदी पुन्हा दाखवतो.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'जुन्या नोंदींसाठी Pro लागेल';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date पासून मोफत प्लॅन मागील $days दिवसांच्या नोंदी दाखवेल. जुन्या नोंदी लपवल्या जातात, हटवल्या जात नाहीत. Pro त्या सर्व पुन्हा दाखवतो. तुम्ही सेटिंग्जमधील $page मधून कधीही सर्व काही एक्सपोर्ट करू शकता.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'काहीही हटवलेले नाही. तुम्ही सेटिंग्जमधील $page मधून सर्व काही एक्सपोर्ट करू शकता.';
+  }
+
+  @override
   String get homeTakingLonger => 'सामान्यपेक्षा जास्त वेळ लागत आहे';
 
   @override
@@ -17802,6 +17833,21 @@ class AppLocalizationsMr extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'पुनर्संचय पूर्ण झाले नाही';
 
   @override
+  String get summaryReadingTranscript => 'प्रतिलेख वाचत आहे…';
+
+  @override
+  String get summaryGeneratingTitle => 'शीर्षक तयार करत आहे…';
+
+  @override
+  String get summarySafeToLeave => 'पार्श्वभूमीमध्ये चालू आहे · जाणे सुरक्षित आहे';
+
+  @override
+  String get summaryStageTranscriptReady => 'प्रतिलेख तयार आहे';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'शीर्षक आणि कृती बाबी';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'तुमचा मोफत प्लॅन तुमच्या फोनवर प्रतिलेखन करतो. क्लाउडमध्ये प्रतिलेखनासाठी अपग्रेड करा.';
 
@@ -17888,16 +17934,8 @@ class AppLocalizationsMr extends AppLocalizations {
       'चार्जरची प्रतीक्षा न करता रिअल-टाइम क्लाउड प्रतिलेखे आणि वक्ता लेबल्ससाठी अपग्रेड करा.';
 
   @override
-  String get leadAgentTitle => 'मुख्य एजंट';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'तुमच्या पेंडेंटवर टॅप करा आणि बोला. तुम्ही जे म्हणाल ते $name ला मिळते आणि त्याच्या स्वतःच्या चॅटमध्ये त्याचे उत्तर येते.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name कडे व्हॉइस अजून सेटअप झालेली नाही. हा प्रॉम्प्ट कॉपी करून $name कडे पेस्ट करा. त्याआधी तुम्ही जे म्हणाल ते रांगेत राहील.';
+    return '$nameने अजून व्हॉइस सेट अप केलेले नाही. हा प्रॉम्प्ट कॉपी करून $nameकडे पेस्ट करा, म्हणजे तुमच्या पेंडंट बटणाला प्रतिसाद देणे शक्य होईल.';
   }
 
   @override
@@ -17931,65 +17969,65 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'तुमच्या पर्सोनाने खाजगी डेटा वापरू द्यायचा का?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'तुमची पर्सोना सार्वजनिक करायची का?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name” सार्वजनिक आहे. त्याच्याशी चॅट करणारे लोक या पर्सोनेने वापरलेल्या प्रत्येक गोष्टीतून शिकू शकतात.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'सध्या यात तुमच्या खाजगी स्मृती आणि अलीकडील संभाषणांचा समावेश असू शकतो.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '“$name” सार्वजनिक झाल्यावर, त्याच्याशी चॅट करणारे लोक या पर्सोनेने वापरलेल्या प्रत्येक गोष्टीतून शिकू शकतात. काय वापरायचे हे निवडा.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'फक्त सार्वजनिक डेटा वापरा';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'फक्त सार्वजनिक म्हणून सेट केलेल्या स्मृती आणि तुमचे कनेक्ट केलेले X पोस्ट. त्यानुसार Omi तुमची पर्सोना आणि त्याचे वर्णन पुन्हा लिहिते.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'खाजगी डेटा अनुमती द्या';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'तुमच्या खाजगी स्मृती आणि अलीकडील संभाषणेही समाविष्ट आहेत. त्यात काय आहे हे इतरांना कळू शकते.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'तुम्ही निवडेपर्यंत काहीही बदलत नाही. हे उत्तर देणे किंवा बदलणे तुम्ही सेटिंग्जमध्ये, डेटा आणि गोपनीयता अंतर्गत करू शकता.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'हे नंतर तुम्ही सेटिंग्जमध्ये, डेटा आणि गोपनीयता अंतर्गत बदलू शकता.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'जतन झाले. Omi तुमची पर्सोना पुन्हा लिहित आहे.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'जतन झाले. तुमची पर्सोना खाजगी डेटा वापरू शकते.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'सार्वजनिक पर्सोना';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'लोक तुमच्या पर्सोनाकडून काय शिकू शकतात';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'फक्त सार्वजनिक स्मृती आणि X पोस्ट वापरते';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'खाजगी स्मृती आणि संभाषणे वापरू शकते';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'अजून निवडले नाही. अलीकडील संभाषणे वापरू शकते';
 
   @override
   String get freshNoOmiGetOne => 'Omi नाही? एक घ्या';
@@ -18196,4 +18234,167 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'तुमची ट्रायल संपण्यापूर्वी आम्ही तुम्हाला आठवण करून देऊ.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi ला विचारा (एकच टॅप बंद)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'सारांश बदलला आहे, त्यामुळे तुमचे संपादन जतन झाले नाही. तुमचा मजकूर पाहण्यासाठी सारांशावर दोनदा टॅप करा.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'तुमची निवड जतन झाली आहे, पण $appName ला अजून तुमची कार्ये मिळत नाहीत.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'अपडेट पूर्ण झाल्याची पुष्टी $deviceName ने केली नाही. थोडे थांबा, मग त्याची आवृत्ती तपासण्यासाठी पुन्हा प्रयत्न करा.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi अजूनही थांबलेला आहे';
+
+  @override
+  String get phoneCallNumberInvalid => 'हा फोन नंबर बरोबर वाटत नाही. तो तपासा किंवा देश कोड जोडा.';
+
+  @override
+  String get planChangedNowMessage => 'तुमचा नवीन प्लॅन आता कार्यरत आहे.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'तुमचा मोफत ट्रायल सुरूच राहतो. तो संपल्यावर तुमचा नवीन प्लॅन सुरू होतो.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'बदल शेड्यूल झाला! तुमचा वार्षिक प्लॅन बिलिंग कालावधी संपेपर्यंत सुरू राहील आणि त्यानंतर आपोआप मासिक प्लॅनमध्ये बदलेल.';
+
+  @override
+  String get transcriptLineChanged =>
+      'तुम्ही संपादन करत असताना ही ओळ बदलली होती. ती दुरुस्त करण्यासाठी ती पुन्हा उघडा.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'तुमचे ॲप तयार आहे, पण त्याचे आयकॉन तयार होऊ शकले नाही. फक्त आयकॉनचा पुन्हा प्रयत्न करण्यासाठी तुमचा प्रॉम्प्ट पुन्हा पाठवा.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'ट्रान्सक्राइब करता आले नाही';
+
+  @override
+  String get tasksLoadFailed => 'तुमची कार्ये लोड करता आली नाहीत.';
+
+  @override
+  String get couldNotLoadTask => 'हे कार्य लोड करता आले नाही';
+
+  @override
+  String get homeLockedProcess => 'प्रक्रियेसाठी टॅप करा';
+
+  @override
+  String get processingLimitReached => 'मासिक मर्यादा पूर्ण झाली';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रेकॉर्डिंगवर प्रक्रिया करायची आहे का?',
+      one: '$count रेकॉर्डिंगवर प्रक्रिया करायची आहे का?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'अंदाजे $count मिनिटे',
+      one: 'अंदाजे $count मिनिट',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'अंदाजे $hours तास',
+      one: 'अंदाजे $hours तास',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'आवाजाची प्रतीक्षा';
+
+  @override
+  String get pendantButtonTitle => 'पेंडंट बटण';
+
+  @override
+  String get pendantButtonOmi => 'Omi (डीफॉल्ट)';
+
+  @override
+  String get pendantButtonOmiDetail => 'तुमच्या पेंडंट बटणाला प्रतिसाद देते';
+
+  @override
+  String get pendantButtonLiveWebhook => 'लाइव्ह · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'लाइव्ह · ऐकत आहे';
+
+  @override
+  String get pendantButtonQueuing => 'तयार · ऑफलाइन रांगेत';
+
+  @override
+  String get pendantButtonNeedsSetup => 'व्हॉइस सेटअप आवश्यक';
+
+  @override
+  String get pendantButtonSetUpAgent => 'व्हॉइससाठी एजंट सेट अप करा…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'ते कनेक्ट करण्यासाठी किंवा त्याचा व्हॉइस सेटअप प्रॉम्प्ट कॉपी करण्यासाठी या यादीतील एजंटवर टॅप करा.';
+
+  @override
+  String get pendantButtonSendTest => 'टेस्ट पाठवा';
+
+  @override
+  String get pendantButtonTestDelivered => 'पोहोचले';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '$latencyMs ms मध्ये पोहोचले';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'व्हॉइस इनबॉक्स अजून सेट केलेले नाही';
+
+  @override
+  String get pendantButtonTestNotListening => 'एजंट सध्या ऐकत नाही';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'वेक सर्व्हिस उपलब्ध नाही — पुन्हा प्रयत्न करा';
+
+  @override
+  String get pendantButtonTestTimeout => 'Webhookची वाट पाहताना वेळ संपला';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL नाकारले गेले';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhookने $code परत केले';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'बरेच टेस्ट झाले. एक मिनिट थांबा आणि पुन्हा प्रयत्न करा.';
+
+  @override
+  String get pendantButtonTestFailed => 'टेस्ट पाठवता आला नाही. पुन्हा प्रयत्न करा.';
 }

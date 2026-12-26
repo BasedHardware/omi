@@ -69,7 +69,7 @@ class LogPrivacyTests(unittest.TestCase):
         )
         self.check_methods(
             "ProactiveAssistants/Assistants/Goals/GoalsAIService.swift",
-            "generateGoal extractProgressFromAllGoals extractProgress",
+            "createSuggestedGoal extractProgressOfEachGoal extractProgress",
             ["goal.id", "taskId", "confirmedIds.count", "goals.count", "type(of: error)", "error.localizedDescription",
              "suggestion.linkedTaskIds?.count ?? 0", "ctx.memories.count", "ctx.conversations.count",
              "ctx.actionItems.count", "ctx.persona.count", "ctx.existingGoals.count", "ctx.completedGoals.count",

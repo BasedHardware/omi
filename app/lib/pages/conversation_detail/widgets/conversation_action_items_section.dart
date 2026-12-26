@@ -156,7 +156,7 @@ class ConversationActionItemTaskSession {
           await prefs.remove(evicted);
         }
       }
-      await prefs.setStringList(_storageIndexKey, updated.sublist(0, _storedConversationLimit));
+      await prefs.setStringList(_storageIndexKey, updated.take(_storedConversationLimit).toList());
     } catch (_) {}
   }
 

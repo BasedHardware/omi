@@ -184,6 +184,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
         {
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
+            "SYNC_BACKFILL_MAX_AGE_SECONDS",
             # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
             # pusher drops ~30k zero omi_fallback_total series.
             "OMI_FALLBACK_STT_ZERO_BASELINE",
@@ -197,8 +198,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PARAKEET_BATCH_PRESSURE_MIN_REPLICAS",
             "PARAKEET_BATCH_PRESSURE_POOL_HOST",
             "PARAKEET_WINDOW_ALLOCATION_PERCENT",
-            # Pusher never creates a window decoder or owns its delivery deadline.
-            "PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS",
             "PARAKEET_WINDOW_MAX_SESSIONS",
             "PARAKEET_WINDOW_MAX_CONTEXT_SECONDS",
             "PARAKEET_WINDOW_PACE_SECONDS",
@@ -265,7 +264,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA",
             "PUBLIC_SHARED_CONVERSATION_CHAT_MODE",
             "RAPID_API_KEY",
-            "REFERRAL_PUBLIC_BASE_URL",
             "TRANSLATION_SERVICE_MODELS",
             # HTTP read-aloud routers mount only on backend-listen, not pusher.
             "TTS_PROVIDER",
@@ -325,6 +323,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
+            "SYNC_BACKFILL_MAX_AGE_SECONDS",
             # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
             # pusher drops ~30k zero omi_fallback_total series.
             "OMI_FALLBACK_STT_ZERO_BASELINE",
@@ -345,8 +344,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PARAKEET_BATCH_PRESSURE_MIN_REPLICAS",
             "PARAKEET_BATCH_PRESSURE_POOL_HOST",
             "PARAKEET_WINDOW_ALLOCATION_PERCENT",
-            # Pusher never creates a window decoder or owns its delivery deadline.
-            "PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS",
             "PARAKEET_WINDOW_MAX_SESSIONS",
             "PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS",
             "PARAKEET_WINDOW_MAX_EMPTY_STREAK",
@@ -425,7 +422,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE",
             "PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA",
             "PUBLIC_SHARED_CONVERSATION_CHAT_MODE",
-            "REFERRAL_PUBLIC_BASE_URL",
             "TRANSLATION_SERVICE_MODELS",
             # HTTP read-aloud routers mount only on backend-listen, not pusher.
             "TTS_PROVIDER",
@@ -477,6 +473,8 @@ PUSHER_ONLY_ALLOWED: dict[str, frozenset[str]] = {
     # Pusher retains its cloud/BYOK credential; listen has no managed cloud key.
     "prod": frozenset(
         {
+            # Pusher verifies incoming trigger streams. Listen only sends the header.
+            "PUSHER_SHARED_SECRET_REQUIRED",
             # Only pusher owns the drained recording worker's producer-pending retry bound.
             "PUSHER_RECORD_SEAL_PENDING_RETRY_BOUND_ENABLED",
             "PUSHER_RECORD_SEAL_WAKE_ENABLED",

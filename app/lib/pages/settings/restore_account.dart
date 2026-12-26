@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/startup/launch_shell.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/auth/finish_account_deletion.dart';
@@ -190,7 +191,7 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
   @override
   void didUpdateWidget(AccountDeletionGate oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_answered) unawaited(_followNewer());
+    unawaited(_followNewer());
   }
 
   void _watch(Future<ApiResult<AccountDeletionStatus>> status, {bool admits = false}) {
@@ -201,6 +202,8 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
       switch (result) {
         case ApiSuccess<AccountDeletionStatus>(:final data):
           _answered = true;
+          // A page opened over the product would cover the answer that replaces it.
+          if (data.pendingDeletion) Navigator.of(context).popUntil((route) => route.isFirst);
           if (admits && !data.pendingDeletion) widget.onAdmitted?.call();
         case ApiFailure<AccountDeletionStatus>(:final problem):
           // Counted once drawn: a newer answer that is already here replaces it within the same frame.
@@ -251,15 +254,14 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
               onFinished: widget.onFinished,
             );
           }
+          if (snapshot.connectionState != ConnectionState.done) return LaunchWaiting(onRetry: _retry);
           return Scaffold(
             backgroundColor: OmiColors.surface0,
-            body: snapshot.connectionState != ConnectionState.done
-                ? const OmiLoadingState()
-                : OmiErrorState(
-                    key: const Key('deletion_status_retry'),
-                    message: context.l10n.somethingWentWrong,
-                    onRetry: _retry,
-                  ),
+            body: OmiErrorState(
+              key: const Key('deletion_status_retry'),
+              message: context.l10n.somethingWentWrong,
+              onRetry: _retry,
+            ),
           );
         },
       );

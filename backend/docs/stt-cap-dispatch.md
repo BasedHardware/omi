@@ -525,6 +525,44 @@ on its intake record and every batch job row, so hard-3 and the 2h alarm can cou
 released backfill apart from fresh audio. Metric:
 `omi_held_content_backlog_release_total{decision}`.
 
+A release, manual or automatic, waits while intake refuses all of the owner's held files
+(`python_intake_refused`). The worker asks `cap_hold_admission.intake_closed` before it reserves a hold, so a wait
+spends no pacing, owner or fleet budget, and asks again after 10 minutes, doubling to 6 hours
+(`intake_wait` on the summary). If admission still refuses, the worker gives back the hours it had
+reserved and keeps that hold as its next one. Deferred summaries still run. The first accepted hold or a
+tap clears the pause. An upgrade accepted during a wait takes effect at once and keeps the pause.
+
+A visit that fails because a Firestore transaction expired or lost to another writer leaves the release running for
+the next sweep. Any other failure ends a release that has no hold reserved.
+
+A waiting release reads `waiting_choice` in `processing_backlog.snapshot`, so apps list the recordings and offer
+Process. A tap starts a new manual choice and asks intake again at the next sweep. On a trial grant, or with
+a reservation open, it only clears the pause. A finite plan's release still ends with its month, waiting or not.
+
+`go_missing_target`, `go_unsupported_target` and `python_prior_content` concern one hold, so the release
+passes it over: waiting for it would block every other hold. A hold whose conversation the live lane owns
+(`go_record_target`, or `record_capture_pending` off Go) is passed over for the same reason. Its hours are
+given back and its audio stays held.
+
+Nobody transcribes such a hold later, so its words exist only if the live lane stored the same minutes.
+`utils/batch_pipeline/held_live_gap.py` compares the file with the lane's `chunk_spans` and counts the answer in
+`omi_held_content_live_gap_files_total{outcome}` and `omi_held_content_live_gap_seconds_total{outcome,part}`:
+
+| `outcome` | Meaning |
+|---|---|
+| `missing` | closed for an hour, and the lane has under 20% of the file |
+| `partly` | the lane has 20% to under 80% |
+| `covered` | the lane has 80% or more |
+| `not_closed` | still recording, uploading or just finished |
+| `gone` | deleted or merged into another conversation |
+| `on_hold` | locked, deferred, retained, or the account is on legal hold |
+| `unproven` | partial or discarded recording, no stored spans, or a failed read |
+
+The count changes nothing for the file: it is passed over either way. `part="lost"` is the seconds the lane lacks.
+
+Nothing erases a passed-over hold by age. It is judged again when the owner's next choice starts: a tap, an upgrade,
+or the month's roll of a release that is still running. A release that ended does not start again by itself.
+
 A paid owner's tap expires at the monthly rollover only when recovery spends a
 finite allowance (Plus keeps the monthly tap, so prior consent never spends a new
 month). When the owner's current capacity is unlimited, the worker rolls an
@@ -758,7 +796,7 @@ and capacity replies are reconciled before consuming slots or refunding capacity
 privacy/deletion and immutable published-source authority remain unchanged.
 
 The existing 8 GiB monthly quota reserves 64 source slots plus one overlap slot
-per writer block. New collection-group indexes and Scheduler reconciliation are
+per writer block and settles each block at the bytes really stored. New collection-group indexes and Scheduler reconciliation are
 deployment prerequisites. The [durability runbook](runbooks/cap-hold-durability.md)
 owns exact retry/shutdown behavior, kill switches, unavoidable vendor-spend window,
 measured operation counts and costs. Current 64-minute emulator custody counts are

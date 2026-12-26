@@ -40,6 +40,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
     StrictFirestoreSnapshot,
 )
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
+from tests.unit.fixtures.card_cut import cut_card
 
 UID = 'synthetic'
 RUN = 'run-live-1'
@@ -560,6 +561,23 @@ def ledger(strict, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('set_aside', [False, True])
+async def test_a_recording_its_owner_deleted_does_not_block_the_rebuild(owner, strict, set_aside):
+    """Its words are in a card already. Once it is set aside, that card stays as it is."""
+    sources, rows = lunch()
+    sources[5].update({'v3_owner_deleted': True} if set_aside else {})
+    owner(*sources, *rows)
+    strict.rows['users', UID, 'deleted_conversations', 'r5'] = {'client_session_id': 's'}
+    before = conversations(strict)
+    outcome, report = await rederive()
+    after = conversations(strict)
+    assert outcome == 'committed' and after['c0']['v3_rederive_live_run'] == RUN
+    assert report.get('protected_source_blocked', 0) == set_aside
+    assert (after['c5'] == before['c5']) == set_aside
+    assert after['c0']['v3_recording_ids'] == [f'r{i}' for i in range(5 if set_aside else 6)]
+
+
+@pytest.mark.asyncio
 async def test_undo_restores_every_row_and_claim_exactly(owner, strict, ledger):
     sources, rows = lunch()
     rows[3]['user_title'] = 'Kept'
@@ -1029,7 +1047,9 @@ async def test_a_deleted_or_reprotected_conversation_keeps_no_undo_copy(
 @pytest.fixture
 def migration_client(strict, monkeypatch):
     monkeypatch.setattr(
-        strict, 'get_all', lambda refs, **kw: [SimpleNamespace(exists=True, id=r.id, reference=r) for r in refs]
+        strict,
+        'get_all',
+        lambda refs, **kw: [SimpleNamespace(exists=True, id=r.id, reference=r, to_dict=r.get().to_dict) for r in refs],
     )
     monkeypatch.setattr(strict, 'batch', MagicMock, raising=False)
     monkeypatch.setattr(
@@ -1481,7 +1501,7 @@ async def test_deleting_a_retired_bridge_releases_none_of_the_survivors_claims(o
     owner(*sources, *rows)
     await rederive()
     before = conversations(strict)
-    store.release_claims(UID, before['c1'], firestore_client=strict)
+    cut_card(UID, before['c1'], firestore_client=strict)
     after = conversations(strict)
     assert all(after[s['id']] == before[s['id']] for s in sources)
     assert not any(after[s['id']].get('v3_audio_purge_pending') for s in sources)

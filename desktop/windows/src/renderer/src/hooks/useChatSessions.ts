@@ -124,6 +124,9 @@ export function useChatSessions(options?: {
     void (async () => {
       try {
         const rows = await client.listSessions({
+          // The most the server returns. Without it only the newest 50 come back,
+          // and an older chat can be neither seen nor searched for.
+          limit: 500,
           ...(appId ? { appId } : {}),
           ...(showStarredOnly ? { starred: true } : {})
         })

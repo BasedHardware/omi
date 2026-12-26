@@ -5,6 +5,11 @@ import { useSearchParams } from '@tschk/moonshine-next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { CalendarDays, CheckSquare, Search as SearchIcon, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import {
+  reprocessChanges,
+  tileChanges,
+  type ConversationChanges,
+} from '@/lib/conversationChanges';
 import { conversationsForSurface, isFailedConversation } from '@/lib/conversationHome';
 import { useConversations } from '@/hooks/useConversations';
 import { useActivityFailures } from '@/hooks/useActivityFailures';
@@ -32,6 +37,7 @@ import {
   FolderDialog,
   DeleteFolderDialog,
 } from '@/components/conversations/FolderDialog';
+import { LoadError } from '@/components/ui/LoadError';
 import { MoveFolderDialog } from '@/components/conversations/MoveFolderDialog';
 import { RecapDetailPanel } from '@/components/recaps/RecapDetailPanel';
 import { GenerateRecapAction } from '@/components/recaps/GenerateRecapAction';
@@ -39,7 +45,8 @@ import { Button } from '@/components/ui/button';
 import { ConversationGallery, ConversationGallerySkeleton } from './ConversationGallery';
 import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { PageToolbar } from '@/components/layout/PageToolbar';
-import { useToast } from '@/components/ui/Toast';
+import { useSessionToast } from '@/components/ui/useSessionToast';
+import { cacheSession } from '@/lib/cache';
 import { TextSwap } from '@/components/ui/TextSwap';
 import {
   getHomeFailurePlacement,
@@ -73,7 +80,8 @@ type Selection =
 export function ConversationSplitView() {
   const { user } = useAuth();
   const { setContext } = useChat();
-  const { showToast } = useToast();
+  const { showToast } = useSessionToast();
+  const [isCurrentSession] = useState(cacheSession);
   const searchParams = useSearchParams();
   const urlConversationId = searchParams.get('id');
   const urlRecapId = searchParams.get('recap');
@@ -115,7 +123,8 @@ export function ConversationSplitView() {
     loadMore: loadMoreSearch,
     search: performSearch,
     clear: clearSearch,
-    replaceConversation: replaceSearchConversation,
+    updateConversation: updateSearchResult,
+    removeConversations: removeSearchResults,
   } = useSearchConversations();
 
   // Date filter state
@@ -145,6 +154,7 @@ export function ConversationSplitView() {
   // Folder state
   const [folders, setFolders] = useState<Folder[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(true);
+  const [foldersError, setFoldersError] = useState(false);
   const [selectedFolderId, setSelectedFolderId] = useState<string>(FOLDER_ALL);
   const [folderSwitching, setFolderSwitching] = useState(false);
   const [showFolderDialog, setShowFolderDialog] = useState(false);
@@ -198,7 +208,8 @@ export function ConversationSplitView() {
     hasMore,
     loadMore,
     refresh,
-    replaceConversation,
+    updateConversation,
+    removeConversations,
   } = useConversations(conversationFilterParams);
 
   const {
@@ -270,7 +281,7 @@ export function ConversationSplitView() {
     }
   }, [urlConversationId]);
 
-  // A recap deep link resolves to the full recap once the list has loaded.
+  // A recap deep link opens its recap once, not again each time the list changes.
   useEffect(() => {
     const prevUrlRecapId = prevUrlRecapIdRef.current;
     prevUrlRecapIdRef.current = urlRecapId;
@@ -288,8 +299,7 @@ export function ConversationSplitView() {
 
     setSelection({ kind: 'recap', id: urlRecapId });
     preventAutoSelect.current = false;
-    const known = recaps.find((r) => r.id === urlRecapId);
-    setSelectedRecap(known ?? null);
+    setSelectedRecap(recaps.find((r) => r.id === urlRecapId) ?? null);
     void getRecapDetail(urlRecapId).then((fullRecap) => {
       const activeSelection = selectionRef.current;
       if (
@@ -300,7 +310,14 @@ export function ConversationSplitView() {
         setSelectedRecap(fullRecap);
       }
     });
-  }, [urlConversationId, urlRecapId, recaps, getRecapDetail]);
+  }, [urlConversationId, urlRecapId, getRecapDetail]);
+
+  // Until its full recap arrives, a deep link shows what the list knows of it.
+  useEffect(() => {
+    if (selection?.kind !== 'recap' || selectedRecap) return;
+    const known = recaps.find((r) => r.id === selection.id);
+    if (known) setSelectedRecap(known);
+  }, [selection, selectedRecap, recaps]);
 
   // Determine if we're showing search results or regular list
   const isSearching = submittedSearchQuery.length > 0;
@@ -463,28 +480,34 @@ export function ConversationSplitView() {
     if (recapsHasMore) void loadMoreRecaps();
   }, [isSearching, loadMoreSearch, hasMore, loadMore, recapsHasMore, loadMoreRecaps]);
 
-  // Reprocess returns the authoritative new attempt/result. Update an open
-  // detail only if it still belongs to this conversation, then reload the feed.
+  // A recorded change shows in the open conversation and on its tile alike.
+  const applyChanges = useCallback(
+    (id: string, changes: ConversationChanges) => {
+      updateSelectedConversation(id, changes);
+      const shown = tileChanges(changes);
+      if (!Object.keys(shown).length) return;
+      updateConversation(id, shown);
+      updateSearchResult(id, shown);
+    },
+    [updateSelectedConversation, updateConversation, updateSearchResult],
+  );
+
+  const handleDetailUpdate = useCallback(
+    (updated: Conversation, changes = reprocessChanges(updated)) =>
+      applyChanges(updated.id, changes),
+    [applyChanges],
+  );
+
+  // Reprocess returns the authoritative new attempt/result. Show it, then reload the
+  // feed.
   const handleRetryUpdate = useCallback(
     (updated: Conversation) => {
       if (!isFailedConversation(updated)) resolveRetry(updated.id);
-      replaceConversation(updated);
-      replaceSearchConversation(updated);
-      const activeSelection = selectionRef.current;
-      if (activeSelection?.kind === 'conversation' && activeSelection.id === updated.id) {
-        updateSelectedConversation(updated);
-      }
+      applyChanges(updated.id, reprocessChanges(updated));
       void refresh();
       if (submittedQueryRef.current) void performSearch(submittedQueryRef.current);
     },
-    [
-      updateSelectedConversation,
-      refresh,
-      performSearch,
-      replaceConversation,
-      replaceSearchConversation,
-      resolveRetry,
-    ],
+    [applyChanges, refresh, performSearch, resolveRetry],
   );
 
   // Handle star toggle
@@ -498,10 +521,10 @@ export function ConversationSplitView() {
         // The tile already shows the change; rethrow so it takes it back
         throw error;
       }
-      // Refresh the list to update starred status
-      await refresh();
+      // Saving it already reloads the list; the open conversation and results do not.
+      applyChanges(id, { starred });
     },
-    [refresh, showToast],
+    [applyChanges, showToast],
   );
 
   // Handle folder selection with loading state
@@ -676,68 +699,72 @@ export function ConversationSplitView() {
     }
   }, [selectedIds.size]);
 
+  // The server has deleted these: they leave the list, the search and the detail pane.
+  const handleDeleted = useCallback(
+    async (ids: string[]) => {
+      if (!ids.length || !isCurrentSession()) return;
+      forgetFailures(ids);
+      removeConversations(ids);
+      removeSearchResults(ids);
+      const open = selectionRef.current;
+      if (open?.kind === 'conversation' && ids.includes(open.id)) setSelection(null);
+      await refresh();
+    },
+    [
+      forgetFailures,
+      isCurrentSession,
+      refresh,
+      removeConversations,
+      removeSearchResults,
+      setSelection,
+    ],
+  );
+
   // Handle delete confirmation
   const handleDeleteConfirm = useCallback(async () => {
     if (selectedIds.size < 1) return;
 
     setDeleteLoading(true);
-    try {
-      // Delete each selected conversation
-      const deletePromises = Array.from(selectedIds).map(async (id) => {
-        await deleteConversation(id);
-        forgetFailures([id]);
-      });
-      await Promise.all(deletePromises);
-
-      // Exit selection mode and close dialog
+    const ids = Array.from(selectedIds);
+    const results = await Promise.allSettled(ids.map((id) => deleteConversation(id)));
+    if (!isCurrentSession()) return;
+    const failed = ids.filter((_, i) => results[i].status === 'rejected');
+    const deleted = ids.filter((_, i) => results[i].status === 'fulfilled');
+    // What could not be deleted stays selected, to try again.
+    setSelectedIds(new Set(failed));
+    if (failed.length) {
+      console.error('Failed to delete conversations:', results);
+      showToast('Failed to delete conversations. Please try again.', 'error');
+    } else {
       setShowDeleteConfirm(false);
       setIsSelectionMode(false);
-      setSelectedIds(new Set());
-
-      // Clear selected conversation if it was deleted
-      if (selectedConversationId && selectedIds.has(selectedConversationId)) {
-        setSelection(null);
-      }
-
-      // Refresh the list
-      await refresh();
-    } catch (error) {
-      console.error('Failed to delete conversations:', error);
-      showToast('Failed to delete conversations. Please try again.', 'error');
-    } finally {
-      setDeleteLoading(false);
     }
-  }, [selectedIds, selectedConversationId, refresh, showToast, forgetFailures]);
+    await handleDeleted(deleted);
+    setDeleteLoading(false);
+  }, [selectedIds, isCurrentSession, handleDeleted, showToast]);
 
   // ============================================================================
   // Folder handlers
   // ============================================================================
 
-  // Fetch folders on mount
-  useEffect(() => {
-    const fetchFolders = async () => {
-      setFoldersLoading(true);
-      try {
-        const data = await getFolders();
-        setFolders(data);
-      } catch (error) {
-        console.error('Failed to fetch folders:', error);
-      } finally {
-        setFoldersLoading(false);
-      }
-    };
-    fetchFolders();
-  }, []);
-
-  // Refresh folders after any folder action
+  // Read the folders, on mount and after any folder action. A failed read keeps the
+  // folders on screen.
   const refreshFolders = useCallback(async () => {
     try {
       const data = await getFolders();
       setFolders(data);
+      setFoldersError(false);
     } catch (error) {
-      console.error('Failed to refresh folders:', error);
+      console.error('Failed to load folders:', error);
+      setFoldersError(true);
+    } finally {
+      setFoldersLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    void refreshFolders();
+  }, [refreshFolders]);
 
   const handleCreateFolder = useCallback(() => {
     setEditingFolder(null);
@@ -849,7 +876,8 @@ export function ConversationSplitView() {
           </div>
         }
         actions={
-          <>
+          // On phones these get a row below the search field, lined up with its edges.
+          <div className="relative flex flex-wrap items-center max-sm:-mx-3 max-sm:grow max-sm:basis-full max-sm:justify-between sm:gap-2 lg:contents">
             <GenerateRecapAction
               key={user?.uid}
               generate={generateForDate}
@@ -862,6 +890,8 @@ export function ConversationSplitView() {
             <DateFilter
               selectedRange={filterDate}
               onRangeChange={handleDateFilterChange}
+              // The calendar opens from the row's edge there, or it would leave the screen.
+              className="max-sm:static"
             />
 
             {/* Select/Cancel button for merge mode */}
@@ -885,7 +915,7 @@ export function ConversationSplitView() {
               </span>
               <TextSwap text={isSelectionMode ? 'Cancel' : 'Select'} />
             </button>
-          </>
+          </div>
         }
         below={
           (isSearching ||
@@ -954,28 +984,24 @@ export function ConversationSplitView() {
 
           {/* Error state */}
           {isSearching && searchError && (
-            <div
-              role="alert"
-              className="m-5 flex items-center justify-between gap-3 rounded-section border border-stroke p-4 text-sm text-text-secondary"
-            >
-              <span>
-                Search couldn’t load.
-                {searchResults.length > 0 && ' Showing previous results.'}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={searchLoading}
-                onClick={() => void performSearch(submittedSearchQuery)}
-              >
-                Retry search
-              </Button>
-            </div>
+            <LoadError
+              className="m-5"
+              what="your search"
+              note={searchResults.length > 0 ? 'Showing previous results' : undefined}
+              retrying={searchLoading}
+              onRetry={() => void performSearch(submittedSearchQuery)}
+            />
+          )}
+          {foldersError && (
+            <LoadError className="m-5" what="your folders" onRetry={refreshFolders} />
           )}
           {listError && !isSearching && (
-            <div className="m-5 rounded-section border border-error/20 bg-error/10 p-4 text-sm text-error">
-              {listError}
-            </div>
+            <LoadError
+              className="m-5"
+              what="your conversations"
+              retrying={listLoading}
+              onRetry={refresh}
+            />
           )}
 
           {failurePlacement && selectedFolderId === FOLDER_ACTIVITY && (
@@ -995,20 +1021,12 @@ export function ConversationSplitView() {
             !isSearching &&
             !filterDate &&
             selectedFolderId === FOLDER_ALL && (
-              <div
-                role="alert"
-                className="m-5 flex items-center justify-between gap-3 rounded-section border border-stroke p-4 text-sm text-text-secondary"
-              >
-                <span>Daily Recaps couldn’t load. Try again.</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={recapsLoading}
-                  onClick={() => void refreshRecaps()}
-                >
-                  Retry recaps
-                </Button>
-              </div>
+              <LoadError
+                className="m-5"
+                what="your daily recaps"
+                retrying={recapsLoading}
+                onRetry={() => void refreshRecaps()}
+              />
             )}
           {isSearching &&
             !searchError &&
@@ -1127,11 +1145,8 @@ export function ConversationSplitView() {
                     loading={detailLoading}
                     userName={user?.displayName || undefined}
                     onBack={exitDetail}
-                    onConversationUpdate={updateSelectedConversation}
-                    onDelete={() => {
-                      setSelection(null);
-                      refresh();
-                    }}
+                    onConversationUpdate={handleDetailUpdate}
+                    onDelete={() => void handleDeleted([selection.id])}
                   />
                 ) : (
                   <RecapDetailPanel
@@ -1193,6 +1208,8 @@ export function ConversationSplitView() {
       <MoveFolderDialog
         isOpen={showMoveDialog}
         folders={folders}
+        loadError={foldersError}
+        onRetry={refreshFolders}
         selectedCount={selectedIds.size}
         onClose={() => setShowMoveDialog(false)}
         onSelectFolder={handleMoveToFolder}

@@ -141,8 +141,9 @@ class NotionClient:
 
         The state is a random token; the record it names lives server-side and
         carries the uid, a digest of the browser's secret, the setup link's
-        ``grant``, an issue time and the expiry, MAC-protected for integrity. Two issues for the same uid never produce the same state, and
-        the record is consumable exactly once (the store removes it atomically).
+        ``grant``, an issue time and the expiry, MAC-protected for integrity.
+        Two issues for the same uid never produce the same state, and the record
+        is consumable exactly once (the store removes it atomically).
         """
         import db
 

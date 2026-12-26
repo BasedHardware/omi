@@ -184,7 +184,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | chatAppConnected | Chat App Connected | channel | active | chat-apps-funnel |
 | chatAppDisconnected | Chat App Disconnected | channel | active | chat-apps-funnel |
 | chatAppWaitlistJoined | Chat App Waitlist Joined | none | active | chat-apps-funnel |
-| paywallOpened | Paywall Opened | source, current_plan | active | subscription-funnel |
+| paywallOpened | Paywall Opened | source, current_plan, has_omi, omi_recording | active | subscription-funnel |
 | freeCapSheetChoice | Free Cap Sheet Choice | choice | active | subscription-funnel |
 | upgradePlanSelected | Upgrade Plan Selected | plan, billing_interval, source | active | subscription-funnel |
 | checkoutOpened | Checkout Opened | plan, billing_interval, source, provider | active | subscription-funnel |
@@ -307,6 +307,11 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
 | lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts, entry_wait_s, native_attempts, held_dispatches | active | locked-uplink-park |
 | onDeviceCapabilityObserved | On Device Capability Observed | capable, monthly_cloud_minutes, engine, blocked_reason, model_state, speech_permission, os_version | active | on-device-capability |
+| pausedOmiReminderEnrolled | Paused Omi Reminder Enrolled | arm, hours_paused, notifications_allowed | active | paused-pendant-reminder |
+| pausedOmiReminderNotified | Paused Omi Reminder Notified | none | active | paused-pendant-reminder |
+| pausedOmiReminderTapped | Paused Omi Reminder Tapped | none | active | paused-pendant-reminder |
+| pausedOmiReminderResumed | Paused Omi Reminder Resumed | arm, notified, on_home | active | paused-pendant-reminder |
+| pausedOmiReminderRecorded | Paused Omi Reminder Recorded | arm, hours_since_enrolled | active | paused-pendant-reminder |
 
 ## App Review Opportunity decisions
 

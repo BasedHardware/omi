@@ -106,6 +106,18 @@ def _stub_fastapi():
     sys.modules["fastapi.templating"] = fat
 
 
+def _stub_redis():
+    """The callback names Redis's error class; this suite must also run where the package is missing."""
+    try:
+        import redis.exceptions
+    except ImportError:
+        redis_mod = types.ModuleType("redis")
+        redis_mod.exceptions = types.ModuleType("redis.exceptions")
+        redis_mod.exceptions.RedisError = type("RedisError", (Exception,), {})
+        sys.modules["redis"] = redis_mod
+        sys.modules["redis.exceptions"] = redis_mod.exceptions
+
+
 class _FakeStateStore(types.ModuleType):
     """Dict-backed stand-in for the db.py state helpers (Redis setex/getdel semantics)."""
 
@@ -140,6 +152,7 @@ def _stub_db_and_models():
 
 _stub_requests()
 _stub_fastapi()
+_stub_redis()
 _stub_db_and_models()
 
 import hashlib

@@ -34,6 +34,16 @@ upload handle. Workerd verifies that the request's chunks belong to that set.
 The handle uses the sorted, unique keys and the edge returns it after every
 request has a receipt. Replaying a part reuses the committed chunks.
 Only external uploads may supply `content_id` or nonempty `chunk_keys`.
+An external upload may list `covered_keys`, a subset of `chunk_keys` naming
+chunks workerd already holds whose samples the edge proved it repeats, with
+`engine_epoch`; it then may carry no chunk of its own. Only transcribed chunks
+can be covered, and each must still be held at commit. Workerd must not
+already have any of the upload's own chunks. Otherwise the admission is
+refused with `covered_changed`.
+`POST /internal/batch/session-repeats` lists the held chunks a unit may repeat.
+A retry whose receipt exists gets that receipt's pieces instead (key, capture
+and whether each is finished), so the edge can cut it the same way without any
+stored audio. Its manifest cannot change.
 Native and WAL uploads must send their chunks and sealed evidence together
 in one request. Manifest fields on record uploads return HTTP 422.
 
@@ -75,11 +85,6 @@ gone, the session is deleted as before.
 
 ### Server-held backfill
 
-The [journal range protocol](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-02-pendant-journal-prototype.md)
-and [serving rules](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-03-pendant-journal-serving.md)
-retain original custody until the worker verifies the admission receipt. The
-[Go admission fences](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-04-go-session-admission-fences.md)
+The [Go admission fences](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-04-go-session-admission-fences.md)
 still apply to the complete manifest. The [backfill handoff](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-18-go-backfill-receipts.md)
-uses the dispatch or derived hold content ID for replay after the responding
-worker loses its lease. Journal generation zero is distinct from ordinary
-uploads. Never fold these sessions together by capture gap.
+uses the derived hold content ID for replay after the responding worker loses its lease.

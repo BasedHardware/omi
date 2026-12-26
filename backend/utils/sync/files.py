@@ -2,7 +2,6 @@ from utils.observability.sync_phases import sync_phase
 from datetime import datetime, timezone
 import logging
 import os
-import re
 import shutil
 import struct
 import wave
@@ -16,7 +15,12 @@ from utils.other.owned_paths import is_sync_path_segment, owned_scratch_path
 from utils.request_validation import parse_sync_filename_timestamp
 from utils.sync.capture_clock import capture_time_rejection
 from utils.sync import playback as sync_playback
-from utils.sync.input_limits import BackfillStoragePressure, raise_sync_storage_pressure, sync_pcm_format
+from utils.sync.input_limits import (
+    BackfillStoragePressure,
+    opus_frame_samples,
+    raise_sync_storage_pressure,
+    sync_pcm_format,
+)
 from utils.sync.opus_decode_diagnostics import log_opus_decode_failure
 
 try:
@@ -298,13 +302,7 @@ def _is_pcm_codec(filename: str) -> bool:
 
 
 def observed_upload_names(files: list[UploadFile]) -> list[str]:
-    from utils.batch_pipeline import pendant_journal_shadow
-
     names = [file.filename or '' for file in files]
-    if pendant_journal_shadow.enabled():
-        for file, name in zip(files, names):
-            if detect_source_from_filenames([name]).value == 'omi':
-                pendant_journal_shadow.legacy('upload', getattr(file, 'size', None))
     return names
 
 
@@ -359,14 +357,7 @@ def decode_files_to_wav(
             raise HTTPException(status_code=400, detail='Invalid sync file')
         frame_samples: Optional[list[int]] = [] if decoded_frames is not None else None
         filename = os.path.basename(path)
-        frame_size = 160
-        match = re.search(r'_fs(\d+)', filename)
-        if match:
-            try:
-                frame_size = int(match.group(1))
-                logger.debug(f"Found frame size {frame_size} in filename: {filename}")
-            except ValueError:
-                logger.error(f"Invalid frame size format in filename: {filename}, using default {frame_size}")
+        frame_size = opus_frame_samples(filename)
 
         if _is_pcm_codec(filename):
             pcm_format = sync_pcm_format(filename)

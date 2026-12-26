@@ -784,6 +784,57 @@ class TestMeetingContextPack:
         assert action_calls == [{'conversation_id': 'old-1', 'completed': False, 'limit': 3}]
         assert len(notes[0].open_items) == 3
 
+    @staticmethod
+    def _prior_notes(monkeypatch, *, conversations, meetings):
+        """Run the gather over a store that filters by date, newest first, like the database."""
+        import utils.conversations.meeting_context_pack as pack_module
+
+        def read(uid, *, limit, start_date, end_date):
+            rows = [row for row in conversations if start_date <= row['created_at'] <= end_date]
+            return sorted(rows, key=lambda row: row['created_at'], reverse=True)[:limit]
+
+        monkeypatch.setattr(pack_module.calendar_db, 'list_meetings', lambda uid, **kwargs: meetings)
+        monkeypatch.setattr(pack_module.conversations_db, 'get_conversations_without_photos', read)
+        monkeypatch.setattr(pack_module.action_items_db, 'get_action_items', lambda uid, **kwargs: [])
+        roster = _roster([_entry('Ash Lee', 'ash@acme.com', person_id='p-ash')])
+        conversation = SimpleNamespace(started_at=START, id='conv-x')
+        return pack_module._gather_prior_meetings('uid', conversation, roster, START, 'UTC')
+
+    def test_last_meeting_is_found_behind_a_week_of_all_day_recording(self, monkeypatch):
+        met_at = START - timedelta(days=7)
+        conversations = [
+            {'id': f'day-{i}', 'created_at': START - timedelta(hours=i + 1), 'structured': {'title': 'Noise'}}
+            for i in range(80)
+        ]
+        conversations.append({'id': 'met', 'created_at': met_at, 'structured': {'title': 'Last time with Ash'}})
+        meetings = [
+            {
+                'participants': [{'email': 'ash@acme.com'}],
+                'start_time': met_at - timedelta(minutes=5),
+                'end_time': met_at + timedelta(minutes=30),
+            }
+        ]
+
+        notes = self._prior_notes(monkeypatch, conversations=conversations, meetings=meetings)
+
+        assert [note.title for note in notes] == ['Last time with Ash']
+
+    def test_locked_conversation_never_reaches_the_notes(self, monkeypatch):
+        rows = [
+            {
+                'id': f'met-{locked}',
+                'created_at': START - timedelta(days=2),
+                'is_locked': locked,
+                'transcript_segments': [{'person_id': 'p-ash'}],
+                'structured': {'title': f'locked={locked}'},
+            }
+            for locked in (True, False)
+        ]
+
+        notes = self._prior_notes(monkeypatch, conversations=rows, meetings=[])
+
+        assert [note.title for note in notes] == ['locked=False']
+
 
 class TestRichFailOpen:
     def test_normalizer_failure_returns_empty_roster_not_none(self, monkeypatch):

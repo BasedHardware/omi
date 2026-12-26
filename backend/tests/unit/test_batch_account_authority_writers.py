@@ -1,4 +1,7 @@
-"""Ratchet raw account-root writes. Runtime Commit observation covers dynamic SDK traffic."""
+"""Ratchet raw account-root writes. Runtime Commit observation covers dynamic SDK traffic.
+
+Merges through ``database.live_account_writes`` read the deletion marker themselves and are not listed here.
+"""
 
 import ast
 from collections import Counter, defaultdict
@@ -16,11 +19,6 @@ TRACKED_USER_UPDATES = frozenset(ACCOUNT_FIELD_GROUPS['users']) | {'pendant_stop
 # Count sites by enclosing function so adding a raw call to an existing writer
 # still needs review. See the reason on every admitted site.
 KNOWN_RAW = {
-    ('scripts/qualify_pendant_journal.py', 'run', 'users', 'create'): (
-        1,
-        'Creates a random synthetic privacy fixture only on the literal loopback Firestore emulator '
-        'in a demo project with anonymous credentials; refuses an existing owner.',
-    ),
     ('database/apps.py', 'record_paid_app_subscription_id', 'users', 'update'): (
         1,
         'Exists-only atomic append to paid-app billing receipts. The update cannot create an account '
@@ -40,6 +38,11 @@ KNOWN_RAW = {
         1,
         'Automatic grace after a declined charge: one grant key of support_transcription_credit, in a transaction '
         'that rereads the account and refuses a deleting account or any credit already on record.',
+    ),
+    ('database/account_deletion_analytics.py', '_settle._write', 'account_deletions', 'update'): (
+        1,
+        'Writes only analytics_erase_* fields on a row whose wipe has completed: the transaction rereads the row and '
+        'refuses when it is gone or was armed again; never touches wipe_status or any other deletion field.',
     ),
     ('database/dream_canary.py', 'ensure_synthetic_owner.ensure', 'users', 'set'): (
         1,
@@ -85,10 +88,6 @@ KNOWN_RAW = {
         1,
         'Notification token and schedule provisioning may create a profile. Keep its existing transactions and observe root creation.',
     ),
-    ('database/notifications.py', 'set_mentor_notification_frequency', 'users', 'set'): (
-        1,
-        'Notification token and schedule provisioning may create a profile. Keep its existing transactions and observe root creation.',
-    ),
     ('database/speaker_auto_enroll.py', 'publish.commit', 'users', 'update'): (
         1,
         'Exists-only speaker evidence, index or retraction metadata.',
@@ -113,10 +112,6 @@ KNOWN_RAW = {
         1,
         'Kill-switch branch keeps the original root deletion.',
     ),
-    ('database/users.py', 'record_user_platform', 'users', 'set'): (
-        1,
-        'Client platform registration can provision a profile. Keep its current request-path read/write budget.',
-    ),
     ('database/users.py', 'set_user_pendant_stop_feedback', 'users', 'update'): (
         1,
         'Exists-only pendant survey feedback. Replaces one feedback record and cannot provision a profile.',
@@ -131,54 +126,22 @@ KNOWN_RAW = {
         'Existing profile only: update of one paywall_tests.<test> arm record; cannot provision a profile and '
         'writes no privacy or entitlement field.',
     ),
-    ('database/users.py', 'set_user_cancellation_feedback', 'users', 'set'): (
-        1,
-        'Feedback can provision a profile. Existing observer records the upsert.',
-    ),
     ('database/users.py', 'update_user_subscription.apply_paid_subscription', 'users', 'update'): (
         1,
         'Exists-only commercial subscription write with first-week sidecars when enabled. A Stripe invoice-grace '
         'downgrade checks the current term and account deletion marker in this transaction before writing.',
     ),
-    ('database/users.py', 'clear_byok_active', 'users', 'set'): (
-        1,
-        'Entitlement upsert keeps the existing BYOK transaction and can provision a profile.',
-    ),
-    ('database/users.py', '_set_protection_and_purge', 'users', 'set'): (
-        1,
-        'Kill-switch branch deliberately retains the previous merge then purge.',
-    ),
     ('database/users.py', 'finalize_migration', 'users', 'update'): (
         1,
         'Kill-switch branch deliberately retains the previous protection update.',
-    ),
-    ('database/users.py', 'set_user_language_preference', 'users', 'set'): (
-        1,
-        'Language preference may provision a profile and remains observed.',
-    ),
-    ('database/users.py', 'set_user_onboarding_state', 'users', 'set'): (
-        1,
-        'Onboarding can provision a profile. Keep its current profile bootstrap contract.',
     ),
     ('database/users.py', '_read_user_subscription_and_promo_uncached._provision_default', 'users', 'set'): (
         1,
         'Subscription fallback can provision a profile, fenced transactionally against account_deletions/{uid}.',
     ),
-    ('database/users.py', 'set_user_location_context_consent', 'users', 'set'): (
-        1,
-        'Independent location consent can provision a profile and remains observed.',
-    ),
-    ('database/users.py', 'set_default_task_integration', 'users', 'set'): (
-        1,
-        'Integration preference can provision a profile and remains observed.',
-    ),
     ('database/device_pairing_state.py', 'get_or_update_device_pairing_state._mark', 'users', 'set'): (
         1,
         'Records only paired_pendants and first_device_paired_at (set-once) for pre-pairing quarantine anchor resolution; never writes account, entitlement, privacy, or deletion fields.',
-    ),
-    ('database/voice_preferences.py', 'set_assistant_voice', 'users', 'set'): (
-        1,
-        'Assistant voice metadata can provision a profile and remains observed.',
     ),
     ('database/voice_profiles.py', 'add_owner_voice_confirmation.pool_in', 'users', 'create'): (
         1,
@@ -215,6 +178,12 @@ KNOWN_RAW = {
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
     ),
     (
+        'scripts/provider_merge_emulator_test.py',
+        'test_speech_of_a_deleted_conversation_stays_held',
+        'users',
+        'set',
+    ): (1, 'Loopback-only setup and cleanup for synthetic authority fixtures.'),
+    (
         'scripts/listen_lifecycle_emulator_test.py',
         '_assert_restore_fences_fanout_until_record_registration',
         'users',
@@ -223,6 +192,10 @@ KNOWN_RAW = {
     ('scripts/listen_lifecycle_emulator_test.py', '_assert_batch_reconnect_contention', 'users', 'set'): (
         1,
         'Loopback-only setup and cleanup for synthetic authority fixtures.',
+    ),
+    ('scripts/listen_lifecycle_emulator_test.py', '_assert_projection_settlement', 'users', 'set'): (
+        1,
+        'Seeds cloud sync consent for a fresh synthetic owner in the Firestore emulator to test writer settlement.',
     ),
     ('scripts/erase_barrier_drill.py', 'seed_generation', 'account_deletions', 'delete'): (
         1,

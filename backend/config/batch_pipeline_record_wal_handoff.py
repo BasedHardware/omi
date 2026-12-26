@@ -2,6 +2,9 @@
 
 import os
 
+from config import reliability_experiments
+from config.batch_pipeline_refused_speech import go_account_selected
+
 _OFF = {'false', '0', 'off', 'no'}
 
 
@@ -43,3 +46,18 @@ def pending_limits():
         'global_bytes': max(0, int(os.getenv('RECORD_WAL_PENDING_GLOBAL_BYTES', '4294967296'))),
         'global_files': max(0, int(os.getenv('RECORD_WAL_PENDING_GLOBAL_FILES', '10000'))),
     }
+
+
+def late_session_may_act(uid: str) -> bool:
+    """Whether the full upload route may do more than refuse this account's late ``session_mismatch`` uploads.
+
+    ``early_session_conflict`` answers those uploads 409 before their files are staged, unless this is True. Any change
+    that accepts, saves or measures them must return True here for its accounts, in the same PR. Examples: #29719
+    (``RECORD_WAL_ROLLOVER_IDENTITY_ENABLED`` inside ``SYNC_RECORD_COVERAGE_RECOVERY_PERCENT``, and
+    ``RECORD_WAL_CLOSED_SETTLE_ENABLED``), or a device save widened to uploads whose device id still matches.
+    Today two act: the refused-speech count measures sampled accounts pinned to Go, and ``late_rollover_upload`` accepts
+    audio for the accounts it admits. Off the event loop only: there the first check of an account may miss its rule.
+    """
+    return go_account_selected(uid) or reliability_experiments.enabled(
+        reliability_experiments.LATE_ROLLOVER_UPLOAD_FLAG_KEY, uid
+    )

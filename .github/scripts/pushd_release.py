@@ -234,6 +234,7 @@ def serve():
 
 
 def install(digest, invoker):
+    source = subprocess.check_output(["git", "-C", CHART, "rev-parse", "--verify", "HEAD"], text=True).strip()
     subprocess.run(
         [
             "helm",
@@ -249,6 +250,8 @@ def install(digest, invoker):
             CHART + "/values-prod-serve.yaml",
             "--set-string",
             "image.digest=" + digest,
+            "--set-string",
+            "chartSourceCommit=" + source,
             "--set-string",
             r"recordProducerProofCoverage=pusher\,pushd",
             "--set",

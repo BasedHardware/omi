@@ -1,11 +1,15 @@
 """Admission protocol fencing and rollback with synthetic content identities."""
 
 import asyncio
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock
@@ -21,7 +25,7 @@ from database.sync_ledger import sync_content_ledger_ref
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.batch_pipeline_staging import artifact_id
 from database.batch_pipeline_upload_metrics import INTAKE_SILENCE_DROPS
-from utils.batch_pipeline import go_session, go_session_intake, intake, intake_silence
+from utils.batch_pipeline import backlog_release, go_session, go_session_intake, intake, intake_silence
 from utils.batch_pipeline.artifacts import ArtifactStore, ProtectionContext
 from utils.batch_pipeline.audio import audio_unit
 from utils.batch_pipeline.contracts import WorkItem, WorkResult
@@ -403,8 +407,7 @@ def test_completed_legacy_content_gets_durable_alias_without_gpu_or_redis(cohort
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('journal', [False, True], ids=['legacy-store', 'claim-fenced-store'])
-async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monkeypatch, journal):
+async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monkeypatch):
     from utils.batch_pipeline import intake
 
     store = MemoryStore()
@@ -424,10 +427,6 @@ async def test_prior_batch_receipt_or_ambiguous_error_never_selects_legacy(monke
         client_device_id=None,
         client_platform='ios',
     )
-    if journal:
-        # A namespace-cached primary could belong to a different journal claim.
-        monkeypatch.setattr(intake, 'shadow_from_env', lambda _: pytest.fail('cached a claim-scoped store'))
-        arguments['admission_store'] = store
     response = await intake.accept_upload(**arguments)
     assert response is not None and response.status_code == 409
 
@@ -771,6 +770,185 @@ def test_an_upload_with_other_waiting_work_keeps_the_plain_queued_answer(cohort,
     assert status['status'] == 'queued' and 'reason_code' not in status and status['poll_after_ms'] == 3000
 
 
+class GateStore(MemoryStore):
+    """Counts the gate reads a poll makes outside its own transaction."""
+
+    namespace = NAMESPACE
+
+    def __init__(self, gate):
+        super().__init__()
+        self.gate_reads = 0
+        self.rows['backlog_release', 'gate'] = gate
+
+    def run_read_only(self, body, *, deadline=None):
+        self.gate_reads += 1
+        return self.run(body)
+
+
+@pytest.fixture
+def release_gate(cohort, monkeypatch):
+    monkeypatch.setattr(backlog_release, '_observed', {})
+    for name in ('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED'):
+        monkeypatch.delenv(name, raising=False)
+
+    def build(state='closed', age=0, sibling='committed', fresh=False, route='provider'):
+        now = time.time()
+        store = GateStore(
+            dict(
+                state=state,
+                rate_per_hour=1,
+                reach_seconds=0,
+                window=int((now - age) // 3600),
+                tokens_used=0,
+                updated_at=now - age,
+            )
+        )
+        works, binding = proposal()
+        beside = replace(works[0], segment_id='sibling', capture_at=works[0].capture_at + 30)
+        submit(store, [works[0], beside], replace(binding, segment_ids=('segment', 'sibling')))
+        store.rows['jobs', 'segment'].update(
+            state='result_ready', fresh_capture=fresh, stt_route={'stt_route': route}, merge_pending=True
+        )
+        store.rows['jobs', 'sibling'].update(state=sibling, fresh_capture=True)
+        return store
+
+    return build
+
+
+@pytest.mark.parametrize('fresh', [False, None])
+@pytest.mark.parametrize('sibling', ['committed', 'result_ready'])
+def test_upload_behind_the_closed_release_is_asked_about_hours_later(release_gate, fresh, sibling):
+    store = release_gate(fresh=fresh, sibling=sibling)
+    before = deepcopy(store.rows)
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert 4 * 3600 * 1000 <= status['poll_after_ms'] < 6 * 3600 * 1000
+    # Phones keep their copy while the answer is `processing`, and a reason code would change what they show.
+    assert status['status'] == 'processing' and 'reason_code' not in status
+    assert status['result'] is None and status['failed_segments'] == 0 and status['errors'] == []
+    assert store.rows == before
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True) == status
+    assert store.gate_reads == 1
+
+
+@pytest.mark.parametrize('age', [0, 120])
+def test_a_held_upload_is_asked_about_every_one_to_two_hours_while_the_release_drains(release_gate, age):
+    store = release_gate(state='open', age=age)
+    before = deepcopy(store.rows)
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert 3600 * 1000 <= status['poll_after_ms'] < 2 * 3600 * 1000
+    assert status['status'] == 'processing' and 'reason_code' not in status and store.rows == before
+    # Its turn came: the same poll answers it, whatever the release does for the others.
+    store.rows['jobs', 'segment'].update(state='committed', merge_pending=False)
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] == 3000
+    assert store.gate_reads == 1
+
+
+def test_a_release_for_named_accounts_keeps_every_phone_on_the_closed_interval(release_gate):
+    store = release_gate(state='open')
+    store.rows['backlog_release', 'gate'].update(schema_version=2, mode='allowlist_only', owner_keys=['a' * 64])
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert 4 * 3600 * 1000 <= status['poll_after_ms'] < 6 * 3600 * 1000
+
+
+def test_the_long_interval_spreads_phones_and_one_phones_uploads():
+    def minutes(owner, state='closed'):
+        ids = [f'bp_{hashlib.sha256(f"{owner}/{index}".encode()).hexdigest()}' for index in range(200)]
+        return Counter(backlog_release.held_poll_ms(state, job_id) // 60_000 for job_id in ids)
+
+    one, other = minutes('one'), minutes('other')
+    assert set(one) | set(other) <= set(range(240, 360))
+    # Evenly spread, 200 uploads are two a minute. The app itself allows 18.
+    assert max(one.values()) <= 9 and len(one) >= 80
+    assert one != other
+    assert set(minutes('one', 'open')) <= set(range(60, 120)) and len(minutes('one', 'open')) >= 45
+    first_uploads = Counter(
+        backlog_release.held_poll_ms('closed', f'bp_{hashlib.sha256(str(phone).encode()).hexdigest()}') // 60_000
+        for phone in range(1200)
+    )
+    assert max(first_uploads.values()) <= 30
+
+
+@pytest.mark.parametrize('state, per_upload', [('closed', 1 / 4), ('open', 1)])
+@pytest.mark.parametrize('uploads', [200, 1200])
+def test_requests_an_hour_stay_below_one_per_held_upload(state, per_upload, uploads):
+    ids = [f'bp_{hashlib.sha256(str(index).encode()).hexdigest()}' for index in range(uploads)]
+    an_hour = sum(3600 * 1000 / backlog_release.held_poll_ms(state, job_id) for job_id in ids)
+    assert 0.6 * uploads * per_upload < an_hour < 0.9 * uploads * per_upload
+
+
+@pytest.mark.parametrize('release', ['closed', 'open'])
+def test_a_new_recording_keeps_the_ordinary_answers_while_an_old_upload_waits(release_gate, release):
+    store = release_gate(state=release)
+    works, binding = proposal('bp_new', 'new')
+    submit(store, works, replace(binding, content_id='new-content'))
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] >= 3600 * 1000
+    for state, answer in (('ready', 'queued'), ('leased', 'processing'), ('result_ready', 'processing')):
+        store.rows['jobs', 'new'].update(state=state, fresh_capture=True, stt_route={'stt_route': 'provider'})
+        status = durable_status(store, 'synthetic-owner', 'bp_new', poll=True)
+        assert (status['status'], status['poll_after_ms']) == (answer, 3000)
+
+
+def test_a_released_upload_answers_completed_even_while_the_gate_reads_closed(release_gate):
+    store = release_gate()
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] >= 4 * 3600 * 1000
+    store.rows['jobs', 'segment'].update(state='committed', merge_pending=False)
+    committed = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert committed['status'] == 'processing' and committed['poll_after_ms'] == 3000
+    store.rows['content', 'synthetic-owner/content'].update(
+        status='completed',
+        result={
+            'new_memories': ['made'],
+            'updated_memories': [],
+            'failed_segments': 0,
+            'total_segments': 2,
+            'errors': [],
+        },
+    )
+    done = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert done['status'] == 'completed' and done['poll_after_ms'] == 0
+
+
+@pytest.mark.parametrize('release', ['closed', 'open'])
+@pytest.mark.parametrize(
+    'case',
+    [
+        {'fresh': True},
+        {'route': 'parakeet'},
+        {'sibling': 'ready'},
+        {'sibling': 'leased'},
+        {'sibling': 'provider_pending'},
+    ],
+    ids=str,
+)
+def test_upload_that_can_still_move_keeps_the_ordinary_interval_without_a_gate_read(release_gate, release, case):
+    store = release_gate(state=release, **case)
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
+    assert store.gate_reads == 0
+
+
+@pytest.mark.parametrize('case', [{'age': 600}, {'state': 'open', 'age': 600}, {'state': 'unknown'}], ids=str)
+def test_a_gate_without_a_live_state_keeps_the_ordinary_interval(release_gate, case):
+    status = durable_status(release_gate(**case), 'synthetic-owner', 'bp_first', poll=True)
+    assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
+
+
+def test_an_unreadable_gate_keeps_the_ordinary_interval(release_gate, monkeypatch):
+    store = release_gate()
+    monkeypatch.setattr(store, 'run_read_only', Mock(side_effect=TimeoutError))
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
+
+
+def test_opening_the_release_shortens_the_interval_within_a_minute(release_gate, monkeypatch):
+    store = release_gate()
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] >= 4 * 3600 * 1000
+    store.rows['backlog_release', 'gate']['state'] = 'open'
+    read_at, state = backlog_release._observed[NAMESPACE]
+    monkeypatch.setitem(backlog_release._observed, NAMESPACE, (read_at - 60, state))
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] < 2 * 3600 * 1000
+
+
 @pytest.fixture
 def vad_intake(cohort, monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'local')
@@ -1097,35 +1275,6 @@ def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_le
 
 
 @pytest.mark.asyncio
-async def test_journal_claim_never_routes_a_go_pinned_owner_to_go(monkeypatch):
-    store = MemoryStore()
-    monkeypatch.setattr(intake, 'current_stage', lambda: 'dev')
-    monkeypatch.setattr(intake, 'session_log_configured', lambda: True)
-    monkeypatch.setattr(intake, 'admit_session_upload', lambda *a, **kw: pytest.fail('journal submitted to Go'))
-    monkeypatch.setattr(
-        go_session_intake, 'enroll_external_owner', lambda *a, **kw: pytest.fail('journal enrolled owner in Go')
-    )
-    response = await intake.accept_upload(
-        uid='synthetic-owner',
-        job_id='journal',
-        content_id='journal-work',
-        paths=['retained.bin'],
-        lane='backfill',
-        recording_age_seconds=60,
-        source='omi',
-        should_lock=False,
-        conversation_id=None,
-        client_device_id=None,
-        client_platform=None,
-        admission_store=store,
-        routing_pin=EnginePin('go', 7),
-    )
-    # Retryable: the journal keeps the original until a Python batch receipt exists.
-    assert response is not None and response.status_code == 503
-    assert not any(table == 'jobs' for table, _ in store.rows)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     'result',
     [
@@ -1424,8 +1573,7 @@ async def test_external_enrollment_requires_record_settlement(monkeypatch, engin
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('generation', [None, 0, 17])
-async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_intake, monkeypatch, generation):
+async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_intake, monkeypatch):
     monkeypatch.setenv('GO_BATCH_EXTERNAL_RECORD_SETTLEMENT_ENABLED', 'true')
     from utils.batch_pipeline import go_backfill
 
@@ -1442,15 +1590,9 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
     monkeypatch.setattr(go_session_intake, 'begin_go_handoff', lambda *args, **kw: EnginePin('to_go', 5))
     kwargs = upload_arguments()
     kwargs.update(content_id=content, job_id=content[:32], routing_pin=EnginePin(), decode=one_unit, vendor_table=False)
-    if generation is not None:
-        store.generation = generation
-        store.claim_token = 'b' * 32
-        store.prepare_go = lambda uid, keys: ('test-bucket', 1025)
-        kwargs.update(admission_store=store, backfill=go_backfill.Backfill(content, generation=generation))
-    else:
-        kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial'))
+    kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial', accepted_at=1791000000.5))
     durable = {'content_id': content, 'found': False}
-    sends = []
+    sends, headers = [], []
 
     def call(method, path, uid, *args, **kwargs):
         if method == 'GET':
@@ -1458,6 +1600,7 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
             return durable.copy()
         body = json.loads(args[0])
         sends.append(body)
+        headers.append(json.loads(kwargs['capture'] or b'{}'))
         durable.update(found=True, job_id='bp_go_' + body['chunk_keys'][0], segments=1)
         raise TimeoutError('synthetic lost reply')
 
@@ -1468,14 +1611,27 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
     assert sent['content_id'] == content and sent['lane'] == 'backfill'
     meta = sent['chunks'][0]['meta']
     assert meta['fresh'] is False and meta['engine_epoch'] == 5
-    if generation is None:
-        assert meta['hold_period'] == '2026-10' and meta['hold_release'] == 'trial' and meta['hold_content'] == content
-    else:
-        assert meta['journal_generation'] == generation and sent['journal_claim'] == store.claim_token
+    assert meta['hold_period'] == '2026-10' and meta['hold_release'] == 'trial' and meta['hold_content'] == content
+    assert headers[0]['hold_accepted_at'] == '2026-10-03T04:00:00.500000+00:00'
+    assert 'hold_accepted_at' not in meta  # A workerd that does not know a body field refuses the upload.
     kwargs.update(routing_pin=EnginePin('go', 5), decode=lambda _: pytest.fail('re-decoded committed work'))
     replay = await intake.accept_upload(**kwargs)
     assert replay.status_code == 202 and json.loads(replay.body)['job_id'] == durable['job_id']
     assert len(sends) == 1 and not any(table == 'jobs' for table, _ in store.rows)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('accepted_at', [1791000000.5, None])
+async def test_python_keeps_when_a_held_file_was_accepted(vad_intake, accepted_at):
+    from utils.batch_pipeline import go_backfill
+
+    store, *_ = vad_intake
+    held = go_backfill.Backfill('a' * 64, '2026-10', 'trial', accepted_at=accepted_at)
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit, backfill=held)
+    assert response.status_code == 202
+    for name in ('intakes', 'jobs'):
+        [row] = [value for (table, _), value in store.rows.items() if table == name]
+        assert row.get('held_accepted_at') == accepted_at and ('held_accepted_at' in row) is bool(accepted_at)
 
 
 @pytest.mark.parametrize('flag', [None, 'off', 'true', 'ON'])
@@ -1488,7 +1644,7 @@ def test_backfill_default_closed_and_send_time_rollback(monkeypatch, flag):
         monkeypatch.delenv('GO_BATCH_BACKFILL_ROUTE', raising=False)
     else:
         monkeypatch.setenv('GO_BATCH_BACKFILL_ROUTE', flag)
-    source = go_backfill.Backfill('a' * 64, generation=0)
+    source = go_backfill.Backfill('a' * 64)
     assert not source.enabled('synthetic-owner')
     assert go_session_intake._submit_admitted('synthetic-owner', None, 1, 'backfill', {'backfill': source}) is None
 
@@ -1569,3 +1725,67 @@ def test_native_rollback_adopts_only_exact_unbilled_submission(cohort, monkeypat
         assert outcome['outcome'] == 'busy'
         assert store.rows.get(key, {}) == before
         assert store.rows['jobs', segment]['state'] == 'record_pending'
+
+
+@pytest.mark.asyncio
+async def test_fully_overlapping_upload_never_publishes_a_chunk_anchor(vad_intake, monkeypatch):
+    from database import archive_links
+    from tests.unit.test_batch_wal_overlap import NOW, RATE, samples
+    from tests.unit.test_sync_archive_links import snapshot, bucket
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
+    from utils.batch_pipeline import archive_followup, wal_overlap
+    from utils.sync.capture import chunk_identity
+
+    store, artifacts, *_ = vad_intake
+    monkeypatch.setattr(intake.time, 'time', lambda: NOW)
+    args = {**upload_arguments(), 'client_device_id': 'device'}
+    uid = args['uid']
+    unit = audio_unit(NOW, samples(RATE, 1))
+    anchor = chunk_identity(uid, args['source'], 'device', False, NOW)
+    prior = replace(item('prior', owner=uid, capture=NOW, duration=1), conversation_id=anchor, privacy_generation=0)
+    plan = wal_overlap.IntakeOverlap(store, artifacts, uid, 'device', args['source'], False, 0, 'prior', NOW)
+    assert plan.trim(unit, 0) == [unit]
+    plan.note(prior)
+    admit(
+        store,
+        [prior],
+        ProjectionBinding(uid, 'bp_prior', 'prior', ('prior',)),
+        NOW,
+        namespace=NAMESPACE,
+        wal_overlap_commit=plan.commit,
+    )
+    monkeypatch.setattr(artifacts, 'fetch_audio', lambda _: unit.wav)
+    monkeypatch.setattr(intake, 'decode_for_intake', lambda *a, **kw: (v for v in [unit]))
+    client = StrictFirestore()
+    client.write_option = Mock(return_value=None)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', 1, raising=False)
+    ref = archive_links.pending(client, uid, args['content_id'])
+    b, blob = bucket()
+    blob.name = f'raw-mobile-batch/{uid}/synthetic'
+    blob.metadata = {}
+    client.rows[ref.path] = {'owner': uid, 'state': 'waiting', 'paths': [blob.name], 'since': 1}
+    run = store.run
+
+    def bridge(body):
+        def invoke(tx):
+            tx.client = client
+            tx.transaction = client.transaction()
+            return body(tx)
+
+        return run(invoke)
+
+    monkeypatch.setattr(store, 'run', bridge)
+    response = await intake.accept_upload(**args)
+    assert response.status_code == 200
+    assert client.rows[ref.path]['covered'] and not client.rows[ref.path]['ids']
+    archive_followup.deliver(client, b, snapshot(ref))
+    assert blob.metadata == {archive_links.UNCERTAIN: archive_links.INCOMPLETE}
+    assert any(r.get('state') == 'covered' for r in client.rows.values())
+
+
+def test_admission_records_live_overlap_without_upload_context(cohort):
+    store = MemoryStore()
+    works, binding = proposal()
+    assert submit(store, [replace(works[0], live_receipt_overlap_samples=(0, 10))], binding)['outcome'] == 'batch'
+    assert store.rows['intakes', binding.job_id]['archive_cut']
+    assert store.rows['content', f'{binding.owner_id}/{binding.content_id}']['archive_cut']

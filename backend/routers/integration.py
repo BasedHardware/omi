@@ -1,16 +1,18 @@
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Union, cast
+from typing import Any, Dict, Iterator, List, Optional, Union, cast
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-import database.apps as apps_db
 import database.conversations as conversations_db
 import utils.apps as apps_utils
+from utils.app_account_access import require_account_open_to_apps
 from utils.apps import verify_api_key
 import database.redis_db as redis_db
 from database._client import db as firestore_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.memory.memory_service import MemoryService, truncate_locked_memory_preview
 from database.redis_db import get_enabled_apps
 import database.action_items as action_items_db
@@ -34,7 +36,7 @@ from utils.notification_dispatch import (
 )
 from utils.conversations.location import get_google_maps_location
 from utils.conversations.render import redact_conversation_for_integration
-from utils.conversations import transcribing_hold
+from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.memories import process_external_integration_memory
 from utils.conversations.process_conversation import process_conversation
 from utils.conversations.search import search_conversations
@@ -48,7 +50,22 @@ logger = logging.getLogger(__name__)
 # well under that so a caller-supplied statuses list can never blow the query up into a 500.
 MAX_STATUSES_FILTER_VALUES = 20
 
+# Reads one page may spend to replace cards it had to hide, and the least rows each of the later ones asks for.
+MAX_PAGE_READS = 5
+REFILL_ROWS = 50
+
 router = APIRouter()
+
+
+@contextmanager
+def _retry_if_unreadable() -> Iterator[None]:
+    """An app must not take an unread deletion for the full text or for a shorter list."""
+    try:
+        yield
+    except ConversationMarkersUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail='Conversations temporarily unavailable', headers={'Retry-After': '2'}
+        ) from exc
 
 
 async def _resolve_geolocation(geolocation: Optional[Geolocation]) -> Optional[Geolocation]:
@@ -97,7 +114,7 @@ async def create_conversation_via_integration(
     await run_blocking(critical_executor, check_rate_limit_inline, f"{app_id}:{uid}", "integration:conversations")
 
     # Verify if the app exists
-    app = await run_blocking(db_executor, apps_db.get_app_by_id_db, app_id)
+    app = await run_blocking(db_executor, apps_utils.get_available_app_by_id, app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -105,6 +122,7 @@ async def create_conversation_via_integration(
     enabled_plugins = await run_blocking(db_executor, redis_db.get_enabled_apps, uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    await run_blocking(db_executor, require_account_open_to_apps, uid)
 
     # Check if the app has the capability external_integration > action > create_conversation
     if not apps_utils.app_can_create_conversation(app):
@@ -173,7 +191,7 @@ def create_memories_via_integration(
     check_rate_limit_inline(f"{app_id}:{uid}", "integration:memories")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -181,6 +199,7 @@ def create_memories_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability external_integration > action > create_memories / create_facts
     if not apps_utils.app_can_create_memories(app):
@@ -234,7 +253,7 @@ def get_memories_via_integration(
         raise HTTPException(status_code=403, detail="Invalid integrationAPI key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -242,6 +261,7 @@ def get_memories_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read memories
     if not apps_utils.app_can_read_memories(app):
@@ -310,7 +330,7 @@ def get_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -318,6 +338,7 @@ def get_conversations_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read conversations
     if not apps_utils.app_can_read_conversations(app):
@@ -352,22 +373,35 @@ def get_conversations_via_integration(
                 status_code=400,
                 detail="Invalid end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
             )
-    conversations_data = conversations_db.get_conversations(
-        uid,
-        limit=limit,
-        offset=offset,
-        include_discarded=include_discarded,
-        presentation=True,
-        statuses=statuses,
-        start_date=cast(Optional[datetime], start_date),
-        end_date=cast(Optional[datetime], end_date),
-    )
+    found: Dict[str, Dict[str, Any]] = {}
+    with _retry_if_unreadable():
+        for attempt in range(MAX_PAGE_READS):
+            page: Dict[str, Any] = {}
+            rows = conversations_db.get_conversations(
+                uid,
+                limit=max(limit - len(found), REFILL_ROWS) if attempt else limit,
+                offset=offset,
+                include_discarded=include_discarded,
+                presentation=True,
+                statuses=statuses,
+                start_date=cast(Optional[datetime], start_date),
+                end_date=cast(Optional[datetime], end_date),
+                cursor_page=page,
+            )
+            # A conversation stored between two reads moves the rows, so the next read can repeat one.
+            for card in media_disclosure.visible_cards(uid, rows):
+                found.setdefault(card['id'], card)
+            # An app may stop at a short page, so fill the places of hidden cards.
+            if len(found) >= limit or not page.get('has_more'):
+                break
+            offset += page['storage_rows']
 
     # Convert database conversations
     conversation_items: List[integration_models.ConversationItem] = []
-    for conv in conversations_data:
+    history = history_gate.HistoryGate(uid)
+    for conv in [*found.values()][:limit]:
         try:
-            conv = transcribing_hold.project(conv)
+            conv = history.row(transcribing_hold.project(conv))
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)
 
@@ -422,7 +456,7 @@ def search_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -430,6 +464,7 @@ def search_conversations_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read conversations
     if not apps_utils.app_can_read_conversations(app):
@@ -469,6 +504,9 @@ def search_conversations_via_integration(
                 detail="Invalid end_date format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD",
             )
 
+    history = history_gate.HistoryGate(uid)
+    start_timestamp = history.floor_timestamp(start_timestamp)
+
     # Search conversations
     search_results = search_conversations(
         query=search_request.query,
@@ -488,15 +526,19 @@ def search_conversations_via_integration(
     if conversation_ids:
         # Hydration must honour the same include_discarded the search above ran with, or a
         # discarded match is dropped here after the search window already moved past it.
-        full_conversations = conversations_db.get_conversations_by_id(
-            uid,
-            conversation_ids,
-            include_discarded=cast(bool, search_request.include_discarded),
-        )
+        with _retry_if_unreadable():
+            full_conversations = conversations_db.get_conversations_by_id(
+                uid,
+                conversation_ids,
+                include_discarded=cast(bool, search_request.include_discarded),
+            )
+            full_conversations = media_disclosure.visible_cards(uid, full_conversations)
 
     # Convert database conversations to integration model
     conversation_items: List[integration_models.ConversationItem] = []
     for conv in full_conversations:
+        if history.hides(conv):
+            continue
         try:
             redact_conversation_for_integration(conv)
             item = integration_models.ConversationItem.model_validate(conv)
@@ -552,6 +594,7 @@ def send_notification_via_integration(
     user_enabled = set(get_enabled_apps(uid))
     if app_id not in user_enabled:
         raise HTTPException(status_code=403, detail='User does not have this app installed')
+    require_account_open_to_apps(uid, 'User does not have this app installed')
 
     outcome = dispatch_notification(
         NotificationIntent.app_integration(
@@ -624,13 +667,14 @@ def get_tasks_via_integration(
     if not verify_api_key(app_id, api_key):
         raise HTTPException(status_code=403, detail="Invalid API key")
 
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     if not apps_utils.app_can_read_tasks(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read tasks")

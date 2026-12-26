@@ -107,7 +107,6 @@ def _mock_token_transport(monkeypatch, payload: dict, status_code: int = 200):
 
     real_async_client = httpx.AsyncClient
     monkeypatch.setattr(http_client, 'safe_request_targets_async', safe_targets)
-    monkeypatch.setattr(mcp_client, 'safe_request_targets_async', safe_targets)
     monkeypatch.setattr(
         mcp_client.httpx,
         'AsyncClient',

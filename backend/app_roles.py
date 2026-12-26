@@ -138,7 +138,6 @@ from routers import (
     frame_requests,
     retired_app_client_contracts,
     desktop_tts_updates,
-    scores,
     stt,
     tts,
     memory_admin,
@@ -195,7 +194,6 @@ class Mount:
 # the pre-B8 include order in main.py (asserted by the census test).
 ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(pendant_journal),
-    Mount(pendant_journal, 'stream', API_REALTIME),
     Mount(budget_choice),
     Mount(held_local_replay),
     Mount(messaging),
@@ -308,7 +306,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(advice),
     Mount(chat_sessions),
     Mount(chat_generation),
-    Mount(scores),
     Mount(stt),
     Mount(tts),
     Mount(memory_admin),

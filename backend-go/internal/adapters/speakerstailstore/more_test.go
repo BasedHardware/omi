@@ -1,7 +1,9 @@
 package speakerstailstore
 
 import (
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,20 +47,6 @@ func TestEmptyListAndDisabledRename(t *testing.T) {
 	}
 }
 
-func TestJournalOwnerIsolation(t *testing.T) {
-	b := open(t)
-	b.seed(t)
-	b.request(t, 10, registration(), "", 200, "replay")
-	b.uid += "second"
-	b.seed(t)
-	b.request(t, 11, putBody(), "", 409, "held")
-	if b.svc.packs != 0 {
-		t.Fatal("cross-owner pack")
-	}
-	b.put(t, "users/"+b.uid, row{"private_cloud_sync_enabled": false})
-	b.request(t, 9, "", "", 403, "journal_unavailable")
-}
-
 func TestLegacyRecordingCoverage(t *testing.T) {
 	b := open(t)
 	for _, id := range []string{"c", "sibling"} {
@@ -71,6 +59,51 @@ func TestLegacyRecordingCoverage(t *testing.T) {
 	}
 	b.request(t, 7, "", "", 200, "sibling")
 	b.request(t, 8, `{"voice":{"speaker_id_scope":"scope","stream_speaker":"SPEAKER_03"},"is_user":true}`, "", 200, `"coverage":"partial"`)
+}
+
+func TestSpeakerViewUsesSharedConversationCheck(t *testing.T) {
+	// A marker can carry the document id or the stored id.
+	for _, stored := range []string{"other", "older-id"} {
+		t.Run(stored, func(t *testing.T) {
+			b := open(t)
+			root := "users/" + b.uid
+			for id, storedID := range map[string]string{"c": "c", "neighbour": "neighbour", "other": stored} {
+				b.put(t, root+"/conversations/"+id, row{
+					"id": storedID, "recording_speaker_scopes": []string{"scope"}, "recording_speaker_scopes_at_creation": true,
+					"transcript_segments": []row{{"id": "l", "speaker_id_scope": "scope", "speaker": "SPEAKER_3", "text": "line of " + id}},
+				})
+			}
+			b.request(t, 7, "", "", 200, "line of other")
+			b.put(t, root+"/deleted_conversations/"+stored, row{"conversation_id": stored})
+			raw, err := json.Marshal(b.request(t, 7, "", "", 200, `"coverage":"partial"`).Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := string(raw)
+			if strings.Contains(body, "other") || !strings.Contains(body, "line of c") || !strings.Contains(body, "line of neighbour") {
+				t.Fatal("unexpected set of conversations in the view")
+			}
+			rename := `{"voice":{"speaker_id_scope":"scope","stream_speaker":"SPEAKER_03"},"is_user":true}`
+			b.request(t, 8, rename, "", 200, `"applied_count":2`)
+			if b.read(t, root+"/conversations/other")["manual_speaker_assignments"] != nil {
+				t.Fatal("unexpected edit outside the view")
+			}
+			b.put(t, root+"/conversations/c", row{"id": "older-c", "transcript_segments": []row{}})
+			b.put(t, root+"/deleted_conversations/older-c", row{"conversation_id": "older-c"})
+			b.request(t, 7, "", "", 404, "")
+			b.request(t, 8, rename, "", 404, "")
+		})
+	}
+}
+
+func TestPromptsUseSharedConversationCheck(t *testing.T) {
+	b := open(t)
+	b.seed(t)
+	b.put(t, "users/"+b.uid+"/conversations/other", row{"created_at": b.store.Clock.Now(), "transcript_segments": []row{{"id": "s", "text": "line"}}})
+	b.put(t, "users/"+b.uid+"/deleted_conversations/other", row{"conversation_id": "other"})
+	b.request(t, 2, "", "owner_excerpt=true", 200, "issued")
+	b.put(t, "users/"+b.uid+"/deleted_conversations/c", row{"conversation_id": "c"})
+	b.request(t, 2, "", "owner_excerpt=true", 200, "no_candidates")
 }
 
 func TestNewPersonAndSkip(t *testing.T) {

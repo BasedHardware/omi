@@ -73,6 +73,7 @@ func TestFramesReachEverySinkAndQueuesDrainAfterPeerClose(t *testing.T) {
 	for i := range 4 {
 		send(t, ws, audioFrame(float64(i), make([]byte, 32000)))
 	}
+	send(t, ws, audioFrame(4, make([]byte, 16000))) // the end of the recording fills no interval
 	send(t, ws, frameOf(pushd.OpSpeakerSample, `{"person_id":"p","conversation_id":"conv","segment_ids":["s"]}`))
 	// Close at once: the transcript and speaker queues have not flushed yet. Python keeps
 	// consuming after the socket ends; so must pushd.
@@ -84,8 +85,8 @@ func TestFramesReachEverySinkAndQueuesDrainAfterPeerClose(t *testing.T) {
 	if transcripts[sinkIntegrations] != 1 || transcripts[sinkTranscriptWebhook] != 1 {
 		t.Fatalf("transcripts = %v", transcripts)
 	}
-	if audio != 5 || learned != 1 {
-		t.Fatalf("audio=%d (4 webhook + 1 app) learned=%d", audio, learned)
+	if audio != 7 || learned != 1 {
+		t.Fatalf("audio=%d (4 webhook + 1 app + the end for each) learned=%d", audio, learned)
 	}
 	rec.mu.Lock()
 	memoryID := rec.transcripts[sinkIntegrations][0].MemoryID
@@ -93,7 +94,7 @@ func TestFramesReachEverySinkAndQueuesDrainAfterPeerClose(t *testing.T) {
 	if memoryID != "conv" {
 		t.Fatal("transcript must route by the session conversation id")
 	}
-	if got := value(h.m.frames.WithLabelValues("101")); got != 4 {
+	if got := value(h.m.frames.WithLabelValues("101")); got != 5 {
 		t.Fatalf("audio frames counted = %v", got)
 	}
 }

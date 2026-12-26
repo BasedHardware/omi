@@ -19,6 +19,7 @@
 schema_version: 1
 
 firestore_collections:
+  marketplace_drafts: {"retention_class": "user_data", "owner": "code", "notes": "Creator submissions retained until promotion, reversion, app deletion or account erasure (creator app holdbacks apply)"}
   users: {"retention_class": "user_data", "notes": "Canonical user accounts", "owner": "code"}
   conversations: {"retention_class": "user_data", "notes": "User conversations"}
   people: {"retention_class": "user_data", "notes": "User-defined speaker profiles"}
@@ -31,12 +32,19 @@ firestore_collections:
   photos: {"retention_class": "user_data", "notes": "User conversation photos"}
   files: {"retention_class": "user_data", "notes": "User attached files"}
   fcm_tokens: {"retention_class": "user_data", "notes": "User push notification tokens"}
-  deleted_conversations: {"retention_class": "internal_ttl:30d", "notes": "Soft-deleted conversation tombstones"}
+  deleted_conversations: {"retention_class": "user_data", "notes": "Soft-deleted conversation tombstones. Never expire: late uploads read them"}
   account_deletions: {"retention_class": "internal_ttl:90d", "notes": "Account deletion orchestration receipts", "owner": "code"}
+  account_deletion_plugin_holdbacks: {"retention_class": "user_data", "notes": "Global fail-closed holdback list of preserved plugins_data document IDs (manifest + sha256-prefix shards); holds document IDs only, no user content or account ids", "owner": "none"}
   go_session_erase_gates: {"retention_class": "internal_ttl:1d", "notes": "Go session erase gate: deleted on release; expires after 20 s and the next cleanup of the owner replaces and deletes a leftover", "owner": "code"}
   session_audio_purge_jobs: {"retention_class": "internal_ttl:2d", "notes": "Erasures a delete, a manual merge or a playable-audio save owes for audio that lands late. Holds a plain uid and conversation ids. No TTL policy: the save or its runner deletes the row, within about 25 hours, or later under a legal hold or failures. Rows outlive an account wipe until drained, because a write can land after it", "owner": "code"}
+  audio_resend: {"retention_class": "user_data", "notes": "Stretches of recorded time a phone is asked to send again: times, piece keys, session and conversation ids, no sound or words. Under users/{uid}, so the account wipe erases it; a finished stretch is removed at once"}
+  sync_archive_links: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_dev: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_local: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_offline: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
   import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state", "owner": "field:uid"}
+  conversation_search_index_jobs: {"retention_class": "user_data", "owner": "field:uid", "notes": "Pending search-index retries: account and conversation ids, no content. The worker deletes a row once the index confirms it"}
   conversation_finalization_jobs: {"retention_class": "internal_ttl:14d", "notes": "Finalization worker bookkeeping", "owner": "code"}
   processing_retry_claims: {"retention_class": "internal_ttl:7d", "notes": "Retry claim leases"}
   processing_attention_items: {"retention_class": "internal_ttl:30d", "notes": "Attention queue bookkeeping"}
@@ -62,7 +70,10 @@ firestore_collections:
   channel_capacity: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   channel_identities: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   channel_link_proofs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
-  client_telemetry_rate: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  client_telemetry_attempts: {"retention_class": "user_data", "owner": "field:owner", "notes": "Upload attempt state per account"}
+  client_telemetry_dedup: {"retention_class": "user_data", "owner": "field:owner", "notes": "Accepted event ids per account"}
+  client_telemetry_observations: {"retention_class": "user_data", "owner": "field:owner", "notes": "Raw client observations per account"}
+  client_telemetry_rate: {"retention_class": "user_data", "owner": "field:owner", "notes": "Batch rate window per account"}
   client_telemetry_signal_hour_shards: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   client_telemetry_signal_memberships: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   conversation_batch_purge_jobs: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
@@ -72,6 +83,7 @@ firestore_collections:
   counts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   csat_config: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   csat_ratings: {"retention_class": "user_data", "owner": "field:uid", "keep": ["platform", "score", "created_at"], "notes": "One rating per account and platform; the account wipe keeps the score unlinked and erases the comment"}
+  deletion_requests: {"retention_class": "user_data", "owner": "doc_id", "notes": "Mark set by Support: the owner asked for deletion and waits for it"}
   desktop_beta_admission: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_beta_breakglass_audits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_preview_manifests: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
@@ -149,6 +161,8 @@ firestore_collections:
   x_connector_users: {"retention_class": "user_data", "owner": "doc_id"}
 
 gcs_prefixes:
+  raw-mobile-batch/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
+  raw-sync/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
   merged/: {"retention_class": "internal_ttl:3d", "notes": "Derived merged audio cache (prod.json Delete 3d)"}
   playback/: {"retention_class": "internal_ttl:30d", "notes": "Derived playback audio cache (prod.json Delete 30d)"}
   chunks/: {"retention_class": "coldline:30d", "notes": "Capture audio chunks (Coldline 30d; retained until user erasure)"}

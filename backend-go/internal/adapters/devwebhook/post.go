@@ -24,8 +24,6 @@ type delivery struct {
 	target      string
 	body        []byte
 	contentType string
-	// dlqPayload is the JSON stored as the dead letter's payload; nil stores null.
-	dlqPayload  []byte
 	readMessage bool
 }
 

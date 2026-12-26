@@ -7,7 +7,6 @@ Run: bash scripts/run-plugin-notion-setup-tests.sh
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import hashlib
 import hmac
@@ -35,7 +34,7 @@ from backend.testing.plugin_transport_test_keys import K2, config_for  # noqa: E
 from backend.utils.plugin_transport import PluginTransport, authorize_app_setup, plugin_transport  # noqa: E402
 
 os.environ['PLUGIN_CREDENTIAL_STORE'] = 'redis'
-with patch('redis.Redis'):
+with patch('redis.Redis'), patch.dict(os.environ, OMI_NOTION_CRM_APP_ID='wrong-at-startup'):
     import db as plugin_db  # noqa: E402
     from oauth import conversation_created  # noqa: E402
     from oauth.client import client as notion_client  # noqa: E402
@@ -80,6 +79,10 @@ class FakeRedis:
 
     def setex(self, key, ttl, value):
         self.store[key] = (value.encode(), time.time() + ttl)
+
+    def delete(self, *keys):
+        for key in keys:
+            self.store.pop(key, None)
 
     def getdel(self, key):
         value = self.store[key][0] if self._live(key) else None
@@ -245,6 +248,18 @@ class NotionSetupAuthTests(unittest.TestCase):
         self.assertEqual(self.saved, {UID: {'key': 'token-for-code', 'db': 'database'}})
         self.assertEqual(phone.get(status_link).json(), {'is_setup_completed': True})
 
+    def test_browser_cookie_and_private_pages(self):
+        browser = self.browser()
+        page = browser.get(self.link())
+        cookie = page.headers['set-cookie']
+        self.assertTrue(cookie.startswith('__Host-omi_notion_setup='))
+        for attr in ('HttpOnly', 'Secure', 'SameSite=lax', 'Path=/'):
+            self.assertIn(attr, cookie)
+        self.assertNotIn('Domain=', cookie)
+        for response in (page, self.finish(browser, self.state(page)), browser.get(SETUP)):
+            self.assertEqual(response.headers.get('cache-control'), 'no-store')
+            self.assertEqual(response.headers.get('referrer-policy'), 'no-referrer')
+
     def test_setup_opened_twice_in_one_browser_finishes_from_the_first_page(self):
         browser = self.browser()
         first = self.state(browser.get(self.link()))
@@ -336,6 +351,8 @@ class NotionSetupAuthTests(unittest.TestCase):
             'status link': self.link(scope='status'),
             'link for another address': self.link(STATUS).replace('/setup/notion-crm', '/setup-notion-crm'),
             'unknown key': foreign,
+            'changed query': signed + '&extra=1',
+            'duplicate account': signed + f'&uid={UID}',
             'another app': PluginTransport('zapier', BASE).setup_url(SETUP, UID),
         }
         for name, url in refused.items():
@@ -377,6 +394,13 @@ class NotionSetupAuthTests(unittest.TestCase):
             self.assertEqual(page.status_code, 401)
         self.assertEqual(self.saved, {})
 
+    def test_nonce_store_unavailable_refuses_the_write(self):
+        browser = self.browser()
+        state = self.state(browser.get(self.link()))
+        with patch.object(self.redis, 'set', side_effect=RedisError('down')):
+            self.assertEqual(self.finish(browser, state).status_code, 503)
+        self.assertEqual(self.saved, {})
+
     def test_callback_rejects_forged_and_replayed_states_before_the_exchange(self):
         browser = self.browser()
         state = self.state(browser.get(self.link()))
@@ -413,8 +437,8 @@ class NotionSetupAuthTests(unittest.TestCase):
                 browser = self.browser()
                 state = self.state(browser.get(self.link()))
                 self.redis.saves_left = saves
-                with contextlib.suppress(RedisError):
-                    self.finish(browser, state)
+                page = self.finish(browser, state)
+                self.assertIn('Notion is connected' if saves else '400006', page.text)
                 self.assertEqual(self.saved[UID], expected)
 
     # --- Status ---
@@ -426,6 +450,13 @@ class NotionSetupAuthTests(unittest.TestCase):
                 query = urlsplit(url).query
                 answer = self.browser().get(f'{STATUS}?{query}')
                 self.assertEqual((answer.status_code, answer.json()), (200, {'is_setup_completed': True}))
+
+    def test_unproven_status_never_reads_storage(self):
+        wrong_account = with_uid(self.link(STATUS, uid=OTHER, scope='status'))
+        with patch.object(conversation_created, 'get_notion_crm_api_key') as read:
+            for url in (wrong_account, f'{STATUS}?uid={UID}', self.link(STATUS, scope='setup')):
+                self.assertEqual(self.browser().get(url).json(), {'is_setup_completed': True})
+            read.assert_not_called()
 
     def test_status_is_unavailable_when_the_backend_signs_with_a_key_we_lack(self):
         for kid in ('k2', 'k1'):  # a new key, and other key material under a known name

@@ -22,6 +22,7 @@ from models.pre_pairing_quarantine import (
 )
 
 __all__ = [
+    'AccountDateUnavailable',
     'DEVICE_KEY_HASH_LENGTH',
     'QUARANTINE_EXPIRES_FIELD',
     'QUARANTINE_FIELD',
@@ -40,6 +41,10 @@ __all__ = [
     'stamp_quarantine',
     'utc_datetime',
 ]
+
+
+class AccountDateUnavailable(TimeoutError):
+    """The account service did not say when the account was created. That says nothing about the account."""
 
 
 def _iter_recordings(
@@ -119,11 +124,13 @@ def resolve_pairing_anchor(
     recordings: Mapping[str, Mapping[str, Any]] | Iterable[Mapping[str, Any]] | None = None,
     device_key: str | None = None,
     firestore_client: Any = None,
+    strict: bool = False,
 ) -> datetime | None:
     """Resolve the owner's earliest safe capture anchor when untrusted recordings exist.
 
     Returns ``None`` with zero Firestore reads when ``recordings`` is provided and
-    contains no ``capture_time_trust == 'untrusted'`` rows.
+    contains no ``capture_time_trust == 'untrusted'`` rows. ``strict`` raises a failed
+    account lookup, but not one that found no account or no creation time.
     """
     if not uid:
         return None
@@ -153,7 +160,9 @@ def resolve_pairing_anchor(
 
     try:
         auth_ts = sync_capture_clock.account_created_at(uid)
-    except Exception:
+    except Exception as exc:
+        if strict and not isinstance(exc, (ValueError, sync_capture_clock.auth.UserNotFoundError)):
+            raise AccountDateUnavailable from exc
         return None
     return utc_datetime(auth_ts)
 

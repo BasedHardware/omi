@@ -135,7 +135,7 @@ class _HomeDiscoveryPromptsState extends State<HomeDiscoveryPrompts> with Widget
     final index = context.select<HomeProvider?, int?>((home) => home?.selectedIndex);
     final onHome = (index == null || index == HomeProvider.homeTab) && (ModalRoute.isCurrentOf(context) ?? true);
     final ownsPendant = context.select<DeviceProvider?, bool>((provider) {
-      final device = provider?.pairedDevice ?? SharedPreferencesUtil().btDevice;
+      final device = SharedPreferencesUtil().accountSavedDevice;
       return device.id.isNotEmpty && device.type == DeviceType.omi;
     });
     if (_flagUid != uid || (!_onHome && onHome)) {

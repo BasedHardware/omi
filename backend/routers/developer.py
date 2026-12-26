@@ -121,7 +121,9 @@ from utils.observability.firestore_request_reads import ReadComponent, read_comp
 from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
-from utils.conversations import transcribing_hold
+from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
+from utils.conversations import history_gate, transcribing_hold
+from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
 from config.home import home_transcription_presentation_gate_enabled
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
@@ -1496,11 +1498,18 @@ def ask_conversations(
         route='developer-ask',
         seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
     )
+    history = history_gate.HistoryGate(uid)
+    starts_at = history.floor_timestamp(None)
     # Exclude discarded conversations from retrieval (the search default includes
     # them), so a deleted/discarded conversation is never fed into the LLM.
     try:
         results = search_conversations(
-            uid, question, per_page=request.limit, include_discarded=False, read_budget=budget
+            uid,
+            question,
+            per_page=request.limit,
+            include_discarded=False,
+            read_budget=budget,
+            **({'start_date': starts_at} if starts_at is not None else {}),
         )
     except (ConversationSearchUnavailableError, ListReadBudgetExhausted) as exc:
         error = HTTPException(status_code=503, detail="Search temporarily unavailable")
@@ -1523,7 +1532,9 @@ def ask_conversations(
     # is_locked can lag, so a stale hit could otherwise leak a locked conversation
     # into the answer. Mirrors the post-hydration filter in /v1/conversations/search.
     raw_conversations = [
-        c for c in conversations_db.get_conversations_by_id(uid, conversation_ids) if not c.get('is_locked')
+        c
+        for c in history.rows(conversations_db.get_conversations_by_id(uid, conversation_ids))
+        if not c.get('is_locked')
     ]
     conversations = deserialize_conversations(raw_conversations)
     if not conversations:
@@ -1609,9 +1620,11 @@ def get_conversations(
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
         budget = external_lists.developer_conversation_offset_budget(request, response, offset, auth)
+        history = history_gate.HistoryGate(uid)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
-            if not home_transcription_presentation_gate_enabled()
+            # A page with hidden notes is never stored, so upgrading shows them on the next request.
+            if not home_transcription_presentation_gate_enabled() and history.cutoff() is None
             else None
         )
         if cached is not None:
@@ -1679,7 +1692,7 @@ def get_conversations(
             storage_rows = page.get('storage_rows')
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
                 offset_advance = storage_rows - (1 if over else 0)
-            conversations = conversations[:limit]
+            conversations = history.rows(conversations[:limit])
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated
@@ -2352,6 +2365,7 @@ def _ingest_conversation_from_segments(
             client_device_id=resolved_client_device_id,
             client_platform=resolved_client_platform,
             folder_id=request.folder_id,
+            private_cloud_sync_enabled=setting_at_creation(uid),
             structured=Structured(),
             external_data={
                 'from_segments_client_session_id': request.client_session_id,
@@ -2388,6 +2402,7 @@ def _ingest_conversation_from_segments(
             client_platform=resolved_client_platform,
             folder_id=request.folder_id,
             calendar_meeting_context=calendar_context,
+            private_cloud_sync_enabled=setting_at_creation(uid),
             external_data={
                 'conversation_role': request.conversation_role,
                 **({'capture_evidence': capture_evidence} if capture_evidence is not None else {}),
@@ -2488,10 +2503,13 @@ def _process_from_segments_inline(
             conversation = process_conversation(uid, language_code, create_conversation_obj, **process_kwargs)
     except Exception as error:
         provider_error = None
-        if resumable_processing and not isinstance(error, HTTPException):
+        if conversation_id and isinstance(error, ConversationMarkersUnavailable):
+            # Nobody deleted it: any client's retry resumes the kept row.
+            provider_error = retryable_processing_response('deletion_marker_unreadable')
+        elif resumable_processing and not isinstance(error, HTTPException):
             provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
         if conversation_id:
-            if resumable_processing and (provider_error is not None or is_retryable_processing_http_exception(error)):
+            if provider_error is not None or (resumable_processing and is_retryable_processing_http_exception(error)):
                 try:
                     lifecycle_service.rollback_processing_admission(uid, conversation_id)
                 except Exception:
@@ -2594,6 +2612,12 @@ def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kin
         record_product_event("conversation_created", client_kind=client_kind, app_build=app_build, uid=uid)
 
 
+def _send_uploaded_transcript(uid: str, upload: _FromSegmentsUpload, client_kind: str) -> None:
+    """On-device Mac recordings never stream, so the realtime webhook and apps get the stored upload."""
+    if upload.conversation is not None:
+        dispatch_uploaded_transcript(uid, upload.conversation, upload.request.client_session_id, client_kind)
+
+
 async def _await_from_segments(
     uid: str, request: CreateConversationFromTranscriptRequest, conversation_id: str, wait_seconds: float
 ) -> ConversationResponse:
@@ -2683,13 +2707,17 @@ async def create_conversation_from_segments_user(
             db_executor,
             partial(_hand_off_from_segments, uid, upload, client_kind=client_kind, app_build=app_build),
         )
+        await run_blocking(db_executor, _send_uploaded_transcript, uid, upload, client_kind)
     elif upload.conversation is not None:
+
+        def process_and_send() -> ConversationResponse:
+            answer = _process_from_segments_inline(uid, upload, client_kind=client_kind, app_build=app_build)
+            if answer.status != 'deleted':
+                _send_uploaded_transcript(uid, upload, client_kind)
+            return answer
+
         worker = start_background_task(
-            run_blocking(
-                from_segments_executor,
-                partial(_process_from_segments_inline, uid, upload, client_kind=client_kind, app_build=app_build),
-            ),
-            name='from_segments_processing',
+            run_blocking(from_segments_executor, process_and_send), name='from_segments_processing'
         )
         done, _ = await asyncio.wait({worker}, timeout=wait_seconds)
         if not done:
@@ -2959,6 +2987,7 @@ def update_conversation_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     if request.title is None and request.discarded is None:
         raise HTTPException(status_code=422, detail="At least one field (title or discarded) must be provided")

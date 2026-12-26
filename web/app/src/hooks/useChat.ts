@@ -7,6 +7,7 @@ import {
   clearMessages as clearMessagesApi,
   saveRealtimeMessage,
 } from '@/lib/api';
+import { cacheSession } from '@/lib/cache';
 import type { ClientMessage, MessageChunk, MessageFile } from '@/types/conversation';
 import type { ChatContextInfo } from '@/components/chat/ChatContext';
 import { useRequestOwner } from '@/hooks/useRequestOwner';
@@ -278,8 +279,10 @@ export function useChat(options: UseChatOptions = {}): UseChatReturn {
       setMessages((current) => [...current, ...optimistic]);
       setError(null);
 
+      const isCurrentSession = cacheSession();
       try {
         for (const message of optimistic) {
+          if (!isCurrentSession()) return;
           await saveRealtimeMessage({
             text: message.text,
             sender: message.sender,

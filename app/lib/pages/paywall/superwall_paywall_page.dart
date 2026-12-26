@@ -42,6 +42,7 @@ class SuperwallPaywallPage extends StatefulWidget {
     this.decline,
     this.hold,
     this.loadTimeout = const Duration(seconds: 8),
+    this.mayPresent,
   });
 
   /// The placement param a hard paywall is registered with. Each Superwall paywall on the
@@ -91,6 +92,10 @@ class SuperwallPaywallPage extends StatefulWidget {
   /// How long the paywall may load before the opener's own paywall replaces it.
   final Duration loadTimeout;
 
+  /// Asked right before the paywall is built and again right before it counts as shown. False ends
+  /// the page with [notShown]. Only Pro moments pass it; without it nothing is asked.
+  final bool Function()? mayPresent;
+
   /// What a placement is registered with: the opener, the catalog prices the paywall shows, and
   /// [hardParam] only for a paywall that opens hard (absent means the paywall shows its close control).
   @visibleForTesting
@@ -114,7 +119,7 @@ class SuperwallPaywallPage extends StatefulWidget {
     const placement = SuperwallService.checkoutAbandonedPlacement;
     if (!await SuperwallService.wouldPresent(placement, {'source': source, 'interval': 'year'})) return false;
     if (!context.mounted) return false;
-    final result = await routeToPage(context, SuperwallPaywallPage(source: source, placement: placement));
+    final result = await routeOverSuperwall(context, SuperwallPaywallPage(source: source, placement: placement));
     return result == true;
   }
 
@@ -215,6 +220,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
     final ready = offer != null && await (widget.prepare ?? SuperwallSession.readyForPaywall)(context);
     if (!mounted || !timer.isActive || _presented || _closed) return;
     if (!ready) return _notShown(SuperwallPaywallFallbackReason.notReady);
+    if (widget.mayPresent?.call() == false) return _leave();
     setState(() => _offer = offer);
   }
 
@@ -231,6 +237,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
 
   void _onPresent(int experimentId, int variantId) {
     if (!mounted || _presented || _closed) return;
+    if (widget.mayPresent?.call() == false) return _leave();
     _loadTimer?.cancel();
     setState(() {
       _presented = true;
@@ -246,11 +253,16 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
 
   void _notShown(SuperwallPaywallFallbackReason reason) {
     if (!mounted || _presented || _closed) return;
-    _loadTimer?.cancel();
     const TypedEvents().emit(SuperwallPaywallFallback(reason: reason));
+    _leave();
+  }
+
+  /// Closes the page before its paywall has shown.
+  void _leave() {
+    _loadTimer?.cancel();
     final route = ModalRoute.of(context);
-    if (_launchLifecycle != null && route != null && !route.isCurrent) {
-      // A notification can open another page while this one is loading. Leave it on top.
+    if ((_launchLifecycle != null || widget.mayPresent != null) && route != null && !route.isCurrent) {
+      // A notification or a call can open another page while this one is loading. Leave it on top.
       _closed = true;
       if (route.isActive) Navigator.of(context).removeRoute(route, SuperwallPaywallPage.notShown);
       return;
@@ -421,7 +433,10 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: Colors.white), child: _page(context));
+
+  Widget _page(BuildContext context) {
     final callbacks = SuperwallPaywallCallbacks(
       onPresent: _onPresent,
       onFinished: _onFinished,

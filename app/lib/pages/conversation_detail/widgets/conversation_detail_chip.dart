@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
+import 'package:omi/pages/conversations/widgets/quiet_status_marks.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -25,13 +27,22 @@ class ConversationDetailChip extends StatelessWidget {
   });
 
   static Widget liveStatus(BuildContext context, {required Key key, required bool paused, String length = ''}) {
-    final label = paused ? context.l10n.paused : [context.l10n.live, if (length.isNotEmpty) length].join(' · ');
+    final waiting = paused && LiveConversationPauseButton.pendingIn(context);
+    final label = waiting
+        ? context.l10n.waitingForDevice
+        : paused
+            ? context.l10n.paused
+            : [context.l10n.live, if (length.isNotEmpty) length].join(' · ');
     return Semantics(
       label: label,
       excludeSemantics: true,
       child: ConversationDetailChip(
         key: key,
-        icon: paused ? const Icon(Icons.pause_rounded) : const OmiBreathingDot(),
+        icon: waiting
+            ? const QuietSpinner(size: OmiSpinnerSize.small)
+            : paused
+                ? const Icon(Icons.pause_rounded)
+                : const OmiBreathingDot(),
         label: label,
       ),
     );
@@ -52,6 +63,8 @@ class ConversationDetailChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ink = color ?? ConversationDetailInk.words;
+    // At large text sizes one line held only the first word of the date.
+    final wraps = maxLines == null || isLargeText(context);
     return Container(
       constraints: const BoxConstraints(minHeight: 34),
       padding: EdgeInsetsDirectional.fromSTEB(startPadding, 6, 13, 6),
@@ -68,8 +81,8 @@ class ConversationDetailChip extends StatelessWidget {
             child: Text(
               label,
               style: OmiType.subhead.copyWith(color: ink, height: 1.2),
-              maxLines: maxLines,
-              overflow: maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
+              maxLines: wraps ? null : maxLines,
+              overflow: wraps ? TextOverflow.visible : TextOverflow.ellipsis,
             ),
           ),
         ],

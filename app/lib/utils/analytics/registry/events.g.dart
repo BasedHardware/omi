@@ -2871,7 +2871,17 @@ enum PaywallOpenedSource {
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
   heldAudio("held_audio"),
-  homeNextLaunch("home_next_launch");
+  homeNextLaunch("home_next_launch"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const PaywallOpenedSource(this.wireName);
   final String wireName;
 }
@@ -2889,13 +2899,15 @@ enum PaywallOpenedCurrentPlan {
 }
 
 final class PaywallOpened extends RegisteredEvent {
-  const PaywallOpened({required this.source, required this.currentPlan});
+  const PaywallOpened({required this.source, required this.currentPlan, this.hasOmi, this.omiRecording});
   final PaywallOpenedSource source;
   final PaywallOpenedCurrentPlan currentPlan;
+  final bool? hasOmi;
+  final bool? omiRecording;
   @override
   String get wireName => "Paywall Opened";
   @override
-  Map<String, Object> get properties => {"source": source.wireName, "current_plan": currentPlan.wireName};
+  Map<String, Object> get properties => {"source": source.wireName, "current_plan": currentPlan.wireName, if (hasOmi != null) "has_omi": hasOmi!, if (omiRecording != null) "omi_recording": omiRecording!};
 }
 
 enum FreeCapSheetChoiceChoice {
@@ -2965,7 +2977,17 @@ enum UpgradePlanSelectedSource {
   heldRecording("held_recording"),
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
-  heldAudio("held_audio");
+  heldAudio("held_audio"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const UpgradePlanSelectedSource(this.wireName);
   final String wireName;
 }
@@ -3037,7 +3059,17 @@ enum CheckoutOpenedSource {
   freeMinutesWarning("free_minutes_warning"),
   settings("settings"),
   mobileChat("mobile_chat"),
-  onDeviceOverflow("on_device_overflow");
+  onDeviceOverflow("on_device_overflow"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const CheckoutOpenedSource(this.wireName);
   final String wireName;
 }
@@ -3611,7 +3643,17 @@ enum PaywallVariantShownSource {
   heldRecordingDetail("held_recording_detail"),
   freeMinutesWarning("free_minutes_warning"),
   heldAudio("held_audio"),
-  homeNextLaunch("home_next_launch");
+  homeNextLaunch("home_next_launch"),
+  speakerNaming("speaker_naming"),
+  phoneCalls("phone_calls"),
+  summaryTemplate("summary_template"),
+  regenerateSummary("regenerate_summary"),
+  export("export"),
+  chatAttachment("chat_attachment"),
+  taskIntegration("task_integration"),
+  calendar("calendar"),
+  dailyRecap("daily_recap"),
+  transcriptTab("transcript_tab");
   const PaywallVariantShownSource(this.wireName);
   final String wireName;
 }
@@ -5588,4 +5630,73 @@ final class OnDeviceCapabilityObserved extends RegisteredEvent {
   String get wireName => "On Device Capability Observed";
   @override
   Map<String, Object> get properties => {"capable": capable, "monthly_cloud_minutes": monthlyCloudMinutes, "engine": engine.wireName, "blocked_reason": blockedReason.wireName, "model_state": modelState.wireName, "speech_permission": speechPermission.wireName, if (osVersion != null) "os_version": osVersion!};
+}
+
+enum PausedOmiReminderEnrolledArm {
+  control("control"),
+  test("test");
+  const PausedOmiReminderEnrolledArm(this.wireName);
+  final String wireName;
+}
+
+final class PausedOmiReminderEnrolled extends RegisteredEvent {
+  const PausedOmiReminderEnrolled({required this.arm, required this.hoursPaused, required this.notificationsAllowed});
+  final PausedOmiReminderEnrolledArm arm;
+  final int hoursPaused;
+  final bool notificationsAllowed;
+  @override
+  String get wireName => "Paused Omi Reminder Enrolled";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "hours_paused": hoursPaused, "notifications_allowed": notificationsAllowed};
+}
+
+final class PausedOmiReminderNotified extends RegisteredEvent {
+  const PausedOmiReminderNotified();
+  @override
+  String get wireName => "Paused Omi Reminder Notified";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+final class PausedOmiReminderTapped extends RegisteredEvent {
+  const PausedOmiReminderTapped();
+  @override
+  String get wireName => "Paused Omi Reminder Tapped";
+  @override
+  Map<String, Object> get properties => {};
+}
+
+enum PausedOmiReminderResumedArm {
+  control("control"),
+  test("test");
+  const PausedOmiReminderResumedArm(this.wireName);
+  final String wireName;
+}
+
+final class PausedOmiReminderResumed extends RegisteredEvent {
+  const PausedOmiReminderResumed({required this.arm, required this.notified, required this.onHome});
+  final PausedOmiReminderResumedArm arm;
+  final bool notified;
+  final bool onHome;
+  @override
+  String get wireName => "Paused Omi Reminder Resumed";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "notified": notified, "on_home": onHome};
+}
+
+enum PausedOmiReminderRecordedArm {
+  control("control"),
+  test("test");
+  const PausedOmiReminderRecordedArm(this.wireName);
+  final String wireName;
+}
+
+final class PausedOmiReminderRecorded extends RegisteredEvent {
+  const PausedOmiReminderRecorded({required this.arm, required this.hoursSinceEnrolled});
+  final PausedOmiReminderRecordedArm arm;
+  final int hoursSinceEnrolled;
+  @override
+  String get wireName => "Paused Omi Reminder Recorded";
+  @override
+  Map<String, Object> get properties => {"arm": arm.wireName, "hours_since_enrolled": hoursSinceEnrolled};
 }

@@ -8,7 +8,7 @@ from urllib.parse import urljoin
 import pycountry
 import stripe
 
-from config import prepaid_year
+from config import prepaid_year, subscription_end
 from database import redis_db
 from database.checkout_intents import AccountChanged
 from utils.checkout_guard import AlreadySubscribed, create as guarded_checkout
@@ -367,10 +367,16 @@ def cancellation_confirmed(subscription) -> bool:
 def cancel_subscription(subscription_id: str, keep_until: Optional[int] = None) -> stripe.Subscription:
     """Schedule cancellation or reread Stripe when the subscription ends during the update.
 
-    ``keep_until`` (``prepaid_year.cancel_end``) ends a prepaid year at the year's end instead of the period end."""
-    params: Dict[str, Any] = (
-        {'cancel_at': keep_until, 'proration_behavior': 'none'} if keep_until else {'cancel_at_period_end': True}
-    )
+    ``keep_until`` (``prepaid_year.cancel_end``) ends a prepaid year at the year's end instead of the period end.
+    A subscription that already ends within its paid time keeps that end: Stripe would move it to the period's
+    end, which bills the added time or cuts a prepaid year short. No proration, so an end set after the read is never billed either.
+    """
+    if keep_until is None:
+        live = stripe.Subscription.retrieve(subscription_id)
+        if subscription_end.within_paid_time(live):
+            return live
+    params: Dict[str, Any] = {'cancel_at': keep_until} if keep_until else {'cancel_at_period_end': True}
+    params['proration_behavior'] = 'none'
     try:
         subscription = stripe.Subscription.modify(subscription_id, **params)
     except stripe.InvalidRequestError as error:
@@ -700,17 +706,6 @@ def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
         for subscription in stripe.Subscription.search(query=query, limit=100).auto_paging_iter()
         if subscription.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
     ]
-
-
-def app_subscription_is_cancelable(subscription_id: str) -> bool:
-    """Read Stripe's current status for a subscription recorded at checkout."""
-    try:
-        subscription = stripe.Subscription.retrieve(subscription_id)
-    except stripe.InvalidRequestError as error:
-        if error.code == 'resource_missing' or error.http_status == 404:
-            return False
-        raise
-    return subscription.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
 
 
 def _search_escape(value: str) -> str:

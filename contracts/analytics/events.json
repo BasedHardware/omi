@@ -4310,7 +4310,17 @@
             "held_recording_detail",
             "free_minutes_warning",
             "held_audio",
-            "home_next_launch"
+            "home_next_launch",
+            "speaker_naming",
+            "phone_calls",
+            "summary_template",
+            "regenerate_summary",
+            "export",
+            "chat_attachment",
+            "task_integration",
+            "calendar",
+            "daily_recap",
+            "transcript_tab"
           ]
         },
         "currentPlan": {
@@ -4325,6 +4335,16 @@
             "architect",
             "unknown"
           ]
+        },
+        "hasOmi": {
+          "type": "bool",
+          "wire_name": "has_omi",
+          "optional": true
+        },
+        "omiRecording": {
+          "type": "bool",
+          "wire_name": "omi_recording",
+          "optional": true
         }
       },
       "consumers": [
@@ -4418,7 +4438,17 @@
             "held_recording",
             "held_recording_detail",
             "free_minutes_warning",
-            "held_audio"
+            "held_audio",
+            "speaker_naming",
+            "phone_calls",
+            "summary_template",
+            "regenerate_summary",
+            "export",
+            "chat_attachment",
+            "task_integration",
+            "calendar",
+            "daily_recap",
+            "transcript_tab"
           ]
         }
       },
@@ -4496,7 +4526,17 @@
             "free_minutes_warning",
             "settings",
             "mobile_chat",
-            "on_device_overflow"
+            "on_device_overflow",
+            "speaker_naming",
+            "phone_calls",
+            "summary_template",
+            "regenerate_summary",
+            "export",
+            "chat_attachment",
+            "task_integration",
+            "calendar",
+            "daily_recap",
+            "transcript_tab"
           ]
         },
         "provider": {
@@ -5259,7 +5299,17 @@
             "held_recording_detail",
             "free_minutes_warning",
             "held_audio",
-            "home_next_launch"
+            "home_next_launch",
+            "speaker_naming",
+            "phone_calls",
+            "summary_template",
+            "regenerate_summary",
+            "export",
+            "chat_attachment",
+            "task_integration",
+            "calendar",
+            "daily_recap",
+            "transcript_tab"
           ]
         }
       },
@@ -8724,6 +8774,118 @@
       },
       "consumers": [
         "on-device-capability"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderEnrolled",
+      "wire_name": "Paused Omi Reminder Enrolled",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "test"
+          ]
+        },
+        "hoursPaused": {
+          "type": "int",
+          "wire_name": "hours_paused"
+        },
+        "notificationsAllowed": {
+          "type": "bool",
+          "wire_name": "notifications_allowed"
+        }
+      },
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderNotified",
+      "wire_name": "Paused Omi Reminder Notified",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderTapped",
+      "wire_name": "Paused Omi Reminder Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {},
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderResumed",
+      "wire_name": "Paused Omi Reminder Resumed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "test"
+          ]
+        },
+        "notified": {
+          "type": "bool",
+          "wire_name": "notified"
+        },
+        "onHome": {
+          "type": "bool",
+          "wire_name": "on_home"
+        }
+      },
+      "consumers": [
+        "paused-pendant-reminder"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pausedOmiReminderRecorded",
+      "wire_name": "Paused Omi Reminder Recorded",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "control",
+            "test"
+          ]
+        },
+        "hoursSinceEnrolled": {
+          "type": "int",
+          "wire_name": "hours_since_enrolled"
+        }
+      },
+      "consumers": [
+        "paused-pendant-reminder"
       ],
       "correlation": null
     }

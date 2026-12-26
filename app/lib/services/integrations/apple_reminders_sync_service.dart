@@ -82,10 +82,64 @@ typedef SeenReminder = ({String id, DateTime? missingSince});
   );
 }
 
-/// What this phone's previous pass saw, for one account.
+/// The values Omi and the reminder last agreed on for each linked task: `reminder_id`, and
+/// `description`, `due_at` and `completed` as the server names them.
+typedef AgreedValues = Map<String, Map<String, dynamic>>;
+
+typedef _LastPass = ({Map<String, SeenReminder> seen, AgreedValues agreed});
+
+/// Reminders is the source of truth. A field that changed only in Omi since [agreed] goes out in
+/// `push`; any other difference comes in as `pull`, including a title with no agreed value.
+///
+/// With no agreed value, an unticked box or an absent due date in Reminders is no sign that the
+/// person cleared it, so a task that is done or dated in Omi stays that way and goes out.
+///
+/// Fields that already match are written to [agreed]. The caller adds `pull` and `push` once their
+/// writes are confirmed; until then the next pass must reach the same answer.
+@visibleForTesting
+({Map<String, dynamic> pull, Map<String, dynamic> push}) compareWithReminder({
+  required ActionItemWithMetadata task,
+  required Map<String, dynamic> status,
+  required Map<String, dynamic> agreed,
+}) {
+  final pull = <String, dynamic>{};
+  final push = <String, dynamic>{};
+  void compare(String field, Object? inOmi, Object? inReminders, bool Function(Object?, Object?) same) {
+    if (same(inOmi, inReminders)) {
+      agreed[field] = inReminders;
+    } else if (agreed.containsKey(field) && same(inReminders, agreed[field])) {
+      push[field] = inOmi;
+    } else {
+      pull[field] = inReminders;
+    }
+  }
+
+  agreed.putIfAbsent('completed', () => false);
+  agreed.putIfAbsent('due_at', () => null);
+  bool equal(Object? a, Object? b) => a == b;
+  final title = status['title'] as String? ?? '';
+  if (title.isNotEmpty) compare('description', task.description, title, equal);
+  compare('due_at', _isoUtc(task.dueAt), _isoUtc(DateTime.tryParse(status['dueDate'] as String? ?? '')), _sameDueDate);
+  compare('completed', task.completed, status['completed'] == true, equal);
+
+  // The phone can't take a due date off a reminder, so one cleared in Omi stays different.
+  if (push['due_at'] == null) push.remove('due_at');
+  return (pull: pull, push: push);
+}
+
+String? _isoUtc(DateTime? date) => date?.toUtc().toIso8601String();
+
+/// Reminders keeps whole minutes.
+bool _sameDueDate(Object? a, Object? b) {
+  if (a == null || b == null) return a == b;
+  return DateTime.parse(a as String).difference(DateTime.parse(b as String)).abs() <= const Duration(seconds: 60);
+}
+
+/// What this phone's previous pass left, for one account.
 ///
 /// Kept in the caches folder because backups leave it out: a phone restored from another phone's
-/// backup must not believe it has seen these reminders. Losing the file only means no deletes.
+/// backup must not believe it has seen these reminders. Losing the file means no deletes, and that
+/// the next pass compares without agreed values.
 class _SeenReminders {
   _SeenReminders(this._directory);
 
@@ -93,30 +147,34 @@ class _SeenReminders {
 
   Future<File> _file() async => File('${(await _directory()).path}/apple_reminders_seen.json');
 
-  Future<Map<String, SeenReminder>> load(String ownerUid) async {
+  Future<_LastPass> load(String ownerUid) async {
     try {
       final saved = jsonDecode(await (await _file()).readAsString()) as Map<String, dynamic>;
-      if (saved['owner'] != ownerUid) return {};
-      return (saved['seen'] as Map<String, dynamic>).map((task, value) {
-        final missingSince = value['missing_since'] as String?;
-        return MapEntry(task, (
-          id: value['id'] as String,
-          missingSince: missingSince == null ? null : DateTime.parse(missingSince),
-        ));
-      });
+      if (saved['owner'] != ownerUid) return (seen: <String, SeenReminder>{}, agreed: <String, Map<String, dynamic>>{});
+      return (
+        seen: (saved['seen'] as Map<String, dynamic>).map((task, value) {
+          final missingSince = value['missing_since'] as String?;
+          return MapEntry(task, (
+            id: value['id'] as String,
+            missingSince: missingSince == null ? null : DateTime.parse(missingSince),
+          ));
+        }),
+        agreed: (saved['agreed'] as Map<String, dynamic>? ?? {}).cast<String, Map<String, dynamic>>(),
+      );
     } catch (_) {
-      return {};
+      return (seen: <String, SeenReminder>{}, agreed: <String, Map<String, dynamic>>{});
     }
   }
 
-  Future<bool> save(String ownerUid, Map<String, SeenReminder> seen) async {
+  Future<bool> save(String ownerUid, _LastPass pass) async {
     try {
       final record = {
         'owner': ownerUid,
-        'seen': seen.map((task, reminder) => MapEntry(task, {
+        'seen': pass.seen.map((task, reminder) => MapEntry(task, {
               'id': reminder.id,
-              'missing_since': reminder.missingSince?.toUtc().toIso8601String(),
+              'missing_since': _isoUtc(reminder.missingSince),
             })),
+        'agreed': pass.agreed,
       };
       await (await _file()).writeAsString(jsonEncode(record), flush: true);
       return true;
@@ -142,7 +200,7 @@ class AppleRemindersSyncService {
   AppleRemindersSyncService.forTesting({
     required AppleRemindersService reminders,
     required Future<PendingSyncResponse?> Function() fetch,
-    required Future<bool> Function(List<Map<String, dynamic>>) syncBatch,
+    required Future<Set<String>> Function(List<Map<String, dynamic>>) syncBatch,
     required Future<bool> Function(String) deleteTask,
     required Directory directory,
   })  : _remindersService = reminders,
@@ -157,7 +215,7 @@ class AppleRemindersSyncService {
 
   final AppleRemindersService _remindersService;
   final Future<PendingSyncResponse?> Function() _fetch;
-  final Future<bool> Function(List<Map<String, dynamic>>) _syncBatch;
+  final Future<Set<String>> Function(List<Map<String, dynamic>>) _syncBatch;
   final Future<bool> Function(String) _deleteTask;
   final _SeenReminders _seenReminders;
 
@@ -199,11 +257,8 @@ class AppleRemindersSyncService {
     final batchUpdates = <Map<String, dynamic>>[];
 
     for (final item in pendingItems) {
-      final calendarItemId = await _remindersService.addReminder(
-        title: item.description,
-        notes: 'From Omi',
-        dueDate: item.dueAt,
-      );
+      // Finds the reminder an earlier pass made when the server never recorded it.
+      final calendarItemId = await _remindersService.exportTaskReminder(item, ownerUid: SharedPreferencesUtil().uid);
 
       if (calendarItemId != null) {
         batchUpdates.add({
@@ -233,7 +288,7 @@ class AppleRemindersSyncService {
       'titleDuePushed': 0,
       'unlinked': 0,
     };
-    if (syncedItems.isEmpty) return stats;
+    if (syncedItems.isEmpty || ownerUid.isEmpty) return stats;
 
     final mappings = <String, String>{};
     for (final item in syncedItems) {
@@ -247,104 +302,80 @@ class AppleRemindersSyncService {
     if (statuses.isEmpty) return stats;
     stats['checked'] = statuses.length;
 
-    final deleteIds = await _removedReminders(syncedItems, statuses, ownerUid);
-    stats['unlinked'] = deleteIds.length;
+    final lastPass = await _seenReminders.load(ownerUid);
+    final (:removed, :seen) = await _removedReminders(syncedItems, statuses, ownerUid, lastPass);
+    stats['unlinked'] = removed.length;
 
     final backendUpdates = <Map<String, dynamic>>[];
+    final agreed = <String, Map<String, dynamic>>{};
+    bool sameAccount() => SharedPreferencesUtil().uid == ownerUid;
 
     for (final item in syncedItems) {
-      if (item.appleReminderId == null) continue;
+      final reminderId = item.appleReminderId;
+      if (reminderId == null) continue;
+      final before = lastPass.agreed[item.id];
+      final values =
+          agreed[item.id] = before?['reminder_id'] == reminderId ? {...?before} : {'reminder_id': reminderId};
       final status = statuses[item.id];
-      if (status == null) continue;
+      if (status == null || status['exists'] != true) continue;
 
-      if (status['exists'] != true) continue;
-
-      final reminderCompleted = status['completed'] as bool? ?? false;
-      final reminderTitle = status['title'] as String? ?? '';
-      final reminderDueDateStr = status['dueDate'] as String?;
-      final reminderLastModifiedStr = status['lastModifiedDate'] as String?;
-
-      DateTime? reminderDueDate;
-      if (reminderDueDateStr != null) {
-        reminderDueDate = DateTime.tryParse(reminderDueDateStr);
+      final (:pull, :push) = compareWithReminder(task: item, status: status, agreed: values);
+      if (pull.isNotEmpty) {
+        backendUpdates.add({'id': item.id, ...pull});
+        if (pull.containsKey('completed')) stats['completionsPulled'] = stats['completionsPulled']! + 1;
+        if (pull.keys.any((field) => field != 'completed')) stats['titleDuePulled'] = stats['titleDuePulled']! + 1;
       }
-      DateTime? reminderLastModified;
-      if (reminderLastModifiedStr != null) {
-        reminderLastModified = DateTime.tryParse(reminderLastModifiedStr);
-      }
-
-      // Completion sync
-      if (reminderCompleted && !item.completed) {
-        backendUpdates.add({'id': item.id, 'completed': true});
-        stats['completionsPulled'] = stats['completionsPulled']! + 1;
-      } else if (item.completed && !reminderCompleted) {
-        await _remindersService.updateReminderById(item.appleReminderId!, completed: true);
-        stats['completionsPushed'] = stats['completionsPushed']! + 1;
-      }
-
-      // Title/due date sync (last-writer-wins)
-      final appleIsNewer =
-          reminderLastModified != null && item.updatedAt != null && reminderLastModified.isAfter(item.updatedAt!);
-
-      if (appleIsNewer) {
-        final updates = <String, dynamic>{'id': item.id};
-        if (reminderTitle.isNotEmpty && reminderTitle != item.description) {
-          updates['description'] = reminderTitle;
-        }
-        if (_dueDatesAreDifferent(item.dueAt, reminderDueDate)) {
-          updates['due_at'] = reminderDueDate?.toUtc().toIso8601String();
-        }
-        if (updates.length > 1) {
-          backendUpdates.add(updates);
-          stats['titleDuePulled'] = stats['titleDuePulled']! + 1;
-        }
-      } else if (item.updatedAt != null &&
-          (reminderLastModified == null || item.updatedAt!.isAfter(reminderLastModified))) {
-        final needsTitleUpdate = reminderTitle != item.description;
-        final needsDueUpdate = _dueDatesAreDifferent(item.dueAt, reminderDueDate);
-
-        if (needsTitleUpdate || needsDueUpdate) {
-          await _remindersService.updateReminderById(
-            item.appleReminderId!,
-            title: needsTitleUpdate ? item.description : null,
-            dueDate: needsDueUpdate ? item.dueAt : null,
-          );
-          stats['titleDuePushed'] = stats['titleDuePushed']! + 1;
-        }
+      if (push.isNotEmpty && sameAccount()) {
+        final dueAt = push['due_at'] as String?;
+        final pushed = await _remindersService.updateReminderById(
+          reminderId,
+          title: push['description'] as String?,
+          completed: push['completed'] as bool?,
+          dueDate: dueAt == null ? null : DateTime.parse(dueAt),
+        );
+        if (pushed) values.addAll(push);
+        if (push.containsKey('completed')) stats['completionsPushed'] = stats['completionsPushed']! + 1;
+        if (push.keys.any((field) => field != 'completed')) stats['titleDuePushed'] = stats['titleDuePushed']! + 1;
       }
     }
 
     await applyAppleReminderTaskMutations(
       updates: backendUpdates,
-      deleteIds: deleteIds,
-      syncBatch: _syncBatch,
-      deleteTask: (id) async => SharedPreferencesUtil().uid == ownerUid && await _deleteTask(id),
+      deleteIds: removed,
+      syncBatch: (updates) async {
+        if (!sameAccount()) return false;
+        final written = await _syncBatch(updates);
+        for (final update in updates) {
+          if (written.contains(update['id'])) agreed[update['id']]!.addAll({...update}..remove('id'));
+        }
+        return written.isNotEmpty;
+      },
+      deleteTask: (id) async => sameAccount() && await _deleteTask(id),
       refreshTaskIndex: () async => SiriIntegration.current.queueRefreshAuthoritativeTasks(expectedUid: ownerUid),
       removeFromIndex: (ids) async => SiriIntegration.current.queueDeleteMany('task', ids, expectedUid: ownerUid),
     );
+    if (sameAccount()) await _seenReminders.save(ownerUid, (seen: seen, agreed: agreed));
     return stats;
   }
 
-  Future<List<String>> _removedReminders(
+  Future<({List<String> removed, Map<String, SeenReminder> seen})> _removedReminders(
     List<ActionItemWithMetadata> tasks,
     Map<String, Map<String, dynamic>> statuses,
     String ownerUid,
+    _LastPass lastPass,
   ) async {
     final listTitles = (await _remindersService.getExistingReminders()).toSet();
-    if (ownerUid.isEmpty || !await _remindersService.hasPermission()) return const [];
+    if (SharedPreferencesUtil().uid != ownerUid || !await _remindersService.hasPermission()) {
+      return (removed: const <String>[], seen: lastPass.seen);
+    }
     final result = removedAppleReminders(
       tasks: tasks,
       statuses: statuses,
       listTitles: listTitles,
-      seen: await _seenReminders.load(ownerUid),
+      seen: lastPass.seen,
       now: clock.now(),
     );
-    return await _seenReminders.save(ownerUid, result.seen) ? result.removed : const [];
-  }
-
-  bool _dueDatesAreDifferent(DateTime? a, DateTime? b) {
-    if (a == null && b == null) return false;
-    if (a == null || b == null) return true;
-    return a.difference(b).abs() > const Duration(seconds: 60);
+    final saved = await _seenReminders.save(ownerUid, (seen: result.seen, agreed: lastPass.agreed));
+    return (removed: saved ? result.removed : const <String>[], seen: result.seen);
   }
 }

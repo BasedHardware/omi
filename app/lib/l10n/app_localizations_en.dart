@@ -3235,6 +3235,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get transcriptEditLimitReached => 'This transcript has reached its edit limit. Your change was not saved.';
+
+  @override
   String get failedToSaveCheckConnection => 'Failed to save. Please check your connection.';
 
   @override
@@ -13257,10 +13260,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Record your phone calls with Omi';
+
+  @override
   String get paywallTrialHeadline => 'Here\'s how your free trial works.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited summaries, kept forever';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited summaries, always open on Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13288,7 +13294,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Speaker names, detected automatically';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited questions, across every conversation';
+  String get paywallTrialSlideAskTitle => '1,000 questions a month, across every conversation';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Draft a follow-up email from this meeting.';
@@ -13333,7 +13339,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialProofLabel => 'What people say';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1,000 questions to Omi a month';
 
   @override
   String get paywallTrialBilledMonthly => 'Billed monthly';
@@ -14178,25 +14184,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get processingPaused => 'Processing paused. You\'ve reached this month\'s limit.';
 
   @override
-  String get processingStored =>
-      'Your recordings and transcripts are saved. Waiting recordings stay waiting until you choose to process them.';
+  String get processingStored => 'Your recordings are saved for later.';
 
   @override
-  String processingWaiting(String duration, String percent) {
-    return '$duration waiting · Process now uses about $percent% of this month';
-  }
-
-  @override
-  String processingEstimate(String hours, String percent) {
-    return 'About $hours hours of processing · $percent% of this month\'s allowance.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% of this month\'s time.';
   }
 
   @override
   String get processingNewestFirst =>
       'We\'ll process the newest recordings first, up to what fits. The rest will stay waiting.';
-
-  @override
-  String get processingAction => 'Process waiting recordings';
 
   @override
   String get processingProgress => 'Processing your waiting recordings…';
@@ -16082,6 +16079,39 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Kept safe · processing paused';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count older notes',
+      one: '1 older note',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Over 30 days old · not deleted';
+
+  @override
+  String get olderNotesTitle => 'Older than 30 days';
+
+  @override
+  String get olderNotesPlan => 'The free plan shows notes from the last 30 days. Pro shows the older ones again.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Older notes will need Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Starting $date, the free plan shows notes from the last $days days. Older notes are hidden, not deleted. Pro shows all of them again. You can export everything at any time in Settings, under $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nothing is deleted. You can export everything in Settings, under $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Taking longer than usual';
 
   @override
@@ -17772,6 +17802,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Restore didn’t finish';
 
   @override
+  String get summaryReadingTranscript => 'Reading transcript…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generating title…';
+
+  @override
+  String get summarySafeToLeave => 'Runs in background · safe to leave';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcript ready';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Title & action items';
+
+  @override
   String get freePlanPhoneOnlyDesc => 'Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.';
 
   @override
@@ -17857,16 +17902,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Upgrade for real-time cloud transcripts and speaker labels with no waiting for a charger.';
 
   @override
-  String get leadAgentTitle => 'Lead Agent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Tap your pendant and talk. $name gets what you say and replies in its own chat.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name. Anything you say before then waits for it.';
+    return '$name hasn\'t set up voice yet. Copy this prompt and paste it to $name so it can answer your pendant button.';
   }
 
   @override
@@ -18165,4 +18202,165 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'We\'ll remind you before your trial ends.';
+
+  @override
+  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'The summary changed, so your edit wasn\'t saved. Double-tap the summary to see your text.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Your choice is saved, but $appName isn\'t getting your tasks yet.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName didn\'t confirm that the update finished. Wait a moment, then try again to check its version.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi is still paused';
+
+  @override
+  String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
+
+  @override
+  String get planChangedNowMessage => 'Your new plan is active now.';
+
+  @override
+  String get planChangedAfterTrialMessage => 'Your free trial continues. Your new plan starts when it ends.';
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      'Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.';
+
+  @override
+  String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
+
+  @override
+  String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
+
+  @override
+  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+
+  @override
+  String get couldNotLoadTask => 'Couldn\'t load this task';
+
+  @override
+  String get homeLockedProcess => 'Tap to process';
+
+  @override
+  String get processingLimitReached => 'Monthly limit reached';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Process $count recordings?',
+      one: 'Process $count recording?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'About $count minutes',
+      one: 'About $count minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'About $hours hours',
+      one: 'About $hours hour',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get waitingForSound => 'Waiting for sound';
+
+  @override
+  String get pendantButtonTitle => 'Pendant Button';
+
+  @override
+  String get pendantButtonOmi => 'Omi (Default)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Answers your pendant button';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Listening';
+
+  @override
+  String get pendantButtonQueuing => 'Ready · Queuing offline';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Needs voice setup';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Set up an agent for voice…';
+
+  @override
+  String get pendantButtonSetUpHint => 'Tap an agent in this list to connect it or copy its voice setup prompt.';
+
+  @override
+  String get pendantButtonSendTest => 'Send Test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Delivered';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Delivered in $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Voice inbox not configured yet';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent not listening right now';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Wake service unavailable — try again';
+
+  @override
+  String get pendantButtonTestTimeout => 'Timed out waiting for webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL rejected';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook returned $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Too many tests. Wait a minute and try again.';
+
+  @override
+  String get pendantButtonTestFailed => 'Couldn\'t send the test. Try again.';
 }

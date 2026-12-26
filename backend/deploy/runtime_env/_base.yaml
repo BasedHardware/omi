@@ -46,6 +46,7 @@ environment_shared:
         STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
         UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
         UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+        SYNC_BACKFILL_MAX_AGE_SECONDS: {provisional: true, value: '2592000', category: rollout}
         PLAYBACK_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
         SYNC_RECORD_COVERAGE_WAIT_MEMO: {value: 'true', category: ops_kill}
         SYNC_RECORD_WAIT_MEMO_FIRST: {value: 'true', category: ops_kill}
@@ -321,9 +322,6 @@ environment_shared:
         PARAKEET_WINDOW_POST_TIMEOUT_SECONDS:
           value: '8'
           category: rollout
-        PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS:
-          value: '1.2'
-          category: reliability
         PARAKEET_WINDOW_PACE_SECONDS:
           value: '6'
           category: rollout
@@ -451,8 +449,6 @@ environment_shared:
           config_map:
             name: '{env}-omi-backend-config'
             key: MCP_RESOURCE_URL
-        REFERRAL_PUBLIC_BASE_URL:
-          category: service_discovery
         DREAM_AGENT_ELIGIBILITY:
           value: allowlist
           category: rollout
@@ -963,6 +959,7 @@ environment_shared:
           STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+          SYNC_BACKFILL_MAX_AGE_SECONDS: {provisional: true, value: '2592000', category: rollout}
           LADDER_V1_PLUS_MONTH_PRICE_ID:
             env_var: LADDER_V1_PLUS_MONTH_PRICE_ID
             provisional: true
@@ -1279,9 +1276,6 @@ environment_shared:
             value: 'on'
           MEMORY_TYPESENSE_COLLECTION:
             value: canonical_memory_atoms
-            category: memory_rollout
-          MEMORY_V3_CURSOR_SECRET_VERSION:
-            value: '{env}-v1'
             category: memory_rollout
           DREAM_AGENT_ELIGIBILITY:
             value: allowlist
@@ -2138,6 +2132,7 @@ environment_shared:
           STT_CAP_DISPATCH_LANES: {value: 'live', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+          SYNC_BACKFILL_MAX_AGE_SECONDS: {provisional: true, value: '2592000', category: rollout}
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'false', category: rollout}
           SYNC_RECORD_COVERAGE_WAIT_MEMO: {value: 'true', category: ops_kill}
           SYNC_RECORD_WAIT_MEMO_FIRST: {value: 'true', category: ops_kill}
@@ -2366,9 +2361,6 @@ environment_shared:
           MEMORY_TYPESENSE_COLLECTION:
             value: canonical_memory_atoms
             category: memory_rollout
-          MEMORY_V3_CURSOR_SECRET_VERSION:
-            value: '{env}-v1'
-            category: memory_rollout
           POSTHOG_HOST:
             category: telemetry
           BUCKET_FRAME_REQUESTS:
@@ -2431,6 +2423,17 @@ environment_shared:
             category: rollout
     jobs:
       notifications-job:
+        forbidden_env:
+        - HOSTED_PUSHER_API_URL
+        - ADMIN_KEY
+        - DEEPGRAM_API_KEY
+        - FAL_KEY
+        - GITHUB_TOKEN
+        - GROQ_API_KEY
+        - SONIOX_API_KEY
+        - STRIPE_API_KEY
+        - STRIPE_WEBHOOK_SECRET
+        - WORKFLOW_API_KEY
         flags:
           --task-timeout: 3600s
           --memory: 2Gi

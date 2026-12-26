@@ -27,7 +27,7 @@ OWNER_ITEMS_CEILING = 10
 OWNER_TURNS_CEILING = 100
 LEGACY_SWEEP_SECONDS = 900
 # Slots refill, so a sweep with one big backlog always lasts this long. It stays short because
-# the sealing, hand-off, journal and fleet-gauge steps run once per sweep (gauge alert at 900 s).
+# the sealing, hand-off and fleet-gauge steps run once per sweep (gauge alert at 900 s).
 SWEEP_SECONDS = 300
 # Keep the refresh cadence below the held-content acceptance gate's 300-second
 # maximum age, leaving 180 seconds for aggregation completion and scheduler delay.
@@ -312,9 +312,10 @@ async def sweep() -> dict:
     items_per_turn = owner_items()
     budget = sweep_seconds()
     observed_listed_at: list[float] = []
+    waiting_listed_at: list[float] = []
 
-    def observe(at: float) -> None:
-        observed_listed_at.append(at)
+    def observe(at: float, waiting: bool) -> None:
+        (waiting_listed_at if waiting else observed_listed_at).append(at)
 
     async def visit(snap: Any, turn: int) -> bool:
         """One bounded candidate batch; True when this owner can take another turn now."""
@@ -374,10 +375,7 @@ async def sweep() -> dict:
             choices = [snap for snap, more in zip(choices, results) if more]
     counts['visited'] = len(visited)
     record_owner_result('visited', len(visited))
-    if observed_listed_at:
-        publish_paid_oldest(min(observed_listed_at))
-    else:
-        publish_paid_oldest(None)
+    publish_paid_oldest(min(observed_listed_at, default=None), waiting_at=min(waiting_listed_at, default=None))
     await _settle_fleet_snapshot(snapshot_task)
     logger.info(
         'event=cap_hold_redrive outcome=complete visited=%s sealed=%s duration_seconds=%.3f choices_page=%s owner_items=%s',
@@ -388,14 +386,3 @@ async def sweep() -> dict:
         items_per_turn,
     )
     return counts
-
-
-async def sweep_with_journal():
-    from utils.batch_pipeline import pendant_journal_worker
-
-    result = await sweep()
-    try:
-        await pendant_journal_worker.sweep()
-    except Exception as error:
-        logger.warning('event=pendant_journal_sweep_deferred type=%s', type(error).__name__)
-    return result

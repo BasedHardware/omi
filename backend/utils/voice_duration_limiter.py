@@ -304,7 +304,15 @@ def read_wav_duration_ms(file_path: str) -> int | None:
             elif stream.duration is not None and stream.time_base is not None:
                 duration_s = float(stream.duration * stream.time_base)
             else:
-                return None
+                # Browsers stream WebM without a stated length: the last packet's end is the length.
+                duration_s = max(
+                    (
+                        float((packet.pts + (packet.duration or 0)) * packet.time_base)
+                        for packet in container.demux(stream)
+                        if packet.pts is not None
+                    ),
+                    default=0.0,
+                )
             if duration_s <= 0:
                 return None
             return int(duration_s * 1000)

@@ -216,7 +216,8 @@ def transcript_words(payload, duration, *, mark_fallback=False):
     """Join subword tokens, retaining their original capture-axis timestamps.
 
     ``mark_fallback`` flags every word ``speaker_fallback`` when any token lacked a
-    real vendor speaker, so a caller never treats the default label as diarization.
+    real vendor speaker, so a caller never treats the default label as diarization, and
+    gives each word the ``language`` Soniox reported for it, or None.
     """
     if not isinstance(payload, dict) or not isinstance(payload.get('tokens'), list):
         raise SonioxBatchError('invalid_response')
@@ -250,6 +251,8 @@ def transcript_words(payload, duration, *, mark_fallback=False):
             words[-1]['timestamp'][1] = max(end, words[-1]['timestamp'][1])
         else:
             words.append({'text': text.strip(), 'timestamp': [start, end], 'speaker': speaker})
+            if mark_fallback:
+                words[-1]['language'] = detected
         boundary = text[-1].isspace()
     # A nonempty transcript with missing tokens is malformed, never empty evidence.
     if not isinstance(payload.get('text'), str) or (payload['text'].strip() and not words):
@@ -306,8 +309,8 @@ def transcribe(
                         response = client.request(method, BASE_URL + path, timeout=min(20, remaining), **kwargs)
                     except AdmissionRefused:
                         raise
-                    except Exception:
-                        if guard is not None and guard.refused():
+                    except Exception as error:
+                        if guard is not None and guard.refused(error):
                             raise SonioxBatchError('admission_refused') from None
                         if (method, path) == ('POST', '/transcriptions'):
                             submitted = True
@@ -432,8 +435,8 @@ async def transcribe_async(
                             )
                 except AdmissionRefused:
                     raise
-                except Exception:
-                    if guard is not None and guard.refused():
+                except Exception as error:
+                    if guard is not None and guard.refused(error):
                         raise AdmissionRefused() from None
                     if request_started and (method, path) == ('POST', '/transcriptions'):
                         submitted = True

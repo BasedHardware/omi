@@ -1,6 +1,6 @@
 import envConfig from '@/src/constants/envConfig';
 import { markdownToPlainText } from '@/src/lib/markdown-to-plain-text.mjs';
-import { sharedApiUrl } from '@/src/lib/shared-api-url.mjs';
+import { fetchShared, sharedApiUrl } from '@/src/lib/shared-api-url.mjs';
 import { Metadata, ResolvingMetadata } from 'next';
 import { notFound } from 'next/navigation';
 import { ParamsTypes } from '@/src/types/params.types';
@@ -45,20 +45,9 @@ interface DailySummary {
   knowledge_nuggets: KnowledgeNugget[];
 }
 
-async function getSharedRecap(id: string): Promise<DailySummary | null> {
-  try {
-    const response = await fetch(
-      sharedApiUrl(envConfig.API_URL, 'v1', 'daily-summaries', id, 'shared'),
-      {
-        cache: 'no-cache',
-      },
-    );
-    if (!response.ok) return null;
-    return (await response.json()) as DailySummary;
-  } catch {
-    return null;
-  }
-}
+/** `undefined` when the share is gone; throws when it could not be read. */
+const getSharedRecap = (id: string): Promise<DailySummary | undefined> =>
+  fetchShared(sharedApiUrl(envConfig.API_URL, 'v1', 'daily-summaries', id, 'shared'));
 
 function formatDate(dateStr: string): string {
   const [year, month, day] = dateStr.split('-').map(Number);
@@ -84,7 +73,7 @@ export async function generateMetadata(
 ): Promise<Metadata> {
   const { id } = await params;
   const prevData = (await parent) as Metadata;
-  const recap = await getSharedRecap(id);
+  const recap = await getSharedRecap(id).catch(() => undefined);
 
   const title = recap ? `${recap.day_emoji} ${recap.headline}` : 'Daily Recap';
   const description = markdownToPlainText(recap?.overview) || 'A daily recap from Omi.';
@@ -93,7 +82,8 @@ export async function generateMetadata(
     title,
     metadataBase: prevData.metadataBase,
     description,
-    robots: { follow: true, index: true },
+    // A private recap that its owner sent to someone. The link works, but search must not list it.
+    robots: { index: false, follow: false },
     openGraph: {
       ...prevData.openGraph,
       title,

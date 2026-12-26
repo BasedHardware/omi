@@ -65,7 +65,7 @@ def run_claude_code_on_repo(
             )
 
             # Run Claude Code CLI
-            logger.info(f"Running Claude Code: {feature_description}")
+            logger.info(f"Running Claude Code ({len(feature_description)} chars)")
 
             # Set environment for Claude Code
             env = os.environ.copy()

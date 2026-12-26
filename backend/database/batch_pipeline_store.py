@@ -17,6 +17,7 @@ from typing import Any, Callable, Protocol, TypeVar
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
+from config.capture_retention import RETAINED_AT
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from config.batch_ready_count_cap import effective as ready_count_cap
@@ -74,6 +75,7 @@ from utils.batch_pipeline.input_retention import (
     staged_enqueue,
     sync_input_age_deleted,
 )
+from utils.conversations.recorded_time import SPAN_FIELDS
 from utils.observability.fallback import record_fallback
 
 # Every state an obligation can drain from. Assignment needs only ``pending``;
@@ -159,6 +161,10 @@ def contention_tables(view: 'FirestoreTransaction') -> tuple[str, str]:
     return ','.join(read) or 'none', ','.join(wrote) or 'none'
 
 
+def _conversation_ref(client: Any, uid: str, conversation_id: str):
+    return client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+
 class FirestoreTransaction:
     def __init__(self, client: Any, namespace: str, transaction: Any, *, read_budget=None):
         self.client = client
@@ -195,7 +201,7 @@ class FirestoreTransaction:
             return self.client.collection('users').document(key)
         if table == 'conversations':
             uid, conversation_id = key.split('/', 1)
-            return self.client.collection('users').document(uid).collection('conversations').document(conversation_id)
+            return _conversation_ref(self.client, uid, conversation_id)
         if table == 'content':
             uid, content_id = key.split('/', 1)
             return (
@@ -314,15 +320,6 @@ class FirestoreTransaction:
     def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         return self._check_privacy(uid, conversation_ids, expected_generation)
 
-    def _check_journal_generation(self, uid: str, generation: int | None) -> None:
-        """Refuse a journal job whose generation was revoked, as authorize_buffered_writes does at flush."""
-        if generation is None:
-            return
-        from database.pendant_journal_intake import check_journal_generation
-
-        self.direct_reads.add('pendant_journal_owner')
-        check_journal_generation(self.client, self.transaction, uid, generation)
-
     def _probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         self.direct_reads.add('privacy')
         return self._check_privacy(uid, conversation_ids, expected_generation, site='probe')
@@ -396,6 +393,57 @@ class FirestoreTransaction:
             self.transaction.update(self._ref(table, key), fields)
         for ref, value in self.external.values():
             self.transaction.set(ref, value)
+
+
+# Held replay joins a customer document to the same Firestore commit as its jobs.
+# These helpers require a raw Firestore transaction outside the shared job-store protocol.
+def held_replay_snapshot(tx: FirestoreTransaction, uid: str, conversation_id: str):
+    ref = _conversation_ref(tx.client, uid, conversation_id)
+    return ref.get(
+        transaction=tx.transaction,
+        field_paths=[
+            'id',
+            'owner_uid',
+            'owner_id',
+            'uid',
+            'status',
+            'deleted',
+            'sync_merged_into',
+            RETAINED_AT,
+            'has_transcript_corrections',
+            'structured.title',
+            'structured.overview',
+            'data_protection_level',
+            'local_replay_unit_ids',
+        ],
+    )
+
+
+def defer_held_rejoin(tx: FirestoreTransaction, uid: str, conversation_id: str, fields: dict) -> None:
+    # Flush performs privacy reads before staging any writes. Keep the general
+    # patch API closed and use an update (never a set) for this existing row.
+    allowed = {
+        'transcript_segments',
+        'transcript_segments_compressed',
+        'local_replay_unit_ids',
+        'structured.title',
+        'structured.overview',
+        'discarded',
+        'recording',
+        'home_hidden',
+        'home_hidden_reason',
+        'home_list_visible',
+        'has_content',
+        'summary_output_present',
+        *SPAN_FIELDS,
+        'started_at',
+        'finished_at',
+        'language',
+        'data_protection_level',
+    }
+    if fields.keys() - allowed or not fields.get('local_replay_unit_ids'):
+        raise ValueError('invalid held replay patch')
+    tx.patches['conversations', f'{uid}/{conversation_id}'] = deepcopy(fields)
 
 
 class FirestoreStore:
@@ -609,7 +657,7 @@ class FirestoreStore:
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revocation-only write, allowed after privacy rejects ordinary job writes."""
-        from database.batch_pipeline_privacy import BatchPrivacyBlocked
+        from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked
         from database.batch_pipeline_projection_protocol import normalized_binding
 
         ref = self.client.collection(f'{self.namespace}_jobs').document(segment_id)
@@ -632,12 +680,9 @@ class FirestoreStore:
                     conversation_ids=ids,
                     expected_generation=binding.privacy_generation,
                 )
-                # A revoked journal generation leaves the account privacy row unchanged.
-                if job.get('journal_generation') is not None:
-                    from database.pendant_journal_intake import check_journal_generation
-
-                    check_journal_generation(self.client, transaction, binding.owner_id, job['journal_generation'])
-            except BatchPrivacyBlocked:
+            except BatchPrivacyBlocked as error:
+                if error.reason in STRUCTURAL_REASONS:
+                    return False
                 batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})
                 return True

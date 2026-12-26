@@ -31,12 +31,36 @@ after `ensureStorageAdmission`. None of them uploads, polls or deletes on its ow
 | Native recordings (`native_recording_intake.dart`) | `audio_omibatch*` files written by iOS/Android native code | see below | see below |
 
 LittleFS multi-file sync uses a temporary packet spool while its durable WAL writer runs. It
-reserves the maximum remaining spool bytes through the same disk-admission gate before requesting
-BLE data, enforces that limit per packet, and releases the reservation after cleanup. WAL service
-startup removes leftover spool audio after a killed transfer. Spool bytes confer no custody or
-permission to delete the pendant copy. An owner-scoped pending cursor records the expected chunk
+reserves the maximum remaining spool bytes through the same disk-admission gate, and writes the spool at
+full size before requesting BLE data, so a full disk cannot interrupt a read. A link with a small MTU
+cuts the pendant's 440-byte blocks into several packets; the spool puts them back together. This firmware
+deletes a file by itself once it has sent all of it, so the spool can be the only copy: one left by a
+killed app or a full disk stays, named for its account, and is saved before the next read. Account
+deletion removes it. Spool bytes confer no custody or permission to delete the pendant copy.
+An older app version left a spool without an owner in the temporary folder. It stays there, is never
+published, and goes with any account deletion.
+A file is deleted only when exactly the listed length arrived, no block came twice in a row, a continued
+read went on in the block the last one stopped in, and the pendant sent its end byte (a timeout is not one).
+All of this is checked once more after the phone stopped listening. Otherwise what arrived is saved, nothing is deleted, and the
+next read starts at zero. A checkpoint without a version is from an app that could stop inside a block, so its
+read starts at zero too.
+Lists, reads and deletes take turns. File numbers shift after every delete, so a DELETE follows a fresh
+LIST and names a saved file by its start and size; a file that is missing there, not unique, or undated in
+a list that did not show every file, is left alone. An owner-scoped pending cursor records the expected chunk
 before index registration. After a restart, the cursor can advance only when the durable index
 and the matching file digest prove the chunk was registered.
+
+SD cards before 3.0.16 report how much they sent, not how much a phone saved, so that position is ignored.
+A read continues only from this account's own checkpoint: committed after each saved chunk, never past a
+packet that did not arrive whole, and checked by the digest of its last packet. Without one, or when
+the card says it never sent that far, it starts at 0. What is left after a checkpoint stays listed, however short.
+A read starts once nothing has arrived for half a second, so late packets of an earlier one cannot count.
+CLEAR needs exactly the size that was read, without a packet that came twice in a row or is out of number, on the link it was read on, and counts only after the pendant's 200 answer.
+
+Beside each checkpoint, `DeviceFileLog` notes which frames were saved, with their digest, and which reads
+failed. Audio that is read again is compared with it and not saved twice. A file or card that fails does not
+hold up the others. The app reads it three times, then once a day, until its size changes or a read gets
+further than all before it. A person can always ask for it.
 
 An ordinary live pendant shutdown can retain a tail even when every frame was sent over the socket.
 When automatic cloud sync is allowed, that tail joins the pending WAL queue and stays off Home's manual list.
@@ -238,10 +262,13 @@ always loads every row. `wal_working_set.dart` owns it.
 - **Row keys.** Each row keeps its `walRowKey`, rebuilt only when an identity field changes; the
   working-set load and cold reads build it on the SQLite worker. The shadow-key set is rebuilt
   only when a row joins, leaves or changes.
-- **Readers.** Local playback falls back to SQLite for rows stamped with the conversation or
-  overlapping its window. Offline Sync lists cold rows in pages of 100 below the working set, loaded
-  when the list end becomes visible, with totals and Manage Storage amounts from one summary pass
-  off the UI isolate (`SyncedHistoryPager`).
+- **Readers.** The read-only worker returns Offline Sync history and eligible playback files
+  in detached, read-only pages of at most 100, ordered by descending start and row key. Playback
+  combines all pages for the signed-in account before choosing a device and checking coverage.
+  Grouped totals and Manage Storage amounts share one cursor pass. The paced census worker
+  streams all owners' rows into reference metadata on its own read-only snapshot, keeping its
+  cancellation and directory fences. A cached true for `wal_worker_mutations_off` restores the
+  previous list reads as well as cleanup. Neither path admits history pages into custody.
 
 ## Synced retention policy
 
@@ -748,6 +775,28 @@ batch and releases the index-writer lock between batches. Pages refresh the
 snapshot under the lock only after an index revision change, retaining earlier
 references across refreshes; incomplete reference checks retain the audio and
 are reported. Empty receipt directories do not trigger an index-reference scan.
+
+A listed deleted account can be restored: on this phone, on another one or by support. So a listed
+account that signs in again keeps its recordings at launch (`readErasableAccountUids`), also after a
+sign-out (`returnedAccountUids`), and the server's deletion status settles it (`settleDeletedAccount`,
+whenever `AuthenticationProvider` reads the status: at launch, or later when the launch got no answer, at
+sign-in and after a restore):
+
+| Server's answer | What the phone does |
+|---|---|
+| Active: no deletion, or a cancelled one | Takes the account off the list and ends the in-memory fences |
+| The deletion stands | Erases the account's audio, as at launch for an account that is not signed in |
+| `billing_failed`: the account works, and its deletion may still finish | The recordings and the list stay. An erase that failed earlier is not finished any more |
+| No answer, an older server, or a value the app does not know | Nothing. The recordings and the list stay |
+
+An erase that this phone began and did not finish is finished at the next launch
+(`unfinishedAccountDeletionUid`): after a deletion on this phone, and after the server said that the deletion
+stands. It ends when the server says that the account works (active or `billing_failed`). An answer the app only
+assumed offline is kept until the status is read again. A listed account that came back and signs out, or whose
+session ends, before a clear answer keeps its recordings until it signs in again and the server answers, or until
+it is deleted on this phone again. Guard:
+`test/services/wals/restored_account_recordings_test.dart`.
+
 Unreadable, invalid, changed or unresolved index, journal, preference or consent
 sources prevent adoption. Wrong-typed or quarantined
 legacy preference inputs also make the census incomplete; recovery and support
@@ -829,8 +878,10 @@ on an explicit user action, and thousands of phone backups starved adoption.
 Timestamped reservations fsync to a device-local budget file before row admission. Each pass then
 settles its reservation to the rows it returned, so a pass stopped by a new file, a background
 transition or a skipped file costs nothing for audio that did not return. Only a crash or an
-unsuccessful save may spend budget without adoption, because rows may already be on disk. A torn budget blocks
-adoption; logout cannot clear this budget with account preferences. Each nonempty pass
+unsuccessful save may spend budget without adoption, because rows may already be on disk. A missing budget is
+created by rename. An empty, torn or invalid one is replaced the same way and counts as fully spent for every
+account on the phone, so adoption resumes a day later. An entry dated ahead of the clock blocks adoption and is
+never rewritten; logout cannot clear this budget with account preferences. Each nonempty pass
 makes one index save. Generation, foreground, admission, kill switch, references,
 source metadata, file size and mtime/ctime are rechecked before committing rows.
 An unsuccessful save rolls back unpublished rows by object identity within the
@@ -865,8 +916,11 @@ supported pass. The automatic drain excludes
 held pending rows; a clean-phone plain `miss` follows the existing automatic
 drain. Normal server confirmation and retention govern uploaded copies.
 
-PostHog `orphan_audio_recovery_off` is a kill switch: only true stops recovery;
-unknown/false keeps it on. This is safe to default on because adoption preserves
+Recovery starts only after the server allows it: `orphan_audio_recovery_on` must
+read true and the kill switch `orphan_audio_recovery_off` must not. Flags not
+loaded, a failed request, a missing key or an error keep recovery off, and a pass
+that is off reads no recording, writes no row and leaves the budget file alone.
+Reclaim keeps its own switch. Adoption preserves
 all bytes, a foreign-account trace retains, local-only history/choices preserve a
 hold, and held rows cannot automatically upload. Local caps bound the backlog;
 existing server backfill pacing bounds processed-speech cost. This stage makes no storage
@@ -921,7 +975,7 @@ there is no startup census, separate timer, uploader or UI.
 A complete #25573 census reserves every file named by every current/backup/tmp/quarantined
 index generation, live/retired/foreign/held memory row, live receipt sidecar, ring
 checkpoint/download receipt, batch journal, native owner receipt and legacy file/job
-preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The separate
+preference. Every owner in `wal_index.sqlite` and its pendant checkpoints counts. The legacy
 `omi-pendant-v1.sqlite` stores active and stored packets inline, with no external file references.
 Neither database nor its companion files can be candidates. Working `.part`,
 `.torn`, `omibatch`, `omilocked` and `omimobilebatch` files stay intact. The filename capture time

@@ -191,9 +191,12 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   /// a Wi-Fi or charger wait is kept because its retry downloads whatever the choice is then.
   Future<void> _check(AsrModelSpec? spec, {required bool keepFailure}) async {
     _statusFor = _keyOf(spec);
+    final installed = spec != null && await _isInstalled(spec);
+    // A download that started while the disk was read is the newer answer.
+    if (_isDownloading) return;
     if (spec == null) {
       _set(const OnDeviceModelStatus(phase: OnDeviceModelPhase.unsupported, sizeBytes: 0));
-    } else if (await _isInstalled(spec)) {
+    } else if (installed) {
       _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.installed, sizeBytes: spec.sizeBytes));
     } else if ((keepFailure && _status.phase == OnDeviceModelPhase.failed) || _waiting != null) {
       // Keep the failure, or the Wi-Fi/charger wait, visible; only the size follows the choice.
@@ -316,21 +319,28 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     _waiting = null;
   }
 
+  bool get _isDownloading => _status.phase == OnDeviceModelPhase.downloading;
+
   @override
   Future<void> download({required bool wifiOnly}) async {
-    if (_status.phase == OnDeviceModelPhase.downloading) return;
+    if (_isDownloading) return;
     final spec = (await _resolve()).spec;
     if (spec == null) return refresh();
     if (await _isInstalled(spec)) {
       _stopWaiting();
       return refresh();
     }
-    if (wifiOnly && !(await _checkConnectivity()).contains(ConnectivityResult.wifi)) {
+    final waitForWifi = wifiOnly && !(await _checkConnectivity()).contains(ConnectivityResult.wifi);
+    final waitForCharger = !waitForWifi && _readSettings().chargingOnlyDownload && !(await _power.read()).isCharging;
+    // Another tap or the runner can have started the download during the checks above, and two of them
+    // would write the same partial files. Nothing is awaited between here and the downloading phase.
+    if (_isDownloading) return;
+    if (waitForWifi) {
       _waitAndRetry(wifiOnly: wifiOnly);
       _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.waitingForWifi, sizeBytes: spec.sizeBytes));
       return;
     }
-    if (_readSettings().chargingOnlyDownload && !(await _power.read()).isCharging) {
+    if (waitForCharger) {
       _waitAndRetry(wifiOnly: wifiOnly);
       _set(OnDeviceModelStatus(
           phase: OnDeviceModelPhase.notDownloaded, sizeBytes: spec.sizeBytes, waitingForCharger: true));

@@ -483,6 +483,28 @@ def render_prod(*extra):
     )
 
 
+def test_chart_source_commit_only_adds_workload_and_pod_annotations():
+    source = '1' * 40
+    key = 'omi.ai/chart-source-commit'
+    original = render_prod()
+    stamped = render_prod('--set-string', f'chartSourceCommit={source}')
+    assert original.returncode == stamped.returncode == 0, stamped.stderr
+    docs = list(yaml.safe_load_all(stamped.stdout))
+    names = set()
+    for doc in docs:
+        if not doc or doc['kind'] not in ('Deployment', 'CronJob'):
+            continue
+        names.add(doc['metadata']['name'])
+        job = doc['spec'].get('jobTemplate', doc)
+        for obj in (doc, job['spec']['template']):
+            metadata = obj['metadata']
+            assert metadata['annotations'].pop(key) == source
+            if not metadata['annotations']:
+                del metadata['annotations']
+    assert {'synthetic-worker', 'synthetic-worker-t4', 'record-seal-worker', 'record-seal-repair'} <= names
+    assert docs == list(yaml.safe_load_all(original.stdout))
+
+
 def by_name(docs, kind):
     return {d['metadata']['name']: d for d in docs if d['kind'] == kind}
 
@@ -501,6 +523,29 @@ def test_production_projection_jobs_discover_regional_audio_without_assigning_wr
         assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED'] == 'true'
         assert env['AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT'] == '0'
         assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '0'
+
+
+def test_every_batch_container_names_the_private_archive_bucket():
+    projection = ('-f', str(CHART / 'prod_projection_jobs_values.yaml'))
+    dev = (
+        '-f',
+        str(CHART / 'dev_omi_batch-pipeline-worker_values.yaml'),
+        '--set-string',
+        'image.digest=sha256:' + 'b' * 64,
+    )
+    for result, expected in ((render_prod(*projection), 7), (render(*dev), 1)):
+        assert result.returncode == 0, result.stderr
+        checked = 0
+        for doc in yaml.safe_load_all(result.stdout):
+            if not doc or doc['kind'] not in ('Deployment', 'CronJob'):
+                continue
+            spec = doc['spec'] if doc['kind'] == 'Deployment' else doc['spec']['jobTemplate']['spec']
+            for container in spec['template']['spec']['containers']:
+                env = [(entry['name'], entry.get('value')) for entry in container['env']]
+                if any(name == 'BUCKET_BATCH_PIPELINE' for name, _ in env):
+                    assert env.count(('BUCKET_PRIVATE_CLOUD_SYNC', 'omi-private-cloud-sync')) == 1, doc['metadata']
+                    checked += 1
+        assert checked >= expected
 
 
 def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
@@ -1135,7 +1180,10 @@ def test_worker_dispatch_rollout_defaults_are_dark_and_live_only(environment):
     env = {row['name']: row.get('value') for row in deployment['spec']['template']['spec']['containers'][0]['env']}
     assert env['STT_CAP_DISPATCH_ENFORCEMENT'] == 'false'
     assert 'LADDER_V1_BUDGET_ENFORCEMENT_ENABLED' not in env
-    assert env['STT_CAP_DISPATCH_COHORT'] == (None if environment == 'prod' else '')
+    if environment == 'prod':
+        assert 'STT_CAP_DISPATCH_COHORT' not in env
+    else:
+        assert env['STT_CAP_DISPATCH_COHORT'] == ''
     assert env['STT_CAP_DISPATCH_LANES'] == 'live'
 
 
@@ -1542,7 +1590,7 @@ def live_primary(live_env=None):
     return primary
 
 
-def render_with_live(tmp_path, *arguments, primary=None):
+def render_with_live(tmp_path, *arguments, primary=None, upgrade=False):
     """Render a copy of the chart whose cluster lookup sees `primary` as the live synthetic-worker."""
     chart = tmp_path / 'chart'
     shutil.copytree(CHART, chart)
@@ -1552,6 +1600,15 @@ def render_with_live(tmp_path, *arguments, primary=None):
         '{{- if eq .name "synthetic-worker" -}}{{- "' + payload + '" | b64dec -}}'
         '{{- else -}}{}{{- end -}}{{- end -}}\n'
     )
+    if upgrade:
+        # Use the same fixture for the per-instance lookup as for the canary's source.
+        deployment = chart / 'templates' / 'deployment.yaml'
+        deployment.write_text(
+            deployment.read_text().replace(
+                'lookup "apps/v1" "Deployment" .Release.Namespace .instance.name',
+                'include "batch-pipeline-worker.liveDeployment" (dict "name" .instance.name) | fromYaml',
+            )
+        )
     helm = shutil.which('helm')
     if helm is None:
         pytest.skip('Helm unavailable; render check runs on the packaging host')
@@ -1569,6 +1626,7 @@ def render_with_live(tmp_path, *arguments, primary=None):
             'image.digest=sha256:' + 'b' * 64,
             '--set',
             'borrowedNodePools.enabled=true',
+            *(['--is-upgrade'] if upgrade else []),
             *arguments,
         ],
         capture_output=True,
@@ -1578,6 +1636,39 @@ def render_with_live(tmp_path, *arguments, primary=None):
 
 def env_by_name(deployment):
     return {entry['name']: entry for entry in deployment['spec']['template']['spec']['containers'][0]['env']}
+
+
+def test_prod_upgrade_keeps_worker_references_and_stamps_chart_source(tmp_path):
+    source = 'c' * 40
+    primary = live_primary(
+        {
+            **LIVE_PRIMARY_ENV,
+            'STT_CAP_DISPATCH_COHORT': {'valueFrom': {'secretKeyRef': {'name': 'private', 'key': 'scope'}}},
+        }
+    )
+    by_key = env_by_name(primary)
+    by_key['SONIOX_API_KEY']['valueFrom']['secretKeyRef']['name'] = 'rotated-secret'
+    flag = by_key['BATCH_PULL_MULTI_LEASE_ENABLED']
+    del flag['value']
+    flag['valueFrom'] = {'configMapKeyRef': {'name': 'cfg', 'key': 'on'}}
+
+    result = render_with_live(tmp_path, '--set-string', f'chartSourceCommit={source}', primary=primary, upgrade=True)
+    assert result.returncode == 0, result.stderr
+    deployments = by_name([doc for doc in yaml.safe_load_all(result.stdout) if doc], 'Deployment')
+    worker = deployments['synthetic-worker']
+    for obj in (worker, worker['spec']['template']):
+        assert obj['metadata']['annotations']['omi.ai/chart-source-commit'] == source
+    rendered = worker['spec']['template']['spec']['containers'][0]['env']
+    assert len(rendered) == len(by_key)  # No duplicate literals alongside references.
+    assert env_by_name(worker) == by_key
+    assert 'STT_CAP_DISPATCH_COHORT' not in env_by_name(deployments['synthetic-worker-t4'])
+
+
+def test_prod_upgrade_refuses_a_literal_live_cohort(tmp_path):
+    primary = live_primary({**LIVE_PRIMARY_ENV, 'STT_CAP_DISPATCH_COHORT': {'value': 'private-sentinel'}})
+    result = render_with_live(tmp_path, primary=primary, upgrade=True)
+    assert result.returncode != 0 and 'literal live cohort' in result.stderr
+    assert 'private-sentinel' not in result.stderr + result.stdout
 
 
 def test_cpu_canary_ships_off_in_every_environment():

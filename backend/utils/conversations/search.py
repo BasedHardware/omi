@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 from itertools import islice
 from typing import Any, Callable, Dict, Iterable, List, Optional, cast
@@ -14,7 +15,14 @@ from database.conversation_scan import SPEAKER_BROWSE_BATCH, SPEAKER_BROWSE_SCAN
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
-from utils.retrieval.lexical_recall import Document, QueryPlan, plan_query, rank_documents, recall_documents
+from utils.retrieval.lexical_recall import (
+    PLAIN_SEARCH_CUTOFF_MS,
+    Document,
+    QueryPlan,
+    plan_query,
+    rank_documents,
+    recall_documents,
+)
 from utils.share_links import accepted_share_hosts, share_base_url
 
 logger = logging.getLogger(__name__)
@@ -286,6 +294,7 @@ def browse_conversations_by_speaker(
     include_discarded: bool = False,
     budget: Optional[ListReadBudget] = None,
     can_recover_locked: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    on_first_match: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """Return one page of the newest conversations that contain ``speaker_id``.
 
@@ -322,6 +331,8 @@ def browse_conversations_by_speaker(
                     continue
                 if row.get('is_locked') and not (can_recover_locked and can_recover_locked(row)):
                     continue
+                if not matches and on_first_match is not None:
+                    on_first_match()
                 matches.append(row)
             if len(rows) < request_size:
                 exhausted = True
@@ -404,6 +415,7 @@ def search_conversations(
             'sort_by': 'created_at:desc',
             'per_page': per_page,
             'page': page,
+            'search_cutoff_ms': PLAIN_SEARCH_CUTOFF_MS,
         }
 
         search_client = _get_typesense_search_client(read_budget) if read_budget is not None else client
@@ -411,6 +423,8 @@ def search_conversations(
             Dict[str, Any],
             search_client.collections['conversations'].documents.search(search_parameters),
         )  # type: ignore[reportUnknownMemberType]  # typesense client untyped
+        if results.get('search_cutoff') is True:
+            raise ConversationSearchUnavailableError('Typesense search timed out in the index')
         memories: List[Dict[str, Any]] = []
         hits = results.get('hits', [])
         for item in hits:
@@ -462,6 +476,20 @@ def search_conversations(
         raise Exception("Failed to search conversations") from e
 
 
+# One keyword lookup's time in the index, whoever asks. A retry would put the same work on a
+# node that is already behind.
+KEYWORD_READ_SECONDS = 5.0
+
+
+def keyword_read_budget() -> ListReadBudget:
+    return ListReadBudget(deadline_monotonic=time.monotonic() + KEYWORD_READ_SECONDS)
+
+
+def keyword_search_client() -> Any:
+    """A read client for one keyword lookup outside this module."""
+    return _get_typesense_search_client(keyword_read_budget())
+
+
 _RECALL_FIELDS = (
     'id,created_at,is_locked,pre_pairing_quarantined,home_hidden_reason,structured.title,structured.overview'
 )
@@ -474,7 +502,14 @@ def _index_field(document: Dict[str, Any], name: str) -> str:
 
 
 def _recall_conversation_ids(
-    uid: str, plan: QueryPlan, *, limit: int, page: int, start_date: Optional[int], end_date: Optional[int]
+    uid: str,
+    plan: QueryPlan,
+    *,
+    limit: int,
+    page: int,
+    start_date: Optional[int],
+    end_date: Optional[int],
+    read_budget: ListReadBudget,
 ) -> List[str]:
     """Relevance-ranked ids; the same owner, date, lock and quarantine rules as ``search_conversations``."""
     filter_by = f'userId:={uid} && discarded:=false'
@@ -484,13 +519,12 @@ def _recall_conversation_ids(
         filter_by += f' && created_at:<={end_date}'
     page, limit = clamp_conversation_search_pagination(page, limit)
     rows = recall_documents(
-        client,
+        _get_typesense_search_client(read_budget),
         'conversations',
         plan,
         query_by='structured.title,structured.overview',
         filter_by=filter_by,
         include_fields=_RECALL_FIELDS,
-        want=page * limit,
     )
     documents = [
         Document(
@@ -514,23 +548,28 @@ def keyword_search_conversation_ids(
     *,
     page: int = 1,
     raise_on_error: bool = False,
+    read_budget: Optional[ListReadBudget] = None,
 ) -> List[str]:
     """Typesense keyword search returning only conversation ids, for hybrid (keyword + vector) retrieval.
 
     Ranked by relevance; an empty list means no title or overview covers enough of the query.
     OMI_LEXICAL_RECALL_ENABLED=false restores one newest-first search.
     Fail-open by default; raise_on_error lets chat disclose keyword degradation.
+    One budget bounds ranked and plain searches together, without SDK retries.
     """
     if not query.strip():
         return []
+    read_budget = read_budget or keyword_read_budget()
 
     plan = plan_query(query) if lexical_recall_enabled() else None
     if plan:
         try:
-            return _recall_conversation_ids(uid, plan, limit=limit, page=page, start_date=start_date, end_date=end_date)
+            return _recall_conversation_ids(
+                uid, plan, limit=limit, page=page, start_date=start_date, end_date=end_date, read_budget=read_budget
+            )
         except Exception as e:
             logger.warning("ranked conversation keyword search failed uid=%s error_type=%s", uid, type(e).__name__)
-            if _is_typesense_transient_error(e):
+            if isinstance(e, ListReadBudgetExhausted) or _is_typesense_transient_error(e):
                 # The index is down, so a second search would only double the wait.
                 if raise_on_error:
                     raise ConversationSearchUnavailableError("Keyword index unavailable") from e
@@ -548,6 +587,7 @@ def keyword_search_conversation_ids(
             include_discarded=False,
             start_date=start_date,
             end_date=end_date,
+            read_budget=read_budget,
         )
         items: List[Dict[str, Any]] = results.get('items', [])
         return [str(item['id']) for item in items if item.get('id')]

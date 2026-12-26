@@ -202,7 +202,9 @@ def _is_sha256(value: object) -> bool:
     return isinstance(value, str) and _SHA256.fullmatch(value) is not None
 
 
-def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, strict_s1=False, receipt=None):
+def _manifest(
+    bucket, uid, cid, media, listed, budget, *, positions=False, strict_s1=False, receipt=None, evidence=None
+):
     before = listed.metadata or {}
     live = media.metadata or {}
     pcm = positions and live.get('codec') == 'pcm16' and live.get('format') == 'pcm16le'
@@ -274,7 +276,9 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, stric
     ):
         raise ValueError('inconsistent S1 capture')
     # Never drop a diagnostic frame from the source uniqueness check.
-    total = validate_frames(frames, rate, allow_empty=not framed and not strict_s1)
+    total = validate_frames(
+        frames, rate, allow_empty=not framed and not strict_s1, overlaps=None if evidence is None else evidence.overlaps
+    )
     if receipt is not None and (
         (receipt['sample_rate'], receipt['samples']) != (rate, total)
         or (framed and capture.get('frame_schema') != FRAME_SCHEMA)
@@ -294,6 +298,8 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, stric
         cursor += length
         samples = frame['samples']
         if not pcm and not framed and samples == 0:
+            if evidence is not None:
+                evidence.empty.add(digest)
             continue
         if not 0 < samples <= rate * 120 // 1000:
             raise ValueError('invalid frame duration')
@@ -492,13 +498,36 @@ def _regional_packs(uid, cid, regional, receipts, media, manifests):
     return packs
 
 
+def pack_span(media) -> tuple[int, int] | None:
+    """When a listed pack was captured, in ticks of the server clock; None if its metadata does not say."""
+    listed = media.metadata or {}
+    try:
+        start, end = tick(float(listed['capture_start'])), tick(float(listed['capture_end']))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (start, end) if start < end else None
+
+
 def read_opus_manifest_inventory(
-    uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS, max_workers=4, strict_s1=False
+    uid,
+    cid,
+    budget,
+    *,
+    versions=None,
+    max_listed=MAX_PACKS,
+    max_packs=MAX_PACKS,
+    max_workers=4,
+    strict_s1=False,
+    first: tuple[Callable[[int, int], bool], Callable[[], bool]] | None = None,
+    evidence=None,
 ):
     """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects.
 
     Same sources and order as ``raw_audio_read.list_packs``: the shared archive, then committed regional packs.
     Both share ``budget`` and the object caps, and a failed read of either raises.
+
+    With ``first``, (whether a pack of this time comes first, whether those are enough), the others are read only if they
+    are not. A pack of an unknown time could belong to them, so then all are read at once.
     """
     bucket = get_private_cloud_sync_bucket()
 
@@ -539,17 +568,29 @@ def read_opus_manifest_inventory(
 
     def read(item, manifest, receipt):
         source = _regional_bucket(item) or bucket
-        return _manifest(source, uid, cid, item, manifest, budget, strict_s1=strict_s1, receipt=receipt)
+        return _manifest(
+            source, uid, cid, item, manifest, budget, strict_s1=strict_s1, receipt=receipt, evidence=evidence
+        )
 
     runs = []
-    for (item, manifest, _), run in zip(packs, run_all([functools.partial(read, *pack) for pack in packs])):
-        if not run:
-            continue
-        runs.append(run)
-        if versions is not None:
-            versions.append((item, manifest, run))
-    if not runs:
-        return [], False
+
+    def read_manifests(chosen):
+        for (item, manifest, _), run in zip(chosen, run_all([functools.partial(read, *pack) for pack in chosen])):
+            if not run:
+                continue
+            runs.append(run)
+            if versions is not None:
+                versions.append((item, manifest, run))
+
+    spans = [span for item, _, _ in packs if (span := pack_span(item))]
+    if first is None or len(spans) < len(packs):
+        read_manifests(packs)
+    else:
+        comes_first, enough = first
+        chosen = [comes_first(*span) for span in spans]
+        read_manifests([pack for pack, now in zip(packs, chosen) if now])
+        if not enough():
+            read_manifests([pack for pack, now in zip(packs, chosen) if not now])
     return sorted(runs, key=lambda run: run[0].start), False
 
 

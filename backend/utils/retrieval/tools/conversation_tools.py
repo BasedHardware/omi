@@ -2,7 +2,7 @@
 Tools for accessing user conversations.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple, cast
 import contextvars
 import threading
@@ -17,6 +17,7 @@ from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
 from database.auth import get_user_name
 from models.other import Person
+from utils.conversations import history_gate
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.mcp_transcript_search import (
     ChatTranscriptSearch,
@@ -84,7 +85,7 @@ def _scoped_conversation_fetch(
     # Prefer get_conversations_by_id so missing stored `id` is backfilled from the doc key
     # (same as list/search hydration); get_conversation alone can silently drop those rows.
     convs = conversations_db.get_conversations_by_id(uid, [conversation_id], include_discarded=True)
-    conv = convs[0] if convs else None
+    conv = history_gate.HistoryGate(uid).row(convs[0]) if convs else None
     if not conv:
         return [], none_found('conversations', f"for scoped conversation {conversation_id}")
     if conv.get('is_locked', False):
@@ -431,6 +432,7 @@ def get_conversations_tool(
 
         # Count withholding metadata, then discard rows before deserialization or rendering.
         if conversations_data:
+            conversations_data = history_gate.apply(uid, conversations_data)
             locked_count = sum(1 for conversation in conversations_data if conversation.get('is_locked', False))
             conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
     except Exception as e:
@@ -726,8 +728,12 @@ def search_conversations_tool(
     keyword_degraded = False
     vector_skipped = False
     active_path = 'firestore'
+    history = history_gate.HistoryGate(str(uid))
+    history_note = ''
 
     def with_keyword_note(result: str) -> str:
+        if history_note:
+            result += '\n\n' + history_note
         if keyword_degraded:
             result += '\n\n[Keyword index temporarily unavailable; results are semantic-only]'
         if vector_skipped:
@@ -758,6 +764,7 @@ def search_conversations_tool(
         elif exact_conversation_id:
             conversation_ids = [exact_conversation_id]
             conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
+            conversations_data = history.rows(conversations_data)
             conversations_data = [
                 c for c in conversations_data if conversation_matches_date_range(c, starts_at, ends_at)
             ]
@@ -779,6 +786,10 @@ def search_conversations_tool(
             # Search title/overview, summary vectors, and indexed transcript chunks. Share
             # one embedding across both vector namespaces when the index is available.
             active_path = 'keyword'
+            history_note = history_gate.search_note(history.cutoff())
+            if history_note:
+                starts_at = history.floor_timestamp(starts_at)
+                ends_at = ends_at or int(datetime.now(timezone.utc).timestamp()) + 86400
             try:
                 keyword_ids = keyword_search_conversation_ids(
                     uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at, raise_on_error=True
@@ -837,6 +848,9 @@ def search_conversations_tool(
             'exact-reference' if exact_conversation_id else 'semantic',
         )
 
+        if not conversation_ids and keyword_degraded:
+            # Part of the search failed, so this is not an empty result.
+            return with_keyword_note(lookup_failed('conversations'))
         if not conversation_ids:
             date_range = f" {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             msg = (
@@ -862,9 +876,9 @@ def search_conversations_tool(
             # hard chat window before counting rows as withheld or rendering evidence.
             start_bound = start_dt.timestamp() if start_dt is not None else None
             end_bound = end_dt.timestamp() if end_dt is not None else None
-            conversations_data = [
+            conversations_data = history.rows(
                 c for c in conversations_data if conversation_matches_date_range(c, start_bound, end_bound)
-            ]
+            )
             withheld_locked += sum(
                 1 for row in conversations_data if row.get('is_locked', False) and not row.get('discarded', False)
             )

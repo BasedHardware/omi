@@ -4,6 +4,9 @@ part of 'local_wal_sync.dart';
 
 const orphanRecoveryPassCap = 200;
 const orphanRecoveryDailyCap = 400;
+
+/// Budget entries that count against every account on this phone.
+const _anyAccountBudgetKey = '*';
 const _orphanPressureStatuses = {WalStatus.inProgress, WalStatus.miss, WalStatus.uploadRejected};
 
 // Validate the current serialized CustomSttConfig shape, without coercing or
@@ -227,14 +230,13 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       final documents = await getApplicationDocumentsDirectory();
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
-      // Kept outside account preferences, which logout can clear. An interrupted
-      // in-place fsynced write leaves an unreadable budget and blocks adoption.
+      // Kept outside account preferences, which logout can clear.
       final budgetFile = File('${documents.path}/orphan_audio_recovery_budget.json');
       final budgetExists = await budgetFile.exists();
       result = fence() ?? 'completed';
       if (result != 'completed') return null;
       if (!budgetExists) {
-        await budgetFile.writeAsString('{}', flush: true);
+        await _replaceOrphanBudget(budgetFile, const {});
         result = fence() ?? 'completed';
         if (result != 'completed') return null;
       }
@@ -260,6 +262,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         census = await captureRecordingCensus(
             documents: documents.path,
             memoryBuckets: recordingInventorySnapshot,
+            workerReads: walWorkerEnabled(_workerMutationsOff),
             dryRunObservation: reclaimOff == null ? null : (at: _now(), reclaimOff: reclaimOff),
             cancellation: cancellation,
             freeBytes: freeBytes,
@@ -298,36 +301,37 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         final now = _now().millisecondsSinceEpoch ~/ 1000;
         var spent = 0;
         final reservations = <Map<String, int>>[];
-        final budgetRaw = await budgetFile.readAsString();
+        final budgetRaw = await budgetFile.readAsBytes();
         result = fence() ?? 'completed';
         if (result != 'completed') return;
         Map<String, dynamic> budget;
         try {
-          budget = Map<String, dynamic>.from(jsonDecode(budgetRaw) as Map);
-        } catch (_) {
-          result = 'budget_unavailable';
-          return;
-        }
-        final raw = budget[budgetKey];
-        if (raw != null) {
-          try {
-            for (final entry in raw as List) {
+          budget = Map<String, dynamic>.from(jsonDecode(utf8.decode(budgetRaw)) as Map);
+          for (final key in [_anyAccountBudgetKey, budgetKey]) {
+            for (final entry in (budget[key] ?? const []) as List) {
               final at = entry['at'] as int, count = entry['count'] as int;
-              if (at > now || at < 0 || count <= 0 || count > orphanRecoveryDailyCap) {
+              if (at < 0 || count <= 0 || count > orphanRecoveryDailyCap) throw const FormatException();
+              // The clock went back. Rewriting this entry with today's date would
+              // free the limit too early once the clock is right again.
+              if (at > now) {
                 result = 'budget_unavailable';
                 return;
               }
-              if (now - at < 86400) {
-                reservations.add({'at': at, 'count': count});
-                spent += count;
-              }
+              if (now - at >= 86400) continue;
+              spent += count;
+              if (key == budgetKey) reservations.add({'at': at, 'count': count});
             }
-          } catch (_) {
-            // No released client has the pre-review fixed-window shape.
-            // Unknown/torn formats retain audio rather than resetting capacity.
-            result = 'budget_unavailable';
-            return;
           }
+        } catch (_) {
+          // Nobody can tell what today already spent. Count it as fully spent for
+          // every account, so recovery resumes in a day instead of never.
+          result = 'budget_unavailable';
+          await _replaceOrphanBudget(budgetFile, {
+            _anyAccountBudgetKey: [
+              {'at': now, 'count': orphanRecoveryDailyCap}
+            ]
+          });
+          return;
         }
         final dailyRoom = max(0, orphanRecoveryDailyCap - spent);
         final pressureRoom = max(0, maxRetainedCaptureWalCount - _orphanPendingCount());
@@ -343,7 +347,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
             if (rows > 0) {'at': now, 'count': rows}
           ];
           // Overwrite in place and pad to the old length. Truncating first could
-          // leave a torn budget, which blocks every later pass.
+          // leave a torn budget, which costs a day of recovery.
           final file = await budgetFile.open(mode: FileMode.append);
           try {
             final length = await file.length();
@@ -492,6 +496,14 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
     }
     // A failed or fenced pass must not let reclaim treat a partial walk as proof.
     return result == 'completed' ? reusable : null;
+  }
+
+  /// Whole old file or whole new one, even if the app is killed. This changes the
+  /// Documents stamp, so a pass that is about to adopt must write in place instead.
+  Future<void> _replaceOrphanBudget(File file, Map<String, Object> budget) async {
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString(jsonEncode(budget), flush: true);
+    await temp.rename(file.path);
   }
 
   bool _cloudUploadNeedsHold(SharedPreferences prefs) {

@@ -64,6 +64,10 @@ class ConversationTitleField extends StatefulWidget {
   /// saving always use the controller's stored text.
   final String Function(String)? displayText;
 
+  /// For the stored title, what stands in its place at rest while the conversation is being named
+  /// ("Generating title…"); null when it has a title to show.
+  final String? Function(String)? generatingLabel;
+
   const ConversationTitleField({
     super.key,
     required this.style,
@@ -71,6 +75,7 @@ class ConversationTitleField extends StatefulWidget {
     required this.focusNode,
     this.hintText,
     this.displayText,
+    this.generatingLabel,
   });
 
   @override
@@ -140,8 +145,10 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
     // At rest the title is drawn as text so a long one ends in "…" instead of being cut off; the
     // field stays underneath (invisible) so a tap still lands in it and starts editing.
     final preview = widget.displayText?.call(text) ?? text;
-    final atRest = (text.isNotEmpty || preview.isNotEmpty) && !(widget.focusNode?.hasFocus ?? false);
-    final field = _buildField(context);
+    final focused = widget.focusNode?.hasFocus ?? false;
+    final generating = focused ? null : widget.generatingLabel?.call(text);
+    final atRest = !focused && (text.isNotEmpty || preview.isNotEmpty || generating != null);
+    final field = _buildField(context, atRest: atRest);
     if (!atRest) return field;
     return Stack(
       children: [
@@ -149,19 +156,28 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
           width: double.infinity,
           child: IgnorePointer(
             child: ExcludeSemantics(
-              child: Text(
-                _atRestText(text),
-                key: const Key('conversation_title_at_rest'),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: widget.style,
+              child: OmiCrossFade(
+                child: generating != null
+                    ? Align(
+                        key: const Key('conversation_title_generating'),
+                        alignment: AlignmentDirectional.centerStart,
+                        heightFactor: 1,
+                        child: OmiLightSweepText(generating, style: widget.style, maxLines: 1),
+                      )
+                    : Text(
+                        _atRestText(text),
+                        key: const Key('conversation_title_at_rest'),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: widget.style,
+                      ),
               ),
             ),
           ),
         ),
         Positioned.fill(
           child: Semantics(
-            label: text.isEmpty ? preview : null,
+            label: generating ?? (text.isEmpty ? preview : null),
             child: Opacity(opacity: 0, alwaysIncludeSemantics: true, child: field),
           ),
         ),
@@ -169,12 +185,14 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
     );
   }
 
-  Widget _buildField(BuildContext context) {
+  Widget _buildField(BuildContext context, {required bool atRest}) {
     return TextField(
       keyboardType: TextInputType.text,
       textInputAction: TextInputAction.done,
       minLines: 1,
       maxLines: 3,
+      // At rest a drag that starts on the title scrolls the page, not the title inside its box.
+      scrollPhysics: atRest ? const NeverScrollableScrollPhysics() : null,
       focusNode: widget.focusNode,
       controller: widget.controller,
       onSubmitted: (_) => widget.focusNode?.unfocus(),
@@ -368,8 +386,8 @@ class SummaryRetryWidget extends StatelessWidget {
         if (TranscriptionPendingConversations.shows(provider.conversation)) {
           return _SummaryWaitingNotice(
             key: const Key('conversation_detail_transcription_pending'),
-            title: context.l10n.summaryTranscriptionPendingTitle,
-            body: context.l10n.summaryTranscriptionPendingBody,
+            title: TranscriptionPendingConversations.title(context.l10n, provider.conversation),
+            body: TranscriptionPendingConversations.body(context.l10n, provider.conversation),
           );
         }
         return _SummaryCallToAction(
@@ -383,13 +401,13 @@ class SummaryRetryWidget extends StatelessWidget {
   }
 }
 
-/// A centred status: the server is still transcribing, so there is nothing to retry. A recording
-/// held by the free allowance adds its one action (Upgrade).
+/// A centred status: the server is still transcribing or gave up, so there is nothing to retry. A
+/// recording held by the free allowance adds its one action (Upgrade).
 class _SummaryWaitingNotice extends StatelessWidget {
   const _SummaryWaitingNotice({
     super.key,
     required this.title,
-    required this.body,
+    this.body,
     this.actionLabel,
     this.onAction,
     this.secondaryLabel,
@@ -397,7 +415,7 @@ class _SummaryWaitingNotice extends StatelessWidget {
   });
 
   final String title;
-  final String body;
+  final String? body;
   final String? actionLabel;
   final Future<void> Function()? onAction;
   final String? secondaryLabel;
@@ -410,12 +428,14 @@ class _SummaryWaitingNotice extends StatelessWidget {
       child: Column(
         children: [
           Text(title, style: OmiType.title3, textAlign: TextAlign.center),
-          const SizedBox(height: OmiSpacing.xs),
-          Text(
-            body,
-            style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
-            textAlign: TextAlign.center,
-          ),
+          if (body != null) ...[
+            const SizedBox(height: OmiSpacing.xs),
+            Text(
+              body!,
+              style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
+              textAlign: TextAlign.center,
+            ),
+          ],
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(height: OmiSpacing.xl),
             OmiButton.secondary(key: const Key('summary_waiting_action'), label: actionLabel!, onPressed: onAction),
@@ -493,6 +513,9 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
   ConversationSummarySelection? _editingSelection;
   String? _editingOriginalContent;
 
+  /// The failed save whose text this editor opened with.
+  UnsavedSummaryEdit? _restoredEdit;
+
   /// The store app the attribution row opens. The built-in template ("The Best Summarizer") is a
   /// local stand-in with no store entry, so its detail page could only fail; it gets no row.
   App? get _attributionApp {
@@ -512,7 +535,10 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
     if (!selection.canEdit(widget.conversation)) return;
     if (widget.canStartEditing != null && !widget.canStartEditing!()) return;
     OmiHaptics.medium();
-    final controller = TextEditingController(text: currentContent);
+    // Text whose save failed comes back into the editor instead of being typed again.
+    final unsaved =
+        context.read<ConversationDetailProvider?>()?.unsavedSummaryEdit(widget.conversation.id, selection.appId);
+    final controller = TextEditingController(text: unsaved?.content ?? currentContent);
     final focusNode = FocusNode();
     setState(() {
       _controller = controller;
@@ -520,6 +546,7 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
       _isEditing = true;
       _editingSelection = selection;
       _editingOriginalContent = currentContent;
+      _restoredEdit = unsaved;
     });
     widget.onEditStarted?.call(selection);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -531,24 +558,42 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
     final controller = _controller;
     final focusNode = _focusNode;
     final selection = _editingSelection ?? widget.summarySelection;
+    final restored = _restoredEdit;
     setState(() {
       _isEditing = false;
       _controller = null;
       _focusNode = null;
       _editingSelection = null;
       _editingOriginalContent = null;
+      _restoredEdit = null;
     });
     controller?.dispose();
     focusNode?.dispose();
-    if (cancelled) widget.onEditCancelled?.call(selection);
+    if (cancelled) {
+      _letGoOfRestoredEdit(restored);
+      widget.onEditCancelled?.call(selection);
+    }
+  }
+
+  /// Drops the kept text this editor showed, once the reader has decided. Text that failed to save
+  /// for another summary, or while this editor was open, was never shown here and stays kept.
+  void _letGoOfRestoredEdit(UnsavedSummaryEdit? restored) {
+    if (restored == null) return;
+    context.read<ConversationDetailProvider?>()?.discardUnsavedSummaryEdit(restored);
   }
 
   void _save() {
     final newContent = _controller?.text.trim() ?? '';
     final selection = _editingSelection ?? widget.summarySelection;
     final original = _editingOriginalContent ?? selection.content;
-    if (newContent.isNotEmpty && newContent != original.trim()) {
-      widget.onSaveSummarySelection?.call(selection, newContent);
+    if (newContent.isNotEmpty) {
+      _letGoOfRestoredEdit(_restoredEdit);
+      // Unchanged text still needs saving when its own save failed while the editor was open.
+      final failed =
+          context.read<ConversationDetailProvider?>()?.unsavedSummaryEdit(widget.conversation.id, selection.appId);
+      if (newContent != original.trim() || newContent == failed?.content) {
+        widget.onSaveSummarySelection?.call(selection, newContent);
+      }
     }
     _exitEditing();
   }
@@ -673,7 +718,7 @@ class GetAppsWidgets extends StatelessWidget {
           // One progress surface: while a summary is being written, the tab shows that, never the
           // summary it is about to replace (and never a second "Generate Summary").
           if (provider.isReprocessingOpenConversation) {
-            return const SliverToBoxAdapter(child: SummaryGeneratingState());
+            return const SummaryGeneratingState();
           }
           final failure = redesign ? provider.summaryFailure : null;
           final selection = provider.getDisplayedSummarySelection();
