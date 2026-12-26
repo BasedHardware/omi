@@ -51,7 +51,6 @@ class DeterministicContext:
     run_id: str
     cursor_secret: str
     cursor_policy_version: str
-    cursor_secret_version: str
     cursor_ttl_seconds: int
     ids: Mapping[str, str]
     cursors: Mapping[str, str]
@@ -225,7 +224,6 @@ def _clock() -> DeterministicContext:
         run_id="memory-local-synthetic-run-030",
         cursor_secret="synthetic-memory-local-cursor-secret-030",
         cursor_policy_version="memory-v3-cursor-policy-local-030",
-        cursor_secret_version="local-synthetic-030",
         cursor_ttl_seconds=600,
         ids={
             "alice_short_active": "mem_alice_short_active_030",
@@ -713,7 +711,6 @@ def _local_flags(ctx: DeterministicContext, *, enabled: bool = True) -> Mapping[
         "MEMORY_ARCHIVE_OPT_IN_ENABLED": "true",
         "MEMORY_V3_CURSOR_SECRET": ctx.cursor_secret,
         "MEMORY_V3_CURSOR_POLICY_VERSION": ctx.cursor_policy_version,
-        "MEMORY_V3_CURSOR_SECRET_VERSION": ctx.cursor_secret_version,
         "MEMORY_V3_CURSOR_TTL_SECONDS": str(ctx.cursor_ttl_seconds),
         "LOCAL_EMULATOR_DEV": True,
         "activation_eligible": False,

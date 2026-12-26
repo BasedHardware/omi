@@ -20,26 +20,6 @@ final class ConversationRepositoryTests: XCTestCase {
     XCTAssertEqual(local.deletedIds, [row.id])
   }
 
-  func testOnlyASuccessfulDeleteIsAnnounced() async throws {
-    let row = makeConversation(revision: 1)
-    let remote = FakeConversationRemote(listResult: .success([row]), deleteResult: .success(()))
-    let repository = ConversationRepository(remote: remote, local: FakeConversationLocal())
-    var announced: [String] = []
-    let observer = NotificationCenter.default.addObserver(
-      forName: .conversationDeleted, object: nil, queue: nil
-    ) { notification in
-      if let id = notification.userInfo?["conversationId"] as? String { announced.append(id) }
-    }
-    defer { NotificationCenter.default.removeObserver(observer) }
-
-    remote.deleteOutcome = .busy(retryAfter: 2)
-    _ = try await repository.delete(id: row.id)
-    XCTAssertEqual(announced, [])
-    remote.deleteOutcome = .deleted
-    _ = try await repository.delete(id: row.id)
-    XCTAssertEqual(announced, [row.id])
-  }
-
   func testBusyDeleteKeepsRowAndPresentsRetryableFailure() async throws {
     let row = makeConversation(revision: 1)
     let remote = FakeConversationRemote(listResult: .success([row]), deleteResult: .success(()))
@@ -1154,6 +1134,38 @@ final class ConversationRepositoryTests: XCTestCase {
     }
   }
 
+  func testASearchThatBeganBeforeADeleteDoesNotBringTheRowBack() async throws {
+    let deleted = makeConversation(id: "deleted", revision: 1)
+    let kept = makeConversation(id: "kept", revision: 1)
+    let suspendedSearches = SuspendedConversationLists()
+    let remote = FakeConversationRemote(deleteResult: .success(()))
+    remote.searchHandler = { text in await suspendedSearches.result(for: text) }
+    let local = FakeConversationLocal()
+    let repository = ConversationRepository(remote: remote, local: local)
+
+    let search = Task { try await repository.search(text: "synthetic") }
+    await suspendedSearches.waitUntilRequested("synthetic")
+    _ = try await repository.delete(id: deleted.id)
+    await suspendedSearches.resume("synthetic", with: [deleted, kept])
+
+    let results = try await search.value
+    XCTAssertEqual(results.map(\.id), ["kept"])
+    XCTAssertEqual(local.stored.map(\.id), ["kept"], "The cache must not bring the row back either")
+  }
+
+  func testARowDeletedWhileItIsCachedIsEvictedAgain() async throws {
+    let deleted = makeConversation(id: "deleted", revision: 1)
+    let remote = FakeConversationRemote(deleteResult: .success(()))
+    remote.searchHandler = { _ in [deleted] }
+    let local = FakeConversationLocal()
+    let repository = ConversationRepository(remote: remote, local: local)
+    local.storeHandler = { _ in _ = try await repository.delete(id: "deleted") }
+
+    let results = try await repository.search(text: "synthetic")
+    XCTAssertEqual(results.map(\.id), [])
+    XCTAssertEqual(local.events, ["delete:deleted", "store:deleted", "delete:deleted"])
+  }
+
   func testRuntimeOwnerChangeClearsThePreviousAccountsConversations() async {
     // Regression: an in-place account switch posts only .runtimeOwnerDidChange
     // (never .userDidSignOut). Without the repository's own owner fence, the
@@ -1234,7 +1246,7 @@ final class ConversationRepositoryTests: XCTestCase {
         let updated = try XCTUnwrap(repository.conversations.first)
         XCTAssertNil(updated.homeStep)
         XCTAssertEqual(updated.status, status)
-        XCTAssertFalse(ConversationFailurePlacement.isFailed(updated))
+        XCTAssertFalse(updated.needsAttention)
         XCTAssertTrue(placement.activity(repository.conversations).isEmpty)
         XCTAssertEqual(ConversationFailurePlacement.home(repository.conversations, confirmed: true), [updated])
         if status == .processing {

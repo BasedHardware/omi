@@ -16,6 +16,7 @@ from config.record_wal_storage import canonical_regional_bucket
 
 import copy
 import functools
+import json
 import random
 import time
 import uuid
@@ -57,6 +58,8 @@ from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled, is_conversation_batch_purge_dispatch_configured
+from utils.other.audio_framed_projection import upload_projection
+from utils.other.audio_outbox import AudioReceipt, copy_framed_capture
 from utils.other.storage import (
     compute_audio_files_fingerprint,
     delete_conversation_audio_files,
@@ -799,19 +802,11 @@ def _copy_audio_chunks_for_merge(
     deletion_attempt: Optional[int] = None,
 ) -> List[AudioFile]:
     """
-    Copy audio chunks from all source conversations to new conversation.
+    Copy source audio and build AudioFile records under the merged conversation.
 
-    Audio chunks are stored in GCS at:
-        chunks/{uid}/{conversation_id}/{timestamp}.bin  (or .enc for encrypted)
-        chunks/{uid}/{conversation_id}/{first_ts}-{last_ts}.batch.bin  (batch blobs)
-
-    The filenames contain absolute Unix timestamps (when chunk was recorded).
-    We preserve original filenames to maintain both single-chunk and batch blob naming.
-
-    Strategy:
-    - Copy all chunks from all conversations to new conversation path
-    - Preserve original filenames (handles single and batch blobs)
-    - Create AudioFile records from the copied chunks
+    Single and batch filenames preserve absolute Unix timestamps. Framed batches
+    also need a new receipt because their playback times come from the manifest
+    that will be deleted with the source.
 
     Args:
         uid: User ID
@@ -823,6 +818,7 @@ def _copy_audio_chunks_for_merge(
         deletion_attempt: Set, to the attempt number, when the caller deletes the sources next.
             Every source is then listed before anything is copied, and stored audio the listing
             skipped must be covered by another copy or the merge stops with its sources intact.
+            Audio that only its time covers is stored under the new conversation as well.
 
     Returns:
         List of AudioFile objects
@@ -855,14 +851,15 @@ def _copy_audio_chunks_for_merge(
         # into _handle_merge_failure, which runs before any source is deleted. For the same reason a
         # failed raw-archive listing raises rather than returning only the legacy chunks.
         identity = {'source_identity': True} if skip_existing else {}
-        return list_audio_chunks(uid, conv_id, require_archive=True, **identity, **collect)
+        return list_audio_chunks(uid, conv_id, require_archive=True, source_metadata=True, **identity, **collect)
 
     checked: List[Tuple[List[Dict], List[Dict]]] = []
+    carried: List[List[Dict]] = []
     if deletion_attempt is not None:
         for conv in conversations:
             skipped: List[Dict] = []
             checked.append((listing(conv["id"], skipped=skipped), skipped))
-        require_skipped_audio_covered(
+        carried = require_skipped_audio_covered(
             checked,
             attempt=deletion_attempt,
             read_chunk=lambda chunk: stored_chunk_pcm(
@@ -870,6 +867,7 @@ def _copy_audio_chunks_for_merge(
             ),
         )
 
+    copied_projections: Dict[Tuple[str, str], AudioReceipt] = {}
     for index, conv in enumerate(conversations):
         conv_id = conv["id"]
         for chunk in checked[index][0] if checked else listing(conv_id):
@@ -890,12 +888,33 @@ def _copy_audio_chunks_for_merge(
             if name not in buckets:
                 buckets[name] = _get_storage_client().bucket(name)
             target = buckets[name]
+            if 'framed_receipt' in chunk.get('metadata', {}):
+                # One projection can have several disjoint spans. Copy its complete window only once.
+                key = (name, chunk['path'])
+                if key not in copied_projections:
+                    copied_projections[key] = _merge_framed_projection(uid, new_conversation_id, target, bucket, chunk)
+                continue
             source_blob = target.blob(chunk["path"])
             if not skip_existing:
                 _copy_chunk_with_backoff(uid, target, source_blob, new_path, source_generation=chunk.get('generation'))
             else:
                 identity = _copied_source_identity(chunk)
                 _copy_bridge_chunk(uid, target, source_blob, new_path, identity, existing_in(name).get(new_path))
+
+    # Audio the listing left out. No playback reader finds these copies.
+    if checked:
+        from utils.conversations.merge_carried_audio import carry_audio
+
+        unlisted = [item for items in carried for item in items]
+        private = _get_storage_client().bucket(private_cloud_sync_bucket)
+        carry_audio(
+            uid,
+            new_conversation_id,
+            unlisted,
+            [conv["id"] for conv in conversations],
+            private,
+            copied_projections.values(),
+        )
 
     # Create AudioFile records from copied chunks
     files: List[AudioFile] = []
@@ -911,6 +930,26 @@ def _copy_audio_chunks_for_merge(
         if strict and not files:
             raise RuntimeError('merge copied audio but produced no playable AudioFile')
     return files
+
+
+def _merge_framed_projection(uid: str, target_id: str, bucket: Any, private_bucket: Any, chunk: Dict) -> AudioReceipt:
+    """Return the source pins only after both the target capture and its projection have committed."""
+    pcm = stored_chunk_pcm(bucket, uid, chunk)
+    if pcm is None:
+        raise ValueError('unreadable framed projection')
+    source = AudioReceipt(**json.loads(chunk['metadata']['framed_receipt']))
+    receipt = copy_framed_capture(uid, source, target_id)
+    upload_projection(
+        bucket,
+        private_bucket,
+        uid,
+        target_id,
+        [{'data': pcm, 'custody_receipt': receipt.to_dict()}],
+        'enhanced' if chunk['path'].endswith('.enc') else 'standard',
+        receipt.sample_rate,
+        owner_storage_write_gate,
+    )
+    return source
 
 
 def _merge_regional_raw_chunk(uid: str, source_id: str, target_id: str, chunk: Dict) -> None:

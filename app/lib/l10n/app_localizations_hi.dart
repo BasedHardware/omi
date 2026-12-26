@@ -17824,6 +17824,21 @@ class AppLocalizationsHi extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'रीस्टोर पूरा नहीं हुआ';
 
   @override
+  String get summaryReadingTranscript => 'ट्रांसक्रिप्ट पढ़ी जा रही है…';
+
+  @override
+  String get summaryGeneratingTitle => 'शीर्षक बनाया जा रहा है…';
+
+  @override
+  String get summarySafeToLeave => 'बैकग्राउंड में चल रहा है · जाना सुरक्षित है';
+
+  @override
+  String get summaryStageTranscriptReady => 'ट्रांसक्रिप्ट तैयार है';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'शीर्षक और कार्य';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'आपका मुफ़्त प्लान आपके फ़ोन पर प्रतिलेख बनाता है। क्लाउड में प्रतिलेख के लिए अपग्रेड करें।';
 

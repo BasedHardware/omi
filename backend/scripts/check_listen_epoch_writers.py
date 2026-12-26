@@ -101,17 +101,9 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "A pure planner with no I/O. It returns receipt, create and patch dicts for action-item task rows, never conversation rows. 'status' is a task field (action_item_refresh_policy.py:103)",
     ),
-    'backend/database/apps.py::apply_versioned_app_review': _writer(
-        NOT_LIVE,
-        'The guarded update targets a plugins_data app document. Its status is the Marketplace review state.',
-    ),
     'backend/database/apps.py::change_app_approval_status': _writer(
         NOT_LIVE,
         "Updates the `apps` collection doc (apps.py:337-339). 'status' is the app approval state",
-    ),
-    'backend/database/apps.py::complete_mcp_oauth_authorization': _writer(
-        NOT_LIVE,
-        'The transaction updates only app_ref in the apps collection. _oauth_completion_status sets app review status.',
     ),
     'backend/database/batch_pipeline_intake.py::admit': _writer(
         NOT_LIVE,
@@ -598,6 +590,10 @@ INVENTORY: dict[str, Writer] = {
     'backend/routers/speaker_tag_prompts.py::restore_ignored_voice': _writer(
         NOT_LIVE,
         'The transaction writes only manual_speaker_assignments on the row (database/voice_profiles.py:449) plus the voice-profile state doc.',
+    ),
+    'backend/utils/batch_pipeline/backlog_release_checks.py::next_piece': _writer(
+        NOT_LIVE,
+        "Writes only the batch pipeline's owner row, never a conversation: FIELD is 'backlog_release' in this module, the release's progress, not the listen producer map.",
     ),
     'backend/utils/batch_pipeline/intake.py::durable_status': _writer(
         NOT_LIVE,

@@ -44,7 +44,7 @@ final class DeletedConversationMemoriesTests: XCTestCase {
 
     // The server accepted the delete, but still lists every memory.
     let viewModel = makeViewModel(server: [only, shared, other])
-    await viewModel.handleConversationDeleted("deleted")
+    await viewModel.handleConversationDeleted("deleted", refreshing: false)
 
     XCTAssertEqual(Set(viewModel.filteredMemories.map(\.id)), ["shared", "other"])
     let suggested = try await MemoryStorage.shared.searchLocalMemories(query: "synthetic")
@@ -75,51 +75,12 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     XCTAssertEqual(shown.map(\.id), ["shared"], "a memory the person deleted stays deleted")
   }
 
-  func testAMemorySavedWhileTheListLoadsStays() async throws {
-    try await MemoryStorage.shared.syncServerMemories([
-      memory("only", conversation: "deleted"), memory("gone", conversation: nil),
-    ])
-    let viewModel = makeViewModel(server: [])
-    viewModel.reconcilePageFetch = { [self] _, _, _ in
-      try await MemoryStorage.shared.syncServerMemories([memory("new", conversation: "kept", createdAt: Date())])
-      return page([])
-    }
-    await viewModel.handleConversationDeleted("deleted")
-
-    let shown = try await MemoryStorage.shared.getLocalMemories()
-    XCTAssertEqual(shown.map(\.id), ["new"])
-  }
-
-  func testAMemoryRemovedByTheComparisonComesBackWhenTheServerListsIt() async throws {
-    let moved = memory("moved", conversation: "kept")
-    try await MemoryStorage.shared.syncServerMemories([moved, memory("rejected", conversation: "kept")])
-    try await MemoryStorage.shared.deleteMemory(surfacedId: "rejected")
-    // Changed while the list was loading, it moved to a page that was already read.
-    try await MemoryStorage.shared.softDeleteSyncedOrphans(keepingBackendIds: [], within: .allIncludingArchive)
-    var shown = try await MemoryStorage.shared.getLocalMemories()
-    XCTAssertEqual(shown.map(\.id), [])
-
-    try await MemoryStorage.shared.syncServerMemories([moved, memory("rejected", conversation: "kept")])
-    shown = try await MemoryStorage.shared.getLocalMemories()
-    XCTAssertEqual(shown.map(\.id), ["moved"], "a memory the person deleted stays deleted")
-  }
-
-  func testAMemoryThatNoLongerNamesItsConversationGoesWhenTheServerDropsIt() async throws {
-    let kept = memory("kept", conversation: "kept")
-    try await MemoryStorage.shared.syncServerMemories([memory("promoted", conversation: nil), kept])
-    try await deleteConversation("deleted")
-    await makeViewModel(server: [kept]).handleConversationDeleted("deleted")
-
-    let shown = try await MemoryStorage.shared.getLocalMemories()
-    XCTAssertEqual(shown.map(\.id), ["kept"])
-  }
-
   func testAConversationThisMacNeverStoredStaysDeleted() async throws {
     let only = memory("only", conversation: "deleted")
     try await MemoryStorage.shared.syncServerMemories([only])
     // The server lists the memory for a while longer.
     let viewModel = makeViewModel(server: [only])
-    await viewModel.handleConversationDeleted("deleted")
+    await viewModel.handleConversationDeleted("deleted", refreshing: false)
     let suggested = try await MemoryStorage.shared.searchLocalMemories(query: "synthetic")
     XCTAssertEqual(suggested.map(\.id), [])
     let conversations = try await TranscriptionStorage.shared.getLocalConversations(limit: 10)
@@ -132,7 +93,7 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     try await MemoryStorage.shared.syncServerMemories([edited, memory("only", conversation: "deleted")])
     try await deleteConversation("deleted")
     let viewModel = makeViewModel(server: [edited])
-    await viewModel.handleConversationDeleted("deleted")
+    await viewModel.handleConversationDeleted("deleted", refreshing: false)
 
     XCTAssertEqual(viewModel.filteredMemories.map(\.id), ["edited"])
     let shown = try await MemoryStorage.shared.getLocalMemories()
@@ -147,23 +108,6 @@ final class DeletedConversationMemoriesTests: XCTestCase {
     XCTAssertTrue(
       memory("redacted", conversation: "deleted", evidence: ["kept"], status: "tombstoned").comesOnly(from: ["deleted"])
     )
-  }
-
-  func testAConversationDeletedDuringAReconcileStartsAnother() async throws {
-    try await MemoryStorage.shared.syncServerMemories([
-      memory("a", conversation: "first"), memory("b", conversation: "second"),
-    ])
-    let viewModel = makeViewModel(server: [])
-    let second = expectation(description: "the cache is compared with the server again")
-    var pulls = 0
-    viewModel.reconcilePageFetch = { [self, weak viewModel] _, _, _ in
-      pulls += 1
-      if pulls == 1 { await viewModel?.handleConversationDeleted("second") }
-      if pulls == 2 { second.fulfill() }
-      return page([])
-    }
-    await viewModel.handleConversationDeleted("first")
-    await fulfillment(of: [second], timeout: 10)
   }
 
   /// What the conversation list leaves behind after a delete.

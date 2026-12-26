@@ -41,7 +41,7 @@ struct ConversationSummaryBody: View {
             deferred: conversation.deferred,
             localSummaryRuntime: conversation.localSummary?.runtime,
             isProcessing: conversation.showsSummaryProcessing,
-            isTranscribing: conversation.isAwaitingTranscription
+            transcriptionWait: conversation.transcriptionWait
           )
         )
         .padding(.horizontal, OmiSpacing.lg)

@@ -240,8 +240,7 @@ class MemoriesViewModel: ObservableObject {
   /// observing `MemoriesViewModel`, which is a pure production cost for a
   /// value nothing drives UI from.
   private(set) var refreshInvocations: Int = 0
-  /// Bumped at the top of `handleConversationDeleted()`; a reconcile reads it to
-  /// notice a delete during its pull.
+  /// Bumped at the top of `handleConversationDeleted()` for observer wiring tests.
   private(set) var conversationDeleteInvocations: Int = 0
   /// The server can list their memories for a while after the delete.
   private var deletedConversationIDs: Set<String> = []
@@ -262,7 +261,8 @@ class MemoriesViewModel: ObservableObject {
   @Published var pendingDeleteMemory: ServerMemory? = nil
   @Published var undoTimeRemaining: Double = 0
   private var deleteTask: Task<Void, Never>? = nil
-  private var finalizingDeleteMemoryIDs = Set<String>()
+  var isResendingMemories = false
+  var finalizingDeleteMemoryIDs = Set<String>()
   private var cancellables = Set<AnyCancellable>()
   private var hasLoadedInitially = false
   /// Once a v3 page succeeds, the visible list must advance through server
@@ -505,7 +505,7 @@ class MemoriesViewModel: ObservableObject {
 
   // MARK: - Initialization
 
-  private let deleteMemoryRequest: (String) async throws -> Void
+  let deleteMemoryRequest: (String) async throws -> Void
   private(set) var deferredDeleteRetry: MemoryDeleteRetryScheduler
   private(set) var reconcileRetry: MemoryReconcileRetryScheduler
 
@@ -539,6 +539,17 @@ class MemoriesViewModel: ObservableObject {
       }
       .store(in: &cancellables)
 
+    // A delete the server never got goes out as soon as it can, whichever page is open.
+    NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+      .merge(with: NotificationCenter.default.publisher(for: .networkDidBecomeAvailable))
+      .sink { [weak self] _ in
+        Task {
+          await self?.flushPendingDeletes()
+          await self?.resendUnsentMemories()
+        }
+      }
+      .store(in: &cancellables)
+
     // Cmd+R: refresh memories on demand
     NotificationCenter.default.publisher(for: .refreshAllData)
       .sink { [weak self] _ in
@@ -550,19 +561,22 @@ class MemoriesViewModel: ObservableObject {
     NotificationCenter.default.publisher(for: .conversationDeleted)
       .sink { [weak self] notification in
         guard let conversationId = notification.userInfo?["conversationId"] as? String else { return }
-        Task { await self?.handleConversationDeleted(conversationId) }
+        let localOnly = notification.userInfo?["localOnly"] as? Bool ?? false
+        Task { await self?.handleConversationDeleted(conversationId, refreshing: !localOnly) }
       }
       .store(in: &cancellables)
   }
 
-  /// Hides the memories that came only from this conversation, then lets a new
-  /// reconcile compare the cache with the server.
-  func handleConversationDeleted(_ conversationId: String) async {
+  /// After conversation delete (server cascade retract + local cache purge).
+  ///
+  /// `refreshing` also re-reads the whole list and prunes against it.
+  func handleConversationDeleted(_ conversationId: String, refreshing: Bool = true) async {
     conversationDeleteInvocations += 1
     guard AuthState.shared.isSignedIn else { return }
 
     deletedConversationIDs.insert(conversationId)
     memories.removeAll { $0.comesOnly(from: deletedConversationIDs) }
+    recomputeFilteredMemories()
     do {
       let hidden = try await MemoryStorage.shared.hideMemories(ofDeletedConversation: conversationId)
       log("MemoriesViewModel: Hid \(hidden) local memories of a deleted conversation")
@@ -571,8 +585,69 @@ class MemoriesViewModel: ObservableObject {
     }
     await loadTagCountsFromDatabase()
 
-    Self.reconciledUserIDsThisLaunch.remove(UserDefaults.standard.string(forKey: "auth_userId") ?? "unknown")
-    await reconcileCacheIfNeeded()
+    // Re-fetch from backend (source of truth after cascade retract).
+    if refreshing, hasLoadedInitially {
+      await refreshMemoriesAfterConversationCascade()
+    }
+  }
+
+  /// Paginated server pull + orphan prune after conversation cascade delete.
+  /// Catches promoted memories whose projection dropped `conversation_id`.
+  private func refreshMemoriesAfterConversationCascade() async {
+    let token = currentScopeToken
+    let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    var offset = 0
+    let batchSize = 500
+    var allFetched: [ServerMemory] = []
+    var fetchedLifecycleExposure: Bool?
+
+    do {
+      while true {
+        let page = try await APIClient.shared.getMemoriesPage(
+          limit: batchSize,
+          offset: offset,
+          authorizationSnapshot: authorizationSnapshot)
+        fetchedLifecycleExposure = page.canonicalLifecycleExposed
+        let batch = page.memories
+        if batch.isEmpty { break }
+        allFetched.append(contentsOf: batch)
+        offset += batch.count
+        if batch.count < batchSize { break }
+      }
+
+      // A successful fetch (even if empty) is an authoritative keep-set for
+      // pruning. Without this, stale SQLite rows remain visible after a
+      // conversation cascade delete retracts all backend memories.
+      let pruned = try await MemoryStorage.shared.syncServerMemoriesAndPruneAbsent(
+        allFetched,
+        within: .defaultAccess
+      )
+      if pruned > 0 {
+        log("MemoriesViewModel: Pruned \(pruned) server-backed orphans after conversation delete")
+      }
+
+      guard isCurrentScope(token) else { return }
+      if let fetchedLifecycleExposure {
+        canonicalLifecycleExposed = fetchedLifecycleExposure
+        canonicalLifecycleCapabilityEstablished = true
+        guard isCurrentScope(token) else { return }
+      }
+      hasAuthoritativeServerProjection = true
+      memories = MemoryPageProjection.visibleMemories(
+        cachedMemories: [],
+        serverMemories: allFetched,
+        source: .authoritativeServer,
+        lifecycleExposed: canonicalLifecycleExposed
+      )
+      currentOffset = allFetched.count
+      rawBackendOffset = allFetched.count
+      hasMoreMemories = false
+      recomputeFilteredMemories()
+      await loadTagCountsFromDatabase()
+    } catch {
+      logError("MemoriesViewModel: Failed to refresh after conversation delete", error: error)
+      await loadMemories()
+    }
   }
 
   func resetSessionState() {
@@ -675,6 +750,7 @@ class MemoriesViewModel: ObservableObject {
 
       // Sync API results to local cache
       try await MemoryStorage.shared.syncServerMemories(apiMemories)
+      let shownMemories = await withoutPendingDeletes(apiMemories)
 
       guard isCurrentScope(token) else { return }
       log(
@@ -682,7 +758,7 @@ class MemoriesViewModel: ObservableObject {
       )
       memories = MemoryPageProjection.visibleMemories(
         cachedMemories: [],
-        serverMemories: apiMemories,
+        serverMemories: shownMemories,
         source: .authoritativeServer,
         lifecycleExposed: page.canonicalLifecycleExposed
       )
@@ -1102,6 +1178,7 @@ class MemoriesViewModel: ObservableObject {
     }
 
     // Step 2: Fetch from API in background and sync to local cache
+    await flushPendingDeletes()
     do {
       let fetchResult = try await fetchMemoriesPageDeviceScopeAware(
         limit: pageSize,
@@ -1136,12 +1213,13 @@ class MemoriesViewModel: ObservableObject {
       // the display authority; local rows are durable sync state only.
       do {
         try await MemoryStorage.shared.syncServerMemories(fetchedMemories)
-        log("MemoriesViewModel: Synced \(fetchedMemories.count) memories to local cache")
+        let shownMemories = await withoutPendingDeletes(fetchedMemories)
         let deletedBefore = try await MemoryStorage.shared.deletedConversationIDs()
+        log("MemoriesViewModel: Synced \(fetchedMemories.count) memories to local cache")
 
         let visibleMemories = MemoryPageProjection.visibleMemories(
           cachedMemories: [],
-          serverMemories: fetchedMemories,
+          serverMemories: shownMemories,
           source: .authoritativeServer,
           lifecycleExposed: page.canonicalLifecycleExposed
         )
@@ -1196,6 +1274,7 @@ class MemoriesViewModel: ObservableObject {
     Task {
       await performFullSyncIfNeeded()
       await reconcileCacheIfNeeded()
+      await resendUnsentMemories()
       await purgeStaleLocalOnlyMemoriesIfNeeded()
     }
   }
@@ -1256,9 +1335,6 @@ class MemoriesViewModel: ObservableObject {
 
     var cursor: String? = nil
     let batchSize = 500
-    let deletesBefore = conversationDeleteInvocations
-    // A memory saved while the list loads isn't on it. The clocks may differ a little.
-    let listed = Date().addingTimeInterval(-300)
     var backendIds = Set<String>()
     let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     // A nil snapshot means the owner was mid-transition when the reconcile
@@ -1318,12 +1394,9 @@ class MemoriesViewModel: ObservableObject {
       }
       let pruned = try await MemoryStorage.shared.softDeleteSyncedOrphans(
         keepingBackendIds: backendIds,
-        within: .allIncludingArchive,
-        createdBefore: listed
+        within: .allIncludingArchive
       )
-      // A conversation deleted during the pull needs another one, which the
-      // reload below starts.
-      if conversationDeleteInvocations == deletesBefore { Self.reconciledUserIDsThisLaunch.insert(userId) }
+      Self.reconciledUserIDsThisLaunch.insert(userId)
       if backendIds.isEmpty {
         log("MemoriesViewModel: Cache reconcile pruned all \(pruned) synced orphans (account empty)")
       } else if pruned > 0 {
@@ -1521,8 +1594,9 @@ class MemoriesViewModel: ObservableObject {
       hasAuthoritativeServerProjection = true
       // Sync to local cache first
       try await MemoryStorage.shared.syncServerMemories(newMemories)
+      let shownMemories = await withoutPendingDeletes(newMemories)
 
-      let visibleNewMemories = displayMemories(newMemories.filter { layerAllowed($0, for: token) }, for: token)
+      let visibleNewMemories = displayMemories(shownMemories.filter { layerAllowed($0, for: token) }, for: token)
 
       // Then append to display
       memories = ServerPaging.appending(visibleNewMemories, to: memories, by: \.id)
@@ -1550,6 +1624,8 @@ class MemoriesViewModel: ObservableObject {
       await loadMemories()
     } catch {
       logError("Failed to create memory", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't save the memory. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
   /// Records the owner's keep/reject verdict for a memory.
@@ -1686,6 +1762,7 @@ class MemoriesViewModel: ObservableObject {
 
     do {
       try await deleteMemoryRequest(memory.id)
+      try? await MemoryStorage.shared.settlePendingDelete(backendId: memory.id)
       AnalyticsManager.shared.memoryDeleted(conversationId: memory.id)
       // The backend row is now gone, so the raw backend paging cursor is one
       // position too high — decrement it so the next API-backed loadMore() doesn't
@@ -1723,21 +1800,35 @@ class MemoriesViewModel: ObservableObject {
     }
   }
 
-  func saveEditedMemory(_ memory: ServerMemory) async {
-    guard !editText.isEmpty else { return }
+  /// Returns whether the server took the edit. The editor stays open with the text when it did not.
+  @discardableResult
+  func saveEditedMemory(_ memory: ServerMemory) async -> Bool {
+    guard !editText.isEmpty else { return false }
 
     do {
       try await APIClient.shared.editMemory(id: memory.id, content: editText)
 
-      // Update content in SQLite so auto-refresh doesn't revert the edit
-      try await MemoryStorage.shared.updateContentByBackendId(memory.id, content: editText)
+      // Update content in SQLite so auto-refresh doesn't revert the edit. The server already has
+      // it, so a failed cache write is not a failed save.
+      do {
+        try await MemoryStorage.shared.updateContentByBackendId(memory.id, content: editText)
+      } catch {
+        logError("Failed to cache edited memory", error: error)
+      }
 
       editingMemory = nil
       editText = ""
       await loadMemories()
+      // A search or a category filter renders its own copy of the rows.
+      if !searchText.isEmpty { await performSearch() }
+      if !selectedTags.isEmpty { await loadFilteredMemoriesFromDatabase() }
       await refreshSelectedMemory()
+      return true
     } catch {
       logError("Failed to edit memory", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't save the memory. Try again.", systemImage: "exclamationmark.triangle")
+      return false
     }
   }
 
@@ -1806,6 +1897,8 @@ class MemoriesViewModel: ObservableObject {
       }
     } catch {
       logError("Failed to update memory visibility", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't change who can see this memory. Try again.", systemImage: "exclamationmark.triangle")
     }
     isTogglingVisibility = false
   }
@@ -2059,7 +2152,7 @@ struct MemoriesPage: View {
       // Content
       if viewModel.isLoading && viewModel.memories.isEmpty {
         loadingView
-      } else if let error = viewModel.errorMessage {
+      } else if let error = viewModel.errorMessage, viewModel.memories.isEmpty {
         errorView(error)
       } else if hasActiveMemoryQueryScope && viewModel.filteredMemories.isEmpty {
         noResultsView
@@ -2072,6 +2165,12 @@ struct MemoriesPage: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    // With a list on screen, a failed change is a notice; it must not replace the list.
+    .onChange(of: viewModel.errorMessage, initial: true) { _, error in
+      guard let error, !viewModel.memories.isEmpty else { return }
+      OmiToastCenter.shared.notice(error, systemImage: "exclamationmark.triangle")
+      viewModel.errorMessage = nil
+    }
   }
 
   private func memoryDetailPanel(_ memory: ServerMemory) -> some View {
@@ -3202,8 +3301,7 @@ struct MemoryDetailPanel: View {
           Button("Save") {
             viewModel.editText = editContentText
             Task {
-              await viewModel.saveEditedMemory(memory)
-              isEditingContent = false
+              if await viewModel.saveEditedMemory(memory) { isEditingContent = false }
             }
           }
           .buttonStyle(OmiButtonStyle(.primary, size: .compact))
