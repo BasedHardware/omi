@@ -609,8 +609,9 @@ class StorageSyncImpl implements StorageSync {
     if (!_isSyncing) await _storageStream?.cancel();
   }
 
+  /// [manual]: the person asked, so files that kept failing are read too.
   @override
-  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress, bool manual = false}) async {
     if (_isSyncing) throw StateError('Device transfer already in progress');
     if (_device == null) {
       Logger.debug('StorageSync.syncAll: _device is null, returning');
@@ -637,7 +638,7 @@ class StorageSyncImpl implements StorageSync {
         if (_isCancelled) break;
 
         final wal = wals[i];
-        if (!(await _logOf(SharedPreferencesUtil().uid, wal)).mayRead(wal.storageTotalBytes)) continue;
+        if (!manual && !(await _logOf(SharedPreferencesUtil().uid, wal)).mayRead(wal.storageTotalBytes)) continue;
         Logger.debug(
           'StorageSync: Downloading file ${i + 1}/${wals.length} (index=${wal.fileNum}, size=${wal.storageTotalBytes})',
         );

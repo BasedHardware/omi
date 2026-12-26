@@ -475,6 +475,22 @@ void main() {
       });
     });
 
+    test('and is finished is saved whole before the pendant deletes it by itself', () async {
+      await quickly(() async {
+        for (final start in [0, day]) {
+          final finished = Recording(start, 400, 9);
+          finished.bytes.setRange(100 * 440, 101 * 440, finished.bytes, 99 * 440);
+          pendant = MultiFilePendant([finished]);
+          sync = open();
+          final before = phone.saved.fold(0, (total, wal) => total + wal.totalFrames);
+          await syncOnce();
+          expect(pendant.files, isEmpty);
+          expect(pendant.deletes, isEmpty);
+          expect(phone.saved.fold(0, (total, wal) => total + wal.totalFrames) - before, 4000);
+        }
+      });
+    });
+
     test('with a date is saved once, also when the phone cannot note that', () async {
       await quickly(() async {
         final dated = Recording(day, 400, 9);
@@ -500,12 +516,15 @@ void main() {
         expect(reads(), 3);
         await expectLater(sync.syncWal(wal: (await sync.getMissingWals()).single), throwsException);
         expect(reads(), 4);
+        await sync.refreshWalsFromDevice();
+        await expectLater(sync.syncAll(manual: true), throwsException);
+        expect(reads(), 5, reason: 'Sync reads it as well');
         await SharedPreferencesUtil.rawPreferences!.setString('uid', 'someone else');
         await syncOnce();
-        expect(reads(), 5);
+        expect(reads(), 6);
         await SharedPreferencesUtil.rawPreferences!.setString('uid', 'owner');
         await syncOnce();
-        expect(reads(), 5);
+        expect(reads(), 6);
         final longer = Recording(0, 600, 9);
         pendant = MultiFilePendant([longer]);
         sync = open();
