@@ -72,10 +72,14 @@ READERS = {
 }
 
 
-@pytest.fixture(params=READERS)
-def read(request, db, monkeypatch):  # noqa: F811
+@pytest.fixture
+def no_shared_cache(monkeypatch):
     monkeypatch.setattr(users_db, 'get_or_fetch', lambda policy, uid, fetch: fetch())
     monkeypatch.setattr(users_db, 'invalidate', lambda policy, uid: None)
+
+
+@pytest.fixture(params=READERS)
+def read(request, db, monkeypatch, no_shared_cache):  # noqa: F811
     return lambda: SECRET in json.dumps(READERS[request.param](db, monkeypatch), default=str)
 
 
@@ -255,8 +259,7 @@ def test_a_refresh_that_came_second_returns_only_a_usable_profile(db, generate, 
     assert answer == ((profile(source) if source == 'user_edit' else {}), False)
 
 
-def test_saving_text_after_a_deletion_asks_for_a_new_profile(db, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(users_db, 'invalidate', lambda policy, uid: None)
+def test_saving_text_after_a_deletion_asks_for_a_new_profile(db, monkeypatch, no_shared_cache):  # noqa: F811
     asked = []
     monkeypatch.setattr(users_router.ai_profile_refresh, 'schedule_refresh', lambda *args, **kwargs: asked.append(args))
     store(db, profile(sources_read_at=NOW.isoformat()))

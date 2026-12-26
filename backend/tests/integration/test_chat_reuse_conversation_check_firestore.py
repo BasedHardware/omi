@@ -129,9 +129,7 @@ def greeting(monkeypatch, **session):
     prompts = []
     monkeypatch.setattr(chat_utils, 'initial_chat_message', lambda uid, app, old: prompts.append(old) or 'Hello')
     monkeypatch.setattr(chat_utils, 'get_available_app_by_id', lambda *args: None)
-    monkeypatch.setattr(chat_utils, 'acquire_chat_session', lambda uid, app_id=None: {'id': 'other'})
     monkeypatch.setattr(chat_db, 'add_message', lambda *args, **kwargs: None)
-    monkeypatch.setattr(chat_db, 'get_chat_session_by_id', lambda uid, key: {'id': key})
     chat_utils.initial_message_util(UID, **session)
     return prompts[0]
 
@@ -152,6 +150,7 @@ def reused(db, monkeypatch=None):
         'profile': ' '.join(ai_profile_refresh._messages(UID)),
     }
     if monkeypatch is not None:
+        user(db).collection('chat_sessions').document('s').set({'id': 's'})
         with monkeypatch.context() as patch:
             found['goal advice'] = goal_advice(patch)
             for session in ({}, {'chat_session_id': 's'}):
