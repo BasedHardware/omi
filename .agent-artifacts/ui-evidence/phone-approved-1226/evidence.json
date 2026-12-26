@@ -1,0 +1,187 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-chat-goal-not-loaded-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: a chat goal card that could not load keeps spinning and takes three lines (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-chat-goal-not-loaded-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the goal card looks as usual when its goal could not load; a tap opens it (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-chat-goal-not-loaded-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After, dark: the goal card looks as usual when its goal could not load; a tap opens it (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-chat-task-not-loaded-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: a chat task card that could not load (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-chat-task-not-loaded-after.png",
+      "platform": "mobile-ios",
+      "description": "After: one quiet line; the whole card tries again (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-chat-task-not-loaded-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After, dark: one quiet line; the whole card tries again (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-chat-task-saved-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: a task the chat has just saved reads No longer available (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-chat-task-saved-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the saved task, in line with its header (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-tasks-load-failed-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: Tasks says a failed load twice (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-tasks-load-failed-after.png",
+      "platform": "mobile-ios",
+      "description": "After: one line and one Try Again (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-tasks-load-failed-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After, dark: one line and one Try Again (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-tasks-refresh-failed-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: a refresh that failed over a loaded list (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-tasks-refresh-failed-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the list stays, with one line and Try Again (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-ios-tasks-loading-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: Tasks while loading the first time (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-ios-tasks-loading-after.png",
+      "platform": "mobile-ios",
+      "description": "After: quiet rows shaped like tasks (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-ios-home-waiting-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: waiting recordings on Home, on a paid plan (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-mobile-ios-home-waiting-after.png",
+      "platform": "mobile-ios",
+      "description": "After: Tap to process (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-mobile-ios-process-question-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: the question in Activity (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "019-mobile-ios-process-question-after.png",
+      "platform": "mobile-ios",
+      "description": "After: how many recordings, how long and what share of the month (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "020-mobile-ios-home-limit-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After, dark: the monthly limit is reached (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "021-mobile-ios-limit-dialog-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After, dark: the dialog when the monthly limit is reached (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "022-mobile-ios-activity-card-before.png",
+      "platform": "mobile-ios",
+      "description": "Before: the waiting recordings card in Activity (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "023-mobile-ios-activity-card-after.png",
+      "platform": "mobile-ios",
+      "description": "After: the same words as Home, with the corners of its neighbours (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "024-mobile-ios-gave-up-summary-before-dark.png",
+      "platform": "mobile-ios",
+      "description": "Before, dark: a recording the server gave up on promises a summary (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "025-mobile-ios-gave-up-summary-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "After, dark: it says Couldn't transcribe (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "026-mobile-ios-chat-goal-tapped-after.png",
+      "platform": "mobile-ios",
+      "description": "After: a goal that still cannot load says so in one small note (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
