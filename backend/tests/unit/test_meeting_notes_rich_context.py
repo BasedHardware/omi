@@ -764,9 +764,7 @@ class TestMeetingContextPack:
             return [deleted, *({'description': f'item {i}'} for i in range(5))]
 
         monkeypatch.setattr('database.action_items.get_action_items', fake_action_items)
-        monkeypatch.setattr(
-            'utils.conversations.notes_task_context.deleted_ids', lambda uid, ids: {'gone'} & set(ids)
-        )
+        monkeypatch.setattr('utils.conversations.notes_task_context.deleted_ids', lambda uid, ids: {'gone'} & set(ids))
         roster = _roster(
             [
                 _entry('David', 'david@acme.com', kind='owner', person_id='p-owner'),

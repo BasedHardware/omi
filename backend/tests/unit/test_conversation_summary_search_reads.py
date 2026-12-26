@@ -93,7 +93,9 @@ async def test_a_past_meeting_lists_no_task_that_a_deleted_conversation_reworded
     rows = [{'description': 'its own', 'conversation_id': 'past'}, {'description': 'reworded', **deleted}]
 
     def listed(_uid, *, extra_fields=(), **_asked):
-        return [{k: v for k, v in row.items() if k in ('description', 'conversation_id', *extra_fields)} for row in rows]
+        return [
+            {k: v for k, v in row.items() if k in ('description', 'conversation_id', *extra_fields)} for row in rows
+        ]
 
     async def read(_ref):
         return {'structured': {'title': 'Past'}}
