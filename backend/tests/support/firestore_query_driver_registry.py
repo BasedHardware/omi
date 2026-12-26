@@ -2244,6 +2244,7 @@ _add(
             'batch_size': _PAGE,
             'include_recordings': (False, 'post-read visibility only'),
             'on_read': (None, 'post-read links only'),
+            'on_owner_rejected': (None, 'post-read archive eligibility only'),
         },
     )
 )

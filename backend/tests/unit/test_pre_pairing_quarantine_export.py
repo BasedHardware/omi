@@ -137,9 +137,14 @@ def export_env(monkeypatch):
         monkeypatch.setattr(conversations_db, 'get_conversation_photos', lambda uid, cid: [])
         monkeypatch.setattr(conversations_db, 'iter_all_conversation_photos', lambda uid: iter(()))
 
-        def iter_conversations(uid, include_discarded=True, include_recordings=True, on_read=None):
+        def iter_conversations(
+            uid, include_discarded=True, include_recordings=True, on_read=None, on_owner_rejected=None
+        ):
             for row in iter_rows:
                 if on_read:
+                    if on_owner_rejected and (issue := conversations_db.export_owner_issue(uid, row)):
+                        on_owner_rejected(row, issue)
+                        continue
                     on_read(row)
                 if conversations_db.is_visible_conversation(
                     row, include_discarded=include_discarded, include_recordings=include_recordings

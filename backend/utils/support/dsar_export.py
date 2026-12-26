@@ -83,6 +83,12 @@ class DsarExportError(RuntimeError):
     """The export request is invalid or could not be completed safely."""
 
 
+class _IncompleteAccount(DsarExportError):
+    def __init__(self, audio: ExportAudio):
+        super().__init__("Account JSON incomplete")
+        self.counts = audio.audit()
+
+
 # --- seams (tests patch these with patch.object) -----------------------------
 
 
@@ -534,7 +540,7 @@ def _spool_export(uid: str, target: IO[bytes], *, streaming: bool = False) -> tu
         if callable(close):
             close()
     if streaming and not tail.endswith('\n  "export_complete": true\n}\n'):
-        raise DsarExportError("Account JSON incomplete")
+        raise _IncompleteAccount(counter.audio)
     return counter, writer.sha256.hexdigest(), writer.size
 
 
@@ -660,6 +666,10 @@ def _session_staging_member_name(namespace: str, segment_id: str, *, ext: str) -
     return f"audio/session_staging/{ns_prefix}{segment_id}{ext}"
 
 
+def _safe_audio_path(name: str) -> bool:
+    return '\\' not in name and all(part not in ('', '.', '..') for part in name.split('/'))
+
+
 def _eligible_blobs(client: Any, uid: str, audio: ExportAudio) -> tuple[list[Any], list[Any]]:
     allowed = audio.allowed()
     base = _audio_blobs(client, uid)
@@ -667,7 +677,7 @@ def _eligible_blobs(client: Any, uid: str, audio: ExportAudio) -> tuple[list[Any
     confirmed, linked = [], []
     for blob in base:
         cid = dsar_export_audio.conversation_id_from_audio_path(blob.name, uid)
-        if blob.name.startswith(f"{uid}/") and blob.name.count("/") != 1:
+        if not _safe_audio_path(blob.name) or (blob.name.startswith(f"{uid}/") and blob.name.count("/") != 1):
             audio.omit()
         elif cid in allowed:
             confirmed.append(blob)
@@ -675,7 +685,7 @@ def _eligible_blobs(client: Any, uid: str, audio: ExportAudio) -> tuple[list[Any
             audio.omit(cid)
     for blob in custody:
         cid = _custody_conversation_id(blob.name, uid)
-        if cid in allowed:
+        if cid in allowed and _safe_audio_path(blob.name) and blob.name.count('/') >= 3:
             linked.append(blob)
         else:
             audio.omit(cid)
@@ -839,6 +849,13 @@ def _build_zip(
                 entry.update(size_bytes=writer.size, sha256=file_sha)
                 manifest.append((file_sha, name))
                 audio_manifest_entries.append(entry)
+                owners = (
+                    staging["index_card_ids"]
+                    if staging
+                    else [conversation_id or dsar_export_audio.conversation_id_from_audio_path(blob.name, uid)]
+                )
+                if not counter.audio.path_owned.isdisjoint(owners):
+                    counter.audio.path_audio_objects += 1
                 return writer
 
             needed_cids: set[str] = set()
@@ -1340,8 +1357,44 @@ def export(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
 
 
 def _write_once(bucket: Any, path: str, payload: dict[str, Any]) -> None:
-    bucket.blob(path).upload_from_string(
-        json.dumps(payload, sort_keys=True), content_type="application/json", if_generation_match=0, checksum="crc32c"
+    blob = bucket.blob(path)
+    if path.endswith("/claim.json"):
+        blob.metadata = {"attempt": support_actions.digest(os.environ["CLOUD_RUN_EXECUTION"])}
+    blob.upload_from_string(
+        json.dumps(payload, sort_keys=True),
+        content_type="application/json",
+        if_generation_match=0,
+        checksum="crc32c",
+        retry=None,
+    )
+
+
+def _record_failed_parts(bucket: Any, prefix: str, record: ActionRecord) -> None:
+    """Private operator inventory only. Never log object names or remove a generation."""
+    scope = prefix + "/"
+    remaining = []
+    verified = False
+    try:
+        for obj in bucket.list_blobs(prefix=scope, versions=True, fields="items(name,generation),nextPageToken"):
+            if not obj.name.startswith(scope) or not obj.generation:
+                raise dsar_parts.PartError("Invalid failure inventory")
+            remaining.append({"name": obj.name, "generation": str(obj.generation)})
+        verified = any(item["name"] == scope + "claim.json" for item in remaining)
+    except Exception:
+        # A partial inventory must never look like an empty or verified one.
+        verified = False
+    _write_once(
+        bucket,
+        scope + "failed.json",
+        dict(
+            status="failed",
+            export_complete=False,
+            action=record.action_id,
+            inventory_complete=verified,
+            objects=remaining,
+            audio_unverified=record.summary.get("audio_omitted_unrecognized", 0),
+            owner_mismatch=record.summary.get("owner_mismatch", 0),
+        ),
     )
 
 
@@ -1369,55 +1422,92 @@ def prepare_parts(approval: dsar_parts.Approval) -> dict[str, int]:
     token = support_actions.digest(approval.model_dump())
     # The stable claim is per approval, including across retries with a refreshed expiry.
     prefix = f"{ctx.ticket}/private/{approval.approval_id}"
-    with support_actions.record_action(
-        ctx,
-        "dsar export",
-        args,
-        firestore_client=db,
-        attributes={"approval_id": approval.approval_id, "approval_note_id": approval.approval_note_id, "scope": token},
-    ) as record:
-        _write_once(bucket, prefix + "/claim.json", dict(scope=token, action=record.action_id))
-        parts = dsar_parts.ZipParts(bucket, prefix)
-        built = _build_zip(
-            approval.uid,
-            "",
-            include_audio=approval.audio,
-            client=dsar_parts.Inventory(client),
+    claimed = None
+    try:
+        with support_actions.record_action(
+            ctx,
+            "dsar export",
+            args,
             firestore_client=db,
-            include_staging_audio=approval.include_staging_audio,
-            include_speech_profile=approval.include_speech_profile,
-            parts=parts,
-        )
-        counts = dict(
-            parts=len(parts.parts),
-            zip_bytes=sum(p["size"] for p in parts.parts),
-            audio_objects=built["audio_objects"],
-            audio_omitted=built["audio_omitted"],
-        )
-        record.summary = {**counts, **built["_audio_scope"].audit()}
-        if (
-            not built["_audio_scope"].owner_known
-            or built["_audio_scope"].complete is not True
-            or built["audio_undecryptable"]
-            or built["audio_review_required"] is not False
-        ):
-            raise dsar_parts.PartError("Review required")
-        _recheck_visibility(approval.uid, db, built, audio=approval.audio)
+            single_use_key=prefix,
+            attributes={
+                "approval_id": approval.approval_id,
+                "approval_note_id": approval.approval_note_id,
+                "scope": token,
+            },
+        ) as record:
+            preflight = ExportAudio()
+            for _ in _export_chunks(approval.uid, audio=preflight, recheck=True):
+                pass
+            record.summary = preflight.audit()
+            if not preflight.owner_known or not preflight.complete:
+                raise dsar_parts.PartError("Ownership or visibility could not be verified")
+            approval.check(_now().timestamp())
+            claim_path = prefix + "/claim.json"
+            try:
+                _write_once(bucket, claim_path, dict(scope=token, action=record.action_id))
+            except Exception:
+                # The server may have committed the write before the response was lost.
+                # Never mark an older approval or another execution as failed.
+                existing = bucket.get_blob(claim_path)
+                if existing and (existing.metadata or {}).get("attempt") == support_actions.digest(ctx.principal):
+                    claimed = record
+                raise
+            claimed = record
+            parts = dsar_parts.ZipParts(bucket, prefix)
+            try:
+                built = _build_zip(
+                    approval.uid,
+                    "",
+                    include_audio=approval.audio,
+                    client=dsar_parts.Inventory(client),
+                    firestore_client=db,
+                    include_staging_audio=approval.include_staging_audio,
+                    include_speech_profile=approval.include_speech_profile,
+                    parts=parts,
+                )
+            except _IncompleteAccount as exc:
+                record.summary = exc.counts
+                raise
+            counts = dict(
+                parts=len(parts.parts),
+                zip_bytes=sum(p["size"] for p in parts.parts),
+                audio_objects=built["audio_objects"],
+                audio_omitted=built["audio_omitted"],
+                audio_owner_from_path=built["_audio_scope"].path_audio_objects,
+                **built["_audio_scope"].owner_counts,
+            )
+            record.summary = {**counts, **built["_audio_scope"].audit()}
+            if (
+                not built["_audio_scope"].owner_known
+                or built["_audio_scope"].complete is not True
+                or built["audio_undecryptable"]
+                or built["audio_review_required"] is not False
+            ):
+                raise dsar_parts.PartError("Invalid or unverified export. Review required")
+            _recheck_visibility(approval.uid, db, built, audio=approval.audio)
+            approval.check(_now().timestamp())
+            receipt = dict(
+                parts=parts.parts,
+                speech_profile=parts.profile_notice,
+                people_profiles=dsar_parts.PEOPLE_EXCLUDED,
+                checklist=parts.write_checklist(),
+                scope=token,
+                action=record.action_id,
+                totals=counts,
+                audio_omitted_reasons=built["audio_omitted_reasons"],
+            )
+            record.after_digest = support_actions.digest(receipt)
+        # Publish only after the audit commits.
         approval.check(_now().timestamp())
-        receipt = dict(
-            parts=parts.parts,
-            speech_profile=parts.profile_notice,
-            people_profiles=dsar_parts.PEOPLE_EXCLUDED,
-            checklist=parts.write_checklist(),
-            scope=token,
-            action=record.action_id,
-            totals=counts,
-            audio_omitted_reasons=built["audio_omitted_reasons"],
-        )
-        record.after_digest = support_actions.digest(receipt)
-    # A failed audit finish, lost visibility or interrupted run leaves private parts only.
-    approval.check(_now().timestamp())
-    _write_once(bucket, prefix + "/complete.json", receipt)
+        _write_once(bucket, prefix + "/complete.json", receipt)
+    except BaseException:
+        if claimed is not None:
+            try:
+                _record_failed_parts(bucket, prefix, claimed)
+            except Exception as marker_error:
+                raise dsar_parts.PartError("Failed export. Private inventory unavailable") from marker_error
+        raise
     return counts
 
 

@@ -23,6 +23,9 @@ class ExportAudio:
         self._resolved: dict[tuple[str, str], str] = {}
         self._visible: set[str] = set()
         self._blocked: set[str] = set()
+        self.owner_counts: dict[str, int] = {}
+        self.path_owned: set[str] = set()
+        self.path_audio_objects = 0
         self.owner_known = False
         self.owner_allowed = False
         self._reason: dict[str, str] = {}
@@ -40,6 +43,8 @@ class ExportAudio:
         return {
             'audio_omitted': self.omitted,
             'audio_review_required': bool(self.reasons['unrecognized']),
+            **self.owner_counts,
+            'audio_owner_from_path': self.path_audio_objects,
             **{f'audio_omitted_{k}': v for k, v in self.reasons.items()},
         }
 

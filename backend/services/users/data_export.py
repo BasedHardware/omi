@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import base64
 import tempfile
+import logging
 from datetime import datetime
 from itertools import chain
 from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
@@ -337,6 +338,19 @@ def _iter_user_data_export_from_spool(
                 audio.resolve_merges(conv_id, redirects)
         return visible
 
+    owner_counts = dict(owner_mismatch=0, owner_unverified=0, owner_from_path=0, excluded_deleted=0, excluded_hidden=0)
+
+    def reject_owner(row: Mapping[str, Any], issue: str) -> None:
+        nonlocal incomplete
+        incomplete = True
+        owner_counts[issue] += 1
+        cid = row['id']
+        quarantined_conv_ids.add(cid)
+        sources.exclude(cid)
+        if audio is not None:
+            audio.block(cid, 'unrecognized')
+            audio.links(row)
+
     def observe_export(row: Mapping[str, Any]) -> None:
         nonlocal incomplete
         if conversations_db.export_owner_mismatch(uid, row):
@@ -353,6 +367,10 @@ def _iter_user_data_export_from_spool(
             ):
                 incomplete |= disclosure_for(dict(row), cid, allow_audio=False).incomplete
             return
+        if row.get('deleted') or row.get('v3_audio_erased') or row.get('v3_audio_purge_pending'):
+            owner_counts['excluded_deleted'] += 1
+        elif is_withheld(row):
+            owner_counts['excluded_hidden'] += 1
         sources.observe(row)
         cid = row.get('id')
         if isinstance(cid, str) and (
@@ -368,6 +386,9 @@ def _iter_user_data_export_from_spool(
             include_discarded=True,
             include_recordings=True,
             on_read=observe_export,
+            # The API has no ExportAudio scope. Only private preparation requires
+            # every relationship and recording to be resolved before writing.
+            on_owner_rejected=reject_owner if audio is not None else None,
         )
     )
     claim_status_cache: dict[str, str] = {}
@@ -443,14 +464,16 @@ def _iter_user_data_export_from_spool(
                 # The app's pairing and owner checks, also when the pairing date is unknown. A failed read stops the export.
                 if isinstance(conv_id, str) and not pairing_allows(uid, conv, strict=True):
                     audio.block(conv_id, 'before_pairing')
-                elif isinstance(conv_id, str) and conv.get('owner_uid') not in (None, '', uid):
-                    audio.block(conv_id, 'unrecognized')
                 audio.observe(conv, whole=visible.row is conv and not visible.incomplete)
             incomplete |= visible.incomplete
             if visible.row is not conv:
                 if isinstance(conv_id, str) and conv_id:
                     quarantined_conv_ids.add(conv_id)
                     sources.shortened(conv)
+            if visible.row is not None and conv.get('owner_uid') in (None, ''):
+                owner_counts['owner_from_path'] += 1
+                if audio is not None and isinstance(conv_id, str):
+                    audio.path_owned.add(conv_id)
             if visible.row is None or recheck:
                 continue
             if not first:
@@ -465,6 +488,10 @@ def _iter_user_data_export_from_spool(
             yield "    " + _dumps_record(shown, indent=4)
     finally:
         raw_conversations.close()
+        if audio is not None:
+            audio.owner_counts = owner_counts
+        if owner_counts['owner_mismatch'] or owner_counts['owner_unverified']:
+            logging.getLogger(__name__).warning('Account export ownership counts %s', owner_counts)
     yield "\n  ],\n"
 
     if recheck:

@@ -96,6 +96,7 @@ def record_action(
     firestore_client: Any | None = None,
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     attributes: dict[str, Any] | None = None,
+    single_use_key: str | None = None,
 ) -> Iterator[ActionRecord]:
     """Write a ``started`` audit document, run the body, then finish it.
 
@@ -107,6 +108,9 @@ def record_action(
     """
 
     action_id = f"{now().strftime('%Y%m%dT%H%M%SZ')}-{uuid4().hex[:12]}"
+    if single_use_key is not None:
+        # Consume an approval even when its read-only preflight fails before any storage write.
+        action_id = 'once-' + digest([command, single_use_key])
     document = _collection(firestore_client).document(action_id)
     started: dict[str, Any] = {
         "schema_version": SUPPORT_ACTION_SCHEMA_VERSION,
@@ -124,7 +128,10 @@ def record_action(
     if attributes:
         started["attributes"] = _content_free_summary(attributes)
     try:
-        document.set(started)
+        if single_use_key is None:
+            document.set(started)
+        else:
+            document.create(started)
     except Exception as exc:  # noqa: BLE001 - no audit record, no action
         raise SupportActionError("support action audit record could not be written") from exc
     record = ActionRecord(action_id=action_id)

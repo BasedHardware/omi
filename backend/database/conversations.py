@@ -3839,6 +3839,48 @@ def export_owner_mismatch(uid: str, row: Mapping[str, Any]) -> bool:
     )
 
 
+def export_owner_issue(uid: str, row: Mapping[str, Any]) -> str | None:
+    """Private documents normally omit owner_uid. Only local document IDs may link them."""
+
+    def conflicts(item: Mapping[str, Any]) -> bool:
+        return any(item.get(key) not in (None, '', uid) for key in ('owner_uid', 'uid'))
+
+    if conflicts(row):
+        return 'owner_mismatch'
+    claims = row.get('claims') or []
+    if not isinstance(claims, list):
+        return 'owner_unverified'
+    if any(conflicts(c) for c in claims if isinstance(c, Mapping)):
+        return 'owner_mismatch'
+    sources = row.get('v3_recording_ids') or []
+    if not isinstance(sources, list):
+        return 'owner_unverified'
+    links = [c.get('conversation_id') if isinstance(c, Mapping) else None for c in claims]
+    if row.get('sync_merged_into'):
+        links.append(row['sync_merged_into'])
+    if any(not isinstance(k, str) or not k or '/' in k or k in ('.', '..') for k in (*sources, *links)):
+        return 'owner_unverified'
+    # Pending source recordings still go through interval disclosure. A pending
+    # card has no such projection and cannot establish ownership by path alone.
+    if row.get('v3_pending') and not row.get('recording'):
+        return 'owner_unverified'
+    hold = row.get(processing_hold.FIELD)
+    if hold is not None and (not isinstance(hold, Mapping) or hold.get('held') is not False):
+        return 'owner_unverified'
+    bridge = row.get(bridge_pending.FIELD)
+    if bridge is not None and (
+        not isinstance(bridge, Mapping)
+        or type(bridge.get('expires_at')) not in (float, int)
+        or bridge_pending.hidden(row)
+    ):
+        return 'owner_unverified'
+    if row.get('owner_check') not in (None, '', 'verified') or any(
+        row.get(key) for key in ('pre_pairing_quarantine_hold', 'pairing_pending')
+    ):
+        return 'owner_unverified'
+    return None
+
+
 def _read_export_conversation(doc, uid, deadline, *, permitted):
     raw = doc.to_dict()
     if not permitted(raw):
@@ -3874,6 +3916,7 @@ def iter_all_conversations(
     *,
     include_recordings: bool = False,
     on_read: Callable[[Mapping[str, Any]], None] | None = None,
+    on_owner_rejected: Callable[[Mapping[str, Any], str], None] | None = None,
 ):
     """Yield all conversations for a user, decrypted, in batches. Used for streaming data export."""
     mismatches = 0
@@ -3884,9 +3927,21 @@ def iter_all_conversations(
             if on_read is not None:
                 on_read({'id': cid, 'deleted': True})
             return False
+        # Only a private preparation caller supplies the stricter source policy.
+        if on_owner_rejected is not None:
+            issue = export_owner_issue(uid, row)
+            if issue is None and row.get('id', cid) != cid:
+                issue = 'owner_unverified'
+            if issue is not None:
+                on_owner_rejected({**row, 'id': cid}, issue)
+                return False
         if on_read is not None:
             metadata = {**row, 'id': cid}
             on_read({**metadata, 'deleted': True} if marked else metadata)
+        if (on_owner_rejected is not None or on_read is None) and (
+            row.get('v3_audio_erased') or row.get('v3_audio_purge_pending')
+        ):
+            return False
         if export_owner_mismatch(uid, row):
             mismatches += 1
             return False
