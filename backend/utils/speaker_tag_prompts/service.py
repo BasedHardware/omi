@@ -5,6 +5,7 @@ quota and never grant enrollment consent. Paid naming cards retain the existing
 manual tagging and quality-gated, preference-controlled teaching behavior.
 """
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 import asyncio
 import contextvars
@@ -947,9 +948,8 @@ IGNORED_VOICES_LIST_LIMIT = 50
 def list_ignored_voices(uid: str) -> IgnoredVoicesResponse:
     entries = voice_profiles_db.ignored_voices(voice_profiles_db.get_tag_prompt_state(uid))
     ids = list(dict.fromkeys(entry['conversation_id'] for entry in entries))
-    conversations = (
-        {c.get('id'): c for c in conversations_db.get_conversations_by_id_without_photos(uid, ids) if c} if ids else {}
-    )
+    rows = [c for c in conversations_db.get_conversations_by_id_without_photos(uid, ids) if c] if ids else []
+    conversations = {c.get('id'): c for c in history_gate.apply(uid, rows)}
     voices = []
     for entry in entries:
         conversation = conversations.get(entry['conversation_id'])

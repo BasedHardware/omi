@@ -552,6 +552,8 @@ _add(
     )
 )
 # Paid-release intents (F6): one single-field ``due_at`` range, oldest first.
+_add(DriverEntry('database.free_history.get_app_versions', base={'uid': UID}))
+_add(DriverEntry('database.free_history.has_note_before', base={'uid': UID, 'before': T0}))
 _add(
     DriverEntry(
         'database.go_paid_release.due',
@@ -1609,7 +1611,7 @@ _add(
     DriverEntry(
         'database.transcript_search.read_transcript_search_page',
         base={'uid': UID, 'query': 'invoice'},
-        domains={'start_date': [None, T0], 'end_date': [None, T1]},
+        domains={'start_date': [None, T0], 'end_date': [None, T1], 'not_before': [None, T0]},
         neutrals={
             'cursor': _CURSOR,
             'budget': (
@@ -2212,6 +2214,13 @@ _add(
             f'users/{UID}/conversations/conv-1',
             {'visibility': 'private', 'data_protection_level': 'standard', 'created_at': T0},
         ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations._migrate_photos_level',
+        ('database.conversations.migrate_conversations_level_batch',),
+        "One conversation's photos, read once before and once after its row changes level.",
     )
 )
 _add(DriverEntry('database.conversations.unlock_all_conversations', base={'uid': UID}, domains={'limit': [None, 100]}))
@@ -3484,6 +3493,7 @@ _add(
     )
 )
 _add(DriverEntry('database.notifications.remove_invalid_token', base={'token': 'token-1'}))
+_add(DriverEntry('database.notifications.remove_token', base={'uid': UID, 'token': 'token-1'}))
 _add(
     DriverEntry(
         'database.notifications.save_token',

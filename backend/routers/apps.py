@@ -1978,10 +1978,14 @@ def get_payment_plans(uid: str = Depends(auth.get_current_user_uid)):
     ]
 
 
+_MAX_GENERATION_NAME_CHARS = 512
+_MAX_GENERATION_TEXT_CHARS = 16_000
+
+
 @router.post('/v1/app/generate-description', tags=['v1'], response_model=AppDescriptionGenerationResponse)
 def generate_description_endpoint(
     data: GenerateDescriptionRequest,
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "apps:generate_description")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
     # User-initiated LLM generation — same free-tier gate as chat (402 past cap).
@@ -1991,6 +1995,8 @@ def generate_description_endpoint(
         raise HTTPException(status_code=422, detail='App Name is required')
     if data.description == '':
         raise HTTPException(status_code=422, detail='App Description is required')
+    if len(data.name) > _MAX_GENERATION_NAME_CHARS or len(data.description) > _MAX_GENERATION_TEXT_CHARS:
+        raise HTTPException(status_code=422, detail='App name or description is too long')
     with track_usage(uid, Features.APP_GENERATOR):
         desc = generate_description(data.name, data.description)
     return {
@@ -2001,7 +2007,7 @@ def generate_description_endpoint(
 @router.post('/v1/app/generate-description-emoji', tags=['v1'], response_model=AppDescriptionEmojiGenerationResponse)
 def generate_description_and_emoji_endpoint(
     data: GenerateDescriptionEmojiRequest,
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "apps:generate_description_emoji")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
     """
@@ -2016,6 +2022,8 @@ def generate_description_and_emoji_endpoint(
     if not data.prompt:
         raise HTTPException(status_code=422, detail='App Prompt is required')
 
+    if len(data.name) > _MAX_GENERATION_NAME_CHARS or len(data.prompt) > _MAX_GENERATION_TEXT_CHARS:
+        raise HTTPException(status_code=422, detail='App name or prompt is too long')
     with track_usage(uid, Features.APP_GENERATOR):
         result = generate_description_and_emoji(data.name, data.prompt)
     return result
@@ -2086,7 +2094,7 @@ Be creative, fun, and varied. No generic ideas."""
 @router.post('/v1/app/generate', tags=['v1'], response_model=AppGenerationResponse)
 async def generate_app_endpoint(
     data: GenerateAppRequest,
-    uid: str = Depends(auth.get_current_user_uid),
+    uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "apps:generate")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
     """
