@@ -187,7 +187,6 @@ from utils.request_validation import (
     backfill_app_home_url_from_auth_steps,
     normalize_required_webhook_url,
     parse_form_json,
-    require_web_app_links,
 )
 from models.app import (
     PrivateSources,
@@ -1142,7 +1141,6 @@ def create_app(app_data: str = Form(...), file: UploadFile = File(...), uid=Depe
     # Backward compatibility: Set app_home_url from first auth step if not provided
     if isinstance(data.get('external_integration'), dict):
         backfill_app_home_url_from_auth_steps(data['external_integration'])
-        require_web_app_links(data['external_integration'])
 
     try:
         app = AppCreate.model_validate(data)
@@ -1483,7 +1481,6 @@ def update_app(
     if isinstance(data.get('external_integration'), dict):
         strip_launch_credentials(app_id, data['external_integration'])
         backfill_app_home_url_from_auth_steps(data['external_integration'])
-        require_web_app_links(data['external_integration'])
         _set_instructions_url_flag(data['external_integration'])
         _keep_server_address(app, data['external_integration'])
 

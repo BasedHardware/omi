@@ -81,6 +81,8 @@ def require_web_app_links(external_integration: dict[str, Any]) -> None:
 
 
 def backfill_app_home_url_from_auth_steps(external_integration: dict[str, Any]) -> None:
+    """Runs on every create and edit, so it is also where the links are checked."""
+    require_web_app_links(external_integration)
     if external_integration.get('app_home_url'):
         return
     auth_steps = external_integration.get('auth_steps')

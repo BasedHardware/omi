@@ -7,7 +7,6 @@ from utils.request_validation import (
     backfill_app_home_url_from_auth_steps,
     normalize_required_webhook_url,
     parse_form_json,
-    require_web_app_links,
 )
 
 
@@ -75,10 +74,10 @@ def test_app_links_of_another_kind_are_refused(link, field):
         'auth_steps': [{'name': 'a', 'url': good}, {'name': 'b', 'url': link if field == 'step' else good}],
     }
     with pytest.raises(HTTPException) as refused:
-        require_web_app_links(integration)
+        backfill_app_home_url_from_auth_steps(integration)
     assert refused.value.status_code == 422
 
 
 @pytest.mark.parametrize('link', ['https://example.com/a?b=c:d', 'http://localhost:3000', 'example.com/a:b', '', None])
 def test_web_links_and_old_addresses_without_a_scheme_can_still_be_saved(link):
-    require_web_app_links({'app_home_url': link, 'auth_steps': None})
+    backfill_app_home_url_from_auth_steps({'app_home_url': link, 'auth_steps': None})
