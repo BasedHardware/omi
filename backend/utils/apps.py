@@ -669,11 +669,16 @@ _UNREAD_APP_FIELDS = (
 
 
 def _without_server_details(app: App) -> App:
-    """An app as anyone but its author sees it: without the address of its server or that server's last error."""
+    """An app as anyone but its author sees it: without the addresses of its servers or their last error."""
     hidden: Dict[str, Any] = {'disabled_error': None}
-    if app.external_integration and app.external_integration.webhook_url:
-        # Empty, not null: older phone builds cannot read an integration whose address is null.
-        hidden['external_integration'] = app.external_integration.model_copy(update={'webhook_url': ''})
+    if app.external_integration:
+        addresses: Dict[str, Any] = {'chat_tools_manifest_url': None, 'mcp_server_url': None}
+        if app.external_integration.webhook_url:
+            # Empty, not null: older phone builds cannot read an integration whose address is null.
+            addresses['webhook_url'] = ''
+        hidden['external_integration'] = app.external_integration.model_copy(update=addresses)
+    if app.chat_tools:
+        hidden['chat_tools'] = [tool.model_copy(update={'endpoint': ''}) for tool in app.chat_tools]
     return app.model_copy(update=hidden)
 
 

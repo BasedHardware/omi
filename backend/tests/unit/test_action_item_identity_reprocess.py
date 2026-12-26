@@ -154,13 +154,12 @@ class TaskFirestore:
     def __init__(self):
         self.docs: Dict[str, Dict[str, Any]] = {}
         self.times: Dict[str, tuple] = {}  # path -> (create_time, update_time)
-        self.writes = 0
         self.minted = 0
         self.events: List[tuple] = []
 
     def touch(self, path: str, created: bool = False) -> None:
-        self.writes += 1
-        self.times[path] = (self.writes if created else self.times[path][0], self.writes)
+        now = datetime.now(timezone.utc)
+        self.times[path] = (now if created else self.times[path][0], now)
 
     def mint(self) -> str:
         self.minted += 1
