@@ -281,3 +281,19 @@ def test_persona_scope_only_rejection_keeps_approved_scopes(db):
     assert apps.apply_versioned_app_review('one', 'owner', False, version(db))
     assert view('other')['proactive_notification'] == original
     assert view('owner')['status'] == 'rejected'
+
+
+def test_versioned_review_orders_billing_only_when_the_public_app_changes(db):
+    stop = ('app_subscription_stops', 'one')
+    db.rows[PARENT].update(payment_product_id='product', approved=False, status='under-review')
+    assert apps.apply_versioned_app_review('one', 'owner', False, 'stale') is None
+    assert stop not in db.rows
+    assert apps.apply_versioned_app_review('one', 'owner', False, version(db)) == 'Live'
+    assert db.rows[stop]['reason'] == 'rejected' and db.rows[PARENT]['status'] == 'rejected'
+    apps.update_app_in_db({'id': 'one', 'name': 'Revised'})
+    assert apps.apply_versioned_app_review('one', 'owner', True, version(db)) == 'Revised'
+    assert db.rows[stop]['reoffered_at'] is not None
+    before = deepcopy(db.rows[stop])
+    apps.update_app_in_db({'id': 'one', 'name': 'New edit'})
+    assert apps.apply_versioned_app_review('one', 'owner', False, version(db)) == 'New edit'
+    assert db.rows[PARENT]['approved'] and db.rows[stop] == before

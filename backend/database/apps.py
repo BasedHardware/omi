@@ -13,6 +13,14 @@ from models.app import (
     redact_app_credentials,
     sent_app_fields,
 )
+from .app_subscription_stops import (
+    DELETED,
+    follow_review_decision,
+    new_order,
+    order_offered_again,
+    sold_subscriptions,
+    stop_ref,
+)
 from . import marketplace_drafts
 from .account_deletion_marker import account_deletion_collection, account_deletion_firestore_client
 from .account_deletion_policy import account_deletion_marker_blocks_access
@@ -133,6 +141,22 @@ def get_paid_app_subscription_ids(uid: str, app_id: str) -> list[str]:
     snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[field])
     app_ids = (_typed_doc(snapshot).get(APP_SUBSCRIPTION_IDS_FIELD) or {}).get(app_id) or []
     return [subscription_id for subscription_id in app_ids if isinstance(subscription_id, str) and subscription_id]
+
+
+def paid_app_receipt_owner(app_id: str, subscription_id: str, *, firestore_client: Any = None) -> Optional[str]:
+    """Only a unique checkout receipt can substitute for missing provider labels."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    field = FieldPath(APP_SUBSCRIPTION_IDS_FIELD, app_id).to_api_repr()
+    query = client.collection('users').where(filter=FieldFilter(field, 'array_contains', subscription_id))
+    owners = [snapshot.id for snapshot in query.select([]).limit(2).stream()]
+    return owners[0] if len(owners) == 1 else None
+
+
+def get_all_paid_app_subscription_ids(uid: str) -> dict[str, list[str]]:
+    """Every checkout receipt of this person, by app."""
+    snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[APP_SUBSCRIPTION_IDS_FIELD])
+    receipts = _typed_doc(snapshot).get(APP_SUBSCRIPTION_IDS_FIELD) or {}
+    return {app_id: [i for i in ids if isinstance(i, str) and i] for app_id, ids in receipts.items()}
 
 
 def get_app_by_id_db(app_id: str) -> Optional[Dict[str, Any]]:
@@ -574,12 +598,20 @@ def update_app_in_db(app_data: Dict[str, Any]) -> None:
     marketplace_drafts.save(get_firestore_client(), sent_app_fields(app_data))
 
 
-def delete_app_from_db(app_id: str) -> None:
+def delete_app_from_db(app_id: str, app: Dict[str, Any]) -> None:
     client = get_firestore_client()
     batch = client.batch()
+    if sold_subscriptions(app):
+        batch.set(stop_ref(app_id, firestore_client=client), new_order(app, DELETED))
     batch.delete(client.collection(apps_collection).document(app_id))
     batch.delete(client.collection('marketplace_drafts').document(app_id))
     batch.commit()
+
+
+def order_subscriptions_back(app_id: str, app: Dict[str, Any]) -> None:
+    """After an owner shows an app again: open its order if that change really put the app back."""
+    if sold_subscriptions(app):
+        order_offered_again(app_id, get_app_by_id_db(app_id))
 
 
 def update_app_visibility_in_db(app_id: str, private: bool) -> None:
@@ -598,6 +630,7 @@ def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str
         app = _typed_doc(snapshot)
         if app.get('has_draft') or is_creator_deletion_blocked_for_write(app.get('uid'), client=client, transaction=tx):
             return None
+        follow_review_decision(tx, client, app_id, app, approved)
         tx.update(ref, {'approved': approved, 'status': 'approved' if approved else 'rejected'})
         return app
 
@@ -792,6 +825,8 @@ def delete_persona_if_active_db(persona_id: str, *, firestore_client: Any = None
         persona = _typed_doc(snapshot)
         if is_creator_deletion_blocked_for_write(persona.get('uid'), client=client, transaction=tx):
             return False
+        if sold_subscriptions(persona):
+            tx.set(stop_ref(persona_id, firestore_client=client), new_order(persona, DELETED))
         tx.delete(persona_ref)
         return True
 

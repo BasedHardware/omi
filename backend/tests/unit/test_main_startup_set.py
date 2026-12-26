@@ -33,6 +33,7 @@ FULL_TASKS = [
     'startup_byok_abandonment_reconcile',
     'periodic_listen_finalization_reconcile',
     'auto_monthly_reconcile',
+    'app_subscription_stops',
     'startup_conversation_batch_purge_reconcile',
     'periodic_conversation_batch_purge_reconcile',
     'conversation_search_index_retry',

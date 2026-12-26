@@ -7,6 +7,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from pydantic import TypeAdapter, ValidationError
 from models.app import ChatTool, is_persona, redact_app_credentials
+from .app_subscription_stops import follow_review_decision
 from .cache import invalidate_owner
 
 FIELDS = frozenset(
@@ -280,6 +281,9 @@ def moderate(client, app_id, uid, approved, version):
         name = app.get('name') if app.get('approved') and is_persona(app) else fields.get('name')
         if not isinstance(name, str):
             return None
+        # A draft decision cannot take a still-published baseline off sale.
+        if not app.get('approved'):
+            follow_review_decision(tx, client, app_id, app, approved)
         if approved:
             registered = (_operational(app).get('mcp_oauth_tokens') or {}).get('registered_server_url')
             if (_endpoint(app) or registered) == _endpoint(fields):

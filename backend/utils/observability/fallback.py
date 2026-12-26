@@ -223,6 +223,7 @@ ALLOWED_COMPONENTS = frozenset(
         'capture_day_mark',
         'feature_flags',
         'play_billing',
+        'app_subscription_stop',
         'conversations_v3',
         'other',
     }
