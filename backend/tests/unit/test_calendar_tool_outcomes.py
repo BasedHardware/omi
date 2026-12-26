@@ -459,6 +459,17 @@ async def test_an_unreadable_selected_calendar_is_admitted(google, monkeypatch, 
 
 
 @pytest.mark.asyncio
+async def test_an_unreadable_calendar_is_admitted_in_a_long_past_range(google, monkeypatch):
+    _hide_team_calendar(google, monkeypatch)
+
+    text = await ct.get_calendar_events_tool.coroutine(
+        start_date='2025-01-01T00:00:00+00:00', end_date='2025-06-01T00:00:00+00:00', config=CONFIG
+    )
+
+    assert ct.UNREADABLE_CALENDAR_NOTE in text
+
+
+@pytest.mark.asyncio
 async def test_the_progress_line_matches_what_happened(google):
     assert await _line('get') == 'No events found'
     assert await _line('create', title='Design sync', **WHEN) == 'Event created successfully'

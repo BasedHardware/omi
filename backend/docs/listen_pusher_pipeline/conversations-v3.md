@@ -5,6 +5,7 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outl
 ## Day pagination and reconcile reads
 
 Python `FIRESTORE_READ_LEVERS` default to 100. Use 0 to revert. Only when `conversation_day_list_cursor` echoes `X-Omi-Day-Cursor: 1` can the client resume via `X-Omi-Next-Cursor`. Send cumulative offset for fallback. Off ignores cursors. Home unchanged.
+A commit reads the deletion marker of every recording that joins a conversation. [Rules](changes/2026-12-26-builder-reads-the-deletion-marker.md).
 `conversation_reconcile_snapshot_reuse` lets the first `lean_builder_pass` load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
 
 Exports omit deleted spans, require claims for pending sources and set `export_complete: false` for unknown bounds. [Rules](changes/2026-12-23-interval-disclosure.md).
@@ -87,6 +88,9 @@ and overlap checks. Only confirmed absence returns 404 and removes the card. Fai
 The app times "Taking longer than usual" from `finished_at`, the later of the audio end and queue arrival.
 A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
 or privacy filters apply.
+
+A [routine refresh](changes/2026-12-26-v3-summary-open-row-touched.md) preserves notes written on open when the
+transcript, content revision and deletion markers still match. A conflict leaves background work intact.
 
 `CONVERSATIONS_V3_BATCH_MANUAL_END` defaults to `on`. A user finish of an audio-only
 v3 recording (server-batch capture, no transcript yet) stores `v3_manual_end_requested` in the
