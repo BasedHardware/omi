@@ -5,6 +5,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -58,54 +61,6 @@ func TestOldExpiredAudioComesBackOnlyUnderAHold(t *testing.T) {
 	}
 }
 
-// A phone that was refused can cut the same audio differently and send it again.
-func TestExpiredAudioSentAgainStaysClosed(t *testing.T) {
-	for name, c := range map[string]struct {
-		start, sound  float64
-		state, source string
-		open          bool
-	}{
-		"transcribed since":    {1000, 40, "complete", "omi", false},
-		"silent since":         {1000, 40, "silent", "omi", false},
-		"waiting its turn":     {1000, 40, "pending", "omi", false},
-		"partly transcribed":   {990, 16, "complete", "omi", false},
-		"only neighbours":      {1039, 40, "complete", "omi", true},
-		"the new copy expired": {1000, 40, "failed", "omi", true},
-		"the phone's own":      {1000, 40, "complete", "phone", true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newCoverFixture(t)
-			admitRecording(t, f.Store, "owner", 1000, 40)
-			f.expire("owner")
-			f.exec(`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"source":"omi"}'`)
-			f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,kind,state,capture_start_s,capture_end_s,metadata)
-				SELECT uid,'other',CASE WHEN $1::text<>'silent' THEN session_id END,'external_upload',$1,$2,$3,jsonb_build_object('source',$4::text)
-				FROM sessions WHERE uid='owner' LIMIT 1`, c.state, c.start, c.start+c.sound, c.source)
-			got := f.release("one", fullCover, false)
-			if open := got.Reopened > 0; open != c.open || open == (got.SentAgain > 0) {
-				t.Fatalf("release = %+v", got)
-			}
-		})
-	}
-}
-
-// A tenth of a long chunk would be most of a minute transcribed and charged twice.
-func TestALongRecordingSentAgainInPartStaysClosed(t *testing.T) {
-	f := newCoverFixture(t)
-	admitRecording(t, f.Store, "owner", 1000, 40)
-	f.expire("owner")
-	f.exec(`UPDATE session_chunks SET capture_end_s=1110`)
-	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,kind,state,capture_start_s,capture_end_s,metadata)
-		SELECT uid,'again',session_id,'external_upload','complete',1000,1009,metadata FROM session_chunks`)
-	if got := f.release("one", fullCover, false); got != (PaidRelease{State: "none", SentAgain: 1}) || f.bucket.lookups != 0 {
-		t.Fatalf("release = %+v after %d lookups", got, f.bucket.lookups)
-	}
-	f.exec(`UPDATE session_chunks SET capture_end_s=1001 WHERE chunk_key='again'`)
-	if got := f.release("two", fullCover, false); got.Reopened != 1 || got.SentAgain != 0 {
-		t.Fatalf("a neighbour that overlaps by a second = %+v", got)
-	}
-}
-
 // Years of rows whose copies are gone cost a release a bounded look-up and hide neither
 // recent audio nor the copies a hold kept.
 func TestOldRowsDoNotHoldUpARelease(t *testing.T) {
@@ -132,21 +87,6 @@ func TestOldRowsDoNotHoldUpARelease(t *testing.T) {
 	f.bucket.lookups = 0
 	if rest := f.release("two", fullCover, false); rest != (PaidRelease{State: "none", Gone: oldChecks, NotConsidered: 513}) || f.bucket.lookups != oldChecks {
 		t.Fatalf("rest = %+v after %d lookups", rest, f.bucket.lookups)
-	}
-}
-
-// Two cuts of the same audio expired: one comes back.
-func TestOneOfTwoExpiredCutsComesBack(t *testing.T) {
-	f := newCoverFixture(t)
-	admitRecording(t, f.Store, "owner", 1000, 40)
-	admitRecording(t, f.Store, "owner", 1003, 38)
-	f.expireThrough("owner", 2000)
-	got := f.release("one", fullCover, false)
-	if got.Reopened == 0 || got.SentAgain == 0 || got.Seconds > 45 {
-		t.Fatalf("release = %+v", got)
-	}
-	if again := f.release("two", fullCover, false); again.Chunks != 0 || again.SentAgain != got.SentAgain {
-		t.Fatalf("again = %+v", again)
 	}
 }
 
@@ -188,5 +128,113 @@ func TestAReplacedCopyIsJudgedByItsOwnAge(t *testing.T) {
 	}
 	if got := f.release("cover", fullCover, false); got.Reopened == 0 {
 		t.Fatalf("release = %+v", got)
+	}
+}
+
+// A release cannot split a file at the end of the previous upload. Three seconds
+// of overlap must not strand the next 37 seconds, even on a later payment.
+func TestPaymentKeepsNewSpeechAcrossOverlappingUploads(t *testing.T) {
+	for _, split := range []bool{false, true} {
+		t.Run(fmt.Sprintf("separate_payments_%t", split), func(t *testing.T) {
+			f := newCoverFixture(t)
+			f.automatic = true
+			f.DisableRepeatCheck = false
+			admitRecording(t, f.Store, "owner", 1000, 40)
+			admitRecording(t, f.Store, "owner", 1037, 40)
+			f.expireThrough("owner", 1100)
+			claim, want := fullCover, int64(2)
+			if split {
+				claim, want = session.AllowanceClaim{Seconds: 40}, 1
+			}
+			got := f.release("first", claim, false)
+			if got.Reopened != want || got.Seconds != 40*float64(want) || got.OverLimit != 2-want || f.transcribe(7) != int(want) {
+				t.Fatalf("first = %+v", got)
+			}
+			if split && len(f.due()) != 1 {
+				t.Fatal("remaining upload lost its scheduled review")
+			}
+			f.exec("UPDATE session_chunks SET received_at=now()-CASE WHEN now()<'2027-01-11 14:00:00+00' THEN interval '13 days 19 hours' ELSE interval '6 days 19 hours' END")
+			if next := f.release("second", fullCover, false); next.Reopened != 2-want || f.transcribe(7) != int(2-want) {
+				t.Fatalf("next = %+v", next)
+			}
+			f.exec("UPDATE session_chunks SET received_at=now()-interval '15 days'")
+			if last := f.release("last", fullCover, false); last.Chunks != 0 || f.one("SELECT count(*) FROM session_chunks WHERE state='complete'") != 2 {
+				t.Fatalf("after cutoff = %+v", last)
+			}
+		})
+	}
+}
+
+func TestMissingCopyMarkRequiresTheSameExpiredGeneration(t *testing.T) {
+	f := newCoverFixture(t)
+	for _, start := range []float64{1000, 2000, 3000} {
+		admitRecording(t, f.Store, "owner", start, 40)
+	}
+	f.expireThrough("owner", 3000)
+	f.exec("UPDATE session_chunks SET object_generation=10")
+	f.bucket.changed[clipKey(1000)] = 0
+	f.bucket.changed[clipKey(2000)] = 0
+	f.bucket.changed[clipKey(3000)] = 0
+	ctx := t.Context()
+	err := f.queue.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		copies, err := f.expiredCopies(ctx, sc.Admitting(), false)
+		if err != nil {
+			return err
+		}
+		copies.waiting = 1
+		f.exec("UPDATE session_chunks SET object_generation=11 WHERE capture_start_s=2000")
+		f.exec("UPDATE session_chunks SET state='pending',settled_at=NULL WHERE capture_start_s=3000")
+		return pg.InTx(ctx, f.pool, func(tx pgx.Tx) error {
+			return copies.markGone(ctx, tx, "owner")
+		})
+	})
+	if err != nil || f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'copy_gone'") != 1 ||
+		f.one("SELECT (metadata->>'copy_gone')::int FROM session_chunks WHERE capture_start_s=1000") != 10 {
+		t.Fatalf("only the unchanged expired copy should be marked gone: %v", err)
+	}
+}
+
+func TestBarredCopyIsNotMissing(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.expire("owner")
+	f.bucket.barred = true
+	ctx := t.Context()
+	if err := f.queue.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		copies, err := f.expiredCopies(ctx, sc.Admitting(), false)
+		if len(copies.gone) != 1 || len(copies.missing) != 0 || len(copies.keys) != 0 {
+			t.Errorf("barred copy counted as missing or readable")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGuessedTimeDoesNotSpendTheOldCopyBudget(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.expire("owner")
+	f.exec(`UPDATE session_chunks SET received_at=now()-interval '20 days', object_generation=1,
+		metadata=metadata||'{"untrusted_capture":true}'`)
+	var behind int
+	if err := f.pool.QueryRow(t.Context(), oldBehindSQL, "owner", 0, true).Scan(&behind); err != nil || behind != 0 {
+		t.Fatalf("guessed time used the old copy budget: %d %v", behind, err)
+	}
+}
+
+func TestDueChargeWaitsForACompleteFirstComparison(t *testing.T) {
+	f := newCoverFixture(t)
+	f.crowd(101000, recordedReads+1)
+	ctx := t.Context()
+	if err := f.queue.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		c := coveredChunk{key: clipKey(102000), at: span{102000, 102040}, dated: true, due: true}
+		read, err := f.compareRecordings(ctx, sc.Admitting(), []coveredChunk{c}, false)
+		if _, ok := read[c.key]; ok {
+			t.Error("a partial comparison settled the first due charge")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

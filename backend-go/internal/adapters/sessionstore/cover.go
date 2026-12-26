@@ -97,7 +97,7 @@ const coveredSQL = `WITH ` + ownerSeal + `
  SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
  ` + chunkSource + `,COALESCE(c.metadata->>'client_device_id',''),
  c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
- AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false),` + givenBack + `,c.state='failed' AND ` + olderAudio +
+ AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false),c.state='failed' AND ` + olderAudio +
 	ownerCoverable + ` AND (c.state='pending' OR c.chunk_key=ANY($2))` + oldestFirst
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
@@ -133,22 +133,17 @@ type coverPick struct {
 
 // pickCovered locks what the owner's cover may release and picks up to limit
 // seconds of it, oldest first. The rest is only counted. An expired chunk is picked
-// only while its row names the copy that was found, and once: one that the owner's
-// other audio covers stays closed. A chunk that recorded does not have waits for the
-// next call.
+// only while its row names the copy that was found. Overlap with another upload
+// cannot show which words made it into a conversation.
 func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies expiredCopies, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
 	out := PaidRelease{Gone: int64(len(copies.gone)), NotConsidered: copies.unread}
-	done, err := otherAudio(ctx, tx, uid)
-	if err != nil {
-		return pick, out, err
-	}
 	rows, err := tx.Query(ctx, coveredSQL+` FOR UPDATE OF c`, uid, copies.keys, copies.older)
 	if err != nil {
 		return pick, out, err
 	}
 	chunks, err := pgx.CollectRows(rows, scanCovered)
-	picked, changed := make(map[capture]float64), int64(0)
+	var changed int64
 	for _, c := range chunks {
 		seconds, read := recorded[c.key]
 		switch {
@@ -161,8 +156,6 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 			out.Recorded++
 			out.RecordedSeconds += seconds
 			out.LeftSeconds += c.seconds() - seconds
-		case read && c.expired && !c.givenBack && c.at.sentAgain(done.of(c.by), pickedUntil(picked, c.by)):
-			out.SentAgain++
 		case out.OverLimit > 0 || !read || out.Seconds+c.seconds() > limit:
 			out.OverLimit++
 		default:
@@ -171,16 +164,11 @@ func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copi
 			out.Chunks++
 			if c.expired {
 				out.Reopened++
-				picked[c.by] = max(picked[c.by], c.at.end)
+
 			}
 		}
 	}
 	out.OverLimit += changed + copies.waiting
-	if len(chunks) > 0 {
-		out.OverLimit += int64(len(copies.again)) // compared once nothing else is left
-	} else {
-		out.SentAgain += int64(len(copies.again))
-	}
 	return pick, out, err
 }
 
@@ -203,9 +191,6 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 		return out, err
 	}
 	recorded, err := s.recordedSeconds(ctx, a, copies.keys)
-	if err == nil && len(recorded) == 0 && len(copies.again) > 0 {
-		recorded, err = s.recordedAgain(ctx, a, &copies)
-	}
 	if err != nil {
 		return out, err
 	}
@@ -294,7 +279,7 @@ func (s *Store) releaseCoveredOnce(ctx context.Context, tx pgx.Tx, uid, key stri
 const coverDueSQL = `WITH o AS MATERIALIZED (SELECT DISTINCT uid FROM sessions WHERE uid>$1 ORDER BY uid LIMIT $2),
  seal AS MATERIALIZED (` + sealFrom + ` JOIN o USING(uid))
  SELECT o.uid,(SELECT extract(epoch FROM min(c.received_at))::float8 FROM session_chunks c JOIN sessions s USING(uid,session_id)
-  WHERE c.uid=o.uid AND (c.state='failed' AND NOT ` + oldCopy + ` OR c.state='pending' AND c.allowance_deadline<=statement_timestamp()+interval '24 hours') AND ` + coverable + `)
+  WHERE c.uid=o.uid AND (c.state='failed' OR c.state='pending' AND c.allowance_deadline<=statement_timestamp()+interval '24 hours') AND ` + coverable + `)
  FROM o ORDER BY o.uid`
 
 // CoverDueOwner is an owner whose held audio expires within a day, or already

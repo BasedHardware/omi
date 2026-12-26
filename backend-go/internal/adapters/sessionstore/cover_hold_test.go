@@ -223,26 +223,23 @@ func TestReopenedAudioKeepsAnUnfinishedEpochOpen(t *testing.T) {
 
 // Two phones of one account can record the same minutes in different rooms.
 func TestAnotherPhonesAudioDoesNotCloseAnExpiredChunk(t *testing.T) {
-	for name, tc := range map[string]struct {
-		device string
-		open   bool
-	}{
-		"another phone":    {"ios_99999999", true},
-		"the same phone":   {iPhone, false},
-		"an unknown phone": {"", false},
+	for name, device := range map[string]string{
+		"another phone":    "ios_99999999",
+		"the same phone":   iPhone,
+		"an unknown phone": "",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(t)
 			admitRecording(t, f.Store, "owner", 1000, 40)
 			admitRecording(t, f.Store, "owner", 1003, 37)
 			f.expireThrough("owner", 2000)
-			f.exec(`UPDATE session_chunks SET metadata=metadata||jsonb_build_object('client_device_id',$1::text) WHERE capture_start_s=1003`, tc.device)
+			f.exec(`UPDATE session_chunks SET metadata=metadata||jsonb_build_object('client_device_id',$1::text) WHERE capture_start_s=1003`, device)
 			got := f.release("both expired", fullCover, true)
-			if both := got.Reopened == 2; both != tc.open {
+			if got.Reopened != 2 {
 				t.Fatalf("both expired = %+v", got)
 			}
 			f.exec(`UPDATE session_chunks SET state='complete' WHERE capture_start_s=1003`)
-			if got = f.release("one transcribed", fullCover, false); got.Reopened > 0 != tc.open {
+			if got = f.release("one transcribed", fullCover, false); got.Reopened != 1 {
 				t.Fatalf("one transcribed = %+v", got)
 			}
 		})

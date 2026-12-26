@@ -133,15 +133,15 @@ type PaidRelease struct {
 	Seconds float64
 	// Reopened of the Chunks had expired. OverLimit more wait for another call.
 	// Gone more had expired without a stored copy a worker will be able to read: it
-	// was deleted, its age says it is about to be, or it is under a hold that is not ours. SentAgain more had expired and
-	// the owner's other audio covers their time. NotConsidered more had expired and
+	// was deleted, its age says it is about to be, or it is under a hold that is not ours.
+	// NotConsidered more had expired and
 	// this call did not look at them, nor does it ask for another. These are
 	// counted only for a release under the edge's allowance decision. Unsealed more, of
 	// older audio, stay closed: a conversation stores them without proof of its words.
 	// Unproven more, of older audio, stay closed because their time is a guess, a receipt
 	// is missing or a deletion may be theirs; their copy may be gone. AfterDeletion of them stay
 	// closed because of a deletion. Only a dry run counts them.
-	Reopened, OverLimit, Gone, SentAgain, NotConsidered, Unsealed, Unproven, AfterDeletion int64
+	Reopened, OverLimit, Gone, NotConsidered, Unsealed, Unproven, AfterDeletion int64
 	// StorageOff is an owner whose storage setting is off, the reason why ReleaseOlder released nothing.
 	StorageOff bool
 	// Recorded more were set aside: the owner's conversations already have

@@ -73,8 +73,7 @@ func (s SessionObjects) Restage(ctx context.Context, a queue.Admitting, key sess
 		current.Name = s.audioName(a, key)
 		return s.stagedRef(current), true, nil
 	}
-	held := err == nil && current.TemporaryHold
-	if err == nil && current.Generation == ended.Generation && !held {
+	if err == nil && current.Generation == ended.Generation {
 		replace = ended.Generation
 	}
 	object, fresh, err := s.stage(ctx, a, key, audio, replace)

@@ -305,11 +305,20 @@ func TestCoverRoutesTakeTheSignedDecisionAndTheBackendIdentity(t *testing.T) {
 	}
 	for _, body := range []string{`{"key":"cover-release:a","older":true,"dry_run":true}`, `{"key":"cover-release:a","older":true}`} {
 		code, got := release(sessionPaidRelease, body)
-		if code != http.StatusUnprocessableEntity || got["error"] != "older audio releases are disabled" {
+		if code != http.StatusUnprocessableEntity || got["version"] != float64(batchComputeVersion) || got["error"] != "older audio releases are disabled" {
 			t.Fatalf("older release = %d %v", code, got)
 		}
 	}
-	// An ordinary payment still releases the chunk. Neither rejection consumed its key.
+	for _, body := range []string{
+		`{"key":"cover-release:a","older":true,"Older":false}`,
+		`{"key":"cover-release:a","OLDER":false,"older":false}`,
+		`{"key":"cover-release:a","older":true,"older":null}`,
+	} {
+		if code, _ := release(sessionPaidRelease, body); code != http.StatusUnprocessableEntity {
+			t.Fatalf("duplicate older field = %d", code)
+		}
+	}
+	// An ordinary payment still releases the chunk. No rejection consumed its key.
 	code, got := release(sessionPaidRelease, ordinary)
 	if code != http.StatusOK || got["state"] != "processing" || got["chunks"] != 1.0 || got["seconds"] != 8.0 || got["reopened"] != 0.0 {
 		t.Fatalf("ordinary payment = %d %v", code, got)
