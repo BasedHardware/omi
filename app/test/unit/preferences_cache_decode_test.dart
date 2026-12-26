@@ -79,6 +79,27 @@ void main() {
       expect(prefs.getPersonById('p1')?.name, 'Alex');
     });
 
+    test('getPersonById decodes the people once per write', () async {
+      final prefs = await _prefs();
+      expect(prefs.getPersonById('p1'), isNull);
+      prefs.cachedPeople = [_person('p1'), _person('p2')];
+      final first = prefs.getPersonById('p1');
+      expect(first?.name, 'Alex');
+      expect(prefs.getPersonById('p1'), same(first), reason: 'a header asks once per line');
+      prefs.addCachedPerson(_person('p3'));
+      expect(prefs.getPersonById('p3'), isNotNull);
+      prefs.removeCachedPerson('p1');
+      expect(prefs.getPersonById('p1'), isNull);
+      prefs.clearAccountDisplayData('user-1');
+      expect(prefs.getPersonById('p2'), isNull);
+      // A new process, or a new account's preferences, never answers from the last one's people.
+      final restored = await _prefs({
+        'cachedPeople': [jsonEncode(_person('p2').toJson())]
+      });
+      expect(restored.getPersonById('p2')?.name, 'Alex');
+      expect(restored.getPersonById('p1'), isNull);
+    });
+
     test('cachedConversations', () async {
       final prefs = await _prefs({'uid': 'fixture-owner'});
       prefs.cachedConversations = [_conversation('c1')];
