@@ -116,9 +116,15 @@ void main() {
     engine.nextStart = const LivePreviewStart.none(LivePreviewReason.localeAssetMissing);
     build(visibility: visibility);
     capture.set(state: RecordingState.deviceRecord);
-    preview.admit(language: 'en');
-    await tester.pump();
+    await tester.runAsync(() async {
+      preview.admit(language: 'en');
+      await pumpEventQueue();
+    });
+    expect(preview.phase, LivePreviewPhase.unavailable);
     preview.enableVendorFallback();
+    preview.setVisible(false);
+    preview.setVisible(true);
+    expect(preview.phase, LivePreviewPhase.streaming);
     coordinator.sync();
     speak(2);
     expect(sockets, isEmpty);

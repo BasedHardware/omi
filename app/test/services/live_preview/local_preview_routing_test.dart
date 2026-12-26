@@ -10,6 +10,8 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
+import 'package:omi/services/live_preview/live_words_coordinator.dart';
+import 'package:omi/services/live_preview/vendor_live_words.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
@@ -20,6 +22,7 @@ import 'package:omi/services/wals/wal.dart';
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 import '../../support/live_preview_fakes.dart';
+import 'vendor_live_words_test.dart' show FakeSocket;
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 class _Vad implements MobileBatchVad {
@@ -125,6 +128,31 @@ void main() {
     engine.nextStart = const LivePreviewStart.none(LivePreviewReason.localeAssetMissing);
     final live = preview();
     await boot(livePreview: live);
+    final display = FakeSocket('ws://display');
+    final vendor = VendorLiveWords(
+      onLines: live.onVendorLines,
+      connect: (_) => display,
+      baseUrl: () => 'ws://display/',
+      uid: () => 'owner',
+    );
+    final capture = world.controller;
+    void tap(List<int> payload) => vendor.onCaptureFrame(payload, capture.pendantTapCodec);
+    capture.addCaptureFrameListener(tap);
+    final coordinator = LiveWordsCoordinator(
+      capture: capture,
+      preview: live,
+      vendor: vendor,
+      visibility: state,
+      enabled: () => false,
+      fallbackActive: () => capture.liveWordsFallbackActive,
+      language: () => 'en',
+      log: (_, fields) {},
+    )..start();
+    addTearDown(() {
+      capture.removeCaptureFrameListener(tap);
+      coordinator.dispose();
+    });
+    state.capturePageOpened();
     final first = world.socket!;
     first.emitServerMessage(_fallback);
     await lane.pendingInitialization;
@@ -135,6 +163,9 @@ void main() {
     expect(world.controller.liveWordsFallbackActive, true);
     world.deviceConnection!.emitAudio(value: 1);
     await world.settle();
+    expect(display.sent, hasLength(1));
+    display.serverCloses(1008);
+    expect(vendor.connected, false);
     first.emitServerMessage(_admitted.replaceFirst('"ready"', '"mobile_batch_admission"'));
     await world.settle();
     expect(lane.eligible, true);

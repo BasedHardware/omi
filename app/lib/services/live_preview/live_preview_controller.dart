@@ -443,7 +443,7 @@ class LivePreviewController extends ChangeNotifier {
   void setVisible(bool visible) {
     if (_visible == visible) return;
     _visible = visible;
-    if (_phase == LivePreviewPhase.inactive || _phase == LivePreviewPhase.unavailable) return;
+    if (_vendorFallbackActive || _phase == LivePreviewPhase.inactive || _phase == LivePreviewPhase.unavailable) return;
     final generation = ++_generation;
     _stopEngine();
     _phase = LivePreviewPhase.starting;

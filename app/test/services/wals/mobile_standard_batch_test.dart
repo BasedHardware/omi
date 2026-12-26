@@ -142,6 +142,7 @@ void main() {
   Future<void> enable() async {
     lane.authorize(true);
     await lane.pendingInitialization;
+    await pumpEventQueue(); // Let an immediately available fake VAD finish its independent load.
   }
 
   test('a delayed close supplies the seal stamp before the publication callback', () async {
@@ -434,8 +435,7 @@ void main() {
   test('speech is reported with its capture time, and the two-second seal does not un-report it', () async {
     final heard = <(String?, DateTime)>[];
     lane.onSpeech = (recording, at, _) => heard.add((recording, at));
-    lane.authorize(true);
-    await lane.pendingInitialization;
+    await enable();
     vad.value = 0.9;
     final spoke = clock;
     expect(lane.route([1], codec: BleAudioCodec.opus, realtimeConsumer: false, recordingSessionId: 'rec'), true);
@@ -457,8 +457,7 @@ void main() {
       pendingWals: (signal) => buffer.pendingJournalCount(signal.recordingSessionId, through: signal.decidedAt),
       disabled: () async => false,
     );
-    lane.authorize(true);
-    await lane.pendingInitialization;
+    await enable();
     vad.value = 0.9; // speech throughout, so the VAD's own 2 s silence seal never fires
     expect(lane.route([1], codec: BleAudioCodec.opus, realtimeConsumer: false, recordingSessionId: 'rec'), true);
     await lane.pendingInference;
