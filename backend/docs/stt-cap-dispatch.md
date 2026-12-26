@@ -541,6 +541,25 @@ passes it over: waiting for it would block every other hold. A hold whose conver
 (`go_record_target`, or `record_capture_pending` off Go) is passed over for the same reason. Its hours are
 given back and its audio stays held.
 
+Nobody transcribes such a hold later, so its words exist only if the live lane stored the same minutes.
+`utils/batch_pipeline/held_live_gap.py` compares the file with the lane's `chunk_spans` and counts the answer in
+`omi_held_content_live_gap_files_total{outcome}` and `omi_held_content_live_gap_seconds_total{outcome,part}`:
+
+| `outcome` | Meaning |
+|---|---|
+| `missing` | closed for an hour, and the lane has under 20% of the file |
+| `partly` | the lane has 20% to under 80% |
+| `covered` | the lane has 80% or more |
+| `not_closed` | still recording, uploading or just finished |
+| `gone` | deleted or merged into another conversation |
+| `on_hold` | locked, deferred, retained, or the account is on legal hold |
+| `unproven` | partial or discarded recording, no stored spans, or a failed read |
+
+The count changes nothing for the file: it is passed over either way. `part="lost"` is the seconds the lane lacks.
+
+Nothing erases a passed-over hold by age. It is judged again when the owner's next choice starts: a tap, an upgrade,
+or the month's roll of a release that is still running. A release that ended does not start again by itself.
+
 A paid owner's tap expires at the monthly rollover only when recovery spends a
 finite allowance (Plus keeps the monthly tap, so prior consent never spends a new
 month). When the owner's current capacity is unlimited, the worker rolls an
