@@ -1499,7 +1499,7 @@ async def _plan_projection(
                 # Experiment end_open_conversation: remember the End that closed this conversation, so
                 # speech recorded before it that lands later still belongs here (planner.Ownership).
                 # Off there are no owner cuts and the field is never written.
-                closed_by = planner.ending_cut(row['finished_at'], owner_cuts, silence_gap)
+                closed_by = planner.ending_cut(window['lines'], row['finished_at'], owner_cuts, silence_gap)
                 if closed_by is not None:
                     row[planner.CUT_FIELD] = closed_by
             if row.get('tile_state') == 'live' and reliability_experiments.any_enabled(
