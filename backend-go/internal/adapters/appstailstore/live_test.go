@@ -194,6 +194,9 @@ func TestPlugin(t *testing.T) {
 	}
 	b.seed(t, "users/"+actor+"/conversations/c", data{"is_locked": true})
 	send(t, b.h, "GET", audio, "plugin", "", 404)
+	b.seed(t, "users/"+actor+"/conversations/c", data{"pre_pairing_quarantined": true})
+	send(t, b.h, "HEAD", audio, "plugin", "", 404)
+	send(t, b.h, "GET", audio, "plugin", "", 404)
 	b.seed(t, "users/"+actor+"/conversations/c", data{"is_locked": false})
 	send(t, b.h, "HEAD", audio, "plugin", "", 200)
 	send(t, b.h, "GET", audio, "plugin", "", 200, "audio_files")

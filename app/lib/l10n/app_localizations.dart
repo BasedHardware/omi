@@ -18192,7 +18192,7 @@ abstract class AppLocalizations {
   /// Explains that disabling raw audio forwarding preserves transcript-based cloud features
   ///
   /// In en, this message translates to:
-  /// **'Turn off to prevent raw audio from being sent to Omi. Transcripts and data needed by cloud features may still be sent to Omi.'**
+  /// **'Turning this off stops the live audio copy sent alongside your provider\'s transcript. Voice questions and other features can still send audio to Omi.'**
   String get sendRawAudioToOmiDescription;
 
   /// Action that makes a nearby connected Omi pendant vibrate so the user can locate it

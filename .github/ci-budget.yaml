@@ -3473,7 +3473,7 @@
       "runs_on": null
     },
     "mobile-app-checks.yml/analyze-and-test": {
-      "budget_p50_minutes": 17,
+      "budget_p50_minutes": 0.25,
       "display_name": "Dart Analyze & Tests",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
@@ -3483,16 +3483,16 @@
       "matrix_size": 1,
       "needs": [
         "changes",
-        "generated-files"
+        "dart-shards"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-12-25 SCA-9202: starts after generated-files, whatever its result, so a pull request holds two standard Linux runners instead of four. Same runs. 2026-10-13 contributor audit: 59 fork app PRs in 15 days, about four/day. Run secret-free analyzer and Flutter tests without ci:full; retain 17-minute p50, add four PR runs/day (68 Linux minutes/day; 120 at the 30-minute timeout). Nightly adds one regular suite run/day outside PR caps. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 8.32 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (30.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. SCA-9202 (2026-12-18, David-approved merge-queue plan): the main push trigger returns for mobile release evidence, so the 8.32 app-path merge groups/day its merge-group twin ran move here as main push runs (31.1 -> 39.42).",
+      "rationale": "2026-12-26: keep the existing Dart check as a shell-only aggregate on ubuntu-slim. Budget 15 seconds per selected run at the previous frequency. Flutter work moved to dart-shards.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
         "linux": 1
       },
-      "runs_on": "ubuntu-latest"
+      "runs_on": "ubuntu-slim"
     },
     "mobile-app-checks.yml/android-compile-smoke": {
       "budget_p50_minutes": 13,
@@ -3623,6 +3623,27 @@
         "linux": 1
       },
       "runs_on": "${{ github.event_name == 'pull_request' && vars.OMI_CI_SLIM_DISABLED != 'true' && 'ubuntu-slim' || 'ubuntu-latest' }}"
+    },
+    "mobile-app-checks.yml/dart-shards": {
+      "budget_p50_minutes": 10,
+      "display_name": "Dart tests (shard ${{ matrix.shard.id }})",
+      "expected_nightly_runs_per_day": 1,
+      "expected_runs_class": "sampled-pr-day",
+      "expected_runs_per_day": 39.42,
+      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name != 'merge_group' && (github.event_name == 'schedule' || needs.changes.outputs.has_app_dart == 'true'))",
+      "matrix": {
+        "shard": "${{ fromJSON(needs.changes.outputs.dart_shards || '[{\"id\":1}]') }}"
+      },
+      "matrix_size": 4,
+      "needs": "changes",
+      "owner": "CI maintainers",
+      "rationale": "2026-12-26: move the Dart suite here at the same 38.42 PR runs and one nightly call per day. The 248-run three-hop replay predicted 9.6 minutes median to the last shard and 27.0 summed runner-minutes per PR. Budget all four runners at 10 minutes even when the planner emits only one. Main, manual and nightly still run the full suite on one runner. Reseed from completed runs.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 4
+      },
+      "runs_on": "ubuntu-latest"
     },
     "mobile-app-checks.yml/dart-tests-kiritimati": {
       "budget_p50_minutes": 35,
