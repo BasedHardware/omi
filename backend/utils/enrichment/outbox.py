@@ -866,8 +866,7 @@ def _heartbeat(document_id: str, task_token: str, owner: str, context: Row) -> I
 
 
 def _dependency_error(error: Exception) -> bool:
-    from utils.enrichment.consumer import transient_dependency
-    from utils.enrichment.retry_reason import dependency_failure
+    from utils.enrichment.retry_reason import dependency_failure, transient_dependency
 
     return dependency_failure(error) or transient_dependency(error)
 
