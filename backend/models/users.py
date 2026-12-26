@@ -329,10 +329,10 @@ class MonthlyMove(BaseModel):
 class PaymentIssue(BaseModel):
     """A paid plan whose charge failed and can still be paid.
 
-    ``renewal_declined``: a renewal charge failed; set while the stored Stripe subscription is
-    past_due or unpaid with an open invoice. ``trial_charge_declined``: the first charge after a
-    free trial failed; set only while the subscription is past_due and Stripe still retries that
-    invoice. The fix is a Stripe-hosted page the client opens through
+    ``renewal_declined``: a renewal charge failed, or the charge at a scheduled plan switch; set
+    while the stored Stripe subscription is past_due or unpaid with an open invoice.
+    ``trial_charge_declined``: the first charge after a free trial failed; set only while the
+    subscription is past_due and Stripe still retries that invoice. The fix is a Stripe-hosted page the client opens through
     POST /v1/payments/customer-portal; this response carries no payment URL.
     """
 

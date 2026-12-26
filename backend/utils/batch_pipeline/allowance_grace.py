@@ -91,8 +91,9 @@ def _charge_declined(uid: str) -> bool:
     """True while Stripe says a card charge for this owner's paid plan was declined and can still be paid.
 
     Nik, 2026-12-13: "grace period is only for those whose charge is declined". The first charge
-    after a free trial or a renewal (utils/billing_recovery.py decides, as it does for the Home
-    row). An owner who never subscribed, or who cancelled, gets no grace: the phone transcribes.
+    after a free trial, a renewal or a scheduled plan switch (utils/billing_recovery.py decides, as
+    it does for the Home row). An owner who never subscribed, or who cancelled, gets no grace: the
+    phone transcribes.
     Two read-only Stripe GETs, reached only by a free owner out of minutes with parked audio and
     no credit on record.
     """
