@@ -411,9 +411,9 @@ void main() {
       expect(tail, findsOneWidget);
       expect(find.text('the phone heard this just now'), findsOneWidget);
       await writeSurfaceRender(tester, 'open-conversation-live-words');
-      // They continue the transcript: no heading over them, and they start at the page's own inset.
+      // They continue the transcript: no heading over them, and they start where the saved words do.
       expect(find.byKey(const Key('live_preview_divider')), findsNothing);
-      expect(tester.getTopLeft(find.text('the phone heard this just now')).dx, 16.0);
+      expect(tester.getTopLeft(find.text('the phone heard this just now')).dx, 28.0);
       // Words from before this conversation began belong to the one before it.
       expect(earlier, findsNothing);
     });

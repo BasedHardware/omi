@@ -1117,14 +1117,14 @@ class LivePreviewTail extends StatefulWidget {
         showHeading = true,
         horizontalInset = OmiSpacing.md;
 
-  /// The conversation page's form: the lines continue the transcript, so there is no heading, no
-  /// side inset (the page already insets the transcript) and no bottom inset.
+  /// The conversation page's form: the lines continue the transcript, so there is no heading and no
+  /// bottom inset, and they start at the saved words' own left edge.
   const LivePreviewTail.continuingTranscript(
       {super.key, required this.preview, required this.coverage, this.lines, this.whenEmpty, this.catchUp})
       : catchUpRequiresLines = true,
         includeBottomInset = false,
         showHeading = false,
-        horizontalInset = 0;
+        horizontalInset = OmiSpacing.sm;
 
   final LivePreviewController preview;
   final LivePreviewCoverage coverage;
@@ -1229,7 +1229,13 @@ class _LivePreviewTailState extends State<LivePreviewTail> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (showCatchUp) widget.catchUp!(context),
+            if (showCatchUp)
+              Padding(
+                padding: widget.catchUpRequiresLines
+                    ? EdgeInsets.fromLTRB(widget.horizontalInset, OmiSpacing.sm, widget.horizontalInset, 0)
+                    : EdgeInsets.zero,
+                child: widget.catchUp!(context),
+              ),
             if (lines.isNotEmpty && widget.showHeading && !_savedLayout && !widget.preview.vendorFallbackActive)
               const LivePreviewDivider(),
             for (var i = 0; i < lines.length; i++) _line(lines[i], i == 0, i > 0 ? lines[i - 1] : null),
