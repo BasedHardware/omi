@@ -14,6 +14,7 @@ name: Provision Grafana dashboards
 # rule and folder untouched; the scoped backup holds only the definitions that
 # dispatch can change. Scopes are production-only and are validated offline in
 # the `validate` job.
+# scope=conversations-v3 selects only the two muted builder alerts.
 # scope=device-signals selects only the two existing Prometheus shadow routes.
 
 on:
@@ -52,7 +53,7 @@ on:
       scope:
         description: 'Reviewed monitoring scope; full applies the whole dashboard allowlist and alert export'
         type: choice
-        options: [full, census, device-signals]
+        options: [full, census, device-signals, conversations-v3]
         default: full
         required: true
       source_run_id:
@@ -118,7 +119,7 @@ jobs:
             python3 backend/scripts/provision_monitoring_alerts.py --lint
             exit 0
           fi
-          if [[ "$MONITORING_SCOPE" == device-signals ]]; then
+          if [[ "$MONITORING_SCOPE" == device-signals || "$MONITORING_SCOPE" == conversations-v3 ]]; then
             [[ "$ALERT_SCOPE" == all && "$ENVIRONMENT" == prod && "$GITHUB_REF" == refs/heads/main ]] || exit 1
           fi
           case "$ALERT_SCOPE" in
@@ -230,7 +231,7 @@ jobs:
           echo "::error::scope=${{ github.event.inputs.scope }} is a production-only reviewed subset; dispatch with environment=prod"
           exit 1
       - name: Provision dashboards
-        if: github.event_name != 'workflow_dispatch' || (inputs.alert_scope == 'all' && inputs.scope != 'device-signals')
+        if: github.event_name != 'workflow_dispatch' || (inputs.alert_scope == 'all' && (inputs.scope == 'full' || inputs.scope == 'census'))
         env:
           # Ops Grafana service-account token (same secret family the pusher
           # auto-deploy uses for alert-route verification). The former TV
