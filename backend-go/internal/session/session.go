@@ -263,6 +263,9 @@ type Metadata struct {
 	// vendor now owns. Only the store sets it. It is separate from VendorSpans so
 	// that a worker built before handovers finds no spans and sends nothing.
 	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
+	// GPUSpeech is the most speech that failed GPU attempts measured in this copy
+	// of the audio. Only the store sets it.
+	GPUSpeech *MeasuredSpeech `json:"gpu_speech,omitempty"`
 	// VendorJob is the Soniox job already paid for this chunk. Only the store sets it.
 	VendorJob string `json:"vendor_job,omitempty"`
 	// VendorResend is why the chunk got its second vendor send. Only the store sets it.
@@ -276,7 +279,21 @@ const ResendRecovered = "recovered"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {
-	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
+	return m.PhoneRetry || m.GPUHandover != nil || m.GPUSpeech != nil || m.VendorJob != "" || m.VendorResend != ""
+}
+
+// MeasuredSpeech is a measurement of one stored copy of a chunk's audio.
+type MeasuredSpeech struct {
+	Generation int64   `json:"generation"`
+	Seconds    float64 `json:"seconds"`
+}
+
+// SpeechHeard is what earlier attempts measured in the copy a chunk names now, or nil.
+func (m Metadata) SpeechHeard(copied ObjectRef) *float64 {
+	if m.GPUSpeech == nil || m.GPUSpeech.Generation != copied.Generation {
+		return nil
+	}
+	return &m.GPUSpeech.Seconds
 }
 
 // Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.

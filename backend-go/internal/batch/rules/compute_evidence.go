@@ -48,7 +48,9 @@ func validMeasuredSpeech(seconds *float64, duration float64) bool {
 		*seconds <= min(maxVADAudioSeconds, duration+vadDurationRounding)+1.0/vadSampleRate)
 }
 
-func maxMeasuredSpeech(prior, measured *float64) *float64 {
+// MaxMeasuredSpeech keeps the most speech any attempt measured: a later lower
+// estimate cannot erase it (contracts.py:239–245).
+func MaxMeasuredSpeech(prior, measured *float64) *float64 {
 	if prior == nil || (measured != nil && *measured > *prior) {
 		return measured
 	}
@@ -68,6 +70,16 @@ func validVADObservation(unit Unit, seconds *float64, vad *VADReceipt, inputURIH
 		math.Abs(float64(vad.CaptureSamples)/vadSampleRate-unit.DurationSeconds) <= vadDurationRounding &&
 		math.Abs(float64(vad.SpeechSamples)/vadSampleRate-*seconds) <= 1.0/vadSampleRate &&
 		validLowerHex(inputURIHash, 64) && vad.InputURISHA256 == inputURIHash
+}
+
+// FailureSpeech is the speech a failed attempt measured in a chunk, or nil when
+// its evidence is missing, incomplete, about another input or contradicts itself.
+// The worker sends the voice detector's receipt together with its seconds.
+func FailureSpeech(duration float64, ev ComputeEvidence, inputURIHash string) *float64 {
+	if !validVADObservation(Unit{DurationSeconds: duration}, ev.SpeechSeconds, ev.VAD, inputURIHash) {
+		return nil
+	}
+	return ev.SpeechSeconds
 }
 
 // HeldResultEvidence contains the validated observations from the held recovery
@@ -90,7 +102,7 @@ func HeldResultAllowed(duration float64, outcome Outcome, e HeldResultEvidence) 
 	if !validMeasuredSpeech(e.PriorSpeech, duration) || !validMeasuredSpeech(e.MeasuredSpeech, duration) {
 		return false, nil
 	}
-	census := maxMeasuredSpeech(e.PriorSpeech, e.MeasuredSpeech)
+	census := MaxMeasuredSpeech(e.PriorSpeech, e.MeasuredSpeech)
 	switch outcome {
 	case Success:
 		return true, census

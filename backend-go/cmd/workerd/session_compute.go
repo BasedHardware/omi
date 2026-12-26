@@ -143,7 +143,11 @@ func (s sessionGPU) Settle(ctx context.Context, report batch.Settlement) (batch.
 			return s.complete(ctx, a, key, token, report, &receipt)
 		}
 		if report.Action == rules.ComputeFail {
-			return s.fail(ctx, a, key, token, report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0, measuredSpeech(report.Evidence), &receipt)
+			speech, err := s.measuredSpeech(ctx, a, key, report.Evidence)
+			if err != nil {
+				return err
+			}
+			return s.fail(ctx, a, key, token, report.Evidence.Quarantine || len(report.Evidence.WorkerFailure) > 0, speech, &receipt)
 		}
 		return s.release(ctx, a, key, token, report, &receipt)
 	})
@@ -154,7 +158,7 @@ func (s sessionGPU) fail(ctx context.Context, a queue.Admitting, key session.Ide
 	if done, err := s.handover(ctx, a, key, token, quarantine, speech, receipt); done || err != nil {
 		return err
 	}
-	state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), quarantine)
+	state, err := s.store.FailGPU(ctx, a, key, token, s.attemptCap(), quarantine, speech)
 	if err != nil {
 		return err
 	}
@@ -204,17 +208,21 @@ func (s sessionGPU) release(ctx context.Context, a queue.Admitting, key session.
 // a second recognizer can transcribe.
 const speechFloorSeconds = 1.0
 
-// measuredSpeech is the most speech the GPU worker's VAD evidence reports, or
-// nil when it reports none.
-func measuredSpeech(ev rules.ComputeEvidence) *float64 {
-	speech := ev.SpeechSeconds
-	if ev.VAD != nil {
-		if seconds := float64(ev.VAD.SpeechSamples) / 16000; speech == nil || seconds > *speech {
-			speech = &seconds
-		}
+// measuredSpeech is the speech a failure report measured in the chunk, or nil when
+// it measured none that can be believed.
+func (s sessionGPU) measuredSpeech(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, ev rules.ComputeEvidence) (speech *float64, err error) {
+	if ev.SpeechSeconds == nil {
+		return speech, nil
 	}
-	return speech
+	chunk, err := s.store.Lookup(ctx, a, key)
+	if errors.Is(err, session.ErrAbsent) {
+		return speech, nil
+	}
+	return rules.FailureSpeech(chunk.CaptureEnd-chunk.CaptureStart, ev, inputHash(chunk)), err
 }
+
+// inputHash names a chunk's audio as the GPU worker's receipts do.
+func inputHash(c session.Chunk) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(c.Object.URI))) }
 
 // handover keeps a terminal GPU failure from losing speech. False leaves the
 // ordinary failure path: the switch is off, the attempt may still retry, or the
@@ -241,17 +249,16 @@ func (s sessionGPU) handover(ctx context.Context, a queue.Admitting, key session
 		return false, err
 	}
 	duration := chunk.CaptureEnd - chunk.CaptureStart
-	if speech != nil && !(*speech >= 0 && *speech <= duration+0.1) {
-		speech = nil
-	}
-	silent := rules.VendorSkipsSpeech(speech, speechFloorSeconds)
+	// Without a measure of its own this attempt says nothing about silence, whatever earlier ones heard.
+	known := rules.MaxMeasuredSpeech(meta.SpeechHeard(chunk.Object), speech)
+	silent := speech != nil && rules.VendorSkipsSpeech(known, speechFloorSeconds)
 	var spans []session.SpeechSpan
 	if !silent {
 		// The worker reports how much speech, not where. Without a measure the
 		// vendor decides over the whole chunk.
 		seconds := duration
 		if speech != nil {
-			seconds = min(*speech, duration)
+			seconds = min(*known, duration)
 		}
 		spans = []session.SpeechSpan{{End: seconds}}
 	}
@@ -333,9 +340,8 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		return err
 	}
 	unit := sessionUnit(chunk, report.Lease.Key, session.Metadata{})
-	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(chunk.Object.URI)))
 	if wire.Operation != queue.OperationID(report.Lease.JobKey, "session-transcribe") ||
-		rules.ValidateComputeResult(unit, wire, hash) != nil {
+		rules.ValidateComputeResult(unit, wire, inputHash(chunk)) != nil {
 		return session.ErrInvalid
 	}
 	ref := session.ObjectRef(wire.Object)
@@ -348,11 +354,12 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 		}
 		return err
 	}
-	result, err := speechResult(raw, chunk.CaptureEnd-chunk.CaptureStart, wire)
-	if err == nil {
-		err = publishable(chunk, result)
-	}
+	result, err := publishableResult(raw, chunk, wire)
 	if err != nil {
+		return err
+	}
+	moved, err := s.askVendor(ctx, a, key, token, wire, meta.SpeechHeard(chunk.Object), receipt)
+	if moved || err != nil {
 		return err
 	}
 	result.Paid = true
@@ -365,6 +372,33 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 	}
 	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, chunk), s.objects.DeleteResult(ctx, a, key, ref)))
 	return nil
+}
+
+// deniesSpeech reports whether an attempt heard no speech where an earlier one did.
+func deniesSpeech(earlier, now *float64) bool {
+	return earlier != nil && *earlier >= speechFloorSeconds && (now == nil || *now < speechFloorSeconds)
+}
+
+// askVendor lets a vendor decide over the whole chunk instead of taking a result without
+// words that denies the speech an earlier attempt heard.
+func (s sessionGPU) askVendor(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, token string, wire *batch.ResultReceipt, earlier *float64, receipt *batch.SettlementReceipt) (bool, error) {
+	if wire.Outcome == rules.Success || !deniesSpeech(earlier, wire.SpeechSeconds) {
+		return false, nil
+	}
+	moved, err := s.handover(ctx, a, key, token, true, nil, receipt)
+	if moved {
+		receipt.Disposition = rules.ComputeReady // The only answers to a result are this one and a replay.
+		s.reportCleanup(s.objects.DeleteResult(ctx, a, key, session.ObjectRef(wire.Object)))
+	}
+	return moved, err
+}
+
+func publishableResult(raw []byte, c session.Chunk, receipt *batch.ResultReceipt) (session.Result, error) {
+	result, err := speechResult(raw, c.CaptureEnd-c.CaptureStart, receipt)
+	if err != nil {
+		return result, err
+	}
+	return result, publishable(c, result)
 }
 
 // publishable refuses a transcript that publication could not read back.
@@ -431,7 +465,7 @@ func (s sessionGPU) checkJournalLease(ctx context.Context, held sessionstore.Lea
 		a := sc.Admitting()
 		err := s.store.JournalOpen(ctx, a, meta.JournalGeneration)
 		if errors.Is(err, session.ErrDeleted) {
-			if _, failErr := s.store.FailGPU(ctx, a, held.Chunk.Key, held.Reservation(), s.attemptCap(), true); failErr != nil {
+			if _, failErr := s.store.FailGPU(ctx, a, held.Chunk.Key, held.Reservation(), s.attemptCap(), true, nil); failErr != nil {
 				return failErr
 			}
 		}

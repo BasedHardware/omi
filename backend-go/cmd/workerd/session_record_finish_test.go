@@ -97,8 +97,13 @@ func TestSealedRecordingPublishesFinish(t *testing.T) {
 
 func (f *recordFixture) settleRecord(silent bool) {
 	f.t.Helper()
+	f.settleRecordOn(session.GPU, silent)
+}
+
+func (f *recordFixture) settleRecordOn(route session.Route, silent bool) {
+	f.t.Helper()
 	ctx := f.t.Context()
-	leases, err := f.store.Claim(ctx, session.GPU, 4, 400, time.Minute)
+	leases, err := f.store.Claim(ctx, route, 4, 400, time.Minute)
 	if err != nil || len(leases) == 0 {
 		f.t.Fatalf("claim: %+v %v", leases, err)
 	}

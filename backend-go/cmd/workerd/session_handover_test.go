@@ -320,7 +320,13 @@ func TestHandoverStopsAtAQueuedDeletion(t *testing.T) {
 		f.admit()
 		f.failGPU(new(6.0))
 		vendor := &countingVendor{}
-		f.vendor(session.Modulate, vendor)
+		// A slow deletion check gives the claim back without a send.
+		for range 20 {
+			if f.vendor(session.Modulate, vendor); vendor.sends > 0 {
+				break
+			}
+			f.exec("UPDATE session_chunks SET ready_at=now()")
+		}
 		f.exec(purge)
 		f.vendor(session.Soniox, vendor)
 		if vendor.sends != 1 {
