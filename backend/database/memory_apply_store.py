@@ -26,6 +26,7 @@ from database._client import data_plane_db as db
 from database.firestore_transaction_retry import run_with_transaction_contention_retry, transaction_with_safe_rollback
 from database.dream_effect_fence import assert_active as assert_dream_effect_active
 from database.required_intake_fence import assert_current as assert_required_intake_sources_current
+from database.conversation_sources import names_a_document
 from database.conversation_effect_fence import (
     TOMBSTONES as CONVERSATION_TOMBSTONES_COLLECTION,
     ConversationEffectSource,
@@ -1822,6 +1823,7 @@ def _replace_conversation_source_firestore_transaction(
         raise ConversationSourceReplacementConflict("duplicate expected source memory id")
 
     authoritative_by_id: Dict[str, MemoryItem] = {}
+    authoritative_snapshots_by_id: Dict[str, Any] = {}
     evidence_by_old_item: Dict[str, List[MemoryEvidence]] = {}
     old_evidence_ids: set[str] = set()
     for memory_id in sorted(expected_by_id):
@@ -1843,6 +1845,7 @@ def _replace_conversation_source_firestore_transaction(
         ):
             raise ConversationSourceReplacementConflict(f"source memory changed: {memory_id}")
         authoritative_by_id[memory_id] = item
+        authoritative_snapshots_by_id[memory_id] = item_snapshot
         item_evidence: List[MemoryEvidence] = []
         for embedded in item.evidence:
             evidence_ref = db_client.document(f"{collections.memory_evidence}/{embedded.evidence_id}")
@@ -2039,12 +2042,12 @@ def _replace_conversation_source_firestore_transaction(
             cid
             for ev_list in evidence_by_old_item.values()
             for ev in ev_list
-            if (cid := _evidence_conversation_id(ev)) and cid != conversation_id
+            if (cid := _evidence_conversation_id(ev)) and cid != conversation_id and names_a_document(cid)
         } | {
             cid
             for r_item, _ in authoritative_reactivation_by_id.values()
             for ev in r_item.evidence
-            if (cid := _evidence_conversation_id(ev)) and cid != conversation_id
+            if (cid := _evidence_conversation_id(ev)) and cid != conversation_id and names_a_document(cid)
         }
         for cid in sorted(other_cids):
             other_snap = db_client.document(f"users/{uid}/{CONVERSATION_TOMBSTONES_COLLECTION}/{cid}").get(
@@ -2153,20 +2156,19 @@ def _replace_conversation_source_firestore_transaction(
         )
         stripped_items[memory_id] = stripped
         if stripped.status == MemoryItemStatus.active:
-            strip_events.extend(
-                _replacement_strip_events(
-                    uid=uid,
-                    item=stripped,
-                    parent_control=control,
-                    replacement_control=replacement_control,
-                    operation_id=replacement_operation.operation_id,
-                    now=now,
-                )
-            )
             raw_graph_plan = (stripped.promotion or {}).get("graph_plan")
             if stripped.graph_ready and isinstance(raw_graph_plan, dict) and stripped.content_hash:
-                graph_plan = PromotionGraphPlan.model_validate(raw_graph_plan)
-                stripped_assertions[memory_id] = build_memory_graph_assertion(
+                try:
+                    graph_plan = parse_snapshot_strict(
+                        PromotionGraphPlan,
+                        authoritative_snapshots_by_id[memory_id],
+                        payload_from_snapshot=lambda _snapshot: raw_graph_plan,
+                    )
+                except Exception as exc:
+                    raise ConversationSourceReplacementConflict(
+                        f"stripped source item has an invalid graph plan: {memory_id}"
+                    ) from exc
+                assertion = build_memory_graph_assertion(
                     uid=stripped.uid,
                     memory_id=stripped.memory_id,
                     item_revision=stripped.item_revision,
@@ -2177,6 +2179,24 @@ def _replace_conversation_source_firestore_transaction(
                     commit_sequence=replacement_control.commit_sequence,
                     created_at=now,
                 )
+                stripped_assertions[memory_id] = assertion
+                stripped = stripped.model_copy(
+                    update={
+                        "graph_assertion_id": assertion.assertion_id,
+                        "graph_plan_hash": graph_plan.plan_hash,
+                    }
+                )
+                stripped_items[memory_id] = stripped
+            strip_events.extend(
+                _replacement_strip_events(
+                    uid=uid,
+                    item=stripped,
+                    parent_control=control,
+                    replacement_control=replacement_control,
+                    operation_id=replacement_operation.operation_id,
+                    now=now,
+                )
+            )
 
     protected_evidence_ids = (
         set(preserved_evidence_ids)

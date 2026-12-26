@@ -1633,13 +1633,19 @@ def _ledger_fact(
     valid_to: datetime | None = None,
     user_asserted: bool = False,
     with_graph_plan: bool = False,
+    graph_ready: bool = False,
     predicate: str = "fact",
     write_reason: LedgerWriteReason = LedgerWriteReason.agent_reusable_conclusion,
 ) -> MemoryItem:
     promotion = None
+    graph_assertion_id = None
+    graph_plan_hash = None
     if with_graph_plan:
         plan = PromotionGraphPlan(subject_entity_id="user", predicate=predicate, arguments={"id": memory_id})
         promotion = {"graph_plan": plan.model_dump(mode="json")}
+        if graph_ready:
+            graph_assertion_id = f"mga_initial_{memory_id}"
+            graph_plan_hash = plan.plan_hash
     return MemoryItem(
         memory_id=memory_id,
         uid=UID,
@@ -1666,6 +1672,9 @@ def _ledger_fact(
         canonical_memory_id=superseded_by,
         superseded_by=superseded_by,
         promotion=promotion,
+        graph_ready=graph_ready,
+        graph_assertion_id=graph_assertion_id,
+        graph_plan_hash=graph_plan_hash,
         sensitivity_labels=[],
         visibility="private",
         user_asserted=user_asserted,
@@ -1775,7 +1784,14 @@ def test_record_change_replacement_and_multi_step_chain_keep_supported_facts_on_
                 superseded_by="mem-denver",
                 valid_to=NOW,
             ),
-            _ledger_fact("mem-denver", "Lives in Denver", [ev_c3, ev_b3, ev_a3]),
+            _ledger_fact(
+                "mem-denver",
+                "Lives in Denver",
+                [ev_c3, ev_b3, ev_a3],
+                with_graph_plan=True,
+                graph_ready=True,
+                predicate="city",
+            ),
         ],
         [ev_a3, ev_b3, ev_c3],
     )
@@ -1787,6 +1803,9 @@ def test_record_change_replacement_and_multi_step_chain_keep_supported_facts_on_
     assert CONV_ID not in denver["source_ids"]
     assert OTHER_CONV_ID in denver["source_ids"]
     assert conv_c in denver["source_ids"]
+    denver_assertion = db3.docs[f"users/{UID}/memory_graph_assertions/mem-denver"]
+    assert denver["graph_assertion_id"] == denver_assertion["assertion_id"]
+    assert denver_assertion["evidence_ids"] == ["ev-r3-b", "ev-r3-c"]
     assert [m.content for m in canonical_adapter.read_canonical_memories(UID, db_client=db3)] == ["Lives in Denver"]
 
 
@@ -1975,7 +1994,6 @@ def test_reopened_fact_and_typed_fact_merge_correction_preserve_user_work_on_del
 
 def test_deleted_conversation_predecessor_not_reactivated_and_account_deletion_fences_writes(monkeypatch):
     from database.conversation_effect_fence import ConversationEffectFenced
-    from tests.unit.fixtures.canonical_memory_fakes import _sample_memory_payload
 
     monkeypatch.setenv("MEMORY_MODE", "write")
 
