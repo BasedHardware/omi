@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api_presentation.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -119,6 +120,84 @@ void main() {
     expect(requests.last.queryParameters['offset'], '50');
     expect(provider.conversationServerOffset, 51);
     expect(provider.hasMoreConversations, isFalse);
+  });
+
+  for (final more in ['true', 'false']) {
+    test('a first page cut before its first row is a failed read, not an empty Home (has-more: $more)', () async {
+      var served = 0;
+      final api = ConversationApi(
+          baseUrl: 'http://127.0.0.1:1/',
+          send: (request) async => ++served == 1
+              ? http.Response('[]', 200, headers: {
+                  'x-omi-conversation-page-size': '0',
+                  'x-omi-has-more': more,
+                  'x-omi-list-truncated': 'true',
+                })
+              : http.Response(jsonEncode([for (var i = 0; i < 50; i++) row(i).toJson()]), 200,
+                  headers: {'x-omi-conversation-page-size': '50', 'x-omi-has-more': 'true'}));
+      final provider = ConversationProvider(conversationApi: api, isSignedIn: () => true);
+      addTearDown(provider.dispose);
+
+      expect(await provider.fetchConversations(), isFalse);
+      expect(provider.conversationsLoadFailed, isTrue);
+      expect(provider.isAwaitingInitialFetchRetry, isTrue);
+      expect(provider.apiViewState.phase, ApiViewPhase.error, reason: 'an empty phase shows "no conversations yet"');
+
+      expect(await provider.fetchConversations(), isTrue);
+      expect(provider.conversations, hasLength(50));
+      expect(provider.hasMoreConversations, isTrue);
+      expect(provider.isAwaitingInitialFetchRetry, isFalse);
+    });
+  }
+
+  test('a first page cut after a run of hidden rows is still a page', () async {
+    final api = ConversationApi(
+        baseUrl: 'http://127.0.0.1:1/',
+        send: (request) async => http.Response('[]', 200, headers: {
+              'x-omi-conversation-page-size': '300',
+              'x-omi-has-more': 'true',
+              'x-omi-list-truncated': 'true',
+            }));
+    final provider = ConversationProvider(conversationApi: api, isSignedIn: () => true);
+    addTearDown(provider.dispose);
+    expect(await provider.fetchConversations(), isTrue);
+    expect(provider.conversationServerOffset, 300);
+    expect(provider.hasMoreConversations, isTrue);
+  });
+
+  test('a cut newest page keeps the loaded rows and the position of a reader further down', () async {
+    final requests = <Uri>[];
+    var cut = false;
+    final api = ConversationApi(
+        baseUrl: 'http://127.0.0.1:1/',
+        send: (request) async {
+          final uri = Uri.parse(request.url);
+          requests.add(uri);
+          if (cut) {
+            return http.Response('[]', 200, headers: {
+              'x-omi-conversation-page-size': '0',
+              'x-omi-has-more': 'false',
+              'x-omi-list-truncated': 'true',
+            });
+          }
+          final from = int.parse(uri.queryParameters['offset']!);
+          return http.Response(jsonEncode([for (var i = from; i < from + 50; i++) row(i).toJson()]), 200,
+              headers: {'x-omi-conversation-page-size': '50', 'x-omi-has-more': 'true'});
+        });
+    final provider = ConversationProvider(conversationApi: api, isSignedIn: () => true);
+    addTearDown(provider.dispose);
+    expect(await provider.fetchConversations(), isTrue);
+    expect(await provider.getMoreConversationsFromServer(), isTrue);
+
+    cut = true;
+    await provider.fetchConversations();
+    await provider.forceRefreshConversations();
+    expect(provider.conversations.map((c) => c.id), [for (var i = 0; i < 100; i++) 'c$i']);
+
+    cut = false;
+    expect(await provider.getMoreConversationsFromServer(), isTrue);
+    expect(requests.last.queryParameters['offset'], '100');
+    expect(provider.conversations.map((c) => c.id), [for (var i = 0; i < 150; i++) 'c$i']);
   });
 
   test('an older server without the headers keeps the full-page rule and sends no cursor', () async {

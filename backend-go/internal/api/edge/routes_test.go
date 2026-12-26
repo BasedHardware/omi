@@ -85,7 +85,7 @@ func TestReasonsAreListedOnceAndNoneIsTheShells(t *testing.T) {
 		}
 		seen[reason] = true
 	}
-	if len(Reasons()) != 15 || len(LockStates()) != 3 {
+	if len(Reasons()) != 17 || len(LockStates()) != 3 {
 		t.Fatalf("closed sets changed: %d reasons, %d lock states", len(Reasons()), len(LockStates()))
 	}
 }

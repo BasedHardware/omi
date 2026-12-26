@@ -101,6 +101,7 @@ func TestSessionEvidenceShowsOnlyWhatItsOwnerMayStillUse(t *testing.T) {
 		"conversation being purged":  {"owner", "INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at) VALUES ('owner','conv-a',now())", "refused"},
 		"account being purged":       {"owner", "INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at) VALUES ('owner','',now())", "refused"},
 		"account refused":            {"owner", "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('owner',now(),0,'',true,false)", "refused"},
+		"cloud sync turned off":      {"owner", "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting,purge_staging) VALUES ('owner',now(),0,'',false,false,true)", "refused"},
 		"cloud sync was off":         {"owner", "UPDATE session_chunks SET audio_state='sync_off'", "refused"},
 		"audio deleted":              {"owner", "UPDATE session_chunks SET object_uri=NULL,object_generation=NULL", "expired"},
 		"audio deletion scheduled":   {"owner", "UPDATE session_chunks SET staging_purge_at=now()+interval '1 minute'", "expired"},
