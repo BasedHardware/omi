@@ -1380,6 +1380,50 @@ def add_evidence(uid: str, memory_id: str, evidence: Dict[str, Any], *, firestor
     memory_ref.update(update_payload)
 
 
+# What extraction derived from the conversation's own words. An edit changes only ``content``.
+_EXTRACTED_FIELDS: Dict[str, Any] = {
+    'headline': None,
+    'predicate': None,
+    'arguments': {},
+    'qualifiers': {},
+    'object_entity_ids': [],
+    'capture_context': None,
+    'uncertainty_reasons': [],
+    'kg_extracted': False,
+}
+
+
+@after_write('memories')
+@_historical_scan_write
+def detach_conversation(uid: str, memory_id: str, conversation_id: str, *, firestore_client: Any = None) -> None:
+    """Unlink a row the person wrote or edited from a conversation that is being deleted."""
+    database = _get_db(firestore_client)
+    memory_ref = database.collection(users_collection).document(uid).collection(memories_collection).document(memory_id)
+    doc_snapshot = memory_ref.get()
+    if not doc_snapshot.exists:
+        return
+    stored = _prepare_memory_for_read(_typed_doc(doc_snapshot), uid) or {}
+    evidence: List[Any] = stored.get('evidence') or []
+    update_payload: Dict[str, Any] = {
+        **{field: empty for field, empty in _EXTRACTED_FIELDS.items() if field in stored},
+        **{field: None for field in ('conversation_id', 'memory_id') if stored.get(field) == conversation_id},
+        'evidence': [
+            entry
+            for entry in evidence
+            if not isinstance(entry, dict)
+            or conversation_id
+            not in (
+                cast(Dict[str, Any], entry).get('source_id'),
+                cast(Dict[str, Any], entry).get('conversation_id'),
+            )
+        ],
+        'updated_at': datetime.now(timezone.utc),
+    }
+    if stored.get('data_protection_level') == 'enhanced':
+        update_payload = _encrypt_memory_data(update_payload, uid)
+    memory_ref.update(update_payload)
+
+
 def recompute_evidence(uid: str, memory_id: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]:
     """Placeholder hook for later veracity/tombstone recomputation tickets."""
     memory = get_memory(uid, memory_id, firestore_client=firestore_client)

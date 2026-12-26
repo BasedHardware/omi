@@ -1452,6 +1452,21 @@ def _replacement_mutation_count(
     return count
 
 
+def privacy_epoch_commit_id(*, uid: str, control: MemoryControlState, deletion_gate_token: str) -> str:
+    """Next commit id under a held deletion gate, never derived from the erased content."""
+    return (
+        "commit_"
+        + deterministic_contract_id(
+            "memory-privacy-epoch",
+            {
+                "uid": uid,
+                "deletion_gate_token": deletion_gate_token,
+                "commit_sequence": control.commit_sequence + 1,
+            },
+        )[:32]
+    )
+
+
 def _empty_replacement_commit_id(
     *,
     uid: str,
@@ -1471,17 +1486,7 @@ def _empty_replacement_commit_id(
     retry forever.
     """
     if deletion_gate_token is not None:
-        return (
-            "commit_"
-            + deterministic_contract_id(
-                "memory-privacy-epoch",
-                {
-                    "uid": uid,
-                    "deletion_gate_token": deletion_gate_token,
-                    "commit_sequence": bumped_control.commit_sequence + 1,
-                },
-            )[:32]
-        )
+        return privacy_epoch_commit_id(uid=uid, control=bumped_control, deletion_gate_token=deletion_gate_token)
     if require_deletion_gate:
         raise ConversationSourceReplacementConflict(
             f"empty replacement requires privacy gate authority uid={uid} conversation_id={conversation_id}"

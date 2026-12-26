@@ -32,6 +32,7 @@ from database.firestore_index_registry import (
     UNIVERSAL_CANONICAL_RELEASED_PENDING_QUERY,
 )
 from database.review_queue import purge_stale_review_conflicts_for_memories
+from database.person_memories import detach_person_memory, person_wrote
 from utils.client_device import DeviceScopeRequest
 from utils.memory.device_scope_filter import filter_items_by_device_scope
 from utils.memory.canonical_lineage import (
@@ -101,6 +102,7 @@ from models.memory_apply import (
     MemoryWriterClass,
     apply_long_term_patch_transaction,
     build_patch_mutation_identity,
+    WriterAdmissionError,
     require_writer_admitted,
 )
 from models.memory_contracts import DurablePatchDecision, LifecycleState, deterministic_contract_id
@@ -3417,6 +3419,7 @@ def resolve_canonical_memory_review(
                 "review_resolution_id": review_id,
                 "review_decision": decision,
                 "review_correction": correction_audit if decision == "correct" else None,
+                "person_edited": decision == "correct" or person_wrote(current),
             }
         )
         logical: Payload = {
@@ -3933,6 +3936,49 @@ def _already_retracted_result(
     }
 
 
+def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, claim_destructive_gate: bool) -> None:
+    """Detach what the person wrote or edited, so the retraction below cannot reach it."""
+    if claim_destructive_gate:
+        assert_destructive_gate_still_ours(uid, "explicit_memory_deletion", firestore_client=db_client)
+    cohort = [
+        item
+        for item in fetch_authoritative_product_memory_items_for_source(uid, conversation_id, db_client=db_client)
+        if item.status != MemoryItemStatus.tombstoned and _item_sourced_from_conversation(item, conversation_id)
+    ]
+    kept = [item.memory_id for item in cohort if person_wrote(item)]
+    if not kept:
+        return
+    # Before the detach commits: these records hold the text the person replaced, and the
+    # detach writes the search update that must survive.
+    purge_stale_review_conflicts_for_memories(
+        uid,
+        kept,
+        revalidate_gate=claim_destructive_gate,
+        reason="person_memory_kept",
+        db_client=db_client,
+        include_legacy_commits=True,
+    )
+    gate_token = (
+        current_destructive_operation_token(uid, kind="explicit_memory_deletion") if claim_destructive_gate else None
+    )
+    remaining = {item.memory_id: item for item in cohort}
+    for memory_id in kept:
+        remaining.pop(memory_id)
+        try:
+            detach_person_memory(
+                uid,
+                memory_id,
+                conversation_id,
+                still_cited={evidence.evidence_id for item in remaining.values() for evidence in item.evidence},
+                gate_token=gate_token,
+                db_client=db_client,
+            )
+        except WriterAdmissionError as exc:
+            raise ConversationReplacementConflictError("memory writer is changing during deletion") from exc
+        except DestructiveOperationInProgress as exc:
+            raise account_gate_busy_http_exception() from exc
+
+
 def _retract_conversation_sourced_memories_under_gate(
     uid: str,
     conversation_id: str,
@@ -3955,6 +4001,7 @@ def _retract_conversation_sourced_memories_under_gate(
     closed with the conversation and its memories intact.
     """
     client = db_client if db_client is not None else default_db_client
+    _keep_person_memories(uid, conversation_id, db_client=client, claim_destructive_gate=claim_destructive_gate)
     last_conflict: Optional[ConversationReplacementConflictError] = None
     for attempt in range(_RETRACT_CONFLICT_ATTEMPTS):
         if claim_destructive_gate:
