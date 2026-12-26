@@ -216,13 +216,8 @@ extension _CaptureUplinkPolicy on CaptureController {
 
   Future<void> _pauseDeviceTailBody() async {
     var revision = _preferences.capturePolicy.revision;
-    await BatteryWidgetService().updateMuteState(true);
-    if (_preferences.capturePolicy.revision != revision) {
-      updateRecordingState(RecordingState.pause);
-      _publishCaptureChange();
-      return;
-    }
     await _cancelUplinkAudio().timeout(const Duration(milliseconds: 500), onTimeout: () => null);
+    await _showMuteOnWidget();
     if (_preferences.capturePolicy.revision != revision) {
       updateRecordingState(RecordingState.pause);
       _publishCaptureChange();

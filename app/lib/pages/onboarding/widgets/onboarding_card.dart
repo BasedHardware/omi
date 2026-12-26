@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'package:omi/ui/omi_tokens.dart';
+import 'package:omi/ui/ui.dart';
 
 /// The black bottom card every first-run step sits in, pinned to the bottom of the step.
 ///
@@ -27,30 +27,36 @@ class OnboardingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: padding,
-      decoration: BoxDecoration(
-        color: OmiColors.surface0,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(OmiRadius.xl)),
+    return OmiEdgeToEdge(
+      background: DecoratedBox(
+        decoration: BoxDecoration(
+          color: OmiColors.surface0,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(OmiRadius.xl)),
+        ),
       ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: crossAxisAlignment,
-                  children: content,
+      child: Container(
+        width: double.infinity,
+        padding: padding,
+        child: SafeArea(
+          top: false,
+          child: OmiReadableWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: crossAxisAlignment,
+                      children: content,
+                    ),
+                  ),
                 ),
-              ),
+                ...footer,
+              ],
             ),
-            ...footer,
-          ],
+          ),
         ),
       ),
     );
