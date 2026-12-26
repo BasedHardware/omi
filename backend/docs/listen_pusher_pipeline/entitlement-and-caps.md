@@ -325,3 +325,21 @@ retried.
 never holds up someone who has just paid. If Redis cannot be read, nothing is released and every
 request is kept. With `BATCH_GO_COVER_RELEASE_ENABLED=false` the review only logs its
 `event=go_cover_review` totals, and a saved plan releases only what workerd's own plan read allows.
+
+## Paywall lock of an upload saved after the owner pays
+
+An upload carries the paywall lock it got when it arrived, and its audio can wait for weeks. Both writers therefore read
+the owner's plan again when they save the words of a locked upload, by the rule of
+`utils/conversations/paid_lock_recovery.py`: `utils/batch_pipeline/paid_upload_lock.py` for the Python projection, and
+`backend-go/internal/adapters/batchconv/session_paid_lock.go` inside the transaction that saves a Go session.
+
+- **Opens:** a paid plan that is running, also in a trial, cancelled with paid time left, in payment grace, or with
+  billing paused while Stripe keeps the subscription active. Plus only with hours left this month.
+- **Stays locked:** Free, inactive or ended plans, Plus without hours, and rows with `processing_deferred`. A plan given
+  only by a promotion opens in Python and stays locked in Go.
+- **Plan or usage unreadable:** Go fails the flush and its outbox repeats it. Python's chain head waits up to 15 minutes,
+  then saves the words locked. Later words of a Go upload and every read of the conversation ask again.
+
+Python joins speech only with the same lock state, so speech that opens also joins and opens a neighbouring part of the
+same recording that was saved locked. `chunk_identity` still uses the lock the upload arrived with. No minutes are booked
+and no held audio is released.
