@@ -64,6 +64,34 @@ def test_worker_and_shared_levers(before):
     assert check([('prod', before, before.replace('100', '0'))]) == 1
 
 
+def test_retired_job_block_is_ignored_while_deleted_key_on_live_job_fails():
+    before = """jobs:
+  retired-job:
+    env:
+      FIRESTORE_READ_LEVERS: {value: '{"a":100,"b":100}'}
+  live-job:
+    env:
+      FIRESTORE_READ_LEVERS: {value: '{"a":100,"b":100}'}
+      OTHER: {value: '1'}
+"""
+    retired = """jobs:
+  live-job:
+    env:
+      FIRESTORE_READ_LEVERS: {value: '{"a":100,"b":100}'}
+      OTHER: {value: '1'}
+"""
+    deleted_key = """jobs:
+  retired-job:
+    env:
+      FIRESTORE_READ_LEVERS: {value: '{"a":100,"b":100}'}
+  live-job:
+    env:
+      OTHER: {value: '1'}
+"""
+    assert check([('prod', before, retired)]) == 0
+    assert check([('prod', before, deleted_key)]) == 1
+
+
 def test_historical_single_key():
     rev = '4bfd126b3d8ac4b9e1c29bab5720c41ddda51049'
     subprocess.run(
