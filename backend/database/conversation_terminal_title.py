@@ -372,11 +372,12 @@ def with_terminal_relevance(
         reason=decision['reason'],
     )
     terminal = {**base, 'discarded': decision['verdict'] == 'discard', 'relevance_decision': decision}
-    try:
-        require_upload_storable(conversation_ref._client, uid, conversation, transaction)
-    except (RecordingTextRefused, RecordingTextUnclear):
-        # This write would be the first to show the upload, words its owner removed included.
-        terminal.update({'deleted': True, TAKEN_BACK: True})
+    if conversation.get('external_data'):
+        try:
+            require_upload_storable(conversation_ref._client, uid, conversation, transaction)
+        except (RecordingTextRefused, RecordingTextUnclear):
+            # This write would be the first to show the upload, words its owner removed included.
+            terminal.update({'deleted': True, TAKEN_BACK: True})
     return terminal
 
 

@@ -1584,6 +1584,7 @@ class RecordingTextReason(StrEnum):
     MERGED_INTO = 'merged_into'
     MERGE_LOOP = 'merge_loop'
     MERGE_DEPTH = 'merge_depth'
+    NONE = 'none'
     UNREADABLE = 'unreadable'
 
 

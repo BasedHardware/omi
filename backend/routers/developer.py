@@ -129,6 +129,7 @@ from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import (
     deleted_or_merged,
     finish_taking_back,
+    remove_deleted_upload_or_retry,
     store_text,
     take_back_or_retry,
 )
@@ -2565,6 +2566,8 @@ def _process_from_segments_inline(
         gone = _answer_if_gone(uid, conversation.id, request.client_session_id)
         if gone is not None:
             logger.info('from_segments_tombstoned_suppress')
+            if gone.status == 'deleted':
+                remove_deleted_upload_or_retry(uid, conversation.id)
             return gone
         take_back_or_retry(uid, conversation.id)
 

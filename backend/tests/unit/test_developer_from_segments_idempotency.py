@@ -49,6 +49,7 @@ def _passthrough_resolve_geolocation(monkeypatch):
     # through unchanged, matching production for the None / already-resolved cases these tests exercise.
     monkeypatch.setattr(developer, 'resolve_geolocation', lambda g: g)
     monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+    monkeypatch.setattr(developer.conversation_tombstones, 'read_mark', lambda uid, cid: {})
     monkeypatch.setattr(developer, 'take_back_or_retry', lambda *_: None)
 
     def record_receipt(uid, conversation, **_kwargs):
@@ -708,7 +709,9 @@ def test_retryable_cut_retains_claim_and_fast_retry_returns_completed(
     monkeypatch.setattr(developer.lifecycle_service, 'rollback_processing_admission', rollback)
     monkeypatch.setattr(developer.lifecycle_service, 'admit_processing', admit)
     monkeypatch.setattr(
-        developer.lifecycle_service, 'persist_processed_conversation', lambda _uid, row_data: row.update(row_data)
+        developer.lifecycle_service,
+        'persist_processed_conversation',
+        lambda _uid, row_data: row.update(row_data) is None,
     )
     monkeypatch.setattr(developer, 'process_conversation', processor)
 

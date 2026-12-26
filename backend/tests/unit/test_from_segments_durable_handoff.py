@@ -13,7 +13,7 @@ from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
 import database.conversations as conversations_db
-from database import conversation_tombstones, legal_holds, recording_text_replay
+from database import conversation_terminal_title, conversation_tombstones, legal_holds, recording_text_replay
 from database.recording_text_replay import RecordingTextUnclear, require_storable, require_upload_storable
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
@@ -289,7 +289,7 @@ CUT = _recording(deleted_spans=REMOVED)
 CORRECTED = {'has_user_transcript_corrections': True}
 
 
-def _checks(outcome, reason=''):
+def _checks(outcome, reason='none'):
     return deleted_upload.OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome=outcome, reason=reason)._value.get()
 
 
@@ -634,6 +634,30 @@ async def test_an_upload_whose_save_was_refused_keeps_its_job_while_it_is_unfini
     store.rows = {'c1': {'status': 'processing', 'finalization_job_id': 'job', 'external_data': external, **state}}
 
     assert await finalizer._upload_still_waits('uid1', 'c1', store.rows['c1'], 'job') is waits
+
+
+@pytest.mark.parametrize('path', ['dead_letter', 'orphan_terminal'])
+@pytest.mark.parametrize(('recording', 'hidden'), [(CUT, True), (_recording(claims='x'), True), (_recording(), False)])
+def test_a_worker_that_gives_up_never_shows_a_text_that_lost_words(store, path, recording, hidden):
+    """It closes the row as kept, so that write would be the first to show it."""
+    store.rows = {'session-1': recording}
+    row = {
+        'status': 'processing',
+        'external_data': {'from_segments_client_session_id': 'session-1'},
+        'transcript_segments': [{'text': 'the pilot budget is eight thousand dollars'}],
+        'relevance_decision': {'verdict': 'keep', 'decided_by': 'model', 'reason': 'test', 'rules_version': 1},
+    }
+    ref = SimpleNamespace(_client=store, path='users/uid1/conversations/c1', id='c1')
+    if path == 'dead_letter':
+        ref.collection = lambda _name: SimpleNamespace(limit=lambda _n: SimpleNamespace(stream=lambda **_: []))
+        closed = conversation_terminal_title.dead_letter_conversation_updates(
+            'uid1', row, ref, None, 'processing_failed', None, lambda _: False
+        )
+    else:
+        closed = conversation_terminal_title.kept_row_terminal_update('uid1', row, ref, {'status': 'completed'}, None)
+
+    assert closed['status'] == 'completed'
+    assert {closed.get('deleted', False), closed.get('taken_back', False)} == {hidden}
 
 
 def test_unkeyed_upload_keeps_one_identity_across_retries(store, client):

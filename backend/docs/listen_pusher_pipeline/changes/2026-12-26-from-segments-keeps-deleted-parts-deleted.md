@@ -10,21 +10,33 @@ It has three answers:
 
 - **Clear.** The owner removed and corrected nothing here. After a merge only the recording's own part counts, so a cut
   in another part of the whole does not matter. The text is stored as before.
-- **Refused.** Words were deleted or corrected, or the audio was erased. Nothing is stored. The answer is 200 with the
-  id of the recording and `completed`. `deleted` would make the Mac erase its copy.
-- **Unclear.** The marks are damaged, or a merge hides whose words were deleted. Nothing is stored and nothing is called
-  saved. The answer is the retryable 503 `from_segments_text_unclear`, or `from_segments_text_unreadable` when the read
-  fails.
+- **Refused.** Words were deleted or corrected, or the audio was erased. Corrections count from every writer (by hand,
+  through the chat or the review page) until their owner takes them back. Omi's own nightly respellings do not count.
+- **Unclear.** The marks are damaged, or a merge hides whose words were deleted.
+
+Refused and unclear texts are not stored. The answer is 422 with the code `recording_text_not_stored`. It is neither
+`completed`, after which a client may drop its copy, nor `deleted`, after which it does: the text can hold an ending that
+is nowhere else. Released apps keep the text, and the Mac asks again about once an hour. A read that fails is the
+retryable 503 `from_segments_text_unreadable`.
+
+`deleted` now stands only for a delete by the owner. A merge leaves a marker too, and its words live on. An upload that
+a merge absorbed is answered `completed`. An upload that the server took back under a legal hold keeps a marker with
+`taken_back` and is refused again.
 
 The check runs inside the transaction that creates the row, so a delete cannot slip in between. It runs again when a
 retry resumes a stored upload, before inline notes are saved, in the job, and inside the transaction that shows the
-conversation. An upload refused at that point is taken back. Once shown, the conversation belongs to its owner, who can
-delete it like any other.
+conversation. An upload refused at that point is taken back: one transaction reads the row and the marks and hides it,
+and only then is it erased. A conversation that was shown meanwhile stays, with every edit its owner made. When the job
+gives up on a refused text, it closes the row hidden instead of visible.
 
-`omi_from_segments_text_checks_total` counts the answers by outcome, and the unclear ones by reason.
+A save that did not happen is no longer answered `completed`. The request asks for a retry, and the job runs again.
+
+`omi_from_segments_text_checks_total` counts the answers by outcome (`clear`, `refused`, `unclear`), and the unclear ones
+by reason.
 
 An upload whose recording is not on the server under that id is stored as before. No flag, no change for rows that
-already exist.
+already exist. The realtime webhook of an on-device recording is still sent when its text is stored, so a delete a
+moment later does not call it back.
 
 [Route tests](../../../tests/unit/test_from_segments_durable_handoff.py) and
 [race tests on a real database](../../../tests/integration/test_recording_text_replay_emulator.py)

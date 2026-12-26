@@ -12,9 +12,11 @@ from uuid import uuid4
 
 import pytest
 
-from database import _client, conversation_tombstones
+from database import _client, conversation_tombstones, review_store, review_transcript_changes
 from database import conversations as conversations_db
-from database.recording_text_replay import RecordingTextRefused
+from database.recording_text_replay import RecordingTextRefused, hide_unstorable, require_storable
+from models.agent_edit import HarnessEdit
+from utils.agent_capabilities import tools
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 SPAN = {'start': START, 'end': START + timedelta(seconds=60)}
@@ -32,7 +34,9 @@ def user():
     rows.document('recording').set(
         {'id': 'recording', 'recording': True, 'claims': [{'conversation_id': 'card', **SPAN}], **times}
     )
-    rows.document('card').set({'id': 'card', 'v3_derived': True, 'v3_recording_ids': ['recording'], **times})
+    segments = [{'id': 'first', 'text': 'Hi Jon', 'start': 0.0, 'end': 1.0, 'speaker': 'SPEAKER_00', 'is_user': True}]
+    card = {'id': 'card', 'v3_derived': True, 'v3_recording_ids': ['recording'], 'transcript_segments': segments}
+    rows.document('card').set({**card, **times})
     try:
         yield user
     finally:
@@ -129,3 +133,39 @@ def test_a_delete_between_the_check_and_the_write_is_never_missed(user, monkeypa
         assert order.collection('conversations').document('upload').get().update_time <= marked
     else:
         assert row is None or row['status'] == 'processing'
+
+
+def test_the_worker_keeps_an_upload_that_was_shown(user):
+    assert upload(user) and publish(user)
+    user.collection('conversations').document('upload').update({'user_title': 'Edited'})
+    delete_card(user)
+    shown = stored(user)
+
+    assert hide_unstorable(_client.get_firestore_client(), user.id, 'upload') is None
+    assert stored(user) == shown
+
+
+def test_a_text_taken_back_is_hidden_and_never_shown(user):
+    assert upload(user)
+    delete_card(user)
+
+    assert isinstance(hide_unstorable(_client.get_firestore_client(), user.id, 'upload'), RecordingTextRefused)
+    assert stored(user)['deleted'] and stored(user)['taken_back']
+    assert not publish(user)
+
+
+def test_a_respelled_word_counts_until_its_owner_takes_it_back(user, monkeypatch):
+    for name in ('_sync_search', 'sync_conversations', 'sync_transcript_chunks'):
+        monkeypatch.setattr(review_transcript_changes, name, lambda *_, **__: None)
+    client, ref = _client.get_firestore_client(), 'conversations/card'
+    spelling = {'kind': 'spelling', 'before': 'Jon', 'after': 'John', 'reason': 'Synthetic', 'value': 4}
+    edit = HarnessEdit.model_validate({'target': f'{ref}#first', 'evidence': [ref], **spelling})
+    card = conversations_db.get_conversation(user.id, 'card')
+    assert tools.apply_edit(user.id, edit, {ref: card}, authority='user') == 'applied'
+    with pytest.raises(RecordingTextRefused):
+        require_storable(client, user.id, 'recording')
+
+    [journal] = user.collection('review_changes').stream()
+    change = review_store.decode_doc(user.id, journal.to_dict())['change']
+    review_transcript_changes.set_undone(user.id, change['change_id'], True)
+    require_storable(client, user.id, 'recording')

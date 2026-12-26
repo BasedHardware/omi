@@ -97,12 +97,13 @@ def _checked() -> Iterator[None]:
     try:
         yield
     except RecordingTextRefused as refusal:
-        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='refused', reason='').inc()
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='refused', reason='none').inc()
         logger.info('from_segments_text_refused')
         raise _not_stored() from refusal
     except RecordingTextUnclear as doubt:
-        reason = reason_label(ReasonFamily.RECORDING_TEXT, doubt.reason, RecordingTextReason)
-        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='unclear', reason=reason).inc()
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(
+            outcome='unclear', reason=reason_label(ReasonFamily.RECORDING_TEXT, doubt.reason, RecordingTextReason)
+        ).inc()
         logger.warning('from_segments_text_unclear reason=%s', doubt.reason)
         raise _not_stored() from doubt
     except READ_ERRORS as error:
@@ -115,7 +116,7 @@ def store_text(create: Callable[..., bool], uid: str, payload: dict[str, Any], *
     with _checked():
         created = create(uid, payload, **options)
     if created:
-        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='clear', reason='').inc()
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='clear', reason='none').inc()
     return created
 
 

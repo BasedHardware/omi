@@ -563,8 +563,9 @@ session id tombstoned, and writes nothing. See the
 [change note](changes/2026-12-22-from-segments-durable-handoff.md).
 
 A recording that the server holds and from which its owner deleted or corrected words
-is not stored again. The answer is 200 `completed` with the id of the recording. If the
-marks do not tell whose words were deleted, the answer is a retryable 503. See the
+is not stored again, and neither is one whose marks do not tell whose words were
+deleted. The answer is 422 `recording_text_not_stored`, and the client keeps its text.
+`deleted` stands only for a delete by the owner. See the
 [change note](changes/2026-12-26-from-segments-keeps-deleted-parts-deleted.md).
 
 ### Historical sync queue retirement
