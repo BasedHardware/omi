@@ -199,6 +199,24 @@ class TestDeletionMarker:
         assert list(self.tasks(rows).values()) == ['Send the budget'] and 'old-open' not in self.tasks(rows)
         writer.sync_action_item_reminder.assert_called_once()
 
+    def test_a_kept_task_is_rescheduled_once_and_only_dropped_rows_are_cancelled(self, writer, rows):
+        tasks = ('users', 'uid-1', 'action_items')
+        rows[(*tasks, 'kept')] = {**rows[(*tasks, 'old-open')], 'description': 'Send the budget'}
+        writer._write_action_items('uid-1', _conversation())
+        assert self.tasks(rows) == {'kept': 'Send the budget'}
+        writer.sync_action_item_reminder.assert_called_once_with(
+            user_id='uid-1', action_item_id='old-open', description='', completed=True, due_at=None
+        )
+        writer.send_action_item_data_message.assert_called_once_with(
+            user_id='uid-1',
+            action_item_id='kept',
+            description='Send the budget',
+            due_at=DUE.isoformat(),
+            completed=False,
+            status='active',
+            deleted=False,
+        )
+
     def test_old_tasks_stay_while_the_marker_cannot_be_read(self, monkeypatch, writer, rows):
         down = MagicMock(side_effect=ServiceUnavailable('down'))
         monkeypatch.setattr(action_item_refresh, 'conversation_tombstoned', down)
