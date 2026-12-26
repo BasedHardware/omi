@@ -67,7 +67,9 @@ class IdleSettings(NamedTuple):
 class SonioxIdleBudget:
     """Session-owned settings and churn limits, retained through leg rotation."""
 
-    def __init__(self):
+    def __init__(self, *, refused: Callable[[], bool] | None = None):
+        # True once the session's account may send no more sound: a reopen then ends instead of sending what waited.
+        self.refused = refused
         self._settings: IdleSettings | None = None
         self.rearm_at = 0.0
         self.close_refused = idle_close_refused_enabled()
@@ -401,12 +403,22 @@ class IdleSonioxSocket(STTSocket):
         self._idle_budget.rearm_at = time.monotonic() + self._idle_budget.rearm_seconds
         self._metrics.reopens.inc()
 
+    def _drop_refused(self) -> bool:
+        if self._idle_budget.refused is None or not self._idle_budget.refused():
+            return False
+        self._pending.clear()
+        self._pending_spans.clear()
+        self._pending_unknown = False
+        self._resumed_audio = b''
+        self._dead, self._reason = True, 'normal_close'
+        return True
+
     async def _resume(self) -> bool:
         started = time.monotonic()
         if self._close_task is not None:
             await self._close_task
             self._close_task = None
-        if self._finishing:
+        if self._drop_refused() or self._finishing:
             return False
         self._account_avoided()
         if self._wire_epoch is not None:
@@ -448,7 +460,7 @@ class IdleSonioxSocket(STTSocket):
                     self._transport.typed_death_reason, self._transport.death_reason
                 )
                 raise RuntimeError('Soniox rejected reopened transport')
-            if self._finishing:
+            if self._drop_refused() or self._finishing:
                 await abort_replay_socket(self._transport)
                 return False
             self._idle_budget.rearm_at = time.monotonic() + self._idle_budget.rearm_seconds

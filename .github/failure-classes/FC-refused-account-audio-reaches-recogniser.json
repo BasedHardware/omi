@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-refused-account-audio-reaches-recogniser",
+  "family": "security-privacy-boundary",
+  "violated_contract": "Once the account check has refused an account during a recording, sound that was still waiting must not be handed to a recogniser. The refusal can arrive while a frame waits for the archive or for a stream to open, so an answer from before that wait is out of date at the hand-over.",
+  "canonical_prevention": "Ask for the refusal right before each hand-over to a recogniser, after the last wait on that path and again before each retry, and drop the waiting sound from the recogniser's buffer. Keep a check that is merely unavailable (close code 1013) apart from a refusal. Test with the real receive loop and flush: refuse while a frame waits for the archive, assert that nothing is handed over, and assert that an unavailable check still hands it over. Sound a recogniser's own queue took earlier needs its own check at the write.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_refused_account_recogniser.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/routers/listen/"
+  ],
+  "status": "open"
+}

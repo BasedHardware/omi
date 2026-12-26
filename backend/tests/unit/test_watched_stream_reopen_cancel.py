@@ -58,7 +58,12 @@ class Session:
             return self.successor
 
         self.socket = IdleSonioxSocket(transport(), connect, Mock(), 16000, 20)
-        monkeypatch.setattr(module, 'process_audio_soniox', AsyncMock(return_value=self.socket))
+
+        async def dial(*args, idle_budget=None, **kwargs):
+            self.socket._idle_budget = idle_budget or self.socket._idle_budget  # As the real one builds it.
+            return self.socket
+
+        monkeypatch.setattr(module, 'process_audio_soniox', AsyncMock(side_effect=dial))
         self.receiver: ListenReceiver = receiving(FIRST)
         host = self.host = self.receiver.host
         self.messages: asyncio.Queue = asyncio.Queue()

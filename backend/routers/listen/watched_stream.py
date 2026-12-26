@@ -39,6 +39,7 @@ from utils.stt.provider_stream_end import begin_stream_close
 from utils.stt.replay_delivery import abort_replay_socket
 from utils.stt.socket import release_live_stt_socket, track_live_stt_socket
 from utils.stt.soniox import process_audio_soniox
+from utils.stt.soniox_idle import SonioxIdleBudget
 from utils.stt.streaming import STTService
 
 logger = logging.getLogger(__name__)
@@ -227,6 +228,7 @@ class WatchedStream:
                     host.request.sample_rate,
                     host.stt_language,
                     profile=getattr(host, 'language_profile', None),
+                    idle_budget=SonioxIdleBudget(refused=lambda: _owner_blocked(host)),
                 )
             if generation != self.generation or not self.visible():
                 return False
@@ -392,6 +394,9 @@ class WatchedStream:
 
     def _lose_keeping(self, unsent_at: float, rest: list[tuple[bytes, float]]) -> None:
         """Lose the stream but keep audio it never delivered for the next one; close() clears the deque."""
+        if _owner_blocked(self.receiver.host):
+            self.close()  # There is no next one for a blocked account.
+            return
         take = getattr(self.socket, 'take_unsent_audio', None)
         unsent = take() if callable(take) else b''
         unsent_bytes = bytes(unsent) if isinstance(unsent, (bytes, bytearray)) and unsent else b''
