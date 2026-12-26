@@ -278,24 +278,14 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
-	// Every session is locked by here. The chunks and then the owner's accounting follow,
-	// in the order a settling chunk takes them (see README, "Lock order").
-	if details.Kind != session.ExternalUpload {
-		if err := applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
-			return out, err
-		}
+	// Every session is locked by here. Chunks and then accounting follow (README, "Lock order").
+	if err := applyRecordChunks(ctx, tx, uid, out.chunks, details); err != nil {
+		return out, err
 	}
 	if err := attachUpload(ctx, tx, uid, handle, repeated, details); err != nil {
 		return out, err
 	}
 	return out, stampAdmission(ctx, tx, uid, pending, plan)
-}
-
-// lockSessionsOf locks the sessions of chunks that the transaction will lock and then reopen.
-func lockSessionsOf(ctx context.Context, tx pgx.Tx, uid string, keys []session.IdempotencyKey) error {
-	_, err := tx.Exec(ctx, `SELECT FROM sessions WHERE uid=$1 AND session_id IN (
- SELECT session_id FROM session_chunks WHERE uid=$1 AND chunk_key=ANY($2)) ORDER BY session_id FOR NO KEY UPDATE`, uid, keys)
-	return err
 }
 
 // attachUpload adds the upload to the chunks an earlier one admitted.
@@ -310,7 +300,11 @@ func attachUpload(ctx context.Context, tx pgx.Tx, uid, handle string, keys []str
 }
 
 // applyRecordChunks applies record evidence once per session across every bound chunk.
+// An external upload carries none.
 func applyRecordChunks(ctx context.Context, tx pgx.Tx, uid string, chunks []session.Chunk, details session.UploadDetails) error {
+	if details.Kind == session.ExternalUpload {
+		return nil
+	}
 	var applied []string
 	for _, c := range chunks {
 		if c.SessionID == "" || slices.Contains(applied, c.SessionID) {

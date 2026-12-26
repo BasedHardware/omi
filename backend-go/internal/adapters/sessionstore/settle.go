@@ -156,12 +156,6 @@ const matchingSettlement = `state=$4 AND
     (CASE WHEN $5 THEN result IS NOT NULL AND result_revision >= 1
           ELSE result IS NULL AND result_revision IS NULL AND speech_seconds=0 END)`
 
-// lockSettlingSQL takes the session of a chunk whose words are about to advance it.
-// A deleted session is not advanced, and its cleanup removes chunks first.
-const lockSettlingSQL = `SELECT FROM sessions s JOIN session_chunks c USING(uid,session_id)
-	WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved' AND s.deleted_at IS NULL
-	FOR NO KEY UPDATE OF s`
-
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
 			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text) ELSE metadata END,
@@ -174,6 +168,18 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata ? 'free_period',false),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false)`
 
+// repeatedSettlement accepts a report that already settled the chunk in the same way.
+func repeatedSettlement(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, state session.State, result session.Result) error {
+	var same bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
+		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
+		  AND `+matchingSettlement+`)`, uid, key, token, state, result.Payload != nil).Scan(&same)
+	if err == nil && !same {
+		return session.ErrLease
+	}
+	return err
+}
+
 func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, metered *bool, audio *settledAudio) (bool, error) {
 	state := session.Complete
 	if result.Failed {
@@ -182,21 +188,12 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	var sid string
 	var byok, ordinary, fresh, counted bool
 	var period string
-	if result.Payload != nil && !result.Failed {
-		if _, err := tx.Exec(ctx, lockSettlingSQL, uid, key, token); err != nil {
-			return false, err
-		}
+	if err := lockSettling(ctx, tx, uid, key, token, result); err != nil {
+		return false, err
 	}
 	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds, &counted)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var same bool
-		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
-			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
-			  AND `+matchingSettlement+`)`, uid, key, token, state, result.Payload != nil).Scan(&same)
-		if readErr == nil && !same {
-			return false, session.ErrLease
-		}
-		return false, readErr
+		return false, repeatedSettlement(ctx, tx, uid, key, token, state, result)
 	}
 	if err != nil {
 		return false, err

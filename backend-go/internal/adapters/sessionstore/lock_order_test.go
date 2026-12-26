@@ -10,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -57,10 +59,10 @@ func (b lockBench) upload(ctx context.Context, kind session.Kind, starts ...floa
 	return err
 }
 
-// granted admits, claims and authorizes the chunk at start.
-func (b lockBench) granted(kind session.Kind, start float64) Lease {
+// granted admits, claims and authorizes the chunk at 100.
+func (b lockBench) granted(kind session.Kind) Lease {
 	b.t.Helper()
-	if err := b.upload(b.t.Context(), kind, start); err != nil {
+	if err := b.upload(b.t.Context(), kind, 100); err != nil {
 		b.t.Fatal(err)
 	}
 	leases, err := b.Claim(b.t.Context(), session.GPU, 1, 7200, time.Minute)
@@ -139,7 +141,7 @@ func (b lockBench) blocked(ctx context.Context, n int) <-chan struct{} {
 	return done
 }
 
-func (b lockBench) settled(want int) {
+func (b lockBench) settled() {
 	b.t.Helper()
 	var chunks, sessions int
 	var seconds float64
@@ -147,8 +149,8 @@ func (b lockBench) settled(want int) {
 		(SELECT count(*) FROM sessions WHERE revision>0),(SELECT speech_seconds FROM owner_usage)`).Scan(&chunks, &sessions, &seconds); err != nil {
 		b.t.Fatal(err)
 	}
-	if chunks != want || sessions != want || seconds != float64(want) {
-		b.t.Fatalf("settled %d chunks in %d sessions for %v s, want %d of each", chunks, sessions, seconds, want)
+	if chunks != 1 || sessions != 1 || seconds != 1 {
+		b.t.Fatalf("settled %d chunks in %d sessions for %v s, want 1 of each", chunks, sessions, seconds)
 	}
 }
 
@@ -164,19 +166,19 @@ func TestWritersOfOneSessionTakeTheirLocksInOneOrder(t *testing.T) {
 	}
 	for name, run := range map[string]func(lockBench) (error, error){
 		"a new chunk joins the session of a settling chunk": func(b lockBench) (error, error) {
-			held := b.granted(session.ExternalUpload, old)
+			held := b.granted(session.ExternalUpload)
 			return b.race(held.Chunk.SessionID, upload(b, session.ExternalUpload, fresh), settle(b, held))
 		},
 		"an upload repeats a settling chunk after a new one": func(b lockBench) (error, error) {
-			held := b.granted(session.ExternalUpload, old)
+			held := b.granted(session.ExternalUpload)
 			return b.race(held.Chunk.SessionID, upload(b, session.ExternalUpload, fresh, old), settle(b, held))
 		},
 		"an upload repeats a settling chunk before a new one": func(b lockBench) (error, error) {
-			held := b.granted(session.ExternalUpload, old)
+			held := b.granted(session.ExternalUpload)
 			return b.race(held.Chunk.SessionID, settle(b, held), upload(b, session.ExternalUpload, old, fresh))
 		},
 		"a recording repeats a settling chunk of another session": func(b lockBench) (error, error) {
-			held := b.granted(session.WAL, old)
+			held := b.granted(session.WAL)
 			return b.race(held.Chunk.SessionID, settle(b, held), upload(b, session.WAL, far, old))
 		},
 	} {
@@ -186,7 +188,7 @@ func TestWritersOfOneSessionTakeTheirLocksInOneOrder(t *testing.T) {
 				if first != nil || second != nil {
 					t.Fatalf("first writer: %v; second writer: %v", first, second)
 				}
-				b.settled(1)
+				b.settled()
 			})
 		})
 	}
@@ -194,7 +196,7 @@ func TestWritersOfOneSessionTakeTheirLocksInOneOrder(t *testing.T) {
 
 func TestSavedAudioAndARepeatedUploadTakeTheirLocksInOneOrder(t *testing.T) {
 	withLockBench(t, func(b lockBench) {
-		held := b.granted(session.ExternalUpload, 100)
+		held := b.granted(session.ExternalUpload)
 		if err := b.settleWords(t.Context(), held); err != nil {
 			t.Fatal(err)
 		}
@@ -210,7 +212,7 @@ func TestSavedAudioAndARepeatedUploadTakeTheirLocksInOneOrder(t *testing.T) {
 // A saved vendor reply waits for its session's next free moment instead of holding its chunk.
 func TestAVendorReplayPassesOverABusySession(t *testing.T) {
 	withLockBench(t, func(b lockBench) {
-		held := b.granted(session.ExternalUpload, 100)
+		held := b.granted(session.ExternalUpload)
 		if _, err := b.pool.Exec(t.Context(), "UPDATE session_chunks SET route='soniox'"); err != nil {
 			t.Fatal(err)
 		}
@@ -231,6 +233,154 @@ func TestAVendorReplayPassesOverABusySession(t *testing.T) {
 		if err := replay(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		b.settled(1)
+		b.settled()
+	})
+}
+
+type matchingWriter struct{ session.ConversationWriter }
+
+func (matchingWriter) MatchDevice(context.Context, queue.Admitting, session.Session) (string, error) {
+	return "live", nil
+}
+
+// The first publication attempt saves its device match on the first chunk and then marks the session.
+func TestAFirstPublicationAndASettleTakeTheirLocksInOneOrder(t *testing.T) {
+	withLockBench(t, func(b lockBench) {
+		held := b.granted(session.ExternalUpload)
+		settled, marked := b.race(held.Chunk.SessionID, func(ctx context.Context) error { return b.settleWords(ctx, held) },
+			func(ctx context.Context) error {
+				row := session.Session{UID: "owner", ID: held.Chunk.SessionID, Kind: session.ExternalUpload}
+				row.Metadata.ClientDeviceID = "ios_12345678"
+				_, err := b.markInitialization(ctx, b.a, &row, matchingWriter{}, false)
+				return err
+			})
+		if settled != nil || marked != nil {
+			t.Fatalf("settle: %v; first publication: %v", settled, marked)
+		}
+		b.settled()
+	})
+}
+
+// The lease runs out while its settle waits for the session. The sweep must leave the chunk to it.
+func TestAWaitingSettleKeepsItsResultWhenTheLeaseEnds(t *testing.T) {
+	withLockBench(t, func(b lockBench) {
+		held := b.granted(session.ExternalUpload)
+		settled, expired := b.race(held.Chunk.SessionID, func(ctx context.Context) error { return b.settleWords(ctx, held) },
+			func(ctx context.Context) error {
+				if _, err := b.pool.Exec(ctx, "UPDATE session_chunks SET lease_until=now()-interval '1 second'"); err != nil {
+					return err
+				}
+				return b.ExpireAuthorized(ctx, 3)
+			})
+		if settled != nil || expired != nil {
+			t.Fatalf("settle: %v; expiry: %v", settled, expired)
+		}
+		b.settled()
+	})
+}
+
+// A phone retry reopens a chunk of a session whose audio save is running.
+func TestSavedAudioAndAPhoneRetryTakeTheirLocksInOneOrder(t *testing.T) {
+	withLockBench(t, func(b lockBench) {
+		held := b.granted(session.ExternalUpload)
+		if err := b.settleWords(t.Context(), held); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.upload(t.Context(), session.ExternalUpload, 102); err != nil {
+			t.Fatal(err)
+		}
+		keys := []session.IdempotencyKey{b.chunk(100).Key, b.chunk(102).Key}
+		handle := session.UploadHandle(keys)
+		content := string(b.chunk(100).Key)
+		for _, q := range []string{
+			`UPDATE sessions SET flushed=revision,dirty_since=NULL`,
+			`UPDATE session_chunks SET state='failed',route='gpu',attempts=1,settled_at=NULL,authorized_at=NULL,reservation=NULL,lease_until=NULL WHERE capture_start_s=102`,
+			`UPDATE session_chunks SET upload_ids=ARRAY['` + handle + `'],metadata=COALESCE(metadata,'{}'::jsonb)-'free_period'-'free_reserved'||'{"engine_epoch":2,"privacy_generation":1}'::jsonb`,
+			`INSERT INTO session_external_receipts(uid,content_id,epoch,handle,keys,committed) SELECT 'owner','` + content + `',2,'` + handle + `',array_agg(chunk_key ORDER BY chunk_key),true FROM session_chunks`,
+		} {
+			if _, err := b.pool.Exec(t.Context(), q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// The first read of the retry must pass before the race, so hold only the second one.
+		staged, goOn := make(chan struct{}), make(chan struct{})
+		result := make(chan error, 1)
+		go func() {
+			result <- b.RetryMissing(t.Context(), b.a, content, handle, "", 2, 1, keys,
+				func(queue.Admitting, session.Session) error { return nil },
+				func(queue.Admitting, session.IdempotencyKey) (session.ObjectRef, error) {
+					close(staged)
+					<-goOn
+					return session.ObjectRef{URI: "gs://test/b", Generation: 8}, nil
+				})
+		}()
+		select {
+		case <-staged:
+		case err := <-result:
+			t.Fatalf("retry ended early: %v", err)
+		}
+		saved, retried := b.race(held.Chunk.SessionID, func(ctx context.Context) error {
+			return b.SettleAudio(ctx, b.a, held.Chunk.SessionID, map[string][]string{"saved": {string(held.Chunk.Key)}}, true, time.Now())
+		}, func(context.Context) error { close(goOn); return <-result })
+		if saved != nil || retried != nil {
+			t.Fatalf("saved audio: %v; phone retry: %v", saved, retried)
+		}
+		var state, route string
+		if err := b.pool.QueryRow(t.Context(), `SELECT state,route FROM session_chunks WHERE capture_start_s=102 AND object_generation=8`).Scan(&state, &route); err != nil || state != "pending" || route != "modulate" {
+			t.Fatal(state, route, err)
+		}
+	})
+}
+
+// A cleanup removes chunk after chunk under the owner's privacy lock while another recording settles.
+func TestAReleaseAfterASettleLeavesTheOwnerToACleanup(t *testing.T) {
+	withLockBench(t, func(b lockBench) {
+		if err := b.upload(t.Context(), session.ExternalUpload, 100, 102); err != nil {
+			t.Fatal(err)
+		}
+		// The first chunk is still waiting. The second one is finished and not yet accounted.
+		for _, q := range []string{
+			`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}'::jsonb)||'{"free_period":"2026-12","free_reserved":1}'::jsonb`,
+			`UPDATE session_chunks SET state='complete',settled_at=now(),speech_seconds=0,paid=true
+				WHERE chunk_key=(SELECT max(chunk_key) FROM session_chunks)`,
+			`INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES ('owner','monthly:2026-12','2026-12','none',2)`,
+		} {
+			if _, err := b.pool.Exec(t.Context(), q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.Plans = &PlanReader{Clock: clock.Fixed{T: time.Date(2026, 12, 22, 15, 0, 0, 0, time.UTC)}}
+		skipped := 0
+		b.observeReleaseFailed = func() { skipped++ }
+		if err := pg.InTx(t.Context(), b.pool, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(t.Context(), "SELECT pg_advisory_xact_lock("+pg.SessionPrivacyLockKey+")", "owner"); err != nil {
+				return err
+			}
+			for _, q := range []string{
+				`DELETE FROM session_chunks WHERE chunk_key=(SELECT min(chunk_key) FROM session_chunks)`,
+				`UPDATE session_audio_reservations SET seconds=seconds-1 WHERE request_key='monthly:2026-12'`,
+			} {
+				if _, err := tx.Exec(t.Context(), q); err != nil {
+					return err
+				}
+			}
+			limited, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			b.releaseSettled(limited, "owner")
+			if limited.Err() != nil {
+				t.Error("the release waited for the cleanup")
+			}
+			if _, err := tx.Exec(t.Context(), `DELETE FROM session_chunks`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=seconds-1 WHERE request_key='monthly:2026-12'`)
+			return err
+		}); err != nil || skipped != 1 {
+			t.Fatalf("cleanup: %v; %d releases skipped", err, skipped)
+		}
+		b.releaseSettled(t.Context(), "owner") // Free again: nothing is left to skip.
+		if skipped != 1 {
+			t.Fatal("the release still leaves the owner to a cleanup that ended")
+		}
 	})
 }

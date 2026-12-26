@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
 // releaseSettled gives the seconds a settled chunk did not use to the owner's held audio, while the latest
@@ -15,6 +16,15 @@ func (s *Store) releaseSettled(ctx context.Context, uid string) {
 		return
 	}
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		// A cleanup holds this lock while it removes chunk after chunk and gives back what each one reserved.
+		// Skip instead of waiting: the caller's scope holds the erasure barrier on another connection.
+		var free bool
+		if err := tx.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock_shared("+pg.SessionPrivacyLockKey+")", uid).Scan(&free); err != nil {
+			return err
+		}
+		if !free {
+			return queue.ErrState
+		}
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}

@@ -32,7 +32,7 @@
 
 ## Lock order
 
-A transaction that needs several of these rows takes them in this order, and never goes back:
+A transaction that needs several of these rows takes them in this order:
 
 1. `queue_tenants`: admissions and releases of one owner take turns.
 2. `sessions`: a publication holds this one while it writes to Firestore.
@@ -40,11 +40,17 @@ A transaction that needs several of these rows takes them in this order, and nev
 4. `owner_usage`, then `session_audio_reservations`
 
 Two writers that disagree deadlock, and Postgres kills one of them. A poll that takes a chunk and its session
-together uses `SKIP LOCKED` on both. A statement that reopens a failed chunk may touch its session last: every other
-writer that takes a failed chunk of a live session holds `queue_tenants` or has no session to wait for. The cleanup
-of a deleted session removes its chunks first, so nothing else waits for a deleted session's chunk. Tests:
-`TestWritersOfOneSessionTakeTheirLocksInOneOrder`, `TestSavedAudioAndARepeatedUploadTakeTheirLocksInOneOrder`,
-`TestAVendorReplayPassesOverABusySession`, `TestAReleaseAndADeletedSessionTakeTheirLocksInOneOrder`.
+together uses `SKIP LOCKED` on both. The tests are in `lock_order_test.go` and `cover_lock_test.go`.
+
+Three places go back, each for a stated reason:
+
+- A statement that reopens a failed chunk may touch its session last: every other writer that takes a failed chunk of
+  a live session holds `queue_tenants` or has no session to wait for.
+- A release corrects the month's reservation for finished chunks, then takes waiting ones. A settle holds neither
+  kind, and every other writer of both holds `queue_tenants`, except the cleanup below.
+- The cleanup of a deleted session removes its chunks one by one, gives back what each one reserved, and removes the
+  session last. It holds the owner's privacy lock alone. An upload and a paid release share that lock, and a release
+  after a settle gives up when it is taken. The owner's own Process choice (`ProcessHeld`) does not take it yet.
 
 ## Playable audio
 
