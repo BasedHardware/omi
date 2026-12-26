@@ -138,6 +138,12 @@ Future<void> _scrollToTop(AuditRun a) async {
 /// Detail corrects the tapped line only. Neither saving nor Done asks to learn a voice.
 Future<void> _tagFirstSpeakerAsMaya(AuditRun a) async {
   await _scrollToTop(a);
+  final list = find.descendant(of: find.byType(TranscriptWidget), matching: find.byType(Scrollable)).first;
+  // Under large text the first line starts below the screen, where the list has not built it.
+  for (var i = 0; i < 40 && find.text('Speaker 1').hitTestable().evaluate().isEmpty; i++) {
+    await a.tester.drag(list, const Offset(0, -80));
+    await a.settle();
+  }
   await a.tap(find.text('Speaker 1').first);
   await a.tap(find.text('Maya Chen'));
   await a.tap(find.text('Save'));

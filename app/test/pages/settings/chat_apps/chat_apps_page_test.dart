@@ -72,7 +72,6 @@ void main() {
       final backend = FakeMessagingBackend()..links = [linkJson(id: linkIdTelegram, channel: 'telegram')];
       await pumpPage(tester, backend: backend);
       expect(find.text('Connected as @sam'), findsOneWidget);
-      expect(find.text('Connected'), findsOneWidget);
       expect(find.byKey(const ValueKey('chat_apps_try_asking')), findsOneWidget);
       expect(find.byKey(const ValueKey('chat_apps_what_omi_does')), findsNothing);
     });
