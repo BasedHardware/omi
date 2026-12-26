@@ -1,5 +1,6 @@
 import type { AudioUrlsResponse } from './omiApi.generated';
 import { playbackFiles, type PlaybackFile } from './conversationPlayback';
+import type { User } from 'firebase/auth';
 import { getIdToken } from './firebase';
 import { version as webAppVersion } from '../../package.json';
 import { getWebDeviceIdHash } from './clientDevice';
@@ -118,12 +119,13 @@ async function sessionFetch(url: string, options: RequestInit): Promise<Response
 async function fetchWithAuthResponse<T>(
   endpoint: string,
   options: RequestInit = {},
+  owner?: User,
 ): Promise<AuthenticatedResponse<T>> {
-  const isCurrent = cacheSession();
+  const isCurrent = owner ? () => true : cacheSession();
   let token: string | null = null;
 
   try {
-    token = await getSessionToken();
+    token = await (owner ? owner.getIdToken() : getSessionToken());
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -153,7 +155,7 @@ async function fetchWithAuthResponse<T>(
   if (!isCurrent()) throw new Error(SESSION_ENDED);
 
   try {
-    const response = await sessionFetch(url, {
+    const response = await (owner ? fetch : sessionFetch)(url, {
       ...options,
       headers,
     });
@@ -205,8 +207,12 @@ async function fetchWithAuthResponse<T>(
   }
 }
 
-async function fetchWithAuth<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const { data } = await fetchWithAuthResponse<T>(endpoint, options);
+async function fetchWithAuth<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  owner?: User,
+): Promise<T> {
+  const { data } = await fetchWithAuthResponse<T>(endpoint, options, owner);
   return data;
 }
 
@@ -481,9 +487,11 @@ export async function processInProgressConversation(): Promise<CreateConversatio
  * Prefer this over processInProgressConversation when a socket owns a
  * conversation_id — the Redis in_progress pointer is shared across device +
  * web and must not steal a pendant session (#5388).
+ * `owner` sends it for the account that recorded, whoever is signed in by then.
  */
 export async function finalizeConversationById(
   conversationId: string,
+  owner?: User,
 ): Promise<CreateConversationResponse | null> {
   try {
     const result = await fetchWithAuth<CreateConversationResponse>(
@@ -492,6 +500,7 @@ export async function finalizeConversationById(
         method: 'POST',
         body: JSON.stringify({}),
       },
+      owner,
     );
     invalidateCache(invalidationPatterns.conversations);
     return result;
@@ -3074,31 +3083,6 @@ export async function registerFCMToken(fcmToken: string): Promise<void> {
       time_zone: timeZone,
     }),
   });
-}
-
-/**
- * Unregister FCM token (called on sign out)
- * @param fcmToken - The FCM registration token to remove
- */
-export async function unregisterFCMToken(fcmToken: string): Promise<void> {
-  try {
-    const deviceIdHash = await getWebDeviceIdHash();
-    if (!deviceIdHash) return;
-
-    await fetchWithAuth('/v1/users/fcm-token', {
-      method: 'DELETE',
-      headers: {
-        'X-App-Platform': 'web',
-        'X-Device-Id-Hash': deviceIdHash,
-      },
-      body: JSON.stringify({
-        fcm_token: fcmToken,
-      }),
-    });
-  } catch (error) {
-    // Silently fail on logout - token cleanup is best-effort
-    console.warn('Failed to unregister FCM token:', error);
-  }
 }
 
 // ============================================================================

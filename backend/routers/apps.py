@@ -92,7 +92,6 @@ from database.apps import (
     get_persona_by_id_db,
     delete_persona_if_active_db,
     get_persona_by_twitter_handle_db,
-    get_persona_by_username_db,
     migrate_app_owner_id_db,
     get_user_persona_by_uid,
     get_omi_persona_apps_by_uid_db,
@@ -135,6 +134,7 @@ from utils.apps import (
     get_specific_user_review,
     active_app_creator_records,
     app_for_viewer,
+    get_persona_for_viewer,
     is_app_creator_deletion_blocked,
     get_available_apps,
     get_available_app_by_id,
@@ -2245,12 +2245,11 @@ def get_twitter_initial_message(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "apps:twitter_initial_message")),
 ):
     require_generated_compute(uid, 'persona_clone')
-    persona = get_persona_by_username_db(username)
-    if persona and not is_app_creator_deletion_blocked(persona):
-        if not persona.get('private') or persona.get('uid') == uid:
-            with track_usage(uid, Features.PERSONA):
-                message = generate_persona_intro_message(persona['persona_prompt'], persona['name'])
-            return {'message': message}
+    persona = get_persona_for_viewer(username, uid)
+    if persona:
+        with track_usage(uid, Features.PERSONA):
+            message = generate_persona_intro_message(persona['persona_prompt'], persona['name'])
+        return {'message': message}
     return {'message': ''}
 
 

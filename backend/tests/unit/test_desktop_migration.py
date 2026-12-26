@@ -194,6 +194,8 @@ feedback_stub.record_memory_feedback = MagicMock()
 utils_enc_stub = _stub_module("utils.encryption")
 utils_enc_stub.encrypt = MagicMock(return_value="encrypted")
 utils_enc_stub.decrypt = MagicMock(return_value="decrypted")
+chat_file_stub = _stub_module("utils.other.chat_file")
+chat_file_stub.delete_session_files = MagicMock()
 endpoints_stub = _stub_module("utils.other.endpoints")
 endpoints_stub.get_current_user_uid = MagicMock()
 endpoints_stub.with_rate_limit = lambda dep, policy: dep

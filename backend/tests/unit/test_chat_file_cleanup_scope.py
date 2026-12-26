@@ -45,6 +45,7 @@ def chat_db(monkeypatch):
     fake = _ChatDb()
     deleted = []
     monkeypatch.setattr(chat_file, 'chat_db', fake)
+    monkeypatch.setattr(chat_file.legal_holds, 'assert_account_deletion_permitted', lambda _uid: None)
     monkeypatch.setattr(
         chat_file.openai,
         'files',

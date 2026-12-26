@@ -33,6 +33,7 @@ from utils.chat_rating_triage import extract_rating_triage_fields
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
 from utils.other import chat_file_thumbnails, endpoints as auth
+from utils.other.chat_file import delete_session_files
 from utils.product_metrics import record_product_event
 from utils import feature_activity
 from config.on_demand_gates import CHAT
@@ -176,6 +177,7 @@ def delete_chat_session(
     session_id: str,
     uid: str = Depends(auth.get_current_user_uid),
 ):
+    delete_session_files(uid, session_id)
     chat_db.delete_chat_session(uid, session_id, cascade_messages=True)
     return {'status': 'ok'}
 
@@ -287,6 +289,8 @@ def delete_messages(
     session_id: str | None = Query(None),
     uid: str = Depends(auth.get_current_user_uid),
 ):
+    for owner_session_id in [session_id] if session_id else chat_db.get_session_ids_with_files(uid, app_id):
+        delete_session_files(uid, owner_session_id)
     count = chat_db.delete_messages(uid, app_id=app_id, session_id=session_id)
     return {'status': 'ok', 'deleted_count': count}
 

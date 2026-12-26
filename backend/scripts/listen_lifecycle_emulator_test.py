@@ -596,16 +596,51 @@ def _assert_batch_reconnect_contention(client: Any, uid: str) -> None:
         )
         == 'fenced'
     )
+    # The replaced socket's last stored window is this open recording's sound. It widens the bounds, nothing else.
+    late_window = {'start': now.timestamp(), 'end': now.timestamp() + 10}
+    assert server_batch_audio.note_server_batch_audio(
+        uid, 'reconnect', *late_window.values(), producer_token=winner, firestore_client=client
+    )
+    noted = row_ref.get().to_dict()
+    assert noted[listen_reconnect.FIELD]['token'] == 'successor'
+    assert noted['server_batch_audio_start'] == late_window['start'], noted['server_batch_audio_start']
+    assert noted['server_batch_audio_end'] == late_window['end'], noted['server_batch_audio_end']
+
+    def start_after_an_earlier_window():
+        assert server_batch_audio.note_server_batch_audio(
+            uid,
+            'reconnect',
+            now.timestamp() - 60,
+            now.timestamp() - 55,
+            producer_token=winner,
+            firestore_client=client,
+        )
+        return row_ref.get().to_dict()['server_batch_audio_start']
+
+    # The window is kept in each case. The start does not cross another recording of the device or an erased one.
+    beside = {'source': 'omi', 'client_device_id': 'synthetic-phone', 'started_at': now - timedelta(seconds=30)}
+    neighbour = user.collection('conversations').document('beside')
+    neighbour.set({**beside, 'finished_at': now - timedelta(seconds=25)})
+    assert start_after_an_earlier_window() == now.timestamp()
+    neighbour.delete()
+    marker = user.collection('deleted_conversations').document('erased')
+    marker.set({'started_at': now - timedelta(seconds=30)})
+    assert start_after_an_earlier_window() == now.timestamp()
+    marker.delete()
+    assert start_after_an_earlier_window() == now.timestamp() - 60
+    row_ref.update({'server_batch_audio_closed': True})
     assert not server_batch_audio.note_server_batch_audio(
         uid,
         'reconnect',
-        now.timestamp(),
-        now.timestamp() + 10,
+        late_window['start'] - 65,
+        late_window['end'] + 5,
         producer_token=winner,
         firestore_client=client,
     )
-    assert row_ref.get().to_dict()[listen_reconnect.FIELD]['token'] == 'successor'
-    print('PASS: mobile batch competing claims, reconnect ABA and late producer bounds are fenced')
+    assert row_ref.get().to_dict()['server_batch_audio_end'] == late_window['end']
+    print(
+        'PASS: mobile batch competing claims and reconnect ABA are fenced; a late window only widens an open recording'
+    )
 
 
 def _new_pushd_finalization_job(client: Any, uid: str, *, byok: bool = False):

@@ -114,7 +114,7 @@ from utils.llm.gateway_client import CHAT_AGENT_ROUTE_DIRECT, get_chat_agent_rou
 from utils.subscription import enforce_chat_quota
 from utils import share_links
 from utils.other import chat_file_thumbnails, endpoints as auth, storage
-from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats
+from utils.other.chat_file import FileChatTool, UnsupportedChatFileError, safe_file_chats, stored_file_row
 from utils.multipart import (
     CHAT_FILE_MAX_PART_SIZE,
     MultipartMaxPartSizeRoute,
@@ -1540,12 +1540,14 @@ def safe_upload_filename(filename: Optional[str]) -> str:
 @router.post('/v2/files', response_model=List[FileChat], tags=['chat'])
 @max_part_size(CHAT_FILE_MAX_PART_SIZE)
 def upload_file_chat(
+    request: Request,
     files: List[UploadFile] = File(...),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "file:upload")),
 ):
     thumbs_name = []
     thumb_source_by_name = {}
     files_chat = []
+    results_by_id = {}
     stored_videos: dict[int, FileChat] = {}  # by upload position; answered in that order
     for file in files:
         safe_suffix = safe_upload_filename(file.filename)
@@ -1581,6 +1583,11 @@ def upload_file_chat(
                 thumb_name=thumb_name,
             )
             files_chat.append(filechat)
+            if (request.headers.get('x-app-platform') or '').strip().lower() == 'macos':
+                # The Mac answers from its own copy and links no upload to a chat here, so nothing
+                # would ever read this text or remove it with the chat.
+                result.pop('document_text', None)
+            results_by_id[filechat.id] = result
         finally:
             if temp_file.exists():
                 temp_file.unlink()
@@ -1596,7 +1603,7 @@ def upload_file_chat(
             if source_path:
                 Path(source_path).unlink(missing_ok=True)
 
-    files_chat_dict = [fc.model_dump() for fc in files_chat]
+    files_chat_dict = [stored_file_row(fc, results_by_id[fc.id], uid) for fc in files_chat]
 
     chat_db.add_multi_files(uid, files_chat_dict)
 
@@ -1624,6 +1631,7 @@ def upload_file_chat_v1(
     thumbs_name = []
     thumb_source_by_name = {}
     files_chat = []
+    results_by_id = {}
     for file in files:
         safe_suffix = safe_upload_filename(file.filename)
         temp_file = Path(tempfile.gettempdir()) / f"{uuid.uuid4().hex}_{safe_suffix}"
@@ -1652,6 +1660,7 @@ def upload_file_chat_v1(
                 thumb_name=thumb_name,
             )
             files_chat.append(filechat)
+            results_by_id[filechat.id] = result
         finally:
             if temp_file.exists():
                 temp_file.unlink()
@@ -1667,7 +1676,7 @@ def upload_file_chat_v1(
             if source_path:
                 Path(source_path).unlink(missing_ok=True)
 
-    files_chat_dict = [fc.model_dump() for fc in files_chat]
+    files_chat_dict = [stored_file_row(fc, results_by_id[fc.id], uid) for fc in files_chat]
 
     chat_db.add_multi_files(uid, files_chat_dict)
 

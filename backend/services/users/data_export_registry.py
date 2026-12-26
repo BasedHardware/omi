@@ -95,6 +95,8 @@ def _phone_number(uid: str, row: Row) -> Row:
 
 
 def _chat_file(uid: str, row: Row) -> Row:
+    if row.get('document_text'):
+        row = {**row, 'document_text': _decrypted(uid, row['document_text'])}
     video = row.get('video')
     if isinstance(video, dict) and video.get('transcript'):
         return {**row, 'video': {**video, 'transcript': _decrypted(uid, video['transcript'])}}

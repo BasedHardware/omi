@@ -23,6 +23,7 @@ import database.redis_db as redis_db
 from database.redis_db import release_daily_summary_lock, try_acquire_daily_summary_lock
 from models.notification_message import NotificationMessage
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils import mass_sends
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.summary_selection import select_primary_summary
 from utils.daily_summary_validation import require_daily_summary
@@ -1332,10 +1333,11 @@ async def send_daily_notification() -> None:
         date_str = datetime.now(pytz.utc).strftime('%Y-%m-%d')
 
         recipients = await _get_wear_recipients(morning_target_time)
+        skip = await run_blocking(db_executor, mass_sends.skips)
         send_tokens: List[str] = []
         locked_users = 0
         for uid, tokens, _tz in recipients:
-            if not tokens:
+            if not tokens or skip(uid):
                 continue
             got = await run_blocking(db_executor, redis_db.try_acquire_daily_wear_lock, uid, date_str)
             if not got:

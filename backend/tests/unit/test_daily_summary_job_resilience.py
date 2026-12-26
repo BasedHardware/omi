@@ -196,6 +196,7 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,
@@ -764,6 +765,7 @@ def _loaded_send_path(
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'database.daily_summaries': _module(
             'database.daily_summaries',
             get_daily_summary_by_date=lambda *_args: None,

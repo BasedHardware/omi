@@ -311,6 +311,7 @@ def test_kept_record_is_invisible_and_unusable_across_product_surfaces(monkeypat
             'get_app_cache_by_id': lambda aid: deleted_app if aid == 'kept-app-1' else None,
             'get_app_by_id_db': lambda aid: deleted_app if aid == 'kept-app-1' else None,
             'get_persona_by_uid_db': lambda u: deleted_persona if u == UID else None,
+            'get_persona_by_username_db': lambda _u: deleted_persona,
         },
     )
 
@@ -334,7 +335,6 @@ def test_kept_record_is_invisible_and_unusable_across_product_surfaces(monkeypat
         {
             'get_app_by_id_db': lambda aid: deleted_app if aid == 'kept-app-1' else None,
             'get_app_reviews': lambda _aid: {'u1': {'uid': 'u1', 'score': 5, 'review': 'should not show'}},
-            'get_persona_by_username_db': lambda _u: deleted_persona,
             'require_generated_compute': lambda *_a: None,
             'generate_persona_intro_message': prompt_called,
             'run_blocking': _passthrough,

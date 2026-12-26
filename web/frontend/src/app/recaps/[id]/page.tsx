@@ -93,7 +93,8 @@ export async function generateMetadata(
     title,
     metadataBase: prevData.metadataBase,
     description,
-    robots: { follow: true, index: true },
+    // A private recap that its owner sent to someone. The link works, but search must not list it.
+    robots: { index: false, follow: false },
     openGraph: {
       ...prevData.openGraph,
       title,

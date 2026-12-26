@@ -464,6 +464,54 @@ it may set work aside in `v3_size_quarantine` on the builder lease (all or nothi
 See the [size quarantine](../listen_pusher_pipeline/changes/2026-11-26-v3-size-quarantine.md)
 change note.
 
+**[Full closed cards](../listen_pusher_pipeline/changes/2026-12-25-v3-full-card.md).** The `v3-full-cards` runtime
+cohort defaults to empty (temporary: owner kodjima33, remove by 2027-01-31). A closed card whose stored transcript and
+audio lists already fill the document is refused on every pass that loads it, whoever is the seed. For a member:
+- **Left as stored.** The pass does not write the card and keeps its claims. It commits everything else, logs
+  `event=v3_full_card outcome=left cards=N held=M` and records
+  `omi_fallback_total{component="conversations_v3",from_mode="card_rewrite",to_mode="stored_card"}`. New speech outside
+  the card's claimed audio gets its own card, also when it is in a recording that feeds the card.
+- **Held.** An owed recording feeds the card when its new speech, or End, belongs there, or when the card still waits
+  for notes after its last transcript. A line the quality guards leave off the rebuilt card is not new speech. The
+  recording stays pending, and the same commit puts it on this list for 24 hours with `v3_set_aside_reason`
+  `full_card`. Like a held head (Fence, below) it is loaded whole with any recording within 10 seconds of its time, so a
+  second copy of the same talk never gets a card by itself. Audio inside the card's claims plays only from that card, so
+  that speech stays unshown until the card is stored in parts. Speech outside the card that lands in the recording during
+  the hold, or was there when a park (not a commit) listed it, appears with the next pass that loads the recording: when
+  the hold lapses, a day later, or with an earlier recording of its time. Later than that while it keeps capturing.
+- **Parks the owner.** When a feeding recording that does not wait yet is still capturing or shown by a card that stays
+  open after the pass, when the list has no room for all of them, or with the size quarantine or
+  `CONVERSATIONS_V3_HEAD_SET_ASIDE` off. A feeder that already waits goes on waiting, also while it is still capturing:
+  the other recordings land, and the new speech of that recording shows with the next pass that loads it.
+- **Scope.** Not on tap-to-open passes, derive or backfill, for owners whose cards can be stored in parts, or with the
+  transcript size cap off. Membership is read only when a closed card does not fit, or for an owner with such a hold.
+  While that read fails, the rule does not leave a card, but its holds keep their reason.
+- **One recording a pass.** A parked owner loads one pending recording at a time, so the last talk can look open because
+  the next recording is not loaded. The park then puts the feeder on the list with the same reason: the pass's own
+  recording, or, when that is only a neighbour, every finished recording whose hold the pass refused. The next pass
+  goes on. A feeder that a stored open conversation reaches is not listed while that talk may still go on: until 15
+  minutes after the last word stored on it.
+- **Still stuck?** The lease has `v3_blocked_reason=document_too_large` with a rising `v3_blocked_count`, and the log has
+  `v3 reconcile blocked` for the owner's tag. Two causes remain. A feeder that never stops capturing and is not on
+  `v3_size_quarantine`: the owner moves on when that recording ends. Or a closure too large even alone.
+- **Gives way.** If a held recording does not fit in one pass with everything of its time, that park ends the hold.
+  The next park or commit holds it without a reason: only its claimed lines load, and the others land. The cost is
+  that another copy of its talk then gets its own card, and when the hold lapses the recording's own lines can get a
+  second one. One too large for a pass even alone still parks the owner once another recording meets it, as before.
+- **Add and remove.** Before adding an owner, set `v3_set_aside_reason` to `full_card` for each id on their
+  `v3_size_quarantine` that has no reason, feeds a full card and is `completed`: without it the recording is loaded with
+  its claimed lines only, and another copy of its talk gets its own card. Leave a recording that is itself at the limit
+  without a reason. Start with one parked owner (`scripts/rollout_cohort.py`). Expect that log line, a cleared park and
+  a falling pending count. Removing the member restores the owner-wide park after the cache refresh. So does turning
+  the transcript size cap off or storing the owner's cards in parts. Passes then read entries with the reason `full_card`
+  as ordinary size holds at once, so no stored row needs a repair. With `CONVERSATIONS_V3_HEAD_SET_ASIDE` off as well
+  (it is on in production), the sweep retries such an owner as if nothing were held; the cards come out the same.
+- **Before going back to older code**, remove the members and delete the `full_card` values from `v3_set_aside_reason`
+  on their leases. Code from before this rule does not know the reason: it loads such a recording whole and refuses the
+  owner's passes until the hold lapses, up to 24 hours.
+- **A failed membership read.** A size hold written while the read fails gets the reason for anyone. It lapses with the
+  hold. Until the read works again the owner's other recordings can wait for one more backoff.
+
 `CONVERSATIONS_V3_HEAD_SET_ASIDE` defaults to off. When on (and the size quarantine is filtering), the same
 list also takes a pending recording whose own closure keeps tripping a closure budget (`v3_derived_budget` or
 `v3_source_closure_budget`) at the head of an owner's backlog:

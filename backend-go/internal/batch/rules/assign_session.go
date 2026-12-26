@@ -182,8 +182,9 @@ func RebuildSession(current AssignmentRow, origin time.Time, spans []SessionSpan
 }
 
 // sessionKeepOrder puts new lines after the stored ones. An owner's text
-// correction names its line by position, so a line inserted before it would
-// make readers drop every correction (preserves_correction_anchors in Python).
+// correction names a line without an id of its own by position, so a line
+// inserted before it would make readers drop every correction
+// (preserves_correction_anchors in Python).
 func sessionKeepOrder(stored, segments []AssignmentRow) {
 	position := make(map[string]int, len(stored))
 	for i, line := range stored {

@@ -51,12 +51,12 @@ SESSION_HELD_BYTES = 2 * MAX_PACK_BYTES
 PROCESS_HELD_BYTES = 512 * 1024 * 1024
 # Python objects kept beside each frame. Small Opus frames cost more here than in payload.
 FRAME_OVERHEAD_BYTES = 512
-# The listen chart allows 360 s from the start of preStop. Its drain ends within 285 s
-# (20 s deregister + 240 s jitter + 25 s acknowledgement), which leaves 75 s after SIGTERM.
-# Held audio keeps retrying through uvicorn's graceful shutdown, which can use its whole
-# 60 s before the shutdown hook runs. The hook then gets what is left of these 60 s, or
-# the floor: one last real attempt that still leaves time for the remaining steps.
-DRAIN_SECONDS_AFTER_SIGTERM = 60.0
+# The listen chart allows 360 s from the start of preStop, whose drain call ends within 220 s.
+# That leaves 140 s after SIGTERM. Held audio keeps retrying for the first 85 s of them,
+# through uvicorn's graceful shutdown (up to 60 s) and then the shutdown hook. The steps after
+# it need up to 53 s when each of them runs to its limit. When uvicorn takes longer, the hook
+# still gets the floor: one last real attempt. Without held audio or unsettled writers it does not wait.
+DRAIN_SECONDS_AFTER_SIGTERM = 85.0
 DRAIN_FLOOR_SECONDS = 8.0
 WRITER_DRAIN_FLOOR_SECONDS = 2.0
 
