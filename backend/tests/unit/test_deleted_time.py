@@ -54,12 +54,9 @@ def test_the_rule_shared_with_go(case):
 
 
 @pytest.mark.parametrize('case', CASES, ids=[case['name'] for case in CASES])
-def test_the_door_never_says_more_than_the_measured_length_would(case):
-    if case['trusted'] and case['seconds'] <= 0:
-        return  # a file always has a length
-    order = [Verdict.KEEP, Verdict.HOLD]
-    at_door = rule.judge_file(spans_of(case['spans']), case['start'], trusted=case['trusted'])
-    assert order.index(at_door) <= order.index(Verdict(case['verdict']))
+def test_the_door_says_what_the_length_of_a_phone_file_would(case):
+    spans, given = spans_of(case['spans']), {'trusted': case['trusted']}
+    assert rule.judge_file(spans, case['start'], **given) == rule.judge(spans, case['start'], 60.0, **given)
 
 
 @pytest.mark.parametrize('raw,expected', [(None, 'off'), ('', 'off'), ('off', 'off'), ('on', 'on')])
@@ -238,6 +235,62 @@ async def test_a_deleted_period_leaves_older_and_newer_sound_alone(account):
     times, _, now = account
     times.spans = [DeletedSpan(now - 30 * DAY, now - 20 * DAY, now - 10 * DAY)]
     assert [await status(name(now - days * DAY)) for days in (31, 25, 15)] == [None, 409, None]
+
+
+# The first account: its last request, and a phone that uploads in December.
+BORDER = datetime(2026, 11, 22, 23, 53, tzinfo=timezone.utc)
+UPLOADED = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def first(account, monkeypatch):
+    times, _, _ = account
+    monkeypatch.setattr(door.time, 'time', UPLOADED.timestamp)
+    times.spans = [DeletedSpan(None, BORDER.timestamp(), UPLOADED.timestamp() - DAY)]
+    return times
+
+
+@pytest.mark.parametrize(
+    'recorded,answer',
+    [
+        (datetime(2026, 11, 3, 8, 0, tzinfo=timezone.utc), 409),
+        (BORDER - timedelta(seconds=1), 409),
+        (BORDER, None),
+        # Between the request and the day the time was set, and the day the switch was turned on.
+        (datetime(2026, 11, 28, 8, 0, tzinfo=timezone.utc), None),
+        (datetime(2026, 12, 23, 18, 0, tzinfo=timezone.utc), None),
+    ],
+)
+async def test_the_day_it_was_recorded_counts_and_never_the_upload_or_the_day_the_time_was_set(first, recorded, answer):
+    assert await status(name(recorded.timestamp())) == answer
+
+
+async def test_a_recording_across_the_time_goes_on_after_it(first):
+    """The phone keeps the one piece on the border. The 413 makes it send the pieces one by one."""
+    pieces = [name(BORDER.timestamp() + at) for at in (-150, -90, -30, 30, 90)]
+    assert await status(*pieces) == 413
+    assert [await status(piece) for piece in pieces] == [409, 409, 409, None, None]
+
+
+async def test_an_unsure_clock_waits_and_is_never_told_that_it_is_done(first):
+    doubted = name(datetime(2026, 11, 3, 8, 0, tzinfo=timezone.utc).timestamp(), 'clke7_')
+    answer = (await ask(doubted)).answer
+    assert answer.status_code == 409 and body(answer)['detail'] == 'Retain local audio'
+
+
+async def test_named_recordings_of_one_day_leave_the_rest_of_that_day_alone(first):
+    """No border: one short time for each recording the owner named."""
+    day = datetime(2026, 11, 12, tzinfo=timezone.utc).timestamp()
+    set_at = UPLOADED.timestamp() - DAY
+    first.spans = [
+        DeletedSpan(day + 9 * 3600, day + 9 * 3600 + 600, set_at),
+        DeletedSpan(day + 15 * 3600, day + 15 * 3600 + 300, set_at),
+    ]
+    held = {hour: await status(name(day + hour * 3600 + 120)) for hour in (8, 9, 12, 15, 16)}
+    assert held == {8: None, 9: 409, 12: None, 15: 409, 16: None}
+    # A piece that can run into the first one stays on the phone. The one before it and the one after do not.
+    around = [await status(name(day + 9 * 3600 + at)) for at in (-60, -59, 0, 599, 600)]
+    assert around == [None, 409, 409, 409, None]
 
 
 @pytest.mark.parametrize('off', ['off', '', None])

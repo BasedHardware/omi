@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "کلاؤڈ کی نقول آپ کے اکاؤنٹ اور تمام مطابقت پذیر آلات سے حذف ہو جائیں گی۔ کارروائی واپس لینے کا وقت ختم ہونے پر یہ حذف مستقل ہو جائے گا۔",
-    "deleteConversationMessage": "یہ منسلکہ یادیں، ٹاسک، اور آڈیو فائلیں بھی حذف کر دے گا۔",
+    "deleteConversationMessage": "متعلقہ کام، آڈیو اور یادیں بھی حذف ہو جائیں گے۔ جو یادیں آپ نے لکھی ہیں یا جن میں ترمیم کی ہے وہ محفوظ رہیں گی۔",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "آپ کی غیر محفوظ شدہ تبدیلیاں ضائع ہو جائیں گی۔",
     "pause": "روکیں",
     "deleteConversationsTitle": "{count, plural, =1{1 گفتگو حذف کریں؟} other{{count} گفتگوئیں حذف کریں؟}}",
-    "deleteConversationsMessage": "اس سے ان کی یادیں، ٹاسک اور آڈیو فائلیں بھی حذف ہو جائیں گی۔",
+    "deleteConversationsMessage": "متعلقہ کام، آڈیو اور یادیں بھی حذف ہو جائیں گے۔ جو یادیں آپ نے لکھی ہیں یا جن میں ترمیم کی ہے وہ محفوظ رہیں گی۔",
     "conversationsDeletedCount": "{count, plural, =1{1 گفتگو حذف ہو گئی} other{{count} گفتگوئیں حذف ہو گئیں}}",
     "conversationsMovedCount": "{count, plural, =1{1 گفتگو منتقل ہو گئی} other{{count} گفتگوئیں منتقل ہو گئیں}}",
     "failedToMoveConversations": "گفتگوئیں منتقل نہیں ہو سکیں",

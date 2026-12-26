@@ -93,5 +93,5 @@ async def judge(
         return _keep(Verdict.KEEP in verdicts, platform, app_version)
     if not (too_old and times.lifted):
         return Door()
-    waited = [at is not None and deleted_time.touches(times.lifted, at) for at in starts]
+    waited = [at is not None and deleted_time.may_touch(times.lifted, at) for at in starts]
     return Door(passes_age=True) if all(waited) else _keep(True, platform, app_version) if any(waited) else Door()

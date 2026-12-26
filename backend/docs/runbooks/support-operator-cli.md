@@ -122,14 +122,14 @@ names no account, no API returns the mark, and the account wipe erases it.
 ## Deleted time
 
 For an owner who asked to erase a period, or everything so far, and keeps the account. Sound from that time that
-arrives later is held instead of becoming a conversation. Never set it for single deleted conversations, and never
-for a request to delete the whole account.
+arrives later is held instead of becoming a conversation. Set it only on such a request: never because
+somebody deleted conversations in the app, and never for a request to delete the whole account.
 
 | Command | Effect |
 | --- | --- |
 | `deleted-time show <uid>` | Lists the deleted times with their `index`, and the `revision` that `lift` needs |
 | `deleted-time set <uid> --everything --before <time> --apply` | Everything recorded before that time |
-| `deleted-time set <uid> --from <time> --before <time> --apply` | Only that period. Times need a zone and may not be in the future |
+| `deleted-time set <uid> --from <time> --before <time> --apply` | Only that period. Times need a zone and may not be in the future. If the owner named single recordings, set one period for each, from its start to its end: a piece that comes back can have another id and other cuts, but not another time |
 | `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on the phone within a day if the app syncs, however old it is by then. Recordings that were built without their lines are built again |
 | `deleted-time rebuild <uid> --apply` | Repeats that last step, if `lift` says that not every recording is marked |
 

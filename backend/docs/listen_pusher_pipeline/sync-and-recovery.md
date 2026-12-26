@@ -827,6 +827,7 @@ account. Deleting single conversations never sets it. A time in the future is re
 | --- | --- |
 | Outside every deleted time | Goes on, from the first second |
 | Touches a deleted time, however little | Held whole. Of a piece that runs over the border, up to about a minute of kept speech waits too: it is not split |
+| A file on the phone that starts less than a minute before a deleted period | Stays on the phone. The server knows its length only after it has taken the file |
 | No sure date: the recorder doubted its clock, a date before 2024 or in the future, or a receipt time | Held for as long as the account has a deleted time |
 
 The upload door knows only where a file starts and judges by that. The check before a vendor call knows its length.

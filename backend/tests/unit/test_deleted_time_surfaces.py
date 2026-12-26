@@ -323,16 +323,60 @@ def test_a_page_of_cards_reads_the_time_once(account, monkeypatch):
     monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
     monkeypatch.setattr(media_disclosure, 'get_firestore_client', lambda: account.strict)
     monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda *_a, **_k: set())
-    read = Mock(wraps=media_disclosure.deleted_intervals)
-    monkeypatch.setattr(media_disclosure, 'deleted_intervals', read)
+    read = Mock(wraps=media_disclosure.spans_in_force)
+    monkeypatch.setattr(media_disclosure, 'spans_in_force', read)
     rows = [plain(), plain(id='app', source='external_integration'), plain(id='locked', is_locked=True)]
     cards = media_disclosure.visible_cards(UID, rows, owner=True)
-    # A locked row comes back as stored: its caller withholds the text.
-    assert [len(card['transcript_segments']) for card in cards] == [1, 2, 2]
+    # A locked row that lost lines comes back with none of them.
+    assert [len(card['transcript_segments']) for card in cards] == [1, 2, 0]
     read.assert_called_once()
     account.strict.rows[PLACE]['version'] = 2
     with pytest.raises(ConversationMarkersUnavailable):
         media_disclosure.visible_cards(UID, rows, owner=True)
+
+
+@pytest.mark.parametrize('made_of', [{}, {'v3_recording_ids': ['r']}])
+@pytest.mark.parametrize('mode', ['on', 'off'])
+def test_a_list_without_lines_loads_only_the_cards_the_time_can_reach(account, monkeypatch, mode, made_of):
+    account.deletes(end=T0 + timedelta(seconds=50))
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
+    for name, value in dict(get_firestore_client=lambda: account.strict, deleted_ids=lambda *_a, **_k: set()).items():
+        monkeypatch.setattr(media_disclosure, name, value)
+    # This store knows no mask for the recordings of a page. It answers them whole.
+    get_all = account.strict.get_all
+    monkeypatch.setattr(account.strict, 'get_all', lambda refs, field_paths=None, **kwargs: get_all(refs, **kwargs))
+    # The markers are asked by themselves only if nothing else can take lines away.
+    monkeypatch.setattr(media_disclosure, 'has_markers', lambda *_a, **_k: mode == 'on' and pytest.fail('markers'))
+    claims = [
+        {'conversation_id': cid, 'start': T0 + timedelta(seconds=at), 'end': T0 + timedelta(seconds=at + 105)}
+        for cid, at in (('plain', 0), ('later', 120))
+    ]
+    account.strict.rows[path('r')]['claims'] = claims
+    old = {'updated_at': T0 + timedelta(minutes=1), **made_of}
+    later = {'id': 'later', 'started_at': T0 + timedelta(seconds=120), 'finished_at': T0 + timedelta(seconds=225)}
+    whole = [plain(**old), plain(**{**old, **later})]
+    rows = [{key: value for key, value in row.items() if key != 'transcript_segments'} for row in whole]
+    asked = []
+
+    def load(ids):
+        asked.extend(ids)
+        return [row for row in whole if row['id'] in ids]
+
+    cards = media_disclosure.visible_cards(UID, rows, owner=True, load=load)
+    assert asked == (['plain'] if mode == 'on' else [])
+    assert cards[1] == rows[1]
+    if mode == 'off':
+        assert cards == rows
+        return
+    assert [line['id'] for line in cards[0]['transcript_segments']] == ['l100']
+    assert 'of the whole' not in str(cards[0])
+    # Setting the time writes no card. The answer says when it was set, or an app keeps its older copy with all lines.
+    assert cards[0]['updated_at'] == T0 + timedelta(minutes=6)
+    one = media_disclosure.read_card(UID, 'plain', whole[0], firestore_client=account.strict, owner=True)
+    assert one.view == cards[0]
+    # A caller that cannot load the lines gets no title.
+    unread, _ = media_disclosure.visible_cards(UID, rows, owner=True)
+    assert isinstance(unread, media_disclosure.UnreadView) and 'of the whole' not in str(unread)
 
 
 # ------------------------------------------------------------------ the waiting card and the exports

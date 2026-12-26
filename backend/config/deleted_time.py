@@ -27,6 +27,8 @@ COLLECTION = 'deletion_times'
 DOCUMENT = 'current'
 # A time set by another machine may be this far ahead of this clock.
 CLOCK_SKEW_SECONDS = 300.0
+# How long a file of the phone is. The upload door knows only when one starts.
+FILE_SECONDS = 60.0
 
 
 class Mode(str, Enum):
@@ -133,13 +135,14 @@ def judge(spans: Sequence[DeletedSpan], start: float | None, seconds: float | No
 
 
 def judge_file(spans: Sequence[DeletedSpan], start: float | None, *, trusted: bool) -> Verdict:
-    """The same for a file whose length nobody has measured yet: by its start alone.
+    """The same for a file whose length nobody has measured yet.
 
-    One that starts before a deleted period may still run into it. The send check measures it and holds it then.
+    One that starts up to ``FILE_SECONDS`` before a deleted period may run into it, so it stays on the phone too. The
+    send check measures a longer one and holds it then.
     """
     if not spans or not trusted or start is None:
         return judge(spans, start, None, trusted=trusted)
-    return Verdict.HOLD if touches(spans, start) else Verdict.KEEP
+    return Verdict.HOLD if may_touch(spans, start) else Verdict.KEEP
 
 
 def judge_unit(spans: Sequence[DeletedSpan], job: Mapping[str, Any]) -> Verdict:
@@ -153,9 +156,9 @@ def _number(value: object) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
-def touches(spans: Iterable[DeletedSpan], start: float) -> bool:
-    """Whether sound that starts here belongs to one of these times."""
-    return any((span.start or 0.0) <= start < span.end for span in spans)
+def may_touch(spans: Iterable[DeletedSpan], start: float) -> bool:
+    """Whether a file that starts here can hold sound of one of these times."""
+    return any((span.start or 0.0) - FILE_SECONDS < start < span.end for span in spans)
 
 
 def reaching(recording: Mapping[str, Any], intervals: list[dict[str, datetime]]) -> list[dict[str, datetime]]:

@@ -88,7 +88,6 @@ class Upload:
         self._capture = None
         self._owner = uid.encode()
         self._file = TemporaryFile()
-        self._journal = {}
         self._chunks: list[tuple[str, int]] = []
         # Held chunks this upload repeats (SCA-10803) and their epoch; no audio is sent for them.
         self.covered: set[str] = set()
@@ -137,9 +136,6 @@ class Upload:
             encoded = _json_bytes(kept) if kept else None
         self._capture = encoded
 
-    def bind_journal(self, bucket, claim):
-        self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
-
     def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False, grant=None):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
@@ -168,7 +164,6 @@ class Upload:
         if self.covered:
             wire['covered_keys'] = sorted(self.covered)
             wire['engine_epoch'] = self._epoch
-        wire.update(self._journal)
         if record is not None:
             # Native Record funding comes from the validated claim, not sync request keys.
             byok = record.get('byok') is True
@@ -425,8 +420,12 @@ def cover_due(after, limit):
     second value is the end. The list spans owners, so workerd checks this service's identity and there is no owner proof.
     """
     origin, audience = workerd_endpoint()
+    status = 0
+    phase = 'identity'
+    started = time.monotonic()
     try:
         token = fetch_id_token(partial(GoogleRequest(), timeout=2), audience)
+        phase = 'transport'
         response = httpx.post(
             origin + COVER_DUE_PATH,
             json={'version': 1, 'after': after, 'limit': limit},
@@ -434,13 +433,22 @@ def cover_due(after, limit):
             timeout=30,
             follow_redirects=False,
         )
+        status = response.status_code
         response.raise_for_status()
         reply = response.json()
         if reply['version'] != 1:
             raise ValueError
         return [[float(owner['oldest']), str(owner['uid'])] for owner in reply['owners'] or []], str(reply['next'])
     except Exception as error:
-        raise GoAdmissionUnavailable(f'cover listing unavailable: {type(error).__name__}') from None
+        reason = _submit_failure(status, phase, error)
+        logger.warning(
+            'event=go_cover_list reason=%s status=%d elapsed_ms=%d resumed=%d',
+            reason.value,
+            status,
+            int((time.monotonic() - started) * 1000),
+            bool(after),
+        )
+        raise GoAdmissionUnavailable('cover listing unavailable', reason=reason) from None
 
 
 def release_paid_held(uid, key, *, timeout, dry_run=False, grant=None):

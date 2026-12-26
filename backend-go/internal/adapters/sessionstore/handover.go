@@ -114,7 +114,7 @@ func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.I
 	if err = a.Err(); err != nil || !s.SecondTranscriber {
 		return false, false, err
 	}
-	if _, err = s.checkedReopenable(ctx, a, key); err == nil {
+	if err = s.checkedReopenable(ctx, a, key); err == nil {
 		err = s.pool.QueryRow(ctx, replaceCopySQL, a.Tenant(), key).Scan(&replace)
 	}
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, session.ErrDeleted) {
@@ -123,14 +123,17 @@ func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.I
 	return err == nil, replace, err
 }
 
-func (s *Store) checkedReopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (*int64, error) {
+func (s *Store) checkedReopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) error {
 	var generation *int64
 	err := s.pool.QueryRow(ctx, `SELECT s.journal_generation FROM session_chunks c,sessions s
 		WHERE c.uid=$1 AND c.chunk_key=$2 AND `+reopenable, a.Tenant(), key).Scan(&generation)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return generation, s.JournalOpen(ctx, a, generation)
+	if generation != nil {
+		return session.ErrInvalid
+	}
+	return nil
 }
 
 // ReopenableUpload reports whether any chunk of an upload may be reopened. Its

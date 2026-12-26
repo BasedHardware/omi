@@ -128,32 +128,41 @@ def scoped_spans(uid: str, *, firestore_client: Any = None) -> tuple[DeletedSpan
     return scoped_times(uid, firestore_client=firestore_client).spans
 
 
+def spans_in_force(
+    uid: str, *, firestore_client: Any = None, transaction: Any = None, scoped: bool = False
+) -> tuple[DeletedSpan, ...]:
+    """The deleted spans while the switch is on. Reads nothing unless it is."""
+    if mode() is not Mode.ON:
+        return ()
+    if scoped:
+        return scoped_spans(uid, firestore_client=firestore_client)
+    return read_spans(uid, firestore_client=firestore_client, transaction=transaction)
+
+
+def as_interval(span: DeletedSpan) -> dict[str, datetime]:
+    return {
+        'start': _EPOCH if span.start is None else datetime.fromtimestamp(span.start, timezone.utc),
+        'end': datetime.fromtimestamp(span.end, timezone.utc),
+    }
+
+
 def deleted_intervals(
     uid: str, *, firestore_client: Any = None, transaction: Any = None, scoped: bool = False
 ) -> list[dict[str, datetime]]:
     """What a reader of recordings must leave out, in the shape of ``deleted_spans``. Reads nothing unless on."""
-    if mode() is not Mode.ON:
-        return []
-    if scoped:
-        spans = scoped_spans(uid, firestore_client=firestore_client)
-    else:
-        spans = read_spans(uid, firestore_client=firestore_client, transaction=transaction)
-    return [
-        {
-            'start': _EPOCH if span.start is None else datetime.fromtimestamp(span.start, timezone.utc),
-            'end': datetime.fromtimestamp(span.end, timezone.utc),
-        }
-        for span in spans
-    ]
+    spans = spans_in_force(uid, firestore_client=firestore_client, transaction=transaction, scoped=scoped)
+    return [as_interval(span) for span in spans]
 
 
 __all__ = [
     'AccountTimes',
     'DeletedTimeUnreadable',
+    'as_interval',
     'deleted_intervals',
     'list_accounts',
     'read_spans',
     'reference',
     'scoped_spans',
     'scoped_times',
+    'spans_in_force',
 ]

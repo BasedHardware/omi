@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "העותקים בענן יימחקו מהחשבון שלך ומכל המכשירים המסונכרנים. בתום הזמן לביטול הפעולה, המחיקה תהיה סופית.",
-    "deleteConversationMessage": "פעולה זו תמחק גם זיכרונות משויכים, משימות וקבצי אודיו.",
+    "deleteConversationMessage": "גם המשימות, ההקלטות והזיכרונות הקשורים יימחקו. זיכרונות שכתבת או ערכת יישמרו.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "השינויים שלא נשמרו יאבדו.",
     "pause": "השהיה",
     "deleteConversationsTitle": "{count, plural, =1{למחוק שיחה אחת?} other{למחוק {count} שיחות?}}",
-    "deleteConversationsMessage": "פעולה זו תמחק גם את הזיכרונות, המשימות וקבצי האודיו שלהן.",
+    "deleteConversationsMessage": "גם המשימות, ההקלטות והזיכרונות הקשורים יימחקו. זיכרונות שכתבת או ערכת יישמרו.",
     "conversationsDeletedCount": "{count, plural, =1{שיחה אחת נמחקה} other{{count} שיחות נמחקו}}",
     "conversationsMovedCount": "{count, plural, =1{שיחה אחת הועברה} other{{count} שיחות הועברו}}",
     "failedToMoveConversations": "לא ניתן היה להעביר את השיחות",
