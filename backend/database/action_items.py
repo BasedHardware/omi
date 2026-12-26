@@ -38,6 +38,7 @@ from database.dream_dirty import after_write
 from google.api_core.exceptions import (
     DeadlineExceeded as FirestoreDeadlineExceeded,
     GoogleAPICallError,
+    InvalidArgument,
     NotFound,
 )
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
@@ -61,7 +62,7 @@ from database.firestore_index_registry import (
     ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY,
     ACTION_ITEMS_CREATED_RANGE_QUERY,
 )
-from ._client import db, get_firestore_client, run_transactional
+from ._client import db, get_firestore_client, is_document_size_limit_error, run_transactional
 from utils.observability.fallback import record_fallback
 from utils.observability.external_lists import observe_action_items_rows
 from utils.observability.firestore_request_reads import ReadComponent, read_component
@@ -1114,19 +1115,25 @@ def delete_action_items_batch(uid: str, action_item_ids: List[str]) -> List[str]
     """Missing ids are successful no-ops, including for downstream vector and reminder cleanup."""
     if not action_item_refresh_preserve_enabled():
         return FirestoreActionItems(uid, firestore_client=db).delete_documents(action_item_ids)
-    for start in range(0, len(action_item_ids), 250):  # At most one conversation write per delete.
+    # Leave room for both task deletes and conversation receipts in a 500-write commit.
+    for start in range(0, len(action_item_ids), 250):
         _remove(uid, action_item_ids[start : start + 250])
     return action_item_ids
 
 
 def _remove(uid: str, ids: list[str]) -> int:
-    """Only a person's deletion records intent. Commit it with the deletes, never before or after."""
+    """Record a person's intent atomically with deletion when the conversation has room."""
     user = db.collection('users').document(uid)
     refs = [user.collection('action_items').document(i) for i in ids]
 
+    count = 0
+
     @firestore.transactional
     def write(tx):
+        nonlocal count
         rows = {snap.id: typed_doc(snap) for snap in db.get_all(refs, transaction=tx) if snap.exists}
+        # A commit whose reply was lost can leave a retry with no rows.
+        count = max(count, len(rows))
         grouped: dict[str, dict] = {}
         for task_id, row in rows.items():
             if cid := row.get('conversation_id'):
@@ -1161,10 +1168,22 @@ def _remove(uid: str, ids: list[str]) -> int:
             tx.update(snap.reference, {policy.RECEIPT: receipt})
         for ref in refs:
             tx.delete(ref)
-        return len(rows)
 
-    with fenced_action_item_commit(uid):
-        count = run_transactional(db, write)
+    try:
+        with fenced_action_item_commit(uid):
+            run_transactional(db, write)
+    except InvalidArgument as error:
+        if not is_document_size_limit_error(error):
+            raise
+        record_fallback(
+            component='conversation_notes',
+            from_mode='task_delete_with_receipt',
+            to_mode='task_delete_only',
+            reason='other',
+            outcome='degraded',
+        )
+        FirestoreActionItems(uid, firestore_client=db).delete_documents(ids)
+        return count
     for i in ids:
         _purge_proactivity_source(uid, i)
     if count:

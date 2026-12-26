@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
+from google.api_core.exceptions import Aborted, InvalidArgument
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from google.cloud.firestore_v1.batch import WriteBatch
@@ -22,6 +23,9 @@ from google.cloud.firestore_v1.transaction import Transaction
 
 from config.action_item_similarity import sketch
 from database import _client, action_items, conversations, go_conversation_purge, space_store
+from database import conversations_v3, conversations_v3_leases as leases
+from database.home_feed_writer import augment_home_writes
+from routers import action_items as routes
 from database.action_item_sync import get_action_items_sync_page
 from models.transcript_segment import TranscriptSegment
 from models.structured import ActionItem, Structured
@@ -444,6 +448,103 @@ def test_the_record_of_a_removal_holds_no_words(person, trigger, many):
     person.tasks.document('lone').set({'conversation_id': 'nowhere', 'description': 'Call mom'})
     assert action_items.delete_action_item(person.uid, 'lone')
     assert not person.user.collection('conversations').document('nowhere').get().exists
+
+
+def test_a_republished_card_keeps_deletions_and_edits(person):
+    person.notes('Call the plumber', 'Pay rent')
+    person.ref.update({'started_at': NOW, 'finished_at': NOW, 'created_at': NOW, 'status': 'completed'})
+    person.delete('Call the plumber')
+    person.edit('Pay rent', description='Ask Kim')
+    receipt = person.ref.get().to_dict()['action_item_refresh']
+    token = leases.acquire(person.uid, 'builder', firestore_client=person.client)
+    card = conversations_v3.decode_row(person.uid, person.ref.get())
+    assert card is not None
+    row = {**card, 'status': 'processing', 'kind': 'conversation', 'v3_recording_ids': []}
+    conversations_v3.commit_projection(person.uid, token, {}, {'c': card}, [row], {}, firestore_client=person.client)
+    assert person.ref.get().to_dict().get('action_item_refresh') == receipt
+    person.notes('Call the plumber', 'Pay rent')
+    assert person.said() == ['Ask Kim']
+
+
+@pytest.mark.parametrize('bulk', [False, True])
+def test_a_full_conversation_does_not_block_delete_or_cleanup(person, monkeypatch, bulk):
+    person.ref.set({'id': 'c', 'padding': b'x' * (1024 * 1024 - 4096)})
+    # The conversation fits until the receipt includes the task's cited lines.
+    person.tasks.document('one').set(
+        {
+            'description': 'Call the plumber',
+            'conversation_id': 'c',
+            'provenance': [{'transcript_segment_ids': [uuid4().hex for _ in range(150)]}],
+        }
+    )
+    if bulk:
+        person.user.collection('conversations').document('other').set({'id': 'other'})
+        person.tasks.document('two').set({'description': 'Pay rent', 'conversation_id': 'other'})
+    commit = getattr(Transaction, '_commit')
+    oversized = []
+
+    def production_error(tx):
+        try:
+            return commit(tx)
+        except InvalidArgument as error:
+            if 'maximum entity size' not in str(error):
+                raise
+            oversized.append(True)
+            raise InvalidArgument('Document exceeds the maximum allowed size') from error
+
+    monkeypatch.setattr(Transaction, '_commit', production_error)
+    vectors, reminders, cache = MagicMock(), MagicMock(), MagicMock()
+    monkeypatch.setattr(action_items, 'bump_action_items_list_version', cache)
+    monkeypatch.setattr(routes, 'record_product_event', MagicMock())
+    if bulk:
+        ids = ['one', 'two']
+        monkeypatch.setattr(routes, 'delete_action_item_vectors_batch', vectors)
+        monkeypatch.setattr(routes, 'send_action_items_batch_deletion_message', reminders)
+        result = routes.batch_delete_action_items(routes.BatchDeleteActionItemsRequest(ids=ids), uid=person.uid)
+        assert result['deleted_ids'] == ids
+        vectors.assert_called_once_with(person.uid, ids)
+        reminders.assert_called_once_with(user_id=person.uid, action_item_ids=ids)
+    else:
+        monkeypatch.setattr(routes, 'delete_action_item_vector', vectors)
+        monkeypatch.setattr(routes, 'send_action_item_deletion_message', reminders)
+        routes.delete_action_item('one', uid=person.uid)
+        vectors.assert_called_once_with(person.uid, 'one')
+        reminders.assert_called_once_with(user_id=person.uid, action_item_id='one')
+    assert oversized and person.rows() == {}
+    assert 'action_item_refresh' not in person.ref.get().to_dict()
+    cache.assert_called_once_with(person.uid)
+
+
+def test_a_delete_retried_after_commit_still_counts(person, monkeypatch):
+    person.notes('Pay rent')
+    commit = getattr(Transaction, '_commit')
+    attempts = []
+
+    def lost_reply(tx):
+        result = commit(tx)
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise Aborted('lost reply')
+        return result
+
+    cache = MagicMock()
+    monkeypatch.setattr(Transaction, '_commit', lost_reply)
+    monkeypatch.setattr(action_items, 'bump_action_items_list_version', cache)
+    assert action_items.delete_action_item(person.uid, person.task('Pay rent'))
+    assert len(attempts) == 2 and person.rows() == {}
+    cache.assert_called_once_with(person.uid)
+
+
+def test_recording_a_deletion_does_not_invalidate_home(person, monkeypatch):
+    person.notes('Pay rent')
+    commit = getattr(Transaction, '_commit')
+
+    def count(tx):
+        assert len(augment_home_writes(tx._write_pbs)) == 2
+        return commit(tx)
+
+    monkeypatch.setattr(Transaction, '_commit', count)
+    person.delete('Pay rent')
 
 
 @pytest.mark.parametrize('many', [False, True])
