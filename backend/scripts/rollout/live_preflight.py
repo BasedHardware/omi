@@ -896,6 +896,9 @@ class Prover:
             # its display name (parakeet already does); the name alone can query a
             # job that never exists and read every healthy scrape as dead.
             matcher = entry.get('job_matcher') or 'job=' + json.dumps(entry['name'])
+            # Completed Cloud Run Jobs share this scrape job but have no service revision.
+            if runtime['platform'] == 'cloud-run':
+                matcher += ',revision_name!=""'
             # Per target, never an aggregate: min(up{...}) collapses the series,
             # so a dead or stale sibling hides behind a healthy one and the age of
             # the aggregate says nothing about each expected target.
