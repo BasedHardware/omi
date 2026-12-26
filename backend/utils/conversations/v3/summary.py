@@ -367,9 +367,14 @@ async def stream(
         raise
     except (models.BackfillNotesDeletionBlocked, models.BackfillNotesAdmissionTimeout):
         yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
-    except Exception:
+    except Exception as error:
         _record(observation, 'stream_failed')
-        if not live and row.get('v3_derived') and not policy.needs_open_reconcile(row):
+        raced = isinstance(error, Conflict)
+        logging.getLogger(__name__).warning(
+            'event=v3_summary_open outcome=%s exception_type=%s', 'raced' if raced else 'failed', type(error).__name__
+        )
+        # A competing write owns the current state, including any pending background work.
+        if not raced and not live and row.get('v3_derived') and not policy.needs_open_reconcile(row):
             try:
                 await run_blocking(
                     db_executor,

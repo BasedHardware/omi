@@ -1558,6 +1558,101 @@ def test_summary_input_compares_missing_fields_by_presence(field):
     assert not writers._same_summary_input({field: None}, {})
 
 
+@pytest.fixture
+def opened(strict, monkeypatch):
+    """A conversation whose notes are being written on open: ``run(during)`` acts on the row at that moment."""
+    path = ('users', 'synthetic', 'conversations', 'c')
+    # The real update time moves with every write, whatever it wrote.
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', property(lambda s: repr(s.to_dict())))
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: strict)
+    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
+
+    async def blocking(pool, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(summary, 'run_blocking', blocking)
+    strict.rows[path] = {
+        'id': 'c',
+        'v3_derived': True,
+        'status': 'processing',
+        'tile_state': 'writing',
+        'manual_end': True,
+        'v3_process_pending': True,
+        'created_at': AT,
+        'started_at': AT,
+        'finished_at': AT,
+        'sync_content_revision': 1,
+        'home_display': 'one encryption',
+        'v3_title_repeats': True,
+        'transcript_segments': [{'id': 's', 'text': 'private words', 'start': 0, 'end': 4.0}],
+        'structured': {'title': 'Stable'},
+    }
+
+    async def run(during):
+        def write(*args):
+            during(strict.rows[path])
+            return {'title': 'Stable', 'overview': 'Full notes.', 'sections': []}
+
+        monkeypatch.setattr(summary, 'write', write)
+        row = deepcopy(strict.rows[path])
+        token = await summary.prepare('synthetic', row)
+        frames = [frame async for frame in summary.stream('synthetic', row, token=token)]
+        return frames[-1], strict.rows[path]
+
+    return run
+
+
+@pytest.mark.asyncio
+async def test_notes_written_on_open_stand_when_a_pass_only_refreshed_the_row(opened):
+    def refresh(row):
+        row.update(
+            unrelated_field=True, home_display='another encryption', home_source_version='new', v3_title_repeats=False
+        )
+        # The same lines, stored in another form.
+        row['transcript_segments'] = [{'end': 4, 'start': 0.0, 'text': 'private words', 'id': 's'}]
+
+    frame, row = await opened(refresh)
+    assert frame.startswith('done: ')
+    assert row['structured']['overview'] == 'Full notes.' and row['tile_state'] == 'done'
+    assert row['v3_notes_written'] is True and row['v3_process_failed'] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'transcript_segments': [{'id': 's', 'text': 'other words', 'start': 0, 'end': 4.0}]},
+        {'sync_content_revision': 2},
+        {'v3_clean_of_deletions': ['removed']},
+    ],
+    ids=['words', 'revision', 'deletion marker'],
+)
+async def test_notes_written_on_open_never_cover_a_changed_row_and_leave_it_to_the_pass_it_owes(opened, change, caplog):
+    frame, row = await opened(lambda row: row.update(change))
+    assert frame.startswith('error: ')
+    assert row['structured'] == {'title': 'Stable'} and 'summary_covers_through' not in row
+    assert row['v3_process_pending'] is True and row['tile_state'] == 'writing' and 'v3_process_failed' not in row
+    assert 'event=v3_summary_open outcome=raced exception_type=Conflict' in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_racing_open_does_not_mark_a_completed_row_failed(opened):
+    _, row = await opened(lambda row: row.update(sync_content_revision=2, v3_process_pending=False, tile_state='done'))
+    assert row['tile_state'] == 'done' and 'v3_process_failed' not in row
+
+
+@pytest.mark.asyncio
+async def test_a_real_failure_on_open_is_failed_and_logged_without_content(opened, caplog):
+    def during(row):
+        raise ValueError('private words')
+
+    frame, row = await opened(during)
+    assert frame.startswith('error: ')
+    assert row['tile_state'] == 'failed' and row['v3_process_pending'] is False and row['summary_retryable'] is True
+    (line,) = [record.getMessage() for record in caplog.records if 'v3_summary_open' in record.getMessage()]
+    assert line == 'event=v3_summary_open outcome=failed exception_type=ValueError'
+
+
 def test_on_open_projection_keeps_background_pending_obligation(strict):
     strict.rows[R] = {'recording': True, 'v3_pending': True, 'v3_pending_since': AT}
     token = leases.acquire('synthetic', 'builder', firestore_client=strict)
