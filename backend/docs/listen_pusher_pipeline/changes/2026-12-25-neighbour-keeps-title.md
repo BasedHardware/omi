@@ -40,6 +40,7 @@ The line marks are written in the commit that holds the deletion mark and the cu
 Conversations this step may not edit are skipped and stay hidden as before. Skips are silent; a failure, or deleted
 words that cannot be read, count as `omi_fallback_total{from="rewrite",to="hidden"}`. Under a legal hold
 nothing is cut and nothing here runs, and each neighbour's own transaction reads the hold again. While a cut is still
-owed (an accepted deletion, or a recording without room), the neighbours stay as they are until the cut lands.
+owed (an accepted deletion, or a recording without room), this step waits for the cut; a neighbour in
+deleted time is hidden meanwhile, as before.
 
 There is no flag and no backfill. Tests: `backend/tests/unit/test_conversations_v3_beside_deletion.py`.
