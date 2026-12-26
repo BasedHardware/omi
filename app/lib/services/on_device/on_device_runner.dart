@@ -197,6 +197,8 @@ class OnDeviceRunner with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     controller.runPending = (now) => run(transcribeNow: now);
     controller.deleteLocalConversation = deleteLocal;
+    controller.saveLocalConversation = saveLocal;
+    controller.cancelRun = cancel;
     channel.setMethodCallHandler((call) async {
       if (call.method == 'backgroundRun') {
         try {
@@ -260,18 +262,15 @@ class OnDeviceRunner with WidgetsBindingObserver {
       if (controller.settings.enabled || PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil())) {
         await sync.reclaimAllowanceHeldForOnDevice(generation: generation);
       }
+      await sync.keepRecordedWhileOn(generation);
       final all = await sync.getAllWals();
-      for (final wal in all.where((w) => w.onDeviceConversation != null)) {
-        if (generation != sync.sessionGeneration || _cancelled) return;
-        if (wal.filePath != null) controller.completedRecordingNames.add(wal.filePath!);
-        final row = ServerConversation.fromJson(wal.onDeviceConversation!);
-        controller.recordProvenance(row.id, OnDeviceProvenance.fromConversation(row)!);
-        if (_published.add(row.id)) publish(row);
-      }
+      if (generation != sync.sessionGeneration || _cancelled) return;
+      _publishSaved(all);
       // Count only work this runner may actually take. Offline Sync reports
       // the remaining phone inventory independently of model readiness.
       final pending = all.where((w) {
         final state = w.processing;
+        if (!KeepOnPhone.decodes(w.codec)) return false;
         return state.canRunLocally(overflowEnabled: controller.settings.enabled || KeepOnPhone.kept(w)) ||
             state == WalProcessing.phonePrepared;
       }).toList();
@@ -290,8 +289,8 @@ class OnDeviceRunner with WidgetsBindingObserver {
         if (path != null && await File(path).exists()) work.add(wal);
       }
       final prefs = SharedPreferencesUtil();
-      final serverHeldEligible = !controller.settings.keepEverythingOnDevice &&
-          (PhoneTranscriptionChoice.isPinned(prefs) || prefs.onDeviceSttSelected);
+      final serverHeldEligible =
+          !KeepOnPhone.on && (PhoneTranscriptionChoice.isPinned(prefs) || prefs.onDeviceSttSelected);
       if (work.isEmpty && !serverHeldEligible) return;
       final drainedWork = work.any((w) => w.processing == WalProcessing.phoneDrain);
       // A prepared continuation snapshot only came from a build with the retired continuation
@@ -453,7 +452,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
         owner.isNotEmpty &&
         (send != null || (session != null && AuthService.instance.isSessionSnapshotCurrent(session))) &&
         prefs.uid == owner &&
-        !controller.settings.keepEverythingOnDevice &&
+        !KeepOnPhone.on &&
         (PhoneTranscriptionChoice.isPinned(prefs) || prefs.onDeviceSttSelected);
     final defaultLanguage = SharedPreferencesUtil().userPrimaryLanguage;
     final activeLocalJobIds = <String>{
@@ -704,7 +703,27 @@ class OnDeviceRunner with WidgetsBindingObserver {
     var structure = Structured(title, '');
     final apple = AppleBatchEngine();
     // "Keep everything" explicitly means transcripts only, even on AFM devices.
-    if (!controller.settings.keepEverythingOnDevice && Platform.isIOS && await apple.canSummarize()) {
+    if (_staysHere(group)) {
+      final row = ServerConversation(
+        id: 'ondevice-${wal.id}${group.length == 1 ? '' : '-n${group.length}'}',
+        createdAt: started,
+        startedAt: started,
+        finishedAt: finished,
+        structured: structure,
+        transcriptSegments: segments,
+        source: source,
+      );
+      final json = row.toJson()
+        ..['on_device_provenance'] = {
+          'engine': engine,
+          'summary': summary.name,
+          'reason': OnDeviceReason.savingLiveHours.name,
+        };
+      if (!await sync.persistOnDeviceConversation(wal, json, generation, alsoFor: group.sublist(1))) return;
+      controller.setPendingSeconds((controller.pendingSeconds - totalSeconds).clamp(0, controller.pendingSeconds));
+      return _publishSaved(group);
+    }
+    if (Platform.isIOS && await apple.canSummarize()) {
       try {
         final generated = await apple.summarize(text);
         generated['title'] = structure.title;
@@ -847,6 +866,27 @@ class OnDeviceRunner with WidgetsBindingObserver {
       await sync.deleteWal(wal);
     }
     return matches.isNotEmpty;
+  }
+
+  void _publishSaved(Iterable<Wal> wals) {
+    for (final wal in wals.where((w) => w.onDeviceConversation != null)) {
+      if (wal.filePath != null) controller.completedRecordingNames.add(wal.filePath!);
+      final row = ServerConversation.fromJson(wal.onDeviceConversation!);
+      controller.recordProvenance(row.id, OnDeviceProvenance.fromConversation(row)!);
+      if (_published.add(row.id)) publish(row);
+    }
+  }
+
+  /// Recorded while "Keep everything on this phone" was on: the text stays here too, also once it is off.
+  static bool _staysHere(List<Wal> group) => KeepOnPhone.on || group.any(KeepOnPhone.kept);
+
+  /// Saves an edit of a conversation that exists only on this phone.
+  Future<bool> saveLocal(ServerConversation row) async {
+    final generation = sync.sessionGeneration;
+    final wals = (await sync.getAllWals()).where((w) => w.onDeviceConversation?['id'] == row.id).toList();
+    if (wals.isEmpty) return false;
+    final json = row.toJson()..['on_device_provenance'] = wals.first.onDeviceConversation!['on_device_provenance'];
+    return sync.persistOnDeviceConversation(wals.first, json, generation, alsoFor: wals.sublist(1));
   }
 
   Future<void> cancel() async {

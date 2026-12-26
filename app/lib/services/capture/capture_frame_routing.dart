@@ -23,8 +23,10 @@ extension _CaptureFrameRouting on CaptureController {
     // Decided before Standard batch routing: a batch that owns every frame from
     // the first must not leave WAL support unset (the park would never engage).
     var checkWalSupported = !_preferences.batchModeEnabled &&
-        (microphone || _recordingDevice?.type == DeviceType.omi || _recordingDevice?.type == DeviceType.openglass) &&
-        codec.isOpusSupported();
+        ((microphone || _recordingDevice?.type == DeviceType.omi || _recordingDevice?.type == DeviceType.openglass) &&
+                codec.isOpusSupported() ||
+            // Nothing is sent now, so this copy is the only one.
+            frames.isNotEmpty && KeepOnPhone.on);
     if (checkWalSupported != _isWalSupported) {
       setIsWalSupported(checkWalSupported);
     }

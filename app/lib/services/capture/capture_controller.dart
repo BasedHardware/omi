@@ -2666,7 +2666,11 @@ class CaptureController extends ChangeNotifier
             blePayload = frame.payload;
           }
         } else {
-          frames = source?.processBytes(snapshot) ?? const [];
+          // Other devices only stream live. A Watch keeps its own copy and hands it over.
+          frames = source?.processBytes(snapshot) ??
+              (KeepOnPhone.on && _recordingDevice?.type != DeviceType.appleWatch
+                  ? KeepOnPhone.framesOf(snapshot, codec)
+                  : const []);
           blePayload = null;
         }
 

@@ -4419,6 +4419,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     notePreamble('discard_started');
     await _dropDiscardedWals(generation);
     notePreamble('discard_finished');
+    await keepRecordedWhileOn(generation);
     if (!_isCurrent(generation) || passCancelled()) return null;
     _accumulatedResponse = null;
 

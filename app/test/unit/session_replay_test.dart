@@ -6,9 +6,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/experiments/session_replay_gate.dart';
+import 'package:omi/services/on_device/on_device_settings.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/session_replay.dart';
+
+import '../support/on_device_fakes.dart';
 
 // Session replay records nobody unless the remote flag says so: never with product analytics off,
 // a flag that is off, missing or unreadable, in App Review or in the background, and it starts only
@@ -102,6 +107,31 @@ void main() {
       expect(r.calls, ['start'], reason: 'the native SDK confirmed, so the recording keeps running');
       expect(r.replay.recording, isTrue);
     });
+  });
+
+  test('never records while everything is kept on the phone, and stops when that is turned on', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'u1', OnDeviceSettingsStore.keepOnDeviceKey: true});
+    await SharedPreferencesUtil.init();
+    final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel(), manageNativeCustody: false);
+    OnDeviceTranscriptionController.instance = controller;
+    addTearDown(() async {
+      OnDeviceTranscriptionController.instance = OnDeviceTranscriptionController();
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+    });
+    final r = _Replay()..replay.attach();
+    addTearDown(r.replay.detach);
+    r.identity.value = 'u1';
+    await pumpEventQueue();
+    expect(r.calls, isEmpty);
+
+    controller.debugActivate(settings: OnDeviceSettingsStore().load());
+    await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: false));
+    await pumpEventQueue();
+    expect(r.calls, ['start']);
+
+    await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: true));
+    expect(r.calls, ['start', 'stop']);
   });
 
   test('flag off, missing or unreadable: never records', () {

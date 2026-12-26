@@ -27,6 +27,7 @@ import 'package:omi/backend/schema/message.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart' show DeviceConnectionFactory;
 import 'package:omi/services/devices/discovery/device_locator.dart' show TransportKind;
@@ -2118,6 +2119,8 @@ class SharedPreferencesUtil {
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
     _authTokenCache = '';
+    // Losing these would send a returning account's recordings although it chose to keep them here.
+    keep = {...keep, ownerStampPendingKey, ...KeepOnPhone.keys};
     await _deleteSecureAuthToken();
     await WalCoverageFileStore.purgeAllActiveOrDisk();
     _appsListRevision++;

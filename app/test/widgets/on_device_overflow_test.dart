@@ -197,6 +197,31 @@ void main() {
       expect(find.byKey(const Key('on_device_finish_setup_banner')), findsOneWidget);
     });
 
+    testWidgets('keep-everything on and transcription off: why the recordings wait', (tester) async {
+      OnDeviceTranscriptionController kept(OnDeviceModelPhase phase) => _controller(
+          status: OnDeviceModelStatus(phase: phase), settings: const OnDeviceSettings(keepEverythingOnDevice: true));
+      await pumpBanner(tester, kept(OnDeviceModelPhase.notDownloaded), atCap: false);
+      expect(find.byKey(const Key('on_device_finish_setup_banner')), findsOneWidget);
+      await pumpBanner(tester, kept(OnDeviceModelPhase.installed), atCap: false);
+      expect(find.byKey(const Key('on_device_queue_banner')), findsOneWidget);
+      for (final (model, key) in [
+        (
+          FakeOnDeviceModel(const OnDeviceModelStatus(phase: OnDeviceModelPhase.downloading), 'speech_analyzer'),
+          'on_device_asset_progress'
+        ),
+        (FakeOnDeviceModel(null, null, true, true), 'on_device_engine_unavailable'),
+      ]) {
+        for (final keep in [true, false]) {
+          final controller = OnDeviceTranscriptionController(model: model, power: const UnknownPhonePowerSource())
+            ..debugActivate(settings: OnDeviceSettings(keepEverythingOnDevice: keep));
+          await pumpBanner(tester, controller, atCap: false);
+          expect(find.byKey(Key(key)), keep ? findsOneWidget : findsNothing);
+        }
+      }
+      await pumpBanner(tester, _controller(settings: const OnDeviceSettings()), atCap: false);
+      expect(find.byKey(const Key('on_device_queue_banner')), findsNothing);
+    });
+
     testWidgets('OS-managed asset install is progress only', (tester) async {
       final model = FakeOnDeviceModel(
         const OnDeviceModelStatus(phase: OnDeviceModelPhase.downloading, progress: 0.4),
@@ -452,6 +477,30 @@ void main() {
       expect(find.byKey(const Key('on_device_settings_model')), findsNothing);
       expect(find.byKey(const Key('on_device_settings_remove')), findsNothing);
       expect(find.text(l10n.onDeviceSaveLiveHours), findsOneWidget);
+    });
+
+    testWidgets('while keep-everything is on, its switch is there with transcription off too', (tester) async {
+      for (final optIn in [true, false]) {
+        final controller = OnDeviceTranscriptionController(model: FakeOnDeviceModel())
+          ..debugActivate(settings: const OnDeviceSettings(keepEverythingOnDevice: true), storefront: optIn);
+        Widget page() => OnDeviceSettingsView(
+            controller: controller,
+            usage: null,
+            plansSheetAvailable: false,
+            showSaveUsage: false,
+            pendingSeconds: 0,
+            pendingBytes: 0,
+            onGetMoreUsage: () {});
+        await _pump(tester, page(), page: true);
+        await _tap(tester, find.byKey(const Key('on_device_settings_keep')));
+        await tester.pump();
+        expect(controller.settings.keepEverythingOnDevice, isFalse);
+        expect(find.byKey(const Key('on_device_settings_keep')), findsNothing, reason: 'off, the page is as before');
+
+        await controller.updateSettings(controller.settings.copyWith(enabled: true, keepEverythingOnDevice: true));
+        await tester.pump();
+        expect(find.byKey(const Key('on_device_settings_keep')), findsOneWidget);
+      }
     });
 
     testWidgets('hides get more usage unless the plans sheet is available', (tester) async {

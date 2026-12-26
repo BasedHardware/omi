@@ -2,6 +2,22 @@
 // Each caller supplies its own eligible rows. Only the ledger commits a handoff.
 part of 'local_wal_sync.dart';
 
+extension KeptOnPhoneRecordings on LocalWalSyncImpl {
+  /// Recordings made while "Keep everything on this phone" was on can reach this list later: from the
+  /// pendant's storage, a Watch or a native file. They stay too, and only a person can send them.
+  Future<void> keepRecordedWhileOn(int generation) async {
+    final kept = _wals.where((w) => w.processing == WalProcessing.cloud && _recordedToStay(w)).toList();
+    if (kept.isEmpty || !_isCurrent(generation)) return;
+    for (final w in kept) {
+      w
+        ..onDeviceOnly = true
+        ..capturedOnDeviceOnly = true;
+    }
+    await _saveWalsToFile(generation);
+    _notifyUpdated(generation);
+  }
+}
+
 extension _PhoneRecordingHandoff on LocalWalSyncImpl {
   /// The settings write waits for the old cut to reach both disk and index.
   /// The microphone keeps admitting frames during fsync. The next route

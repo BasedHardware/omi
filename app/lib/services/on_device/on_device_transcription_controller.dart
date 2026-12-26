@@ -92,6 +92,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   /// this phone. The last two give readers whose audio is transcribed here the schedule and Remove
   /// model without the storefront flag; the overflow opt-in stays behind [storefrontActive].
   bool get settingsEntryVisible {
+    if (KeepOnPhone.on) return true; // So it can be turned off.
     if (!_runnerOn) return false;
     if (_storefront || SharedPreferencesUtil().onDeviceSttSelected) return true;
     if (!_phoneFirst) return false;
@@ -105,6 +106,8 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   bool canSummarizeOnPhone;
   Future<void> Function(bool now)? runPending;
   Future<bool> Function(String id)? deleteLocalConversation;
+  Future<bool> Function(ServerConversation row)? saveLocalConversation;
+  Future<void> Function()? cancelRun;
   final completedRecordingNames = <String>{};
   int pendingSeconds = 0;
   double progress = 0;
@@ -206,7 +209,19 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   /// surface's initState.
   Future<void> ensureLoaded() async {
     await (_loading ??= _load());
+    await _followSwitch();
     await _syncPhoneFirstCapability();
+  }
+
+  /// Another account, or a sign-out that cleared the settings, can change the switch after the load.
+  Future<void> _followSwitch() async {
+    final keep = KeepOnPhone.on;
+    await KeepOnPhone.note(keep);
+    if (_settings.keepEverythingOnDevice != keep) {
+      _settings = (_store ??= OnDeviceSettingsStore()).load();
+      notifyListeners();
+    }
+    if (shouldKeepAudioLocal != SharedPreferencesUtil().getBool('onDeviceOverflowActive')) await _syncNativeCustody();
   }
 
   Future<void> _load() async {
@@ -230,7 +245,6 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
       _phoneFirst = false;
     }
     _runnerOn = true;
-    await KeepOnPhone.noteTime();
     model.addListener(notifyListeners);
     model.addListener(_onModelChanged);
     await _syncNativeCustody();
@@ -253,12 +267,15 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   Future<void> updateSettings(OnDeviceSettings settings) async {
     if (settings == _settings) return;
+    // A text on its way out stops here. The next pass starts by itself.
+    if (settings.keepEverythingOnDevice && !_settings.keepEverythingOnDevice) unawaited(cancelRun?.call());
     _settings = settings;
     // Stored before anyone is told: listeners read [KeepOnPhone.on].
+    final noted = KeepOnPhone.note(settings.keepEverythingOnDevice);
     final saved = (_store ??= OnDeviceSettingsStore()).save(settings);
     notifyListeners();
+    await noted;
     await saved;
-    await KeepOnPhone.noteTime();
     await _syncNativeCustody();
   }
 

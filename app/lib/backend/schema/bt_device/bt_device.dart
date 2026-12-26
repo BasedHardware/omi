@@ -75,6 +75,7 @@ enum BleAudioCodec {
   }
 
   int getFramesPerSecond() {
+    if (this == BleAudioCodec.aac) return 16; // 1,024 samples a frame: 15.6
     return this == BleAudioCodec.opusFS320 ? 50 : 100;
   }
 

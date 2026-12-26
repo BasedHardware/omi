@@ -143,6 +143,14 @@ class OnDeviceSettingsView extends StatelessWidget {
             onTap: () => unawaited(routeToPage(context, OnDeviceSchedulePage(controller: this.controller))),
             showChevron: true,
           );
+          final keepRow = OmiSettingsRow.toggle(
+            key: const Key('on_device_settings_keep'),
+            leading: const Icon(Icons.lock_outline),
+            title: l10n.onDeviceKeepEverything,
+            subtitle: l10n.onDeviceKeepEverythingSubtitle,
+            value: settings.keepEverythingOnDevice,
+            onChanged: (value) => controller.updateSettings(settings.copyWith(keepEverythingOnDevice: value)),
+          );
           return ListView(
             padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.xxl),
             children: [
@@ -222,18 +230,15 @@ class OnDeviceSettingsView extends StatelessWidget {
                                 ? l10n.onDeviceSummariesOnIphone
                                 : l10n.onDeviceSummariesCloud,
                       ),
-                      OmiSettingsRow.toggle(
-                        key: const Key('on_device_settings_keep'),
-                        leading: const Icon(Icons.lock_outline),
-                        title: l10n.onDeviceKeepEverything,
-                        subtitle: l10n.onDeviceKeepEverythingSubtitle,
-                        value: settings.keepEverythingOnDevice,
-                        onChanged: (value) =>
-                            controller.updateSettings(settings.copyWith(keepEverythingOnDevice: value)),
-                      ),
+                      keepRow,
                     ],
                   ],
                 ),
+              ],
+              // It holds back every upload, also when the rows above are hidden or off.
+              if (settings.keepEverythingOnDevice && !(optIn && settings.enabled)) ...[
+                const SizedBox(height: OmiSpacing.lg),
+                OmiSettingsGroup(children: [keepRow]),
               ],
               if (optIn && showSaveUsage) ...[
                 const SizedBox(height: OmiSpacing.lg),

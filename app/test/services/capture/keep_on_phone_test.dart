@@ -6,23 +6,33 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/capture/stt_mode_resolver.dart';
+import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
+import 'package:omi/services/devices/connectors/limitless_connection.dart';
+import 'package:omi/services/devices/connectors/plaud_connection.dart';
 import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
+import 'package:omi/services/on_device/on_device_provenance.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
@@ -39,6 +49,16 @@ class _Env implements EnvFields {
   String get apiBaseUrl => 'https://api.omi.me/';
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _PlaudLink extends ScriptedDeviceConnection implements PlaudDeviceConnection {}
+
+class _WatchLink extends ScriptedDeviceConnection implements AppleWatchDeviceConnection {}
+
+class _LimitlessLink extends ScriptedDeviceConnection implements LimitlessDeviceConnection {
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      invocation.memberName == #supportsCustomLiveRecovery ? false : super.noSuchMethod(invocation);
 }
 
 String _stt(String provider, {bool raw = true}) =>
@@ -72,18 +92,25 @@ void main() {
     late CaptureReplayWorld world;
     late ScriptedDeviceConnection link;
 
-    Future<void> record(Map<String, Object> values, {Future<void> Function()? whileConnecting}) async {
+    Future<void> record(Map<String, Object> values,
+        {Future<void> Function()? whileConnecting,
+        DeviceType type = DeviceType.omi,
+        BleAudioCodec codec = BleAudioCodec.opus}) async {
       directory = await Directory.systemTemp.createTemp('keep_on_phone_');
       // As at launch: the stored choice, and a controller that has not loaded yet.
       OnDeviceTranscriptionController.instance = OnDeviceTranscriptionController(
           model: FakeOnDeviceModel(), power: FakePhonePowerSource(), manageNativeCustody: false);
       world = await CaptureReplayWorld.boot(
-          tempDir: directory, pendantCodec: BleAudioCodec.opus, initialPrefs: {'uid': 'owner', ...values});
-      link = ScriptedDeviceConnection();
+          tempDir: directory, pendantCodec: codec, initialPrefs: {'uid': 'owner', ...values});
+      link = switch (type) {
+        DeviceType.plaud => _PlaudLink(),
+        DeviceType.limitless => _LimitlessLink(),
+        DeviceType.appleWatch => _WatchLink(),
+        _ => ScriptedDeviceConnection(),
+      };
       world.deviceConnection = link;
       world.beforeSocketConnect = whileConnecting;
-      await world.controller
-          .streamDeviceRecording(device: BtDevice(id: 'pendant', type: DeviceType.omi, name: 'Omi', rssi: -40));
+      await world.controller.streamDeviceRecording(device: BtDevice(id: 'pendant', type: type, name: 'Omi', rssi: -40));
       await world.settle();
     }
 
@@ -140,6 +167,36 @@ void main() {
       });
     }
 
+    for (final (type, codec) in [
+      (DeviceType.omi, BleAudioCodec.pcm8),
+      (DeviceType.fieldy, BleAudioCodec.opusFS320),
+      (DeviceType.plaud, BleAudioCodec.opusFS320),
+      (DeviceType.limitless, BleAudioCodec.opusFS320),
+      (DeviceType.friendPendant, BleAudioCodec.lc3FS1030),
+      (DeviceType.bee, BleAudioCodec.aac),
+      (DeviceType.raybanMeta, BleAudioCodec.pcm16),
+    ]) {
+      test('from ${type.name} in ${codec.name}, which only streams live, is kept here instead', () async {
+        await record({_key: true}, type: type, codec: codec);
+        expect(await speak(20), 0);
+        final kept = await onPhone();
+        expect(kept.fold<int>(0, (n, w) => n + w.totalFrames), 20);
+        expect(kept.every((w) => w.codec == codec && w.onDeviceOnly && w.capturedOnDeviceOnly == true), isTrue);
+      });
+
+      test('from ${type.name} in ${codec.name} is sent as before while it is off', () async {
+        await record({_key: false}, type: type, codec: codec);
+        expect(await speak(20), 20);
+        expect(await onPhone(), isEmpty);
+      });
+    }
+
+    test('from an Apple Watch is not saved twice: the Watch hands over its own copy', () async {
+      await record({_key: true}, type: DeviceType.appleWatch, codec: BleAudioCodec.pcm16);
+      expect(await speak(20), 0);
+      expect(await onPhone(), isEmpty);
+    });
+
     test('switched on in the middle stops sending at once, and off sends again', () async {
       await record({});
       expect(await speak(5), 5);
@@ -148,7 +205,9 @@ void main() {
       expect(await speak(10), 0);
       await world.settle();
       expect(world.sockets.last.transport.wire.last, '<close>');
-      expect((await onPhone()).where((w) => w.onDeviceOnly).fold<int>(0, (n, w) => n + w.totalFrames), 10);
+      final kept = (await onPhone()).where((w) => w.onDeviceOnly);
+      expect(kept.fold<int>(0, (n, w) => n + w.totalFrames), 10);
+      expect(kept.every((w) => w.conversationId == null), isTrue, reason: 'linked, it could not be transcribed here');
 
       await choose(false);
       await world.elapse(const Duration(seconds: 45));
@@ -204,6 +263,26 @@ void main() {
       await expectLater(upload(), waits);
       expect(requests, isEmpty, reason: 'not even a question about it');
       expect(file.existsSync(), isTrue);
+    });
+
+    test('is not sent after a value that cannot be read was loaded, and the value is put right', () async {
+      await stored({_key: 'yes'});
+      final controller = OnDeviceTranscriptionController(
+          model: FakeOnDeviceModel(),
+          power: FakePhonePowerSource(),
+          manageNativeCustody: false,
+          readGate: () async => true,
+          readStorefrontGate: () async => false,
+          readPhoneFirstGate: () async => false);
+      addTearDown(controller.dispose);
+      await controller.ensureLoaded();
+      expect(controller.settings.keepEverythingOnDevice, isTrue);
+      expect(SharedPreferencesUtil.rawPreferences!.get(_key), isTrue);
+      await expectLater(upload(), waits);
+      expect(requests, isEmpty);
+
+      await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: false));
+      expect(KeepOnPhone.on, isFalse, reason: 'a person can still turn it off');
     });
 
     test('is not sent when the switch goes on while its upload is prepared', () async {
@@ -309,7 +388,7 @@ void main() {
         expect(closed(), isTrue, reason: 'runner $runner');
         expect(controller.isActive, runner, reason: 'its text shows as made on this phone');
         expect(background(), runner, reason: 'the job that transcribes while the app is closed');
-        expect(KeepOnPhone.kept(_now()), runner, reason: 'and it knows what to take');
+        expect(KeepOnPhone.kept(_now()), isTrue, reason: 'and it knows what to take');
         await controller.deactivateForKill();
         expect(closed(), isTrue, reason: 'after a kill');
       }
@@ -332,8 +411,94 @@ void main() {
   test('a stored value that cannot be read counts as on; a missing one as off', () async {
     await stored({_key: 'yes'});
     expect(KeepOnPhone.on, isTrue);
+    final aside = '$_key.corrupt-${DateTime.now().microsecondsSinceEpoch}';
+    await stored({aside: 'yes'});
+    expect(KeepOnPhone.on, isTrue, reason: 'an earlier version had set it aside');
+    await stored({_key: false, aside: 'yes'});
+    expect(KeepOnPhone.on, isFalse, reason: 'turned off by hand since');
     await stored({});
     expect(KeepOnPhone.on, isFalse);
+  });
+
+  group('the choice belongs to the account', () {
+    late OnDeviceTranscriptionController controller;
+    bool closed() => SharedPreferencesUtil.rawPreferences!.getBool('onDeviceOverflowActive') ?? false;
+
+    setUp(() async {
+      await stored({'uid': 'first', 'nativeBleStreamingEnabled': true});
+      controller = OnDeviceTranscriptionController(
+          model: FakeOnDeviceModel(),
+          power: FakePhonePowerSource(),
+          readGate: () async => true,
+          readStorefrontGate: () async => false,
+          readPhoneFirstGate: () async => false);
+      addTearDown(controller.dispose);
+      await controller.ensureLoaded();
+      await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: true));
+      expect(closed(), isTrue);
+    });
+
+    Future<void> signIn(String uid) async {
+      await SharedPreferencesUtil().clear();
+      expect(KeepOnPhone.on, isTrue, reason: 'nobody signed in: nothing leaves');
+      SharedPreferencesUtil().uid = uid;
+      await controller.ensureLoaded();
+    }
+
+    test('the same person comes back to it, with everything that depends on it', () async {
+      final before = _now();
+      await signIn('first');
+      expect(KeepOnPhone.on, isTrue);
+      expect(controller.settings.keepEverythingOnDevice, isTrue);
+      expect(closed(), isTrue, reason: 'the recorder that works while the app is closed');
+      expect(KeepOnPhone.kept(before), isTrue, reason: 'what was recorded before can still be transcribed here');
+    });
+
+    test('another account does not get it, and cannot change it', () async {
+      final before = _now();
+      await signIn('second');
+      expect(KeepOnPhone.on, isFalse);
+      expect(controller.settings.keepEverythingOnDevice, isFalse);
+      expect(closed(), isFalse);
+      expect(KeepOnPhone.kept(before), isFalse, reason: 'the times are not theirs either');
+
+      await controller.updateSettings(controller.settings.copyWith(wifiOnlyDownload: false));
+      expect(KeepOnPhone.on, isFalse, reason: 'saving another setting');
+      await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: true));
+      expect(KeepOnPhone.on, isTrue);
+      await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: false));
+      expect(KeepOnPhone.on, isFalse);
+
+      await signIn('first');
+      expect(KeepOnPhone.on, isTrue);
+      expect(controller.settings.keepEverythingOnDevice, isTrue);
+    });
+
+    test('turned off, it stays off for the same person', () async {
+      await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: false));
+      await SharedPreferencesUtil().clear();
+      expect(KeepOnPhone.on, isFalse);
+      SharedPreferencesUtil().uid = 'first';
+      await controller.ensureLoaded();
+      expect(KeepOnPhone.on, isFalse);
+    });
+
+    test('its row can be opened while it is on, whatever the flags say', () async {
+      await controller.deactivateForKill();
+      expect(controller.settingsEntryVisible, isTrue);
+      await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: false));
+      expect(controller.settingsEntryVisible, isFalse);
+    });
+  });
+
+  test('plain sound is saved in pieces of 10 ms, other formats packet by packet', () {
+    final packet = Uint8List.fromList(List.generate(700, (i) => i & 255));
+    final pieces = KeepOnPhone.framesOf(packet, BleAudioCodec.pcm16);
+    expect(pieces.map((f) => f.payload.length), [320, 320, 60]);
+    expect(pieces.expand((f) => f.payload), packet);
+    expect(KeepOnPhone.framesOf(packet, BleAudioCodec.aac).single.payload, packet);
+    expect(KeepOnPhone.framesOf(Uint8List(0), BleAudioCodec.pcm16), isEmpty);
+    expect(BleAudioCodec.aac.getFramesPerSecond() * 1024, closeTo(16000, 500), reason: 'so its length is right');
   });
 
   group('transcribing here', () {
@@ -351,7 +516,7 @@ void main() {
       await directory.delete(recursive: true);
     });
 
-    Wal recording(String name, DateTime start) {
+    Wal recording(String name, DateTime start, {BleAudioCodec codec = BleAudioCodec.pcm16}) {
       final bytes = BytesBuilder();
       for (var i = 0; i < 200; i++) {
         bytes.add((ByteData(4)..setUint32(0, 320, Endian.little)).buffer.asUint8List());
@@ -360,7 +525,7 @@ void main() {
       File('${directory.path}/$name').writeAsBytesSync(bytes.takeBytes());
       return Wal(
           timerStart: start.millisecondsSinceEpoch ~/ 1000,
-          codec: BleAudioCodec.pcm16,
+          codec: codec,
           seconds: 2,
           totalFrames: 200,
           status: WalStatus.miss,
@@ -371,14 +536,15 @@ void main() {
     }
 
     test('takes what was recorded while the switch was on, sends nothing, and leaves the rest', () async {
-      // Signed out, so the run starts at its queue and not at the scan of native files.
-      await stored({_key: true, 'uid': ''});
+      await stored({_key: true});
       final on = DateTime(2026, 5, 1, 10), off = DateTime(2026, 5, 1, 12);
-      await KeepOnPhone.noteTime(on);
-      await KeepOnPhone.noteTime(on.add(const Duration(minutes: 30))); // The app was started again.
+      await KeepOnPhone.note(true, on);
+      await KeepOnPhone.note(true, on.add(const Duration(minutes: 30))); // The app was started again.
       final before = recording('before.bin', on.subtract(const Duration(hours: 1)));
       final during = recording('during.bin', on.add(const Duration(hours: 1)));
-      final sync = LocalWalSyncImpl(CustodyListener(), persistWals: (_) async {})..testWals = [before, during];
+      final sync = LocalWalSyncImpl(CustodyListener(), persistWals: (_) async {});
+      await sync.loadForOnDeviceWorker();
+      sync.testWals = [before, during];
       final controller = OnDeviceTranscriptionController(
           model: FakeOnDeviceModel(), power: FakePhonePowerSource(), manageNativeCustody: false)
         ..debugActivate(settings: OnDeviceSettingsStore().load(), storefront: false);
@@ -404,9 +570,150 @@ void main() {
       expect(requests, 0);
 
       await SharedPreferencesUtil().saveBool(_key, false);
-      await KeepOnPhone.noteTime(off);
+      await KeepOnPhone.note(false, off);
       expect(KeepOnPhone.kept(during), isTrue, reason: 'still waiting when the switch went off');
       expect(KeepOnPhone.kept(recording('after.bin', off.add(const Duration(hours: 1)))), isFalse);
+      expect(KeepOnPhone.kept(during..capturedOnDeviceOnly = false), isFalse, reason: 'it had a live transcript');
+    });
+
+    group('once the switch is off again', () {
+      final on = DateTime(2026, 5, 1, 10), off = DateTime(2026, 5, 1, 12);
+      late LocalWalSyncImpl sync;
+      late OnDeviceTranscriptionController controller;
+      late OnDeviceRunner runner;
+      late List<ApiRequest> requests;
+      late List<ServerConversation> published;
+
+      Future<void> wait(List<Wal> wals, {SyncUploadGate? uploads}) async {
+        await stored({OnDeviceSettingsStore.enabledKey: true});
+        await KeepOnPhone.note(true, on);
+        await KeepOnPhone.note(false, off);
+        await SharedPreferencesUtil().saveBool(_key, false);
+        sync = LocalWalSyncImpl(CustodyListener(), persistWals: (_) async {}, uploadGate: uploads);
+        await sync.loadForOnDeviceWorker();
+        sync.testWals = wals;
+        controller = OnDeviceTranscriptionController(
+            model: FakeOnDeviceModel(), power: FakePhonePowerSource(), manageNativeCustody: false)
+          ..debugActivate(settings: OnDeviceSettingsStore().load());
+        addTearDown(controller.dispose);
+        requests = [];
+        published = [];
+        runner = OnDeviceRunner(
+            sync: sync,
+            controller: controller,
+            publish: published.add,
+            cloudBaseUrl: 'http://127.0.0.1:1/',
+            transcribeChunk: (_, __) async => const OnDeviceBatchResult(
+                engine: 'synthetic', text: 'Kept words.', words: [OnDeviceWord('Kept words.', 0, 1)]),
+            send: (request) async {
+              requests.add(request);
+              return http.Response('{}', 500);
+            });
+        addTearDown(runner.dispose);
+      }
+
+      test('a recording made while it was on becomes text here, and only here', () async {
+        final kept = recording('kept.bin', on.add(const Duration(hours: 1)));
+        await wait([kept]);
+        await runner.run(transcribeNow: true);
+
+        expect(requests, isEmpty);
+        expect(published.single.id, startsWith('ondevice-'));
+        expect(published.single.transcriptSegments.single.text, 'Kept words.');
+        expect(controller.provenanceFor(published.single.id)?.summary, OnDeviceSummaryOrigin.none);
+        expect(kept.onDeviceConversation?['id'], published.single.id);
+        expect(controller.pendingSeconds, 0);
+      });
+
+      test('one recorded with it off is sent as before', () async {
+        await wait([recording('after.bin', off.add(const Duration(hours: 1)))]);
+        await runner.run(transcribeNow: true);
+        expect(requests.single.url, endsWith('v1/conversations/from-segments'));
+      });
+
+      test('a format this phone cannot turn into text waits, and holds nothing up', () async {
+        final waits = recording('kept.aac', on.add(const Duration(hours: 1)), codec: BleAudioCodec.aac);
+        final next = recording('next.bin', on.add(const Duration(minutes: 5)));
+        await wait([waits, next]);
+        await runner.run(transcribeNow: true);
+        expect(waits.onDeviceConversation, isNull);
+        expect(waits.onDeviceOnly, isTrue);
+        expect(next.onDeviceConversation, isNotNull);
+      });
+
+      test('a recording that reaches the phone only now is not uploaded by itself', () async {
+        Wal late(String name, DateTime start) => recording(name, start)
+          ..onDeviceOnly = false
+          ..capturedOnDeviceOnly = null
+          ..originalStorage = WalStorage.sdcard;
+        final during = late('during.bin', on.add(const Duration(hours: 1)));
+        final after = late('after.bin', off.add(const Duration(hours: 1)));
+        final live = late('live.bin', on.add(const Duration(minutes: 1)))..capturedOnDeviceOnly = false;
+        final there = late('there.bin', on.add(const Duration(minutes: 5)))
+          ..status = WalStatus.uploaded
+          ..jobId = 'job';
+        final uploaded = <String>[];
+        await wait([during, after, live, there],
+            uploads: SyncUploadGate(
+                limiter: SyncRateLimiter.instance,
+                fairUseStatusLoader: () async => {'stage': 'none'},
+                uploader: (files,
+                    {onUploadProgress,
+                    conversationId,
+                    captureEvidence,
+                    recordingSessionId,
+                    audioStartSeconds,
+                    audioEndSeconds,
+                    claimLiveCapture = false,
+                    geolocation}) async {
+                  uploaded.addAll(files.map((file) => path.basename(file.path)));
+                  throw const SyncUploadHttpException(503, 'later');
+                }));
+        final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        expect(isAutoUploadEligible(during, nowSeconds: now), isFalse, reason: 'before anything has marked it');
+        expect(isAutoUploadEligible(after, nowSeconds: now), isTrue);
+
+        await sync.syncAll();
+        expect(uploaded, unorderedEquals(['after.bin', 'live.bin']), reason: 'live: the switch went on at its end');
+        expect(during.onDeviceOnly, isTrue);
+        expect(there.onDeviceOnly, isFalse, reason: 'the server already has it');
+
+        expect(await sync.releaseDrainedDeviceAudioForUpload(), 1, reason: 'a person can still send it');
+        expect(during.onDeviceOnly, isFalse);
+        await sync.stop();
+      });
+
+      test('an edit of its text is saved here and survives a restart', () async {
+        final kept = recording('kept.bin', on.add(const Duration(hours: 1)));
+        await wait([kept]);
+        await runner.start();
+        await runner.run(transcribeNow: true);
+        final row = published.single..transcriptSegments.single.text = 'Corrected.';
+        expect(await controller.saveLocalConversation!(row), isTrue);
+        final loaded = ServerConversation.fromJson(Wal.fromJson(kept.toJson()).onDeviceConversation!);
+        expect(loaded.transcriptSegments.single.text, 'Corrected.');
+        expect(OnDeviceProvenance.fromConversation(loaded), isNotNull);
+        final unknown = ServerConversation.fromJson(row.toJson()..['id'] = 'ondevice-other');
+        expect(await controller.saveLocalConversation!(unknown), isFalse);
+        expect(requests, isEmpty);
+      });
+
+      test('turned on during a pass, the pass stops before its text is sent', () async {
+        await wait([recording('after.bin', off.add(const Duration(hours: 1)))]);
+        await runner.start();
+        requests.clear();
+        var stopped = 0;
+        final cancel = controller.cancelRun!;
+        controller.cancelRun = () async {
+          stopped++;
+          await cancel();
+        };
+        await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: true));
+        expect(stopped, 1);
+        await controller.updateSettings(controller.settings.copyWith(wifiOnlyDownload: false));
+        await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: false));
+        expect(stopped, 1, reason: 'only turning it on needs that');
+      });
     });
   });
 }
