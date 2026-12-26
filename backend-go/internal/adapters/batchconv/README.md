@@ -57,6 +57,13 @@ Keep external Go intake off. Closure during recognition and later growth
 bypass initial selection. Named uploads can still block native admission
 with HTTP 422 (`bind_kind`). Existing rows remain unchanged.
 
+## Repeated empty cleanup
+
+Go removes an empty session's card from Firestore and then records that in SQL. After a
+restart between the two, the next pass finds no card. `endLost` in `sessionstore` then
+sends the session to recovery, which looks for the records a real deletion leaves. A pass
+that cannot read them waits. Tests: `session_lost_discard_test.go` in workerd.
+
 ## Provisional-record replacement
 
 `ReplaceRecord` is an additive mode for the native-record lane. Session and
