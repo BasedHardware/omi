@@ -10,11 +10,8 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import nullcontext
-from typing import List, Optional, AsyncGenerator, Any, Dict, TYPE_CHECKING
+from typing import List, Optional, AsyncGenerator, Any, Dict
 from utils.closing_streaming_response import closing_async_stream
-
-if TYPE_CHECKING:
-    pass
 
 from models.app import App
 from models.chat import ChatSession, Message, PageContext

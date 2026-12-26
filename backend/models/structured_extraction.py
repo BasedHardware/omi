@@ -485,7 +485,8 @@ class OpenLoopStructuredExtraction(StructuredExtraction):
 
     The base schema's format instructions are embedded in the shared static
     prompt prefix, so the flag-off prompt stays byte-identical only while these
-    fields live on a subclass the flag-off path never parses.
+    fields live on a subclass the flag-off path never parses — the same rule
+    RichStructuredExtraction follows.
     """
 
     delegated_by_user: List[ExtractedOpenLoop] = Field(

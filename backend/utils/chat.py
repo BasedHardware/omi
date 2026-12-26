@@ -20,7 +20,7 @@ from utils.conversation_helpers import extract_memory_ids
 from utils.chat_citations import resolve_conversation_citations
 from utils.llm.chat import initial_chat_message
 from utils.llm.persona import initial_persona_chat_message
-from utils.notifications import send_client_displayed_notification_async
+from utils.notifications import send_client_displayed_notification, send_client_displayed_notification_async
 from utils.observability.fallback import record_fallback
 from utils.other.storage import (
     get_syncing_file_temporal_signed_url_with_receipt,
@@ -706,6 +706,13 @@ def _chat_message_notification(
         type='text',
         notification_type='plugin',
         navigate_to=f'/chat/{app_id}',
+    )
+
+
+def send_chat_message_notification(user_id: str, app_name: str, app_id: str, message: str, message_id: str):
+    ai_message = _chat_message_notification(app_id, message, message_id)
+    send_client_displayed_notification(
+        user_id, app_name + ' says', message, NotificationMessage.get_message_as_dict(ai_message)
     )
 
 

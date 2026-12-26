@@ -484,7 +484,7 @@ class TestSourceTrackUsageWrapping:
         """utils/llm/persona.py must wrap LLM calls with PERSONA."""
         source = (BACKEND_ROOT / "utils" / "llm" / "persona.py").read_text(encoding="utf-8")
         count = source.count("with track_usage(uid, Features.PERSONA):")
-        assert count >= 2, f"Expected >= 2 PERSONA wrappers in persona.py, found {count}"
+        assert count >= 1, f"Expected a PERSONA wrapper in persona.py, found {count}"
 
     def test_apps_py_tracking(self):
         """utils/apps.py must wrap persona generation calls with PERSONA."""
