@@ -13362,7 +13362,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Beszélők nevei, automatikusan felismerve';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited kérdések, minden beszélgetésben';
+  String get paywallTrialSlideAskTitle => 'Havi 1000 kérdés, minden beszélgetésről';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Készíts egy követő e-mailt ebből a megbeszélésből.';
@@ -13407,7 +13407,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get paywallTrialProofLabel => 'Mit mondanak mások';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'Havi 1000 kérdés az Ominak';
 
   @override
   String get paywallTrialBilledMonthly => 'Havi számlázás';

@@ -13344,7 +13344,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Imena govornika, automatski prepoznata';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Neograničena pitanja, kroz svaki razgovor';
+  String get paywallTrialSlideAskTitle => '1.000 pitanja mjesečno, kroz sve razgovore';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Napišite follow-up e-mail s ovog sastanka.';
@@ -13389,7 +13389,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get paywallTrialProofLabel => 'Što ljudi kažu';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 pitanja za Omi mjesečno';
 
   @override
   String get paywallTrialBilledMonthly => 'Naplaćuje se mjesečno';

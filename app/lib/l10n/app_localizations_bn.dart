@@ -13309,7 +13309,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'বক্তাদের নাম, স্বয়ংক্রিয়ভাবে শনাক্তকৃত';
 
   @override
-  String get paywallTrialSlideAskTitle => 'সীমাহীন প্রশ্ন, প্রতিটি কথোপকথনে';
+  String get paywallTrialSlideAskTitle => 'মাসে 1,000 প্রশ্ন, প্রতিটি কথোপকথনে';
 
   @override
   String get paywallTrialBubbleFollowUp => 'এই মিটিং থেকে একটি ফলো-আপ ইমেল তৈরি করুন।';
@@ -13354,7 +13354,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialProofLabel => 'লোকে কী বলছে';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'মাসে Omi-কে 1,000 প্রশ্ন';
 
   @override
   String get paywallTrialBilledMonthly => 'মাসিক বিল করা হয়';

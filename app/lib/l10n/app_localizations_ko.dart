@@ -13123,7 +13123,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => '화자 이름, 자동 감지';
 
   @override
-  String get paywallTrialSlideAskTitle => '모든 대화에서 Unlimited 질문';
+  String get paywallTrialSlideAskTitle => '모든 대화에 대해 월 1,000개 질문';
 
   @override
   String get paywallTrialBubbleFollowUp => '이 회의 내용을 바탕으로 후속 이메일 초안 작성.';
@@ -13168,7 +13168,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get paywallTrialProofLabel => '사용자 후기';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'Omi에게 월 1,000개 질문';
 
   @override
   String get paywallTrialBilledMonthly => '월별 청구';

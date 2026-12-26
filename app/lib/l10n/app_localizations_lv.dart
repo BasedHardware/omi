@@ -13341,7 +13341,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Runātāju vārdi, noteikti automātiski';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited jautājumi, katrā sarunā';
+  String get paywallTrialSlideAskTitle => '1000 jautājumu mēnesī par visām sarunām';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Uzrakstiet pēcpārrunu e-pastu no šīs sanāksmes.';
@@ -13387,7 +13387,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialProofLabel => 'Ko saka cilvēki';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1000 jautājumu Omi mēnesī';
 
   @override
   String get paywallTrialBilledMonthly => 'Rēķins katru mēnesi';

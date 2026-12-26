@@ -13296,7 +13296,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Talernavne, automatisk registreret';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Ubegrænsede spørgsmål, på tværs af alle samtaler';
+  String get paywallTrialSlideAskTitle => '1.000 spørgsmål om måneden, på tværs af alle samtaler';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Udkast til en opfølgende e-mail fra dette møde.';
@@ -13341,7 +13341,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get paywallTrialProofLabel => 'Det siger folk';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 spørgsmål til Omi om måneden';
 
   @override
   String get paywallTrialBilledMonthly => 'Faktureres månedligt';

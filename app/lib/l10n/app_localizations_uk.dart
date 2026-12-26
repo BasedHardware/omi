@@ -13340,7 +13340,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Імена мовців, виявляються автоматично';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Необмежені запитання в кожній розмові';
+  String get paywallTrialSlideAskTitle => '1 000 запитань на місяць по всіх розмовах';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Складіть лист-нагадування за результатами цієї зустрічі.';
@@ -13386,7 +13386,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get paywallTrialProofLabel => 'Що кажуть люди';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 запитань до Omi на місяць';
 
   @override
   String get paywallTrialBilledMonthly => 'Оплата щомісяця';

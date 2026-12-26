@@ -13306,7 +13306,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Kõnelejate nimed, tuvastatud automaatselt';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Piiramatult küsimusi, igas vestluses';
+  String get paywallTrialSlideAskTitle => '1000 küsimust kuus, kõigi vestluste kohta';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Koosta sellelt koosolekult järelmeil.';
@@ -13351,7 +13351,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialProofLabel => 'Mida inimesed ütlevad';
 
   @override
-  String get paywallTrialFeatureAsk => 'Piiramatu Ask Omi';
+  String get paywallTrialFeatureAsk => '1000 küsimust Omile kuus';
 
   @override
   String get paywallTrialBilledMonthly => 'Arveldatakse igakuiselt';

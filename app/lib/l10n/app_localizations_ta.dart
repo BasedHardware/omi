@@ -13402,7 +13402,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'பேசுபவர்களின் பெயர்கள், தானாகவே கண்டறியப்படும்';
 
   @override
-  String get paywallTrialSlideAskTitle => 'வரம்பற்ற கேள்விகள், ஒவ்வொரு உரையாடலிலும்';
+  String get paywallTrialSlideAskTitle => 'மாதத்திற்கு 1,000 கேள்விகள், ஒவ்வொரு உரையாடலிலும்';
 
   @override
   String get paywallTrialBubbleFollowUp => 'இந்த சந்திப்பிலிருந்து ஒரு பின்தொடர் மின்னஞ்சலை உருவாக்கவும்.';
@@ -13447,7 +13447,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get paywallTrialProofLabel => 'மக்கள் என்ன சொல்கிறார்கள்';
 
   @override
-  String get paywallTrialFeatureAsk => 'வரம்பற்ற Ask Omi';
+  String get paywallTrialFeatureAsk => 'மாதத்திற்கு Omi-யிடம் 1,000 கேள்விகள்';
 
   @override
   String get paywallTrialBilledMonthly => 'மாதாந்திர கட்டணம்';

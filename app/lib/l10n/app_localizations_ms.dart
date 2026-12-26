@@ -13341,7 +13341,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Nama penutur, dikesan secara automatik';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Soalan Unlimited, merentasi setiap perbualan';
+  String get paywallTrialSlideAskTitle => '1,000 soalan sebulan, merentasi setiap perbualan';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Draf e-mel susulan daripada mesyuarat ini.';
@@ -13386,7 +13386,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get paywallTrialProofLabel => 'Apa kata orang';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1,000 soalan kepada Omi sebulan';
 
   @override
   String get paywallTrialBilledMonthly => 'Dibilkan bulanan';

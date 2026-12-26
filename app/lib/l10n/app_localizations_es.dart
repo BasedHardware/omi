@@ -13350,7 +13350,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Nombres de oradores, detectados automáticamente';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Preguntas Unlimited, en cada conversación';
+  String get paywallTrialSlideAskTitle => '1.000 preguntas al mes, sobre todas tus conversaciones';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Redacta un correo de seguimiento de esta reunión.';
@@ -13395,7 +13395,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get paywallTrialProofLabel => 'Lo que dice la gente';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 preguntas a Omi al mes';
 
   @override
   String get paywallTrialBilledMonthly => 'Facturado mensualmente';

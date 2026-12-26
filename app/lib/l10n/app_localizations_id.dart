@@ -13320,7 +13320,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Nama pembicara, terdeteksi otomatis';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited pertanyaan, di setiap percakapan';
+  String get paywallTrialSlideAskTitle => '1.000 pertanyaan per bulan, di semua percakapan';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Buat draf email tindak lanjut dari rapat ini.';
@@ -13365,7 +13365,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get paywallTrialProofLabel => 'Kata mereka';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 pertanyaan ke Omi per bulan';
 
   @override
   String get paywallTrialBilledMonthly => 'Ditagih bulanan';
