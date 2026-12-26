@@ -575,6 +575,8 @@ class CanonicalMemoryBackend:
             "device_scope_request": device_scope_request,
             "item_filter": item_filter,
         }
+        if (marker_budget := budget or mcp_keyword_budget.get()) is not None:
+            search_kwargs["marker_budget"] = marker_budget
         if owner_summary:
             search_kwargs["owner_summary"] = True
         if similarity_ranked:

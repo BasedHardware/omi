@@ -302,6 +302,8 @@ def _universal_memory(monkeypatch):
         }
     )
     configure_universal_memory(monkeypatch, CANONICAL_UID)
+    # These index fixtures provide candidates without a conversation store.
+    monkeypatch.setattr("database.conversation_sources.deleted_ids", lambda *a, **kw: set())
     monkeypatch.setattr(atom_index, "ensure_canonical_apply_control_state", lambda *args, **kwargs: None)
 
     @contextmanager
