@@ -3944,9 +3944,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// transcription returns to the ordinary upload path, whatever mode is selected now (so audio
   /// drained under on-device STT is never stranded after a mode change). Only that explicit
   /// action calls this; a mode switch never rewrites custody. Phone-captured on-device audio
-  /// (overflow, live capture) and WALs the runner is transcribing are never released here.
-  Future<int> releaseDrainedDeviceAudioForUpload() =>
-      _releasePhoneRows(_wals.where((w) => w.processing == WalProcessing.phoneDrain), _sessionGeneration);
+  /// (overflow, live capture) and WALs the runner is transcribing are never released here. Audio recorded
+  /// for the cloud that [KeptOnPhoneRecordings.keepRecordedWhileOn] took over is: nothing else sends it.
+  Future<int> releaseDrainedDeviceAudioForUpload() => _releasePhoneRows(
+      _wals.where((w) =>
+          w.processing == WalProcessing.phoneDrain ||
+          (w.processing == WalProcessing.phoneCapture || w.processing == WalProcessing.phoneBackup) &&
+              w.capturedOnDeviceOnly == false &&
+              !w.keptForAllowance &&
+              KeepOnPhone.fromBefore(w)),
+      _sessionGeneration);
 
   List<Wal>? _publishedWals;
   WalTrackedList? _publishedSource;

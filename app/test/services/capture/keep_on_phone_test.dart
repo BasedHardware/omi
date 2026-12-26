@@ -65,8 +65,8 @@ String _stt(String provider, {bool raw = true}) =>
     jsonEncode({'provider': provider, 'api_key': 'k', 'send_raw_audio_to_omi': raw});
 
 /// A phone-only recording that is still going on.
-Wal _now() => Wal(
-    timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+Wal _now({int ago = 0}) => Wal(
+    timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - ago,
     codec: BleAudioCodec.opus,
     seconds: 60,
     status: WalStatus.miss,
@@ -454,6 +454,24 @@ void main() {
       expect(KeepOnPhone.kept(before), isTrue, reason: 'what was recorded before can still be transcribed here');
     });
 
+    for (final (name, times) in [('it was noted', null), ('its times could be read', '{')]) {
+      for (final signsOut in [true, false]) {
+        test('an account that leaves before $name keeps it (sign-out: $signsOut)', () async {
+          await stored({'uid': 'first', _key: true, if (times != null) KeepOnPhone.timesKey: times});
+          final prefs = SharedPreferencesUtil();
+          if (signsOut) await prefs.clear();
+          prefs.uid = 'second';
+          expect(KeepOnPhone.on, isFalse);
+          if (signsOut) await prefs.clear();
+          prefs.uid = 'first';
+          expect(KeepOnPhone.on, isTrue);
+          final older = _now(ago: 3600);
+          expect(KeepOnPhone.staysHere(older), isTrue, reason: 'nobody knows since when it was on');
+          expect(KeepOnPhone.kept(older), isFalse, reason: 'it may already have a transcript');
+        });
+      }
+    }
+
     test('another account does not get it, and cannot change it', () async {
       final before = _now();
       await signIn('second');
@@ -689,6 +707,83 @@ void main() {
         expect(await sync.releaseDrainedDeviceAudioForUpload(), 1, reason: 'a person can still send it');
         expect(during.onDeviceOnly, isFalse);
         await sync.stop();
+      });
+
+      group('and it was on before the app had this rule', () {
+        final now = DateTime.now(), day = now.subtract(const Duration(days: 1));
+        late Wal phone, drained, live, linked, allowance;
+        late List<String> uploaded;
+
+        /// The switch was on, the app was updated and started, the switch went off.
+        setUp(() async {
+          phone = recording('phone.bin', day);
+          drained = recording('drained.bin', day.add(const Duration(hours: 1)))
+            ..onDeviceOnly = false
+            ..capturedOnDeviceOnly = null
+            ..originalStorage = WalStorage.sdcard;
+          live = recording('live.bin', day.add(const Duration(hours: 2)))
+            ..onDeviceOnly = false
+            ..capturedOnDeviceOnly = false;
+          linked = recording('linked.bin', day.add(const Duration(hours: 3)))
+            ..onDeviceOnly = false
+            ..capturedOnDeviceOnly = false
+            ..conversationId = 'cloud';
+          allowance = recording('allowance.bin', day.add(const Duration(hours: 4)))
+            ..capturedOnDeviceOnly = false
+            ..keptForAllowance = true;
+          uploaded = [];
+          await wait([phone, drained, live, linked, allowance],
+              uploads: SyncUploadGate(
+                  limiter: SyncRateLimiter.instance,
+                  fairUseStatusLoader: () async => {'stage': 'none'},
+                  uploader: (files,
+                      {onUploadProgress,
+                      conversationId,
+                      captureEvidence,
+                      recordingSessionId,
+                      audioStartSeconds,
+                      audioEndSeconds,
+                      claimLiveCapture = false,
+                      geolocation}) async {
+                    uploaded.addAll(files.map((file) => path.basename(file.path)));
+                    throw const SyncUploadHttpException(503, 'later');
+                  }));
+          await stored({_key: true, OnDeviceSettingsStore.enabledKey: true});
+          await controller.ensureLoaded();
+          await controller.updateSettings(controller.settings.copyWith(keepEverythingOnDevice: false));
+          expect(KeepOnPhone.on, isFalse);
+        });
+
+        test('no sound from before the update goes up by itself, and a person can still send it', () async {
+          await sync.syncAll();
+          expect(await sync.releaseLinkedAudioForUpgrade(includeUnlinked: true), 0, reason: 'nor with a new plan');
+          expect(uploaded, isEmpty);
+          expect([phone, drained, live, linked, allowance].every((w) => w.onDeviceOnly), isTrue);
+
+          expect(await sync.releaseDrainedDeviceAudioForUpload(), 3);
+          await sync.syncAll();
+          expect(uploaded.toSet(), {'drained.bin', 'live.bin', 'linked.bin'});
+          await sync.stop();
+        });
+
+        test('no text of it goes up either', () async {
+          await runner.run(transcribeNow: true);
+          expect(requests, isEmpty);
+          expect(published.map((row) => row.id), everyElement(startsWith('ondevice-')));
+          expect([phone, drained, allowance].map((w) => w.onDeviceConversation), everyElement(isNotNull));
+          expect(linked.onDeviceConversation, isNull, reason: 'its conversation is in the cloud');
+        });
+
+        test('what is recorded after the switch went off is sent as before', () async {
+          sync.testWals = [
+            recording('after.bin', now.add(const Duration(hours: 1)))
+              ..onDeviceOnly = false
+              ..capturedOnDeviceOnly = false
+          ];
+          await sync.syncAll();
+          expect(uploaded, ['after.bin']);
+          await sync.stop();
+        });
       });
 
       test('an edit of its text is saved here and survives a restart', () async {

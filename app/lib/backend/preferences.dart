@@ -2082,6 +2082,7 @@ class SharedPreferencesUtil {
       if (value != uid) {
         _conversationCacheReadSession++;
         _confirmedConversationDeletes.clear();
+        unawaited(KeepOnPhone.note(KeepOnPhone.on)); // For the account that leaves.
       }
     }
     final changed = key == 'btDevice' && _preferences?.getString(key) != value;
@@ -2123,6 +2124,7 @@ class SharedPreferencesUtil {
     _confirmedConversationDeletes.clear();
     _authTokenCache = '';
     // Losing these would send a returning account's recordings although it chose to keep them here.
+    await KeepOnPhone.note(KeepOnPhone.on);
     keep = {...keep, ownerStampPendingKey, ...KeepOnPhone.keys};
     await _deleteSecureAuthToken();
     await WalCoverageFileStore.purgeAllActiveOrDisk();

@@ -271,7 +271,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     if (settings.keepEverythingOnDevice && !_settings.keepEverythingOnDevice) unawaited(cancelRun?.call());
     _settings = settings;
     // Stored before anyone is told: listeners read [KeepOnPhone.on].
-    final noted = KeepOnPhone.note(settings.keepEverythingOnDevice);
+    final noted = KeepOnPhone.turn(settings.keepEverythingOnDevice);
     final saved = (_store ??= OnDeviceSettingsStore()).save(settings);
     notifyListeners();
     await noted;

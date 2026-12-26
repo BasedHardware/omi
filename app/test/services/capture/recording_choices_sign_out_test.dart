@@ -1,5 +1,6 @@
 // What a person chose about recording must hold after they sign out, the app restarts and an
-// account signs in: a paused Omi records nothing, and "Keep everything on this phone" sends nothing.
+// account signs in: a paused Omi records nothing, and "Keep everything on this phone" sends nothing of the
+// account that chose it.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -253,7 +254,9 @@ void main() {
 
     for (final MapEntry(key: name, value: leave) in _leave.entries) {
       for (final uid in ['owner', 'someone-else']) {
-        test('$name, sign in as $uid: still nothing leaves the phone', () async {
+        final own = uid == 'owner';
+        test('$name, sign in as $uid: ${own ? 'still nothing leaves the phone' : 'none of the choices is theirs'}',
+            () async {
           await OnDeviceSettingsStore().save(chosen);
 
           await leave();
@@ -264,17 +267,17 @@ void main() {
           final controller = launch();
           final waiting = await runWaiting(controller);
           expect({
-            'the switch shows': controller.settings.enabled && controller.settings.keepEverythingOnDevice,
+            'the switch shows': controller.settings.keepEverythingOnDevice,
             'new audio stays on the phone': controller.shouldKeepAudioLocal,
             'waiting recordings transcribed': waiting.transcribed,
             'text sent for them': waiting.sent,
           }, {
-            'the switch shows': true,
-            'new audio stays on the phone': true,
+            'the switch shows': own,
+            'new audio stays on the phone': own,
             'waiting recordings transcribed': 1,
-            'text sent for them': isEmpty,
+            'text sent for them': own ? isEmpty : ['Private words.'],
           });
-          expect(controller.settings.schedule, OnDeviceSchedule.whileCharging, reason: 'not part of the choice');
+          expect(controller.settings, OnDeviceSettings(keepEverythingOnDevice: own), reason: 'the rest is cleared');
         });
       }
     }

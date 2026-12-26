@@ -878,7 +878,7 @@ class OnDeviceRunner with WidgetsBindingObserver {
   }
 
   /// Recorded while "Keep everything on this phone" was on: the text stays here too, also once it is off.
-  static bool _staysHere(List<Wal> group) => KeepOnPhone.on || group.any(KeepOnPhone.kept);
+  static bool _staysHere(List<Wal> group) => KeepOnPhone.on || group.any(KeepOnPhone.staysHere);
 
   /// Saves an edit of a conversation that exists only on this phone.
   Future<bool> saveLocal(ServerConversation row) async {

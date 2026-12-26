@@ -18,6 +18,7 @@ abstract final class KeepOnPhone {
   static const _key = OnDeviceSettingsStore.keepOnDeviceKey;
 
   /// When each account had it on: `{uid: [[from, until], [from]]}` in seconds. An open pair is still on.
+  /// The first `from` is negative when it was found on then, and since when is not known.
   static const timesKey = 'onDeviceTranscription.keptTimes';
 
   /// Stay on the phone when an account leaves it.
@@ -37,17 +38,29 @@ abstract final class KeepOnPhone {
   /// Some account on this phone is known to have it on.
   static bool get onForAnyone => _times().values.any(_isOpen);
 
-  /// Notes for this account whether it is on, and since when. The caller stores the switch itself, except
-  /// that a value which could not be read is put right here.
-  static Future<void> note(bool value, [DateTime? now]) async {
+  /// This account turns it on or off now. The caller stores the switch itself.
+  static Future<void> turn(bool value) async {
+    final found = note(on), turned = note(value, DateTime.now());
+    await found;
+    await turned;
+  }
+
+  /// Notes for this account whether it is on. Without [turnedAt] it was found that way: on since it was last
+  /// off, or since nobody knows when. A stored value that could not be read is put right here.
+  static Future<void> note(bool value, [DateTime? turnedAt]) async {
     final prefs = SharedPreferencesUtil(), uid = prefs.uid, own = _times()[uid] ?? const [];
     if (value && SharedPreferencesUtil.rawPreferences?.get(_key) != true) unawaited(prefs.saveBool(_key, true));
     if (uid.isEmpty || _isOpen(own) == value) return;
-    final at = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    final at = (turnedAt ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    final since = turnedAt != null
+        ? at
+        : own.isEmpty
+            ? -at
+            : own.last.last;
     final next = value
         ? [
             ...own,
-            [at]
+            [since]
           ]
         : [
             ...own.take(own.length - 1),
@@ -57,10 +70,22 @@ abstract final class KeepOnPhone {
   }
 
   /// Whether [wal] was recorded, even in part, while the switch was on.
-  static bool recordedWhileOn(Wal wal) {
+  static bool recordedWhileOn(Wal wal) => _during(wal, (from) => from.abs());
+
+  /// Whether only a person may send [wal]: it was, or may have been, recorded while the switch was on.
+  static bool staysHere(Wal wal) => _during(wal, (from) => max(from, 0));
+
+  static bool _during(Wal wal, int Function(int from) start) {
     final end = wal.timerStart + wal.seconds;
     final times = _times()[SharedPreferencesUtil().uid] ?? const [];
-    return times.any((t) => end > t.first && (t.length == 1 || wal.timerStart < t.last));
+    return times.any((t) => end > start(t.first) && (t.length == 1 || wal.timerStart < t.last));
+  }
+
+  /// Whether [wal] is from before the switch was found on. The app of that time could record for the cloud
+  /// although it was on.
+  static bool fromBefore(Wal wal) {
+    final first = _times()[SharedPreferencesUtil().uid]?.first.first ?? 0;
+    return first < 0 && wal.timerStart < -first;
   }
 
   /// Whether [wal] is phone-only because the switch was on. Other phone-only recordings may already have

@@ -11,7 +11,7 @@ extension KeptOnPhoneRecordings on LocalWalSyncImpl {
     for (final w in kept) {
       w
         ..onDeviceOnly = true
-        ..capturedOnDeviceOnly = true;
+        ..capturedOnDeviceOnly ??= true;
     }
     await _saveWalsToFile(generation);
     _notifyUpdated(generation);
@@ -73,7 +73,11 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
           reclaimedJobId: w.reclaimedServerJobId,
         );
         w.stageCloudRelease();
-        if (selected[w] == WalProcessing.phoneDrain) w.capturedOnDeviceOnly = false;
+        if (KeepOnPhone.fromBefore(w)) {
+          w.capturedOnDeviceOnly = true;
+        } else if (selected[w] == WalProcessing.phoneDrain) {
+          w.capturedOnDeviceOnly = false;
+        }
         if (selected[w] == WalProcessing.phoneAllowance || selected[w] == WalProcessing.phoneBackup) {
           w.keptForAllowance = false;
           w.reclaimedServerJobId = null;

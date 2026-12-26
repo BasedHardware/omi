@@ -321,8 +321,13 @@ bool canClaimLiveCapture(List<Wal> batch, List<Wal> pendingForConversation, int 
     isLiveCaptureWal(batch.first, nowSeconds) &&
     pendingForConversation.length <= batch.length;
 
-/// Recorded while "Keep everything on this phone" was on, reached the phone since, and is not marked yet.
-bool _recordedToStay(Wal wal) => wal.capturedOnDeviceOnly == null && KeepOnPhone.recordedWhileOn(wal);
+/// Recorded while "Keep everything on this phone" was on, but reached the phone since, or was recorded for the
+/// cloud by an app without this rule. One that a person sent is marked [Wal.capturedOnDeviceOnly].
+bool _recordedToStay(Wal wal) => switch (wal.capturedOnDeviceOnly) {
+      null => KeepOnPhone.staysHere(wal),
+      false => KeepOnPhone.fromBefore(wal),
+      true => false,
+    };
 
 /// A recording the automatic drain may still upload.
 ///
