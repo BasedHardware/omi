@@ -53,6 +53,11 @@ final class CanonicalGoalsStore: ObservableObject {
     case failed
   }
 
+  /// Why a goal's detail is missing. The page has the words.
+  enum DetailError: Equatable {
+    case gone, failed
+  }
+
   private struct Scope: Equatable {
     let ownerID: String
     let authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot?
@@ -66,7 +71,7 @@ final class CanonicalGoalsStore: ObservableObject {
   @Published private(set) var error: String?
   @Published private(set) var focusMutationGoalID: String?
   /// Why the last load of each goal failed. Keyed by goal: several surfaces load different goals at once.
-  @Published private(set) var detailErrors: [String: String] = [:]
+  @Published private(set) var detailErrors: [String: DetailError] = [:]
 
   private let client: any CanonicalGoalsClient
   private let ownerIDProvider: () -> String?
@@ -228,8 +233,7 @@ final class CanonicalGoalsStore: ObservableObject {
       // state; do not substitute a legacy-goal record.
       if selectedGoalDetail?.goal.goalId == normalizedGoalID { selectedGoalDetail = nil }
       let isGone = ChatFirstConversationLinkPolicy.recordIsGone(error)
-      detailErrors[normalizedGoalID] =
-        isGone ? "This goal is no longer available." : "Couldn't load this goal. Try again."
+      detailErrors[normalizedGoalID] = isGone ? .gone : .failed
       return isGone ? .gone : .failed
     }
   }

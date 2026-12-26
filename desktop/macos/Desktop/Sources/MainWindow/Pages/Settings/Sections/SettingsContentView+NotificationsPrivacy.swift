@@ -198,7 +198,7 @@ extension SettingsContentView {
             .scaledFont(size: OmiType.body)
             .foregroundColor(Ink.secondary)
 
-          if let dailySummaryEnabledError {
+          if let dailySummaryEnabledError, savedDailySummaryEnabled != nil {
             Text(dailySummaryEnabledError)
               .scaledFont(size: OmiType.caption)
               .foregroundColor(Ink.errorRed)
@@ -475,9 +475,7 @@ extension SettingsContentView {
           .controlSize(.small)
           .accessibilityLabel("Loading Private Cloud Sync")
       case .loadFailed:
-        Button("Try Again", action: loadPrivateCloudSync)
-          .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
-          .accessibilityIdentifier("privacy.privatecloudsync.retry")
+        SettingLoadFailure(identifier: "privacy.privatecloudsync", retry: reloadFailedAccountSettings)
       case .ready(let value), .saveFailed(let value):
         privateCloudSyncToggle(value: value)
       case .saving(let value):
@@ -493,7 +491,7 @@ extension SettingsContentView {
     .onAppear(perform: loadPrivateCloudSync)
   }
 
-  private var privateCloudSyncPhase: PrivateCloudSyncSetting.Phase {
+  var privateCloudSyncPhase: PrivateCloudSyncSetting.Phase {
     if let authorization = privateCloudSyncAuthorization,
       !RuntimeOwnerIdentity.isAuthorizationCurrent(authorization)
     {
@@ -503,11 +501,8 @@ extension SettingsContentView {
   }
 
   private var privateCloudSyncError: String? {
-    switch privateCloudSyncPhase {
-    case .loadFailed: return "Couldn't load this setting."
-    case .saveFailed: return "Couldn't confirm the change. Try again."
-    default: return nil
-    }
+    if case .saveFailed = privateCloudSyncPhase { return "Couldn't confirm the change. Try again." }
+    return nil
   }
 
   private func privateCloudSyncToggle(value: Bool) -> some View {
@@ -519,9 +514,14 @@ extension SettingsContentView {
           guard let authorization = privateCloudSyncAuthorization else { return }
           let setting = privateCloudSyncSetting
           Task {
-            await setting.save(enabled) {
-              try await APIClient.shared.setPrivateCloudSync(enabled: $0, authorizationSnapshot: authorization)
-            }
+            await setting.save(
+              enabled,
+              write: {
+                try await APIClient.shared.setPrivateCloudSync(enabled: $0, authorizationSnapshot: authorization)
+              },
+              read: {
+                try await APIClient.shared.getPrivateCloudSync(authorizationSnapshot: authorization).enabled
+              })
           }
         }
       )
@@ -533,7 +533,7 @@ extension SettingsContentView {
     .accessibilityIdentifier("privacy.privatecloudsync.toggle")
   }
 
-  private func loadPrivateCloudSync() {
+  func loadPrivateCloudSync() {
     if let authorization = privateCloudSyncAuthorization,
       !RuntimeOwnerIdentity.isAuthorizationCurrent(authorization)
     {

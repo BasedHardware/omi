@@ -315,7 +315,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   /// Only explicit calendar identity can qualify a conversation as prior-meeting evidence.
   let meetingIdentity: ConversationMeetingIdentity?
 
-  let status: ConversationStatus
+  var status: ConversationStatus
   /// Optional server Home projection; status remains the pipeline state.
   var tileState: String?
   var homeStep: String?
@@ -611,6 +611,12 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   /// True when `displayTitle` is the conversation's own words rather than the clock.
   var hasIdentifyingTitle: Bool { knownTitle != nil || hasTranscriptProvisionalTitle }
 
+  /// True when `displayTitle` ends with the start time ("Recording at 7:02 AM", or the server's
+  /// "Recording · 7:02 AM"), so the line under it need not repeat it.
+  var titleSaysStartTime: Bool {
+    displayTitle.hasSuffix(" " + Self.provisionalTimeFormatter.string(from: startedAt ?? createdAt))
+  }
+
   private static let provisionalTimeFormatter: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "h:mm a"
@@ -742,6 +748,9 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   var formattedDuration: String {
     OmiDateFormat.duration(Double(durationInSeconds))
   }
+
+  /// `formattedDuration` for a line of facts, or nil while the length is not known.
+  var knownDuration: String? { durationInSeconds > 0 ? formattedDuration : nil }
 
   /// Full transcript as a single string, speakers unnamed ("You", "Speaker N"). Surfaces that know
   /// the user's people use `SpeakerLabelFormatter(people:).transcript(_:)` instead.

@@ -126,6 +126,16 @@ final class ConversationDisplayStateTests: XCTestCase {
     XCTAssertEqual(makeConversation(title: "Kickoff", homeStep: "failed").displayTitle, "Kickoff")
   }
 
+  /// A row leaves out a time its title gives and a length nobody knows.
+  func test_titleThatSaysTheStartTime_andLengthThatIsNotKnown() throws {
+    let start = try today(9, 5)
+    XCTAssertTrue(makeConversation(status: .processing, startedAt: start).titleSaysStartTime)
+    XCTAssertTrue(makeConversation(title: "Recording · 9:05 AM", startedAt: start).titleSaysStartTime)
+    XCTAssertFalse(makeConversation(title: "Recording · 2:05 PM", startedAt: start).titleSaysStartTime)
+    XCTAssertFalse(makeConversation(title: "Kickoff", startedAt: start).titleSaysStartTime)
+    XCTAssertNil(makeConversation(startedAt: start).knownDuration)
+  }
+
   /// The server projects a late or held transcript as `home_step: failed` under a completed status,
   /// and answers 409 to a reprocess of any of these.
   func test_recordingWithoutATranscript_saysWhyAndNeverOffersReprocess() {

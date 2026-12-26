@@ -17,7 +17,24 @@ enum AccountSwitchPhase: Equatable {
   }
 }
 
-/// A switch for an account setting: a spinner or Try Again while its value is unknown, and locked
+/// Where a setting's switch would be when its value could not be read. As tall as the switch, so the
+/// row keeps its height.
+struct SettingLoadFailure: View {
+  let identifier: String
+  let retry: () -> Void
+
+  var body: some View {
+    HStack(spacing: OmiSpacing.xs) {
+      Text("Couldn't load")
+        .scaledFont(size: OmiType.caption)
+        .foregroundStyle(Ink.secondary)
+      OmiIconButton("arrow.clockwise", help: GlassPageState.retryTitle, size: .compact, action: retry)
+        .accessibilityIdentifier("\(identifier).retry")
+    }
+  }
+}
+
+/// A switch for an account setting: a spinner or a quiet retry while its value is unknown, and locked
 /// while a save runs, so two taps can never be two saves on their way at once.
 struct AccountSwitch: View {
   let title: String
@@ -36,9 +53,7 @@ struct AccountSwitch: View {
         .controlSize(.small)
         .accessibilityLabel("Loading \(title)")
     case .loadFailed:
-      Button("Try Again", action: retry)
-        .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
-        .accessibilityIdentifier("\(identifier).retry")
+      SettingLoadFailure(identifier: identifier, retry: retry)
     case .ready:
       Toggle("", isOn: Binding(get: { isOn }, set: { if !isSaving { onTap($0) } }))
         .toggleStyle(OmiToggleStyle())
@@ -53,17 +68,14 @@ extension SettingsContentView {
   var storeRecordingsRow: some View {
     privacySettingRow(
       icon: "mic.fill", title: "Store Recordings",
-      subtitle: "Allow Omi to store audio recordings of your conversations", errorText: recordingPermissionError
+      subtitle: "Allow Omi to store audio recordings of your conversations",
+      errorText: savedRecordingPermissionEnabled == nil ? nil : recordingPermissionError
     ) {
       AccountSwitch(
         title: "Store Recordings",
         phase: AccountSwitchPhase(confirmed: savedRecordingPermissionEnabled, error: recordingPermissionError),
         isSaving: recordingPermissionSaving, isOn: recordingPermissionEnabled, identifier: "privacy.storerecordings",
-        onTap: updateRecordingPermission
-      ) {
-        recordingPermissionError = nil
-        Task { await loadRecordingPermission() }
-      }
+        onTap: updateRecordingPermission, retry: reloadFailedAccountSettings)
     }
     .task { await loadRecordingPermission() }
   }
@@ -74,12 +86,21 @@ extension SettingsContentView {
         title: "Daily Summary",
         phase: AccountSwitchPhase(confirmed: savedDailySummaryEnabled, error: dailySummaryEnabledError),
         isSaving: dailySummaryEnabledSaving, isOn: dailySummaryEnabled, identifier: "notifications.dailysummary",
-        onTap: { updateDailySummarySettings(enabled: $0) }
-      ) {
-        dailySummaryEnabledError = nil
-        Task { await loadDailySummaryEnabled() }
-      }
+        onTap: { updateDailySummarySettings(enabled: $0) }, retry: reloadFailedAccountSettings)
     }
     .task { await loadDailySummaryEnabled() }
+  }
+
+  /// The settings on this page fail together, so one retry loads every one that did.
+  func reloadFailedAccountSettings() {
+    if savedRecordingPermissionEnabled == nil, recordingPermissionError != nil {
+      recordingPermissionError = nil
+      Task { await loadRecordingPermission() }
+    }
+    if savedDailySummaryEnabled == nil, dailySummaryEnabledError != nil {
+      dailySummaryEnabledError = nil
+      Task { await loadDailySummaryEnabled() }
+    }
+    if privateCloudSyncPhase == .loadFailed { loadPrivateCloudSync() }
   }
 }

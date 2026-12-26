@@ -167,7 +167,7 @@ extension SettingsContentView {
       guard !Task.isCancelled else { return }
       logError("Settings: failed to load recording permission", error: error)
       guard savedRecordingPermissionEnabled == nil else { return }
-      recordingPermissionError = "Couldn't load this setting."
+      recordingPermissionError = "Couldn't load"
     }
   }
 
@@ -192,7 +192,7 @@ extension SettingsContentView {
       guard !Task.isCancelled else { return }
       logError("Settings: failed to load daily summary", error: error)
       guard savedDailySummaryEnabled == nil else { return }
-      dailySummaryEnabledError = "Couldn't load this setting."
+      dailySummaryEnabledError = "Couldn't load"
     }
   }
 

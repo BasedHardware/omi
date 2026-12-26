@@ -15,9 +15,8 @@ struct ConversationStatusBadge: View {
     case .processing:
       ProcessingPill(phase: phase)
     case .awaitingTranscription(let wait):
-      Pill(
-        icon: wait == .failed ? "exclamationmark.triangle.fill" : "waveform", text: wait.label,
-        color: wait == .failed ? Ink.errorRed : Ink.secondary, help: wait.explanation)
+      // Grey also when the server gave up: there is nothing for the reader to do.
+      Pill(icon: "waveform", text: wait.label, color: Ink.secondary, help: wait.explanation)
     case .awaitingFirstOpen:
       Pill(
         icon: "sparkles",

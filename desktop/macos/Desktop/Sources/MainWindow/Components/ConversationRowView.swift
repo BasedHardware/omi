@@ -44,6 +44,17 @@ struct ConversationRowView: View {
     showsFullTimestamp ? OmiDateFormat.timestamp(displayDate) : OmiDateFormat.time(displayDate)
   }
 
+  /// When and how long, without a time the title already gives and without a length nobody knows.
+  private var facts: [String] {
+    let when: String? =
+      if !conversation.titleSaysStartTime {
+        formattedTimestamp
+      } else {
+        showsFullTimestamp ? OmiDateFormat.dayHeader(displayDate) : nil
+      }
+    return [when, conversation.knownDuration].compactMap { $0 }
+  }
+
   /// Folder name for inline display
   private var folderName: String? {
     guard let folderId = conversation.folderId else { return nil }
@@ -132,33 +143,30 @@ struct ConversationRowView: View {
     }
   }
 
+  private var factSeparator: some View {
+    Text("·")
+      .scaledFont(size: OmiType.caption)
+      .foregroundColor(Ink.secondary)
+  }
+
   /// Second line: time · duration, plus the second wave of processing when
   /// the title has landed but memories and tasks are still being added.
   private var metadataLine: some View {
     HStack(spacing: OmiSpacing.xs) {
-      Text(formattedTimestamp)
-        .scaledFont(size: OmiType.caption)
-        .foregroundColor(Ink.secondary)
-
-      Text("·")
-        .scaledFont(size: OmiType.caption)
-        .foregroundColor(Ink.secondary)
-
-      Text(conversation.formattedDuration)
-        .scaledFont(size: OmiType.caption)
-        .foregroundColor(Ink.secondary)
-
-      if captureSources.count > 1 {
-        Text("·")
+      ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
+        if index > 0 { factSeparator }
+        Text(fact)
           .scaledFont(size: OmiType.caption)
           .foregroundColor(Ink.secondary)
+      }
+
+      if captureSources.count > 1 {
+        if !facts.isEmpty { factSeparator }
         captureSourcesBadge
       }
 
       if isSettlingDerived {
-        Text("·")
-          .scaledFont(size: OmiType.caption)
-          .foregroundColor(Ink.secondary)
+        if !facts.isEmpty || captureSources.count > 1 { factSeparator }
         Text("Adding memories & tasks…")
           .scaledFont(size: OmiType.caption)
           .foregroundColor(Ink.secondary)

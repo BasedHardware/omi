@@ -60,15 +60,15 @@ func (s Store) correct(tx *docstore.Tx, e *edit, m row) error {
 		if v["text"] == e.Text {
 			return nil
 		}
-		return s.writeCorrection(tx, e, m, original[i], path, entries, e.change(i, v, entries))
+		return s.writeCorrection(tx, e, m, original[i], path, entries, e.change(i, v, linePlaces(segments), entries))
 	}
 	return convwrite.Refuse(404, "Segment not found")
 }
 
-func (e *edit) change(i int, v row, entries []row) row {
+func (e *edit) change(i int, v row, places map[string]int, entries []row) row {
 	deps := []string{}
 	for _, entry := range entries {
-		if entry["undone"] != true && int(number(entry["segment_index"])) == i {
+		if at, _ := lineIndex(places, entry); entry["undone"] != true && at == i {
 			deps = append(deps, str(entry["change_id"]))
 		}
 	}

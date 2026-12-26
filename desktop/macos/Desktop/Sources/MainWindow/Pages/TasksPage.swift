@@ -4732,25 +4732,13 @@ private struct TaskCategorySectionHeader: View {
         Spacer()
 
         if category == .today, onClearTodayDeadlines != nil {
-          Menu {
+          PageMoreMenu(help: "More Today actions", accessibilityIdentifier: "tasks-today-actions") {
             Button(role: .destructive) {
               confirmClearTodayDeadlines()
             } label: {
               Label("Remove today from all…", systemImage: "calendar.badge.minus")
             }
-          } label: {
-            Image(systemName: "ellipsis")
-              .scaledFont(size: OmiType.caption, weight: .semibold)
-              .foregroundStyle(Ink.secondary)
-              .frame(width: 28, height: 28)
-              .contentShape(Rectangle())
           }
-          .menuStyle(.borderlessButton)
-          .menuIndicator(.hidden)
-          .fixedSize()
-          .help("More Today actions")
-          .accessibilityLabel("More Today actions")
-          .accessibilityIdentifier("tasks-today-actions")
         }
 
       }

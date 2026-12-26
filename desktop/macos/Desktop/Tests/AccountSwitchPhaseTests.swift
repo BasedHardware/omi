@@ -6,7 +6,7 @@ import XCTest
 final class AccountSwitchPhaseTests: XCTestCase {
   func testNothingReadYetIsNeverAValue() {
     XCTAssertEqual(AccountSwitchPhase(confirmed: nil, error: nil), .loading)
-    XCTAssertEqual(AccountSwitchPhase(confirmed: nil, error: "Couldn't load this setting."), .loadFailed)
+    XCTAssertEqual(AccountSwitchPhase(confirmed: nil, error: "Couldn't load"), .loadFailed)
   }
 
   func testAConfirmedValueStaysWhenALaterSaveFails() {

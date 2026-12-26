@@ -30,17 +30,17 @@ final class CanonicalGoalsStoreTests: XCTestCase {
 
     api.detailError = URLError(.timedOut)
     guard case .failed = await store.loadDetail(goalID: "goal") else { return XCTFail("a timeout can be retried") }
-    XCTAssertEqual(store.detailErrors, ["goal": "Couldn't load this goal. Try again."])
+    XCTAssertEqual(store.detailErrors, ["goal": .failed])
 
     api.detailError = APIError.httpError(statusCode: 404)
     guard case .gone = await store.loadDetail(goalID: "goal") else { return XCTFail("a 404 is final") }
-    XCTAssertEqual(store.detailErrors["goal"], "This goal is no longer available.")
+    XCTAssertEqual(store.detailErrors["goal"], .gone)
 
     // Another goal's outcome says nothing about this one.
     api.detailError = URLError(.timedOut)
     guard case .failed = await store.loadDetail(goalID: "other") else { return XCTFail("a timeout can be retried") }
-    XCTAssertEqual(store.detailErrors["goal"], "This goal is no longer available.")
-    XCTAssertEqual(store.detailErrors["other"], "Couldn't load this goal. Try again.")
+    XCTAssertEqual(store.detailErrors["goal"], .gone)
+    XCTAssertEqual(store.detailErrors["other"], .failed)
   }
 
   func testSetFocusUsesSampledGenerationPrimaryReplacementAndReconciles() async throws {

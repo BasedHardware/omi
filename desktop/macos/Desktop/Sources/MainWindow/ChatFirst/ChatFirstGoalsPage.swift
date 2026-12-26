@@ -29,7 +29,7 @@ struct ChatFirstGoalsPage: View {
   private var wantedGoalID: String? { pendingGoalID ?? goalsStore.primaryFocusedGoal?.goalId }
 
   /// Why the goal this page is meant to show is not on screen.
-  private var missingDetailError: String? {
+  private var missingDetailError: CanonicalGoalsStore.DetailError? {
     guard displayedDetail == nil, let wantedGoalID else { return nil }
     return goalsStore.detailErrors[wantedGoalID]
   }
@@ -40,8 +40,10 @@ struct ChatFirstGoalsPage: View {
 
       Group {
         switch goalsStore.availability {
-        case .unavailable(let message):
-          unavailableState(message)
+        case .unavailable:
+          loadFailedState("Couldn't Load Goals", identifier: "chat-first-goals-unavailable-refresh") {
+            await refreshProjectionAndDetail()
+          }
         case .inactive, .loading:
           if goalsStore.activeGoals.isEmpty {
             GlassLoadingState(label: "Loading goals…")
@@ -112,13 +114,7 @@ struct ChatFirstGoalsPage: View {
           )
           .id(detail.goal.goalId)
         } else if let missingDetailError {
-          GlassErrorState(
-            title: "Couldn’t Show This Goal",
-            message: missingDetailError,
-            placement: .scrolling,
-            retryAccessibilityIdentifier: "chat-first-goal-detail-retry",
-            retry: { Task { await loadDetailForCurrentFocus() } }
-          )
+          missingDetailState(missingDetailError)
         } else if wantedGoalID != nil {
           GlassLoadingState(label: "Loading goal…", placement: .scrolling)
         }
@@ -166,13 +162,30 @@ struct ChatFirstGoalsPage: View {
     }
   }
 
-  private func unavailableState(_ message: String) -> some View {
-    GlassErrorState(
-      title: "Goals Are Unavailable",
-      message: message,
-      retryAccessibilityIdentifier: "chat-first-goals-unavailable-refresh",
-      retry: { Task { await refreshProjectionAndDetail() } }
-    )
+  @ViewBuilder
+  private func missingDetailState(_ error: CanonicalGoalsStore.DetailError) -> some View {
+    switch error {
+    case .gone:
+      GlassEmptyState(systemImage: "target", title: "This Goal Was Deleted", placement: .scrolling)
+    case .failed:
+      loadFailedState(
+        "Couldn't Load This Goal", placement: .scrolling, identifier: "chat-first-goal-detail-retry"
+      ) {
+        await loadDetailForCurrentFocus()
+      }
+    }
+  }
+
+  /// The page's own glyph, not a warning sign: a failed load is not an alarm.
+  private func loadFailedState(
+    _ title: String, placement: GlassPageStatePlacement = .page, identifier: String,
+    retry: @escaping () async -> Void
+  ) -> some View {
+    GlassEmptyState(systemImage: "target", title: title, placement: placement) {
+      Button(GlassPageState.retryTitle) { Task { await retry() } }
+        .buttonStyle(GlassPageState.retryStyle)
+        .accessibilityIdentifier(identifier)
+    }
   }
 
   private func refreshProjectionAndDetail() async {

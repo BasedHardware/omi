@@ -251,3 +251,36 @@ def test_browse_marker_failure_preserves_only_verified_prefix(scenario, monkeypa
     else:
         assert response.status_code == 503
     scenario.write.assert_not_called()
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'filtered_only', 'incomplete'])
+def test_page_two_marker_failure_counts_only_eligible_matches_before_paging(scenario, monkeypatch, caplog, failure):
+    def scan(*args, **kwargs):
+        if failure == 'filtered_only':
+            yield _row('other', 'someone-else', is_locked=False)
+            yield _row('hidden', scenario.speaker, pre_pairing_quarantined=True, is_locked=False)
+            yield _row('discarded', scenario.speaker, discarded=True, is_locked=False)
+            yield _row('deferred', scenario.speaker, processing_deferred=True)
+        else:
+            yield deepcopy(scenario.rows['saved'])
+        if failure == 'incomplete':
+            # Finish the first pull so the match has been counted before verification fails.
+            yield _row('hidden', scenario.speaker, pre_pairing_quarantined=True)
+            yield _row('discarded', scenario.speaker, discarded=True)
+            raise routes.ConversationMarkersUnavailable()
+        raise routes.ConversationMarkersUnavailable() from TimeoutError()
+
+    monkeypatch.setattr(routes.conversation_scan_db, 'speaker_browse_scan', scan)
+    response = _browse(scenario, page=2, per_page=1, include_discarded=False)
+    if failure == 'timeout':
+        assert response.status_code == 200, response.text
+        assert response.headers['X-Omi-List-Truncated'] == 'true'
+        assert response.json() == {'items': [], 'current_page': 2, 'total_pages': 2, 'per_page': 1}
+    else:
+        assert response.status_code == 503
+        assert response.headers['Retry-After'] == '2'
+        (record,) = [r for r in caplog.records if getattr(r, 'event', '') == 'conversation_search_503']
+        assert record.raise_site == 'conversation_search_markers_unavailable'
+        assert record.stage == 'marker_verification'
+    scenario.write.assert_not_called()
+    assert scenario.rows['saved']['is_locked']
