@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Test-only: the orphan recovery restart test stops each simulated process before the next one starts."
+}

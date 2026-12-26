@@ -57,7 +57,8 @@ stay untouched. Read status of the halted code first and of the new code afterwa
 Stage also keeps the weekly limit of the daily train ("Daily store train" in
 `.github/agent-docs/mobile-release-process.md`). GitHub variables do not reach this
 workflow, so pass `ANDROID_WEEKLY_EXCEPTION` or `ANDROID_RELEASE_STARTED` in the dispatch
-when one is needed. Halt, resume and status never check the limit.
+when one is needed. Halt, resume and status never check the limit. Stage also needs
+`ANDROID_SUBMIT_ALLOWED_BUILD` in the dispatch, naming the new version as `X.Y.Z/build`.
 The daily train has the narrower held-mode sibling of this operation (2026-10-29,
 `plan_held_supersede` in `mobile_daily_train.py`): while Play holds changes for review it
 replaces a train-written held (not halted) staged release with the gate-pinned newer

@@ -6,6 +6,7 @@ from typing import Sequence
 
 from database import candidates, conversations, review_changes, review_store as store
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
+from database.transcript_part_retirement import TranscriptRetirementQueueFull
 from models.action_item import TaskCreatePayload
 from models.review_context import enrich_spelling
 from models.candidate import CandidateAction, CandidateStatus, CandidateSubjectKind
@@ -330,9 +331,14 @@ def answer_item(uid: str, item_id: str, answer: ReviewAnswer | ReviewAnswerV2, *
     ):
         store.release_failed_answer(uid, item_id)
         raise
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable):
-        # The assignment transaction fences before committing speaker/person changes;
-        # release the offered answer so the client's retry can apply it after the gate clears.
+    except (
+        DestructiveGateTakeover,
+        DestructiveOperationInProgress,
+        LegalHoldAuthorityUnavailable,
+        TranscriptRetirementQueueFull,
+    ):
+        # The assignment transaction is refused before committing speaker/person changes;
+        # release the offered answer so a later retry can apply it.
         store.release_failed_answer(uid, item_id)
         raise
     except LookupError as exc:

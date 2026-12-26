@@ -2152,6 +2152,10 @@ def _quality_processing_notes(uid: str, data: dict, existing: Mapping[str, Any])
             data['title_changed_at'] = datetime.now(timezone.utc)
     if existing.get('user_overview'):
         cleaned['overview'] = existing['user_overview']
+        # Shared pages, link previews and exports show sections first, so new ones would hide the user's
+        # words. A late rebuild already carries the stored notes whole.
+        if not summary_delivery.late_rebuild(data.get('id')):
+            cleaned['sections'] = []
     data['structured'] = cleaned
     # Every account: when a derived row first got a valid title, set once by the write that brings it.
     data.update(v3_metrics.first_title_stamp(existing, data, datetime.now(timezone.utc)))

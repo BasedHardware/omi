@@ -34,7 +34,7 @@ import { cancelStartupRescan } from './fileIndex/indexer'
 import { registerMemoryImportHandlers } from './ipc/memoryImport'
 import { registerMemoryExportHandlers } from './ipc/memoryExport'
 import { registerChatFilesHandlers } from './ipc/chatFiles'
-import { registerKgHandlers } from './ipc/kg'
+import { registerKgHandlers, withKgGraphCleared } from './ipc/kg'
 import { registerAuthHandlers } from './ipc/auth'
 import { registerIntegrationsHandlers } from './ipc/integrations'
 import { registerLocalGraphHandlers } from './ipc/localGraph'
@@ -127,6 +127,7 @@ import { startTaskPromotionService } from './assistants/tasks/promotionService'
 import { registerGoalGeneration } from './assistants/goals/register'
 import { startRendererServer, rendererBaseUrl } from './rendererServer'
 import { startRewindCapture } from './rewind/captureService'
+import { setRewindAccount } from './rewind/rewindAccount'
 import {
   startRewindForegroundCaptureTrigger,
   stopRewindForegroundCaptureTrigger
@@ -860,7 +861,16 @@ app.whenReady().then(async () => {
   )
   // Sign-out teardown: clear every user-scoped table so a second account on this
   // machine can't see the prior user's local data (renderer authTeardown.ts).
-  ipcMain.handle('db:wipeUserData', async () => wipeUserData())
+  // Capture and graph writes stop first so neither can add rows after the wipe.
+  ipcMain.handle('db:wipeUserData', async () => {
+    setRewindAccount(null)
+    await withKgGraphCleared(wipeUserData)
+  })
+  // The signed-in account, sent by the main window once its local data is ready.
+  ipcMain.handle('rewind:setAccount', async (e, uid: string | null) => {
+    if (uid && e.sender !== mainWindow?.webContents) return
+    setRewindAccount(uid)
+  })
   registerOmiListenHandlers((ownerId) => {
     const captureWc = getCaptureWc()
     const mainWc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
@@ -1006,6 +1016,8 @@ app.whenReady().then(async () => {
   onSessionReset(() => {
     resetPendingDeletes()
     resetBackendDegraded()
+    // Second signal next to rewind:setAccount. The E2E shell has no Firebase session.
+    if (process.env.OMI_E2E_FAKE_AUTH !== '1') setRewindAccount(null)
   })
   // FIX (ii): keep the in-memory task-embedding index consistent — every hard-delete
   // path in the sync engine (deleteTask + the reconcile sweep) hands the storage-

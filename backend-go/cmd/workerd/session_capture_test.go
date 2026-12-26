@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 func TestCaptureHeaderIsOptionalAndBounded(t *testing.T) {
@@ -17,7 +19,7 @@ func TestCaptureHeaderIsOptionalAndBounded(t *testing.T) {
 		}
 		return captureHeader(r)
 	}
-	if facts, err := read(""); err != nil || facts != (captureFacts{}) {
+	if facts, err := read(""); err != nil || facts.V3 || facts.ClientPlatform != "" || facts.Geolocation != nil || facts.HoldAcceptedAt != nil {
 		t.Fatalf("absent = %v %v", facts, err)
 	}
 	facts, err := read(`{"client_platform":"ios","geolocation":{"latitude":37,"longitude":-122.5,"address":"Straße 1","captured_at":"2026-01-02T03:04:05+00:00"},"v3":true}`)
@@ -41,5 +43,37 @@ func TestOnlyTheHeaderCarriesTheV3Verdict(t *testing.T) {
 	}
 	if err := stampCapture(r, chunks); err == nil {
 		t.Fatal("accepted a verdict from the body")
+	}
+}
+
+func TestCaptureHeaderDatesOnlyHeldAudio(t *testing.T) {
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
+	r.Header.Set(sessionCaptureHeader, base64.RawURLEncoding.EncodeToString([]byte(`{"hold_accepted_at":"2026-12-01T09:30:00+00:00"}`)))
+	chunks := []sessionAudioWire{{Meta: session.Metadata{HoldContent: "held"}}, {}}
+	if err := stampCapture(r, chunks); err != nil || chunks[0].Meta.HoldAcceptedAt == nil || chunks[1].Meta.HoldAcceptedAt != nil {
+		t.Fatalf("chunks: %+v %v", chunks, err)
+	}
+}
+
+// A held file is worth more than its date: without a usable one it is accepted and its card is ordinary.
+func TestCaptureHeaderDropsATimeItCannotRead(t *testing.T) {
+	for _, value := range []string{`"yesterday"`, `1791000000`, `null`, `{}`, `""`} {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
+		r.Header.Set(sessionCaptureHeader, base64.RawURLEncoding.EncodeToString([]byte(`{"hold_accepted_at":`+value+`,"v3":true}`)))
+		chunks := []sessionAudioWire{{Meta: session.Metadata{HoldContent: "held"}}}
+		if err := stampCapture(r, chunks); err != nil || !chunks[0].Meta.V3 || chunks[0].Meta.HoldAcceptedAt != nil {
+			t.Fatalf("%s: %+v %v", value, chunks, err)
+		}
+	}
+}
+
+// Python sends up to 4,096 bytes and shortens anything longer.
+func TestCaptureHeaderAcceptsTheLongestOnePythonSends(t *testing.T) {
+	const head, tail = `{"hold_accepted_at":"2026-12-01T09:30:00+00:00","geolocation":{"latitude":1,"longitude":1,"address":"`, `"}}`
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionAdmissionPath, nil)
+	r.Header.Set(sessionCaptureHeader, base64.RawURLEncoding.EncodeToString([]byte(head+strings.Repeat("x", 4096-len(head)-len(tail))+tail)))
+	chunks := []sessionAudioWire{{Meta: session.Metadata{HoldContent: "held"}}}
+	if err := stampCapture(r, chunks); err != nil || chunks[0].Meta.HoldAcceptedAt == nil {
+		t.Fatalf("chunks: %+v %v", chunks, err)
 	}
 }

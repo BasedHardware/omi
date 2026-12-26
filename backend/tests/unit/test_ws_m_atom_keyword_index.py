@@ -409,7 +409,7 @@ class TestIndexability:
     def test_long_term_active_processed_is_indexable(self):
         assert is_indexable_long_term_atom(_long_term_item()) is True
 
-    def test_short_term_excluded(self):
+    def test_short_term_never_becomes_a_graph_citation(self):
         item = _long_term_item(tier=MemoryTier.short_term, memory_id="mem_st")
         assert is_indexable_long_term_atom(item) is False
 
@@ -1012,11 +1012,7 @@ class TestKeywordSearchAndHybrid:
         assert matches[0].memory.id == item.memory_id
 
 
-def _scan_slots(items):
-    return [(canonical_adapter_mod.memory_item_to_memorydb(item), (item.updated_at, item.memory_id)) for item in items]
-
-
-class TestRecentExactWordCandidates:
+class TestRecentWordCandidates:
     """A memory saved before any index has it stays findable by its own words."""
 
     def _search(self, monkeypatch, query, *, listed, stored=None, vector_ids=(), **kwargs):
@@ -1024,7 +1020,12 @@ class TestRecentExactWordCandidates:
 
         def _scan(uid, **scan_kwargs):
             scans.append(scan_kwargs)
-            return listed, True
+            slots = []
+            for item in listed:
+                kept = scan_kwargs["item_filter"](item)
+                memory = canonical_adapter_mod.memory_item_to_memorydb(item) if kept else None
+                slots.append((memory, (item.updated_at, item.memory_id)))
+            return slots, True
 
         def _vector(*_args, **_kwargs):
             hits = [types.SimpleNamespace(memory_id=memory_id, score=0.4) for memory_id in vector_ids]
@@ -1048,21 +1049,21 @@ class TestRecentExactWordCandidates:
         indexed = _long_term_item(memory_id="mem-indexed", content="Shipping partner handles hardware logistics")
 
         ids, scans = self._search(
-            monkeypatch, "floship", listed=_scan_slots([saved]), stored=[saved, indexed], vector_ids=[indexed.memory_id]
+            monkeypatch, "floship", listed=[saved], stored=[saved, indexed], vector_ids=[indexed.memory_id]
         )
 
         assert ids == [saved.memory_id, indexed.memory_id]
         assert len(scans) == 1 and scans[0]["limit"] == 100
 
-    def test_candidate_needs_every_query_word_as_a_whole_word(self, mock_typesense, monkeypatch):
+    def test_whole_words_only_and_most_words_first(self, mock_typesense, monkeypatch):
         both = _long_term_item(memory_id="mem-both", content="Call link only for deals above 1000 units")
-        one = _long_term_item(memory_id="mem-one", content="A call with the distributor")
-        substring = _long_term_item(memory_id="mem-substring", content="Recalled the linked item for some deals")
-        stored = [both, one, substring]
+        two = _long_term_item(memory_id="mem-two", content="Send a link about new deals")
+        substring = _long_term_item(memory_id="mem-substring", content="Recalled the blinking light")
+        stored = [substring, two, both]
 
-        ids, _ = self._search(monkeypatch, "Call LINK deals", listed=_scan_slots(stored), stored=stored)
+        ids, _ = self._search(monkeypatch, "LINK deals units", listed=stored, stored=stored)
 
-        assert ids == [both.memory_id]
+        assert ids == [both.memory_id, two.memory_id]
 
     def test_listed_row_that_is_deleted_restricted_or_rejected_is_not_returned(self, mock_typesense, monkeypatch):
         listed = [
@@ -1078,17 +1079,17 @@ class TestRecentExactWordCandidates:
             listed[3],
         ]
 
-        ids, _ = self._search(monkeypatch, "tea", listed=_scan_slots(listed) + [(None, (None, "x"))], stored=stored)
+        ids, _ = self._search(monkeypatch, "tea", listed=listed, stored=stored)
 
         assert ids == ["mem-kept"]
 
     def test_no_scan_without_a_usable_word_or_outside_default_search(self, mock_typesense, monkeypatch):
         item = _long_term_item(memory_id="mem-any", content="to be or no")
 
-        ids, scans = self._search(monkeypatch, "to be", listed=_scan_slots([item]), stored=[item])
+        ids, scans = self._search(monkeypatch, "to be", listed=[item], stored=[item])
         assert (ids, scans) == ([], [])
 
-        _, scans = self._search(monkeypatch, "anything", listed=_scan_slots([item]), stored=[item], vector_only=True)
+        _, scans = self._search(monkeypatch, "anything", listed=[item], stored=[item], vector_only=True)
         assert scans == []
 
 
@@ -1309,11 +1310,11 @@ class TestPurgeAndRebuild:
 
         report = rebuild_atom_keyword_index(CANONICAL_UID)
         assert isinstance(report, AtomKeywordRebuildReport)
-        assert report.expected_count == 2
-        assert report.indexed_count == 2
+        assert report.expected_count == 3
+        assert report.indexed_count == 3
         assert report.verified is True
         assert set(docs_store) == {
-            *(_provider_id(item) for item in items[:2]),
+            *(_provider_id(item) for item in items),
             other_doc["id"],
         }
 
@@ -1394,15 +1395,45 @@ class TestPurgeAndRebuild:
         assert report.verified is True
         assert docs_store == {}
 
-    def test_sync_removes_short_term_from_index(self, mock_typesense):
+    @pytest.mark.parametrize(
+        "left_state",
+        [
+            {"status": MemoryItemStatus.superseded, "superseded_by": "mem_newer"},
+            {"status": MemoryItemStatus.tombstoned},
+            {"tier": MemoryTier.archive, "expires_at": None},
+            {"source_state": SourceState.missing},
+            {"sensitivity_labels": ["financial"]},
+            {"promotion": {"user_review": False}},
+        ],
+        ids=["replaced", "deleted", "expired_to_archive", "source_gone", "became_restricted", "rejected"],
+    )
+    def test_short_term_is_indexed_until_it_leaves_the_searchable_state(self, mock_typesense, left_state):
         _, docs_store = mock_typesense
-        long_item = _long_term_item(memory_id="mem_lt")
-        upsert_atom_keyword_doc(long_item)
-        assert _provider_id(long_item) in docs_store
+        item = _long_term_item(memory_id="mem_st", tier=MemoryTier.short_term, content="Locker code is 4471")
 
-        short_item = _long_term_item(memory_id="mem_lt", tier=MemoryTier.short_term, content="gone")
-        sync_atom_keyword_index_for_item(short_item)
-        assert _provider_id(long_item) not in docs_store
+        assert sync_atom_keyword_index_for_item(item)
+        assert docs_store[_provider_id(item)]["layer"] == MemoryTier.short_term.value
+        assert keyword_search_memory_ids(CANONICAL_UID, "locker") == ["mem_st"]
+
+        assert sync_atom_keyword_index_for_item(item.model_copy(update=left_state))
+        assert docs_store == {}
+
+    def test_promotion_rewrites_the_same_document(self, mock_typesense):
+        _, docs_store = mock_typesense
+        for tier in (MemoryTier.short_term, MemoryTier.long_term):
+            sync_atom_keyword_index_for_item(_long_term_item(memory_id="mem_same", tier=tier))
+
+        assert [doc["layer"] for doc in docs_store.values()] == [MemoryTier.long_term.value]
+
+    def test_the_index_accepts_exactly_what_the_outbox_worker_sends_it_to_write(self):
+        from itertools import product
+
+        from database.memory_outbox_worker import _is_search_projection_indexable
+        from utils.memory.atom_keyword_index import is_indexable_atom
+
+        for tier, status, labels in product(MemoryTier, MemoryItemStatus, ([], ["financial"])):
+            item = _long_term_item().model_copy(update={"tier": tier, "status": status, "sensitivity_labels": labels})
+            assert is_indexable_atom(item) == _is_search_projection_indexable(item), (tier, status, labels)
 
 
 class TestDocumentShape:

@@ -5,6 +5,7 @@ Offline and deterministic: no network, no model call, no credentials. From ``bac
     python -m testing.evals.mcp_chat_search_eval              # before/after table
     python -m testing.evals.mcp_chat_search_eval --failures   # and every missed case
     python -m testing.evals.mcp_chat_search_eval --blind      # the 50 unseen cases, totals only
+    python -m testing.evals.mcp_chat_search_eval --account    # 150 facts saved by one invented account
     python -m testing.evals.mcp_chat_search_eval --typesense-url http://127.0.0.1:8108
 
 The same cases run twice through the real readers (the MCP ``search_conversations`` tool,
@@ -31,6 +32,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
+from testing.evals import recall_account
 from testing.evals.mcp_chat_search_blind_corpus import BLIND_CASES, BLIND_CONVERSATIONS, BLIND_MEMORIES
 from testing.evals.mcp_chat_search_corpus import CASES, CONVERSATIONS, MEMORIES, Case, Conv, Mem
 from testing.evals.typesense_sim import SimulatedTypesense
@@ -275,7 +277,7 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
         patch.object(conversation_tools.users_db, 'get_people_by_ids', lambda *a, **k: []),
         patch.object(conversation_tools, 'get_user_name', lambda *a, **k: 'User'),
         patch.object(canonical_memory_adapter, '_hydrate_bounded_ledger_search_items', hydrate_memories),
-        patch.object(recent_word_candidates, 'recent_exact_word_memory_ids', lambda *a, **k: []),
+        patch.object(recent_word_candidates, 'recent_word_memory_ids', lambda *a, **k: []),
         # One process runs every case at once; the production per-second burst cap is not under test.
         patch.object(read_resilience._retry_allowance, 'take', lambda: True),
         # The old-format store is a separate Firestore scan; it is empty in this corpus.
@@ -286,7 +288,14 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
 
 
 def run_cases(typesense_client: Any, *, improved: bool, cases: Sequence[Case] = CASES) -> List[Outcome]:
-    with patch.dict(os.environ, {FLAG: 'true' if improved else 'false', 'OMI_PINECONE_ENABLED': 'false'}):
+    environment = {
+        FLAG: 'true' if improved else 'false',
+        'OMI_PINECONE_ENABLED': 'false',
+        # The simulated index stands in for a configured one; without these, memory search has no index.
+        'TYPESENSE_HOST': 'offline.invalid',
+        'TYPESENSE_API_KEY': 'offline',
+    }
+    with patch.dict(os.environ, environment):
         with _readers(typesense_client) as readers:
             return [readers[case.surface](case) for case in cases]
 
@@ -381,6 +390,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or '').splitlines()[0])
     parser.add_argument('--failures', action='store_true', help='list every case that fails with the switch on')
     parser.add_argument('--blind', action='store_true', help='run the 50 unseen cases instead; misses are not listed')
+    parser.add_argument('--account', action='store_true', help='score one large invented account instead')
     parser.add_argument('--split', choices=('dev', 'holdout'), help='limit --failures to one split')
     parser.add_argument('--typesense-url', help='run against a real, empty, local Typesense server')
     parser.add_argument('--typesense-key', default='local')
@@ -391,6 +401,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     os.environ['OMI_PINECONE_ENABLED'] = 'false'
     logging.disable(logging.CRITICAL)
     started = time.monotonic()
+    if options.account:
+        answers = recall_account.run()
+        print(recall_account.render(answers))
+        if options.failures:
+            print()
+            for answer in answers:
+                if answer.index_up and answer.outcome != recall_account.FOUND:
+                    print(f'{answer.outcome}: {answer.group}: {answer.fact[2]!r} -> {answer.fact[1]}')
+        print(f'\n{len(answers)} questions in {time.monotonic() - started:.1f}s', file=sys.stderr)
+        return 0
     if options.typesense_url:
         engine: Any = real_typesense(options.typesense_url, options.typesense_key, blind=options.blind)
     else:

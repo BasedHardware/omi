@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Vad vill du komma ihåg?",
     "category": "Kategori",
     "public": "Offentlig",
+    "transcriptEditLimitReached": "Den här transkriptionen har nått gränsen för redigeringar. Din ändring sparades inte.",
     "failedToSaveCheckConnection": "Kunde inte spara. Kontrollera din anslutning.",
     "createMemory": "Skapa minne",
     "deleteMemoryConfirmation": "Ta bort det här minnet? Detta kan inte ångras.",
