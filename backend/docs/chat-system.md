@@ -460,6 +460,13 @@ The Flutter app parses these to show:
 - Streaming response text
 - Final message with linked memories
 
+### Voice answer language
+
+Voice clips are transcribed with language auto-detection, so the transcript does not decide the
+answer's language. `utils/retrieval/chat_mount.py` tells the model to answer a voice question in the
+user's saved language unless they ask for another one. Typed questions, users with no saved language
+and `EPISODE_OUTPUT_LANGUAGE_PIN=off` get no such instruction.
+
 ### Voice answer completion and push
 
 `process_voice_message_segment_stream` persists the AI message and registers one pending
