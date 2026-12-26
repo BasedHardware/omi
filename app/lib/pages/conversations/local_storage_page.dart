@@ -16,7 +16,6 @@ import 'package:omi/utils/l10n_extensions.dart';
 // An upgraded phone counts from confirmation, without a low-space shortcut.
 // It has not selected the new recent-audio policy even when both say seven days.
 bool get _upgradeRule => AnalyticsManager().resolvedCachedBoolean(ExistingSyncedAudioRetention.killSwitchFlag) == false;
-bool get _useThirtyDays => AnalyticsManager().isBooleanFeatureEnabledCached(LocalAudioRetention.killSwitchFlag);
 
 bool get usesLegacyAudioRemoval {
   final prefs = SharedPreferencesUtil();
@@ -38,7 +37,8 @@ String? _currentUpgradeLabel(AppLocalizations l10n) {
 
 String keepAudioOnPhoneValue(AppLocalizations l10n) {
   if (SharedPreferencesUtil().unlimitedLocalStorageEnabled) return l10n.localAudioKeepAlways;
-  return _currentUpgradeLabel(l10n) ?? (_useThirtyDays ? l10n.localAudioKeepDays(30) : l10n.localAudioKeepRecent);
+  // A temporary rollback can keep copies longer. It is never a selectable retention period.
+  return _currentUpgradeLabel(l10n) ?? l10n.localAudioKeepRecent;
 }
 
 class LocalStoragePage extends StatefulWidget {
@@ -58,7 +58,6 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
         (always || prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent)) {
       return;
     }
-    final thirty = _useThirtyDays;
     final confirmed = always
         ? await showOmiConfirm(
             context,
@@ -69,12 +68,12 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
         // Switching may immediately remove eligible copies.
         : await showOmiConfirm(
             context,
-            title: thirty ? l10n.localAudioKeepDays(30) : l10n.localAudioKeepRecentConfirmTitle,
-            message: thirty ? l10n.autoRemoveSyncedCopiesDays(30) : l10n.localAudioKeepRecentConfirmMessage,
-            confirmLabel: thirty ? l10n.confirm : l10n.localAudioKeepRecentConfirmAction,
+            title: l10n.localAudioKeepRecentConfirmTitle,
+            message: l10n.localAudioKeepRecentConfirmMessage,
+            confirmLabel: l10n.localAudioKeepRecentConfirmAction,
             destructive: true,
           );
-    if (!confirmed || !mounted || (!always && thirty != _useThirtyDays)) return;
+    if (!confirmed || !mounted) return;
 
     setState(() => _isSaving = true);
     try {
@@ -86,13 +85,7 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
       if (!always) await sync.applySyncedCopyRetention();
       if (!mounted) return;
       setState(() => _isSaving = false);
-      OmiFeedback.confirm(
-          context,
-          always
-              ? l10n.localStorageEnabled
-              : thirty
-                  ? l10n.localAudioKeepDays(30)
-                  : l10n.localStorageDisabled);
+      OmiFeedback.confirm(context, always ? l10n.localStorageEnabled : l10n.localStorageDisabled);
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
@@ -111,7 +104,6 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
     final prefs = SharedPreferencesUtil();
     final always = prefs.unlimitedLocalStorageEnabled;
     final current = _currentUpgradeLabel(l10n);
-    final thirty = _useThirtyDays;
     final recent = prefs.localAudioRecentPolicy;
     Widget? check(bool selected) => selected ? Icon(Icons.check, color: OmiColors.accent) : null;
 
@@ -121,7 +113,7 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
         padding: const EdgeInsets.all(OmiSpacing.md),
         children: [
           OmiSettingsGroup(
-            footer: thirty ? null : l10n.storeAudioDescription,
+            footer: l10n.storeAudioDescription,
             children: [
               // An upgraded install's current behaviour, read-only, until it picks one of the two.
               if (current != null)
@@ -136,8 +128,8 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
               OmiSettingsRow(
                 key: const Key('keep_audio_recent'),
                 leading: const FaIcon(FontAwesomeIcons.clockRotateLeft),
-                title: thirty ? l10n.localAudioKeepDays(30) : l10n.localAudioKeepRecent,
-                subtitle: thirty ? l10n.autoRemoveSyncedCopiesDays(30) : l10n.localAudioKeepRecentSubtitle,
+                title: l10n.localAudioKeepRecent,
+                subtitle: l10n.localAudioKeepRecentSubtitle,
                 trailing: check(recent),
                 showChevron: false,
                 onTap: _isSaving ? null : () => _choose(always: false),

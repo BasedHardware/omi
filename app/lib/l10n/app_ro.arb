@@ -3737,7 +3737,7 @@
     "exportingAllData": "Se exportă datele tale… Ține Omi deschis; conturile mari pot dura câteva minute.",
     "transcriptSpeakerCount": "{count, plural, =1{1 vorbitor} other{Vorbitori: {count}}}",
     "autoRemoveSyncedCopiesTitle": "Eliminare automată a copiilor sincronizate",
-    "autoRemoveSyncedCopiesDays": "{days, plural, one{Copiile sincronizate pot fi eliminate după {days} zi.} two{Copiile sincronizate pot fi eliminate după {days} zile.} few{Copiile sincronizate pot fi eliminate după {days} zile.} many{Copiile sincronizate pot fi eliminate după {days} zile.} other{Copiile sincronizate pot fi eliminate după {days} zile.}}",
+    "autoRemoveSyncedCopiesDays": "{days, plural, one{Copiile sincronizate pot fi eliminate după {days} zi.} two{Copiile sincronizate pot fi eliminate după {days} zile.} few{Copiile sincronizate pot fi eliminate după {days} zile.} many{Copiile sincronizate pot fi eliminate după {days} de zile.} other{Copiile sincronizate pot fi eliminate după {days} de zile.}}",
     "autoRemoveSyncedCopiesDescription": "Șterge copiile locale la {days} zile după sincronizare. Copiile din cloud sunt păstrate.",
     "speakerLabelLinesLabeled": "{count, plural, =1{1 rând etichetat} other{Rânduri etichetate: {count}}}",
     "speakerLabelVoiceStatus": "{state, select, learned{Voce învățată} pending{Se învață vocea…} disabled{Salvarea vocii este dezactivată} other{Vocea nu a fost încă învățată}}",

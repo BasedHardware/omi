@@ -12103,8 +12103,8 @@ class AppLocalizationsRo extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       days,
       locale: localeName,
-      other: 'Copiile sincronizate pot fi eliminate după $days zile.',
-      many: 'Copiile sincronizate pot fi eliminate după $days zile.',
+      other: 'Copiile sincronizate pot fi eliminate după $days de zile.',
+      many: 'Copiile sincronizate pot fi eliminate după $days de zile.',
       few: 'Copiile sincronizate pot fi eliminate după $days zile.',
       two: 'Copiile sincronizate pot fi eliminate după $days zile.',
       one: 'Copiile sincronizate pot fi eliminate după $days zi.',

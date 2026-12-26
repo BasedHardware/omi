@@ -60,6 +60,7 @@ void main() {
         expect(l.autoRemoveSyncedCopiesDays(n), contains('$n'), reason: '$locale $n');
       }
     }
+    expect(lookupAppLocalizations(const Locale('ro')).autoRemoveSyncedCopiesDays(30), contains('30 de zile'));
     expect(lookupAppLocalizations(const Locale('tl')).localAudioKeepDays(30), '30 araw');
     expect(lookupAppLocalizations(const Locale('ru')).autoRemoveSyncedCopiesDays(2), contains('2 дня'));
     expect(lookupAppLocalizations(const Locale('ar')).localAudioKeepDays(30), '30 يومًا');
@@ -111,9 +112,26 @@ void main() {
     flags[LocalAudioRetention.killSwitchFlag] = (enabled: true, variant: null, payloadJson: null);
     await tester.runAsync(() => AnalyticsManager().reloadFeatureFlags());
     await tester.pump();
-    expect(find.text('30 days'), findsOneWidget);
-    expect(find.text('Last 7 days'), findsNothing);
+    expect(find.text('30 days'), findsNothing);
+    expect(find.text('Last 7 days'), findsOneWidget);
     expect(checkOn('keep_audio_recent'), findsOneWidget);
+
+    // The rollback must not sell a durable 30-day choice to someone on Always.
+    SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
+    await tester.runAsync(() => AnalyticsManager().reloadFeatureFlags());
+    await tester.pump();
+    await tester.tap(find.text('Last 7 days'));
+    await tester.pumpAndSettle();
+    expect(find.text('Switch to Last 7 days?'), findsOneWidget);
+    await tester.tap(find.text('Switch to Last 7 days'));
+    await tester.pumpAndSettle();
+    flags.clear();
+    await tester.runAsync(() => AnalyticsManager().reloadFeatureFlags());
+    await (await SharedPreferences.getInstance()).reload();
+    await tester.pump();
+    expect(checkOn('keep_audio_recent'), findsOneWidget);
+    expect(find.text('Last 7 days'), findsOneWidget);
+    expect(sync.retentionPasses, 1);
   });
 
   test('legacy removal only applies without a newer choice', () async {

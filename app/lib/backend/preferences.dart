@@ -1230,7 +1230,10 @@ class SharedPreferencesUtil {
   /// keep-everything behaviour until they opt in.
   bool get autoRemoveSyncedCopies => getBool('autoRemoveSyncedCopies', defaultValue: true);
 
-  set autoRemoveSyncedCopies(bool value) => saveBool('autoRemoveSyncedCopies', value);
+  set autoRemoveSyncedCopies(bool value) {
+    if (value != autoRemoveSyncedCopies) RetentionPermit.cancel();
+    saveBool('autoRemoveSyncedCopies', value);
+  }
 
   /// One-time split of the auto-remove default, decided on the FIRST launch
   /// that runs this build. `onboardingCompleted == true` can only mean "an
@@ -1270,7 +1273,10 @@ class SharedPreferencesUtil {
   /// [unlimitedLocalStorageEnabled], under either policy.
   static const localAudioRecent = 'recent';
   String get localAudioRetention => getString('localAudioRetention');
-  set localAudioRetention(String value) => saveString('localAudioRetention', value);
+  set localAudioRetention(String value) {
+    if (value != localAudioRetention) RetentionPermit.cancel();
+    saveString('localAudioRetention', value);
+  }
 
   /// The 7-day / 2 GB policy governs this install's confirmed audio ("Always" is off).
   bool get localAudioRecentPolicy => localAudioRetention == localAudioRecent && !unlimitedLocalStorageEnabled;
@@ -1293,7 +1299,10 @@ class SharedPreferencesUtil {
   /// Retention window, in days, for synced phone-local copies.
   int get autoRemoveSyncedCopiesDays => getInt('autoRemoveSyncedCopiesDays', defaultValue: 30);
 
-  set autoRemoveSyncedCopiesDays(int value) => saveInt('autoRemoveSyncedCopiesDays', value);
+  set autoRemoveSyncedCopiesDays(int value) {
+    if (value != autoRemoveSyncedCopiesDays) RetentionPermit.cancel();
+    saveInt('autoRemoveSyncedCopiesDays', value);
+  }
 
   set unlimitedLocalStorageEnabled(bool value) {
     if (value) RetentionPermit.cancel();

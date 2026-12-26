@@ -109,6 +109,7 @@ import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
+import 'package:omi/services/wals/retention_permit.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'capture_committed_custody.dart';
@@ -2743,15 +2744,22 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   /// The 7-day / 2 GB policy (new installs; [LocalAudioRetention]). One pass at a time.
   Future<int> _applyRecentAudioRetention() => _recentRetentionInFlight ??= () async {
+        // A refresh replaces the entire policy snapshot, including the
+        // rollback and the days payload. Re-evaluate on the next pass.
+        final flags = AnalyticsManager().featureFlagRefreshes;
+        flags.addListener(RetentionPermit.cancel);
         try {
           return await _runRecentAudioRetention();
         } finally {
+          flags.removeListener(RetentionPermit.cancel);
           _recentRetentionInFlight = null;
         }
       }();
 
   Future<int> _runRecentAudioRetention() async {
     final generation = _sessionGeneration;
+    final revision = RetentionPermit.revision;
+    bool currentPolicy() => revision == RetentionPermit.revision && !_retentionV2Off;
     Object? payload;
     try {
       payload = await (_retentionPayloadOverride?.call() ??
@@ -2759,8 +2767,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     } catch (_) {
       payload = null; // Unknown tuning keeps the compiled defaults.
     }
+    if (!_isCurrent(generation) || !currentPolicy()) return 0;
     final policy = LocalAudioRetention.fromPayload(payload);
-    if (!_isCurrent(generation)) return 0;
     // Cold history is retained audio too: read every row the policy could delete.
     if (_coldBefore != null) {
       await _hydrateRetentionCandidates();
@@ -2822,6 +2830,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final result = await _deleteRetainedBatch(
       doomed,
       generation,
+      currentPolicy: currentPolicy,
       stillDeletable: (wal) =>
           LocalAudioRetention.deletable(wal) &&
           !_playbackLeases.containsKey(wal.id) &&
@@ -2853,6 +2862,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     List<Wal> doomed,
     int generation, {
     required bool Function(Wal wal) stillDeletable,
+    bool Function()? currentPolicy,
     int Function(Wal wal)? sizeOf,
     void Function(Wal wal)? onRemoved,
   }) async {
@@ -2862,7 +2872,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     await _refreshWatchCoverageFor(doomed);
     if (!_isCurrent(generation)) return (removed: 0, bytes: 0);
     if (_workerCleanup) {
-      final removed = await _cleanupRows(doomed, generation, eligible: stillDeletable);
+      final removed = await _cleanupRows(doomed, generation, eligible: stillDeletable, currentPolicy: currentPolicy);
       if (removed.isEmpty) return (removed: 0, bytes: 0);
       if (onRemoved != null) removed.forEach(onRemoved);
       final bytes = removed.fold<int>(0, (total, wal) => total + (sizeOf?.call(wal) ?? 0));
@@ -2909,7 +2919,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       final stamp = wal.playbackCopy ? null : await _verifiedCopy(file, wal);
       if (!wal.playbackCopy && stamp == null) return false;
       // After the last await: the counts hold only at their revision, and a lease may be new.
-      if (_referenceRevision != countedAt || !stillDeletable(wal)) return false;
+      if (_referenceRevision != countedAt || !stillDeletable(wal) || currentPolicy?.call() == false) return false;
       if (!wal.playbackCopy && SharedPreferencesUtil().unlimitedLocalStorageEnabled) return false;
       // Absence permits forgetting the old row, never unlinking a file that has since taken its name.
       if (stamp?.type == FileSystemEntityType.notFound) return true;
@@ -2970,7 +2980,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       for (var start = 0; start < pending.length && !changed; start += batchSize) {
         if (start > 0) await Future<void>.delayed(Duration.zero);
         // An account purge waits for this sweep: stop at the next row and let it run.
-        if (!_isCurrent(generation) || _accountPurges > 0) break;
+        if (!_isCurrent(generation) || _accountPurges > 0 || currentPolicy?.call() == false) break;
         final batch = <(Wal, String)>[];
         for (final wal in pending.skip(start).take(batchSize)) {
           if (slice.elapsedMilliseconds >= 4) {
@@ -2978,7 +2988,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
             slice.reset();
           }
           changed = _referenceRevision != countedAt;
-          if (changed || _accountPurges > 0) break;
+          if (changed || _accountPurges > 0 || currentPolicy?.call() == false) break;
           if (!stillDeletable(wal) || !tracked(wal)) continue;
           if (!wal.playbackCopy && SharedPreferencesUtil().unlimitedLocalStorageEnabled) continue;
           walReferenceCheckVisitsForTesting++;
@@ -3255,6 +3265,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<int> _runLegacyAudioRetention({required bool recent, required int days}) async {
     final generation = _sessionGeneration;
     final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
+    final revision = RetentionPermit.revision;
     final cutoff = nowSeconds - days * Duration.secondsPerDay;
     int? free;
     bool pastAge(Wal wal) =>
@@ -3292,6 +3303,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final result = await _deleteRetainedBatch(
       expired,
       generation,
+      currentPolicy: () => revision == RetentionPermit.revision,
       stillDeletable: pastAge,
       onRemoved: (wal) {
         if (LocalAudioRetention.speechAgeProtected(wal, nowSeconds)) flaggedEarlyAgeRemovals++;

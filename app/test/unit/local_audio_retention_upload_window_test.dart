@@ -132,6 +132,30 @@ void main() {
     expect(onPhone(row), isTrue);
   });
 
+  test('a longer rollback window cancels a recent sweep waiting for its policy', () async {
+    final snapshot = <String, OmiFlag>{};
+    await flags(snapshot);
+    final started = Completer<void>(), resume = Completer<void>();
+    final row = before();
+    File('${docs.path}/${row.filePath}').writeAsBytesSync(_audio);
+    final ledger = LocalWalSyncImpl(CustodyListener(),
+        now: () => now,
+        freeDiskBytes: () async => free,
+        retentionPayload: () async {
+          started.complete();
+          await resume.future;
+          return null;
+        });
+    ledger.testWals = [row];
+    final sweep = ledger.enforceSyncedCopyRetentionForTesting();
+    await started.future;
+    snapshot[LocalAudioRetention.killSwitchFlag] = (enabled: true, variant: null, payloadJson: null);
+    expect(await AnalyticsManager().reloadFeatureFlags(), isTrue);
+    resume.complete();
+    expect(await sweep, 0);
+    expect(onPhone(row), isTrue);
+  });
+
   group('a recording of 8 days uploaded in the window stays, another one goes', () {
     final states = <String, Future<void> Function()>{
       'first clean-up, before the flags answer': () => flags({}, reload: false),

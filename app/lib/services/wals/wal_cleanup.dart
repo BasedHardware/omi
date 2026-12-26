@@ -125,6 +125,7 @@ extension _WalCleanup on LocalWalSyncImpl {
     List<Wal> doomed,
     int generation, {
     required bool Function(Wal) eligible,
+    bool Function()? currentPolicy,
     bool purge = false,
     bool checkPending = false,
     LiveWalPurgeSnapshot? snapshot,
@@ -132,7 +133,7 @@ extension _WalCleanup on LocalWalSyncImpl {
     final gone = HashSet<Wal>.identity();
     if (doomed.isEmpty || (!purge && _coldBefore != null && !_coldScansAllowed)) return gone;
     final documents = (await getApplicationDocumentsDirectory()).path;
-    bool current() => _isCurrent(generation) && (purge || _accountPurges == 0);
+    bool current() => _isCurrent(generation) && (purge || _accountPurges == 0) && currentPolicy?.call() != false;
     String? pending(Wal wal) => checkPending ? _receiptlessDirectorySyncPending[wal.id] : null;
     String name(Wal wal) => pending(wal) ?? wal.fileBasename;
     String key(Wal wal) => walStoredFileKey(name(wal));

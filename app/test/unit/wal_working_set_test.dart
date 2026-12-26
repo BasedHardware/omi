@@ -175,6 +175,28 @@ void main() {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
     }
 
+    for (final disable in [true, false]) {
+      test('legacy removal stops in the second queued batch when the policy changes disable=$disable', () async {
+        final rows = [for (var i = 1; i <= 60; i++) _row(i)];
+        await seed(rows, files: true);
+        final sync = await startLedger(existingRetentionOff: () async => true);
+        autoRemove();
+        var batches = 0;
+        WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
+          if ((request as List).first != WalSqliteOp.cleanupBatch.index || ++batches != 2) return;
+          if (disable) {
+            SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+          } else {
+            SharedPreferencesUtil().autoRemoveSyncedCopiesDays = 60;
+          }
+        };
+        addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
+        expect(await sync.applySyncedCopyRetention(), orphanReclaimBatchSize);
+        expect(batches, 2);
+        expect(rows.where(onDisk), hasLength(rows.length - orphanReclaimBatchSize));
+      });
+    }
+
     for (final existing in [false, true]) {
       test('Always cancels a submitted retention batch existing=$existing', () async {
         final rows = [_row(1), _row(2)];
