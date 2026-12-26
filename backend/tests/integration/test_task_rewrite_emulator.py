@@ -20,7 +20,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.batch import WriteBatch
 from google.cloud.firestore_v1.transaction import Transaction
 
-from database import _client, action_items, space_store
+from database import _client, action_item_refresh, action_items, space_store
 from models.structured import ActionItem, Structured
 from models.conversation import Conversation
 from utils.conversations import process_conversation as writer
@@ -390,6 +390,38 @@ def test_notes_without_tasks_leave_the_tasks_and_no_receipt(person):
     person.notes('Buy paint')
     person.notes()
     assert person.said() == ['Buy paint']
+
+
+def _merge_source(person, name, task_id, text, **fields):
+    person.user.collection('conversations').document(name).set({'id': name, **fields})
+    row = {'description': text, 'completed': False, 'conversation_id': name, 'source': 'conversation'}
+    person.tasks.document(task_id).set({**row, 'account_generation': 0, 'created_at': NOW, 'updated_at': NOW})
+
+
+@pytest.mark.parametrize('task_id', ['0000-hidden', 'zzzz-hidden'])
+def test_the_hidden_copy_of_an_automatic_merge_never_replaces_the_live_task(person, task_id):
+    person.notes('Buy paint', 'Call the plumber')
+    _merge_source(person, 'source', task_id, 'Buy paint', deleted=True, smart_merge={'survivor_id': 'c'})
+    action_item_refresh.reconcile(person.uid, 'c', [], expected_revision=None, donor_id='source')
+    assert person.rows()[task_id]['deleted']
+
+    person.notes('Buy paint', 'Call the plumber')
+    assert person.said() == ['Buy paint', 'Call the plumber']
+
+
+@pytest.mark.parametrize('due', [None, NOW + timedelta(days=2)])
+def test_the_hidden_copy_of_a_manual_merge_does_not_come_back_as_an_open_task(person, due):
+    person.notes('Buy the new paint')
+    _merge_source(person, 'source', 'finished', 'Buy new paint')
+    assert action_items.update_action_item(person.uid, 'finished', {'completed': True})
+    action_item_refresh.carry_touched(person.uid, 'source', 'c', removing=True)
+    before = person.said()
+    assert before == ['Buy new paint']
+
+    writer.upsert_action_item_vectors_batch.reset_mock()
+    person.notes(('Buy the new paint', due))
+    assert person.said() == before
+    writer.upsert_action_item_vectors_batch.assert_not_called()
 
 
 def test_requests_for_one_rewrite(person, monkeypatch):

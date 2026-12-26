@@ -431,7 +431,10 @@ def stage_rewrite(
             untouched = {
                 row.id
                 for row in found
-                if row.id in rows and _nobody_touched(row, rows[row.id]) is True and not rows[row.id].get('completed')
+                if row.id in rows
+                and _nobody_touched(row, rows[row.id]) is True
+                and not rows[row.id].get('completed')
+                and not rows[row.id].get('deleted')  # A merge's hidden copy must not stand in for the live task.
             }
             ledger, creates, stay, removed = policy.rewrite(rows, untouched, items, prior)
             created = {uuid.uuid4().hex: item for item in creates}
