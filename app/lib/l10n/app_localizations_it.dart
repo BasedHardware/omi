@@ -17937,6 +17937,21 @@ class AppLocalizationsIt extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Il ripristino non è stato completato';
 
   @override
+  String get summaryReadingTranscript => 'Lettura della trascrizione…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generazione del titolo…';
+
+  @override
+  String get summarySafeToLeave => 'In esecuzione in background · puoi lasciare la pagina senza problemi';
+
+  @override
+  String get summaryStageTranscriptReady => 'Trascrizione pronta';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Titolo e attività';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Il tuo piano gratuito trascrive sul telefono. Effettua l’upgrade per trascrivere nel cloud.';
 

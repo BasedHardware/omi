@@ -50,7 +50,7 @@ from utils.batch_pipeline.record_wal_sample import (
 )
 from utils.batch_pipeline.source_audio import InvalidRetainedManifest
 from utils.executors import run_blocking, start_background_task, storage_executor, sync_executor
-from utils.other.audio_frame_table import CaptureFrameOverlap
+from utils.other.audio_frame_table import FRAME_TABLE_REFUSALS, CaptureFrameOverlap
 
 logger = logging.getLogger(__name__)
 
@@ -79,10 +79,7 @@ _SHADOW_TASKS: set[asyncio.Task[Any]] = set()
 # under one label, so prod could not say which rule tripped. The names below stay static
 # and carry no raw bytes or exception text, satisfying the same safety contract.
 _CHECK_FAILED_REASONS = {
-    'invalid capture frame table': 'frame_table_shape',
-    'invalid capture frame': 'frame_field',
-    'capture frames overlap': 'frame_overlap',
-    'capture gap marker differs from frame positions': 'frame_gap_marker',
+    **FRAME_TABLE_REFUSALS,
     'invalid packet proof': 'packet_proof',
     'invalid packet offset': 'packet_offset',
     'invalid frame duration': 'frame_duration',
@@ -158,6 +155,22 @@ class PacketDiff:
         }
 
 
+@dataclass
+class Evidence:
+    """What a read-only caller learns besides the verdict. Asking for it also reads packs whose frame times overlap:
+    packets still match only by hash, in order, and never across a break in the live times."""
+
+    overlaps: list[str] = field(default_factory=list)
+    # Hashes of stored packets the live server could not decode. They are not in ``runs``.
+    empty: set[str] = field(default_factory=set)
+    row: Mapping = field(default_factory=dict)
+    files: Sequence[tuple[str, int, Sequence[Packet]]] = ()
+    runs: Sequence[Sequence[Packet]] = ()
+    admitted: set[tuple[int, int]] = field(default_factory=set)
+    # File name -> uploaded packet index -> (run, packet) in ``runs``.
+    placed: dict[str, dict[int, tuple[int, int]]] = field(default_factory=dict)
+
+
 def _extend(
     wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, check, *, repeats_only=False
 ) -> dict[int, tuple[int, int]]:
@@ -206,7 +219,9 @@ def _holes(count: int, placed) -> tuple[tuple[int, int], ...]:
     return tuple(holes)
 
 
-def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, qualify=None, reach=None) -> PacketDiff:
+def diff(
+    files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, qualify=None, reach=None, placements=None
+) -> PacketDiff:
     """Compare staged ``(name, size, packets)`` files with live packet runs.
 
     With ``admitted`` (``(run, packet)`` indexes the record jobs admitted), a packet placed on a
@@ -241,6 +256,8 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, quali
         if claimed.intersection(placed.values()):
             placed = {}  # Two uploaded packets cannot both be one live packet.
         claimed.update(placed.values())
+        if placements is not None:
+            placements[name] = placed
         matched += sum(wal[index].ticks for index in placed)
         unmatched += sum(packet.ticks for index, packet in enumerate(wal) if index not in placed)
         if len(placed) != len(wal):
@@ -492,6 +509,7 @@ def verdict(
     original_only=False,
     recover_frame_overlap=False,
     proof=None,
+    evidence: Evidence | None = None,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
 
@@ -578,8 +596,10 @@ def verdict(
             result = replace(found, near=True) if found.state == 'matched' else None
             return result is not None
 
-        # The older-original proofs look at the whole record, so they read all of it.
-        every_pack = source_claims is not None or retained is not None
+        # The older-original proofs look at the whole record, so they read all of it. So does a caller that counts what
+        # the record lacks: there, not found must never mean not read.
+        older_proof = source_claims is not None or retained is not None
+        every_pack = older_proof or evidence is not None
         read_opus_manifest_inventory(
             uid,
             cid,
@@ -587,8 +607,9 @@ def verdict(
             versions=versions,
             max_listed=MAX_LISTED_OBJECTS,
             max_packs=MAX_PACKS,
-            strict_s1=every_pack,
+            strict_s1=older_proof,
             first=None if every_pack else (near, found_near),
+            evidence=evidence,
         )
         # Owner, consent and privacy must not have moved while the manifests were read.
         authority_reads.authority(store, uid, cid, source, device, budget, reads, expected_generation=generation)
@@ -601,7 +622,11 @@ def verdict(
                 qualify = retained.qualifier(source_claims, runs, admitted, ordered, budget)
             elif source_claims is not None:
                 qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget, proof=proof)
-            result = diff(files, runs, budget.timeout, admitted, qualify=qualify)
+            placements = None
+            if evidence is not None:
+                evidence.row, evidence.files, evidence.runs, evidence.admitted = row, files, runs, admitted
+                placements = evidence.placed
+            result = diff(files, runs, budget.timeout, admitted, qualify=qualify, placements=placements)
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
             if retained is not None and not retained.verify(ordered, budget):

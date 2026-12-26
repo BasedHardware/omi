@@ -12,7 +12,6 @@ import {
   XCircle,
   Search,
 } from "lucide-react";
-import { useApps as usePublicApprovedApps } from "@/hooks/useApps";
 import { useUnapprovedApps } from "@/hooks/useUnapprovedApps";
 import { useAuth } from "@/components/auth-provider";
 import { useAuthFetch } from "@/hooks/useAuthToken";
@@ -27,7 +26,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { OmiApp } from "@/lib/services/omi-api/types";
 import { mutate as swrMutate } from "swr";
 import { AppDetailView } from "@/components/dashboard/app-detail-view";
-import { useAppDetails, OmiAppDetailedData } from "@/hooks/useAppDetails";
 
 const Spinner = () => (
   <div className="mx-auto my-8 h-8 w-8 animate-spin rounded-full border-b-2 border-primary"></div>
@@ -42,11 +40,6 @@ const SpinnerSmall = ({ className }: { className?: string }) => (
 );
 
 export default function ReviewsPage() {
-  const {
-    apps: publicApps,
-    isLoading: isLoadingPublic,
-    error: errorPublic,
-  } = usePublicApprovedApps();
   const { unapprovedApps, isLoadingUnapproved, errorUnapproved } =
     useUnapprovedApps();
   const { user } = useAuth();
@@ -79,8 +72,7 @@ export default function ReviewsPage() {
     return null; // Or throw an error, or return a default past date
   };
 
-  const { appDetails, isLoadingDetails, errorDetails } =
-    useAppDetails(detailAppId);
+  const appDetails = unapprovedApps?.find((app) => app.id === detailAppId);
 
   const handleShowAppDetails = (appId: string, appName?: string) => {
     setDetailAppId(appId);
@@ -105,11 +97,15 @@ export default function ReviewsPage() {
 
     const reviewPromises = Array.from(selectedAppIds).map(async (appId) => {
       try {
+        const app = unapprovedApps?.find((row) => row.id === appId);
+        if (!app?.review_version || !app.uid)
+          throw new Error("Missing submission");
         const response = await fetchWithAuth(`/api/omi/apps/${appId}/review`, {
           method: "POST",
           body: JSON.stringify({
             action,
-            reason: action === "reject" ? "Bulk rejection" : undefined,
+            uid: app.uid,
+            review_version: app.review_version,
           }),
         });
 
@@ -166,26 +162,7 @@ export default function ReviewsPage() {
   };
 
   const combinedApps = useMemo(() => {
-    if (
-      isLoadingPublic ||
-      isLoadingUnapproved ||
-      errorPublic ||
-      errorUnapproved
-    ) {
-      return [];
-    }
-
-    // Only include public apps that are awaiting review or rejected
-    // Exclude private apps entirely from the review system
-    const reviewableApps = [
-      ...(unapprovedApps || []), // These are already public unapproved apps
-      ...(publicApps || []).filter(
-        (app) =>
-          app.status === "pending" ||
-          app.status === "under-review" ||
-          app.status === "rejected"
-      ),
-    ];
+    const reviewableApps = unapprovedApps ?? [];
 
     // Filter out apps with 'persona' capability
     const appsWithoutPersona = reviewableApps.filter(
@@ -205,14 +182,7 @@ export default function ReviewsPage() {
     });
 
     return appsWithoutPersona; // Return the list that excludes persona apps and is sorted
-  }, [
-    publicApps,
-    unapprovedApps,
-    isLoadingPublic,
-    isLoadingUnapproved,
-    errorPublic,
-    errorUnapproved,
-  ]);
+  }, [unapprovedApps]);
 
   const filteredAppsForTab = useMemo(() => {
     let appsToFilter = combinedApps;
@@ -271,8 +241,8 @@ export default function ReviewsPage() {
     setCurrentPage(1);
   };
 
-  const isLoading = isLoadingPublic || isLoadingUnapproved;
-  const error = errorPublic || errorUnapproved;
+  const isLoading = isLoadingUnapproved;
+  const error = errorUnapproved;
 
   return (
     <div className="space-y-6">
