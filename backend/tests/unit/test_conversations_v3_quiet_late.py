@@ -254,12 +254,13 @@ async def test_a_card_that_was_finished_in_time_stays_ordinary(strict, monkeypat
 @pytest.mark.asyncio
 @pytest.mark.parametrize('new_words', [True, False])
 @pytest.mark.parametrize('waited, quiet', [(timedelta(minutes=5), None), (2 * DAY, True)])
+@pytest.mark.parametrize('first_pass', [READY + timedelta(minutes=10), NOW - timedelta(minutes=5)])
 async def test_a_card_held_by_an_audio_repair_counts_from_its_end(
-    strict, monkeypatch, waited, quiet, new_words  # noqa: F811
+    strict, monkeypatch, waited, quiet, new_words, first_pass  # noqa: F811
 ):
-    """The builder ran in time and waited for the repair. It may end without new words, so with the old text stamp."""
+    """The builder waited for the repair. It may end without new words, so with the old text stamp."""
     put(strict, synced('a', T0, 1000, READY, record_audio_partial={'generation': 1, 'applied_generation': 0}))
-    await run(strict, monkeypatch, READY + timedelta(minutes=10))
+    await run(strict, monkeypatch, first_pass)
     waiting = finished(strict, 'a')
     assert waiting['tile_state'] == 'transcribing' and not waiting.get('v3_quiet_repair')
     ended = {'generation': 1, 'applied_generation': 1, 'applied_at': NOW}
