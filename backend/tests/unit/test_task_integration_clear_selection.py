@@ -10,7 +10,7 @@ def saved(monkeypatch):
     from utils.other import endpoints as auth
 
     writes = []
-    monkeypatch.setattr(ti.users_db, "set_task_integration", lambda uid, app_key, data: writes.append(data))
+    monkeypatch.setattr(ti.users_db, "set_task_integration", lambda uid, app_key, data: writes.append(data) or True)
     app = FastAPI()
     app.include_router(ti.router)
     app.dependency_overrides[auth.get_current_user_uid] = lambda: "uid-1"
@@ -51,3 +51,4 @@ def test_fields_left_out_and_null_tokens_are_not_touched(saved):
     assert writes[0]["project_gid"] == "p-1"
     assert "access_token" not in writes[0]
     assert "workspace_gid" not in writes[0]
+    assert "connected" not in writes[0]

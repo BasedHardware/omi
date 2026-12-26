@@ -42,6 +42,30 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('responseErrorHandler — 401 handling', () => {
+  it('an expired operation does not refresh or sign out the replacement owner', async () => {
+    const { client, calls } = fakeClient()
+    await expect(
+      responseErrorHandler(client, err401({ __canSend: () => false }))
+    ).rejects.toBeDefined()
+    expect(h.refreshIdToken).not.toHaveBeenCalled()
+    expect(h.forceReauth).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(0)
+  })
+
+  it('an owner change during refresh cannot reauthenticate the replacement owner', async () => {
+    let current = true
+    h.refreshIdToken.mockImplementation(async () => {
+      current = false
+      return { status: 'dead' }
+    })
+    const { client, calls } = fakeClient()
+    await expect(
+      responseErrorHandler(client, err401({ __canSend: () => current }))
+    ).rejects.toBeDefined()
+    expect(h.forceReauth).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(0)
+  })
+
   it('force-refreshes once and retries with the fresh token', async () => {
     h.refreshIdToken.mockResolvedValue({ status: 'ok', token: 'fresh-token' })
     const { client, calls } = fakeClient()
@@ -123,6 +147,43 @@ describe('responseErrorHandler — 401 handling', () => {
   })
 })
 
+describe('responseErrorHandler — a server short of capacity', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  // When each send of one request reaches a server that keeps answering `status`.
+  async function sends(method: string, status: number, over: object = {}): Promise<number[]> {
+    const start = Date.now()
+    const sentAt = [0]
+    const refused = {
+      config: { headers: {}, method, ...over },
+      response: { status, headers: status === 503 ? { 'retry-after': '10' } : {} }
+    } as unknown as ErrorArg
+    const client = ((): Promise<unknown> => {
+      sentAt.push(Date.now() - start)
+      return responseErrorHandler(client as never, refused)
+    }) as unknown
+    const done = responseErrorHandler(client as never, refused).catch(() => {})
+    await vi.runAllTimersAsync()
+    await done
+    return sentAt
+  }
+
+  it('asks once more for a read answered 503, after the wait the server named', async () => {
+    expect(await sends('get', 503)).toEqual([0, 10_000])
+  })
+
+  it('keeps every retry for a write and for a rate limit', async () => {
+    expect(await sends('post', 503)).toHaveLength(6)
+    expect(await sends('get', 429)).toHaveLength(6)
+  })
+
+  it('sends once when the caller owns the retries', async () => {
+    expect(await sends('post', 503, { __maxRetries: 0 })).toEqual([0])
+    expect(await sends('get', 429, { __maxRetries: 0 })).toEqual([0])
+  })
+})
+
 describe('applyPlatformHeaders — platform identity headers', () => {
   afterEach(() => setAppVersion(undefined)) // reset the module-level version
 
@@ -130,6 +191,7 @@ describe('applyPlatformHeaders — platform identity headers', () => {
     const config = { headers: {} } as unknown as HeaderConfig
     applyPlatformHeaders(config as never)
     expect(config.headers['X-App-Platform']).toBe('windows')
+    expect(config.headers['X-Omi-Plan-Identity']).toBe('1')
   })
 
   it('pins BOTH platform and version once the app version is known', () => {
@@ -137,6 +199,7 @@ describe('applyPlatformHeaders — platform identity headers', () => {
     const config = { headers: {} } as unknown as HeaderConfig
     applyPlatformHeaders(config as never)
     expect(config.headers['X-App-Platform']).toBe('windows')
+    expect(config.headers['X-Omi-Plan-Identity']).toBe('1')
     expect(config.headers['X-App-Version']).toBe('0.11.324')
   })
 
@@ -144,6 +207,7 @@ describe('applyPlatformHeaders — platform identity headers', () => {
     const config = { headers: {} } as unknown as HeaderConfig
     applyPlatformHeaders(config as never)
     expect(config.headers['X-App-Platform']).toBe('windows')
+    expect(config.headers['X-Omi-Plan-Identity']).toBe('1')
     expect('X-App-Version' in config.headers).toBe(false)
   })
 })

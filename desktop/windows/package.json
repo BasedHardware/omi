@@ -42,6 +42,7 @@
     "pretest": "node scripts/check-node-version.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "capture:evidence": "node scripts/capture-evidence.mjs",
     "fixtures:audio": "node scripts/gen-audio-fixtures.mjs",
     "gen:tray-icons": "node scripts/gen-tray-icons.mjs",
     "gen:app-icon": "node scripts/gen-app-icon.mjs",
@@ -99,7 +100,7 @@
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.6.1",
     "@sentry/electron": "^7.15.0",
-    "axios": "~1.18.0",
+    "axios": "~1.20.0",
     "better-sqlite3": "^12.10.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
@@ -110,19 +111,21 @@
     "koffi": "^3.0.2",
     "lucide-react": "^1.16.0",
     "onnxruntime-web": "1.27.0",
+    "pose-viewer": "^1.2.0",
     "react-router-dom": "~7.18.2",
     "tailwind-merge": "^3.6.0",
     "three": "^0.184.0",
     "three-instanced-uniforms-mesh": "^0.52.4",
     "three-stdlib": "^2.36.1",
     "ws": "^8.21.0",
-    "zod": "^4.4.3",
+    "zod": "^4.6.6",
     "@mediapipe/tasks-audio": "0.10.35"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "^3.0.0",
     "@electron-toolkit/eslint-config-ts": "^3.1.0",
     "@electron-toolkit/tsconfig": "^2.0.0",
+    "@electron/asar": "3.4.1",
     "@electron/rebuild": "^4.0.4",
     "@testing-library/react": "^16.3.2",
     "@types/better-sqlite3": "^7.6.13",
@@ -151,7 +154,7 @@
     "react-dom": "^19.2.1",
     "tailwindcss": "^3.4.19",
     "typescript": "^5.9.3",
-    "vite": "^7.2.6",
+    "vite": "^7.3.7",
     "vitest": "^3.2.4"
   }
 }

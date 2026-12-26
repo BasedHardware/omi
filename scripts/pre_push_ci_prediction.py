@@ -39,6 +39,8 @@ PHASE_ORDER = (
     "app-ios-compile",
     "desktop-agent-runtime",
     "desktop-swift-tests",
+    "desktop-swift-test-compile",
+    "desktop-siri-advisory",
     "desktop-swift-release-compile",
     "desktop-swift-release-test-compile",
     "desktop-swift-notification-release-regression",
@@ -89,10 +91,12 @@ WINDOWS_KGWORKER_NATIVE_CLOSURE_INPUTS = {
 ACCEPTED_EVENTS = (
     "local",
     "pull_request",
+    "merge_group",
     "push",
     "schedule",
     "workflow_dispatch",
 )
+PR_LIKE_EVENTS = {"pull_request", "merge_group"}
 
 # These events ask whether the current default-branch SHA is healthy, not whether its
 # final commit happened to touch a Desktop Swift path.  A path-filtered main push can
@@ -100,21 +104,27 @@ ACCEPTED_EVENTS = (
 # current after unrelated commits land (#12275).
 FULL_DESKTOP_HEALTH_EVENTS = frozenset({"schedule", "workflow_dispatch"})
 
-ROUTING_INPUTS = {
+SHARED_ROUTING_INPUTS = {
     ".github/checks-manifest.yaml",
     ".github/scripts/run_checks.py",
     ".github/scripts/test_run_checks.py",
-    ".github/scripts/test_desktop_manifest_routes.py",
-    ".github/scripts/test_desktop_swift_ci_contract.py",
-    ".github/actions/detect-changes/action.yml",
-    ".github/workflows/desktop-swift-ci.yml",
-    ".github/workflows/mobile-app-checks.yml",
     "scripts/pre_push_ci_prediction.py",
     ".github/scripts/test_pre_push_ci_prediction.py",
 }
 
-FLUTTER_GENERATION_DEFINITION_INPUTS = {
-    ".github/workflows/mobile-app-checks.yml",
+DESKTOP_ROUTING_INPUTS = {
+    ".github/scripts/test_desktop_manifest_routes.py",
+    ".github/scripts/test_desktop_swift_ci_contract.py",
+    ".github/workflows/desktop-swift-ci.yml",
+}
+
+MOBILE_WORKFLOW = ".github/workflows/mobile-app-checks.yml"
+
+# These decide what the mobile lanes run, so an edit runs them.
+MOBILE_ROUTING_INPUTS = {
+    MOBILE_WORKFLOW,
+    ".github/actions/restore-flutter-cache/action.yml",
+    ".github/scripts/select_dart_tests.py",
 }
 
 FLUTTER_GENERATION_DEFINITION_PREFIXES = (".github/actions/detect-changes/",)
@@ -138,6 +148,16 @@ DESKTOP_NOTIFICATION_REGRESSION_INPUTS = {
     "desktop/macos/Desktop/Sources/OmiApp.swift",
     "desktop/macos/Desktop/Sources/Providers/ChatToolExecutor.swift",
     "desktop/macos/Desktop/Sources/Providers/DeviceProvider.swift",
+}
+
+DESKTOP_SIRI_ADVISORY_INPUTS = {
+    "desktop/macos/Desktop/Tests/SiriIntentServiceTests.swift",
+    "desktop/macos/Desktop/Package.swift",
+    "desktop/macos/Desktop/Package.resolved",
+    "desktop/macos/ci/xcode-pin.json",
+    "desktop/macos/scripts/embed-app-intents-metadata.sh",
+    ".github/workflows/desktop-swift-ci.yml",
+    "scripts/pre_push_ci_prediction.py",
 }
 
 DESKTOP_RELEASE_PR_INPUTS = {
@@ -202,13 +222,13 @@ def _default_read_text(path: str) -> str | None:
         return None
 
 
-def read_text_at_revision(revision: str) -> Callable[[str], str | None]:
+def read_text_at_revision(revision: str, root: Path = REPO_ROOT) -> Callable[[str], str | None]:
     """Return a stdlib-only reader for paths as they existed at *revision*."""
 
     def read(path: str) -> str | None:
         result = subprocess.run(
             ["git", "show", f"{revision}:{path}"],
-            cwd=REPO_ROOT,
+            cwd=root,
             capture_output=True,
             check=False,
         )
@@ -220,6 +240,30 @@ def read_text_at_revision(revision: str) -> Callable[[str], str | None]:
             return None
 
     return read
+
+
+def _is_sparse_checkout(root: Path) -> bool:
+    result = subprocess.run(
+        ["git", "config", "--bool", "core.sparseCheckout"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout.strip() == "true"
+
+
+def current_text_reader(root: Path = REPO_ROOT) -> Callable[[str], str | None]:
+    """Read changed files as committed at HEAD when the worktree is sparse.
+
+    CI detect jobs check out only the scripts they run (SCA-6656), so a changed
+    app file is absent from the worktree. Reading it from HEAD keeps content
+    classification identical to a full checkout; a missing worktree file must
+    not read as "deleted".
+    """
+    if _is_sparse_checkout(root):
+        return read_text_at_revision("HEAD", root)
+    return _default_read_text
 
 
 def _is_generated_dart(path: str) -> bool:
@@ -258,16 +302,18 @@ def _is_app_l10n_input(path: str) -> bool:
 
 def _defines_flutter_generation(
     path: str,
-    source: str | None = None,
-    base_source: str | None = None,
+    read_text: Callable[[str], str | None],
+    read_base_text: Callable[[str], str | None],
 ) -> bool:
     # Routing metadata cannot make a committed generated file stale, but the
     # files that define the regeneration commands or forward their outputs can:
     # they must keep waking the regeneration lanes they own.
-    if path in FLUTTER_GENERATION_DEFINITION_INPUTS:
+    if path == MOBILE_WORKFLOW:
         return True
     if not path.startswith(FLUTTER_GENERATION_DEFINITION_PREFIXES):
         return False
+    source = read_text(path)
+    base_source = read_base_text(path)
     if source is None or base_source is None:
         return True
 
@@ -292,6 +338,7 @@ def _is_app_compile_smoke_input(path: str) -> bool:
             "app/setup/scripts/",
             "app/config/",
             "app/assets/",
+            "app/integration_test/android_fgs_probe/",
         )
     ) or path in {
         "app/pubspec.yaml",
@@ -300,24 +347,52 @@ def _is_app_compile_smoke_input(path: str) -> bool:
         "app/analysis_options.yaml",
         "app/l10n.yaml",
         "app/flavorizr.yaml",
+        "app/scripts/android_emulator.py",
+        "app/scripts/android_startup_smoke.py",
+        "app/scripts/android_fgs_probe.py",
     }
 
 
 def _is_app_android_pr_input(path: str) -> bool:
     """Inputs that can change Android's build graph or native interface on a PR."""
-    return path.startswith(("app/android/", "app/setup/prebuilt/", "app/setup/scripts/")) or path in {
-        "app/lib/pigeon_interfaces.dart", "app/lib/phone_mic_interface.dart",
-        "app/pubspec.yaml", "app/pubspec.lock", "app/build.yaml",
+    return path.startswith(
+        (
+            "app/android/",
+            "app/setup/prebuilt/",
+            "app/setup/scripts/",
+            "app/integration_test/android_fgs_probe/",
+            "app/lib/startup/",
+            "app/lib/services/wals/",
+            "app/lib/services/capture/",
+        )
+    ) or path in {
+        "app/lib/pigeon_interfaces.dart",
+        "app/lib/phone_mic_interface.dart",
+        "app/lib/main.dart",
+        "app/lib/startup_auth.dart",
+        "app/lib/startup_firebase.dart",
+        "app/lib/startup_routing.dart",
+        "app/lib/flavors.dart",
+        "app/scripts/android_emulator.py",
+        "app/scripts/android_startup_smoke.py",
+        "app/scripts/android_fgs_probe.py",
+        "app/pubspec.yaml",
+        "app/pubspec.lock",
+        "app/build.yaml",
         ".github/workflows/mobile-app-checks.yml",
     }
 
 
 def _is_app_journeys_pr_input(path: str) -> bool:
     """Journey definitions, their harness, and direct capture/dev-control inputs."""
-    return path.startswith((
-        "app/integration_test/journeys/", "app/test/support/capture/",
-        "app/lib/services/dev_controls/", "app/lib/services/capture/",
-    )) or path in {
+    return path.startswith(
+        (
+            "app/integration_test/journeys/",
+            "app/test/support/capture/",
+            "app/lib/services/dev_controls/",
+            "app/lib/services/capture/",
+        )
+    ) or path in {
         "contracts/session/session-evidence-v1.schema.json",
         "scripts/dev-harness/mobile-verify.sh",
         "scripts/dev-harness/dev_harness/mobile_verify.py",
@@ -343,7 +418,8 @@ def _is_app_ios_compile_input(path: str) -> bool:
         path.startswith("app/ios/")
         or path.startswith(".github/actions/detect-changes/")
         or path in IOS_PIGEON_DEFINITIONS
-        or path in {
+        or path
+        in {
             "app/pubspec.yaml",
             "app/pubspec.lock",
             ".github/workflows/mobile-app-checks.yml",
@@ -392,6 +468,10 @@ def _is_releasable_desktop_path(path: str) -> bool:
     if path in {"desktop/macos/CHANGELOG.json", "desktop/macos/AGENTS.md"}:
         return False
     return any(_matches_desktop_release_pathspec(path, pathspec) for pathspec in DESKTOP_RELEASE_PATHSPECS)
+
+
+def _is_generated_desktop_swift_client(path: str) -> bool:
+    return path.startswith("desktop/macos/Desktop/Sources/Generated/") and path.endswith(".generated.swift")
 
 
 def _is_desktop_swift_test_input(path: str) -> bool:
@@ -465,8 +545,22 @@ def resolve_impact(
     read_base_text = read_base_text or read_text
     selected: set[str] = set()
     normalized_paths = [raw_path.strip() for raw_path in paths if raw_path.strip()]
-    selector_changed = any(
-        path in ROUTING_INPUTS or path.startswith(".github/actions/detect-changes/") for path in normalized_paths
+    shared_routing = any(
+        path in SHARED_ROUTING_INPUTS or path.startswith(".github/actions/detect-changes/") for path in normalized_paths
+    )
+    desktop_routing = shared_routing or not DESKTOP_ROUTING_INPUTS.isdisjoint(normalized_paths)
+    mobile_routing = shared_routing or not MOBILE_ROUTING_INPUTS.isdisjoint(normalized_paths)
+    if event not in PR_LIKE_EVENTS:
+        # Preserve full main, nightly, manual and local routing evidence.
+        desktop_routing = mobile_routing = desktop_routing or mobile_routing
+
+    desktop_paths = [path for path in normalized_paths if path.startswith("desktop/macos/")]
+    # Selection edits must exercise the existing full lane too.
+    generated_only_pr = (
+        event in PR_LIKE_EVENTS
+        and bool(desktop_paths)
+        and not desktop_routing
+        and all(_is_generated_desktop_swift_client(path) for path in desktop_paths)
     )
 
     for path in normalized_paths:
@@ -479,6 +573,13 @@ def resolve_impact(
         # before the component blocks.
         if _is_app_journey_input(path):
             selected.add("app-journeys-hermetic")
+        # These files have their own documentation and release checks. Keep a
+        # conservative fallback for unknown app inputs, including changelog tools.
+        if event in PR_LIKE_EVENTS and (
+            path in {"app/AGENTS.md", "app/README.md", "app/changelog/README.md"}
+            or re.fullmatch(r"app/changelog/(?:unreleased|releases)/[^/]+\.json", path)
+        ):
+            continue
         if path.startswith("app/"):
             # Unknown paths within a component remain conservative: they wake
             # its normal analyzer/test lane rather than silently doing nothing.
@@ -501,11 +602,13 @@ def resolve_impact(
                 selected.add("desktop-swift-tests")
             # The full main/health lane compiles the complete release test
             # target. PRs reserve that build for release-specific inputs.
-            if _is_desktop_release_test_input(path) and (
-                event != "pull_request" or _is_desktop_release_pr_input(path)
+            if (
+                not generated_only_pr
+                and _is_desktop_release_test_input(path)
+                and (event not in PR_LIKE_EVENTS or _is_desktop_release_pr_input(path))
             ):
                 selected.add("desktop-swift-release-test-compile")
-            if _is_desktop_notification_input(path):
+            if not generated_only_pr and _is_desktop_notification_input(path):
                 selected.add("desktop-swift-notification-release-regression")
             if _is_desktop_agent_runtime_input(path):
                 selected.add("desktop-agent-runtime")
@@ -515,13 +618,10 @@ def resolve_impact(
         if path in WINDOWS_KGWORKER_NATIVE_CLOSURE_INPUTS:
             selected.add("windows-kgworker-native-closure")
 
-    if any(
-        _defines_flutter_generation(path, read_text(path), read_base_text(path))
-        for path in normalized_paths
-    ):
+    if any(_defines_flutter_generation(path, read_text, read_base_text) for path in normalized_paths):
         selected.update({"flutter-codegen", "flutter-l10n"})
 
-    if selector_changed:
+    if mobile_routing:
         # The selector is the boundary. A change to it conservatively wakes each
         # component lane it can influence. It deliberately excludes the
         # generated-artifact regeneration lanes (flutter-codegen, flutter-l10n):
@@ -537,12 +637,11 @@ def resolve_impact(
                 "app-compile-smoke",
                 "app-android-pr",
                 "app-ios-compile",
-                "desktop-ci-only",
-                "desktop-flow-lint",
-                "desktop-swift-tests",
             }
         )
-        if event != "pull_request" or ".github/workflows/desktop-swift-ci.yml" in normalized_paths:
+    if desktop_routing:
+        selected.update({"desktop-ci-only", "desktop-flow-lint", "desktop-swift-tests"})
+        if event not in PR_LIKE_EVENTS or ".github/workflows/desktop-swift-ci.yml" in normalized_paths:
             selected.add("desktop-swift-release-test-compile")
 
     if event in FULL_DESKTOP_HEALTH_EVENTS:
@@ -558,17 +657,33 @@ def resolve_impact(
             }
         )
 
-    releasable_desktop = any(_is_releasable_desktop_path(path) for path in normalized_paths) or selector_changed
-    release_pr_input = any(_is_desktop_release_pr_input(path) for path in normalized_paths)
+    releasable_desktop = any(_is_releasable_desktop_path(path) for path in normalized_paths) or desktop_routing
+    release_pr_input = any(
+        _is_desktop_release_pr_input(path) and not (generated_only_pr and _is_generated_desktop_swift_client(path))
+        for path in normalized_paths
+    )
     if releasable_desktop:
         selected.add("desktop-ci-only")
     # Ordinary source/test PRs use the debug lane; release settings, packaging,
     # package manifests, notification regression inputs, and this workflow
     # retain the release compile on PRs. Main keeps full release evidence.
-    if event == "pull_request" and release_pr_input:
+    if event in PR_LIKE_EVENTS and release_pr_input:
         selected.add("desktop-swift-release-compile")
     if event == "push" and releasable_desktop:
         selected.add("desktop-swift-release-compile")
+
+    if generated_only_pr:
+        # Wire shapes still compile against every app and test consumer, but
+        # never wake suite execution (even if a DTO name contains Notification).
+        selected.discard("desktop-swift-tests")
+        selected.add("desktop-swift-test-compile")
+    if event in PR_LIKE_EVENTS:
+        if any(
+            path in DESKTOP_SIRI_ADVISORY_INPUTS
+            or path.startswith("desktop/macos/Desktop/Sources/SiriIntegration/")
+            for path in normalized_paths
+        ):
+            selected.add("desktop-siri-advisory")
 
     return ImpactPlan(frozenset(selected))
 
@@ -598,6 +713,8 @@ def github_outputs(plan: ImpactPlan) -> dict[str, str]:
         "has_desktop_agent_runtime": str(plan.includes("desktop-agent-runtime")).lower(),
         "should_run": str(plan.includes("desktop-ci-only")).lower(),
         "should_run_tests": str(plan.includes("desktop-swift-tests")).lower(),
+        "should_test_compile": str(plan.includes("desktop-swift-test-compile")).lower(),
+        "should_siri_advisory": str(plan.includes("desktop-siri-advisory")).lower(),
         "should_release_compile": str(plan.includes("desktop-swift-release-compile")).lower(),
         "should_release_test_compile": str(plan.includes("desktop-swift-release-test-compile")).lower(),
         "should_notification_release_regression": str(
@@ -622,6 +739,7 @@ def main() -> int:
 
     plan = resolve_impact(
         paths,
+        read_text=current_text_reader(),
         read_base_text=read_text_at_revision(args.base) if args.base else None,
         event=args.event,
     )

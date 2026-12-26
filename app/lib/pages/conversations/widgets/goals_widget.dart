@@ -25,11 +25,24 @@ int? goalSliderDivisions(double targetValue) {
   return targetValue == roundedTarget ? roundedTarget : null;
 }
 
+/// Whether [title] (lower case) uses [keyword] as a word, so "Learn" does not mention "earn" and
+/// "restaurant" does not mention "rest". Longer keywords include stems ("meditat") and match the start
+/// of a word; a short one must be the whole word, or its plural or -ing form.
+@visibleForTesting
+bool goalTitleMentions(String title, String keyword) {
+  final word = RegExp.escape(keyword);
+  final last = RegExp.escape(keyword.substring(keyword.length - 1));
+  return RegExp(keyword.length > 4 ? '(?<![a-z])$word' : '(?<![a-z])$word(?:s|$last?ing)?(?![a-z])').hasMatch(title);
+}
+
 /// Multi-goal widget supporting up to 3 goals with minimalistic UI
 class GoalsWidget extends StatefulWidget {
-  const GoalsWidget({super.key, this.onRefresh});
+  const GoalsWidget({super.key, this.onRefresh, this.showHeader = true});
 
   final VoidCallback? onRefresh;
+
+  /// False when the host page's app bar already carries the "Goals" title and the add action.
+  final bool showHeader;
 
   @override
   State<GoalsWidget> createState() => GoalsWidgetState();
@@ -185,7 +198,7 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
     // Check each keyword group
     for (final entry in keywordMap.entries) {
       for (final keyword in entry.key) {
-        if (lowerTitle.contains(keyword)) {
+        if (goalTitleMentions(lowerTitle, keyword)) {
           return entry.value;
         }
       }
@@ -226,11 +239,14 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _saveGoal(Goal? existingGoal, String title, double current, double target, String? emoji) async {
+  /// Resolves false when the save failed; the sheet then stays open (ux-contract §17.3).
+  Future<bool> _saveGoal(Goal? existingGoal, String title, double current, double target, String? emoji) async {
     final goalsProvider = Provider.of<GoalsProvider>(context, listen: false);
 
     if (existingGoal != null) {
-      await goalsProvider.updateGoal(existingGoal.id, title: title, currentValue: current, targetValue: target);
+      final updated =
+          await goalsProvider.updateGoal(existingGoal.id, title: title, currentValue: current, targetValue: target);
+      if (updated == null) return false;
 
       PlatformManager.instance.analytics.goalUpdated(goalId: existingGoal.id, source: 'home');
       if (emoji != null) {
@@ -254,10 +270,13 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
           source: 'home',
         );
         if (mounted) setState(() => _goalEmojis[created.id] = smartEmoji);
+      } else {
+        return false;
       }
     }
 
     await _saveEmojis();
+    return true;
   }
 
   /// Immediate with Undo (D5); the emoji is forgotten once the delete commits.
@@ -279,10 +298,10 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
     return v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
   }
 
-  /// Colour carries state only: on track (green), under way (amber), not started (grey).
+  /// A meter is neutral: done (green), under way (the accent), not started (grey).
   Color _getColor(double progress) {
-    if (progress >= 0.8) return OmiColors.success;
-    if (progress >= 0.2) return OmiColors.warning;
+    if (progress >= 1.0) return OmiColors.success;
+    if (progress > 0) return OmiColors.accent;
     return OmiColors.textTertiary;
   }
 
@@ -312,28 +331,29 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // Header
-              Padding(
-                padding: const EdgeInsets.only(left: 8, bottom: 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Semantics(header: true, child: Text(context.l10n.goals, style: OmiType.title3)),
-                    if (goals.length < _maxGoals)
-                      Transform.translate(
-                        // Keeps the painted circle on the card's right edge.
-                        offset: const Offset((kOmiMinTapTarget - 32) / 2, 0),
-                        child: OmiIconButton.filled(
-                          label: context.l10n.addGoal,
-                          onPressed: addGoal,
-                          diameter: 32,
-                          fillColor: OmiColors.surface2,
-                          color: OmiColors.textSecondary,
-                          icon: const Icon(Icons.add),
+              if (widget.showHeader)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, bottom: 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Semantics(header: true, child: Text(context.l10n.goals, style: OmiType.title3)),
+                      if (goals.length < _maxGoals)
+                        Transform.translate(
+                          // Keeps the painted circle on the card's right edge.
+                          offset: const Offset((kOmiMinTapTarget - 32) / 2, 0),
+                          child: OmiIconButton.filled(
+                            label: context.l10n.addGoal,
+                            onPressed: addGoal,
+                            diameter: 32,
+                            fillColor: OmiColors.surface2,
+                            color: OmiColors.textSecondary,
+                            icon: const Icon(Icons.add),
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               // Goals list
               ...goals.asMap().entries.map((entry) {
                 final goal = entry.value;
@@ -384,7 +404,9 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
                 height: 40,
                 margin: const EdgeInsets.only(right: 12),
                 decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
-                child: Center(child: ExcludeSemantics(child: Text(emoji, style: OmiType.headline))),
+                child: Center(
+                  child: ExcludeSemantics(child: Text(emoji, style: OmiType.headline)),
+                ),
               ),
               // Content
               Expanded(
@@ -416,7 +438,7 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
                                 tickMarkShape: SliderTickMarkShape.noTickMark,
                               ),
                               child: Slider(
-                                value: goal.currentValue.clamp(0.0, goal.targetValue),
+                                value: (_dragValues[goal.id] ?? goal.currentValue).clamp(0.0, goal.targetValue),
                                 min: 0,
                                 max: goal.targetValue,
                                 divisions: goalSliderDivisions(goal.targetValue),
@@ -436,7 +458,7 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          '${_rawNum(goal.currentValue)}/${_rawNum(goal.targetValue)}',
+                          '${_rawNum(_dragValues[goal.id] ?? goal.currentValue)}/${_rawNum(goal.targetValue)}',
                           style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w500),
                         ),
                       ],
@@ -451,16 +473,41 @@ class GoalsWidgetState extends State<GoalsWidget> with WidgetsBindingObserver {
     );
   }
 
-  // Update UI state only (called during drag) - use provider for immediate feedback
+  /// Where each slider is while the finger is on it (and until its save answers), so the thumb
+  /// follows the finger rather than the saved value.
+  final Map<String, double> _dragValues = {};
+
+  /// Bumps on every drag and save, so only the latest save for a goal settles its slider.
+  final Map<String, int> _progressRevision = {};
+
   void _updateGoalProgressUI(Goal goal, double newValue) {
-    if (newValue == goal.currentValue) return;
+    final previous = _dragValues[goal.id] ?? goal.currentValue;
+    if (newValue == previous) return;
     OmiHaptics.light();
-    // The provider will notify listeners and the UI will update
+    _progressRevision[goal.id] = (_progressRevision[goal.id] ?? 0) + 1;
+    setState(() => _dragValues[goal.id] = newValue);
   }
 
-  // Save to storage and API (called when drag ends)
+  /// Saves where the drag ended. A failed save puts the slider back and says so, with Try Again
+  /// (ux-contract §17.4).
   Future<void> _saveGoalProgress(Goal goal, double newValue) async {
     final goalsProvider = Provider.of<GoalsProvider>(context, listen: false);
-    await goalsProvider.updateGoalProgress(goal.id, newValue);
+    final revision = (_progressRevision[goal.id] ?? 0) + 1;
+    _progressRevision[goal.id] = revision;
+    setState(() => _dragValues[goal.id] = newValue);
+    final saved = await goalsProvider.updateGoalProgress(goal.id, newValue);
+    // A newer drag or save owns the slider now: this answer neither clears it nor offers a retry.
+    if (!mounted || _progressRevision[goal.id] != revision) return;
+    setState(() => _dragValues.remove(goal.id));
+    if (saved == null) {
+      OmiFeedback.error(
+        context,
+        context.l10n.goalSaveFailed,
+        actionLabel: context.l10n.tryAgain,
+        onAction: () {
+          if (mounted) _saveGoalProgress(goal, newValue);
+        },
+      );
+    }
   }
 }

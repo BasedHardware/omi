@@ -54,14 +54,16 @@ class RouteServingClass(str, Enum):
 
 class FailureClass(str, Enum):
     TIMEOUT_BEFORE_OUTPUT = 'timeout_before_output'
+    PROVIDER_402_OMI_PAID = 'provider_402_omi_paid'
     PROVIDER_429_OMI_PAID = 'provider_429_omi_paid'
+    RESERVED_CAPACITY_UNAVAILABLE = 'reserved_capacity_unavailable'
     PROVIDER_5XX_OMI_PAID = 'provider_5xx_omi_paid'
     PROVIDER_INVALID_REQUEST = 'provider_invalid_request'
-    BYOK_AUTH = 'byok_auth'
+    BYOK_AUTH = 'byok_auth'  # pragma: allowlist secret
     BYOK_QUOTA = 'byok_quota'
     BYOK_RATE_LIMIT = 'byok_rate_limit'
     BYOK_UNSUPPORTED_PROVIDER = 'byok_unsupported_provider'
-    MISSING_BYOK_KEY = 'missing_byok_key'
+    MISSING_BYOK_KEY = 'missing_byok_key'  # pragma: allowlist secret
     CAPABILITY_MISMATCH = 'capability_mismatch'
     INVALID_CONFIG = 'invalid_config'
 
@@ -83,6 +85,8 @@ class ProviderRejection(str, Enum):
     INVALID_TOOLS = 'invalid_tools'
     INVALID_STREAM = 'invalid_stream'
     INVALID_OTHER = 'invalid_other'
+    INVALID_ATTACHMENT = 'invalid_attachment'
+    UNSUPPORTED_ATTACHMENT = 'unsupported_attachment'
     UNSUPPORTED_MODEL = 'unsupported_model'
     UNSUPPORTED_MESSAGES = 'unsupported_messages'
     UNSUPPORTED_RESPONSE_FORMAT = 'unsupported_response_format'
@@ -217,7 +221,6 @@ class FallbackPolicy(StrictBaseModel):
 class OutputBudgetPolicy(StrictBaseModel):
     """An opt-in per-route output cap, never a global provider default."""
 
-    experiment: str = Field(min_length=1, max_length=64, pattern=r'^[a-z][a-z0-9_-]*$')
     max_completion_tokens: int = Field(ge=1, le=8192)
 
 

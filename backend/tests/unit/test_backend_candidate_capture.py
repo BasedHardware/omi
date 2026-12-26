@@ -1,4 +1,5 @@
 import os
+from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from models.action_item import EvidenceRef, TaskCreatePayload
 from models.structured_extraction import ActionItemsExtraction
 from utils.llm import conversation_processing
 from utils.llm.wake_word_adjudication import WakeWordAdjudication, WakeWordInvocationVerdict
+from tests.unit.fixtures.task_rewrite import stub_rewrite
 
 
 def _enable_canonical(monkeypatch):
@@ -72,6 +74,26 @@ def _record(proposal, index):
         account_generation=3,
         idempotency_key=f'idem-{index}',
         created_at=datetime(2026, 7, 9, tzinfo=timezone.utc),
+    )
+
+
+def _mock_saved_batch(monkeypatch, create):
+    """The reminder read sees the synthetic rows this test's write actually persisted."""
+    saved = {}
+
+    def persist(uid, rows):
+        ids = create(uid, rows)
+        for task_id, row in zip(ids, rows):
+            saved[(uid, task_id)] = process_conversation.action_items_db.prepare_action_item_for_read(
+                deepcopy({**row, 'id': task_id})
+            )
+        return ids
+
+    stub_rewrite(monkeypatch, process_conversation, persist)
+    monkeypatch.setattr(
+        process_conversation.action_items_db,
+        'get_action_items_by_ids',
+        lambda uid, ids: [deepcopy(saved[(uid, task_id)]) for task_id in ids if (uid, task_id) in saved],
     )
 
 
@@ -537,72 +559,6 @@ def test_zero_confidence_values_are_not_replaced_by_defaults():
     assert signals.ownership_confidence == 0.0
 
 
-def test_canonical_prompt_and_parser_preserve_no_deadline_requests_and_completion_targets(monkeypatch):
-    captured = {}
-    response = ActionItemsExtraction.model_validate(
-        {
-            'action_items': [
-                {
-                    'description': 'Review the forecast',
-                    'capture_kind': 'direct_request',
-                    'capture_owner': 'user',
-                    'capture_confidence': 0.8,
-                    'ownership_confidence': 1,
-                    'candidate_action': 'create',
-                },
-                {
-                    'description': 'Send the budget',
-                    'capture_kind': 'direct_request',
-                    'capture_owner': 'user',
-                    'capture_confidence': 0.95,
-                    'ownership_confidence': 1,
-                    'candidate_action': 'complete',
-                    'target_task_id': 'task-budget',
-                },
-            ]
-        }
-    )
-
-    class FakePrompt:
-        def __or__(self, other):
-            return FakeChain()
-
-    class FakeChain:
-        def __or__(self, other):
-            return self
-
-        def invoke(self, values):
-            captured['values'] = values
-            return response
-
-    def from_messages(messages):
-        captured['instructions'] = messages[0][1]
-        return FakePrompt()
-
-    monkeypatch.setattr(conversation_processing.ChatPromptTemplate, 'from_messages', from_messages)
-    monkeypatch.setattr(conversation_processing, 'get_llm', lambda *args, **kwargs: object())
-
-    items = conversation_processing.extract_action_items(
-        transcript='Please review the forecast. The budget task is done.',
-        started_at=datetime(2026, 7, 9, tzinfo=timezone.utc),
-        language_code='en',
-        tz='UTC',
-        existing_action_items=[{'id': 'task-budget', 'description': 'Send the budget', 'completed': False}],
-        task_intelligence_capture=True,
-    )
-    rendered = captured['instructions'].format(**captured['values'])
-
-    assert 'do not require a deadline for a concrete explicit' in rendered
-    assert 'emit candidate_action=complete' in rendered
-    assert 'A concrete request addressed directly to the primary user' in rendered
-    assert 'capture_owner=user' in rendered
-    assert 'do not modify the existing one' not in rendered
-    assert items[0].due_at is None
-    assert items[0].capture_kind == 'direct_request'
-    assert items[1].candidate_action == 'complete'
-    assert items[1].target_task_id == 'task-budget'
-
-
 def test_rejected_item_is_dropped_alone_and_never_falls_back_to_a_writer(monkeypatch):
     """I1: an ignored item must not drag its siblings onto the legacy writer."""
     _enable_canonical(monkeypatch)
@@ -655,7 +611,8 @@ def test_extraction_only_proposes_and_never_accepts_or_writes_a_task(monkeypatch
     )
     records = []
 
-    def create(uid, proposal, **kwargs):
+    def create(uid, proposal, *, source_conversation_id, **kwargs):
+        assert source_conversation_id == 'conversation-1'  # its transaction reads that deletion marker
         record = _record(proposal, len(records) + 1)
         records.append(record)
         return record
@@ -672,8 +629,8 @@ def test_extraction_only_proposes_and_never_accepts_or_writes_a_task(monkeypatch
         lambda **kwargs: pytest.fail('Candidate capture cannot notify'),
     )
     monkeypatch.setattr(
-        process_conversation.action_items_db,
-        'create_action_items_batch',
+        process_conversation.action_item_refresh_db,
+        'replace',
         lambda *args, **kwargs: pytest.fail('extraction must never write an action item'),
     )
     monkeypatch.setattr(
@@ -712,6 +669,7 @@ def test_extraction_only_proposes_and_never_accepts_or_writes_a_task(monkeypatch
                 'task_count': 2,
                 'conversation_id': 'conversation-1',
                 'task_source': 'transcript',
+                'source_platform': 'unknown',
                 'persistence_path': 'canonical_candidate',
             },
         }
@@ -740,18 +698,16 @@ def test_non_desktop_conversation_writes_tasks_and_never_proposes(monkeypatch, s
         'prepare_wake_word_capture_gate',
         lambda *a, **kw: pytest.fail('wake adjudication belongs to the Candidate path'),
     )
-    monkeypatch.setattr(process_conversation.action_items_db, 'get_action_items_by_conversation', lambda *a, **kw: [])
-    monkeypatch.setattr(process_conversation.action_items_db, 'delete_action_items_for_conversation', lambda *a: 0)
     monkeypatch.setattr(process_conversation, 'upsert_action_item_vectors_batch', lambda *a: None)
     monkeypatch.setattr(process_conversation, 'submit_with_context', lambda *a, **kw: None)
     monkeypatch.setattr(process_conversation, 'emit_product_event', lambda **event: None)
     written = []
 
-    def create_batch(uid, action_items_data, **kwargs):
+    def create_batch(uid, action_items_data):
         written.extend(action_items_data)
         return [f'action-item-{index}' for index, _ in enumerate(action_items_data)]
 
-    monkeypatch.setattr(process_conversation.action_items_db, 'create_action_items_batch', create_batch)
+    _mock_saved_batch(monkeypatch, create_batch)
 
     process_conversation._save_action_items(
         'user-1',
@@ -769,32 +725,19 @@ def test_non_desktop_conversation_writes_tasks_and_never_proposes(monkeypatch, s
 
 def test_non_desktop_reprocess_replaces_the_conversations_previous_tasks(monkeypatch):
     deleted = []
-    monkeypatch.setattr(
-        process_conversation.action_items_db,
-        'get_action_items_by_conversation',
-        lambda *a, **kw: [{'id': 'stale-1'}],
-    )
-    monkeypatch.setattr(
-        process_conversation.action_items_db,
-        'delete_action_items_for_conversation',
-        lambda uid, conversation_id: deleted.append(conversation_id),
-    )
     monkeypatch.setattr(process_conversation, 'delete_action_item_vectors_batch', lambda uid, ids: deleted.extend(ids))
     monkeypatch.setattr(process_conversation, 'upsert_action_item_vectors_batch', lambda *a: None)
     monkeypatch.setattr(process_conversation, 'submit_with_context', lambda *a, **kw: None)
     monkeypatch.setattr(process_conversation, 'emit_product_event', lambda **event: None)
-    monkeypatch.setattr(
-        process_conversation.action_items_db,
-        'create_action_items_batch',
-        lambda uid, data, **kw: ['action-item-0'],
-    )
+    monkeypatch.setattr(process_conversation.action_items_db, 'get_action_items_by_ids', lambda *a: [])
+    stub_rewrite(monkeypatch, process_conversation, lambda uid, rows: ['new'], removed=[{'id': 'stale-1'}])
 
     process_conversation._save_action_items(
         'user-1',
         _conversation(_action('Send the budget'), source=ConversationSource.phone),
     )
 
-    assert deleted == ['stale-1', 'conversation-1']
+    assert deleted == ['stale-1']
 
 
 def test_off_mode_still_only_proposes_and_never_reaches_a_writer(monkeypatch):
@@ -806,22 +749,16 @@ def test_off_mode_still_only_proposes_and_never_reaches_a_writer(monkeypatch):
         'get_task_workflow_control',
         lambda uid: TaskWorkflowControl(workflow_mode='off', account_generation=3),
     )
-    monkeypatch.setattr(process_conversation.action_items_db, 'get_action_items_by_conversation', lambda *args: [])
-    monkeypatch.setattr(process_conversation.action_items_db, 'delete_action_items_for_conversation', lambda *args: 0)
     monkeypatch.setattr(
         process_conversation.action_items_db, 'retire_action_items_for_conversation', lambda *args, **kwargs: 0
     )
     writes = []
 
-    def write(uid, rows, **kwargs):
-        writes.append((rows, kwargs))
-        return kwargs.get('document_ids') or [f'task-{len(writes)}']
+    def write(uid, rows):
+        writes.append(rows)
+        return [f'task-{len(writes)}']
 
-    monkeypatch.setattr(
-        process_conversation.action_items_db,
-        'create_action_items_batch',
-        write,
-    )
+    stub_rewrite(monkeypatch, process_conversation, write)
     monkeypatch.setattr(process_conversation, 'submit_with_context', lambda *args, **kwargs: None)
 
     conversation = _conversation(
@@ -1116,7 +1053,7 @@ def test_capture_exception_does_not_fall_back_to_a_writer(monkeypatch):
         writes.append(rows)
         return [f'task-{index + 1}' for index in range(len(rows))]
 
-    monkeypatch.setattr(process_conversation.action_items_db, 'create_action_items_batch', write)
+    stub_rewrite(monkeypatch, process_conversation, write)
     monkeypatch.setattr(
         process_conversation.action_items_db,
         'create_action_item',

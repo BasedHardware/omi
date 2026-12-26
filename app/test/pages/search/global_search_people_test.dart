@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/search.dart';
+import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/action_item.dart';
@@ -25,12 +26,15 @@ class _Source extends GlobalSearchSource {
       const ApiFailure(ApiProblem(ApiProblemKind.notFound, statusCode: 404));
 
   @override
-  Future<ConversationSearchResult> conversations(String query, {String? speakerId}) async =>
+  Future<ConversationSearchResult> conversations(String query,
+          {String? speakerId, DateTime? startDate, DateTime? endDate, bool includeNoise = false}) async =>
       const ConversationSearchResult(
           items: [], currentPage: 1, totalPages: 1, outcome: ConversationSearchResultOutcome.success);
 
   @override
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) async => const [];
+  Future<ConversationScopePage> conversationsIn(
+          {String? folderId, bool starred = false, int offset = 0, String? cursor}) async =>
+      (items: const <ServerConversation>[], nextOffset: null, nextCursor: null);
 
   @override
   Future<ApiResult<List<DailySummary>>> recaps(String query) async => const ApiSuccess([]);
@@ -59,12 +63,12 @@ void main() {
   testWidgets('the People scope hosts the shared list: the search field filters it, no management chrome',
       (tester) async {
     final people = PeopleProvider(
-      loadPeople: () async => [
+      loadPeople: () async => PeopleListResponse(people: [
         _person('p-maya', 'Maya Chen', confidence: 'confirmed'),
         _person('p-because', 'Because'),
         _person('p-cs', 'Cs'),
         _person('p-thanks', 'Thanks'),
-      ],
+      ]),
     );
     await tester.pumpWidget(MultiProvider(
       providers: [
@@ -97,6 +101,7 @@ void main() {
         find.descendant(of: find.byKey(const ValueKey('global_search_field')), matching: find.byType(TextField)), 'cs');
     await tester.pumpAndSettle();
     expect(find.text('Cs'), findsOneWidget);
+    expect(find.byKey(const ValueKey('global_search_noise_filter')), findsNothing);
     expect(find.text('Maya Chen'), findsNothing);
 
     // The row menu still works here, without Select.

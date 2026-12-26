@@ -68,6 +68,23 @@ def test_connected_without_token_needs_reconnect():
     assert s["state"] == "needs_reconnect"
 
 
+def test_dead_grant_needs_reconnect_after_the_server_drops_the_connection():
+    s = co._calendar_onboarding_state({"connected": False, "reauth_required": True, "reauth_reason": "invalid_grant"})
+    assert s["connected"] is False
+    assert s["needs_reconnect"] is True
+    assert s["reauth_reason"] == "invalid_grant"
+
+
+def test_signing_in_again_ends_needs_reconnect():
+    # The OAuth callback merges a new token over the document and leaves the old reauth flag.
+    s = co._calendar_onboarding_state(
+        {"connected": True, "access_token": "new", "reauth_required": True, "reauth_reason": "invalid_grant"}
+    )
+    assert s["needs_reconnect"] is False
+    assert s["reauth_reason"] is None
+    assert s["state"] == "connected"
+
+
 def test_reauth_reason_suppressed_when_not_required():
     s = co._calendar_onboarding_state({"connected": True, "access_token": "t", "reauth_reason": "stale"})
     assert s["needs_reconnect"] is False

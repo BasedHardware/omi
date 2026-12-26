@@ -1,16 +1,27 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/pages/apps/add_app.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
+import 'package:omi/services/integrations/connection_wait.dart';
 import 'package:omi/pages/apps/add_mcp_server_page.dart';
 import 'package:omi/pages/apps/explore_install_page.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/pages/settings/apple_health_detail_page.dart';
+import 'package:omi/pages/settings/chat_apps/chat_apps_page.dart';
+import 'package:omi/pages/settings/connection_row.dart';
+import 'package:omi/pages/settings/device_calendar_detail_page.dart';
 import 'package:omi/pages/settings/integration_selection_card.dart';
+import 'package:omi/pages/settings/google_calendar_selection_page.dart';
+import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/providers/integration_provider.dart';
+import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/services/integrations/apple_health_service.dart';
 import 'package:omi/services/integrations/gmail_service.dart';
 import 'package:omi/services/integrations/google_calendar_service.dart';
@@ -22,7 +33,10 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 
-enum IntegrationApp { appleHealth, googleCalendar, gmail }
+enum IntegrationApp { appleHealth, googleCalendar, gmail, deviceCalendar }
+
+// Enable mobile Gmail only once the Google OAuth verification is complete.
+const _mobileGmailOAuthEnabled = bool.fromEnvironment('OMI_MOBILE_GMAIL_OAUTH_ENABLED');
 
 enum _IntegrationAuthOutcome { alreadyAuthenticated, cancelled, started, failed }
 
@@ -35,6 +49,8 @@ extension IntegrationAppExtension on IntegrationApp {
         return 'Gmail';
       case IntegrationApp.appleHealth:
         return 'Apple Health';
+      case IntegrationApp.deviceCalendar:
+        return defaultTargetPlatform == TargetPlatform.iOS ? 'Apple Calendar' : 'Device Calendar';
     }
   }
 
@@ -46,6 +62,7 @@ extension IntegrationAppExtension on IntegrationApp {
       case IntegrationApp.googleCalendar:
         return 'Gmail and Google Calendar';
       case IntegrationApp.appleHealth:
+      case IntegrationApp.deviceCalendar:
         return displayName;
     }
   }
@@ -58,6 +75,8 @@ extension IntegrationAppExtension on IntegrationApp {
         return 'gmail';
       case IntegrationApp.appleHealth:
         return 'apple_health';
+      case IntegrationApp.deviceCalendar:
+        return 'device_calendar';
     }
   }
 
@@ -72,6 +91,8 @@ extension IntegrationAppExtension on IntegrationApp {
       case IntegrationApp.appleHealth:
         // Use logo from assets - file is apple-health-logo.png
         return 'assets/integration_app_logos/apple-health-logo.png';
+      case IntegrationApp.deviceCalendar:
+        return null;
     }
   }
 
@@ -83,6 +104,8 @@ extension IntegrationAppExtension on IntegrationApp {
         return Icons.mail;
       case IntegrationApp.appleHealth:
         return Icons.favorite; // Heart icon for health
+      case IntegrationApp.deviceCalendar:
+        return Icons.calendar_month_rounded;
     }
   }
 
@@ -94,12 +117,9 @@ extension IntegrationAppExtension on IntegrationApp {
         return const Color(0xFFEA4335); // omi-ux-allow: color-literal -- third-party brand colour
       case IntegrationApp.appleHealth:
         return const Color(0xFFFF2D55); // omi-ux-allow: color-literal -- third-party brand colour
+      case IntegrationApp.deviceCalendar:
+        return OmiColors.textPrimary;
     }
-  }
-
-  bool get isAvailable {
-    // Apple Health checks platform availability at runtime in the service.
-    return true;
   }
 }
 
@@ -112,6 +132,11 @@ class IntegrationsPage extends StatefulWidget {
 
 class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBindingObserver {
   final Map<IntegrationApp, ProductAttempt> _pendingIntegrationAttempts = {};
+  final Map<IntegrationApp, ConnectionWait> _connectionWaits = {};
+  bool _startingAuth = false;
+
+  bool get _isMobile =>
+      !kIsWeb && (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android);
 
   @override
   void initState() {
@@ -128,9 +153,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   /// The app catalog below the connected services (what the Apps tab loaded).
   Future<void> _loadApps() async {
     try {
-      final appProvider = context.read<AppProvider>();
-      if (appProvider.apps.isEmpty) await appProvider.getApps();
-      if (mounted && appProvider.popularApps.isEmpty) await appProvider.getPopularApps();
+      await context.read<AppProvider>().ensureCatalogLoaded();
     } catch (e, s) {
       Logger.handle(e, s, message: 'Error loading the app catalog on Integrations');
     }
@@ -142,6 +165,10 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
       attempt.complete(ProductOutcome.unobserved, failure: ProductFailure.incomplete);
     }
     _pendingIntegrationAttempts.clear();
+    for (final wait in _connectionWaits.values) {
+      wait.cancel();
+    }
+    _connectionWaits.clear();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -150,62 +177,125 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       // Refresh when app comes back from background (e.g., after OAuth)
-      _loadFromBackend().then((_) => _resolvePendingIntegrationAttempts());
+      for (final wait in _connectionWaits.values) {
+        wait.refresh();
+      }
+      _loadFromBackend(forceRefresh: true);
     }
   }
 
-  Future<void> _loadFromBackend() async {
+  Future<void> _loadFromBackend({bool forceRefresh = false}) async {
+    if (!mounted) return;
+    unawaited(context.read<MessagingChannelsProvider>().load());
     // IntegrationProvider.loadFromBackend() already fetches all connection statuses
     // and syncs SharedPreferences for backward compatibility with services
-    await context.read<IntegrationProvider>().loadFromBackend();
+    await context.read<IntegrationProvider>().loadFromBackend(forceRefresh: forceRefresh);
     _resolvePendingIntegrationAttempts();
   }
 
   void _resolvePendingIntegrationAttempts() {
-    if (!mounted || _pendingIntegrationAttempts.isEmpty) return;
-    final provider = context.read<IntegrationProvider>();
-    for (final entry in Map<IntegrationApp, ProductAttempt>.from(_pendingIntegrationAttempts).entries) {
-      if (provider.isAppConnected(entry.key)) {
-        entry.value.complete(ProductOutcome.success);
-        _pendingIntegrationAttempts.remove(entry.key);
-      }
+    // The waiter's fresh probe owns attempt completion; these calls only request
+    // another read after lifecycle/catalog changes.
+    for (final wait in _connectionWaits.values) {
+      wait.refresh();
     }
   }
 
-  Future<void> _connectApp(IntegrationApp app) async {
-    if (!app.isAvailable) {
-      return;
-    }
-    final attempt = ProductTelemetry.instance.start(
-      ProductJourney.integrationConnect,
-      surface: ProductSurface.integration,
+  void _waitForIntegration(IntegrationApp app, ProductAttempt attempt) {
+    _connectionWaits.remove(app)?.cancel();
+    _pendingIntegrationAttempts.remove(app)?.complete(ProductOutcome.superseded);
+    _pendingIntegrationAttempts[app] = attempt;
+    final uid = SharedPreferencesUtil().uid;
+    final provider = context.read<IntegrationProvider>();
+    final wait = ConnectionWait(
+      isCurrent: () => mounted && SharedPreferencesUtil().uid == uid,
+      // A probe waits for every integration's status read; it must outlive their shared budget.
+      probeTimeout: provider.statusTimeout + const Duration(seconds: 5),
+      probe: () async {
+        await provider.loadFromBackend(forceRefresh: true, silent: true);
+        if (provider.hasStatusError(app)) return ConnectionProbe.failed;
+        if (provider.isLoading) return ConnectionProbe.pending;
+        return provider.isAppConnected(app) ? ConnectionProbe.connected : ConnectionProbe.pending;
+      },
     );
-    PlatformManager.instance.analytics.integrationConnectAttempted(integrationName: app.displayName);
-
-    if (app == IntegrationApp.googleCalendar) {
-      final service = GoogleCalendarService();
-      final outcome = await _handleAuthFlow(app, service.isAuthenticated, service.authenticate);
-      _completeIntegrationAttempt(attempt, app, outcome);
-      return;
-    }
-
-    if (app == IntegrationApp.gmail) {
-      final service = GmailService();
-      final outcome = await _handleAuthFlow(app, service.isAuthenticated, service.authenticate);
-      _completeIntegrationAttempt(attempt, app, outcome);
-      return;
-    }
-
-    if (app == IntegrationApp.appleHealth) {
-      await _openAppleHealthDetail();
-      if (mounted && context.read<IntegrationProvider>().isAppConnected(app)) {
+    _connectionWaits[app] = wait;
+    unawaited(wait.start().then((outcome) {
+      if (!mounted || !identical(_connectionWaits[app], wait)) return;
+      _connectionWaits.remove(app);
+      _pendingIntegrationAttempts.remove(app);
+      if (outcome == ConnectionWaitOutcome.connected) {
         attempt.complete(ProductOutcome.success);
+        PlatformManager.instance.analytics.integrationConnectSucceeded(integrationName: app.displayName);
+        OmiFeedback.confirm(context, context.l10n.connectedToApp(app.displayName));
+      } else if (outcome == ConnectionWaitOutcome.cancelled) {
+        attempt.complete(ProductOutcome.superseded);
       } else {
-        attempt.complete(ProductOutcome.failure, failure: ProductFailure.permissionDenied);
+        attempt.complete(ProductOutcome.failure,
+            failure: outcome == ConnectionWaitOutcome.timedOut ? ProductFailure.timeout : ProductFailure.network);
+        OmiFeedback.error(context, context.l10n.connectionErrorDesc);
       }
-      return;
+    }));
+  }
+
+  Future<void> _connectApp(IntegrationApp app) async {
+    if (_startingAuth) return;
+    _startingAuth = true;
+    try {
+      if (app == IntegrationApp.googleCalendar ||
+          app == IntegrationApp.deviceCalendar &&
+              ValueMomentPaywall.mayReachPro(context, ProMoment.calendar) &&
+              !await ValueMomentPaywall.refused(Permission.calendarFullAccess)) {
+        if (!mounted) return;
+        await ValueMomentPaywall.proMoment(context, ProMoment.calendar);
+        if (!mounted) return;
+      }
+      final attempt = ProductTelemetry.instance.start(
+        ProductJourney.integrationConnect,
+        surface: ProductSurface.integration,
+      );
+      PlatformManager.instance.analytics.integrationConnectAttempted(integrationName: app.displayName);
+
+      if (app == IntegrationApp.googleCalendar) {
+        final service = GoogleCalendarService();
+        final uid = SharedPreferencesUtil().uid;
+        final outcome = await _handleAuthFlow(app, service.isAuthenticated,
+            () => service.authenticate(isCurrent: () => mounted && SharedPreferencesUtil().uid == uid));
+        _completeIntegrationAttempt(attempt, app, outcome);
+        return;
+      }
+
+      if (app == IntegrationApp.gmail) {
+        final service = GmailService();
+        final uid = SharedPreferencesUtil().uid;
+        final outcome = await _handleAuthFlow(app, service.isAuthenticated,
+            () => service.authenticate(isCurrent: () => mounted && SharedPreferencesUtil().uid == uid));
+        _completeIntegrationAttempt(attempt, app, outcome);
+        return;
+      }
+
+      if (app == IntegrationApp.deviceCalendar) {
+        await _openDeviceCalendarDetail();
+        if (mounted && context.read<IntegrationProvider>().isAppConnected(app)) {
+          attempt.complete(ProductOutcome.success);
+        } else {
+          attempt.complete(ProductOutcome.cancelled);
+        }
+        return;
+      }
+
+      if (app == IntegrationApp.appleHealth) {
+        await _openAppleHealthDetail();
+        if (mounted && context.read<IntegrationProvider>().isAppConnected(app)) {
+          attempt.complete(ProductOutcome.success);
+        } else {
+          attempt.complete(ProductOutcome.failure, failure: ProductFailure.permissionDenied);
+        }
+        return;
+      }
+      attempt.complete(ProductOutcome.failure, failure: ProductFailure.unknown);
+    } finally {
+      _startingAuth = false;
     }
-    attempt.complete(ProductOutcome.failure, failure: ProductFailure.unknown);
   }
 
   void _completeIntegrationAttempt(ProductAttempt attempt, IntegrationApp app, _IntegrationAuthOutcome outcome) {
@@ -213,13 +303,10 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
       case _IntegrationAuthOutcome.alreadyAuthenticated:
         attempt.complete(ProductOutcome.success);
       case _IntegrationAuthOutcome.started:
-        if (mounted && context.read<IntegrationProvider>().isAppConnected(app)) {
-          attempt.complete(ProductOutcome.success);
+        if (mounted) {
+          _waitForIntegration(app, attempt);
         } else {
-          // OAuth has handed off to the browser. Keep this attempt open until
-          // the returning app observes the persisted connection state.
-          _pendingIntegrationAttempts.remove(app)?.complete(ProductOutcome.superseded);
-          _pendingIntegrationAttempts[app] = attempt;
+          attempt.complete(ProductOutcome.unobserved, failure: ProductFailure.incomplete);
         }
       case _IntegrationAuthOutcome.cancelled:
         attempt.complete(ProductOutcome.cancelled);
@@ -239,6 +326,11 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     if (mounted) await _loadFromBackend();
   }
 
+  Future<void> _openDeviceCalendarDetail() async {
+    await routeToPage(context, const DeviceCalendarDetailPage());
+    if (mounted) await _loadFromBackend();
+  }
+
   Future<_IntegrationAuthOutcome> _handleAuthFlow(
     IntegrationApp app,
     bool isAuthenticated,
@@ -252,9 +344,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
 
     final success = await authenticate();
     if (success) {
-      PlatformManager.instance.analytics.integrationConnectSucceeded(integrationName: app.displayName);
       if (mounted) OmiFeedback.info(context, context.l10n.completeAuthInBrowser);
-      await _loadFromBackend();
       Logger.debug('✓ Integration enabled: ${app.displayName} (${app.key}) - authentication in progress');
       return _IntegrationAuthOutcome.started;
     } else {
@@ -274,33 +364,13 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     );
     if (!confirmed || !mounted) return;
 
-    if (app == IntegrationApp.googleCalendar) {
-      await _handleDisconnect(app, GoogleCalendarService().disconnect);
-    } else if (app == IntegrationApp.gmail) {
-      await _handleDisconnect(app, GmailService().disconnect);
-    } else if (app == IntegrationApp.appleHealth) {
-      final success = await context.read<IntegrationProvider>().deleteConnection(IntegrationApp.appleHealth.key);
-      if (success) PlatformManager.instance.analytics.integrationDisconnected(integrationName: 'Apple Health');
-      if (!mounted) return;
-      if (success) {
-        OmiFeedback.confirm(context, context.l10n.disconnectedFrom(IntegrationApp.appleHealth.displayName));
-      } else {
-        OmiFeedback.error(context, context.l10n.failedToDisconnect);
-      }
-    }
-  }
-
-  Future<void> _handleDisconnect(IntegrationApp app, Future<bool> Function() disconnect) async {
-    // Capture the provider before the async gap to avoid use_build_context_synchronously
     final integrationProvider = context.read<IntegrationProvider>();
-
-    final success = await disconnect();
+    final success = await integrationProvider.deleteConnection(app.key);
     if (success) {
       PlatformManager.instance.analytics.integrationDisconnected(integrationName: app.displayName);
-      // Re-read every row: Gmail and Google Calendar share one grant, so dropping
-      // either one also disconnects the other.
-      if (mounted) {
-        await integrationProvider.loadFromBackend();
+      // Gmail and Google Calendar share one grant. Refresh both statuses after deletion.
+      if (mounted && (app == IntegrationApp.googleCalendar || app == IntegrationApp.gmail)) {
+        await integrationProvider.loadFromBackend(forceRefresh: true);
       }
       if (mounted) OmiFeedback.confirm(context, context.l10n.disconnectedFrom(app.displayName));
     } else {
@@ -315,11 +385,6 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
       message: context.l10n.authAccessMessage(app.displayName),
       confirmLabel: context.l10n.continueAction,
     );
-  }
-
-  bool _isAppConnected(IntegrationApp app) {
-    // Use provider to get connection status so it updates reactively
-    return context.read<IntegrationProvider>().isAppConnected(app);
   }
 
   Widget _buildShimmerButton() {
@@ -344,45 +409,27 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     );
   }
 
-  /// One tappable row: the whole row is the button, announced with its trailing action.
-  Widget _buildRow({required Widget leading, required String title, required Widget trailing, VoidCallback? onTap}) {
-    return MergeSemantics(
-      child: Semantics(
-        button: true,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: OmiSpacing.md),
-            child: Row(
-              children: [
-                ExcludeSemantics(child: SizedBox(width: 40, height: 40, child: leading)),
-                const SizedBox(width: OmiSpacing.md),
-                Expanded(child: Text(title, style: OmiType.body)),
-                trailing,
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildAppTile(IntegrationApp app, bool isLoading) {
-    final isConnected = _isAppConnected(app);
-    final isAvailable = app.isAvailable;
+    final provider = context.read<IntegrationProvider>();
+    final isConnected = provider.isAppConnected(app);
+    final statusError = provider.hasStatusError(app);
+    final isAvailable = provider.isAppAvailable(app);
+    final opensDetails = app == IntegrationApp.appleHealth || app == IntegrationApp.deviceCalendar;
 
     final Widget trailing;
     if (isLoading) {
       trailing = _buildShimmerButton();
+    } else if (statusError) {
+      trailing = IntegrationStatusChip(context.l10n.tryAgain, tone: IntegrationChipTone.muted);
     } else if (!isAvailable) {
       trailing = IntegrationStatusChip(context.l10n.comingSoon, tone: IntegrationChipTone.muted);
-    } else if (!isConnected) {
-      trailing = IntegrationStatusChip(context.l10n.connect);
+    } else if (opensDetails) {
+      trailing = Icon(Icons.chevron_right, color: OmiColors.textTertiary, size: 20);
     } else {
       trailing = IntegrationStatusChip(context.l10n.disconnect, tone: IntegrationChipTone.danger);
     }
 
-    return _buildRow(
+    return ConnectionRow(
       leading: app.logoPath != null
           ? ClipRRect(
               borderRadius: OmiRadius.smAll,
@@ -396,13 +443,27 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
             )
           : _fallbackIcon(app, isAvailable),
       title: app.displayName,
+      status: isLoading || statusError || !isAvailable ? null : provider.statusOf(app),
       trailing: trailing,
-      onTap: isAvailable
+      onTap: (statusError || isAvailable)
           ? () {
               if (isLoading) return;
+              if (statusError) {
+                _loadFromBackend();
+                return;
+              }
 
               if (app == IntegrationApp.appleHealth) {
                 _openAppleHealthDetail();
+                return;
+              }
+
+              if (app == IntegrationApp.deviceCalendar) {
+                if (isConnected) {
+                  _openDeviceCalendarDetail();
+                } else {
+                  _connectApp(app);
+                }
                 return;
               }
 
@@ -418,7 +479,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   }
 
   Widget _buildCreateYourOwnAppTile() {
-    return _buildRow(
+    return ConnectionRow(
       leading: Container(
         decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
         child: Icon(Icons.add_circle_outline, color: OmiColors.textPrimary, size: 24),
@@ -430,7 +491,7 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
   }
 
   Widget _buildAddMcpServerTile() {
-    return _buildRow(
+    return ConnectionRow(
       leading: Container(
         decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),
         child: Icon(Icons.cable_rounded, color: OmiColors.textPrimary, size: 22),
@@ -450,6 +511,10 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
     // Watch provider to rebuild when it changes
     final provider = context.watch<IntegrationProvider>();
     final isLoading = provider.isLoading || !provider.hasLoaded;
+    final googleCalendarConnected = provider.isAppConnected(IntegrationApp.googleCalendar);
+    // A phone offers Google Calendar only to someone who already uses it.
+    final showGoogleCalendar =
+        !_isMobile || provider.statusOf(IntegrationApp.googleCalendar) != ConnectionStatus.notConnected;
 
     return Scaffold(
       appBar: AppBar(leading: const OmiBackButton(), title: Text(context.l10n.integrations)),
@@ -462,28 +527,38 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
               sliver: SliverList.list(
                 children: [
-                  ...IntegrationApp.values.map((app) => _buildAppTile(app, isLoading)),
+                  if (provider.hasLoadError)
+                    Padding(
+                        padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+                        child: Semantics(
+                            liveRegion: true, child: Text(context.l10n.connectionErrorDesc, style: OmiType.subhead))),
+                  const ChatAppsIntegrationsEntry(),
+                  if (_isMobile) _buildAppTile(IntegrationApp.deviceCalendar, isLoading),
+                  OmiSettingsGroup(children: [
+                    if (!isLoading && googleCalendarConnected)
+                      OmiSettingsRow(
+                        key: const ValueKey('google_calendar_selection_entry'),
+                        leading: const Icon(Icons.calendar_today),
+                        title: context.l10n.calendarSettings,
+                        onTap: () => routeToPage(context, const GoogleCalendarSelectionPage()),
+                      ),
+                    OmiSettingsRow(
+                      key: const ValueKey('task_integrations_entry'),
+                      leading: const Icon(Icons.checklist_rounded),
+                      title: context.l10n.taskIntegrations,
+                      onTap: () => routeToPage(context, const TaskIntegrationsPage()),
+                    ),
+                  ]),
+                  const SizedBox(height: OmiSpacing.md),
+                  if (defaultTargetPlatform == TargetPlatform.iOS) _buildAppTile(IntegrationApp.appleHealth, isLoading),
+                  if (showGoogleCalendar) _buildAppTile(IntegrationApp.googleCalendar, isLoading),
+                  if (!_isMobile || _mobileGmailOAuthEnabled) _buildAppTile(IntegrationApp.gmail, isLoading),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
                     child: Divider(color: OmiColors.border, thickness: 1),
                   ),
                   _buildCreateYourOwnAppTile(),
                   _buildAddMcpServerTile(),
-                  Padding(
-                    padding: const EdgeInsets.only(top: OmiSpacing.xs),
-                    child: Row(
-                      children: [
-                        Icon(Icons.info_outline, color: OmiColors.textTertiary, size: 16),
-                        const SizedBox(width: OmiSpacing.xs),
-                        Expanded(
-                          child: Text(
-                            context.l10n.integrationsFooter,
-                            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                 ],
               ),
             ),

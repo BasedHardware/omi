@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGoals } from '@/hooks/useGoals';
+import { setCacheOwner } from '@/lib/cache';
 import type { Goal } from '@/types/goals';
 
 vi.mock('@/lib/api', () => ({
@@ -243,5 +244,23 @@ describe('useGoals', () => {
 
     expect(result.current.goals).toEqual([]);
     expect(result.current.error).toBeNull();
+  });
+
+  it('drops queued changes when the sign-in ends', async () => {
+    setCacheOwner('first');
+    const { result } = await renderLoaded();
+    let answer = (_goal: Goal) => {};
+    vi.mocked(api.updateGoalProgress).mockReturnValueOnce(
+      new Promise((done) => (answer = done)),
+    );
+    let queued = Promise.resolve(true);
+    act(() => {
+      void result.current.setProgress('goal-1', 4);
+      queued = result.current.setProgress('goal-1', 5);
+    });
+    setCacheOwner('second');
+    await act(async () => answer(goal({ current_value: 4 })));
+    expect(await queued).toBe(false);
+    expect(api.updateGoalProgress).toHaveBeenCalledOnce();
   });
 });

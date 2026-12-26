@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
 import 'package:omi/services/devices/connectors/bee_connection.dart';
+import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/connectors/fieldy_connection.dart';
@@ -420,7 +421,8 @@ class BtDevice {
 
   Future _getDeviceInfoFromOmi(DeviceConnection conn) async {
     var modelNumber = 'Omi';
-    var firmwareRevision = '1.0.2';
+    // A failed DIS read must stay unknown so routing waits for a successful retry.
+    var firmwareRevision = '';
     var hardwareRevision = 'Seeed Xiao BLE Sense';
     var manufacturerName = 'Based Hardware';
     String? serialNumber;
@@ -625,6 +627,8 @@ class BtDevice {
 
   bool get isBeeFirmwareUnsupported {
     if (type != DeviceType.bee) return false;
+    // Encrypted firmware works once this bracelet's audio key has been imported.
+    if (BeeKeyStore.hasKeyCached(id)) return false;
     final fw = firmwareRevision;
     if (fw.isEmpty) return false;
     final parts = fw.split('.');
@@ -662,35 +666,46 @@ class BtDevice {
     }
   }
 
+  /// Preference key for "Don't show again" on this type's pairing note. The reworded
+  /// third-party notes use a new key so dismissing the old "works great" note does not hide them.
+  String get firmwareWarningAcknowledgedKey => switch (type) {
+        DeviceType.plaud ||
+        DeviceType.fieldy ||
+        DeviceType.friendPendant ||
+        DeviceType.limitless =>
+          'firmware_warning_acknowledged_v2_$type',
+        _ => 'firmware_warning_acknowledged_$type',
+      };
+
+  /// The pairing note for third-party hardware whose firmware Omi has no compatibility check for.
+  /// Its device info falls back to a 1.0.0 placeholder, so the note must not claim this unit works.
+  String _unverifiedFirmwareNote(String vendorApp) =>
+      'Omi connects to your $name directly over Bluetooth and does not use the $vendorApp app.\n\n'
+      'Firmware updates from the $vendorApp app can change how the device works, and newer firmware may stop '
+      'Omi from recording. If your $name pairs but does not record, its firmware may not be supported yet.';
+
   /// Returns firmware warning message for this device type
   /// Empty string means no warning needed
   String getFirmwareWarningMessage() {
     switch (type) {
       case DeviceType.plaud:
-        return 'Your $name\'s current firmware works great with Omi.\n\n'
-            'We recommend keeping your current firmware and not updating through the PLAUD app, as newer versions may affect compatibility.';
+        return _unverifiedFirmwareNote('PLAUD');
 
       case DeviceType.bee:
-        if (isBeeFirmwareUnsupported) {
-          return 'Your $name is running firmware v$firmwareRevision which uses encrypted audio that Omi cannot process.\n\n'
-              'Please downgrade your Bee firmware to a version below 0.6.1 for compatibility with Omi.\n\n'
-              'Audio capture will not work with the current firmware.';
-        }
+        // Encrypted firmware without a key gets the localized
+        // l10n.beeFirmwareNeedsKey from the pairing screen instead of this note.
         return 'Your $name\'s current firmware works great with Omi.\n\n'
             'We recommend keeping your current firmware and not updating through the Bee app, as newer versions may affect compatibility.\n\n'
             'For the best experience, please keep your current firmware version.';
 
       case DeviceType.fieldy:
-        return 'Your $name\'s current firmware works great with Omi.\n\n'
-            'We recommend keeping your current firmware and not updating through the Compass app, as newer versions may affect compatibility.';
+        return _unverifiedFirmwareNote('Compass');
 
       case DeviceType.friendPendant:
-        return 'Your $name\'s current firmware works great with Omi.\n\n'
-            'We recommend keeping your current firmware and not updating through the Friend app, as newer versions may affect compatibility.';
+        return _unverifiedFirmwareNote('Friend');
 
       case DeviceType.limitless:
-        return 'Your $name\'s current firmware works great with Omi.\n\n'
-            'We recommend keeping your current firmware and not updating through the Limitless app, as newer versions may affect compatibility.';
+        return _unverifiedFirmwareNote('Limitless');
 
       case DeviceType.omi:
       case DeviceType.openglass:

@@ -114,6 +114,41 @@ final class ConnectorImportOperationsTests: XCTestCase {
     XCTAssertEqual(failureClass, .server)
   }
 
+  func testSourceImportWhereEveryMemorySaveFailedIsAFailure() {
+    let result = ConnectorImportOperations.sourceImportOutcome(
+      sourceCount: 42, rawImport: (saved: 0, failed: 42), synthesizedMemories: 0,
+      readVerb: "Imported", sourceNoun: "emails")
+    guard case .failure(let message, let failureClass) = result else {
+      return XCTFail("all saves failing must not report success: \(result)")
+    }
+    XCTAssertEqual(
+      message, "Read 42 emails, but Omi couldn't save any memories. Check your connection, then try again.")
+    XCTAssertEqual(failureClass, .unknown)
+  }
+
+  func testSourceImportKeepsSuccessForPartialSavesEmptySourcesAndSynthesisOnly() {
+    let cases: [(Int, (saved: Int, failed: Int), Int, Int)] = [
+      (10, (saved: 3, failed: 7), 0, 3),  // partial raw save
+      (10, (saved: 0, failed: 10), 2, 2),  // synthesis still saved memories
+      (0, (saved: 0, failed: 0), 0, 0),  // nothing to import
+      (5, (saved: 0, failed: 0), 0, 0),  // nothing attempted, nothing failed
+    ]
+    for (sourceCount, rawImport, synthesized, expectedMemories) in cases {
+      let result = ConnectorImportOperations.sourceImportOutcome(
+        sourceCount: sourceCount, rawImport: rawImport, synthesizedMemories: synthesized,
+        readVerb: "Read", sourceNoun: "calendar events")
+      guard case .success(let sync, let message) = result else {
+        XCTFail("expected success for \(sourceCount)/\(rawImport)/\(synthesized): \(result)")
+        continue
+      }
+      XCTAssertEqual(sync.memoryCount, expectedMemories)
+      XCTAssertEqual(sync.sourceCount, sourceCount)
+      XCTAssertEqual(
+        message,
+        "Read \(sourceCount.formatted()) calendar events and saved \(expectedMemories.formatted()) memories.")
+    }
+  }
+
   func testCalendarDisconnectSuccessExplainsThatImportedMemoriesRemain() async {
     let outcome = await ConnectorImportOperations.disconnectCalendar {}
 
@@ -190,6 +225,17 @@ final class ConnectorImportOperationsTests: XCTestCase {
       ),
       "Imported 12 posts from @omi. Extracted memories appear in Memories."
     )
+  }
+
+  func testALocalFilesSyncDuringAnAccountChangeReportsThatItCouldNotComplete() async {
+    let owner = RuntimeOwnerAuthorityTestFixture()
+    await owner.establish(authOwnerID: "file-sync-owner")
+    addTeardownBlock { await owner.restore() }
+    let outcome = await RuntimeOwnerIdentity.withEffectiveOwnerTransitionForTests {
+      await ConnectorImportOperations.rescanLocalFiles()
+    }
+    guard case .failure(let message, _) = outcome else { return XCTFail("expected a failure") }
+    XCTAssertEqual(message, "Indexing couldn't complete. Try again.")
   }
 
   func testUserFacingLinesNeverContainAgentSummary() {

@@ -1,0 +1,246 @@
+[
+  {
+    "after": {
+      "default_payment_method": "stripe",
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "status": "success"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "valid",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}}",
+    "signature": "t=1800000000,v1=3bdfd99b303428f0c3cde40c8e0f1aa2630c243681187440d60115bd7a18cd41",
+    "status": 200
+  },
+  {
+    "after": {
+      "default_payment_method": "stripe",
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "default_payment_method": "stripe",
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "status": "success"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "duplicate",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}}",
+    "signature": "t=1800000000,v1=3bdfd99b303428f0c3cde40c8e0f1aa2630c243681187440d60115bd7a18cd41",
+    "status": 200
+  },
+  {
+    "after": {
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "status": "success"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "unknown",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"other\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}}",
+    "signature": "t=1800000000,v1=7d37fff953e40c587f459bd85574cc98ba73bfafd89c6569bdefc14005b2e35b",
+    "status": 200
+  },
+  {
+    "after": {
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "status": "success"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "no-uid",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {}}}}",
+    "signature": "t=1800000000,v1=77d51caf82928da77797ae6f7f71d5398ccb671cbd050a53ef66a922ca72846f",
+    "status": 200
+  },
+  {
+    "after": {
+      "default_payment_method": "stripe",
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "default_payment_method": "stripe",
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "status": "success"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "late-disabled",
+    "payload": "{\"id\": \"evt_older\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": false, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}, \"created\": 1799999100}",
+    "signature": "t=1800000000,v1=b99ee26766563e896d7feffd44bfd6a3c88345b3dc0533c1cc7d244f4ee2f83c",
+    "status": 200
+  },
+  {
+    "after": {
+      "default_payment_method": "paypal",
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "default_payment_method": "paypal",
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "status": "success"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "existing",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}}",
+    "signature": "t=1800000000,v1=3bdfd99b303428f0c3cde40c8e0f1aa2630c243681187440d60115bd7a18cd41",
+    "status": 200
+  },
+  {
+    "after": {
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "detail": "Invalid signature"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "invalid",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}}",
+    "signature": "t=1800000000,v1=3bdfd99b303428f0c3cde40c8e0f1aa2630c243681187440d60115bd7a18cd41x",
+    "status": 400
+  },
+  {
+    "after": {
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "detail": "Invalid signature"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "missing",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}}",
+    "signature": "",
+    "status": 400
+  },
+  {
+    "after": {
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "detail": "Invalid signature"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "expired",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}}",
+    "signature": "t=1799999699,v1=e502bbaf1c8c35301d3169af016e4398ef26d60bb2ece6765af2de9653a8b392",
+    "status": 400
+  },
+  {
+    "after": {
+      "default_payment_method": "stripe",
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "status": "success"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "boundary",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}}",
+    "signature": "t=1799999700,v1=8d5bbac866368bff078bb508acd93810d0b8c9801bb16232fe7307743e2338de",
+    "status": 200
+  },
+  {
+    "after": {
+      "default_payment_method": "stripe",
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "status": "success"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "future",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}}",
+    "signature": "t=1800000600,v1=587091cc582351f69e8fcd6b3cd726eb5b4fc34946d7cff201d371c10714cd9a",
+    "status": 200
+  },
+  {
+    "after": {
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "detail": "Invalid payload"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "malformed",
+    "payload": "{",
+    "signature": "t=1800000000,v1=ac72914261020b07d783614877d8d99cc742e8022138bd98c8bc0af37e6fbe16",
+    "status": 400
+  },
+  {
+    "after": {
+      "default_payment_method": "stripe",
+      "stripe_account_id": "acct_test"
+    },
+    "before": {
+      "stripe_account_id": "acct_test"
+    },
+    "body": {
+      "status": "success"
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "name": "rotation",
+    "payload": "{\"id\": \"evt_test\", \"object\": \"event\", \"type\": \"account.updated\", \"data\": {\"object\": {\"id\": \"acct_test\", \"charges_enabled\": true, \"details_submitted\": true, \"metadata\": {\"uid\": \"uid-test-connect\"}}}}",
+    "signature": "v1=bad,t=1800000000,v1=3bdfd99b303428f0c3cde40c8e0f1aa2630c243681187440d60115bd7a18cd41",
+    "status": 200
+  }
+]

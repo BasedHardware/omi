@@ -52,14 +52,40 @@ extension AppState {
       guard !incomingSegment.text.isEmpty else { continue }
       UpdateInstallActivity.markTranscriptActivity()
 
-      // Extract speaker_id from backend (e.g. "SPEAKER_00" → 0)
-      let speakerId = incomingSegment.speaker_id ?? 0
+      // Extract speaker_id from backend (e.g. "SPEAKER_00" → 0). Keep an
+      // unattributed segment unknown: coercing nil to speaker 0 granted it the
+      // primary-user fallback used by wake word and barge-in admission.
+      let speakerId = incomingSegment.speaker_id ?? -1
 
-      let segment: TranscriptionService.BackendSegment
+      var segment: TranscriptionService.BackendSegment
       if sttSession.useLocalSTT, let manualPersonId = liveManualSpeakerPersonMap[speakerId] {
         segment = segmentWithPersonId(incomingSegment, personId: manualPersonId)
       } else {
         segment = incomingSegment
+      }
+
+      // Omi speaks into a room Omi is also recording, so ambient capture returns the
+      // assistant's own voice attributed to the primary speaker. Every consumer below
+      // then acts on it as if a person had spoken: barge-in halts the very playback that
+      // produced it (observed live, three times in one six-turn session, which is why a
+      // long answer stops partway), the wake word can be commanded by an answer carrying
+      // the wake phrase, and the conversation record and memory extraction gain speech
+      // nobody said. One guard here, where all of them route through.
+      switch VoicePlaybackEchoPolicy.classify(
+        transcript: segment.text,
+        spokenWords: FloatingBarVoicePlaybackService.shared.recentlySpokenWords
+      ) {
+      case .keep:
+        break
+      case .drop:
+        log("Transcription [ECHO]: dropped Omi's own playback heard back")
+        continue
+      case .keepResidue(let spoken):
+        // The user talked over the end of the playback. There is no pause to close the
+        // window on while Omi is speaking, so both land in one segment; keeping only the
+        // part Omi did not say is what lets a barge-in survive.
+        log("Transcription [ECHO]: kept the user's words from a segment Omi spoke over")
+        segment.text = spoken
       }
 
       // Barge-in interruption: if the user speaks while voice playback is active,
@@ -68,7 +94,11 @@ extension AppState {
         isUser: segment.is_user,
         speaker: speakerId,
         text: segment.text,
-        isSpeaking: FloatingBarVoicePlaybackService.shared.isSpeaking
+        previouslyHeard: segment.id.flatMap { id in
+          speakerSegments.first(where: { $0.segmentId == id })?.text
+        },
+        isSpeaking: FloatingBarVoicePlaybackService.shared.isSpeaking,
+        spokenWords: FloatingBarVoicePlaybackService.shared.recentlySpokenWords
       ) {
         log("Transcription [BARGE-IN]: User spoke mid-playback; interrupting voice output")
         FloatingBarVoicePlaybackService.shared.interruptCurrentResponse()
@@ -89,6 +119,8 @@ extension AppState {
         translations: translations
       )
 
+      var wakeWordSegment: SpeakerSegment?
+
       // Upsert: if we already have a segment with this ID, update it; otherwise append
       if let segId = segment.id,
         let existingIdx = speakerSegments.firstIndex(where: { $0.segmentId == segId })
@@ -102,8 +134,9 @@ extension AppState {
           updatedSeg.translations = speakerSegments[existingIdx].translations
         }
         speakerSegments[existingIdx] = updatedSeg
+        wakeWordSegment = updatedSeg
         log(
-          "Transcript [UPDATE] Speaker \(speakerId) [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]: \(segment.text.prefix(80))"
+          "Transcript [UPDATE] Speaker \(speakerId) [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]"
         )
         segmentsToPersist.append(segment)
       } else if sttSession.useLocalSTT {
@@ -116,6 +149,7 @@ extension AppState {
         switch LocalTranscriptionDuplicatePolicy.decision(for: newSeg, existing: speakerSegments) {
         case .accept:
           appendNewTranscriptSegment(newSeg, segment: segment, to: &segmentsToPersist)
+          wakeWordSegment = newSeg
 
         case .suppressIncoming:
           log(
@@ -125,7 +159,8 @@ extension AppState {
         case .replaceExisting(let existingSegmentId):
           guard let existingIdx = speakerSegments.firstIndex(where: { $0.segmentId == existingSegmentId }) else {
             appendNewTranscriptSegment(newSeg, segment: segment, to: &segmentsToPersist)
-            continue
+            wakeWordSegment = newSeg
+            break
           }
 
           let oldWords = speakerSegments[existingIdx].text.split(separator: " ").count
@@ -135,6 +170,7 @@ extension AppState {
           var replacement = newSeg
           replacement.segmentId = existingSegmentId
           speakerSegments[existingIdx] = replacement
+          wakeWordSegment = replacement
           segmentsToPersist.append(segmentWithID(segment, id: existingSegmentId))
           log(
             "Transcript [DEDUP] Promoted system-audio copy over mic playback duplicate [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]"
@@ -142,6 +178,13 @@ extension AppState {
         }
       } else {
         appendNewTranscriptSegment(newSeg, segment: segment, to: &segmentsToPersist)
+        wakeWordSegment = newSeg
+      }
+
+      // A local mic/system duplicate can be playback echo. Only a segment that
+      // survived that policy may trigger the wake-word command path.
+      if let wakeWordSegment {
+        WakeWordService.shared.observe(wakeWordSegment)
       }
     }
 
@@ -158,10 +201,78 @@ extension AppState {
     // Update published segments for UI (via isolated monitor)
     LiveTranscriptMonitor.shared.updateSegments(speakerSegments)
 
-    // Persist segments to DB for crash safety (upsert by backend segment ID)
-    if let sessionId = currentSessionId, !segmentsToPersist.isEmpty {
+    // Persist segments to DB for crash safety (upsert by backend segment ID).
+    // Before the session row exists, hold them for the bind (or stop) that
+    // gives them one instead of dropping the opening of the recording.
+    guard !segmentsToPersist.isEmpty else { return }
+    if let sessionId = currentSessionId {
       enqueueTranscriptPersistence(segmentsToPersist, sessionId: sessionId)
+    } else {
+      bufferSegmentsBeforeSession(segmentsToPersist)
     }
+  }
+
+  /// Upper bound on segments held for a session that has not been written yet.
+  /// Creation normally lands within seconds; the cap only matters when the DB
+  /// cannot write at all, where it keeps memory bounded.
+  static let maxSegmentsBufferedBeforeSession = 1_000
+
+  private func bufferSegmentsBeforeSession(_ segments: [TranscriptionService.BackendSegment]) {
+    pendingSegmentsBeforeSession.append(contentsOf: segments)
+    let overflow = pendingSegmentsBeforeSession.count - Self.maxSegmentsBufferedBeforeSession
+    if overflow > 0 {
+      pendingSegmentsBeforeSession.removeFirst(overflow)
+      log("Transcription: Dropped \(overflow) segments buffered before the DB session (cap reached)")
+    }
+  }
+
+  /// Bind a freshly written DB session to the live recording and persist every
+  /// segment that arrived before it existed. Returns false (and binds nothing)
+  /// when the recording that requested the row has since stopped or rotated.
+  @discardableResult
+  func bindCreatedSession(_ sessionId: Int64, recordingGeneration generation: UInt64) -> Bool {
+    guard recordingGeneration == generation else { return false }
+    currentSessionId = sessionId
+    flushSegmentsBufferedBeforeSession(into: sessionId)
+    LiveNotesMonitor.shared.startSession(sessionId: sessionId)
+    return true
+  }
+
+  func takeSegmentsBufferedBeforeSession() -> [TranscriptionService.BackendSegment] {
+    defer { pendingSegmentsBeforeSession = [] }
+    return pendingSegmentsBeforeSession
+  }
+
+  /// The DB session of a recording that just stopped. A short take can stop
+  /// while its row is still being written; adopt that row from the creation
+  /// task and queue the segments that were buffered while it was missing.
+  func adoptStoppedRecordingSession(
+    sessionAtStop: Int64?,
+    bufferedSegments: [TranscriptionService.BackendSegment],
+    creation: Task<Int64?, Never>?
+  ) async -> Int64? {
+    var sessionId = sessionAtStop
+    if sessionId == nil {
+      sessionId = await creation?.value
+    }
+    guard let sessionId else {
+      if !bufferedSegments.isEmpty {
+        log("Transcription: \(bufferedSegments.count) segments have no DB session to persist to")
+      }
+      return nil
+    }
+    if !bufferedSegments.isEmpty {
+      log("Transcription: Persisting \(bufferedSegments.count) segments buffered before DB session \(sessionId)")
+      enqueueTranscriptPersistence(bufferedSegments, sessionId: sessionId)
+    }
+    return sessionId
+  }
+
+  private func flushSegmentsBufferedBeforeSession(into sessionId: Int64) {
+    let buffered = takeSegmentsBufferedBeforeSession()
+    guard !buffered.isEmpty else { return }
+    log("Transcription: Persisting \(buffered.count) segments buffered before DB session \(sessionId)")
+    enqueueTranscriptPersistence(buffered, sessionId: sessionId)
   }
 
   private func appendNewTranscriptSegment(
@@ -175,8 +286,42 @@ extension AppState {
     captureAttempt?.noteSpeech()
     segmentsToPersist.append(segment)
     log(
-      "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]: \(segment.text.prefix(80))"
+      "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]"
     )
+  }
+
+  /// Apply the stopped session's playback, speaker and dedup rules without
+  /// running live commands or mutating the transcript of a new recording.
+  func localStopSegments(
+    _ segments: [TranscriptionService.BackendSegment], previous: [SpeakerSegment],
+    assignments: [Int: String], playback: [String]
+  ) -> [TranscriptionService.BackendSegment] {
+    var existing = previous
+    var accepted: [TranscriptionService.BackendSegment] = []
+    for incoming in segments {
+      let speaker = incoming.speaker_id ?? -1
+      var segment = assignments[speaker].map { segmentWithPersonId(incoming, personId: $0) } ?? incoming
+      switch VoicePlaybackEchoPolicy.classify(transcript: segment.text, spokenWords: playback) {
+      case .keep: break
+      case .drop: continue
+      case .keepResidue(let words): segment.text = words
+      }
+      var candidate = SpeakerSegment(
+        segmentId: segment.id, speaker: speaker, text: segment.text,
+        start: segment.start, end: segment.end, isUser: segment.is_user, personId: segment.person_id)
+      switch LocalTranscriptionDuplicatePolicy.decision(for: candidate, existing: existing) {
+      case .accept:
+        existing.append(candidate)
+      case .suppressIncoming:
+        continue
+      case .replaceExisting(let id):
+        candidate.segmentId = id
+        if let index = existing.firstIndex(where: { $0.segmentId == id }) { existing[index] = candidate }
+        segment = segmentWithID(segment, id: id)
+      }
+      accepted.append(segment)
+    }
+    return accepted
   }
 
   private func segmentWithPersonId(
@@ -218,7 +363,7 @@ extension AppState {
     sessionId: Int64
   ) {
     let previous = transcriptPersistenceTail
-    transcriptPersistenceTail = Task { @MainActor [weak self] in
+    transcriptPersistenceTail = RecordingOwnerScope.task { [weak self] in
       await previous?.value
       guard let self else { return }
       await self.persistBackendSegmentsToStorage(segments, sessionId: sessionId)
@@ -236,13 +381,6 @@ extension AppState {
     for segment in segments {
       guard !segment.text.isEmpty else { continue }
       let speakerId = segment.speaker_id ?? 0
-      var translationsJson: String?
-      if let translations = segment.translations, !translations.isEmpty {
-        let mapped = translations.map { TranscriptTranslation(lang: $0.lang, text: $0.text) }
-        if let data = try? JSONEncoder().encode(mapped) {
-          translationsJson = String(data: data, encoding: .utf8)
-        }
-      }
       do {
         try await TranscriptionStorage.shared.upsertSegment(
           sessionId: sessionId,
@@ -254,8 +392,9 @@ extension AppState {
           isUser: segment.is_user,
           personId: segment.person_id,
           speakerLabel: segment.speaker,
-          translationsJson: translationsJson
+          translationsJson: segment.storedTranslations
         )
+        await RewindDatabase.shared.reportQuerySuccess()
       } catch {
         logError("Transcription: Failed to persist segment to DB", error: error)
         await RewindDatabase.shared.reportQueryError(error)
@@ -477,16 +616,7 @@ extension AppState {
       }
 
     case "speaker_label_suggestion":
-      let speakerId = event.raw["speaker_id"] as? Int ?? 0
-      let personId = event.raw["person_id"] as? String
-      let personName = event.raw["person_name"] as? String ?? "Unknown"
-      log(
-        "Transcription: Speaker \(speakerId) identified as \(personName) (person_id: \(personId ?? "nil"))"
-      )
-      // Update live speaker-person mapping
-      if let personId = personId {
-        liveSpeakerPersonMap[speakerId] = personId
-      }
+      applyRefactorSpeakerEvent(event.raw)
 
     case "segments_deleted":
       if let segmentIds = event.raw["segment_ids"] as? [String] {

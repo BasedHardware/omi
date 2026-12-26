@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The phone already keeps recordings whose sound the server never confirmed (#29806). This carries the same rule to two older versions."
+}

@@ -44,6 +44,14 @@ for p in ["google", "google.api_core", "google.cloud", "models"]:
 _exc = _mod("google.api_core.exceptions")
 if not hasattr(_exc, "InvalidArgument"):
     _exc.InvalidArgument = type("InvalidArgument", (Exception,), {})
+if not hasattr(_exc, "Aborted"):
+    _exc.Aborted = type("Aborted", (Exception,), {})
+if not hasattr(_exc, "DeadlineExceeded"):
+    _exc.DeadlineExceeded = type("DeadlineExceeded", (Exception,), {})
+if not hasattr(_exc, "ResourceExhausted"):
+    _exc.ResourceExhausted = type("ResourceExhausted", (Exception,), {})
+if not hasattr(_exc, "ServiceUnavailable"):
+    _exc.ServiceUnavailable = type("ServiceUnavailable", (Exception,), {})
 
 _fs = _mod("google.cloud.firestore")
 if not hasattr(_fs, "Query"):
@@ -52,16 +60,19 @@ if not hasattr(_fs, "FieldFilter"):
     _fs.FieldFilter = MagicMock()
 
 _sa = _mod("models.screen_activity")
-if not hasattr(_sa, "ScreenActivityCoverage"):
 
-    class _FakeScreenActivityCoverage:
-        def __init__(self, **kwargs):
-            self._data = kwargs
 
-        def model_dump(self):
-            return self._data
+class _FakeCoverageProjection:
+    def __init__(self, **kwargs):
+        self._data = kwargs
 
-    _sa.ScreenActivityCoverage = _FakeScreenActivityCoverage
+    def model_dump(self):
+        return self._data
+
+
+for _coverage_model in ("ScreenActivityCoverage", "ScreenDeviceCoverage"):
+    if not hasattr(_sa, _coverage_model):
+        setattr(_sa, _coverage_model, _FakeCoverageProjection)
 
 from database import screen_activity
 
@@ -142,6 +153,52 @@ class ScreenActivityBatchResilienceTests(unittest.TestCase):
         batches[1].commit.assert_called_once()
         self.assertEqual(batches[2].set.call_count, 2)
         batches[2].commit.assert_called_once()
+
+    def test_upsert_screen_activity_skips_rows_already_stored_unchanged(self):
+        """A re-sent row whose replace would change nothing is not written; changed and new rows are."""
+        mock_batch = MagicMock()
+        self.mock_db.batch.return_value = mock_batch
+        mock_collection = MagicMock()
+        mock_collection.document.side_effect = lambda doc_id: MagicMock(id=doc_id)
+        self.mock_db.collection.return_value.document.return_value.collection.return_value = mock_collection
+
+        def stored(doc_id, **data):
+            snapshot = MagicMock(id=doc_id, exists=True)
+            snapshot.to_dict.return_value = {
+                'timestamp': '2026-09-27T12:00:00Z',
+                'appName': '',
+                'windowTitle': 'Same',
+                'ocrText': '',
+                'localScreenshotId': doc_id,
+                'captureEligible': False,
+                'accountGeneration': 0,
+                **data,
+            }
+            return snapshot
+
+        self.mock_db.get_all.return_value = [
+            stored('same'),
+            stored('changed', windowTitle='Old'),
+            stored('retyped', accountGeneration=False),
+            MagicMock(id='new', exists=False),
+        ]
+        rows = [
+            {'id': doc_id, 'timestamp': '2026-09-27T12:00:00Z', 'windowTitle': 'Same'}
+            for doc_id in ('same', 'changed', 'retyped', 'new')
+        ]
+
+        written = screen_activity.upsert_screen_activity('user-1', rows)
+
+        self.assertEqual(written, 4)
+        self.mock_db.get_all.assert_called_once()
+        self.assertEqual([call.args[0].id for call in mock_batch.set.call_args_list], ['changed', 'retyped', 'new'])
+        mock_batch.commit.assert_called_once()
+
+        mock_batch.reset_mock()
+        self.mock_db.get_all.return_value = [stored('same')]
+        self.assertEqual(screen_activity.upsert_screen_activity('user-1', rows[:1]), 1)
+        mock_batch.set.assert_not_called()
+        mock_batch.commit.assert_not_called()
 
     def test_upsert_screen_activity_skips_malformed_and_invalid_ids(self):
         mock_batch = MagicMock()

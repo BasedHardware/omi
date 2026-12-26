@@ -39,6 +39,7 @@ struct QueryShellHome: View {
   @ObservedObject var appProvider: AppProvider
   @ObservedObject var chatProvider: ChatProvider
   @ObservedObject var memoriesViewModel: MemoriesViewModel
+  @ObservedObject private var usageLimiter = FloatingBarUsageLimiter.shared
   @ObservedObject private var tasksStore = TasksStore.shared
   var taskChatCoordinator: TaskChatCoordinator? = nil
   /// Typed navigation and the interactable content-block controls. Every Chat
@@ -150,7 +151,9 @@ struct QueryShellHome: View {
                 // measurement would push the composer down by its own height.
                 VStack(spacing: OmiSpacing.sm) {
                   ChatQuotaBannerView.Slot()
-                  composerBar(draft: draft)
+                  if !PlanStorefrontGate.contextualEnabled || usageLimiter.serverQuota?.chatAtCap?.active != true {
+                    composerBar(draft: draft)
+                  }
                 }
                 .onGeometryChange(for: CGFloat.self) {
                   $0.size.height
@@ -596,12 +599,9 @@ struct QueryShellHome: View {
 
   // MARK: - Where a row goes
 
-  /// Opens the exact conversation a spine row is about.
-  ///
-  /// The row carries the whole record, so the typed deep link hands it straight to the
-  /// Conversations host rather than re-resolving it by id.
   private func openConversationRecord(_ conversation: ServerConversation) {
-    chatFirstRichBlockContext.navigation.open(conversation: conversation)
+    let navigation = chatFirstRichBlockContext.navigation
+    Task { await navigation.openSpineConversation(conversation) }
   }
 
   /// Opens the exact memory a spine row is about, on the same terms the Brain Map's citations use.
@@ -659,7 +659,7 @@ struct QueryShellHome: View {
     let navigation = chatFirstRichBlockContext.navigation
     let resolutionGeneration = navigation.beginConversationLinkResolution()
     Task { @MainActor in
-      let fetched = try? await APIClient.shared.getConversation(id: reference.sourceID)
+      let fetched = try? await APIClient.shared.openSourceConversation(id: reference.sourceID)
       guard
         let route = ChatFirstConversationLinkPolicy.citationRoute(
           forFetched: fetched,

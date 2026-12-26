@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/widgets/onboarding_step_scaffold.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class PowerCycleStep extends StatefulWidget {
@@ -34,6 +35,7 @@ class _PowerCycleStepState extends State<PowerCycleStep> {
   Widget build(BuildContext context) {
     return Consumer<DeviceOnboardingProvider>(
       builder: (context, provider, _) {
+        if (OmiFreshScope.of(context)) return _freshPage(provider.powerCycleState);
         if (provider.powerCycleState == PowerCycleSubState.reconnected && !_continueScheduled) {
           _continueScheduled = true;
           Future.delayed(const Duration(seconds: 1), () {
@@ -66,6 +68,31 @@ class _PowerCycleStepState extends State<PowerCycleStep> {
           bottomAction: _showContinue && isReconnected ? OnboardingContinueButton(onPressed: widget.onComplete) : null,
         );
       },
+    );
+  }
+
+  /// Off, on, and then, on its own page with Continue, what the light means: the reader has just seen
+  /// it go off, turn red and turn blue.
+  Widget _freshPage(PowerCycleSubState state) {
+    final l10n = context.l10n;
+    if (state == PowerCycleSubState.reconnected) return _LightsPage(onContinue: widget.onComplete);
+    final turningOn = state == PowerCycleSubState.waitingForReconnect;
+    final off = turningOn || state == PowerCycleSubState.deviceOff;
+    return OmiFreshPage(
+      hero: OmiFreshPendant(light: off ? OmiLight.off : OmiLight.blue, pressing: !off || turningOn),
+      content: [
+        OmiFreshHead(kicker: l10n.freshKickerPower, title: turningOn ? l10n.freshTurnOnTitle : l10n.freshTurnOffTitle),
+        const SizedBox(height: OmiSpacing.xl),
+        if (turningOn)
+          OmiFreshAction(press: '1×', title: l10n.freshTurnOnPress, detail: l10n.freshTurnOnDetail)
+        else
+          OmiFreshAction(press: '3s', title: l10n.deviceOnboardingTurnOffSubtitle, detail: l10n.freshTurnOffDetail),
+        if (_showHint && state == PowerCycleSubState.waitingForOff) ...[
+          const SizedBox(height: OmiSpacing.md),
+          Text(l10n.deviceOnboardingHoldButtonHint, style: OmiFresh.rowDetail, textAlign: TextAlign.center),
+        ],
+        const SizedBox(height: 44),
+      ],
     );
   }
 
@@ -201,6 +228,41 @@ class _PowerCycleStepState extends State<PowerCycleStep> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// What each light of the Omi means. It waits for Continue.
+class _LightsPage extends StatelessWidget {
+  const _LightsPage({required this.onContinue});
+
+  final VoidCallback onContinue;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    Widget row(OmiLight light, String title, String detail) => OmiFreshRow(
+          leading: OmiFreshPendant(light: light, size: 84),
+          title: title,
+          detail: detail,
+          vertical: 12,
+        );
+    return OmiFreshPage(
+      content: [
+        OmiFreshHead(
+          kicker: l10n.freshKickerPower,
+          title: l10n.pairingHelpLightTitle,
+          titleKey: const Key('device_onboarding_lights'),
+        ),
+        const SizedBox(height: 28),
+        OmiFreshRows(children: [
+          row(OmiLight.blue, l10n.freshLightBlue, l10n.connected),
+          row(OmiLight.red, l10n.freshLightRed, l10n.freshLightReady),
+          row(OmiLight.off, l10n.freshLightNone, l10n.off),
+        ]),
+        const SizedBox(height: OmiSpacing.lg),
+      ],
+      footer: [OnboardingContinueButton(onPressed: onContinue)],
     );
   }
 }

@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import admin, { getDb } from "@/lib/firebase/admin";
-import { verifyAdmin } from "@/lib/auth";
+import { requireScope } from "@/lib/auth";
 import { posthogResults, POSTHOG_SERVED_MAX_ROWS } from "@/lib/posthog";
-import { getPayload, setPayload, withFreshness } from "@/lib/payload-cache";
+import {
+  getPayload,
+  MAX_PRECOMPUTED_AGE_MS,
+  setPayload,
+  withFreshness,
+} from "@/lib/payload-cache";
 import {
   parsePlatformScope,
   scopeFilterAnd,
@@ -215,7 +220,7 @@ export async function computeMacosVersions(platform: PlatformScope = "macos") {
 }
 
 export async function GET(request: NextRequest) {
-  const authResult = await verifyAdmin(request);
+  const authResult = await requireScope(request, "analytics:read");
   if (authResult instanceof NextResponse) return authResult;
 
   try {
@@ -226,9 +231,9 @@ export async function GET(request: NextRequest) {
 
     const cached = await getPayload<
       Awaited<ReturnType<typeof computeMacosVersions>>
-    >(key);
+    >(key, { maxAgeMs: MAX_PRECOMPUTED_AGE_MS });
     if (cached) {
-      return NextResponse.json(
+      return authResult.json(
         withFreshness(
           { ...cached.data, date: formatDateLabel(cached.freshAt) },
           cached.freshAt
@@ -239,12 +244,12 @@ export async function GET(request: NextRequest) {
     const payload = await computeMacosVersions(platform);
     await setPayload(key, payload);
     const freshAt = Date.now();
-    return NextResponse.json(
+    return authResult.json(
       withFreshness({ ...payload, date: formatDateLabel(freshAt) }, freshAt)
     );
   } catch (error: any) {
     console.error("macOS version stats error:", error);
-    return NextResponse.json(
+    return authResult.json(
       { error: error.message || "Failed to fetch macOS version stats" },
       { status: 500 }
     );

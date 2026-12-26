@@ -26,9 +26,12 @@ import sys
 import types
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import RedirectResponse
+from fastapi.testclient import TestClient
 
 # Backend modules expect ENCRYPTION_SECRET to be set at import time.
 os.environ.setdefault(
@@ -90,10 +93,9 @@ python_multipart_stub.__version__ = "0.0.20"
 
 redis_stub = _install_module("database.redis_db")
 redis_stub.set_auth_session = MagicMock()
-redis_stub.get_auth_session = MagicMock()
+redis_stub.consume_auth_session = MagicMock()
 redis_stub.set_auth_code = MagicMock()
-redis_stub.get_auth_code = MagicMock()
-redis_stub.delete_auth_code = MagicMock()
+redis_stub.consume_auth_code = MagicMock()
 
 http_client_stub = _install_module("utils.http_client")
 http_client_stub.get_auth_client = MagicMock()
@@ -123,6 +125,7 @@ except ImportError:
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from routers import auth as auth_module  # noqa: E402
 from routers.auth import _validate_redirect_uri  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -241,6 +244,121 @@ _PKCE_VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
 _PKCE_CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 
 
+class TestLegacyBrowserSignIn:
+    """Exercise real route validation/rendering; replace only session/provider I/O."""
+
+    @pytest.fixture
+    def client(self):
+        app = FastAPI()
+        app.include_router(auth_module.router)
+        with TestClient(app) as client:
+            yield client
+
+    @pytest.mark.parametrize("provider", ["google", "apple"])
+    def test_legacy_browser_gets_safe_recovery_without_starting_auth(self, client, provider):
+        with patch.object(auth_module, "set_auth_session") as session, patch.object(
+            auth_module, "set_auth_code"
+        ) as code, patch.object(auth_module, "_google_auth_redirect") as google, patch.object(
+            auth_module, "_apple_auth_redirect"
+        ) as apple:
+            response = client.get(
+                "/v1/auth/authorize",
+                params={
+                    "provider": provider,
+                    "redirect_uri": "omi://auth/callback",
+                    "state": '<script>private-state</script>',
+                },
+                headers={"Accept": "application/xhtml+xml, text/html, */*;q=0.8"},
+            )
+        assert response.status_code == 400
+        assert response.headers["content-type"].startswith("text/html")
+        assert 'href="https://macos.omi.me"' in response.text
+        assert "Start a new Omi sign-in" in response.text
+        assert "private-state" not in response.text
+        assert response.headers["cache-control"] == "no-store"
+        assert response.headers["referrer-policy"] == "no-referrer"
+        assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+        assert response.headers["vary"] == "Accept"
+        assert "location" not in response.headers
+        assert not response.cookies
+        for dependency in (session, code, google, apple):
+            dependency.assert_not_called()
+
+    @pytest.mark.parametrize("accept", ["application/json", "*/*", "text/html;q=0"])
+    def test_api_missing_pkce_error_is_unchanged(self, client, accept):
+        response = client.get(
+            "/v1/auth/authorize",
+            params={"provider": "google", "redirect_uri": "omi://auth/callback"},
+            headers={"Accept": accept},
+        )
+        assert response.status_code == 400
+        assert response.json() == {"detail": "code_challenge is required"}
+
+    @pytest.mark.parametrize("select_account", [None, "true"])
+    def test_google_account_chooser_is_opt_in(self, client, select_account):
+        params = {
+            "provider": "google",
+            "redirect_uri": "omi://auth/callback",
+            "code_challenge": _PKCE_CHALLENGE,
+            "code_challenge_method": "S256",
+        }
+        if select_account:
+            params["select_account"] = select_account
+        with patch.object(auth_module, "set_auth_session") as session:
+            response = client.get("/v1/auth/authorize", params=params, follow_redirects=False)
+        assert response.status_code == 307
+        redirect = urlsplit(response.headers["location"])
+        assert redirect.hostname == "accounts.google.com"
+        query = parse_qs(redirect.query)
+        assert query.get("prompt") == (["select_account"] if select_account else None)
+        assert query["state"] == [session.call_args.args[0]]
+        assert session.call_args.args[1]["code_challenge"] == _PKCE_CHALLENGE
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"redirect_uri": "https://attacker.example/callback"},
+            {"redirect_uri": "omi-computer://auth/callback"},
+            {"provider": "unsupported"},
+            {"code_challenge": "short", "code_challenge_method": "S256"},
+            {"code_challenge": _PKCE_CHALLENGE, "code_challenge_method": "plain"},
+        ],
+    )
+    def test_other_invalid_requests_do_not_enter_recovery_path(self, client, overrides):
+        with patch.object(auth_module, "set_auth_session") as session:
+            response = client.get(
+                "/v1/auth/authorize",
+                params={"provider": "google", "redirect_uri": "omi://auth/callback", **overrides},
+                headers={"Accept": "text/html"},
+            )
+        assert response.status_code == 400
+        assert response.headers["content-type"].startswith("application/json")
+        session.assert_not_called()
+
+    def test_new_browser_sign_in_keeps_pkce_binding(self, client):
+        with patch.object(auth_module, "set_auth_session") as session, patch.object(
+            auth_module,
+            "_google_auth_redirect",
+            new_callable=AsyncMock,
+            return_value=RedirectResponse("https://accounts.google.com/test-only"),
+        ):
+            response = client.get(
+                "/v1/auth/authorize",
+                params={
+                    "provider": "google",
+                    "redirect_uri": "omi://auth/callback",
+                    "code_challenge": _PKCE_CHALLENGE,
+                    "code_challenge_method": "S256",
+                },
+                headers={"Accept": "text/html"},
+                follow_redirects=False,
+            )
+        assert response.status_code == 307
+        stored = session.call_args.args[1]
+        assert stored["code_challenge"] == _PKCE_CHALLENGE
+        assert stored["code_challenge_method"] == "S256"
+
+
 class TestPkceBinding:
     """Test that native-app OAuth auth codes are PKCE-bound."""
 
@@ -329,7 +447,7 @@ class TestAuthCodeBinding:
             }
         )
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             import asyncio
 
             request = MagicMock()
@@ -365,7 +483,7 @@ class TestAuthCodeBinding:
             }
         )
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             import asyncio
 
             request = MagicMock()
@@ -408,7 +526,7 @@ class TestAuthCodeBinding:
             }
         )
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             import asyncio
 
             request = MagicMock()
@@ -438,7 +556,7 @@ class TestAuthCodeBinding:
             }
         )
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             import asyncio
 
             request = MagicMock()
@@ -467,7 +585,7 @@ class TestAuthCodeBinding:
             }
         )
 
-        with patch('routers.auth.get_auth_code', return_value=legacy_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=legacy_data):
             import asyncio
 
             request = MagicMock()
@@ -495,7 +613,7 @@ class TestAuthCodeBinding:
             }
         )
         request = MagicMock()
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             import asyncio
 
             with pytest.raises(HTTPException) as exc_info:
@@ -641,7 +759,7 @@ class TestCallbackEndpoints:
         )
 
         request = MagicMock()
-        with patch('routers.auth.get_auth_session', return_value=session_data), patch(
+        with patch('routers.auth.consume_auth_session', return_value=session_data), patch(
             'routers.auth._exchange_provider_code_for_oauth_credentials',
             new_callable=AsyncMock,
             return_value=fake_creds,
@@ -680,7 +798,7 @@ class TestCallbackEndpoints:
         )
 
         request = MagicMock()
-        with patch('routers.auth.get_auth_session', return_value=session_data), patch(
+        with patch('routers.auth.consume_auth_session', return_value=session_data), patch(
             'routers.auth._exchange_provider_code_for_oauth_credentials',
             new_callable=AsyncMock,
             return_value=fake_creds,
@@ -698,8 +816,25 @@ class TestCallbackEndpoints:
 class TestTokenEdgeCases:
     """Test token endpoint edge cases: malformed data, single-use codes, credentials-as-dict."""
 
-    def test_token_deletes_code_on_use(self):
-        """Auth code is single-use — delete_auth_code must be called."""
+    def test_custom_token_requires_completed_provider_sign_in(self, monkeypatch):
+        import asyncio
+
+        monkeypatch.setenv('FIREBASE_API_KEY', 'test-key')
+        response = MagicMock(status_code=200)
+        response.json.return_value = {'localId': 'fixture-user'}
+        client = MagicMock(post=AsyncMock(return_value=response))
+        with patch.object(auth_module, 'get_auth_client', return_value=client), patch.object(
+            firebase_auth_stub, 'create_custom_token', create=True
+        ) as mint:
+            with pytest.raises(ValueError, match='did not complete'):
+                asyncio.get_event_loop().run_until_complete(
+                    auth_module._generate_custom_token('google', 'fixture-provider-token')
+                )
+
+            mint.assert_not_called()
+
+    def test_token_consumes_code_atomically(self):
+        """Auth code is single-use — one atomic consume, no get/delete pair."""
         import asyncio
 
         code_data = json.dumps(
@@ -707,9 +842,7 @@ class TestTokenEdgeCases:
         )
         request = MagicMock()
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch(
-            'routers.auth.delete_auth_code'
-        ) as mock_delete:
+        with patch('routers.auth.consume_auth_code', return_value=code_data) as mock_consume:
             asyncio.get_event_loop().run_until_complete(
                 auth_token(
                     request=request,
@@ -719,14 +852,14 @@ class TestTokenEdgeCases:
                     use_custom_token=False,
                 )
             )
-            mock_delete.assert_called_once_with('the-code')
+            mock_consume.assert_called_once_with('the-code')
 
     def test_token_rejects_expired_code(self):
         """Expired/missing code returns 400."""
         import asyncio
 
         request = MagicMock()
-        with patch('routers.auth.get_auth_code', return_value=None):
+        with patch('routers.auth.consume_auth_code', return_value=None):
             with pytest.raises(HTTPException) as exc_info:
                 asyncio.get_event_loop().run_until_complete(
                     auth_token(
@@ -759,7 +892,7 @@ class TestTokenEdgeCases:
         )
         request = MagicMock()
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'):
+        with patch('routers.auth.consume_auth_code', return_value=code_data):
             result = asyncio.get_event_loop().run_until_complete(
                 auth_token(
                     request=request,
@@ -797,7 +930,7 @@ class TestTokenEdgeCases:
         )
         request = MagicMock()
 
-        with patch('routers.auth.get_auth_code', return_value=code_data), patch('routers.auth.delete_auth_code'), patch(
+        with patch('routers.auth.consume_auth_code', return_value=code_data), patch(
             'routers.auth._generate_custom_token', new_callable=AsyncMock, side_effect=RuntimeError("firebase down")
         ):
             with pytest.raises(HTTPException) as exc_info:

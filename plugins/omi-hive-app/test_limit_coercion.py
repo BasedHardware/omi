@@ -40,6 +40,7 @@ _fastapi.FastAPI = _FastAPI
 _fastapi.HTTPException = Exception
 _fastapi.Request = MagicMock
 _fastapi.Query = lambda *args, **kwargs: None
+_fastapi.Depends = lambda *a, **k: None
 _fastapi.Form = lambda *args, **kwargs: None
 
 _fastapi_responses = types.ModuleType("fastapi.responses")

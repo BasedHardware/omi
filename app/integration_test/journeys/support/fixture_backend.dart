@@ -38,6 +38,10 @@ class JourneyFixtureBackend {
 
   /// Seeded, owned records served by the fixture.
   final List<Map<String, dynamic>> conversations = [];
+
+  /// Manual-merge admission only. Journeys control worker completion/failures
+  /// through the existing seeded rows; no LLM, storage, or push is simulated.
+  String mergeTargetId = 'fixture-new-merge-target';
   final List<Map<String, dynamic>> memories = [];
   final List<Map<String, dynamic>> actionItems = [];
   final List<Map<String, dynamic>> chatSessions = [];
@@ -46,6 +50,11 @@ class JourneyFixtureBackend {
   /// (`ConversationScreenFrameSet`). A conversation without one serves the empty set, as the real
   /// route does for a meeting with no approved frames or with the account setting off.
   final Map<String, Map<String, dynamic>> screenFrameSets = {};
+
+  /// Playback answers by conversation id for `GET /v1/sync/audio/<id>/urls`, in that route's wire
+  /// shape (`audio_files`, `conversation_audio`). Their signed URLs point nowhere: a journey or audit
+  /// that presses Play fakes the native player. A conversation without one answers 404.
+  final Map<String, Map<String, dynamic>> audioUrls = {};
 
   /// Bytes served at `<baseUrl>fixture-images/<name>`: synthetic stand-ins for signed storage URLs.
   final Map<String, List<int>> images = {};
@@ -134,11 +143,30 @@ class JourneyFixtureBackend {
       return;
     }
     // Dynamic id routes before the exact-match switch.
+    if (method == 'DELETE' && path.startsWith('/v3/memories/')) {
+      final id = path.substring('/v3/memories/'.length);
+      final exists = memories.any((row) => row['id'] == id);
+      memories.removeWhere((row) => row['id'] == id);
+      req.response.statusCode = exists ? 200 : 404;
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode({'status': exists ? 'ok' : 'not found'}));
+      await req.response.close();
+      return;
+    }
     if (method == 'PATCH' && path.startsWith('/v3/memories/') && !path.contains('/baseline')) {
       await _handleMemoryEdit(req);
       return;
     }
     if (await _handleScreenFrames(req, method, path)) return;
+    if (method == 'GET' && path.startsWith('/v1/sync/audio/') && path.endsWith('/urls')) {
+      final id = path.substring('/v1/sync/audio/'.length, path.length - '/urls'.length);
+      final answer = audioUrls[id];
+      req.response.statusCode = answer == null ? 404 : 200;
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode(answer ?? {'error': 'no fixture audio', 'id': id}));
+      await req.response.close();
+      return;
+    }
     if (method == 'GET' && path.startsWith('/v1/conversations/')) {
       final id = path.substring('/v1/conversations/'.length).split('/').first;
       final match = conversations.where((c) => c['id'] == id).toList();
@@ -155,6 +183,21 @@ class JourneyFixtureBackend {
     }
 
     switch ('$method $path') {
+      case 'POST /v1/conversations/merge':
+        final body = await _readBody(req);
+        final ids = (body['conversation_ids'] as List).cast<String>();
+        for (final row in conversations.where((row) => ids.contains(row['id']))) {
+          row['status'] = 'merging';
+        }
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode({
+          'status': 'merging',
+          'message': 'Merge started',
+          'conversation_ids': ids,
+          'merged_conversation_id': mergeTargetId
+        }));
+        await req.response.close();
+        return;
       case 'POST /v1/auth/local-dev/custom-token':
         final body = await _readBody(req);
         final uid = body['uid'] as String? ?? fixtureUid;

@@ -5,22 +5,28 @@ import json
 import logging
 import os
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypedDict, cast
 import re
 from urllib.parse import unquote, urlsplit
 
+import grpc
 from google.cloud import firestore
+from google.api_core import exceptions as google_api_exceptions
+from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, ServiceUnavailable
 
+from config.mcp_agents import MUSE_CLIENT_ID, MUSE_REDIRECT_URIS
+from config.mcp_scopes import CONNECTOR_ACCESS_REGISTRY
 from config.mcp_client_ids import is_url_form_client_id
 from config.mcp_resource_urls import canonical_mcp_resource_url, legacy_mcp_resource_url, mcp_resource_urls_match
-from config.mcp_scopes import MCP_FULL_ACCESS_SCOPES
 import database.mcp_cache_integrity as mcp_cache_integrity
 import database.mcp_client_metadata as mcp_client_metadata
 import database.mcp_token_cache as mcp_token_cache
 from database._client import data_plane_db as db
-from database.mcp_auth_read import mcp_auth_read
+from database._client import is_expired_transaction_error
+from database.mcp_auth_read import mcp_auth_client, mcp_auth_read, mcp_auth_rpc_options, mcp_auth_transaction
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.memory_app_key_grants import (
     APP_KEY_MEMORY_GRANT_DOC_ID,
@@ -28,6 +34,7 @@ from database.memory_app_key_grants import (
     MCP_CONSUMER,
     build_app_key_scope_grant_contract_state,
 )
+from utils.mcp_scopes import MCP_SUPPORTED_SCOPES
 
 PRODUCTION_MCP_RESOURCE_URL = "https://api.omi.me/v1/mcp"
 # Omi Beta intentionally serves MCP data from dev while retaining the production
@@ -45,20 +52,37 @@ DEFAULT_CLAUDE_CLIENT_ID = os.getenv("MCP_OAUTH_CLAUDE_CLIENT_ID", "omi-claude-p
 DEFAULT_CLAUDE_CLIENT_NAME = os.getenv("MCP_OAUTH_CLAUDE_CLIENT_NAME", "Claude")
 DEFAULT_PUBLIC_CLIENT_ID = os.getenv("MCP_OAUTH_PUBLIC_CLIENT_ID", "omi-mcp-public")
 DEFAULT_PUBLIC_CLIENT_NAME = os.getenv("MCP_OAUTH_PUBLIC_CLIENT_NAME", "Omi MCP Public")
-SUPPORTED_SCOPES = MCP_FULL_ACCESS_SCOPES
+SUPPORTED_SCOPES = MCP_SUPPORTED_SCOPES
 ACCESS_TOKEN_TTL_SECONDS = int(os.getenv("MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS", "3600"))
 AUTH_CODE_TTL_SECONDS = int(os.getenv("MCP_OAUTH_AUTH_CODE_TTL_SECONDS", "600"))
 REFRESH_TOKEN_TTL_DAYS = int(os.getenv("MCP_OAUTH_REFRESH_TOKEN_TTL_DAYS", "365"))
+MCP_OAUTH_REPLAY_GRACE_SECONDS = int(os.getenv("MCP_OAUTH_REPLAY_GRACE_SECONDS", "120"))
+# Grace bounds the WINDOW of benign concurrent replays; this bounds the COUNT.
+# A replayed refresh token may mint at most this many replacement pairs before
+# the grant is treated as hostile and revoked (replay replay-detection).
+MCP_OAUTH_REPLAY_REISSUE_LIMIT = int(os.getenv("MCP_OAUTH_REPLAY_REISSUE_LIMIT", "2"))
 PKCE_ALLOWED_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
 SUPPORTED_TOKEN_AUTH_METHODS = ["client_secret_post", "none"]
-PUBLIC_CHATGPT_CLIENT_IDS = {"omi-chatgpt-prod", "omi-chatgpt-dev"}
+PUBLIC_CHATGPT_CLIENT_IDS = set(CONNECTOR_ACCESS_REGISTRY["chatgpt"]["client_ids"])
+# Read scopes the first-party ChatGPT directory experience assumes a ChatGPT
+# grant carries (served to clients by the connector-access contract). ChatGPT's
+# directory authorization flow requests only ``memories.read``, which would
+# leave every grant below this floor and the app's screens permanently showing
+# "Needs more access", so narrow explicit requests from these clients are
+# widened to the floor at scope-normalization time.
+CHATGPT_READ_SCOPE_FLOOR = frozenset(CONNECTOR_ACCESS_REGISTRY["chatgpt"]["required_scopes"])
 PRODUCTION_CROSS_PLANE_CLIENT_IDS = {"omi-chatgpt-prod", "omi-claude-prod"}
 CHATGPT_CONNECTOR_REDIRECT_URI_PREFIX = "https://chatgpt.com/connector/oauth/"
 CLAUDE_CONNECTOR_REDIRECT_URI = "https://claude.ai/api/mcp/auth_callback"
+MUSE_CLIENT_NAME = "Muse (Meta)"
 
 
 class AccountDeletionAccessBlocked(RuntimeError):
     """Raised when an OAuth write loses the deletion-admission race."""
+
+
+class RefreshRotationUnavailable(RuntimeError):
+    """Refresh rotation exhausted its transient Firestore retry budget."""
 
 
 logger = logging.getLogger(__name__)
@@ -249,6 +273,23 @@ def _default_claude_client() -> Dict[str, Any]:
     }
 
 
+def _muse_client() -> Dict[str, Any]:
+    """Muse asks the person for a client ID and has no metadata document, so
+    Omi pre-registers it: public PKCE, Meta's callback only, read scopes only."""
+    return {
+        "id": MUSE_CLIENT_ID,
+        "name": MUSE_CLIENT_NAME,
+        "registration_mode": "builtin_agent",
+        "allowed_redirect_uris": list(MUSE_REDIRECT_URIS),
+        "allowed_redirect_uri_prefixes": [],
+        "allowed_resources": [MCP_RESOURCE_URL],
+        "allowed_scopes": list(CONNECTOR_ACCESS_REGISTRY["muse"]["default_scopes"]),
+        "token_endpoint_auth_method": "none",
+        "client_secret_hash": "",
+        "disabled_at": None,
+    }
+
+
 def _public_redirect_uris() -> List[str]:
     return _csv_env("MCP_OAUTH_PUBLIC_REDIRECT_URIS") or _csv_env("MCP_OAUTH_CHATGPT_REDIRECT_URIS")
 
@@ -322,6 +363,11 @@ def get_client(client_id: str) -> Optional[Dict[str, Any]]:
         return _finalize_client(url_client)
     client: Optional[Dict[str, Any]] = None
     doc = db.collection("mcp_oauth_clients").document(client_id).get()
+    # The Muse document created for its first live test predates the built-in
+    # client; once it is disabled, the built-in client takes over instead of
+    # leaving Muse without a client.
+    if doc.exists and client_id == MUSE_CLIENT_ID and _typed_doc(doc).get("disabled_at"):
+        return _finalize_client(_muse_client())
     if doc.exists:
         data: Dict[str, Any] = _typed_doc(doc)
         data.setdefault("id", client_id)
@@ -342,6 +388,8 @@ def get_client(client_id: str) -> Optional[Dict[str, Any]]:
             client = _default_claude_client()
         elif client_id == DEFAULT_PUBLIC_CLIENT_ID:
             client = _default_public_client()
+        elif client_id == MUSE_CLIENT_ID:
+            client = _muse_client()
         else:
             client = _builtin_public_chatgpt_client(client_id)
     return _finalize_client(client)
@@ -404,10 +452,39 @@ def _redirect_uri_matches_prefix(redirect_uri: str, prefix: str) -> bool:
     return redirect_path == prefix_path or redirect_path.startswith(prefix_path + "/")
 
 
+def _loopback_redirect_matches(redirect_uri: str, registered: str) -> bool:
+    """RFC 8252 section 7.3: a native app's loopback redirect may use any port.
+
+    Claude Code and Codex register ``http://localhost/callback`` and then
+    listen on a random port, so only scheme, host, path and query must match.
+    Applies only when both URIs are plain-HTTP loopback addresses.
+    """
+    try:
+        got = urlsplit(redirect_uri)
+        want = urlsplit(registered)
+        got.port
+        want.port
+    except ValueError:
+        return False
+    if got.scheme != "http" or want.scheme != "http":
+        return False
+    if got.username or got.password or want.username or want.password or got.fragment:
+        return False
+    got_host = (got.hostname or "").lower()
+    if not got_host or got_host != (want.hostname or "").lower():
+        return False
+    if not mcp_client_metadata.is_native_loopback_host(got_host):
+        return False
+    return got.path == want.path and got.query == want.query
+
+
 def validate_redirect_uri(client: Dict[str, Any], redirect_uri: str) -> bool:
     if urlsplit(redirect_uri).fragment:
         return False
-    if redirect_uri in set(client.get("allowed_redirect_uris") or []):
+    registered = list(client.get("allowed_redirect_uris") or [])
+    if redirect_uri in set(registered):
+        return True
+    if any(_loopback_redirect_matches(redirect_uri, uri) for uri in registered):
         return True
     return any(
         _redirect_uri_matches_prefix(redirect_uri, prefix)
@@ -419,6 +496,25 @@ def validate_resource(client: Dict[str, Any], resource: str) -> bool:
     return any(mcp_resource_urls_match(allowed, resource) for allowed in list(client.get("allowed_resources") or []))
 
 
+def client_id_is_first_party_chatgpt(client_id: object) -> bool:
+    """True for the first-party ChatGPT directory client ids (prod and dev)."""
+    return isinstance(client_id, str) and client_id in PUBLIC_CHATGPT_CLIENT_IDS
+
+
+def implied_client_scopes(client_id: object) -> frozenset[str]:
+    """Scopes every grant held by ``client_id`` carries, regardless of what it requested.
+
+    First-party ChatGPT grants carry the standard read floor. Grants approved
+    before the floor existed (memories.read only) are upgraded on their next
+    refresh by ``rotate_refresh_token``, so raising the floor here upgrades
+    every live ChatGPT grant within one access-token lifetime, with no
+    reconnect. Write and opt-in scopes are never implied.
+    """
+    if client_id_is_first_party_chatgpt(client_id):
+        return CHATGPT_READ_SCOPE_FLOOR.intersection(SUPPORTED_SCOPES)
+    return frozenset()
+
+
 def normalize_scopes(scope: Optional[str], client: Optional[Dict[str, Any]] = None) -> List[str]:
     allowed = set((client or {}).get("allowed_scopes") or SUPPORTED_SCOPES).intersection(SUPPORTED_SCOPES)
     requested = [item for item in (scope or "").split(" ") if item]
@@ -428,6 +524,16 @@ def normalize_scopes(scope: Optional[str], client: Optional[Dict[str, Any]] = No
     scopes = requested or sorted(item for item in allowed if item.endswith(".read"))
     if not scopes or any(item not in allowed for item in scopes):
         raise ValueError("Unsupported scope requested")
+    # First-party ChatGPT directory clients request only ``memories.read`` while
+    # the Connect-an-Agent screens and the hosted tool registry expect the
+    # standard read set (conversations, action items, goals), so every
+    # authorization from these clients carries the read floor regardless of how
+    # narrow the request was: the user approves the widened list on the consent
+    # screen, and re-connecting can actually upgrade an older narrow grant.
+    # Write and opt-in scopes are never implied here — only an explicit request
+    # seen at consent grants those.
+    if client_id_is_first_party_chatgpt((client or {}).get("id", "")):
+        scopes = sorted(set(scopes) | (set(allowed) & CHATGPT_READ_SCOPE_FLOOR))
     return sorted(set(scopes))
 
 
@@ -467,8 +573,9 @@ def _grant_write(
     return ref, existing, data
 
 
-def _oauth_memory_grant_ref(uid: str) -> Any:
-    return db.collection(f"users/{uid}/{APP_KEY_MEMORY_GRANTS_COLLECTION}").document(APP_KEY_MEMORY_GRANT_DOC_ID)
+def _oauth_memory_grant_ref(uid: str, *, firestore_client: Any = None) -> Any:
+    client = firestore_client or db
+    return client.collection(f"users/{uid}/{APP_KEY_MEMORY_GRANTS_COLLECTION}").document(APP_KEY_MEMORY_GRANT_DOC_ID)
 
 
 def _oauth_memory_grant_contract(grant: Dict[str, Any]) -> Dict[str, Any]:
@@ -584,15 +691,25 @@ def _create_oauth_memory_grant_if_absent(
 
 def _ensure_oauth_memory_grant(grant: Dict[str, Any]) -> bool:
     """Create a missing OAuth memory grant without changing control-plane state."""
-    grant_ref = _oauth_memory_grant_ref(cast(str, grant["uid"]))
-    transaction = db.transaction()
+    client = mcp_auth_client() or db
+    grant_ref = _oauth_memory_grant_ref(cast(str, grant["uid"]), firestore_client=client)
+    transaction = client.transaction()
 
     @_typed_transactional
     def _create(transaction: Any) -> bool:
-        snapshot = grant_ref.get(transaction=transaction)
+        snapshot = grant_ref.get(transaction=transaction, **mcp_auth_rpc_options())
         return _create_oauth_memory_grant_if_absent(transaction, grant_ref, snapshot, grant)
 
-    return _create(transaction)
+    with mcp_auth_transaction(client):
+        try:
+            return _create(transaction)
+        except ValueError as error:
+            # The SDK can mask a failed begin with "no transaction to roll back",
+            # or wrap an exhausted Aborted retry in ValueError.
+            cause = error.__cause__ or error.__context__
+            if isinstance(cause, (google_api_exceptions.GoogleAPIError, TimeoutError, ConnectionError, grpc.RpcError)):
+                raise ServiceUnavailable("OAuth memory grant transaction unavailable") from error
+            raise
 
 
 def _grant_document_id(uid: str, client_id: str, resource: str) -> str:
@@ -888,7 +1005,8 @@ def _token_pair_response(access_token: str, refresh_token: str, scopes: List[str
 def get_active_grant(grant_id: str) -> Optional[Dict[str, Any]]:
     if not grant_id.strip():
         return None
-    doc = mcp_auth_read(db.collection("mcp_oauth_grants").document(grant_id))
+    client = mcp_auth_client() or db
+    doc = mcp_auth_read(client.collection("mcp_oauth_grants").document(grant_id))
     if not doc.exists:
         return None
     data: Dict[str, Any] = _typed_doc(doc)
@@ -975,7 +1093,10 @@ def _validated_access_token_identity(
 
 
 def _record_grant_last_used(grant_id: str) -> None:
-    db.collection("mcp_oauth_grants").document(grant_id).set({"last_used_at": _now()}, merge=True)
+    client = mcp_auth_client() or db
+    client.collection("mcp_oauth_grants").document(grant_id).set(
+        {"last_used_at": _now()}, merge=True, **mcp_auth_rpc_options()
+    )
 
 
 def validate_access_token(access_token: str, resource: str = MCP_RESOURCE_URL) -> Optional[Dict[str, Any]]:
@@ -1002,7 +1123,8 @@ def validate_access_token(access_token: str, resource: str = MCP_RESOURCE_URL) -
         # A cache hit performs zero Firestore work — no token read, no memory
         # grant, and no last_used_at write.
         return cached
-    doc = mcp_auth_read(db.collection("mcp_oauth_access_tokens").document(hash_secret(access_token)))
+    client = mcp_auth_client() or db
+    doc = mcp_auth_read(client.collection("mcp_oauth_access_tokens").document(hash_secret(access_token)))
     if not doc.exists:
         return None
     data: Dict[str, Any] = _typed_doc(doc)
@@ -1045,15 +1167,23 @@ def validate_access_token(access_token: str, resource: str = MCP_RESOURCE_URL) -
 
 
 def rotate_refresh_token(
-    refresh_token: str, client_id: str, resource: Optional[str], scope: Optional[str] = None
+    refresh_token: str,
+    client_id: str,
+    resource: Optional[str],
+    scope: Optional[str] = None,
+    *,
+    on_outcome: Optional[Callable[[str], None]] = None,
 ) -> Optional[Dict[str, Any]]:
+    """Rotate atomically; report a committed outcome without coupling to metrics."""
     ref = db.collection("mcp_oauth_refresh_tokens").document(hash_secret(refresh_token))
-    transaction = db.transaction()
     replay_grant_id: Optional[str] = None
+    grace_grant_id: Optional[str] = None
 
     @_typed_transactional
     def _rotate(transaction: Any) -> Optional[Dict[str, Any]]:
-        nonlocal replay_grant_id
+        nonlocal replay_grant_id, grace_grant_id
+        # A failed commit must not leak its outcome into the next attempt.
+        replay_grant_id = grace_grant_id = None
         doc = ref.get(transaction=transaction)
         if not doc.exists:
             return None
@@ -1077,24 +1207,43 @@ def rotate_refresh_token(
         ):
             return None
         grant.setdefault("id", data.get("grant_id"))
+        replay_grace = False
         if data.get("used_at") or data.get("replaced_by"):
-            replay_grant_id = data.get("grant_id")
-            # Record replay intent only. The grant and token revoke writes
-            # happen in ``revoke_grant`` AFTER its mandatory Redis marker, so
-            # a Redis outage propagates as an error and every retry of the
-            # used refresh token re-enters this branch — the token family can
-            # never end up Firestore-revoked while a cached access token
-            # survives without a marker.
-            transaction.set(ref, {"replay_detected_at": now}, merge=True)
-            return None
+            used_at = data.get("used_at")
+            replay_grace = (
+                isinstance(used_at, datetime) and 0 <= (now - used_at).total_seconds() <= MCP_OAUTH_REPLAY_GRACE_SECONDS
+            )
+            if replay_grace and int(data.get("replay_reissue_count") or 0) >= MCP_OAUTH_REPLAY_REISSUE_LIMIT:
+                # The window bounds duration; this bound caps how many durable
+                # pairs one replayed token can mint before the grant is treated
+                # as hostile and revoked.
+                replay_grace = False
+            if not replay_grace:
+                replay_grant_id = data.get("grant_id")
+                # Record intent only. Revoke AFTER the mandatory Redis marker
+                # so an outage cannot leave a cached token on a revoked grant.
+                transaction.set(ref, {"replay_detected_at": now}, merge=True)
+                return None
+        # Server-side scope upgrade: a grant from a client with implied scopes
+        # (first-party ChatGPT's read floor) that predates them gains them here,
+        # on the grant and on the rotated token family, so older narrow grants
+        # get the full read set without the user reconnecting.
+        implied = implied_client_scopes(client_id)
+        family_scopes = set(data.get("scopes") or []) | implied
+        grant_scopes = set(grant.get("scopes") or [])
         try:
             requested_scopes: List[str] = (
-                normalize_scopes(scope, {"allowed_scopes": data.get("scopes")}) if scope else data.get("scopes") or []
+                normalize_scopes(scope, {"allowed_scopes": sorted(family_scopes)}) if scope else sorted(family_scopes)
             )
         except ValueError:
             return None
-        if not set(requested_scopes).issubset(set(data.get("scopes") or [])):
+        requested_scopes = sorted(set(requested_scopes) | implied)
+        if not set(requested_scopes).issubset(family_scopes):
             return None
+        if not implied.issubset(grant_scopes):
+            upgraded_grant_scopes = sorted(grant_scopes | implied)
+            grant["scopes"] = upgraded_grant_scopes
+            transaction.set(grant_ref, {"scopes": upgraded_grant_scopes, "scopes_upgraded_at": now}, merge=True)
         (
             access_token,
             new_refresh_token,
@@ -1106,13 +1255,64 @@ def rotate_refresh_token(
         ) = _build_token_pair_writes(grant, requested_scopes, data.get("token_family_id"))
         transaction.set(access_ref, access_data)
         transaction.set(refresh_ref, refresh_data)
-        transaction.update(ref, {"used_at": now, "replaced_by": hash_secret(new_refresh_token)})
+        if replay_grace:
+            # Keep the original used_at: repeated reissues never extend grace.
+            # Increment the per-source-token reissue count in the same
+            # transaction so concurrent replays cannot each stay under the cap.
+            transaction.set(
+                ref,
+                {"replayed_at": now, "replay_reissue_count": int(data.get("replay_reissue_count") or 0) + 1},
+                merge=True,
+            )
+            grace_grant_id = data.get("grant_id")
+        else:
+            transaction.update(ref, {"used_at": now, "replaced_by": hash_secret(new_refresh_token)})
         transaction.set(grant_ref, {"last_used_at": now}, merge=True)
         return _token_pair_response(access_token, new_refresh_token, requested_scopes)
 
-    token_pair: Optional[Dict[str, Any]] = _rotate(transaction)
+    # Typed-unbound fix: every loop exit either breaks with a result or re-raises,
+    # so None can never actually flow out of the retry loop.
+    token_pair: Optional[Dict[str, Any]] = None
+    for attempt in range(3):
+        try:
+            # Disable the SDK's same-transaction Aborted retries; this boundary
+            # owns the three-attempt budget and always starts a fresh object.
+            token_pair = _rotate(db.transaction(max_attempts=1))
+            break
+        except (InvalidArgument, Aborted, ServiceUnavailable, DeadlineExceeded, ValueError) as error:
+            # Firestore wraps exhausted Aborted commits in ValueError.
+            transient = error.__cause__ if isinstance(error, ValueError) else error
+            if not (
+                (transient is not None and is_expired_transaction_error(transient))
+                or isinstance(transient, (Aborted, ServiceUnavailable, DeadlineExceeded))
+            ):
+                raise
+            if attempt == 2:
+                raise RefreshRotationUnavailable("MCP OAuth refresh rotation unavailable") from error
+            logger.warning(
+                "MCP OAuth refresh rotation retry attempt=%d error=%s", attempt + 1, type(transient).__name__
+            )
+            time.sleep((0.1, 0.3)[attempt])
+    outcome = "rotated" if token_pair else "invalid"
     if replay_grant_id:
+        # Grant document ids embed uid and client ids can embed account data;
+        # log stable hashes for correlation without identifying material.
+        logger.warning(
+            "MCP OAuth refresh replay revoke client_id=%s grant_id=%s",
+            hash_secret(str(client_id))[:16],
+            hash_secret(replay_grant_id)[:16],
+        )
         revoke_grant(replay_grant_id, replay_detected=True)
+        outcome = "replay_revoked"
+    elif grace_grant_id:
+        logger.warning(
+            "MCP OAuth refresh replay grace reissue client_id=%s grant_id=%s",
+            hash_secret(str(client_id))[:16],
+            hash_secret(grace_grant_id)[:16],
+        )
+        outcome = "replay_grace_reissued"
+    if on_outcome is not None:
+        on_outcome(outcome)
     return token_pair
 
 
@@ -1156,6 +1356,13 @@ def list_user_grants(uid: str) -> List[Dict[str, Any]]:
         current = deduped[existing_index]
         if _grant_is_revoked(current) and not _grant_is_revoked(grant):
             deduped[existing_index] = grant
+    for grant in deduped:
+        # A live grant's next token carries its client's implied read floor
+        # (``rotate_refresh_token``), so list it that way: a stored grant that
+        # predates a wider floor is not "missing" access a reconnect must add.
+        implied = implied_client_scopes(grant.get("client_id"))
+        if implied and not _grant_is_revoked(grant):
+            grant["scopes"] = sorted(set(grant.get("scopes") or []) | implied)
     deduped.sort(key=_grant_recency_key, reverse=True)
     return deduped
 

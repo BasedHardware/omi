@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "FC-qualified-image-digest-carries-no-source-identity",
+  "family": "identity-qualifier",
+  "violated_contract": "An image a release qualification publishes as deployable must carry its own source revision, and the qualification must prove that label on the pushed immutable digest. A qualified digest with no source label can still be deployed, but an admission that works from the digest alone cannot bind the running artifact to a commit, so it refuses the candidate the qualification already passed: on 2026-12-08 production image admission returned qualified_pusher_image_unavailable for sha256:14854afe12d3ca2d7074fdd345d7d8f270634096b612dbb0082a0c14364b5b15 from b07ef11b9ba921cceabb75855c1afe0c7c947ffc while the development qualification for that exact source and digest had succeeded.",
+  "canonical_prevention": "Stamp org.opencontainers.image.revision with the full checked-out source SHA at build time (docker build --label), then read the label back from repository@digest before any deployment or qualification receipt is recorded. A missing label, a null or empty label, a truncated SHA, another commit, or a mutable tag in place of a digest fails the lane closed, and focused tests cover each refusal.",
+  "canonical_prevention_artifact": [
+    ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
+    "backend/scripts/verify_pusher_image_revision_label.py",
+    "backend/tests/unit/test_verify_pusher_image_revision_label.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
+    ".github/workflows/gcp_backend_pusher.yml",
+    "backend/scripts/verify_pusher_image_revision_label.py",
+    "backend/tests/unit/test_verify_pusher_image_revision_label.py"
+  ],
+  "status": "open"
+}

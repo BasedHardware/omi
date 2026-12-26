@@ -37,6 +37,8 @@ def cleanup():
 def test_concurrent_reviews_do_not_clobber_each_other():
     _skip_if_no_redis()
     n = 25
+    # The script never creates a missing key (the caller rebuilds it from Firestore), so seed it.
+    r.set(f"plugins:{APP_ID}:reviews", "{}")
     barrier = threading.Barrier(n)
 
     def write(i):
@@ -63,3 +65,11 @@ def test_legacy_unparseable_value_is_treated_as_empty_not_raised():
 
     reviews = get_app_reviews(APP_ID)
     assert reviews == {"uid-b": {"score": 5, "review": "new"}}
+
+
+def test_a_missing_key_is_not_created_by_the_merge():
+    _skip_if_no_redis()
+
+    assert set_app_review_cache(APP_ID, "uid-b", {"score": 5, "review": "new"}) == 0
+
+    assert r.get(f"plugins:{APP_ID}:reviews") is None
