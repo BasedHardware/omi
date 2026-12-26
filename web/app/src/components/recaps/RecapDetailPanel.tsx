@@ -432,7 +432,7 @@ export function RecapDetailPanel({
       <div className="flex h-full flex-col bg-bg-secondary">
         <div className="flex flex-1 items-center justify-center">
           {loadFailed ? (
-            <LoadError what="This recap" onRetry={() => setAttempt((n) => n + 1)} />
+            <LoadError what="this recap" onRetry={() => setAttempt((n) => n + 1)} />
           ) : (
             <p className="text-text-tertiary">Recap not found</p>
           )}

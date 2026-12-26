@@ -616,17 +616,24 @@ function PrivacySection({
   recording: PrivacySetting;
   training: PrivacySetting;
 }) {
+  const unread = [recording, training].filter((setting) => setting.value === null);
   return (
     <div className="space-y-6">
       <Card>
-        {recording.value === null ? (
+        {unread.length > 0 && (
           <LoadError
-            what="Store Recordings"
-            onRetry={recording.read}
-            retrying={recording.reading}
-            className="mb-4"
+            what={
+              unread.length === 2
+                ? 'these settings'
+                : recording.value === null
+                ? 'Store Recordings'
+                : 'Training Data'
+            }
+            onRetry={() => unread.forEach((setting) => void setting.read())}
+            retrying={unread.some((setting) => setting.reading)}
           />
-        ) : (
+        )}
+        {recording.value !== null && (
           <SettingRow
             label="Store Recordings"
             description="Allow storing audio recordings for improved accuracy"
@@ -640,13 +647,7 @@ function PrivacySection({
           </SettingRow>
         )}
 
-        {training.value === null ? (
-          <LoadError
-            what="Training Data"
-            onRetry={training.read}
-            retrying={training.reading}
-          />
-        ) : (
+        {training.value !== null && (
           <SettingRow
             label="Training Data"
             description="Help improve Omi by contributing anonymous usage data"

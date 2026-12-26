@@ -71,7 +71,7 @@ export default function CaseStatusPage() {
   if (failed) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-bg-primary p-6">
-        <LoadError what="This case" onRetry={() => setAttempt((n) => n + 1)} />
+        <LoadError what="this case" onRetry={() => setAttempt((n) => n + 1)} />
       </div>
     );
   }

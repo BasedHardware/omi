@@ -567,7 +567,7 @@ export function GenerateSummaryButton({
                 {/* Empty state for templates */}
                 {!loading && loadFailed && (
                   <LoadError
-                    what="Templates"
+                    what="templates"
                     onRetry={() => setAttempt((n) => n + 1)}
                     className="m-2"
                   />

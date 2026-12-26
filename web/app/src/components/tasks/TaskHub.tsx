@@ -537,7 +537,7 @@ export function TaskHub() {
 
             {/* Error state */}
             {unknown ? (
-              <LoadError what="Tasks" onRetry={refresh} />
+              <LoadError what="your tasks" onRetry={refresh} />
             ) : (
               error && (
                 <div className="rounded-xl border border-error/20 bg-error/10 p-4 text-sm text-error">

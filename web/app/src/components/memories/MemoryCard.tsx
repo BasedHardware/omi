@@ -168,6 +168,13 @@ export const MemoryCard = memo(function MemoryCard({
     }
   };
 
+  const ownerOnlyMark = (
+    <span className="flex items-center gap-1 whitespace-nowrap text-xs text-text-quaternary">
+      <Lock className="h-3 w-3 flex-shrink-0" aria-hidden />
+      Only you can see this
+    </span>
+  );
+
   return (
     <motion.div
       id={`memory-${memory.id}`}
@@ -294,12 +301,8 @@ export const MemoryCard = memo(function MemoryCard({
             </div>
           )}
 
-          {memory.owner_only && (
-            <p className="mt-1 flex items-center gap-1 text-xs text-text-quaternary">
-              <Lock className="h-3 w-3 flex-shrink-0" aria-hidden />
-              Only you can see this
-            </p>
-          )}
+          {/* While editing there is no metadata row to carry it. */}
+          {isEditing && memory.owner_only && ownerOnlyMark}
 
           {/* Metadata row */}
           {!isEditing && (
@@ -343,6 +346,8 @@ export const MemoryCard = memo(function MemoryCard({
 
               {/* Date and indicators on the right */}
               <div className="flex flex-shrink-0 items-center gap-2">
+                {memory.owner_only && ownerOnlyMark}
+
                 {/* Date */}
                 <span className="whitespace-nowrap text-xs text-text-quaternary">
                   {formatDate(memory.created_at)}

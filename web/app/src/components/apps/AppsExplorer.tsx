@@ -727,7 +727,7 @@ export function AppsExplorer() {
             )}
           </div>
         ) : catalogFailed && popularApps.length === 0 && appGroups.length === 0 ? (
-          <LoadError what="Apps" onRetry={() => setCatalogAttempt((n) => n + 1)} />
+          <LoadError what="apps" onRetry={() => setCatalogAttempt((n) => n + 1)} />
         ) : (
           // Explore view with grouped apps
           <div className="space-y-8 pb-8">

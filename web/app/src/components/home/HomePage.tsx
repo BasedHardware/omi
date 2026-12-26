@@ -284,7 +284,11 @@ export function HomePage() {
                   </header>
 
                   {goalsLoadFailed && !(goalsLoading && goals.length === 0) && (
-                    <LoadError what="Goals" onRetry={refreshGoals} className="mt-4" />
+                    <LoadError
+                      what="your goals"
+                      onRetry={refreshGoals}
+                      className="mt-4"
+                    />
                   )}
                   {goalsLoading && goals.length === 0 ? (
                     <div className="mt-4 space-y-3">
