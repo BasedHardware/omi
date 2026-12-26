@@ -186,9 +186,8 @@ expect about six minutes without claims after every install. A peak of about a m
   `on` the metric is 0 and the rule is quiet. A restart starts the pause anew, so a `workerd` that restarts more than once
   an hour stays below the limit. So do many short pauses, one after the other: compare the claims of a day with the days
   before. With no `workerd` at all there is no metric: then `omi-go-batch-route-age-missing` fires.
-- **Its state is in Grafana, and nobody gets a message.** Like every Go Batch rule it belongs to the Telegram channel
-  "Omi - Services Alerting" and is muted there at all times (`omi-tier-silent`). While `pull` is set, look at the
-  Go-batch group on https://monitor.omi.me/alerting/list. A merge does not create a rule. Someone has to run
+- **Its state is in Grafana.** While `pull` is set, look at the Go-batch group on
+  https://monitor.omi.me/alerting/list. A merge does not create a rule. Someone has to run
   `gh workflow run grafana_dashboard_provisioning.yml --ref main -f environment=prod`, which needs approval and applies
   every rule and dashboard on `main`.
 - To go on sooner, set higher limits the way the trial below sets them. To stop by hand, set `off`.
@@ -271,10 +270,9 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
   `sum(increase(omi_go_audio_saver_sessions_received_total[1h]))`. Left over are sessions that a pod claimed and did not
   start. They stay claimed for 15 minutes and then wait again. `money` (a trial spent its total) and `shutdown` are normal.
   **`time` must stay 0**: a round ends after ten minutes, the longest owed are last in it, and they would be claimed again
-  and again and never saved. `omi-go-session-audio-saver-left-over` fires on it, muted like the rule above. Then lower
+  and again and never saved. `omi-go-session-audio-saver-left-over` fires on it. Then lower
   `AUDIO_CLAIM_LIMIT` in `utils/batch_pipeline/go_session.py` to what one pod saves in ten minutes. A pod that waits for its
-  daily budget runs out of time too: ten minutes pay for $0.21 with one pod and $30 a day. A pod that crashes or is killed
-  counts nothing.
+  daily budget runs out of time too. A pod that crashes or is killed counts nothing.
 - `omi_go_session_audio_chunks_total{outcome="erased"}`, the unsaved share, node count and vendor spend, against the
   preceding comparable window.
 - `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in
