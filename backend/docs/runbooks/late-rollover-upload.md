@@ -74,6 +74,8 @@ in the meantime still has its audio, and a repeated upload would erase the origi
 
 Check `omi_record_wal_handoff_late_rollover_uploads_total{outcome="receipt_near_deletion"}` separately.
 It counts attempts. Some phone versions can retry at every sync. Stop expanding access on the first such refusal.
+Also check `deleted` when an original is missing and `many_conversations` when the marker scan reaches its limit.
+Both can include retries of accepted uploads. A refusal before decoding adds no refused seconds.
 
 On the next retry, match the same owner's committed Go receipt by engine epoch and the digest of
 `late-rollover-v1:{content_id}`. Check the stored originals and their conversation links again. Never log those keys.

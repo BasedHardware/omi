@@ -1532,7 +1532,7 @@ def test_a_deletion_during_the_write_leaves_an_older_original(late, ordinary):
         assert late.originals() == {path: row} and row['metadata']['conversation_ids'] == '["kept"]'
 
 
-def lose_the_answer(case, how):
+def lose_the_answer(case, how, *audio):
     """Go takes the speech, but the request ends in a refusal."""
     admit = case.go.admit
 
@@ -1543,8 +1543,18 @@ def lose_the_answer(case, how):
         raise go_session.GoAdmissionUnavailable('timeout')
 
     case.go.admit = lost
-    assert case.send() == 'admission_refused' and case.response.status_code == 409
+    assert case.send(*audio) == 'admission_refused' and case.response.status_code == 409
     case.claims.clear()
+
+
+@pytest.mark.parametrize('offset', [-2 * HALF_DAY, 44 + HALF_DAY])
+def test_a_receipt_checks_both_ends_of_a_multi_file_upload(late, offset):
+    audio = ((0, voice(30, seed=3)), (40, voice(4, seed=4)))
+    lose_the_answer(late, lambda case: deleted(case, 'elsewhere', offset), *audio)
+    assert len(stored(late)) == 2
+    refused(late, 'receipt_near_deletion', *audio)
+    assert len(late.go.sent) == 1
+    assert len(stored(late)) == 2
 
 
 def test_a_deletion_after_go_took_the_speech_leaves_the_original(late):

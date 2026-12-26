@@ -20,8 +20,8 @@ With the switch `late_rollover_upload` on for an account in Go custody (`to_go` 
    usual allowance.
 
 An upload that Go took before gets the status of its first receipt (`repeated`), but only after every original was read
-back. If one is missing, the files are stored again, unless a conversation that held them was deleted. Then the answer
-is the 409, and the sound does not come back.
+back and the deletion markers were checked again. A deleted link wins over an unrelated nearby marker. Missing
+originals go through the ordinary checks before any new storage. A deletion that blocks storage still returns 409.
 
 After storing, and before any accepting answer, everything is compared again: ownership, deletion, privacy, the switch
 and what is there.
@@ -49,6 +49,11 @@ next. So a file of which the server has nothing is sent, or refused when it is u
 recordings with old sources move to "unclear". Do not compare it with earlier days.
 
 ## Deletion
+
+For an existing receipt with every original present, the retry checks the same marker boundaries for each file.
+It does not repeat the full conversation scan. A directly linked deletion still returns 409 (`deleted`).
+An unlinked marker that could overlap returns 409 (`receipt_near_deletion`) and leaves the originals in place.
+The phone keeps its copy. If a later check excludes overlap, it gets the existing receipt without a new admission.
 
 The phone's clock may have been up to 12 h wrong while it recorded and be right again at the upload. So an upload is
 refused (`deleted`) when anything was deleted that may have been recorded within 12 h of the files, on either side: a
