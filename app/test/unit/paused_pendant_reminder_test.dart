@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/experiments/paused_pendant_reminder.dart';
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
@@ -66,6 +67,24 @@ void main() {
 
   test('this build asks the server for the arm', () {
     expect(ServerExperiments.shown, contains(PausedPendantReminder.enabledFlag));
+  });
+
+  test('a pause that Sign Out leaves in force counts anew for the next account', () async {
+    var now = noon;
+    LegacyPauseWindowStore.clock = () => now;
+    addTearDown(() => LegacyPauseWindowStore.clock = DateTime.now);
+    final prefs = SharedPreferencesUtil();
+    await prefs.setCaptureMuted(true);
+    expect(prefs.pausedSince, noon);
+
+    now = noon.add(const Duration(hours: 20));
+    await clearPreferencesForSignOut();
+    prefs.uid = 'next';
+    expect(prefs.capturePolicy.muted, isTrue);
+    expect(prefs.pausedSince, now);
+    expect(reminder.check(pausedSince: prefs.pausedSince, now: now.add(const Duration(hours: 11))), isFalse);
+    expect(reminder.check(pausedSince: prefs.pausedSince, now: now.add(const Duration(hours: 12))), isTrue);
+    await pumpEventQueue();
   });
 
   test('a pause is enrolled and notified at 12 hours, not a minute before', () async {
