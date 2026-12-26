@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/inboxwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -41,19 +42,22 @@ const (
 // parityCase is a parity-case/v1 file. ExpectGo, when set, replaces Then: an omission the
 // design approved, never a difference found by replay.
 type parityCase struct {
+	Unit  string `json:"unit"`
 	ID    string `json:"id"`
 	Given struct {
-		Objects   map[string]any             `json:"objects"`
-		Providers []modelProvider            `json:"providers"`
-		Variables map[string]string          `json:"env"`
-		Clock     time.Time                  `json:"clock"`
-		Firestore map[string]json.RawMessage `json:"firestore"`
-		Packed    *struct {
+		PriorLookups int                        `json:"prior_case_lookups"`
+		Objects      map[string]any             `json:"objects"`
+		Providers    []modelProvider            `json:"providers"`
+		Variables    map[string]string          `json:"env"`
+		Clock        time.Time                  `json:"clock"`
+		Firestore    map[string]json.RawMessage `json:"firestore"`
+		Packed       *struct {
 			Encoding string `json:"encoding"`
 			Data     []byte `json:"data"`
 			Count    int    `json:"count"`
 		} `json:"firestore_packed"`
 		Redis     map[string]string `json:"redis"`
+		Wake      [][2]string       `json:"wake"`
 		RedisDown bool              `json:"redis_down"`
 	} `json:"given"`
 	When struct {
@@ -81,6 +85,7 @@ type outcome struct {
 // env is what a unit is built from: one emulator project and the test Redis, or an
 // unreachable one when the case has given.redis_down.
 type env struct {
+	UID       string
 	Objects   map[string]any
 	Docs      *docstore.Store
 	Redis     *redisx.Client
@@ -206,16 +211,29 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	// invalidates Python's batch privacy decision cache in Redis.
 	docs.OnPrivacyCommits(privacywindow.New(served, clock.System{}, project, "").Invalidate)
 	emulator := restEmulator{base: "http://" + host, documents: "projects/" + project + "/databases/(default)/documents"}
+	if c.ID == "entity-pages-encoded" {
+		rekeyPage(t, uid, c.Given.Firestore)
+	}
 	emulator.seed(t, c.Given.Firestore)
 	t.Cleanup(func() { deleteOwnerKeys(t, rdb, uid) })
+	var extra []string
+	if c.Unit == "agent-inbox" {
+		extra = inboxKeys(t, rdb, uid, c.Given.Wake)
+		checkInboxFence(t, c)
+	}
 	for key, value := range c.Given.Redis {
 		if _, setErr := rdb.Do(ctx, "SET", key, value); setErr != nil {
 			t.Fatal(setErr)
 		}
 	}
 	fixed := clock.Fixed{T: c.Given.Clock}
-	e := env{Objects: c.Given.Objects, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), Providers: c.Given.Providers, Effects: want.Effects, Variables: c.Given.Variables}
+	e := env{UID: uid, Objects: c.Given.Objects, Docs: docs, Redis: served, Clock: fixed, Log: slog.New(slog.DiscardHandler), Providers: c.Given.Providers, Effects: want.Effects, Variables: c.Given.Variables}
 	deps := apitest.Deps{Gate: markerGate{docs}, Limiter: redisLimiter{served}, ActivityHook: activityHook(e), Clock: fixed}
+	if c.Unit == "agent-inbox" {
+		deps.Fences = []apix.Fence{inboxwire.Fence{}}
+		deps.Auth = make(apix.Authenticators)
+		deps.Auth[apix.AuthMCPKey] = inboxwire.Auth{Docs: docs, Redis: served, Clock: fixed}
+	}
 	for _, option := range options {
 		option(&deps)
 	}
@@ -223,14 +241,31 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid)
+	for range c.Given.PriorLookups {
+		res := httptest.NewRecorder()
+		kit.Handler().ServeHTTP(res, httptest.NewRequestWithContext(ctx, "GET", "/v1/fair-use/case/missing/status", nil))
+		if res.Code != 404 {
+			t.Fatalf("prior case lookup: %d", res.Code)
+		}
+	}
+	before, redisBefore := emulator.dump(t), ownerKeys(ctx, t, rdb, uid, extra...)
 
+	if c.Unit == "agent-inbox" {
+		inboxMarker(t, rdb, redisBefore, want)
+	}
 	started := clock.System{}.Now()
 	got := httptest.NewRecorder()
-	kit.Handler().ServeHTTP(got, request(t, c))
-	redisAfter := ownerKeys(ctx, t, rdb, uid)
+	req := request(t, c)
+	if c.Unit == "agent-inbox" {
+		req = req.WithContext(inboxwire.Scope(req.Context()))
+	}
+	kit.Handler().ServeHTTP(got, req)
+	redisAfter := ownerKeys(ctx, t, rdb, uid, extra...)
 	finished := clock.System{}.Now()
 	after := emulator.dump(t)
+	if c.Unit == "entity-pages" {
+		revealOffers(t, uid, before, after)
+	}
 	in := window{started.Add(-2 * time.Second), finished.Add(2 * time.Second)}
 
 	if strings.HasPrefix(c.ID, "developer-") {
@@ -370,8 +405,9 @@ func sameRedisEntry(t *testing.T, a, b any) bool {
 // opaqueFields are fields holding a fresh random token on each runtime, by collection: a case
 // requires that the token was written, not its bytes.
 var opaqueFields = map[string][]string{
-	"batch_pipeline_privacy/":          {"memo_token"},
-	"/episode_links/home_feed_control": {"generation", "policy_epoch"},
+	"/conversations/chat-first-e2e-capture-v1": {"home_source_version"},
+	"batch_pipeline_privacy/":                  {"memo_token"},
+	"/episode_links/home_feed_control":         {"generation", "policy_epoch"},
 }
 
 // opaqueTokens replaces each such token with one placeholder.

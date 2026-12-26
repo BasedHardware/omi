@@ -73,8 +73,7 @@ func (s *Store) targetPlane(ctx context.Context, call apix.Call, uid supportadmi
 	return plane, nil
 }
 
-// ReadTarget reads deletion and hold on pinned Firestore and only user existence
-// on the resolved target plane.
+// ReadTarget checks the pinned marker. Operator inspections also need hold and existence.
 func (s *Store) ReadTarget(ctx context.Context, call apix.Call, uid supportadmin.TargetUID) (supportadmin.TargetState, error) {
 	if err := call.Err(); err != nil {
 		return supportadmin.TargetState{}, err
@@ -83,17 +82,19 @@ func (s *Store) ReadTarget(ctx context.Context, call apix.Call, uid supportadmin
 	if err != nil {
 		return supportadmin.TargetState{}, err
 	}
-	hold, err := s.legalHold(ctx, uid)
-	if err != nil {
-		return supportadmin.TargetState{}, err
-	}
 	plane, err := s.targetPlane(ctx, call, uid)
 	if err != nil {
 		return supportadmin.TargetState{}, err
 	}
-	exists, err := plane.Owners.Exists(ctx, call, uid)
-	return supportadmin.TargetState{UserExists: exists, OnDataPlane: plane.Docs == s.pinned,
-		DeletionBlocks: docstore.Blocks(marker != nil, marker["wipe_status"]), LegalHoldActive: hold}, err
+	state := supportadmin.TargetState{OnDataPlane: plane.Docs == s.pinned, DeletionBlocks: docstore.Blocks(marker != nil, marker["wipe_status"])}
+	if class := call.Principal().Class; class == apix.AuthAdminKey || class == apix.AuthSupportCaller {
+		state.LegalHoldActive, err = s.legalHold(ctx, uid)
+		if err != nil {
+			return supportadmin.TargetState{}, err
+		}
+		state.UserExists, err = plane.Owners.Exists(ctx, call, uid)
+	}
+	return state, err
 }
 
 func (s *Store) legalHold(ctx context.Context, uid supportadmin.TargetUID) (bool, error) {

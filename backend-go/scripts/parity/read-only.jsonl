@@ -10,6 +10,9 @@
 {"method":"GET","path":"/ready"}
 {"method":"GET","path":"/v1/account/cutover/control"}
 {"method":"GET","path":"/v1/action-items/shared/fixture"}
+{"method":"GET","path":"/v1/admin/fair-use/case/FU-123456789ABC"}
+{"method":"GET","path":"/v1/admin/fair-use/flagged"}
+{"method":"GET","path":"/v1/admin/fair-use/user/uid-test-admin"}
 {"method":"GET","path":"/v1/advice"}
 {"method":"GET","path":"/v1/announcements/all"}
 {"method":"GET","path":"/v1/announcements/changelogs"}

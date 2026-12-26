@@ -1,0 +1,455 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "OMI_ENV_STAGE": "local",
+      "OMI_HARNESS_STATE_ROOT": "../backend-go/parity/port_goldens/harness"
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "dev-harness-chat-prepare-enabled",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6c1e17663bfe4341b412d7a00ff0fcf877b01e82",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "dev-harness.chat-first"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "advanced_seconds": 0,
+      "control_endpoint_mode": "reachable",
+      "expected_shell": "chat_first",
+      "fixture_case": "enabled",
+      "fixture_revision": 1,
+      "materialized_intent_count": 0,
+      "pending_deferral_count": 0,
+      "proactive_intent_count": 1,
+      "ready_intent_count": 1
+    },
+    "cost": {
+      "firestore_deletes": 5,
+      "firestore_reads": 10,
+      "firestore_writes": 10,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "batch_pipeline_privacy/b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "fields": {
+          "memo_schema": {
+            "integerValue": "1"
+          },
+          "memo_token": {
+            "stringValue": "aaae1618f9cf4c858b511321a8f43376"
+          }
+        }
+      },
+      "users/uid-test-w1/action_items/chat-first-e2e-task-v1": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "completed": {
+            "booleanValue": false
+          },
+          "conversation_id": {
+            "stringValue": "chat-first-e2e-capture-v1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "description": {
+            "stringValue": "E2E fixture task"
+          },
+          "goal_id": {
+            "stringValue": "chat-first-e2e-goal-v1"
+          },
+          "id": {
+            "stringValue": "chat-first-e2e-task-v1"
+          },
+          "indent_level": {
+            "integerValue": "0"
+          },
+          "owner": {
+            "stringValue": "user"
+          },
+          "provenance": {
+            "arrayValue": {}
+          },
+          "sort_order": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "transcription:omi"
+          },
+          "status": {
+            "stringValue": "active"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_first_e2e_harness/state": {
+        "fields": {
+          "advanced_seconds": {
+            "integerValue": "0"
+          },
+          "fixture_case": {
+            "stringValue": "enabled"
+          },
+          "fixture_revision": {
+            "integerValue": "1"
+          },
+          "prepared_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_first_proactive_intents/cfi_3c0475a2224e501555bcc69cf26d29dc": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "blocks": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "goal_id": {
+                        "stringValue": "chat-first-e2e-goal-v1"
+                      },
+                      "summary": {
+                        "stringValue": "E2E fixture goal"
+                      },
+                      "type": {
+                        "stringValue": "goalLink"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "task_id": {
+                        "stringValue": "chat-first-e2e-task-v1"
+                      },
+                      "type": {
+                        "stringValue": "taskCard"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "cold_start_sequence_terminal_receipt_id": {
+            "nullValue": null
+          },
+          "cold_start_sequence_terminal_state": {
+            "nullValue": null
+          },
+          "continuity_key": {
+            "stringValue": "daily:chat-first-e2e"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "dead_letter_reason": {
+            "nullValue": null
+          },
+          "delivered_at": {
+            "nullValue": null
+          },
+          "delivery_state": {
+            "stringValue": "ready"
+          },
+          "fetch_count": {
+            "integerValue": "0"
+          },
+          "first_deferred_at": {
+            "nullValue": null
+          },
+          "intent_id": {
+            "stringValue": "cfi_3c0475a2224e501555bcc69cf26d29dc"
+          },
+          "last_deferral_at": {
+            "nullValue": null
+          },
+          "last_fetched_at": {
+            "nullValue": null
+          },
+          "last_rejection_at": {
+            "nullValue": null
+          },
+          "last_rejection_code": {
+            "nullValue": null
+          },
+          "materialization_attempts": {
+            "integerValue": "0"
+          },
+          "materialization_receipt_id": {
+            "nullValue": null
+          },
+          "requeue_count": {
+            "integerValue": "0"
+          },
+          "source": {
+            "stringValue": "daily_opener"
+          },
+          "subject": {
+            "mapValue": {
+              "fields": {
+                "id": {
+                  "stringValue": "chat-first-e2e-goal-v1"
+                },
+                "kind": {
+                  "stringValue": "goal"
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-w1/conversations/chat-first-e2e-capture-v1": {
+        "fields": {
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "data_protection_level": {
+            "stringValue": "standard"
+          },
+          "discarded": {
+            "booleanValue": false
+          },
+          "finished_at": {
+            "timestampValue": "2026-01-02T02:59:05Z"
+          },
+          "home_content_invalidated": {
+            "booleanValue": false
+          },
+          "home_source_version": {
+            "stringValue": "9e25de38cfad471e92bee68708bbe876"
+          },
+          "id": {
+            "stringValue": "chat-first-e2e-capture-v1"
+          },
+          "relevance_decision": {
+            "mapValue": {
+              "fields": {
+                "decided_by": {
+                  "stringValue": "policy"
+                },
+                "reason": {
+                  "stringValue": "fixture_seed_default"
+                },
+                "rules_version": {
+                  "integerValue": "5"
+                },
+                "trigger": {
+                  "stringValue": "fixture_seed"
+                },
+                "verdict": {
+                  "stringValue": "keep"
+                }
+              }
+            }
+          },
+          "source": {
+            "stringValue": "omi"
+          },
+          "started_at": {
+            "timestampValue": "2026-01-02T02:44:05Z"
+          },
+          "status": {
+            "stringValue": "completed"
+          },
+          "structured": {
+            "mapValue": {
+              "fields": {
+                "title": {
+                  "stringValue": "E2E fixture capture"
+                }
+              }
+            }
+          },
+          "transcript_segments": {
+            "arrayValue": {}
+          }
+        }
+      },
+      "users/uid-test-w1/episode_links/chat-first-e2e-capture-v1": {
+        "fields": {
+          "home_dirty": {
+            "booleanValue": true
+          }
+        }
+      },
+      "users/uid-test-w1/episode_links/home_feed_control": {
+        "fields": {
+          "generation": {
+            "stringValue": "88b90c41be2e488b9131b2c8abe0d499"
+          },
+          "ready": {
+            "booleanValue": false
+          }
+        }
+      },
+      "users/uid-test-w1/goals/chat-first-e2e-goal-v1": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "desired_outcome": {
+            "stringValue": "Validate the Chat-first fixture loop"
+          },
+          "focus_rank": {
+            "integerValue": "0"
+          },
+          "goal_id": {
+            "stringValue": "chat-first-e2e-goal-v1"
+          },
+          "horizon_at": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "chat-first-e2e-goal-v1"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "latest_progress_sequence": {
+            "integerValue": "0"
+          },
+          "metric": {
+            "nullValue": null
+          },
+          "source": {
+            "stringValue": "user"
+          },
+          "status": {
+            "stringValue": "focused"
+          },
+          "success_criteria": {
+            "arrayValue": {}
+          },
+          "title": {
+            "stringValue": "E2E fixture goal"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "why_it_matters": {
+            "nullValue": null
+          }
+        }
+      },
+      "users/uid-test-w1/goals/chat-first-e2e-secondary-goal-v1": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "desired_outcome": {
+            "stringValue": "Validate the Chat-first fixture loop"
+          },
+          "focus_rank": {
+            "nullValue": null
+          },
+          "goal_id": {
+            "stringValue": "chat-first-e2e-secondary-goal-v1"
+          },
+          "horizon_at": {
+            "nullValue": null
+          },
+          "id": {
+            "stringValue": "chat-first-e2e-secondary-goal-v1"
+          },
+          "is_active": {
+            "booleanValue": true
+          },
+          "latest_progress_sequence": {
+            "integerValue": "0"
+          },
+          "metric": {
+            "nullValue": null
+          },
+          "source": {
+            "stringValue": "user"
+          },
+          "status": {
+            "stringValue": "background"
+          },
+          "success_criteria": {
+            "arrayValue": {}
+          },
+          "title": {
+            "stringValue": "E2E fixture next goal"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "why_it_matters": {
+            "nullValue": null
+          }
+        }
+      },
+      "users/uid-test-w1/task_intelligence_control/state": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          },
+          "workflow_mode": {
+            "stringValue": "read"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "batch-privacy-write-window:v1:projects/<project>/databases/(default):b398d575d5afc684507484fd2a2f1ca32ad8e9f13e7aee71dd0e163e77ecaa98": {
+        "ttl": 330,
+        "type": "string",
+        "value": "[<server-timestamp>, null, null]"
+      }
+    },
+    "status": 200
+  },
+  "unit": "dev-harness",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "Content-Type",
+        "application/json"
+      ]
+    ],
+    "json": {
+      "fixture_case": "enabled"
+    },
+    "method": "POST",
+    "path": "/v1/dev-harness/chat-first/prepare",
+    "query": []
+  }
+}

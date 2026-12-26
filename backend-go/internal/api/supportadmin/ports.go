@@ -82,7 +82,6 @@ type Attributes struct {
 	WindowFrom   time.Time
 	WindowTo     time.Time
 	CaseRef      string
-	EventID      string
 	TicketID     string
 }
 
@@ -101,6 +100,7 @@ type AuditFinish struct {
 
 // LegacyAudit keeps the fields consumed by support_audit_log readers.
 type LegacyAudit struct {
+	Email    string
 	ActorUID string
 	Action   string
 	Target   TargetUID
@@ -112,6 +112,10 @@ type LegacyAudit struct {
 type Audit interface {
 	Start(context.Context, apix.Call, AuditStart) (string, error)
 	Finish(context.Context, apix.Call, string, AuditFinish) error
+}
+
+// SupportLog appends a successful Firebase support read to the pinned audit log.
+type SupportLog interface {
 	Legacy(context.Context, apix.Call, LegacyAudit) error
 }
 
@@ -176,8 +180,7 @@ type FairUse interface {
 	CaseEvent(context.Context, apix.Call, TargetUID, string, string, bool) (map[string]any, error)
 }
 
-// ExpiryWriter fences the implicit Slice 1 normalization transaction against the pinned
-// marker, target existence and the exact state version. It returns the winning state.
+// ExpiryWriter applies a fenced restriction merge or a conditional quiet-period update.
 type ExpiryWriter interface {
 	Normalize(context.Context, apix.Call, TargetUID, FairState, map[string]any) (FairState, bool, error)
 }
@@ -196,42 +199,10 @@ type FairMeter interface {
 	Invalidate(context.Context, apix.Call, TargetUID) error
 }
 
-// Feedback reads reports and resolves the owner of an event before context access.
+// Feedback reads reports.
 type Feedback interface {
 	ReportDates(context.Context, apix.Call, int) ([]string, error)
 	Report(context.Context, apix.Call, string) (map[string]any, error)
-	EventOwner(context.Context, apix.Call, string) (string, error)
-}
-
-// ContextQuery names the one event and its optional materialized window.
-type ContextQuery struct {
-	EventID    string
-	ReportDate string
-}
-
-// ChatDecrypt resolves and hydrates the exact event for the fenced owner.
-// It must recheck ownership before following stored pointers, and never persist plaintext.
-type ChatDecrypt interface {
-	FeedbackContext(context.Context, apix.Call, TargetUID, ContextQuery) (FeedbackContext, error)
-}
-
-// FeedbackContext is the response allowlist for hydrated chat.
-type FeedbackContext struct {
-	EventID     string        `json:"event_id"`
-	TargetKind  string        `json:"target_kind"`
-	TargetID    string        `json:"target_id"`
-	Turns       []ContextTurn `json:"turns"`
-	Unavailable []string      `json:"unavailable"`
-}
-
-// ContextTurn is one permitted turn in the chat response.
-type ContextTurn struct {
-	MessageID string    `json:"message_id"`
-	Sender    string    `json:"sender"`
-	CreatedAt time.Time `json:"created_at"`
-	Position  string    `json:"position"`
-	Offset    int       `json:"seconds_from_rated"`
-	Text      string    `json:"text"`
 }
 
 // Diagnostics reads a private ticket index and then an owner-bound bundle.
@@ -283,6 +254,7 @@ type SyncLedger interface {
 
 // Ports are Slice 1's dependencies. A route is staged only with its dependencies.
 type Ports struct {
+	SupportLog    SupportLog
 	Identity      OperatorIdentity
 	Audit         Audit
 	Targets       TargetStates
@@ -293,7 +265,6 @@ type Ports struct {
 	Expiry        ExpiryWriter
 	Meter         FairMeter
 	Feedback      Feedback
-	Chat          ChatDecrypt
 	Diagnostics   Diagnostics
 	Chunks        ChunkPages
 	Ledger        SyncLedger

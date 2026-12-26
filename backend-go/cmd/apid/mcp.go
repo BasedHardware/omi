@@ -13,12 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/inboxwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/mcpoauthstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcprest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	gate "github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 )
 
 const mcpBudget = 5 * time.Second
@@ -38,6 +40,9 @@ type mcpAdmission struct {
 func mcpScope(next func(context.Context, string, string) (context.Context, func(int))) func(context.Context, string, string) (context.Context, func(int)) {
 	return func(ctx context.Context, method, pattern string) (context.Context, func(int)) {
 		ctx, done := next(ctx, method, pattern)
+		if strings.HasPrefix(pattern, "/v1/mcp/voice-inbox") {
+			ctx = inboxwire.Scope(ctx)
+		}
 		if pattern == "/v1/mcp" || pattern == "/v1/mcp/sse" || pattern == mcpoauth.WaitPath {
 			ctx = context.WithValue(ctx, mcpScopeKey{}, &mcpAdmission{started: time.Now(), wait: pattern == mcpoauth.WaitPath})
 		}
@@ -55,6 +60,9 @@ func (b *batch) configureMCPAuth(auth apix.Authenticators, names []string) {
 	if slices.Contains(names, "mcp-hosted") {
 		verifier := b.mcpVerifier()
 		auth[apix.AuthMCPKey], auth[apix.AuthMCPOAuth] = verifier, verifier
+	}
+	if slices.Contains(names, "agent-inbox") {
+		auth[apix.AuthMCPKey] = inboxwire.Auth{Docs: b.docs, Redis: b.redis, Clock: clock.System{}, Other: auth[apix.AuthMCPKey]}
 	}
 }
 

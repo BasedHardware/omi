@@ -78,24 +78,6 @@ func (s *AuditStore) Finish(ctx context.Context, call apix.Call, id string, fini
 	return s.pinned.UpdateExisting(ctx, "support_actions", id, row)
 }
 
-// Legacy keeps the compatibility row on the pinned writer.
-func (s *AuditStore) Legacy(ctx context.Context, call apix.Call, audit supportadmin.LegacyAudit) error {
-	if err := call.Err(); err != nil {
-		return err
-	}
-	now := s.clock.Now().UTC()
-	id, err := s.nextID(now)
-	if err != nil {
-		return err
-	}
-	row := map[string]any{"actor_uid": auditText(audit.ActorUID), "action": audit.Action,
-		"target_uid": auditText(audit.Target.String()), "at": now}
-	if audit.Action == "trace" {
-		row["window_from"], row["window_to"] = audit.From, audit.To
-	}
-	return s.pinned.Create(ctx, "support_audit_log", id, row)
-}
-
 func actionID(now time.Time) (string, error) {
 	var random [16]byte
 	if _, err := rand.Read(random[:]); err != nil {
@@ -115,7 +97,7 @@ func auditAttributes(value supportadmin.Attributes) map[string]any {
 	out := map[string]any{"route": value.Route}
 	for key, candidate := range map[string]string{
 		"target_source": value.TargetSource, "stage": value.Stage, "report_date": value.ReportDate, "window": value.Window,
-		"case_ref": value.CaseRef, "event_id": value.EventID, "ticket_id": value.TicketID,
+		"case_ref": value.CaseRef, "ticket_id": value.TicketID,
 	} {
 		if clean := auditText(candidate); clean != "" {
 			out[key] = clean

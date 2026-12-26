@@ -23,9 +23,6 @@ type endpoint struct {
 
 func inventory() []endpoint {
 	return []endpoint{
-		{"resolve", "POST", "/v1/admin/fair-use/user/{uid}/resolve-event/{event_id}", apix.AuthAdminKey, apix.DomainBilling},
-		{"reset", "POST", "/v1/admin/fair-use/user/{uid}/reset", apix.AuthAdminKey, apix.DomainBilling},
-		{"stage", "POST", "/v1/admin/fair-use/user/{uid}/set-stage", apix.AuthAdminKey, apix.DomainBilling},
 		{"feedback", "POST", "/v1/admin/feedback/reports/{report_date}/generate", apix.AuthAdminKey, apix.DomainChat},
 		{"yesterday", "POST", "/v1/admin/feedback/reports/generate-yesterday", apix.AuthAdminKey, apix.DomainChat},
 		{"bundle", "POST", "/v1/mobile/device-diagnostics", apix.AuthFirebaseUser, apix.DomainSyncAudio},
@@ -54,8 +51,6 @@ func inventory() []endpoint {
 		{"dreamSweep", "POST", "/v2/dream-agent/sweep", apix.AuthInternalOIDC, apix.DomainMemories},
 		{"submit", "POST", "/v2/internal/app-review-config/submissions", apix.AuthSignedToken, apix.DomainApps},
 		{"reviewSweep", "POST", "/v2/app-review-config/sweep", apix.AuthInternalOIDC, apix.DomainApps},
-		{"census", "GET", "/v2/pipeline-ledger/census", apix.AuthInternalOIDC, apix.DomainConversations},
-		{"explain", "GET", "/v2/pipeline-ledger/explain/{conversation_id}", apix.AuthInternalOIDC, apix.DomainConversations},
 		{"retry", "POST", "/v2/summary-auto-retry/sweep", apix.AuthInternalOIDC, apix.DomainConversations},
 		{"prompts", "GET", "/v2/desktop/prompts", apix.AuthFirebaseUser, apix.DomainUserProfile},
 	}
@@ -66,7 +61,7 @@ func Declaration() apix.Unit { return build(nil) }
 
 // Unit requires explicit dependencies. The shell owns credential authentication.
 func Unit(p Ports) (apix.Unit, error) {
-	if p.Clock == nil || p.Store == nil || p.Jobs == nil || p.Storage == nil || p.Reports == nil || p.Support == nil || p.Commands == nil || p.Audit == nil || p.Diagnostics == nil {
+	if p.Clock == nil || p.Store == nil || p.Jobs == nil || p.Storage == nil || p.Reports == nil || p.Inspections == nil || p.Customer == nil || p.Balance == nil || p.Retention == nil || p.Support == nil || p.Commands == nil || p.Audit == nil || p.Diagnostics == nil {
 		return apix.Unit{}, errors.New("adminopstail: incomplete dependencies")
 	}
 	return build(&p), nil
@@ -111,9 +106,6 @@ func (e endpoint) authorized(c apix.Call) bool {
 	}
 	if e.auth == apix.AuthInternalOIDC {
 		scope := "tasks"
-		if strings.Contains(e.path, "pipeline-ledger") {
-			scope = "census"
-		}
 		return slices.Contains(c.Principal().Scopes, scope)
 	}
 	if e.auth == apix.AuthAdminKey {
@@ -181,4 +173,21 @@ func (e endpoint) policy() apix.Policy {
 
 func uploadLimit(name string, maxRequests int) apix.RateLimit {
 	return apix.RateLimit{Name: name, Subject: apix.SubjectUID, Max: maxRequests, Window: time.Hour, Outage: apix.OutageAllow}
+}
+
+// SupportUnit is mounted only by the IAM-protected support service.
+func SupportUnit(p Ports) (apix.Unit, error) {
+	if p.Retention == nil || p.Inspections == nil || p.Customer == nil || p.Balance == nil || p.Store == nil || p.Audit == nil || p.Clock == nil {
+		return apix.Unit{}, errors.New("support: incomplete dependencies")
+	}
+	u := build(&p)
+	u.Name = "support-ops"
+	u.Routes = slices.DeleteFunc(u.Routes, func(r apix.Route) bool {
+		switch r.Pattern {
+		case "/v1/support/retention/{uid}", "/v1/support/health", "/v1/support/credits/{uid}", "/v1/support/holds", "/v1/support/account/{uid}", "/v1/support/held-uploads/{uid}", "/v1/support/account/resolve", "/v1/support/trace/{uid}", "/v1/support/credits/{uid}/revoke", "/v1/support/credits/{uid}/grant":
+			return false
+		}
+		return true
+	})
+	return u, nil
 }

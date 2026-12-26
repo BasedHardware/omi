@@ -18,13 +18,18 @@ import (
 
 // Store reads Review projections from Firestore.
 type Store struct {
-	docs         *docstore.Store
-	clock        clock.Clock
-	codec        crypt.Codec
-	completedDay func(string) bool
-	prepare      PrepareConversation
-	maxReads     int
-	readTime     time.Duration
+	docs          *docstore.Store
+	clock         clock.Clock
+	codec         crypt.Codec
+	completedDay  func(string) bool
+	prepare       PrepareConversation
+	maxReads      int
+	pageLimit     int
+	audience      DreamAudience
+	hideUndecided bool
+	stage         string
+	legacy        []string
+	readTime      time.Duration
 }
 
 // New binds the staged store to the deployment codec and producer's recap cohort.

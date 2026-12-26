@@ -18,6 +18,10 @@
 {"method": "POST", "path": "/v1/action-items/batch", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/action-items/batch-delete", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/action-items/share", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/mcp/voice-inbox", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/mcp/voice-inbox/config", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/mcp/voice-inbox/wait", "python": "served", "records": null}
+{"method": "POST", "path": "/v1/mcp/voice-inbox/{message_id}/ack", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/app-capabilities", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/app-categories", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/app/payment-plans", "python": "served", "records": null}
@@ -79,6 +83,10 @@
 {"method": "POST", "path": "/v2/agent/provision", "python": "served", "records": null}
 {"method": "POST", "path": "/v2/agent/vm/stop-self", "python": "served", "records": null}
 {"method": "GET", "path": "/v2/desktop/prompts", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/dev-harness/chat-first/snapshot", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/dev-harness/chat-first/advance-clock", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/dev-harness/chat-first/prepare", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/dev-harness/daily-summary/seed", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/dev/user/conversations", "python": "served", "records": null}
 {"method": "GET", "path": "/v1/dev/user/conversations/{conversation_id}", "python": "served", "records": null}
 {"method": "DELETE", "path": "/v1/dev/user/goals/{goal_id}", "python": "served", "records": null}
@@ -126,6 +134,12 @@
 {"method": "GET", "path": "/v1/users/me/paywall", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/trial", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/users/me/usage", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/entities/{entity_id}/page", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/admin/fair-use/case/{case_ref}", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/admin/fair-use/flagged", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/admin/fair-use/user/{uid}", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/fair-use/case/{case_ref}/status", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/fair-use/status", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/folders/{folder_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/folders", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/folders/{folder_id}", "python": "served", "records": "get_current_user_uid"}
@@ -189,6 +203,8 @@
 {"method": "HEAD", "path": "/.well-known/oauth-protected-resource/v1/mcp", "python": "served", "records": null}
 {"method": "HEAD", "path": "/.well-known/oauth-protected-resource/v1/mcp/sse", "python": "served", "records": null}
 {"method": "GET", "path": "/v3/memories/review-queue/{review_id}", "python": "served", "records": "get_current_user_uid"}
+{"method": "POST", "path": "/v1/messaging/link-proofs", "python": "served", "records": "get_current_user_uid"}
+{"method": "PATCH", "path": "/v1/messaging/links/{link_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "DELETE", "path": "/v1/phone/numbers/{phone_number_id}", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v1/phone/numbers", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/phone/numbers/verify", "python": "served", "records": "get_current_user_uid"}
@@ -234,6 +250,8 @@
 {"method": "POST", "path": "/v1/candidates/{candidate_id}/reject", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/staged-tasks/migrate", "python": "served", "records": "get_current_user_uid"}
 {"method": "POST", "path": "/v1/staged-tasks/migrate-conversation-items", "python": "served", "records": "get_current_user_uid"}
+{"method": "GET", "path": "/v1/support/lookup", "python": "served", "records": null}
+{"method": "GET", "path": "/v1/support/trace", "python": "served", "records": null}
 {"method": "GET", "path": "/v2/sync-local-files/held-audio", "python": "served", "records": "get_current_user_uid_no_byok_validation"}
 {"method": "POST", "path": "/v2/sync-local-files/receipts/wait", "python": "served", "records": "get_current_user_uid"}
 {"method": "GET", "path": "/v2/sync-local-files/{job_id}", "python": "served", "records": "get_current_user_uid"}

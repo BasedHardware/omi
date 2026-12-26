@@ -1,0 +1,162 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "FAIR_USE_ENABLED": "false"
+    },
+    "firestore": {
+      "users/uid-test-w1/fair_use_events/e1": {
+        "fields": {
+          "case_ref": {
+            "stringValue": "FU-123456789ABC"
+          },
+          "classifier": {
+            "mapValue": {
+              "fields": {
+                "evidence": {
+                  "arrayValue": {
+                    "values": [
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "conversation_id": {
+                              "stringValue": "abc-1"
+                            },
+                            "title": {
+                              "stringValue": "sample"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "mapValue": {
+                          "fields": {
+                            "conversation_id": {
+                              "stringValue": "bad id"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "model": {
+                  "stringValue": "fixture"
+                },
+                "reason": {
+                  "stringValue": "sample"
+                }
+              }
+            }
+          },
+          "created_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          }
+        }
+      },
+      "users/uid-test-w1/fair_use_state/current": {
+        "fields": {
+          "stage": {
+            "stringValue": "restrict"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "fair_use:stage:uid-test-w1": "restrict"
+    }
+  },
+  "id": "fair-use-status-missing-root",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "443cd53e3b0cd1af68cf1c4368b01024f145a01e",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "fair-use.status"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "case_ref": "",
+      "dg_budget": {
+        "daily_limit_ms": 1800000,
+        "exhausted": false,
+        "remaining_ms": 1800000,
+        "resets_at": null,
+        "used_ms": 0
+      },
+      "limits": {
+        "daily_hours": 2.0,
+        "three_day_hours": 8.0,
+        "weekly_hours": 10.0
+      },
+      "message": "Your account is flagged for high non-personal usage. Your transcription is not limited right now. If this continues, cloud transcription may be limited. Contact support at team@basedhardware.com if you believe this is an error. Please quote your case reference when contacting support.",
+      "speech_hours_3day": 0.0,
+      "speech_hours_today": 0.0,
+      "speech_hours_weekly": 0.0,
+      "stage": "throttle",
+      "usage_pct": {
+        "daily": 0.0,
+        "three_day": 0.0,
+        "weekly": 0.0
+      }
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/fair_use_state/current": {
+        "fields": {
+          "restrict_until": {
+            "nullValue": null
+          },
+          "stage": {
+            "stringValue": "throttle"
+          },
+          "stage_entered_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "throttle_until": {
+            "timestampValue": "2026-01-09T03:04:05Z"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "warning_until": {
+            "nullValue": null
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "fair_use:stage:uid-test-w1": null
+    },
+    "status": 200
+  },
+  "unit": "fair-use",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/fair-use/status",
+    "query": []
+  }
+}

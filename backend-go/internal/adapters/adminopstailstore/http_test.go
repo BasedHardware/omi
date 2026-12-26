@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +16,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 type gate struct{ db *docstore.Store }
@@ -37,9 +34,6 @@ type example struct {
 
 func examples() []example {
 	return []example{
-		{"resolve", "POST", "/v1/admin/fair-use/user/TARGET/resolve-event/event1?notes=ok", apix.AuthAdminKey, ``, `resolved`, 200},
-		{"reset", "POST", "/v1/admin/fair-use/user/TARGET/reset", apix.AuthAdminKey, ``, `reset`, 200},
-		{"stage", "POST", "/v1/admin/fair-use/user/TARGET/set-stage?stage=restrict", apix.AuthAdminKey, ``, `restrict`, 200},
 		{"feedback", "POST", "/v1/admin/feedback/reports/2025-12-30/generate", apix.AuthAdminKey, ``, `2025-12-30`, 200},
 		{"yesterday", "POST", "/v1/admin/feedback/reports/generate-yesterday", apix.AuthAdminKey, ``, `2025-12-31`, 200},
 		{"bundle", "POST", "/v1/mobile/device-diagnostics", apix.AuthFirebaseUser, `{"bundle_base64":"eyJzY2hlbWFfdmVyc2lvbiI6Mn0="}`, `0123456789AB`, 201},
@@ -51,16 +45,16 @@ func examples() []example {
 		{"dossier", "GET", "/v1/support/account/fixture-owner", apix.AuthSupportCaller, ``, `unavailable_sections`, 200},
 		{"trace", "GET", "/v1/support/trace/fixture-owner?from=2025-12-30T00:00:00Z&to=2025-12-31T00:00:00Z", apix.AuthSupportCaller, ``, `"truncated":true`, 200},
 		{"conversation", "GET", "/v1/support/conversation/fixture-owner/conv1?customer_consent=true", apix.AuthSupportCaller, ``, `consented`, 200},
-		{"listHolds", "GET", "/v1/support/holds", apix.AuthSupportCaller, ``, `hold list`, 200},
+		{"listHolds", "GET", "/v1/support/holds", apix.AuthSupportCaller, ``, `"holds":[]`, 200},
 		{"holdStatus", "GET", "/v1/support/holds/fixture-owner", apix.AuthSupportCaller, ``, `hold status`, 200},
 		{"place", "POST", "/v1/support/holds/fixture-owner/place", apix.AuthSupportCaller, `{}`, `hold place`, 200},
 		{"release", "POST", "/v1/support/holds/fixture-owner/release", apix.AuthSupportCaller, `{"apply":true,"approval_id":"ok"}`, `hold release`, 200},
 		{"retention", "GET", "/v1/support/retention/fixture-owner?month=2025-12", apix.AuthSupportCaller, ``, `2025-12`, 200},
-		{"credits", "GET", "/v1/support/credits/fixture-owner", apix.AuthSupportCaller, ``, `transcription-credit status`, 200},
-		{"grant", "POST", "/v1/support/credits/fixture-owner/grant", apix.AuthSupportCaller, `{"seconds":90}`, `transcription-credit grant`, 200},
-		{"revoke", "POST", "/v1/support/credits/fixture-owner/revoke", apix.AuthSupportCaller, `{"grant_id":"g"}`, `transcription-credit revoke`, 200},
+		{"credits", "GET", "/v1/support/credits/fixture-owner?namespace=batch_pipeline_dev", apix.AuthSupportCaller, ``, `held_units`, 200},
+		{"grant", "POST", "/v1/support/credits/fixture-owner/grant", apix.AuthSupportCaller, `{"seconds":90,"namespace":"batch_pipeline_dev"}`, `apply_would_refuse`, 200},
+		{"revoke", "POST", "/v1/support/credits/fixture-owner/revoke", apix.AuthSupportCaller, `{"grant_id":"g"}`, `would_revoke`, 200},
 		{"exportAccount", "POST", "/v1/support/dsar/fixture-owner/export", apix.AuthSupportCaller, `{"approval_note_id":"reviewed"}`, `"days":7`, 200},
-		{"uploads", "GET", "/v1/support/held-uploads/fixture-owner", apix.AuthSupportCaller, ``, `held-uploads status`, 200},
+		{"uploads", "GET", "/v1/support/held-uploads/fixture-owner", apix.AuthSupportCaller, ``, `"uploads":[]`, 200},
 		{"cancel", "POST", "/v1/support/held-uploads/fixture-owner/cancel", apix.AuthSupportCaller, `{"job_ids":["a"]}`, `held-uploads cancel`, 200},
 		{"channel", "PUT", "/v1/users/release-channel", apix.AuthFirebaseUser, `{"release_channel":"dev","app_build":7}`, ``, 204},
 		{"runs", "GET", "/v1/dream/runs", apix.AuthFirebaseUser, ``, `"limit":10`, 200},
@@ -68,19 +62,22 @@ func examples() []example {
 		{"dreamSweep", "POST", "/v2/dream-agent/sweep", apix.AuthInternalOIDC, ``, `"complete":2`, 200},
 		{"submit", "POST", "/v2/internal/app-review-config/submissions", apix.AuthSignedToken, `{"platform":"ios","version":"1.2.3","submitted_at":"2026-01-01T00:00:00Z"}`, `1.2.3`, 200},
 		{"reviewSweep", "POST", "/v2/app-review-config/sweep", apix.AuthInternalOIDC, ``, `review`, 200},
-		{"census", "GET", "/v2/pipeline-ledger/census?start=10&end=15", apix.AuthInternalOIDC, ``, `"seconds":5`, 200},
-		{"explain", "GET", "/v2/pipeline-ledger/explain/conv1?uid=fixture-owner", apix.AuthInternalOIDC, ``, `conv1`, 200},
 		{"retry", "POST", "/v2/summary-auto-retry/sweep", apix.AuthInternalOIDC, ``, `retry`, 200},
 		{"prompts", "GET", "/v2/desktop/prompts", apix.AuthFirebaseUser, ``, `poll-1`, 200},
 	}
 }
 
-func setup(t *testing.T, b docstoretest.Bench, cache *redisx.Client) http.Handler {
+func setup(t *testing.T, b docstoretest.Bench) http.Handler {
+	t.Helper()
+	return setupCaller(t, b, remote{})
+}
+
+func setupCaller(t *testing.T, b docstoretest.Bench, caller apix.Authenticator) http.Handler {
 	t.Helper()
 	now := clock.Fixed{T: time.UnixMilli(1767225600000)}
 	r := remote{}
-	u, err := api.Unit(api.Ports{Clock: now, Store: store.Store{DB: b.Store, Cache: cache}, Jobs: r, Storage: r, Reports: r, Support: r, Commands: r,
-		Audit: store.Audit{DB: b.Store, Clock: now}, Diagnostics: r, Config: api.Config{DreamEnabled: true, ChunkEnabled: true, ReviewToken: "receipt"}})
+	u, err := api.Unit(api.Ports{Clock: now, Store: store.Store{DB: b.Store}, Jobs: r, Storage: r, Reports: r, Support: r, Retention: r.Retention, Inspections: r, Customer: store.Store{DB: b.Store}, Balance: store.Store{DB: b.Store}, Commands: r,
+		Audit: store.Audit{DB: b.Store, Clock: now}, Diagnostics: r, Config: api.Config{Stage: "dev", DreamEnabled: true, ChunkEnabled: true, ReviewToken: "receipt"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +85,7 @@ func setup(t *testing.T, b docstoretest.Bench, cache *redisx.Client) http.Handle
 		t.Fatal("route coverage drift")
 	}
 	auth := make(apix.Authenticators)
-	auth[apix.AuthSupportCaller] = r
+	auth[apix.AuthSupportCaller] = caller
 	auth[apix.AuthInternalOIDC] = r
 	auth[apix.AuthAdminKey] = store.Admin{Key: "test-key"}
 	auth[apix.AuthFirebaseUser] = r
@@ -113,9 +110,6 @@ func invoke(t *testing.T, h http.Handler, e example, authenticated bool) *httpte
 		r.Header.Set("X-Support-Ticket", "request")
 		r.Header.Set("X-Support-Reason", "read%20request")
 		scope := "tasks"
-		if strings.Contains(e.url, "pipeline-ledger") {
-			scope = "census"
-		}
 		r.Header.Set("X-Test-Scope", scope)
 	}
 	w := httptest.NewRecorder()
@@ -131,14 +125,10 @@ func put(t *testing.T, b docstoretest.Bench, path string, data api.Object) {
 }
 
 func TestHTTPRoutes(t *testing.T) {
-	var cache *redisx.Client
-	if os.Getenv(redistest.AddrEnv) != "" || os.Getenv(redistest.RequiredEnv) == "1" {
-		cache = redistest.Open(t, os.Getenv)
-	}
 	b := docstoretest.Open(t)
-	h := setup(t, b, cache)
-	uid := redistest.Unique(t, "owner")
-	put(t, b, "users/"+uid+"/fair_use_events/event1", api.Object{"resolved": false})
+	h := setup(t, b)
+	uid := "owner"
+	put(t, b, "users/fixture-owner", api.Object{"support_transcription_credit": api.Object{"g": api.Object{"seconds": 1, "granted_at": 1767225600, "expires_at": 1767484800}}})
 	put(t, b, "desktop_prompts/poll-1", api.Object{"active": true, "question": "Ready?", "type": "stars"})
 	for _, e := range examples() {
 		t.Run(e.name, func(t *testing.T) {
@@ -149,41 +139,19 @@ func TestHTTPRoutes(t *testing.T) {
 					t.Fatalf("unprotected route %d", w.Code)
 				}
 			}
-			key := "fair_use:stage:" + uid
-			if e.name == "reset" || e.name == "stage" {
-				if cache == nil {
-					t.Skip("no Redis server")
-				}
-				if _, err := cache.Do(t.Context(), "SET", key, "old", "EX", "60"); err != nil {
-					t.Fatal(err)
-				}
-			}
 			w := invoke(t, h, e, true)
 			if w.Code != e.status || !strings.Contains(w.Body.String(), e.want) || strings.Contains(w.Body.String(), "private") {
 				t.Fatalf("status %d body %s", w.Code, w.Body.String())
 			}
-			if cache == nil {
-				return
-			}
-			if _, found, err := cache.Get(t.Context(), key); err != nil || found {
-				t.Fatalf("stale stage %v %v", found, err)
-			}
 		})
 	}
-	if cache != nil {
-		state, err := b.Raw.Doc("users/" + uid + "/fair_use_state/current").Get(t.Context())
-		if err != nil || state.Data()["stage"] != "restrict" || state.Data()["reset_by"] != "admin:62af8704" {
-			t.Fatalf("state not merged: %v", err)
-		}
-	}
-	verifyDocuments(t, b, uid)
+	verifyDocuments(t, b)
 }
 
-func verifyDocuments(t *testing.T, b docstoretest.Bench, uid string) {
+func verifyDocuments(t *testing.T, b docstoretest.Bench) {
 	t.Helper()
 	for path, fields := range map[string]api.Object{
-		"users/" + uid + "/fair_use_events/event1": {"resolved": true, "admin_notes": "ok"},
-		"users/fixture-owner":                      {"dream_release_channel": "dev", "dream_app_build": int64(7)},
+		"users/fixture-owner": {"dream_release_channel": "dev", "dream_app_build": int64(7)},
 	} {
 		doc, err := b.Raw.Doc(path).Get(t.Context())
 		if err != nil {
@@ -216,7 +184,7 @@ func verifyDocuments(t *testing.T, b docstoretest.Bench, uid string) {
 
 func TestFences(t *testing.T) {
 	b := docstoretest.Open(t)
-	h := setup(t, b, nil)
+	h := setup(t, b)
 	s := store.Store{DB: b.Store}
 	uid := "fixture-owner"
 	user := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: uid}})
@@ -224,10 +192,10 @@ func TestFences(t *testing.T) {
 		t.Fatal("cross-owner access")
 	}
 	put(t, b, "legal_holds/"+uid, api.Object{"active": true, "schema_version": "legal_hold.v1", "issuer": "admin"})
-	for _, i := range []int{1, 5, 6, 8, 24, 25} {
+	for _, i := range []int{2, 3, 5, 21, 22} {
 		e := examples()[i]
 		e.url = strings.ReplaceAll(e.url, "TARGET", uid)
-		if i == 24 {
+		if i == 21 {
 			e.body = `{"job_ids":["one"],"apply":true,"approval_id":"reviewed"}`
 		}
 		if w := invoke(t, h, e, true); w.Code != 409 {
@@ -235,7 +203,7 @@ func TestFences(t *testing.T) {
 		}
 	}
 	put(t, b, "legal_holds/"+uid, api.Object{"active": false})
-	if w := invoke(t, h, examples()[25], true); w.Code != 503 {
+	if w := invoke(t, h, examples()[22], true); w.Code != 503 {
 		t.Error("malformed hold accepted")
 	}
 	put(t, b, "legal_holds/"+uid, api.Object{"active": false, "schema_version": "legal_hold.v1", "issuer": "admin"})
@@ -243,33 +211,33 @@ func TestFences(t *testing.T) {
 	if err := s.Channel(t.Context(), user, "dev", nil); err == nil {
 		t.Fatal("marker bypass")
 	}
-	for _, i := range []int{1, 7, 11, 25, 32} {
+	for _, i := range []int{4, 8, 22} {
 		e := examples()[i]
 		e.url = strings.ReplaceAll(e.url, "TARGET", uid)
 		want := 409
-		if i == 25 {
+		if i == 22 {
 			want = 403
 		}
 		if w := invoke(t, h, e, true); w.Code != want {
 			t.Errorf("%s marker %d", e.name, w.Code)
 		}
 	}
-	if b.Exists(t, "users/"+uid) || b.Exists(t, "users/"+uid+"/fair_use_state/current") {
+	if b.Exists(t, "users/"+uid) {
 		t.Fatal("fenced data persisted")
 	}
 }
 
 func TestHTTPRefusals(t *testing.T) {
 	b := docstoretest.Open(t)
-	h := setup(t, b, nil)
+	h := setup(t, b)
 	for _, tt := range []struct {
 		index  int
 		body   string
 		status int
 	}{
-		{6, `{"private":"sensitive"}`, 422}, {17, `{"apply":true}`, 422}, {20, `{"seconds":1,"hours":1}`, 422},
-		{22, `{}`, 422}, {24, `{"all_legacy":true}`, 422}, {25, `{"release_channel":"dev","app_build":-1}`, 422},
-		{29, `{"platform":"ios","version":"1.0.1","submitted_at":"2020-01-01T00:00:00Z"}`, 409},
+		{3, `{"private":"sensitive"}`, 422}, {14, `{"apply":true}`, 422}, {17, `{"seconds":1,"hours":1}`, 422},
+		{19, `{}`, 422}, {21, `{"all_legacy":true}`, 422}, {22, `{"release_channel":"dev","app_build":-1}`, 422},
+		{26, `{"platform":"ios","version":"1.0.1","submitted_at":"2020-01-01T00:00:00Z"}`, 409},
 	} {
 		e := examples()[tt.index]
 		e.body = tt.body

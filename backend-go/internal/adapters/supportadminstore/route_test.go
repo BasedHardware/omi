@@ -74,6 +74,9 @@ func (p *backends) ReadTarget(context.Context, apix.Call, supportadmin.TargetUID
 }
 
 func (p *backends) VerifySupportToken(_ context.Context, token string) (string, error) {
+	if uid, ok := strings.CutPrefix(token, apitest.TestAdminKey); ok {
+		return uid, nil
+	}
 	if token == "support-token" {
 		return "supporter", nil
 	}
@@ -176,16 +179,6 @@ func (p *backends) Report(context.Context, apix.Call, string) (map[string]any, e
 	}}, nil
 }
 
-func (p *backends) EventOwner(context.Context, apix.Call, string) (string, error) {
-	p.step("locate feedback owner")
-	return p.owner, nil
-}
-
-func (p *backends) FeedbackContext(context.Context, apix.Call, supportadmin.TargetUID, supportadmin.ContextQuery) (supportadmin.FeedbackContext, error) {
-	p.step("decrypt chat")
-	return supportadmin.FeedbackContext{EventID: "event", Turns: []supportadmin.ContextTurn{{Text: "staged chat fixture"}}}, nil
-}
-
 func (p *backends) TicketOwner(context.Context, apix.Call, string) (string, error) {
 	p.step("locate ticket owner")
 	return p.owner, nil
@@ -218,8 +211,8 @@ func staged(t *testing.T, p *backends, key string, limiter apix.Limiter) (http.H
 	}
 	unit := supportadmin.Unit(supportadmin.Config{AdminConfigured: identity.AdminConfigured(), FairUseEnabled: true,
 		DecayEnabled: true, QuietPeriod: 7 * 24 * time.Hour, DailyMS: 3600000, DGBudgetMS: 100},
-		supportadmin.Ports{Identity: identity, Audit: p, Targets: p, Directory: p, Accounts: p, Conversations: p,
-			FairUse: p, Expiry: p, Meter: p, Feedback: p, Chat: p, Diagnostics: p, Chunks: p, Ledger: p, Clock: c})
+		supportadmin.Ports{Identity: identity, Audit: p, SupportLog: p, Targets: p, Directory: p, Accounts: p, Conversations: p,
+			FairUse: p, Expiry: p, Meter: p, Feedback: p, Diagnostics: p, Chunks: p, Ledger: p, Clock: c})
 	kit := apitest.Open(t, unit, apitest.Deps{Auth: identity.Authenticators(), Gate: apitest.OpenGate{}, Limiter: limiter, Clock: c})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		kit.Handler().ServeHTTP(w, r.WithContext(identity.Bind(r.Context())))
@@ -250,7 +243,6 @@ func TestStoredOwnersAreFencedBeforeContent(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ path, locate, fetch string }{
 		{"/v1/admin/fair-use/case/" + caseRef, "locate case owner", "read case"},
-		{"/v1/admin/feedback/events/event/context", "locate feedback owner", "decrypt chat"},
 		{"/v1/admin/device-diagnostics/" + ticket, "locate ticket owner", "fetch bundle"},
 	} {
 		t.Run(c.locate, func(t *testing.T) {
@@ -303,16 +295,16 @@ func TestAuditFailuresAndUnresolvedOwners(t *testing.T) {
 		steps               []string
 	}{
 		{"unavailable", owner, "support_audit_unavailable", true, false, 503, []string{"audit started"}},
-		{"finish failed", owner, "audit-123", false, true, 500, []string{"audit started", "locate feedback owner", "target fence", "decrypt chat", "audit finished"}},
-		{"invalid owner", "a/b", "No feedback event", false, false, 404, []string{"audit started", "locate feedback owner", "audit finished"}},
+		{"finish failed", owner, "audit-123", false, true, 500, []string{"audit started", "locate case owner", "target fence", "read case", "audit finished"}},
+		{"invalid owner", "a/b", "Case not found", false, false, 404, []string{"audit started", "locate case owner", "audit finished"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			p := &backends{owner: c.owner, auditFailure: c.start, finishFailure: c.finish}
 			h, _ := staged(t, p, testKey, apitest.Unlimited{})
-			res := send(t, h, "GET", "/v1/admin/feedback/events/event/context", "", adminHeaders())
+			res := send(t, h, "GET", "/v1/admin/fair-use/case/"+caseRef, "", adminHeaders())
 			if res.Code != c.status || !strings.Contains(res.Body.String(), c.detail) || !slices.Equal(p.steps, c.steps) ||
-				strings.Contains(res.Body.String(), "staged chat fixture") {
+				strings.Contains(res.Body.String(), "misuse_score") {
 				t.Fatalf("response %d %s, steps %v", res.Code, res.Body, p.steps)
 			}
 			if c.name == "invalid owner" && p.finish.Target.String() != "" {
@@ -356,7 +348,7 @@ func TestSupportRoleCheckedPerRequest(t *testing.T) {
 	path := "/v1/support/lookup?email=OWNER%40EXAMPLE.TEST"
 	res := send(t, h, "GET", path, "", supportHeaders())
 	if res.Code != 200 || !strings.Contains(res.Body.String(), `"email":"owner@example.test"`) ||
-		p.finish.Target.String() != owner || p.legacy.ActorUID != "supporter" || p.legacy.Action != "lookup" {
+		p.legacy.Target.String() != owner || p.legacy.ActorUID != "supporter" || p.legacy.Action != "lookup" {
 		t.Fatalf("lookup %d %s, finish %+v, legacy %+v", res.Code, res.Body, p.finish, p.legacy)
 	}
 	p.role, p.steps = false, nil
@@ -377,7 +369,7 @@ func TestSliceOneRouteInventoryAndProjections(t *testing.T) {
 	t.Parallel()
 	p := &backends{owner: owner, role: true}
 	h, unit := staged(t, p, testKey, apitest.Unlimited{})
-	if len(unit.Routes) != 12 {
+	if len(unit.Routes) != 11 {
 		t.Fatalf("mounted %d draft routes", len(unit.Routes))
 	}
 	for _, c := range []struct {

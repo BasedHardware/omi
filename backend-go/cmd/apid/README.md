@@ -115,6 +115,7 @@ allowlist before any client opens.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | account-reads | 2 | 2 | 2 | 2 | 2 |
 | action-items | 18 | 8 | 8 | 1 | 1 |
+| agent-inbox | 4 | 0 | 0 | 0 | 0 |
 | appscatalog | 15 | 15 | 15 | 15 | 15 |
 | authsession | 5 | 0 | 0 | 0 | 0 |
 | chat-data | 12 | 6 | 2 | 6 | 2 |
@@ -123,6 +124,7 @@ allowlist before any client opens.
 | convwrite | 4 | 0 | 0 | 0 | 0 |
 | desktop | 7 | 7 | 5 | 7 | 5 |
 | desktop-prompts | 1 | 1 | 1 | 1 | 1 |
+| dev-harness | 4 | 1 | 1 | 0 | 0 |
 | developer-cards | 2 | 0 | 0 | 0 | 0 |
 | developer-goals | 7 | 0 | 0 | 0 | 0 |
 | developer-keys | 3 | 3 | 3 | 3 | 3 |
@@ -131,6 +133,8 @@ allowlist before any client opens.
 | dream-cohort | 1 | 0 | 0 | 0 | 0 |
 | edge | 16 | 16 | 11 | 16 | 11 |
 | entitlements | 6 | 6 | 6 | 6 | 6 |
+| entity-pages | 1 | 0 | 0 | 0 | 0 |
+| fair-use | 5 | 3 | 3 | 3 | 3 |
 | folders | 9 | 2 | 2 | 2 | 2 |
 | goals | 18 | 9 | 9 | 9 | 9 |
 | insights | 9 | 4 | 4 | 4 | 4 |
@@ -138,6 +142,8 @@ allowlist before any client opens.
 | mcp-hosted | 9 | 9 | 3 | 9 | 3 |
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
+| messaging-proofs | 1 | 0 | 0 | 0 | 0 |
+| messaging-settings | 1 | 0 | 0 | 0 | 0 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
 | review | 5 | 5 | 5 | 5 | 5 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
@@ -145,6 +151,7 @@ allowlist before any client opens.
 | speakers | 5 | 4 | 4 | 4 | 4 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
 | staged-tasks | 10 | 8 | 4 | 8 | 4 |
+| support-cli | 2 | 0 | 0 | 0 | 0 |
 | synchttp-held-manifest | 1 | 1 | 1 | 1 | 1 |
 | synchttp-receipts-wait | 1 | 1 | 0 | 1 | 0 |
 | synchttp-status-poll | 1 | 1 | 1 | 1 | 1 |

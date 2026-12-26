@@ -111,6 +111,7 @@ def push_cases():
         action="drop",
     )
     yield Case("rebind", ((conversation, audio(), frame(103, b"s"), transcript, audio()),))
+    yield Case("owner-deletion", ((heartbeat,), (heartbeat,)), action="delete")
     yield Case("cloud-close", ((conversation, external),), custody=True)
     yield Case("cloud-window", ((conversation, audio(), external),), "&audio_timeline=2&audio_custody=1", custody=True)
     yield Case("rolling", ((conversation, heartbeat),), action="restart")

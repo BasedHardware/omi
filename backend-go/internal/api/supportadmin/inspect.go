@@ -9,18 +9,8 @@ import (
 
 func output(body any) (apix.Output, error) { return apix.Output{Body: body}, nil }
 
-func (s service) inspect(ctx context.Context, call apix.Call, r route, req request, id string, op Operator) (apix.Output, error) {
+func (s service) inspect(ctx context.Context, call apix.Call, r route, req request, id string) (apix.Output, error) {
 	out, runErr := s.inspectTarget(ctx, call, r, &req)
-	if runErr == nil && r.auth == apix.AuthSupportCaller {
-		action := "lookup"
-		if !req.attributes.WindowFrom.IsZero() {
-			action = "trace"
-		}
-		if err := s.ports.Audit.Legacy(ctx, call, LegacyAudit{ActorUID: op.Actor, Action: action, Target: req.target,
-			From: req.attributes.WindowFrom, To: req.attributes.WindowTo}); err != nil {
-			runErr = unavailable("Support audit unavailable")
-		}
-	}
 	status := 200
 	if runErr != nil {
 		status = 500
@@ -56,7 +46,7 @@ func (s service) readTarget(ctx context.Context, call apix.Call, uid TargetUID, 
 		return TargetState{}, unavailable("target_state_unavailable")
 	}
 	if content && state.DeletionBlocks {
-		return state, fault(409, reasonTargetDeleting, "target_deleting")
+		return state, fault(409, apix.ReasonAccountDeleting, "target_deleting")
 	}
 	return state, nil
 }
@@ -68,8 +58,6 @@ func (s service) resolve(ctx context.Context, call apix.Call, req *request) erro
 	case "case_ref":
 		req.locator, err = s.ports.FairUse.FindCase(ctx, call, req.attributes.CaseRef)
 		owner = req.locator.Owner
-	case "feedback_event":
-		owner, err = s.ports.Feedback.EventOwner(ctx, call, req.attributes.EventID)
 	case "diagnostics_ticket":
 		owner, err = s.ports.Diagnostics.TicketOwner(ctx, call, req.attributes.TicketID)
 	case "email_lookup":
@@ -95,8 +83,6 @@ func absentRecordMessage(attrs Attributes) string {
 	switch attrs.Route {
 	case "/v1/admin/fair-use/case/{case_ref}":
 		return "Case " + attrs.CaseRef + " not found"
-	case "/v1/admin/feedback/events/{event_id}/context":
-		return "No feedback event " + attrs.EventID
 	default:
 		return recordMissing(attrs.TargetSource)
 	}
@@ -106,8 +92,6 @@ func recordMissing(source string) string {
 	switch source {
 	case "case_ref":
 		return "Case not found"
-	case "feedback_event":
-		return "No feedback event"
 	case "diagnostics_ticket":
 		return "Ticket not found"
 	default:

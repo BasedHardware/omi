@@ -122,7 +122,7 @@ func (f wireFloat) MarshalJSON() ([]byte, error) {
 
 // Reasons lists the closed set of route-specific metric outcomes.
 func Reasons() []apix.Reason {
-	return []apix.Reason{VoiceStoreUnavailable, pickUnavailable, feedUnavailable, noLiveRelease}
+	return []apix.Reason{VoiceStoreUnavailable, inboxRejected, pickUnavailable, feedUnavailable, noLiveRelease}
 }
 
 // VoicePrefs reads and merges the calling tenant's normalized assistant voice.

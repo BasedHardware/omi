@@ -2,6 +2,7 @@ package adminopstail
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -12,7 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-func field(raw string, limit int) string {
+func field(raw string) string {
 	var b strings.Builder
 	for i := 0; i < len(raw); i++ {
 		if raw[i] == '%' && i+2 < len(raw) {
@@ -24,23 +25,33 @@ func field(raw string, limit int) string {
 		}
 		b.WriteByte(raw[i])
 	}
-	s := strings.TrimSpace(b.String())
-	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > limit || strings.ContainsAny(s, "\r\n") {
-		return ""
-	}
-	return s
+	return strings.TrimSpace(string([]rune(b.String())))
 }
 
 func (q *request) supportInput(in apix.Input) *apix.Error {
-	q.Actor = field(in.Header("X-Support-Actor"), 200)
-	q.Reason = field(in.Header("X-Support-Reason"), 300)
-	q.Ticket = field(in.Header("X-Support-Ticket"), 128)
-	q.Agent = field(in.Header("X-Support-Agent"), 128)
-	if strings.TrimSpace(in.Header("X-Support-Agent")) == "" {
-		q.Agent = "omi-support-bot"
-	}
-	if q.Agent == "" || q.Actor == "" || q.Ticket == "" || q.Reason == "" {
-		return invalid()
+	for _, h := range []struct {
+		name  string
+		limit int
+		dest  *string
+	}{
+		{"X-Support-Ticket", 128, &q.Ticket},
+		{"X-Support-Actor", 200, &q.Actor},
+		{"X-Support-Reason", 300, &q.Reason},
+		{"X-Support-Agent", 128, &q.Agent},
+	} {
+		raw := in.Header(h.name)
+		if h.name == "X-Support-Agent" && strings.TrimSpace(raw) == "" {
+			q.Agent = "omi-support-bot"
+			continue
+		}
+		value := field(raw)
+		if value == "" {
+			return fault(422, h.name+" is required")
+		}
+		if utf8.RuneCountInString(value) > h.limit || strings.ContainsAny(value, "\r\n") {
+			return fault(422, fmt.Sprintf("%s must be one line of at most %d characters", h.name, h.limit))
+		}
+		*h.dest = value
 	}
 	q.Command = map[string]string{
 		"resolveAccount": "account resolve", "dossier": "account dossier", "trace": "trace", "conversation": "conversation show",
@@ -48,6 +59,9 @@ func (q *request) supportInput(in apix.Input) *apix.Error {
 		"retention": "retention check", "credits": "transcription-credit status", "grant": "transcription-credit grant",
 		"revoke": "transcription-credit revoke", "exportAccount": "dsar export", "uploads": "held-uploads status", "cancel": "held-uploads cancel",
 	}[q.name]
+	if q.name == "revoke" || q.name == "grant" {
+		return q.decodeCredit(in.Body)
+	}
 	if q.method == "POST" {
 		return q.commandInput(in.Body)
 	}
@@ -57,17 +71,16 @@ func (q *request) supportInput(in apix.Input) *apix.Error {
 func (q *request) readInput(in apix.Input) *apix.Error {
 	switch q.name {
 	case "resolveAccount":
-		q.email = strings.ToLower(strings.TrimSpace(query(in, "email")))
+		raw, issues := apix.QueryString(in, "email")
+		if len(issues) != 0 {
+			return apix.Invalid(issues...)
+		}
+		q.email = strings.ToLower(strings.TrimSpace(raw))
 		if !regexp.MustCompile(`^[^\s@,*]+@[^\s@,*]+\.[^\s@,*]+$`).MatchString(q.email) {
-			return invalid()
+			return fault(422, "A single exact email is required")
 		}
 	case "trace":
-		a, err := time.Parse(time.RFC3339Nano, query(in, "from"))
-		b, endErr := time.Parse(time.RFC3339Nano, query(in, "to"))
-		if err != nil || endErr != nil || !b.After(a) || b.Sub(a) > 7*24*time.Hour {
-			return invalid()
-		}
-		q.from, q.to = a.UTC(), b.UTC()
+		return q.traceInput(in)
 	case "conversation":
 		consent, issues := apix.QueryBool(in, "customer_consent")
 		if len(issues) > 0 && len(in.Query("customer_consent")) > 0 {
@@ -89,26 +102,20 @@ func (q *request) readInput(in apix.Input) *apix.Error {
 func (q *request) statusInput(in apix.Input) *apix.Error {
 	switch q.name {
 	case "retention":
-		q.Conversation, q.month = query(in, "conversation"), query(in, "month")
-		if q.month == "" && q.Conversation == "" || len(q.Conversation) > 200 {
-			return invalid()
-		}
-		if _, err := time.Parse("2006-01", q.month); q.month != "" && err != nil {
-			return invalid()
-		}
+		return q.retentionInput(in)
 	case "credits":
 		q.credit.Namespace = "batch_pipeline_prod"
 		if len(in.Query("namespace")) > 0 {
 			q.credit.Namespace = query(in, "namespace")
 		}
-		if len(q.credit.Namespace) > 64 {
-			return invalid()
+		if utf8.RuneCountInString(q.credit.Namespace) > 64 {
+			return apix.Invalid(apix.Issue{Type: "string_too_long", Loc: []any{"query", "namespace"}, Msg: "String should have at most 64 characters", Input: q.credit.Namespace, Context: Object{"max_length": 64}})
 		}
 	case "listHolds":
 		if len(in.Query("all")) > 0 {
 			all, issues := apix.QueryBool(in, "all")
 			if len(issues) > 0 {
-				return invalid()
+				return apix.Invalid(issues...)
 			}
 			q.all = all
 		}
@@ -158,19 +165,6 @@ func (q *request) options(body []byte) *apix.Error {
 		if !strict(body, &struct{}{}) {
 			return invalid()
 		}
-	case "grant":
-		q.credit = CreditOptions{Days: 30, Namespace: "batch_pipeline_prod"}
-		if !strict(body, &q.credit) || q.credit.GrantID != "" || (q.credit.Hours == nil) == (q.credit.Seconds == nil) {
-			return invalid()
-		}
-	case "revoke":
-		var v struct {
-			GrantID string `json:"grant_id"`
-		}
-		if !strict(body, &v) || !validID(v.GrantID, 200) {
-			return invalid()
-		}
-		q.credit.GrantID = v.GrantID
 	case "exportAccount":
 		q.export = ExportOptions{Days: 7, Audio: true}
 		if !strict(body, &q.export) || q.export.Days < 1 || q.export.Days > 7 || len(q.export.Note) > 200 {
@@ -198,6 +192,64 @@ func (q *request) cancellation(body []byte) *apix.Error {
 	c.Jobs = slices.DeleteFunc(slices.Compact(c.Jobs), func(s string) bool { return s == "" })
 	if !c.All && len(c.Jobs) == 0 {
 		return invalid()
+	}
+	return nil
+}
+
+func (q *request) traceInput(in apix.Input) *apix.Error {
+	from, first := apix.QueryString(in, "from")
+	to, last := apix.QueryString(in, "to")
+	if len(first)+len(last) > 0 {
+		return apix.Invalid(append(first, last...)...)
+	}
+	naive := false
+	for _, item := range []struct {
+		raw  string
+		dest *time.Time
+	}{{from, &q.from}, {to, &q.to}} {
+		parsed, ok := false, false
+		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00", "2006-01-02T15:04:05-0700", time.DateOnly, "2006-01-02T15:04", "2006-01-02T15:04:05"} {
+			if stamp, err := time.Parse(layout, strings.Replace(item.raw, " ", "T", 1)); err == nil {
+				*item.dest = stamp.UTC()
+				parsed = true
+				ok = strings.Contains(layout, "07")
+				break
+			}
+		}
+		if !parsed {
+			return fault(422, "ISO-8601 timestamps are required")
+		}
+		naive = naive || !ok
+	}
+	if naive {
+		return fault(422, "Timezone-aware timestamps are required")
+	}
+	if !q.to.After(q.from) || q.to.Sub(q.from) > 7*24*time.Hour {
+		return fault(422, "Window must be greater than zero and at most 7 days")
+	}
+	return nil
+}
+
+func (q *request) retentionInput(in apix.Input) *apix.Error {
+	q.Conversation, q.month = query(in, "conversation"), query(in, "month")
+	q.monthPresent, q.conversationPresent = len(in.Query("month")) > 0, len(in.Query("conversation")) > 0
+	var issues []apix.Issue
+	for _, f := range []struct {
+		name, value string
+		limit       int
+	}{{"conversation", q.Conversation, 200}, {"month", q.month, 7}} {
+		if utf8.RuneCountInString(f.value) > f.limit {
+			issues = append(issues, apix.Issue{Type: "string_too_long", Loc: []any{"query", f.name}, Msg: fmt.Sprintf("String should have at most %d characters", f.limit), Input: f.value, Context: Object{"max_length": f.limit}})
+		}
+	}
+	if len(issues) > 0 {
+		return apix.Invalid(issues...)
+	}
+	if q.month == "" && q.Conversation == "" {
+		return fault(422, "conversation or month (YYYY-MM) is required")
+	}
+	if t, err := time.Parse("2006-1", q.month); q.month != "" && (err != nil || t.Year() == 0) {
+		return fault(422, "month must be YYYY-MM")
 	}
 	return nil
 }

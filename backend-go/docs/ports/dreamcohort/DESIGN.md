@@ -34,7 +34,5 @@ on the emulator. No production routing is included.
 
 ## Request metrics
 
-The combined registry check measures 10,068 possible request-counter series
-with seven new bindings and one registration error reason. Raise the ceiling by 68 (0.68 percent)
-to admit the full local registry. No label gains an unbounded value. A
-selection that omits these units mounts no additional series.
+The combined registry allows 30,000 possible request-counter series. Only
+requests to selected routes create series.

@@ -3,7 +3,6 @@ package adminopstail
 import (
 	"bytes"
 	"encoding/json"
-	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -16,22 +15,22 @@ import (
 
 type request struct {
 	endpoint
+	monthPresent, conversationPresent bool
 	Action
-	credit                                      CreditOptions
-	cancel                                      CancelOptions
-	export                                      ExportOptions
-	reviewBy, month, email                      string
-	all                                         bool
-	from, to, date                              time.Time
-	start, end                                  float64
-	stage, notes, event, run, channel, platform string
-	limit, build                                int
-	appBuild                                    *int
-	sources                                     []string
-	submission                                  Submission
-	tick                                        Tick
-	payload                                     []byte
-	observed                                    int64
+	credit                 CreditOptions
+	cancel                 CancelOptions
+	export                 ExportOptions
+	reviewBy, month, email string
+	all                    bool
+	from, to, date         time.Time
+	run, channel, platform string
+	limit, build           int
+	appBuild               *int
+	sources                []string
+	submission             Submission
+	tick                   Tick
+	payload                []byte
+	observed               int64
 }
 
 func fault(status int, detail string) *apix.Error {
@@ -95,20 +94,6 @@ func (e endpoint) decode(in apix.Input) (request, *apix.Error) {
 func (q *request) parse(in apix.Input) *apix.Error {
 	var err error
 	switch q.name {
-	case "resolve":
-		q.event = in.Path("event_id")
-		q.notes = query(in, "notes")
-		if !validID(q.event, 1500) {
-			return invalid()
-		}
-	case "stage":
-		q.stage = query(in, "stage")
-		if len(in.Query("stage")) == 0 {
-			return invalid()
-		}
-		if !slices.Contains([]string{"none", "warning", "throttle", "restrict"}, q.stage) {
-			return fault(400, "Invalid stage")
-		}
 	case "feedback":
 		q.date, err = time.Parse("2006-1-2", in.Path("report_date"))
 		if err != nil {
@@ -143,8 +128,6 @@ func (q *request) parse(in apix.Input) *apix.Error {
 		return q.receipt(in.Body)
 	case "dreamSweep":
 		q.tick = schedulerTick(in)
-	case "census", "explain":
-		return q.ledger(in)
 	}
 	return nil
 }
@@ -214,34 +197,4 @@ func schedulerTick(in apix.Input) Tick {
 		t.Caller = "other"
 	}
 	return t
-}
-
-func epoch(s string) (float64, bool) {
-	if n, err := strconv.ParseFloat(s, 64); err == nil {
-		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
-	}
-	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05", time.DateTime, time.DateOnly} {
-		if t, err := time.Parse(layout, s); err == nil {
-			return float64(t.Unix()) + float64(t.Nanosecond())/1e9, true
-		}
-	}
-	return 0, false
-}
-
-func (q *request) ledger(in apix.Input) *apix.Error {
-	if q.name == "explain" {
-		q.UID = query(in, "uid")
-		q.Conversation = in.Path("conversation_id")
-		if !validID(q.UID, 128) || !validID(q.Conversation, 128) {
-			return invalid()
-		}
-		return nil
-	}
-	a, ok := epoch(query(in, "start"))
-	b, valid := epoch(query(in, "end"))
-	if !ok || !valid || b <= a || math.IsInf(b-a, 0) {
-		return invalid()
-	}
-	q.start, q.end = a, b
-	return nil
 }

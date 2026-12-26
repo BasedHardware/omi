@@ -2,7 +2,9 @@ package supportadmin
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -10,26 +12,21 @@ import (
 
 func stage(state FairState) string {
 	if value, ok := state.Fields["stage"].(string); ok {
-		switch value {
-		case "none", "warning", "throttle", "restrict":
-			return value
-		}
+		return value
 	}
 	return "none"
 }
 
 func (s service) flagged(ctx context.Context, call apix.Call, req request) (apix.Output, error) {
-	users := make([]map[string]any, 0)
-	if req.attributes.Stage != "unknown" {
-		rows, err := s.ports.FairUse.Flagged(ctx, call, req.attributes.Stage, req.limit)
-		if err != nil {
-			return apix.Output{}, unavailable("Fair-use state unavailable")
-		}
-		for _, row := range rows {
-			projected := fairStateFields(row)
-			projected["uid"], projected["id"] = row["uid"], row["id"]
-			users = append(users, projected)
-		}
+	rows, err := s.ports.FairUse.Flagged(ctx, call, req.attributes.Stage, req.limit)
+	if err != nil {
+		return apix.Output{}, unavailable("Fair-use state unavailable")
+	}
+	users := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		projected := fairStateFields(row)
+		projected["uid"], projected["id"] = row["uid"], row["id"]
+		users = append(users, projected)
 	}
 	return output(map[string]any{"users": users, "fair_use_enabled": s.cfg.FairUseEnabled})
 }
@@ -63,6 +60,24 @@ func (s service) caseDetail(ctx context.Context, call apix.Call, req request) (a
 	return output(body)
 }
 
+func invalidFairResponse() (apix.Output, error) {
+	return apix.Output{Status: 500, Reason: reasonUnavailable, Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}, Raw: []byte("Internal Server Error")}, nil
+}
+
+func invalidField(row map[string]any, key string) bool {
+	_, exists := row[key]
+	_, valid := row[key].(string)
+	return exists && !valid
+}
+
+func eventTime(raw any) (*time.Time, bool) {
+	if raw == nil || raw == "" || raw == false || raw == int64(0) {
+		return nil, true
+	}
+	stamp := storedTime(raw)
+	return stamp, stamp != nil
+}
+
 func (s service) publicCase(ctx context.Context, call apix.Call, req request) (apix.Output, error) {
 	if err := s.resolve(ctx, call, &req); err != nil {
 		return apix.Output{}, err
@@ -80,7 +95,11 @@ func (s service) publicCase(ctx context.Context, call apix.Call, req request) (a
 	if err != nil {
 		return apix.Output{}, err
 	}
-	created, updated := storedTime(event["created_at"]), storedTime(event["resolved_at"])
+	created, validCreated := eventTime(event["created_at"])
+	updated, validUpdated := eventTime(event["resolved_at"])
+	if invalidField(fair.Fields, "stage") || !validCreated || !validUpdated {
+		return invalidFairResponse()
+	}
 	if updated == nil {
 		updated = created
 	}
@@ -104,6 +123,9 @@ func (s service) userStatus(ctx context.Context, call apix.Call, _ request) (api
 	}
 	ref := textField(fair.Fields, "last_case_ref")
 	speech := s.ports.Meter.Speech(ctx, call, uid)
+	if invalidField(fair.Fields, "stage") || invalidField(fair.Fields, "last_case_ref") {
+		return invalidFairResponse()
+	}
 	return apix.Output{Reason: reason, Body: s.statusBody(ctx, call, uid, fair, ref, speech)}, nil
 }
 
@@ -119,12 +141,20 @@ func (s service) statusBody(ctx context.Context, call apix.Call, uid TargetUID, 
 	}
 	return map[string]any{
 		"stage": stage(fair), "case_ref": ref, "message": fairMessage(stage(fair), ref),
-		"speech_hours_today": hours(speech.Daily), "speech_hours_3day": hours(speech.ThreeDay), "speech_hours_weekly": hours(speech.Weekly),
-		"limits": map[string]float64{"daily_hours": hours(cfg.DailyMS), "three_day_hours": hours(cfg.ThreeDayMS), "weekly_hours": hours(cfg.WeeklyMS)},
-		"usage_pct": map[string]float64{"daily": percent(speech.Daily, cfg.DailyMS),
-			"three_day": percent(speech.ThreeDay, cfg.ThreeDayMS), "weekly": percent(speech.Weekly, cfg.WeeklyMS)},
+		"speech_hours_today": decimal(hours(speech.Daily)), "speech_hours_3day": decimal(hours(speech.ThreeDay)), "speech_hours_weekly": decimal(hours(speech.Weekly)),
+		"limits": map[string]json.Number{"daily_hours": decimal(hours(cfg.DailyMS)), "three_day_hours": decimal(hours(cfg.ThreeDayMS)), "weekly_hours": decimal(hours(cfg.WeeklyMS))},
+		"usage_pct": map[string]json.Number{"daily": decimal(percent(speech.Daily, cfg.DailyMS)),
+			"three_day": decimal(percent(speech.ThreeDay, cfg.ThreeDayMS)), "weekly": decimal(percent(speech.Weekly, cfg.WeeklyMS))},
 		"dg_budget": dg,
 	}
+}
+
+func decimal(v float64) json.Number {
+	text := strconv.FormatFloat(v, 'f', -1, 64)
+	if !strings.Contains(text, ".") {
+		text += ".0"
+	}
+	return json.Number(text)
 }
 
 // Python rounds the binary quotient directly to decimal places. Scaling
@@ -151,7 +181,7 @@ func (s service) effectiveState(ctx context.Context, call apix.Call, uid TargetU
 	if err != nil {
 		return FairState{}, "", unavailable("Fair-use state unavailable")
 	}
-	if target.DeletionBlocks || !target.UserExists || !target.OnDataPlane || state.Version.IsZero() {
+	if target.DeletionBlocks || !target.OnDataPlane || state.Version.IsZero() {
 		return state, "", nil
 	}
 	patch := expiryPatch(state, s.ports.Clock.Now().UTC(), s.cfg)
@@ -173,7 +203,7 @@ func (s service) effectiveState(ctx context.Context, call apix.Call, uid TargetU
 
 func (s service) invalidate(ctx context.Context, call apix.Call, uid TargetUID) apix.Reason {
 	if err := s.ports.Meter.Invalidate(ctx, call, uid); err != nil {
-		return reasonCache
+		return reasonUnavailable
 	}
 	return ""
 }

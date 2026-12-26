@@ -1,0 +1,114 @@
+[
+  {
+    "headers": {},
+    "expected": {
+      "status": 401,
+      "body": {
+        "detail": "Invalid support authentication"
+      }
+    }
+  },
+  {
+    "headers": {
+      "X-Admin-Key": "fixture"
+    },
+    "expected": {
+      "status": 401,
+      "body": {
+        "detail": "Invalid support authentication"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "Basic fixture"
+    },
+    "expected": {
+      "status": 401,
+      "body": {
+        "detail": "Invalid support authentication"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "Bearer invalid"
+    },
+    "expected": {
+      "status": 401,
+      "body": {
+        "detail": "Invalid support authentication"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "Bearer ordinary"
+    },
+    "uid": "ordinary",
+    "role": "",
+    "expiry": null,
+    "expected": {
+      "status": 403,
+      "body": {
+        "detail": "Support access denied"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "Bearer admin"
+    },
+    "uid": "admin",
+    "role": "admin",
+    "expiry": null,
+    "expected": {
+      "status": 403,
+      "body": {
+        "detail": "Support access denied"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "Bearer other"
+    },
+    "uid": "other",
+    "role": "support:write",
+    "expiry": null,
+    "expected": {
+      "status": 403,
+      "body": {
+        "detail": "Support access denied"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "Bearer expired"
+    },
+    "uid": "expired",
+    "role": "support:read",
+    "expiry": 2000,
+    "expected": {
+      "status": 403,
+      "body": {
+        "detail": "Support access denied"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "Bearer malformed"
+    },
+    "uid": "malformed",
+    "role": "support:read",
+    "expiry": "invalid",
+    "expected": {
+      "status": 403,
+      "body": {
+        "detail": "Support access denied"
+      }
+    }
+  }
+]

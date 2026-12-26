@@ -10,10 +10,8 @@ import (
 const (
 	reasonAuditUnavailable apix.Reason = "support_audit_unavailable"
 	reasonAuditIncomplete  apix.Reason = "support_audit_incomplete"
-	reasonTargetDeleting   apix.Reason = "target_deleting"
 	reasonUnavailable      apix.Reason = "support_read_unavailable"
 	reasonNotFound         apix.Reason = "support_record_not_found"
-	reasonCache            apix.Reason = "cache_invalidate_failed"
 )
 
 // Config mirrors the fair-use read settings. The admin routes also require the
@@ -71,8 +69,8 @@ type request struct {
 // Reasons declares the support-admin request outcome labels.
 func Reasons() []apix.Reason {
 	return []apix.Reason{
-		reasonAuditUnavailable, reasonAuditIncomplete, reasonTargetDeleting, reasonUnavailable,
-		reasonNotFound, reasonCache,
+		reasonAuditUnavailable, reasonAuditIncomplete, reasonUnavailable,
+		reasonNotFound,
 	}
 }
 
@@ -83,6 +81,9 @@ func Unit(cfg Config, p Ports) apix.Unit {
 		return u
 	}
 	s := service{ports: p, cfg: cfg}
+	if p.SupportLog != nil && p.Directory != nil {
+		u.Routes = append(u.Routes, SupportUnit(p).Routes...)
+	}
 	for _, r := range append(s.operatorRoutes(), s.fairStatusRoutes()...) {
 		u.Routes = append(u.Routes, s.mount(r))
 	}
@@ -95,23 +96,13 @@ func (s service) operatorRoutes() []route {
 		return nil
 	}
 	var routes []route
-	if p.Targets != nil && p.Directory != nil {
-		if p.Accounts != nil && p.FairUse != nil {
-			routes = append(routes, route{"GET", "/v1/support/lookup", apix.AuthSupportCaller, apix.DomainUserProfile,
-				auditInspection, decodeLookup, s.lookup})
-		}
-		if p.Conversations != nil {
-			routes = append(routes, route{"GET", "/v1/support/trace", apix.AuthSupportCaller, apix.DomainConversations,
-				auditInspection, decodeTrace, s.trace})
-		}
-	}
 	if s.cfg.AdminConfigured {
 		routes = append(routes, s.adminRoutes()...)
 	}
 	return routes
 }
 
-func (s service) adminRoutes() []route {
+func (s service) fairAdminRoutes() []route {
 	p := s.ports
 	a := apix.AuthAdminKey
 	var routes []route
@@ -127,14 +118,17 @@ func (s service) adminRoutes() []route {
 				auditContent, decodeTarget, s.userDetail})
 		}
 	}
+	return routes
+}
+
+func (s service) adminRoutes() []route {
+	p := s.ports
+	a := apix.AuthAdminKey
+	routes := s.fairAdminRoutes()
 	if p.Feedback != nil {
 		routes = append(routes,
 			route{"GET", "/v1/admin/feedback/reports", a, apix.DomainChat, auditAggregate, decodeReportDates, s.reportDates},
 			route{"GET", "/v1/admin/feedback/reports/{report_date}", a, apix.DomainChat, auditAggregate, decodeReport, s.report})
-		if p.Targets != nil && p.Chat != nil {
-			routes = append(routes, route{"GET", "/v1/admin/feedback/events/{event_id}/context", a, apix.DomainChat,
-				auditContent, decodeContext, s.feedbackContext})
-		}
 	}
 	if p.Targets != nil && p.Diagnostics != nil {
 		routes = append(routes, route{"GET", "/v1/admin/device-diagnostics/{ticket}", a, apix.DomainSyncAudio,
@@ -215,6 +209,6 @@ func (s service) handle(r route) handler {
 		if err != nil {
 			return apix.Output{}, fault(503, reasonAuditUnavailable, "support_audit_unavailable")
 		}
-		return s.inspect(ctx, call, r, req, id, op)
+		return s.inspect(ctx, call, r, req, id)
 	}
 }

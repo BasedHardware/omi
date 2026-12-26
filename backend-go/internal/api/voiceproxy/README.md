@@ -34,3 +34,27 @@ returned. Keep switching on Python because it can move pending prompts.
 Refresh guide.md from backend/utils/voice_inbox_guide.py by writing the
 VOICE_INBOX_GUIDE string without an additional newline. Record unit voice-inbox
 into ../backend-go/cmd/apidreplay/testdata/voice-inbox from backend.
+
+The agent-inbox fixtures exercise MCP key admission, the shared read bucket,
+key-specific delivery, last seen and account deletion. Regenerate with
+`python -m parity.port_goldens record --unit agent-inbox --dir ../backend-go/cmd/apidreplay/testdata/agent-inbox`.
+The three cold deletion fixtures retain Python's result in then. Their
+expect_go entries require the same 403 and no writes. Report these separately.
+
+The wait cases need scripts/with-redis.sh around the recorder and --jobs 1.
+Seeded notices expire in 30 seconds. The replay compares the refreshed lease
+and the complete stream, including the initial entry on idle polls. The
+blocking pool is separate from admission Redis. Explicit 50-second waits
+require a load balancer deadline that leaves time to recheck access.
+
+The MCP scope fence runs after the account gate and before the shared
+mcp:read bucket. TestReviewInboxServer in cmd/apid checks that a denied
+scope leaves the counter unchanged. Keep legacy grant repairs and first-use
+telemetry on Python pending integration with the key adapter.
+
+Large agent-inbox and entity-pages seeds use the recorder's
+given.firestore_packed format. For a reverse-order --check, copy the
+cases to a temporary directory, expand the compact JSON with
+parity.port_goldens.snapshot.canonical and regenerate the manifest there
+with write_manifest. Keep the packed field intact. The Go replay expands
+it before substituting the per-case owner.

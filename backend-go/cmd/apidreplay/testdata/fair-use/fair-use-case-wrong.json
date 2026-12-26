@@ -1,0 +1,55 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "FAIR_USE_ENABLED": "false"
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "fair-use-case-wrong",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "443cd53e3b0cd1af68cf1c4368b01024f145a01e",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "fair-use.case"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Invalid admin key"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 0,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 403
+  },
+  "unit": "fair-use",
+  "when": {
+    "headers": [
+      [
+        "X-Admin-Key",
+        "invalid"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/admin/fair-use/case/FU-123456789ABC",
+    "query": []
+  }
+}

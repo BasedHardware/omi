@@ -37,22 +37,3 @@ func (s *Store) Report(ctx context.Context, call apix.Call, date string) (map[st
 	}
 	return row, err
 }
-
-// EventOwner decodes only uid from the stored feedback event.
-func (s *Store) EventOwner(ctx context.Context, call apix.Call, id string) (string, error) {
-	if err := call.Err(); err != nil {
-		return "", err
-	}
-	row, found, err := s.pinned.ReadSupportRecord(ctx, "feedback_events", id)
-	if err != nil {
-		return "", err
-	}
-	if !found {
-		return "", supportadmin.ErrNotFound
-	}
-	uid, ok := row["uid"].(string)
-	if !ok || uid == "" {
-		return "", supportadmin.ErrNotFound
-	}
-	return uid, nil
-}

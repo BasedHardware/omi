@@ -90,11 +90,15 @@ func TestEveryRouteHasWriteEffects(t *testing.T) {
 		path := strings.NewReplacer("{case_ref}", caseRef, "{uid}", owner, "{event_id}", "event", "{report_date}", "2026-12-10", "{ticket}", ticket).Replace(r.Pattern)
 		headers := adminHeaders()
 		switch r.Policy.Auth[0] {
-		case apix.AuthSupportCaller:
+		case apix.AuthFirebaseUser:
+			if !strings.HasPrefix(path, "/v1/support/") {
+				headers = map[string]string{"Authorization": apitest.Bearer(owner)}
+				break
+			}
 			headers = supportHeaders()
 			path += "?email=a%40b.test&from=2026-12-01T00:00:00Z&to=2026-12-02T00:00:00Z"
-		case apix.AuthFirebaseUser:
-			headers = map[string]string{"Authorization": apitest.Bearer(owner)}
+		case apix.AuthSupportCaller:
+			t.Fatal("unexpected service caller")
 		case apix.AuthNone:
 			headers = nil
 		case apix.AuthAdminKey:
@@ -109,6 +113,9 @@ func TestEveryRouteHasWriteEffects(t *testing.T) {
 		}
 		res := send(t, h, r.Method, path, body, headers)
 		first, last := "audit started", "audit finished"
+		if strings.HasPrefix(path, "/v1/support/") {
+			first, last = "legacy audit", "legacy audit"
+		}
 		if strings.HasPrefix(path, "/v1/fair-use/") {
 			first, last = "fenced expiry", "invalidate cache"
 		}
@@ -121,8 +128,8 @@ func TestEveryRouteHasWriteEffects(t *testing.T) {
 func TestMountReadOnlyRejectsAllSupportRoutes(t *testing.T) {
 	t.Parallel()
 	_, unit := staged(t, &backends{}, testKey, apitest.Unlimited{})
-	if len(unit.Routes) != 12 {
-		t.Fatalf("got %d routes, want 12", len(unit.Routes))
+	if len(unit.Routes) != 11 {
+		t.Fatalf("got %d routes, want 11", len(unit.Routes))
 	}
 	for _, r := range unit.Routes {
 		if r.Policy.Effect != apix.EffectMutation {

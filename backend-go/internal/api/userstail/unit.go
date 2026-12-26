@@ -61,7 +61,6 @@ type Storage interface {
 type Data interface {
 	Control(context.Context, apix.Call) (object, error)
 	Choice(context.Context, apix.Call, string, *Choice) (*Choice, error)
-	Record(context.Context, apix.Call, []Signal) (int, error)
 	Usage(context.Context, apix.Call, Usage) error
 }
 
@@ -134,10 +133,8 @@ func unit(p Ports, audio audioRoutes) apix.Unit {
 	billing.Headers = []string{"X-App-Platform", "X-App-Build", "X-App-Version", "X-Omi-Plan-Identity", "X-Omi-Storefront-Region"}
 	quota.Headers, quota.DataDomain = []string{"X-App-Platform"}, apix.DomainBilling
 	process.Headers, process.DataDomain = []string{"Idempotency-Key"}, apix.DomainConversations
-	surface, evidence := body, body
+	surface := body
 	surface.RateLimit, surface.DataDomain = limited("users:surface_state", 60, time.Minute), apix.DomainMetrics
-	evidence.RateLimit, evidence.DataDomain = limited("episodes:write", 60, time.Hour), apix.DomainConversations
-	evidence.RateLimit.Outage = apix.OutageAllow
 	choice := read
 	choice.BYOK, choice.Headers, choice.RateLimit = apix.BYOKRecovery, []string{"X-Omi-Held-Content", "X-App-Platform"}, limited("users:budget_choice", 6, time.Minute)
 	putChoice := choice
@@ -166,7 +163,6 @@ func unit(p Ports, audio audioRoutes) apix.Unit {
 		route("GET", "/v1/account/cutover/control", control, p.control),
 		route("GET", "/v1/users/budget-choice", choice, p.choice),
 		route("PUT", "/v1/users/budget-choice", putChoice, p.putChoice),
-		route("POST", "/v1/capture/boundary-evidence", evidence, p.evidence),
 	}}
 }
 

@@ -63,3 +63,12 @@ func TestFairUseEventLeavesOutClassifierText(t *testing.T) {
 		t.Fatalf("event %v, want %v", got, want)
 	}
 }
+
+func TestStatusNumericTypes(t *testing.T) {
+	t.Parallel()
+	for v, want := range map[float64]string{0: "0.0", 2: "2.0", 0.25: "0.25"} {
+		if got := decimal(v).String(); got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+}

@@ -32,7 +32,7 @@ func TestInventory(t *testing.T) {
 		seen[key] = true
 	}
 	u := Declaration()
-	if len(u.Routes) != 35 {
+	if len(u.Routes) != 30 {
 		t.Fatal(len(u.Routes))
 	}
 	for _, r := range u.Routes {
@@ -60,7 +60,7 @@ func TestScope(t *testing.T) {
 		}
 		for _, scope := range []string{"tasks", "census", ""} {
 			c := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: e.auth, Scopes: []string{scope}}})
-			want := scope != "" && (scope == "census") == strings.Contains(e.path, "pipeline-ledger")
+			want := scope == "tasks"
 			if e.authorized(c) != want {
 				t.Fatalf("%s %s", e.name, scope)
 			}
@@ -73,13 +73,13 @@ func TestValidation(t *testing.T) {
 		name, body, query string
 		status            int
 	}{
-		{"stage", "", "", 422}, {"stage", "", "bad", 400}, {"lifecycle", "", "", 422}, {"lifecycle", "", " ", 400},
+		{"lifecycle", "", "", 422}, {"lifecycle", "", " ", 400},
 		{"runs", "", "21", 422}, {"prompts", "", "bad", 422}, {"channel", `{"release_channel":"dev","app_build":0}`, "", 422},
 		{"channel", `{"release_channel":"dev","extra":1}`, "", 422},
 		{"bundle", `{"bundle_base64":"!"}`, "", 400}, {"bundle", `{"bundle_base64":"e30="}`, "", 400},
 		{"chunk", `{"secret":"sensitive"}`, "", 422}, {"submit", `{"platform":"android","version":"1.2.3","submitted_at":"2026-01-01T00:00:00Z"}`, "", 422},
 		{"submit", `{"platform":"ios","version":"1.02.3","submitted_at":"2026-01-01T00:00:00Z"}`, "", 422},
-		{"census", "", "NaN", 422}, {"explain", "", "bad/owner", 422}, {"resolveAccount", "", "*,", 422},
+		{"resolveAccount", "", "*,", 422},
 		{"trace", "", "2025-01-01", 422}, {"conversation", "", "", 403}, {"retention", "", "2025-15", 422},
 		{"grant", `{"hours":1,"seconds":3}`, "", 422}, {"revoke", `{"grant_id":""}`, "", 422},
 		{"release", `{"apply":true}`, "", 422}, {"place", `{"other":true}`, "", 422},

@@ -2,9 +2,8 @@ package adminopstail
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -17,13 +16,20 @@ func (p Ports) operator(ctx context.Context, c apix.Call, q request) (apix.Outpu
 		return apix.Output{}, fault(503, "Support audit unavailable")
 	}
 	q.ID = id
-	result, err := p.action(ctx, c, q)
-	if finish := p.Audit.Finish(ctx, c, id, err == nil); finish != nil {
+	record := Outcome{Summary: Object{}}
+	result, err := p.action(ctx, c, q, &record)
+	if err != nil && record.ErrorType == "" {
+		record.ErrorType = "HTTPException"
+	}
+	if finish := p.Audit.Finish(ctx, c, id, record); finish != nil {
 		return apix.Output{}, actionError(500, "support_audit_incomplete", id)
 	}
 	if err != nil {
 		if known, ok := errors.AsType[*apix.Error](err); ok {
 			if known.Status == 409 {
+				if detail, ok := known.Detail.(string); ok {
+					return apix.Output{}, actionError(409, detail, id)
+				}
 				return apix.Output{}, actionError(409, "support_action_conflict", id)
 			}
 			return apix.Output{}, known
@@ -45,18 +51,20 @@ func actionError(status int, reason, id string) *apix.Error {
 	return e
 }
 
-func (p Ports) action(ctx context.Context, c apix.Call, q request) (Object, error) {
-	if q.UID != "" {
+func (p Ports) action(ctx context.Context, c apix.Call, q request, record *Outcome) (Object, error) {
+	if q.UID != "" && q.name != "grant" {
 		if err := p.Store.Check(ctx, c, q.UID, q.name == "cancel" && q.Apply); err != nil {
 			return nil, err
 		}
 	}
 	switch q.name {
 	case "resolveAccount":
-		uid, err := p.Support.Resolve(ctx, c, q.email)
+		uid, err := p.Inspections.Resolve(ctx, c, q.email)
 		if err != nil {
+			record.ErrorType = "ValueError"
 			return nil, err
 		}
+		record.Summary["found"] = uid != ""
 		if uid == "" {
 			return nil, fault(404, "Account not found")
 		}
@@ -65,16 +73,11 @@ func (p Ports) action(ctx context.Context, c apix.Call, q request) (Object, erro
 		}
 		return Object{"uid": uid}, nil
 	case "dossier":
-		return p.dossier(ctx, c, q.UID)
+		return p.dossier(ctx, c, q.UID, record)
 	case "trace":
-		rows, err := p.Support.Trace(ctx, c, q.UID, q.from, q.to, 51)
-		if err != nil {
-			return nil, err
-		}
-		if rows == nil {
-			rows = []Object{}
-		}
-		return Object{"uid": q.UID, "from": q.from, "to": q.to, "rows": rows[:min(50, len(rows))], "truncated": len(rows) > 50}, nil
+		return p.trace(ctx, c, q, record)
+	case "revoke":
+		return p.revoke(ctx, c, q, record)
 	case "conversation":
 		doc, err := p.Support.Conversation(ctx, c, q.UID, q.Conversation)
 		if err != nil {
@@ -85,40 +88,27 @@ func (p Ports) action(ctx context.Context, c apix.Call, q request) (Object, erro
 		}
 		return conversation(q, doc), nil
 	case "retention":
-		return p.Support.Retention(ctx, c, q.UID, q.Conversation, q.month)
-	case "listHolds", "holdStatus", "place", "release":
+		if q.month == "" && q.monthPresent {
+			record.ErrorType = "ArgumentTypeError"
+			return nil, errors.New("empty month")
+		}
+		return p.Retention(ctx, c, q.UID, q.Conversation, q.month, record)
+	case "listHolds":
+		return p.listHolds(ctx, c, q.all, record)
+	case "holdStatus", "place", "release":
 		return p.Commands.Holds(ctx, c, q.Action, q.all, q.reviewBy)
-	case "credits", "grant", "revoke":
-		return p.Commands.Credits(ctx, c, q.Action, q.credit)
+	case "credits":
+		return p.balance(ctx, c, q, record)
+	case "grant":
+		return p.grant(ctx, c, q, record)
 	case "exportAccount":
 		return p.Storage.Export(ctx, c, q.Action, q.export)
-	case "uploads", "cancel":
+	case "uploads":
+		return p.uploadListing(ctx, c, q.UID, record)
+	case "cancel":
 		return p.Commands.Uploads(ctx, c, q.Action, q.cancel)
 	}
 	return nil, fault(403, "unsupported command")
-}
-
-func (p Ports) dossier(ctx context.Context, c apix.Call, uid string) (Object, error) {
-	doc, err := p.Support.Dossier(ctx, c, uid)
-	if err != nil {
-		return nil, err
-	}
-	if doc == nil {
-		doc = Object{"exists": false}
-	}
-	unavailable := []string{}
-	if doc["exists"] == true {
-		for _, k := range []string{"transcription", "transcription_credit", "conversation_health"} {
-			data, readErr := p.Support.Section(ctx, c, uid, k)
-			doc[k] = data
-			if readErr != nil {
-				doc[k] = nil
-				unavailable = append(unavailable, k)
-			}
-		}
-	}
-	doc["unavailable_sections"] = unavailable
-	return doc, nil
 }
 
 func pick(doc Object, keys ...string) Object {
@@ -148,8 +138,35 @@ func text(v any) string {
 	}
 	return ""
 }
-func (q *request) digest(body []byte) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q", []string{q.Command, q.UID, q.email, q.Conversation, q.month, q.from.String(), q.to.String(), q.credit.Namespace, fmt.Sprint(q.all), string(body)}))))
+func actionStamp(t time.Time) string {
+	if t.Nanosecond() == 0 {
+		return t.UTC().Format("2006-01-02 15:04:05+00:00")
+	}
+	return t.UTC().Format("2006-01-02 15:04:05.000000+00:00")
+}
+
+func (p Ports) trace(ctx context.Context, c apix.Call, q request, record *Outcome) (Object, error) {
+	rows, err := p.Inspections.Trace(ctx, c, q.UID, q.from, q.to, 51)
+	if err != nil {
+		record.ErrorType = "ValidationError"
+		if err.Error() == "missing conversation status" {
+			record.ErrorType = "KeyError"
+		}
+		return nil, err
+	}
+	truncated := len(rows) > 50
+	if rows == nil {
+		rows = []Object{}
+	}
+	rows = rows[:min(50, len(rows))]
+	failed := 0
+	for _, row := range rows {
+		if row["failed"] == true {
+			failed++
+		}
+	}
+	record.Summary = Object{"rows": len(rows), "failed": failed, "truncated": truncated}
+	return Object{"uid": q.UID, "from": actionStamp(q.from), "to": actionStamp(q.to), "rows": rows, "truncated": truncated}, nil
 }
 
 func project(items []any, limit int, fields ...string) []Object {

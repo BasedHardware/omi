@@ -1,0 +1,124 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "OMI_ENV_STAGE": "local"
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "dev-harness-summary-one",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6c1e17663bfe4341b412d7a00ff0fcf877b01e82",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "dev-harness.daily-summary"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "date": "2026-01-02",
+      "memories_learned": 1,
+      "status": "ok",
+      "summary_id": "dev-harness-daily-summary-2026-01-02"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/daily_summaries/dev-harness-daily-summary-2026-01-02": {
+        "fields": {
+          "action_items": {
+            "arrayValue": {}
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "date": {
+            "stringValue": "2026-01-02"
+          },
+          "day_emoji": {
+            "stringValue": "🧪"
+          },
+          "headline": {
+            "stringValue": "Your day in review"
+          },
+          "highlights": {
+            "arrayValue": {}
+          },
+          "id": {
+            "stringValue": "dev-harness-daily-summary-2026-01-02"
+          },
+          "memories_learned": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "captured_at": {
+                        "stringValue": "2026-01-02T03:04:05Z"
+                      },
+                      "category": {
+                        "stringValue": "example"
+                      },
+                      "content": {
+                        "stringValue": "test"
+                      },
+                      "memory_id": {
+                        "stringValue": "m1"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "overview": {
+            "stringValue": "A hermetic fixture day for the memory review card."
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "dev-harness",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "Content-Type",
+        "application/json"
+      ]
+    ],
+    "json": {
+      "memories": [
+        {
+          "category": " example ",
+          "content": " test ",
+          "memory_id": " m1 "
+        }
+      ]
+    },
+    "method": "POST",
+    "path": "/v1/dev-harness/daily-summary/seed",
+    "query": []
+  }
+}

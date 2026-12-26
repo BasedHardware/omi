@@ -1,6 +1,7 @@
 package supportadminstore
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/supportadmin"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
@@ -88,11 +90,11 @@ func TestStatusExpiryAndRedisOnEmulators(t *testing.T) {
 	bench := docstoretest.Open(t)
 	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
 	clk := clock.Fixed{T: now}
-	ports, err := ParityPorts(bench.Store, client, clk, func() string { return "unused" })
+	ports, err := FairUsePorts(bench.Store, client, clk, false, 60)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ports.Identity = nil
+
 	unit := supportadmin.Unit(supportadmin.Config{DecayEnabled: true, QuietPeriod: 24 * time.Hour}, ports)
 	kit := apitest.Open(t, unit, apitest.Deps{Clock: clk, Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	uid := redistest.Unique(t, "expiry")
@@ -127,5 +129,37 @@ func TestStatusExpiryAndRedisOnEmulators(t *testing.T) {
 		} else if found || snap.Data()["stage"] != "throttle" {
 			t.Fatalf("transition: %v cache %q", snap.Data(), cached)
 		}
+	}
+}
+
+func TestExpiryRefusesDeletionAndStaleRead(t *testing.T) {
+	t.Parallel()
+	bench := docstoretest.Open(t)
+	owner, ok := supportadmin.ParseTarget("uid-test-decay")
+	if !ok {
+		t.Fatal("fixture owner")
+	}
+	ctx := t.Context()
+	call := apitest.CallForTest(t, owner.String())
+	path := "users/" + owner.String() + "/fair_use_state/current"
+	put(t, bench, path, map[string]any{"stage": "warning"})
+	docs := ownerDocuments{bench.Store}
+	before, err := docs.ReadChild(ctx, call, owner, fairState, "current", supportadmin.FairStateProjection())
+	if err != nil || before.Version.IsZero() {
+		t.Fatal("state", err)
+	}
+	put(t, bench, path, map[string]any{"stage": "throttle"})
+	patch := map[string]any{"stage": "none"}
+	current, changed, err := docs.Normalize(ctx, call, owner, before, patch)
+	if err != nil || changed || current.Fields["stage"] != "throttle" {
+		t.Fatal("renewal", changed, err)
+	}
+	bench.Mark(t, owner.String(), map[string]any{"wipe_status": "pending_deletion"})
+	if _, wrote, refusal := docs.Normalize(ctx, call, owner, current, patch); wrote || !errors.Is(refusal, docstore.ErrOwnerDeleting) {
+		t.Fatal("deletion", wrote, refusal)
+	}
+	snap, err := bench.Raw.Doc(path).Get(ctx)
+	if err != nil || snap.Data()["stage"] != "throttle" {
+		t.Fatal("state changed", err)
 	}
 }

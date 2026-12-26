@@ -11,6 +11,7 @@ import (
 	identity "google.golang.org/api/identitytoolkit/v1"
 	"google.golang.org/api/option"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/inboxwire"
 	"github.com/BasedHardware/omi/backend-go/cmd/internal/reviewwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/authsessionstore"
@@ -24,6 +25,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/goalstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/insightstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrationsstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrationstailstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/memorystore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/phonecallstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/pipelinehttpstore"
@@ -50,6 +52,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
 	"github.com/BasedHardware/omi/backend-go/internal/api/insights"
 	"github.com/BasedHardware/omi/backend-go/internal/api/integrations"
+	"github.com/BasedHardware/omi/backend-go/internal/api/integrationstail"
 	"github.com/BasedHardware/omi/backend-go/internal/api/memories"
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls"
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
@@ -131,7 +134,7 @@ func (b *batch) integrations() (apix.Unit, error) {
 	if err != nil {
 		return apix.Unit{}, err
 	}
-	return integrations.UserUnit(integrationsstore.Bind(store, nil, integrationsstore.ChannelConfig{}, integrationsstore.Views{})), nil
+	return integrations.UserUnit(integrationsstore.UserHandlers(store, clock.System{}, os.LookupEnv)), nil
 }
 
 func (b *batch) memories() (apix.Unit, error) { return memories.Unit(memorystore.New(b.docs)), nil }
@@ -429,4 +432,22 @@ func (b *batch) voiceInbox() (apix.Unit, error) {
 func (b *batch) dreamCohort() (apix.Unit, error) {
 	enabled := dreamcohort.Enabled(os.Getenv("DREAM_AGENT_ENABLED"), os.Getenv("CAPTURE_COVERAGE_MODE"))
 	return dreamcohort.Unit(dreamcohortstore.New(b.docs, clock.System{}, enabled)), nil
+}
+
+func (b *batch) agentInbox() (apix.Unit, error) {
+	return voiceproxy.AgentRoutes(voiceproxystore.AgentInbox{Docs: b.docs, Clock: clock.System{}, Codec: crypt.New(b.secret)}, inboxwire.Key, &inboxwire.Wake{Redis: b.voiceRedis, Drain: b.drain}), nil
+}
+
+func (b *batch) entityPages() (apix.Unit, error) {
+	enabled := strings.EqualFold(strings.TrimSpace(os.Getenv("REVIEW_SURFACE_MODE")), "on")
+	reader := reviewwire.Reader(b.docs, clock.System{}, b.secret, listMaxDocuments(os.Getenv("OMI_LIST_READ_MAX_DOCUMENTS")), listReadBudget(os.Getenv("OMI_LIST_READ_BUDGET_SECONDS"), os.Getenv("HTTP_GET_TIMEOUT")))
+	return review.Pages(reader.WithAudience(os.Getenv), enabled), nil
+}
+
+func (b *batch) messagingProofs() (apix.Unit, error) {
+	return integrationstail.ProofUnit(integrationsstore.ProofMinter(b.docs, clock.System{}, os.LookupEnv, rand.Reader)), nil
+}
+
+func (b *batch) messagingSettings() (apix.Unit, error) {
+	return integrationstail.SettingsUnit(integrationstailstore.Store{Docs: b.docs}), nil
 }

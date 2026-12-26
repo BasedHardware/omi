@@ -79,7 +79,7 @@ func (a *Identity) Authenticators() apix.Authenticators {
 		classes[apix.AuthAdminKey] = a
 	}
 	if a.tokens != nil && a.roles != nil && a.clock != nil {
-		classes[apix.AuthSupportCaller] = a
+		classes[apix.AuthFirebaseUser] = SupportAuth{Verify: a.tokens.VerifySupportToken, Roles: a.roles, Clock: a.clock}
 	}
 	return classes
 }
@@ -124,9 +124,7 @@ func (a *Identity) Authenticate(ctx context.Context, class apix.AuthClass, in ap
 	case apix.AuthAdminKey:
 		op, refusal = a.admin(in)
 		slot.assertion = in.Header("X-Admin-Assertion")
-	case apix.AuthSupportCaller:
-		op, refusal = a.support(ctx, in)
-	case apix.AuthNone, apix.AuthFirebaseUser, apix.AuthAdminKeyUID, apix.AuthDevAPIKey,
+	case apix.AuthSupportCaller, apix.AuthNone, apix.AuthFirebaseUser, apix.AuthAdminKeyUID, apix.AuthDevAPIKey,
 		apix.AuthMCPKey, apix.AuthMCPOAuth, apix.AuthInternalOIDC, apix.AuthSignedToken:
 		fallthrough
 	default:
@@ -171,27 +169,43 @@ func (a *Identity) verifyActor(ctx context.Context, actor, assertion string) boo
 	return false
 }
 
-func (a *Identity) support(ctx context.Context, in apix.Input) (supportadmin.Operator, *apix.Error) {
+// SupportAuth verifies Firebase credentials and rechecks the pinned role on every request.
+type SupportAuth struct {
+	Firebase apix.Authenticator
+	Verify   func(context.Context, string) (string, error)
+	Roles    Roles
+	Clock    clock.Clock
+}
+
+// Authenticate keeps the support actor distinct from the resolved customer.
+func (a SupportAuth) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
+	support := in.URLPath == "/v1/support/lookup" || in.URLPath == "/v1/support/trace"
+	if !support && a.Firebase != nil {
+		return a.Firebase.Authenticate(ctx, class, in)
+	}
 	parts := strings.Fields(in.Header("Authorization"))
 	bad := authError(401, apix.ReasonUnauthenticated, "Invalid support authentication")
-	if len(in.HeaderValues("Authorization")) != 1 || len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") {
-		return supportadmin.Operator{}, bad
+	if class != apix.AuthFirebaseUser || len(in.HeaderValues("Authorization")) != 1 || len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") {
+		return apix.Principal{}, bad
 	}
-	if a.tokens == nil || a.roles == nil || a.clock == nil {
-		return supportadmin.Operator{}, authError(503, apix.ReasonAuthUnavailable, "Support authorization unavailable")
+	if a.Verify == nil || a.Roles == nil || a.Clock == nil {
+		return apix.Principal{}, authError(503, apix.ReasonAuthUnavailable, "Support authorization unavailable")
 	}
-	uid, err := a.tokens.VerifySupportToken(ctx, parts[1])
+	uid, err := a.Verify(ctx, parts[1])
 	if _, valid := supportadmin.ParseTarget(uid); err != nil || !valid {
-		return supportadmin.Operator{}, bad
+		return apix.Principal{}, bad
 	}
-	allowed, err := a.roles.SupportAccess(ctx, uid, a.clock.Now())
+	if !support {
+		return apix.Principal{Class: class, Tenant: uid}, nil
+	}
+	allowed, err := a.Roles.SupportAccess(ctx, uid, a.Clock.Now())
 	if err != nil {
-		return supportadmin.Operator{}, authError(503, apix.ReasonAuthUnavailable, "Support authorization unavailable")
+		return apix.Principal{}, authError(503, apix.ReasonAuthUnavailable, "Support authorization unavailable")
 	}
 	if !allowed {
-		return supportadmin.Operator{}, authError(403, apix.ReasonForbidden, "Support access denied")
+		return apix.Principal{}, authError(403, apix.ReasonForbidden, "Support access denied")
 	}
-	return supportadmin.Operator{Mechanism: supportadmin.SupportRole, Principal: uid, Actor: uid, ActorVerified: true}, nil
+	return apix.Principal{Class: class, Tenant: uid, RateKey: uid}, nil
 }
 
 func authError(status int, reason apix.Reason, detail string) *apix.Error {
@@ -201,4 +215,25 @@ func authError(status int, reason apix.Reason, detail string) *apix.Error {
 func singleLine(value string, maxBytes int) bool {
 	return len(value) <= maxBytes && strings.TrimSpace(value) != "" && utf8.ValidString(value) &&
 		!strings.ContainsFunc(value, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' })
+}
+
+// FairUseAdmin restricts dashboard requests to Python's required header.
+type FairUseAdmin struct{ apix.Authenticator }
+
+// Authenticate delegates key verification and auditing to the shell.
+func (a FairUseAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
+	if !strings.HasPrefix(in.URLPath, "/v1/admin/fair-use/") {
+		return a.Authenticator.Authenticate(ctx, class, in)
+	}
+	values := in.HeaderValues("X-Admin-Key")
+	if len(values) == 0 {
+		return apix.Principal{}, supportadmin.MissingFairUseKey(in)
+	}
+	if len(values) == 1 && values[0] != "" {
+		if p, err := a.Authenticator.Authenticate(ctx, class, in); err == nil {
+			p.Scopes = []string{"X-Admin-Key"}
+			return p, nil
+		}
+	}
+	return apix.Principal{}, authError(403, apix.ReasonForbidden, "Invalid admin key")
 }

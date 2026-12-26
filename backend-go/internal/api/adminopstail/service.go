@@ -36,8 +36,6 @@ func (p Ports) response(ctx context.Context, c apix.Call, q request) (Object, er
 			sha = "unknown"
 		}
 		return Object{"status": "ok", "service": "omi-support-api", "release_sha": sha}, nil
-	case "resolve", "reset", "stage":
-		return p.fair(ctx, c, q, now)
 	case "feedback", "yesterday":
 		if q.name == "yesterday" {
 			q.date = now.Truncate(24*time.Hour).AddDate(0, 0, -1)
@@ -76,35 +74,8 @@ func (p Ports) response(ctx context.Context, c apix.Call, q request) (Object, er
 			return nil, fault(409, "submission receipt is stale")
 		}
 		return p.Reports.Submit(ctx, c, q.submission)
-	case "census", "explain":
-		return p.ledger(ctx, c, q)
 	}
 	return nil, fault(403, "unsupported operation")
-}
-
-func (p Ports) ledger(ctx context.Context, c apix.Call, q request) (Object, error) {
-	if q.name == "census" {
-		result, err := p.Reports.Census(ctx, c, q.start, q.end)
-		if err != nil {
-			return nil, err
-		}
-		if result == nil {
-			return nil, fault(503, "ledger schema mismatch; fail closed")
-		}
-		result["window"] = Object{"start": q.start, "end": q.end, "seconds": q.end - q.start}
-		return result, nil
-	}
-	if err := p.Store.Check(ctx, c, q.UID, false); err != nil {
-		return nil, err
-	}
-	row, err := p.Reports.Explain(ctx, c, q.UID, q.Conversation)
-	if err != nil {
-		return nil, err
-	}
-	if row == nil {
-		return nil, fault(404, "ledger row not found")
-	}
-	return row, nil
 }
 
 func (p Ports) lifecycle(ctx context.Context, c apix.Call, run Lifecycle) (Object, error) {
@@ -140,33 +111,4 @@ func (p Ports) drain(ctx context.Context, c apix.Call, t Tick) (Object, error) {
 		counts[key] = n
 	}
 	return counts, nil
-}
-
-func (p Ports) fair(ctx context.Context, c apix.Call, q request, now time.Time) (Object, error) {
-	actor := c.Principal().RateKey
-	result := Object{"status": "updated", "stage": q.stage}
-	fields := Object{"updated_at": now, "stage": q.stage}
-	switch q.name {
-	case "resolve":
-		fields = Object{"resolved": true, "resolved_at": now, "resolved_by": actor, "admin_notes": q.notes}
-		result = Object{"status": "resolved"}
-	case "reset":
-		fields = Object{"updated_at": now, "stage": "none", "violation_count_7d": 0, "violation_count_30d": 0, "last_violation_at": nil,
-			"throttle_until": nil, "restrict_until": nil, "last_classifier_score": 0.0, "last_classifier_type": "none", "reset_by": actor, "reset_at": now}
-		result = Object{"status": "reset"}
-	case "stage":
-		if q.stage == "none" {
-			fields["throttle_until"], fields["restrict_until"] = nil, nil
-		}
-		if q.stage == "restrict" {
-			fields["restrict_until"] = now.AddDate(0, 0, 30)
-		}
-		if p.Config.DecayEnabled {
-			fields["stage_entered_at"], fields["warning_until"] = now, nil
-			if q.stage == "warning" || q.stage == "throttle" {
-				fields[q.stage+"_until"] = now.Add(p.Config.QuietPeriod)
-			}
-		}
-	}
-	return result, p.Store.FairUse(ctx, c, q.UID, q.event, fields)
 }

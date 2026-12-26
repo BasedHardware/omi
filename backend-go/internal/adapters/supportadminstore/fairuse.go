@@ -122,7 +122,11 @@ func (s *Store) Events(ctx context.Context, call apix.Call, uid supportadmin.Tar
 // The query projects only the case_ref already supplied by the caller.
 func (s *Store) FindCase(ctx context.Context, call apix.Call, ref string) (supportadmin.CaseLocator, error) {
 	scan := docstore.GroupScan{Collection: fairEvents, Filters: []docstore.Filter{{Field: "case_ref", Operator: "==", Value: ref}},
-		Fields: []string{"case_ref"}, Limit: 2}
+		Fields: []string{"case_ref"}, Limit: 1}
+	// Only a directory spanning multiple planes needs to disambiguate matches.
+	if len(s.groups) > 1 {
+		scan.Limit = 2
+	}
 	var found supportadmin.CaseLocator
 	for _, docs := range s.groups {
 		if err := call.Err(); err != nil {

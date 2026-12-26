@@ -1,0 +1,319 @@
+{
+  "cases": [
+    {
+      "id": "fair-use-case-empty",
+      "sha256": "14163940bd85971d209b289bc20ea51e286a9847886bdad0a2e25127708adda0"
+    },
+    {
+      "id": "fair-use-case-metadata",
+      "sha256": "71d7363d27c5984d481037d3e5e5c2f3bc73352e7adbc92ebb7174515214d599"
+    },
+    {
+      "id": "fair-use-case-missing",
+      "sha256": "7fae30e536dd48c693f41d0a1f005feee8e0df4e62d58aebe721ce9f00c06747"
+    },
+    {
+      "id": "fair-use-case-multiple-events",
+      "sha256": "68047100c39c0471a98da47eca8095c0cc887ce1557b7d9443f33fc954045927"
+    },
+    {
+      "id": "fair-use-case-one",
+      "sha256": "1ff043758fc7fb8d9b42188a3aad1063a106f38569735a4061406cb0a357cc7b"
+    },
+    {
+      "id": "fair-use-case-secret",
+      "sha256": "0a2da163fb28bf963c016b01de330de5ae9326e62fc479b103e88f198febbfa0"
+    },
+    {
+      "id": "fair-use-case-user",
+      "sha256": "5de6566256578d8c41b573ba3a0df78348d0173d9f414c3dd862af1e92c77d78"
+    },
+    {
+      "id": "fair-use-case-wrong",
+      "sha256": "1b4fa40ce72b4bcdcab4e9305d1ddd4229f64970b18d2e483e020741c896ee17"
+    },
+    {
+      "id": "fair-use-flagged-bad-combined",
+      "sha256": "77f18f7d7b803887eb6c75af85fc8f8afb00e8918199f90c54d8bb2a071db55b"
+    },
+    {
+      "id": "fair-use-flagged-duplicate",
+      "sha256": "6927dbaefc5301a927c1da52c1443e71c2e9850567274ec4d5ee02192c0e7418"
+    },
+    {
+      "id": "fair-use-flagged-empty-key",
+      "sha256": "a52b68d8b8ca88c1e289b119b44a4a5e05dbae1bf4afc6fb68199bdd8045fa7b"
+    },
+    {
+      "id": "fair-use-flagged-empty",
+      "sha256": "e051da7c868cbbb7413f0da6038de0d668b1256ab2956c9694950ebc079c5d18"
+    },
+    {
+      "id": "fair-use-flagged-filter",
+      "sha256": "546f461c12ed6881ebcf4eab7ad8a8c663be9716ef21d74b43ae768df98affe8"
+    },
+    {
+      "id": "fair-use-flagged-filternone",
+      "sha256": "83efc22887b28e2df89bd617f0d2707d636ca02e886f8baa99d59d6f984b1214"
+    },
+    {
+      "id": "fair-use-flagged-filterother",
+      "sha256": "d3108876b53a53368619dc5816499ce45d035204f52485803956ee3ac15e8bf0"
+    },
+    {
+      "id": "fair-use-flagged-filterwarning",
+      "sha256": "8d0d4cde3b890f2e2a7d8789be598ee96c4c6b824a4f8c83bfe029622e413445"
+    },
+    {
+      "id": "fair-use-flagged-legacy",
+      "sha256": "3fa5ee064124fce3110402f5254fc43d7cb5a8c83b722012c607b3c872bd5e38"
+    },
+    {
+      "id": "fair-use-flagged-limit-2",
+      "sha256": "9a36663b71ece2f3853e8b3050efee00bb5c3f7baafd8b919511e0aa5bffbbec"
+    },
+    {
+      "id": "fair-use-flagged-limit0",
+      "sha256": "f023b5dfa1c7fa71d9e312bd5a8161d84928eb64d0eac658178ce133602fa118"
+    },
+    {
+      "id": "fair-use-flagged-limit1",
+      "sha256": "770d1adff7b881017a507f55445eeb4c37b77c11b512e273871cb0bc78e206da"
+    },
+    {
+      "id": "fair-use-flagged-limit200",
+      "sha256": "5aa4464ba1c1febfd1fb370debd4957603eee6dc8e530c93bea6a739c9b52618"
+    },
+    {
+      "id": "fair-use-flagged-limit201",
+      "sha256": "7882edba64d21645704194426ff0dd9ccf5f19ab69d15e9328eca7a75d09186a"
+    },
+    {
+      "id": "fair-use-flagged-limitx",
+      "sha256": "ea1c7e10f9ad8d93a550fe172e4fbaeba48d6ba3273e7f43a21af245a7c7f59a"
+    },
+    {
+      "id": "fair-use-flagged-many",
+      "sha256": "311376349d305b8e675b6f099276f4517f45792ffa51f7cfa1c45d69e4af7d51"
+    },
+    {
+      "id": "fair-use-flagged-missing",
+      "sha256": "98e887fe7398532ec61724f59657a41af549b4a0a1a1089858f5dddf5be494a8"
+    },
+    {
+      "id": "fair-use-flagged-one",
+      "sha256": "c9fdcd239f04c64e3a33aa0955f7be5214d5fd105f9f10806b1edfe51b5c594b"
+    },
+    {
+      "id": "fair-use-flagged-secret",
+      "sha256": "fb910ffc42aa26f6d2e5a4733a5735a703aba71b479817ef6285354f9f98a08a"
+    },
+    {
+      "id": "fair-use-flagged-user",
+      "sha256": "8979fd4c7a5404fb303c24322f85227f99494d4de6296ee4c4d3f3cf8404cd26"
+    },
+    {
+      "id": "fair-use-flagged-wrong",
+      "sha256": "dcfd629a0a833b6d1901d1611a3f0c643785180389b964ab2f6df5e99e6354ef"
+    },
+    {
+      "id": "fair-use-public-active",
+      "sha256": "d90bab43c8db51432f0e54500ea071b9b7b44f7095cc140358cbadcfa2b84e43"
+    },
+    {
+      "id": "fair-use-public-after10",
+      "sha256": "2f29b1a567c7603abcf259a4ede947a3df30b01ae1f9e12a997da167add72b17"
+    },
+    {
+      "id": "fair-use-public-after9",
+      "sha256": "52c76ad0436469f21b8690776a777f60a63b907463a025e2cdc44d11eefafacc"
+    },
+    {
+      "id": "fair-use-public-bad-date",
+      "sha256": "289c401216bde7245f93875506be0da5ce1aece85841249934b52d030f048a54"
+    },
+    {
+      "id": "fair-use-public-bad-stage",
+      "sha256": "da3afaf36e062fd71d2240eebc83b25569b3a852730ced9bad35193448ca0fc7"
+    },
+    {
+      "id": "fair-use-public-boundary",
+      "sha256": "b5602c0f53a4026bcc44d83ddfd681fb41b8e39b280ea4f8a37797ded969243c"
+    },
+    {
+      "id": "fair-use-public-empty",
+      "sha256": "4c3626e7a437d2a38ed94686e6770ad4c28cc0c0cf92e124a074a1d997beb31a"
+    },
+    {
+      "id": "fair-use-public-expired-warning",
+      "sha256": "53512358c5d574d2e31a23a27ccfcb94b879629b5772cb87ade05b034a121438"
+    },
+    {
+      "id": "fair-use-public-locked",
+      "sha256": "e7c3c461d9f25ad82f2cc2c60ebafbef03f7ac07fb7502ea5de6e9f468487c6b"
+    },
+    {
+      "id": "fair-use-public-missing-root",
+      "sha256": "9cd595c1d9803a02d4b2509b795d2ee9c5cc481e5b97f6ab24d2708dbd7e3728"
+    },
+    {
+      "id": "fair-use-public-one",
+      "sha256": "12a4deece98e27c8b0fa91ee531200ab82acebf17101092e621bbf1245ad32b7"
+    },
+    {
+      "id": "fair-use-public-other-header",
+      "sha256": "4b705213e4e74c9768c2c1afc938eded995960d2057b455036710ac70819818a"
+    },
+    {
+      "id": "fair-use-public-resolved",
+      "sha256": "7dd379f9c066474fb37f151405efb854632a8a84a235680353557ebc5d1b9eb5"
+    },
+    {
+      "id": "fair-use-public-restrict",
+      "sha256": "5c301d63916224f830bd110dd55e684f77fd32ae5a77e122c8989eb67e285754"
+    },
+    {
+      "id": "fair-use-public-short-ref",
+      "sha256": "7ccf68f7769c8b933454a7579ebe2e846d7b0c662ae06252bbaa0ff6e4ee2e0a"
+    },
+    {
+      "id": "fair-use-public-throttle",
+      "sha256": "ae5540dd0996cbab22e494ccc8a99c4ad5a2385daf683cdadd193e060a7e25c4"
+    },
+    {
+      "id": "fair-use-public-unknown",
+      "sha256": "bd11974172df66dd962663ef3fe5c5a891a3af4ec3d30dcf66e05b9810be5e32"
+    },
+    {
+      "id": "fair-use-public-warning",
+      "sha256": "a4c1e845e0ab1fa289b7780e67e3b50c88fc921051a159759a6986d2534b2af2"
+    },
+    {
+      "id": "fair-use-status-active",
+      "sha256": "b56a8b9ccf00752d207a323f901cc63b297955d19d7a0920dac2035434a53584"
+    },
+    {
+      "id": "fair-use-status-bad-stage",
+      "sha256": "3fe3276a5ee3840888eba3a3481accd5e691c79094f75596da63c112f2b7ee66"
+    },
+    {
+      "id": "fair-use-status-boundary",
+      "sha256": "c4a16b4517f3a5c415727bc1f85160d3310e296d2a47592602be09bed48d6e5e"
+    },
+    {
+      "id": "fair-use-status-deleting",
+      "sha256": "c8e0e6ae984dc08557cf5b99abf06ab63492dbec402f65107a64e4097bbb97e4"
+    },
+    {
+      "id": "fair-use-status-device",
+      "sha256": "e75868d62861620f219c572ad755bddc4378c8292163a66c9cfbed5ad4cc29ff"
+    },
+    {
+      "id": "fair-use-status-empty",
+      "sha256": "d61f95fd12253d50906d363d626224f469b606b3fbfa062583eb2e455c9a1d2a"
+    },
+    {
+      "id": "fair-use-status-enabled",
+      "sha256": "4729478d204331aaf5162a242ba5f61c1eddeb4cc2f27864e0bdc89ce8f3f0cb"
+    },
+    {
+      "id": "fair-use-status-erased",
+      "sha256": "6d6bf6dfc7b1d2df641c57cbe05ffce15acb2c740a1f442a15a377e377dd19a1"
+    },
+    {
+      "id": "fair-use-status-expired-warning",
+      "sha256": "ff91b0b77108ce906d99e7eaf69297f756312b0ba5fbc8b5eb137d6eb1387ae8"
+    },
+    {
+      "id": "fair-use-status-invalid-token",
+      "sha256": "0dc2e04502f0d5bd7f9083abc497e5ea060021eb1598e248b995bb3ebf785cd4"
+    },
+    {
+      "id": "fair-use-status-locked",
+      "sha256": "d7e67f3d7ea7868e21261546c36950df4ca5663ff909290fab55e98e6289fcf7"
+    },
+    {
+      "id": "fair-use-status-missing-root",
+      "sha256": "79d87176576321b990b2646a1b37cede702cf5a48a89cf550767800f118f7f1e"
+    },
+    {
+      "id": "fair-use-status-missing",
+      "sha256": "dc6f94c98d142f5cccd4c4b7c40347ab0ee1a1404a01a938e5fd924ca45a8108"
+    },
+    {
+      "id": "fair-use-status-one",
+      "sha256": "62ae94a0fd8aa22e70398bdccbe900defad285e6404af3bbcbfe61765cda372a"
+    },
+    {
+      "id": "fair-use-status-other",
+      "sha256": "c2319232aafa9ef30ef5b454be7355b08e2c7d584e11b5580195f6874385296e"
+    },
+    {
+      "id": "fair-use-status-restrict",
+      "sha256": "177b151ca90959465bb734390c984d524d25cf10739c0b4e7c73b7bb26877ef6"
+    },
+    {
+      "id": "fair-use-status-throttle",
+      "sha256": "d7d47bbcfadeeecf4a92399d18d99bac1f6a148c882f6b8e6428ca9aa266bf5a"
+    },
+    {
+      "id": "fair-use-status-unknown",
+      "sha256": "32d921d21ed89f98f11db35a6cf3b5154cc9e1f08d3d25c7843e54ef7cf68822"
+    },
+    {
+      "id": "fair-use-status-warning",
+      "sha256": "3c81e7360acd4126bab2eb8815f9cb1b34db6d4ab3735ca2062c748523c5e0db"
+    },
+    {
+      "id": "fair-use-status-wrong",
+      "sha256": "ea4139a0752986b1249f9a833253429e345de96cf325e06aa2598d1be0a5c3da"
+    },
+    {
+      "id": "fair-use-user-empty-state",
+      "sha256": "ce3c68967c3f730edde78ec49d1816935179534e6ed054b82d4c079cedfd871b"
+    },
+    {
+      "id": "fair-use-user-empty",
+      "sha256": "7cf6b11f906a469fa01bd583626389d35430b5b6df74f9086f42ebdf78ec799e"
+    },
+    {
+      "id": "fair-use-user-many",
+      "sha256": "8114a8a22ecf838514ed71c80bf2cc02b790870f143b353b33055cf74d7194aa"
+    },
+    {
+      "id": "fair-use-user-missing",
+      "sha256": "e700c7239685f5362812faca343736d497dca499908f38fd113b0b88839bd3c0"
+    },
+    {
+      "id": "fair-use-user-one",
+      "sha256": "229f0086f92a3aab7caf0a4b556f40e2da77d3383eac369464aaeb1885cb2b1b"
+    },
+    {
+      "id": "fair-use-user-secret",
+      "sha256": "c07127045c661d1fd3d48d45cfe1ab36581cbbc2e0e313da62c6d833c4b4775b"
+    },
+    {
+      "id": "fair-use-user-user",
+      "sha256": "1d396e09044a11f1ace314a89a5839a012acb58dd6807e1f5f843df7694efea9"
+    },
+    {
+      "id": "fair-use-user-wrong",
+      "sha256": "b6ef1d8d3450f4457a09aaecf13bbbada56091d90612f4294825eea8e9ad14cd"
+    }
+  ],
+  "python": {
+    "commit": "443cd53e3b0cd1af68cf1c4368b01024f145a01e",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/fair_use.py": "6e2a4889ed099445eada33e4b1fa65550a45be9de8a1dedceff69278b1b5c732",
+    "backend/database/serving_query_reads.py": "6541ce439ec923c72499c98943011bcc61e0f06d9c72a5d53b938d628d8d1637",
+    "backend/routers/fair_use_admin.py": "1ba77902731ae59081d32312dbd4126652e60ee40996bb22b3994578da8fcddb",
+    "backend/utils/admin_key.py": "d41d83d7fad62dd42b7b7c96bc5527ef29e239d3b6b9faceeb3b8550e3500c8f",
+    "backend/utils/fair_use.py": "802f59979e6fa825cf7a1c77a6d39e3ade9c09b83e3e66a078c9651bbed71215",
+    "backend/utils/fair_use_disclosure.py": "0ec7a76e1f548dd41b1c9daf3db08f89d06837e8fa323242684350b295fb542a",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "fair-use"
+}

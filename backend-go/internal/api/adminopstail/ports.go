@@ -10,9 +10,11 @@ import (
 
 // Config is a snapshot supplied at composition time.
 type Config struct {
-	ReleaseSHA, ReviewToken                                    string
-	DreamEnabled, ChunkEnabled, HalfHourDisabled, DecayEnabled bool
-	QuietPeriod                                                time.Duration
+	LaunchDate                                   string
+	CreditEnabled                                bool
+	Stage                                        string
+	ReleaseSHA, ReviewToken                      string
+	DreamEnabled, ChunkEnabled, HalfHourDisabled bool
 }
 
 // Ports isolates remote work. Identity verification uses apix.Authenticator on the shell.
@@ -24,6 +26,10 @@ type Ports struct {
 	Storage     Storage
 	Reports     Reports
 	Support     Support
+	Retention   func(context.Context, apix.Call, string, string, string, *Outcome) (Object, error)
+	Inspections Inspections
+	Customer    CustomerStore
+	Balance     BalanceStore
 	Commands    Commands
 	Audit       Audit
 	Diagnostics Diagnostics
@@ -35,7 +41,6 @@ type Object = map[string]any
 // Store commits owner writes with the deletion marker and hold authority in the transaction.
 type Store interface {
 	Check(context.Context, apix.Call, string, bool) error
-	FairUse(context.Context, apix.Call, string, string, Object) error
 	Channel(context.Context, apix.Call, string, *int) error
 	Chunk(context.Context, apix.Call, int64, []byte) error
 	Prompts(context.Context, apix.Call) ([]Object, error)
@@ -93,8 +98,6 @@ type Feedback struct {
 type Reports interface {
 	NonActive(context.Context, apix.Call, string, string, []string) (Object, error)
 	OwnerRuns(context.Context, apix.Call, int) (Object, error)
-	Census(context.Context, apix.Call, float64, float64) (Object, error)
-	Explain(context.Context, apix.Call, string, string) (Object, error)
 	Submit(context.Context, apix.Call, Submission) (Object, error)
 }
 
@@ -116,23 +119,50 @@ type Action struct {
 // Audit persists intent before access and outcome before returning any data.
 type Audit interface {
 	Start(context.Context, apix.Call, Action) (string, error)
-	Finish(context.Context, apix.Call, string, bool) error
+	Finish(context.Context, apix.Call, string, Outcome) error
 }
 
-// Support supplies bounded operator projections. Trace must be metadata only.
-type Support interface {
+// Outcome contains the content-free fields written after an audited command.
+type Outcome struct {
+	Summary       Object
+	ErrorType     string
+	Before, After *string
+}
+
+// Inspections only resolves identities and projects lifecycle metadata.
+type Inspections interface {
+	Transcription(context.Context, apix.Call, string, time.Time) (Object, error)
 	Resolve(context.Context, apix.Call, string) (string, error)
-	Dossier(context.Context, apix.Call, string) (Object, error)
-	Section(context.Context, apix.Call, string, string) (Object, error)
 	Trace(context.Context, apix.Call, string, time.Time, time.Time, int) ([]Object, error)
+}
+
+// CustomerStore reads the selected account and compares the observed credit before changing one grant.
+type CustomerStore interface {
+	DeletionPending(context.Context, apix.Call, string) (bool, error)
+	LegalHolds(context.Context, apix.Call) ([]Object, error)
+	Dossier(context.Context, apix.Call, string) (Object, error)
+	HeldUploads(context.Context, apix.Call, string, string) ([]Object, error)
+	CapHolds(context.Context, apix.Call, string, []string) ([]Object, error)
+}
+
+// BalanceStore reads the plan, monthly consumption and parked units on the same data plane.
+type BalanceStore interface {
+	ValidPlan(context.Context, apix.Call, string, time.Time) (string, error)
+	Usage(context.Context, apix.Call, string, time.Time, string) (*int64, error)
+	Parked(context.Context, apix.Call, string, string) (Object, error)
+	Credit(context.Context, apix.Call, string) (any, bool, error)
+	Grant(context.Context, apix.Call, string, string, Object, time.Time) error
+	Revoke(context.Context, apix.Call, string, string, string) error
+}
+
+// Support supplies the remaining operator projections.
+type Support interface {
 	Conversation(context.Context, apix.Call, string, string) (Object, error)
-	Retention(context.Context, apix.Call, string, string, string) (Object, error)
 }
 
 // Commands owns authoritative CLI operations. Apply must recheck fences atomically.
 type Commands interface {
 	Holds(context.Context, apix.Call, Action, bool, string) (Object, error)
-	Credits(context.Context, apix.Call, Action, CreditOptions) (Object, error)
 	Uploads(context.Context, apix.Call, Action, CancelOptions) (Object, error)
 }
 

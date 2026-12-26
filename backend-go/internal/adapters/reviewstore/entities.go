@@ -26,6 +26,7 @@ func (s *Store) WithConversation(limit int, duration time.Duration, prepare Prep
 	if limit <= 0 {
 		limit = 768
 	}
+	s.pageLimit = min(limit, 1536)
 	s.maxReads, s.readTime, s.prepare = min(limit, 768), duration, prepare
 	return s
 }
@@ -34,15 +35,18 @@ func (s *Store) WithConversation(limit int, duration time.Duration, prepare Prep
 var ErrEntityBudget = errors.New("review: entity read budget exhausted")
 
 type projection struct {
-	tx        docstore.TenantReadTx
-	remaining int
-	deadline  time.Time
-	now       func() time.Time
-	nodes     map[string]map[string]any
-	terminals map[string]review.Entity
-	seen      map[string]bool
-	selected  []review.Entity
-	partial   bool
+	tx           docstore.TenantReadTx
+	remaining    int
+	deadline     time.Time
+	now          func() time.Time
+	nodes        map[string]map[string]any
+	terminals    map[string]review.Entity
+	seen         map[string]bool
+	selected     []review.Entity
+	partial      bool
+	missing      string
+	subtitle     any
+	organization string
 }
 
 func entityError(status int, detail string) *apix.Error {
@@ -121,25 +125,7 @@ func (p *projection) conversation(s *Store, owner, id string) (map[string]any, e
 		ids = append(ids, text(stored))
 	}
 	raw["id"] = id
-	var partErr error
-	parts := func(manifest map[string]any) ([]any, error) {
-		keys := list(manifest["parts"])
-		blobs := make([]any, 0, len(keys))
-		for _, key := range keys {
-			part, readErr := p.get("conversations", id, "transcript_parts", text(key))
-			if readErr != nil {
-				partErr = readErr
-				return nil, readErr
-			}
-			blobs = append(blobs, part["blob"])
-		}
-		return blobs, nil
-	}
-	row, charged, err := s.prepare(p.tx, owner, id, raw, p.remaining, p.deadline, parts)
-	p.remaining -= charged
-	if partErr != nil {
-		return nil, partErr
-	}
+	row, err := p.prepareRow(s, owner, id, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -236,9 +222,11 @@ func (p *projection) group(ids []any) error {
 }
 
 func (p *projection) resolve(id string) (review.Entity, error) {
+	p.missing = "Entity not found"
 	visited := map[string]bool{}
 	for {
 		if id == "" || strings.Contains(id, "/") || utf8.RuneCountInString(id) > 128 {
+			p.missing = "Invalid entity id"
 			return review.Entity{}, nil
 		}
 		node, cached := p.nodes[id]
@@ -267,13 +255,22 @@ func (p *projection) resolve(id string) (review.Entity, error) {
 }
 
 func (p *projection) terminal(id string, node map[string]any) (review.Entity, error) {
+	p.subtitle, p.organization = node["subtitle"], text(node["organization_id"])
 	if pid, ok := strings.CutPrefix(id, "person:"); ok {
+		p.missing = "Person not found"
 		if pid == "" {
 			return review.Entity{}, review.MalformedProjection()
 		}
 		person, err := p.get("people", pid)
 		if err != nil || len(person) == 0 || person["is_dismissed"] == true {
 			return review.Entity{}, err
+		}
+		p.subtitle = person["subtitle"]
+		if !truthy(p.subtitle) {
+			p.subtitle = person["role"]
+		}
+		if org := text(person["organization_id"]); org != "" {
+			p.organization = org
 		}
 		return namedEntity(id, "person", person["name"])
 	}
@@ -284,8 +281,10 @@ func (p *projection) terminal(id string, node map[string]any) (review.Entity, er
 	if len(project) > 0 && project["status"] != "deleted" && project["status"] != "cancelled" {
 		state, err := p.get("task_intelligence_control", "state")
 		if err != nil || !matchesGeneration(project, accountGeneration(state)) {
+			p.missing = "Project generation changed"
 			return review.Entity{}, err
 		}
+		p.subtitle = project["objective"]
 		return namedEntity(id, "project", project["title"])
 	}
 	if node["node_type"] == "organization" {
@@ -403,4 +402,30 @@ func citesMemory(node map[string]any, memories map[string]bool) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (p *projection) prepareRow(s *Store, owner, id string, raw map[string]any) (map[string]any, error) {
+	var partErr error
+	parts := func(manifest map[string]any) ([]any, error) {
+		keys := list(manifest["parts"])
+		blobs := make([]any, 0, len(keys))
+		for _, key := range keys {
+			part, readErr := p.get("conversations", id, "transcript_parts", text(key))
+			if readErr != nil {
+				partErr = readErr
+				return nil, readErr
+			}
+			blobs = append(blobs, part["blob"])
+		}
+		return blobs, nil
+	}
+	row, charged, err := s.prepare(p.tx, owner, id, raw, p.remaining, p.deadline, parts)
+	p.remaining -= charged
+	if partErr != nil {
+		return nil, partErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
 }

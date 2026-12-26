@@ -23,6 +23,7 @@ type Plans interface {
 type ChannelConfig struct {
 	Policies       map[string]integrations.ChannelPolicy
 	KillSwitchPath string
+	stage          string
 }
 
 type link struct {
@@ -78,8 +79,15 @@ func (u unit) links(ctx context.Context, call apix.Call, _ struct{}) (linksRespo
 		// Disabled channels should still need no subscription lookup.
 		switches := sync.OnceValue(func() map[string]any { return u.channelSwitches(tx) })
 		plan := sync.OnceValues(func() (integrations.Plan, error) { return u.plans.Plan(ctx, tx, owner) })
-		for _, channel := range []string{"telegram", "imessage", "whatsapp"} {
-			out.Availability[channel] = u.channelAvailability(tx, owner, channel, switches, plan)
+		membership := sync.OnceValues(func() (map[string]any, bool) { return u.membership(tx, owner) })
+		for _, channel := range channelNames() {
+			policy := u.channels.resolve(channel, membership)
+			availability := u.channelAvailability(tx, owner, channel, policy, switches, plan)
+			if availability.Reason != nil && *availability.Reason == "seat_cap" {
+				waitlist, readErr := get(tx, "users", owner, "channel_waitlist", channel)
+				availability.Waitlisted = readErr == nil && waitlist != nil
+			}
+			out.Availability[channel] = availability
 		}
 		return nil
 	})
@@ -111,9 +119,8 @@ func linkView(row docstore.ScanRow) (link, bool) {
 	return view, true
 }
 
-func (u unit) channelAvailability(tx *docstore.Tx, owner, channel string,
+func (u unit) channelAvailability(tx *docstore.Tx, owner, channel string, policy integrations.ChannelPolicy,
 	switches func() map[string]any, readPlan func() (integrations.Plan, error)) integrations.Availability {
-	policy := u.channels.Policies[channel]
 	if !policy.AllowsOwner(owner) || (u.channels.KillSwitchPath != "" && switches()[channel] != true) {
 		return integrations.Availability{Reason: new("channel_disabled")}
 	}
@@ -167,6 +174,25 @@ func seatState(tx *docstore.Tx, owner, channel string, seatCap int64) integratio
 	if count < seatCap {
 		return integrations.Availability{Available: true}
 	}
-	waitlist, err := get(tx, "users", owner, "channel_waitlist", channel)
-	return integrations.Availability{Reason: new("seat_cap"), Waitlisted: err == nil && waitlist != nil}
+	return integrations.Availability{Reason: new("seat_cap")}
+}
+
+func (cfg ChannelConfig) resolve(channel string, membership func() (map[string]any, bool)) integrations.ChannelPolicy {
+	p := cfg.Policies[channel]
+	if !p.Enabled || p.AllOwners {
+		return p
+	}
+	// config.rollout_cohorts only registers telegram and imessage.
+	if channel != "imessage" && channel != "telegram" {
+		return integrations.ChannelPolicy{}
+	}
+	flags, ok := membership()
+	if !ok {
+		return integrations.ChannelPolicy{}
+	}
+	if enabled, exists := flags["messaging-"+channel]; exists {
+		p.Enabled = enabled == true
+		p.AllOwners = true
+	}
+	return p
 }

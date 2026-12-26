@@ -621,9 +621,17 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
         logging.disable(logging.CRITICAL)
         client = TestClient(app, raise_server_exceptions=False)
+        if unit == 'fair-use':
+            for _ in range(given.get('prior_case_lookups', 0)):
+                assert client.get('/v1/fair-use/case/missing/status').status_code == 404
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            stream = None
+            if unit == 'agent-inbox' and 'wake' in given:
+                from .inbox import wake_stream
+
+                stream = stack.enter_context(wake_stream(given))
             if unit == 'auto-model':
                 from routers import auto_model
 
@@ -645,6 +653,10 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                     import secrets
 
                     stack.enter_context(patch.object(secrets, 'token_hex', lambda size: 'ab' * size))
+            if unit == 'messaging-proofs':
+                from database import messaging
+
+                stack.enter_context(patch.object(messaging.secrets, 'token_bytes', lambda n: bytes(range(n))))
             if unit == 'telemetry':
                 from database import csat
 
@@ -660,6 +672,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             # Emitters finish before the frozen `time.time` is released: fakeredis stamps each
             # expiry on that clock, so a key written with a TTL reads as expired on the real one.
             emitted = {field: finish() for field, finish in finishers.items()}
+            if stream:
+                emitted['redis_changed'] = {**(emitted['redis_changed'] or {}), **stream()}
         finished = time.time()
         after = emulator.dump()
     finally:
@@ -684,6 +698,8 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         'effects': stub.calls,
         'cost': {**cost.summary(), 'llm_calls': stub.llm_calls(), 'llm_prompt_bytes': stub.prompt_bytes},
     }
+    if unit == 'entity-pages':
+        reveal_offers(then['firestore_after'])
     for field, value in emitted.items():
         if value is not None:
             then[field] = _mask_server_time(value, window, hits, '/' + field)
@@ -694,3 +710,16 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
             'otherwise the behaviour is not deterministic and cannot be a case'
         )
     return {'then': then, 'errors': errors}
+
+
+def reveal_offers(documents):
+    """Compare decrypted offer fields. The random envelope nonce differs on every write."""
+    from utils.encryption import decrypt
+
+    for path, doc in documents.items():
+        if '/review_answers/' not in path or not doc:
+            continue
+        for name in ('item', 'source'):
+            wrapper = doc['fields'][name]['mapValue']['fields']['review_encrypted_v1']
+            raw = wrapper.pop('stringValue')
+            wrapper['decoded'] = json.loads(decrypt(raw, path.split('/')[1]))

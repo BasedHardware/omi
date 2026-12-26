@@ -11,13 +11,11 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
-// Store uses the injected data plane and shared stage cache.
+// Store uses the injected data plane.
 type Store struct {
-	DB    *docstore.Store
-	Cache *redisx.Client
+	DB *docstore.Store
 }
 
 // target binds authenticated service calls to the single explicitly authorized owner.
@@ -85,32 +83,6 @@ func checkHold(tx *docstore.Tx, uid string) error {
 // Check is a precondition only. A remote executor must fence its own commit.
 func (s Store) Check(ctx context.Context, c apix.Call, uid string, destructive bool) error {
 	return s.fence(ctx, c, uid, destructive, nil)
-}
-
-// FairUse updates the event or merges the state and invalidates its cached stage.
-func (s Store) FairUse(ctx context.Context, c apix.Call, uid, event string, fields map[string]any) error {
-	if c.Principal().Class != apix.AuthAdminKey {
-		return docstore.ErrOwnerMismatch
-	}
-	err := s.fence(ctx, c, uid, true, func(tx *docstore.Tx) error {
-		collection, id := "fair_use_state", "current"
-		if event != "" {
-			collection, id = "fair_use_events", event
-		}
-		ref, err := docstore.Doc("users", uid, collection, id)
-		if err != nil {
-			return err
-		}
-		if event != "" {
-			return tx.Update(ref, fields)
-		}
-		return tx.Merge(ref, fields)
-	})
-	if err != nil || event != "" {
-		return err
-	}
-	_, err = s.Cache.Do(ctx, "DEL", "fair_use:stage:"+uid)
-	return err
 }
 
 // Channel updates only the two release hints.

@@ -1,0 +1,271 @@
+{
+  "cases": [
+    {
+      "id": "dev-harness-chat-advance-clock-absent",
+      "sha256": "64b34558fada14610a008fa51662a251c2619f03ae14347d75ad5e9f6a52d109"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-auth",
+      "sha256": "8332de5075d371a625eefa664f388f1e3be4e9d084321e771d47499266e7e656"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-bool",
+      "sha256": "e06922f614b06033c24c56fb2255cc1b512fc8820db31effd59adab42111cf79"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-deleting",
+      "sha256": "00c2960f369eb04aa69e4de7606922397971b6d03cf2a392b253977f7cbb01d2"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-disabled",
+      "sha256": "34c53d23639d1115fdad56f17691b95f95d7b6202cd7f90ae2db767f56b4951a"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-extra",
+      "sha256": "66dcd41bd74ed4af5d45f069ddf4cff95c2c402e3cb6f897c72a854a0d147c81"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-float",
+      "sha256": "b4fb08fb091bd3b545ecccf36d7951235712d507ca022fcb0bead0b0d5b708a5"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-huge",
+      "sha256": "0c03bc472a02722dd0cd8abbe6b46d3842e66f29831d503cd80805cf1120bd3a"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-invalid",
+      "sha256": "89456a3c7128e2232bd075e95b318848c8aee26a7b3db7bc4402620c174513eb"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-malformed",
+      "sha256": "722d0873f9b2c72e83b73eb6e64dfe1e8faf65499b68dbf2922b4a7bea1998a7"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-many",
+      "sha256": "866e030e1401155455be998a4fe85a343bef89396bea49acece05d2a91576221"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-max",
+      "sha256": "f357c3b9f633429fc442aa9a2b80626c92548542d79351ad970bb153e9789b26"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-missing",
+      "sha256": "aed6f0ab40e7a77e11169aa783e5022f85e7e565f5a98ea0fc382aaa4309f7ea"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-null",
+      "sha256": "a5c9df28503d4c3d09977b8a66a50ed4157a8ce6f81e385b3694b498c1f8d31e"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-string",
+      "sha256": "e845c8961c412e7425b9dd9344fd00fbfc69b820d635291d4adf7f6d4b3d5a55"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-text",
+      "sha256": "5a1553970f80d55671189c0ff1ddf8c0eb417213fde7649c4400e33ea4c3eed1"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-wrong",
+      "sha256": "3a90d17b7e7b22f96a359500aa10a81b6cc616029ca460e0c853321f8ca8401c"
+    },
+    {
+      "id": "dev-harness-chat-advance-clock-zero",
+      "sha256": "fd91e44fae5b41a675f6bed70dff6e0a0bef4860d98a745fa155ef1c15a13f5f"
+    },
+    {
+      "id": "dev-harness-chat-prepare-auth",
+      "sha256": "5da7f896ed7176b3535949b4862a820953c017e26006dbe43c725a0c799ae012"
+    },
+    {
+      "id": "dev-harness-chat-prepare-bad-disabled",
+      "sha256": "077960813f7f697adfd1dc1d309c671a07c1523cd508150f6905a79bcda0b8bb"
+    },
+    {
+      "id": "dev-harness-chat-prepare-bad-enabled",
+      "sha256": "f0f03eef33e70ad8c28d49b143a510a4d67c1771d0671c601aa74da539218326"
+    },
+    {
+      "id": "dev-harness-chat-prepare-cold-start",
+      "sha256": "59c346d7e0dc4c04d7be29f447fcab70cbd6321dc7fdd140b1bb90a732232673"
+    },
+    {
+      "id": "dev-harness-chat-prepare-deleting",
+      "sha256": "ac2c4de40c69d3fa09c2e439bc1f8a33fd3462946c3fbf9ae9363ca7cd3f7d9a"
+    },
+    {
+      "id": "dev-harness-chat-prepare-disabled-control",
+      "sha256": "430e1e1ec94f39124721389816439358420cf28645b54bc9a5d705ded506d484"
+    },
+    {
+      "id": "dev-harness-chat-prepare-enabled",
+      "sha256": "b281bb54b450255a1cd8f39e35d54200a0134012f2ceba535f7baffe69555c7a"
+    },
+    {
+      "id": "dev-harness-chat-prepare-extra",
+      "sha256": "bb187c1768b29c3d986963e0f68ac55cbdcd4c0e83bbc6d953d79f691b1803b7"
+    },
+    {
+      "id": "dev-harness-chat-prepare-missing",
+      "sha256": "70de7da16763aaa48ce009777d604d56fe665ee35b7ec354219aa022b1c52226"
+    },
+    {
+      "id": "dev-harness-chat-prepare-question",
+      "sha256": "d58a9135fb9a50664b3d2f209c50138a5d0997df30bcc5823466eeca66d57a78"
+    },
+    {
+      "id": "dev-harness-chat-prepare-reset",
+      "sha256": "e2549ebafd69b4e6f3b80bdd5f7dfbe0b0fc3350585161b3d96d96a5e22c9510"
+    },
+    {
+      "id": "dev-harness-chat-prepare-unknown",
+      "sha256": "19c0a2c25c983304a7d36f83559f01fa3086d80a3b89cc3773764f9ce82ae0b1"
+    },
+    {
+      "id": "dev-harness-chat-prepare-unreachable-control",
+      "sha256": "4b40fc1065aec550ec4f45a17c3dd86b3253cbea2ea43802d4fe0d77b99f7b4b"
+    },
+    {
+      "id": "dev-harness-chat-prepare-wrong",
+      "sha256": "0306632b060f72e5c4a03c98be0b26e50eb780edb3f70c4f6ff107c1c4b89e07"
+    },
+    {
+      "id": "dev-harness-chat-snapshot-absent",
+      "sha256": "6d78772f10da88c54d80665f5a1f3410a6b07c7da73d7adf8381a3bd30640abc"
+    },
+    {
+      "id": "dev-harness-chat-snapshot-auth",
+      "sha256": "bb903aa793afc654f2f5f6454a6117142c7e1348a6042d0119cb5e0c243ac04e"
+    },
+    {
+      "id": "dev-harness-chat-snapshot-deleting",
+      "sha256": "02681a1a0ef70792e0f5b70bae6897354143a001d6180c1033898ac873883c58"
+    },
+    {
+      "id": "dev-harness-chat-snapshot-disabled",
+      "sha256": "dd1d5e93b3ce6718a7b6afe9d4b1fe6f5596fb5d7feb70a7e7e125bb97f73439"
+    },
+    {
+      "id": "dev-harness-chat-snapshot-invalid",
+      "sha256": "1585531ea5e051b8c88b2dab1734d2ff11baed5d427f91ccea23f74964e48cad"
+    },
+    {
+      "id": "dev-harness-chat-snapshot-malformed",
+      "sha256": "f05655d42a4158d8ae23920c3690aa287ba0dceed993c1dacdcaba0d5bd6d2f8"
+    },
+    {
+      "id": "dev-harness-chat-snapshot-many",
+      "sha256": "4cbaf68b9dff4a973a4808c54729dbc3d513bb1075b5f296bac13c406b683cd6"
+    },
+    {
+      "id": "dev-harness-chat-snapshot-wrong",
+      "sha256": "f0ceab63d26a82ce9e7e801e868b9149493f2e8f3e138bb20ca6be54e3a664a5"
+    },
+    {
+      "id": "dev-harness-summary-array",
+      "sha256": "855c52b6416a8a1b7ec9817dc4d3c8c1db72a947a4f59f0779fb48ec804427ee"
+    },
+    {
+      "id": "dev-harness-summary-bad-day",
+      "sha256": "6303916d60582000a284622b6700219a6fc8c1a6081c1db6b4022c8e5d5ca35c"
+    },
+    {
+      "id": "dev-harness-summary-bad-fields",
+      "sha256": "5ae1e26919fcc8280bc12685392bc8f52d33bccc138d36ae322efb765a32d4f5"
+    },
+    {
+      "id": "dev-harness-summary-bad-memory",
+      "sha256": "278b443028adb98ec538b862a7b5c2bee7abcfa8cd7e0ea0b35cc73060b01c35"
+    },
+    {
+      "id": "dev-harness-summary-blank-id",
+      "sha256": "95aa0f268ab9a9e23ee8a764fd1731925d53fced84926880712d39ed3874d0fc"
+    },
+    {
+      "id": "dev-harness-summary-blank-text",
+      "sha256": "cd37f5bba854a07893bcae08ef218da3cdb9406ba7463515fb80992215568c79"
+    },
+    {
+      "id": "dev-harness-summary-deleting",
+      "sha256": "0f94067f9c7970a7d768c3d22776830db0f98c2cbc8a8c91e0a6d2c1a021ddbc"
+    },
+    {
+      "id": "dev-harness-summary-device",
+      "sha256": "2785d9e89f94dcb3b89e91a551b4c2cb9ad3e10ae66c8672691766a598ca9778"
+    },
+    {
+      "id": "dev-harness-summary-empty",
+      "sha256": "edf471d8723083dcb4fb239daae8a0fdf3a219a98e408af44b68c1ee43438270"
+    },
+    {
+      "id": "dev-harness-summary-erased",
+      "sha256": "57ccdce7333be27ddce257b660ef20a7bbdc387385632e5f69b2cc90187c2d66"
+    },
+    {
+      "id": "dev-harness-summary-invalid-json",
+      "sha256": "7ce33a95db59f87fd237d65cca2152ba88335522116e4fb233e68fc48fd97e32"
+    },
+    {
+      "id": "dev-harness-summary-invalid-token",
+      "sha256": "e892c6e8829c5cccd1c18346ab5c53086eac635677e0c98717a6dad88c29bd40"
+    },
+    {
+      "id": "dev-harness-summary-leap",
+      "sha256": "5b67bb950cedd9b1293989e32bfaed78b3c4417d1de4e8f94e0503a0b9858fd8"
+    },
+    {
+      "id": "dev-harness-summary-many",
+      "sha256": "dcd6109fcf627b22de282678a9a62ad96ed2c45a847272bf65dde4e3dbd55c03"
+    },
+    {
+      "id": "dev-harness-summary-missing-body",
+      "sha256": "24ceb64240913dd9e9c39f1f8842cdbcd3c264caf56657335a022a0e9dc337d5"
+    },
+    {
+      "id": "dev-harness-summary-missing",
+      "sha256": "974c9882fcba4627d08d24ac4162ff9144572c912ff0240b875c7c9d96aca679"
+    },
+    {
+      "id": "dev-harness-summary-one",
+      "sha256": "1bd098ed9a358004e44b9d5f9a43ab0334d85361233a57982cef4cb34a6322a1"
+    },
+    {
+      "id": "dev-harness-summary-other-owner",
+      "sha256": "8b8e28f0c2e71148bf7c29c68796148b0c4b6084b69c690c14b811264765bbe5"
+    },
+    {
+      "id": "dev-harness-summary-replace",
+      "sha256": "d67af492ba96e6407248bc26c3c9617f89bb586299e20f566358106dffd80b9b"
+    },
+    {
+      "id": "dev-harness-summary-too-many",
+      "sha256": "23e19679d4d1b2318a417829ac07b02ae04dd45dd7f73bfe7f64f300580b3202"
+    },
+    {
+      "id": "dev-harness-summary-wiping",
+      "sha256": "2b7f7d140ca559620b064513c5eed01cf4484b552471a73281361474ff8ad76f"
+    },
+    {
+      "id": "dev-harness-summary-wrong",
+      "sha256": "b890c4e2120b5eecdcdcf60aafe1bf16b8d1e2e5d4235b556e5e437a8e2c86c8"
+    }
+  ],
+  "python": {
+    "commit": "6c1e17663bfe4341b412d7a00ff0fcf877b01e82",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/chat_first_e2e_fixture.py": "2956acfd658c7297bd9fe2e0626cd2dc109dc63c1018b7b3ef5748a6b7e5d5ef",
+    "backend/database/chat_first_intents.py": "5d25d3dfc617ff091ac1fe7011aed0cbe8b8d5e6b7539550a478bacce4ecb4c9",
+    "backend/database/daily_summaries.py": "0b44cad39bd23326a026d4b6c30928831f1e8c8d9a71f03102d699c749775afe",
+    "backend/models/chat_first.py": "ecdfb5d3a68779e8d271a8abb2cde01854aa97a3cc67bf12686f544a1a28a02e",
+    "backend/models/chat_first_e2e.py": "8d84b9de4bcac0fb85b452f528981954dceecc8da3eea82c98847cfc2359d610",
+    "backend/models/daily_summary_payload.py": "277870baa60c4dc305d1df7fa2b5cbf00009f3e361b06aac06c43d9c48d634e1",
+    "backend/routers/chat_first_e2e.py": "08c3716cdfbea127d30adba8c924dd516b94ce549f1cf6fd10cf1f66e8258f15",
+    "backend/routers/daily_summary_e2e.py": "57e0e69984617011e610713909cb744c2526ef8559d0da642a4548e8eda365f0",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/task_intelligence/chat_first_e2e_fixture.py": "67254ee4566cd271126afd32ede94b2367562a00382363f086ebde416eff010f",
+    "backend/utils/task_intelligence/chat_first_fixture_capture.py": "3134c73983b2188181ebe1736b9afe28cb61783a7397418e54d0c1c48e800234"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "dev-harness"
+}

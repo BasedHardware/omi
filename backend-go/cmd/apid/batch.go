@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/oauth2"
 
+	"github.com/BasedHardware/omi/backend-go/cmd/internal/inboxwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
@@ -27,6 +28,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/githubreleases"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/privacywindow"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/supportadminstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/api/userstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -60,8 +62,9 @@ type batch struct {
 	conversationReads *conversationviews.ReadMetrics
 	unsubscribe       []byte
 	docs, flagDocs    *docstore.Store
-	deletions         *docstore.DeletionReader   // delete marks and cuts, for replays of partly purged uploads
-	primary           docstore.Config            // the plane docs reads, for the marker cache's key
+	deletions         *docstore.DeletionReader // delete marks and cuts, for replays of partly purged uploads
+	primary           docstore.Config          // the plane docs reads, for the marker cache's key
+	supportDirectory  supportadminstore.EmailDirectory
 	markers           *deletionmarkercache.Cache // the shell gate's reads of docs' deletion marker
 	redis             *redisx.Client
 	voiceRedis        *redisx.Client
@@ -173,13 +176,14 @@ func (b *batch) server(ctx context.Context, opt options, reg registry) (*apix.Se
 		}
 	}
 	cfg := apix.Config{UploadProxy: syncProxy(opt.mode), ActivityHook: b.activityHook(opt.mode, records != nil), RecordsActivity: records, RequestScope: mcpScope(meter.Scope), Addr: opt.addr, OpsAddr: opt.ops, Timeouts: apix.DefaultTimeouts(), MaxSeries: registrySeriesBudget,
-		LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
+		Fences: []apix.Fence{inboxwire.Fence{}}, LogSalt: make([]byte, 32), QuietSuccess: quietSuccess(os.Getenv), ShutdownTimeout: shutdown}
 	// crypto/rand.Read always fills its buffer or terminates the process.
 	_, _ = rand.Read(cfg.LogSalt)
 	if err = b.configureProxies(&cfg, opt); err != nil {
 		return nil, err
 	}
 	b.configureMetadataFence(&cfg, opt.names)
+	cfg.Fences = append(cfg.Fences, supportadminstore.CaseLimit{Clock: clock.System{}})
 	server, err := apix.New(cfg, auth, b, b, b.metrics, clock.System{}, slog.Default())
 	if err != nil {
 		return nil, err
@@ -216,7 +220,7 @@ func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {
 		switch name {
 		case "chat-data",
-			synchttp.UploadName, userstail.MigrationName, "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
+			synchttp.UploadName, userstail.MigrationName, "agent-inbox", "entity-pages", "review", "chat-sessions", "conversations", "folders", "phone-calls", "screen-frames":
 			b.secret = os.Getenv("ENCRYPTION_SECRET")
 			if err := crypt.Check(b.secret); err != nil {
 				return err
@@ -372,7 +376,7 @@ func (b *batch) openDocs(ctx context.Context, auth apix.Authenticators, names []
 		}
 		b.flags = edgestore.NewFlags(cfg, clock.System{}, slog.Default())
 	}
-	return b.configureRegistryAuth(auth, names, project)
+	return b.openAuth(ctx, auth, project, emulator, names)
 }
 
 func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, project string) error {
@@ -380,7 +384,7 @@ func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, 
 		return err
 	}
 	b.configureMCPAuth(auth, names)
-	return b.configureAuth(auth, project)
+	return b.configureAuth(auth, project, names)
 }
 
 // privacyCommits invalidates Python's batch privacy decision cache after every commit that
@@ -392,24 +396,7 @@ func privacyCommits(redis *redisx.Client, project, database string) docstore.Pri
 	return privacywindow.New(redis, clock.System{}, project, database).Invalidate
 }
 
-func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
-	client := &http.Client{Timeout: 3 * time.Second, Transport: b.jwks}
-	verifier, err := firebaseauth.New(firebaseauth.Config{ProjectID: project, Clock: clock.System{}, HTTPClient: client})
-	if err != nil {
-		return err
-	}
-	auth[apix.AuthFirebaseUser] = firebaseVerifier{verifier}
-	var admin apix.Authenticator = denyAdmin{}
-	if key := os.Getenv("ADMIN_KEY"); key != "" {
-		admin, err = apix.NewAdminKey(key, os.Getenv("ADMIN_KEY_AUTH_ENABLED") == "true")
-		if err != nil {
-			return err
-		}
-	}
-	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = registryAdmin{admin}, admin
-	return nil
-}
-
+// The desktop release endpoint declares secret-key as a required FastAPI header.
 type registryAdmin struct{ apix.Authenticator }
 
 func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {

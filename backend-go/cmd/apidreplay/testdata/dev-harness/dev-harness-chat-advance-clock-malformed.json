@@ -1,0 +1,98 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "OMI_ENV_STAGE": "local",
+      "OMI_HARNESS_STATE_ROOT": "../backend-go/parity/port_goldens/harness"
+    },
+    "firestore": {
+      "users/uid-test-w1/chat_first_e2e_harness/state": {
+        "fields": {
+          "advanced_seconds": {
+            "integerValue": "90"
+          },
+          "fixture_case": {
+            "stringValue": "question"
+          },
+          "fixture_revision": {
+            "integerValue": "4"
+          }
+        }
+      },
+      "users/uid-test-w1/chat_first_proactive_intents/bad": {
+        "fields": {
+          "account_generation": {
+            "integerValue": "1"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "dev-harness-chat-advance-clock-malformed",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6c1e17663bfe4341b412d7a00ff0fcf877b01e82",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "dev-harness.chat-first"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "$text": "Internal Server Error"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 6,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/chat_first_e2e_harness/state": {
+        "fields": {
+          "advanced_seconds": {
+            "integerValue": "120"
+          },
+          "fixture_case": {
+            "stringValue": "question"
+          },
+          "fixture_revision": {
+            "integerValue": "4"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "status": 500
+  },
+  "unit": "dev-harness",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "Content-Type",
+        "application/json"
+      ]
+    ],
+    "json": {
+      "seconds": 30
+    },
+    "method": "POST",
+    "path": "/v1/dev-harness/chat-first/advance-clock",
+    "query": []
+  }
+}

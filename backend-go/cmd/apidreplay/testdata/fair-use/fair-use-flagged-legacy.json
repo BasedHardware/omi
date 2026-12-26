@@ -1,0 +1,79 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "FAIR_USE_ENABLED": "false"
+    },
+    "firestore": {
+      "users/uid-test-w1/fair_use_state/current": {
+        "fields": {
+          "stage": {
+            "stringValue": "legacy"
+          },
+          "updated_at": {
+            "timestampValue": "2026-01-01T00:00:00Z"
+          }
+        }
+      }
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "fair-use-flagged-legacy",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "443cd53e3b0cd1af68cf1c4368b01024f145a01e",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "fair-use.flagged"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "fair_use_enabled": false,
+      "users": [
+        {
+          "id": "current",
+          "stage": "legacy",
+          "uid": "uid-test-w1",
+          "updated_at": "2026-01-01T00:00:00Z"
+        }
+      ]
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "fair-use",
+  "when": {
+    "headers": [
+      [
+        "X-Admin-Key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/admin/fair-use/flagged",
+    "query": [
+      [
+        "stage",
+        "legacy"
+      ]
+    ]
+  }
+}

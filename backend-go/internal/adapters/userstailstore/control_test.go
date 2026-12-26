@@ -2,7 +2,6 @@ package userstailstore
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -78,34 +77,6 @@ func TestConcurrentChoice(t *testing.T) {
 	}
 }
 
-func TestEvidence(t *testing.T) {
-	h := setup(t, false)
-	const request = "POST /v1/capture/boundary-evidence"
-	const signal = `[{"kind":"phone_call","started_at":"2026-01-02T01:00:00","external_id":"call","title":"private"}]`
-	h.check(t, request, signal, 200, `"stored":1`)
-	h.check(t, request, signal, 200, `"stored":0`)
-	h.check(t, request, strings.Replace(signal, "01:00", "02:00", 1), 409, "identity conflict")
-	entries := field[doc](h.read(t, "/capture_boundary_state/v1"), "entries")
-	if len(entries) != 1 {
-		t.Fatal(entries)
-	}
-	for k := range entries {
-		content := field[string](h.read(t, "/capture_boundary_signals/"+k), "content")
-		if content == "" || strings.Contains(content, "private") {
-			t.Fatal("unsealed content")
-		}
-		if _, err := h.store.Codec.Open("different-owner", content); err == nil {
-			t.Fatal("wrong owner opened envelope")
-		}
-	}
-	h.check(t, request, strings.Replace(signal, "private", strings.Repeat("x", 262145), 1), 413, "too large")
-	for i := range 128 {
-		entries[fmt.Sprint(i)] = doc{"ended_at": nil}
-	}
-	h.seed(t, "/capture_boundary_state/v1", doc{"entries": entries})
-	h.check(t, request, strings.Replace(signal, `"external_id":"call"`, `"external_id":"another"`, 1), 409, "capacity reached")
-}
-
 func TestValidation(t *testing.T) {
 	h := setup(t, false)
 	for _, tc := range []struct{ path, body string }{
@@ -115,8 +86,6 @@ func TestValidation(t *testing.T) {
 		{"GET export?stream=maybe", ""}, {"POST me/llm-usage", `{"cost_usd":-1}`}, {"POST client-state", `{"session_id":"!"}`},
 		{"PUT budget-choice", `{"choice":"upgrade","period":"2026-01","dont_ask_again":1}`},
 		{"PUT budget-choice", `{"choice":"upgrade","period":"2026-01","extra":1}`},
-		{"POST /v1/capture/boundary-evidence", `[{"kind":"phone_call","started_at":"2026-01-02T00:00:00Z","ended_at":"2026-01-01T00:00:00Z"}]`},
-		{"POST /v1/capture/boundary-evidence", `[{}]`},
 	} {
 		h.check(t, tc.path, tc.body, 422, "detail", "X-Omi-Held-Content", "1")
 	}

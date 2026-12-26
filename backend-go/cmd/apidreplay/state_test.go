@@ -26,7 +26,15 @@ import (
 // renameOwner gives the case a fresh owner, so cases never share Redis keys, including the
 // forms the owner takes inside a key: its sha256 hex, and base64 in `cache:` keys.
 func renameOwner(raw []byte, uid string) []byte {
-	pairs := []string{hashHex(caseUID), hashHex(uid)}
+	pairs := []string{hashHex(caseUID), hashHex(uid), hashHex(caseUID + ":inbox-test-key"), hashHex(uid + ":inbox-test-key"),
+		hashHex(fmt.Sprintf("[%q]", caseUID)), hashHex(fmt.Sprintf("[%q]", uid))}
+	if strings.Contains(string(raw), "/dev-harness/chat-first/") {
+		pairs = append(pairs, hashHex(caseUID+"-disabled"), hashHex(uid+"-disabled"))
+		for _, key := range []string{"cold_start\x1fcold-start:1", "daily_opener\x1fdaily:chat-first-e2e", "deferral_reraise\x1fchat-first-e2e-question-v1"} {
+			suffix := "\x1f1\x1f" + key
+			pairs = append(pairs, hashHex(caseUID + suffix)[:32], hashHex(uid + suffix)[:32])
+		}
+	}
 	// Synthetic credential hashes name Redis entries independently of the owner.
 	if bytes.Contains(raw, []byte("developer-write-")) {
 		pairs = append(pairs, hashHex("fixture-dev"), hashHex(uid), hashHex("fixture-mcp"), hashHex(uid))
@@ -205,11 +213,11 @@ func changed(t *testing.T, before, after map[string]any) any {
 
 // ownerKeys is every Redis key naming uid, plainly, as its sha256 or inside a base64 `cache:`
 // key, in the recorder's {type, value, ttl} shape.
-func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string) map[string]any {
+func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string, extra ...string) map[string]any {
 	t.Helper()
 	out := map[string]any{}
 	for _, key := range scanKeys(ctx, t, rdb) {
-		if !namesOwner(key, uid) && !chatShareKey(t, key) {
+		if !namesOwner(key, uid) && !chatShareKey(t, key) && !slices.Contains(extra, key) {
 			continue
 		}
 		kind, err := rdb.Do(ctx, "TYPE", key)
@@ -218,6 +226,8 @@ func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string
 		}
 		var value any
 		switch kind.Str {
+		case "stream":
+			value = wakeRows(t, rdb, key)
 		case "string":
 			text, _, getErr := rdb.Get(ctx, key)
 			if getErr != nil {
@@ -262,7 +272,7 @@ func scanKeys(ctx context.Context, t *testing.T, rdb *redisx.Client) []string {
 }
 
 func namesOwner(key, uid string) bool {
-	if strings.Contains(key, uid) || strings.Contains(key, hashHex(uid)) || key == "dev_api_key:"+hashHex(hashHex(uid)[:32]) {
+	if strings.Contains(key, uid) || strings.Contains(key, hashHex(uid)) || strings.Contains(key, hashHex(uid+"-disabled")) || key == "dev_api_key:"+hashHex(hashHex(uid)[:32]) {
 		return true
 	}
 	if encoded, ok := strings.CutPrefix(key, "cache:"); ok {

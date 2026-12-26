@@ -1,0 +1,289 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "OMI_ENV_STAGE": "offline"
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "dev-harness-summary-many",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "6c1e17663bfe4341b412d7a00ff0fcf877b01e82",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "dev-harness.daily-summary"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "date": "2025-01-03",
+      "memories_learned": 8,
+      "status": "ok",
+      "summary_id": "dev-harness-daily-summary-2025-01-03"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-w1/daily_summaries/dev-harness-daily-summary-2025-01-03": {
+        "fields": {
+          "action_items": {
+            "arrayValue": {}
+          },
+          "created_at": {
+            "timestampValue": "2026-01-02T03:04:05Z"
+          },
+          "date": {
+            "stringValue": "2025-01-03"
+          },
+          "day_emoji": {
+            "stringValue": "🧪"
+          },
+          "headline": {
+            "stringValue": "Day!"
+          },
+          "highlights": {
+            "arrayValue": {}
+          },
+          "id": {
+            "stringValue": "dev-harness-daily-summary-2025-01-03"
+          },
+          "memories_learned": {
+            "arrayValue": {
+              "values": [
+                {
+                  "mapValue": {
+                    "fields": {
+                      "captured_at": {
+                        "stringValue": "2026-01-02T03:04:05Z"
+                      },
+                      "category": {
+                        "stringValue": "example"
+                      },
+                      "content": {
+                        "stringValue": "test"
+                      },
+                      "memory_id": {
+                        "stringValue": "m1"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "captured_at": {
+                        "stringValue": "2026-01-02T03:04:05Z"
+                      },
+                      "category": {
+                        "stringValue": "example"
+                      },
+                      "content": {
+                        "stringValue": "test"
+                      },
+                      "memory_id": {
+                        "stringValue": "m1"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "captured_at": {
+                        "stringValue": "2026-01-02T03:04:05Z"
+                      },
+                      "category": {
+                        "stringValue": "example"
+                      },
+                      "content": {
+                        "stringValue": "test"
+                      },
+                      "memory_id": {
+                        "stringValue": "m1"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "captured_at": {
+                        "stringValue": "2026-01-02T03:04:05Z"
+                      },
+                      "category": {
+                        "stringValue": "example"
+                      },
+                      "content": {
+                        "stringValue": "test"
+                      },
+                      "memory_id": {
+                        "stringValue": "m1"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "captured_at": {
+                        "stringValue": "2026-01-02T03:04:05Z"
+                      },
+                      "category": {
+                        "stringValue": "example"
+                      },
+                      "content": {
+                        "stringValue": "test"
+                      },
+                      "memory_id": {
+                        "stringValue": "m1"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "captured_at": {
+                        "stringValue": "2026-01-02T03:04:05Z"
+                      },
+                      "category": {
+                        "stringValue": "example"
+                      },
+                      "content": {
+                        "stringValue": "test"
+                      },
+                      "memory_id": {
+                        "stringValue": "m1"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "captured_at": {
+                        "stringValue": "2026-01-02T03:04:05Z"
+                      },
+                      "category": {
+                        "stringValue": "example"
+                      },
+                      "content": {
+                        "stringValue": "test"
+                      },
+                      "memory_id": {
+                        "stringValue": "m1"
+                      }
+                    }
+                  }
+                },
+                {
+                  "mapValue": {
+                    "fields": {
+                      "captured_at": {
+                        "stringValue": "2026-01-02T03:04:05Z"
+                      },
+                      "category": {
+                        "stringValue": "example"
+                      },
+                      "content": {
+                        "stringValue": "test"
+                      },
+                      "memory_id": {
+                        "stringValue": "m1"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "overview": {
+            "stringValue": "Overview"
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "dev-harness",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-w1"
+      ],
+      [
+        "Content-Type",
+        "application/json"
+      ]
+    ],
+    "json": {
+      "date": "2025-1-3",
+      "extra": true,
+      "headline": "Day!",
+      "memories": [
+        {
+          "category": " example ",
+          "content": " test ",
+          "memory_id": " m1 "
+        },
+        {
+          "category": " example ",
+          "content": " test ",
+          "memory_id": " m1 "
+        },
+        {
+          "category": " example ",
+          "content": " test ",
+          "memory_id": " m1 "
+        },
+        {
+          "category": " example ",
+          "content": " test ",
+          "memory_id": " m1 "
+        },
+        {
+          "category": " example ",
+          "content": " test ",
+          "memory_id": " m1 "
+        },
+        {
+          "category": " example ",
+          "content": " test ",
+          "memory_id": " m1 "
+        },
+        {
+          "category": " example ",
+          "content": " test ",
+          "memory_id": " m1 "
+        },
+        {
+          "category": " example ",
+          "content": " test ",
+          "memory_id": " m1 "
+        }
+      ],
+      "overview": "Overview"
+    },
+    "method": "POST",
+    "path": "/v1/dev-harness/daily-summary/seed",
+    "query": []
+  }
+}

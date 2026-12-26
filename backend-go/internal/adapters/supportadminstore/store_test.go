@@ -14,7 +14,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/supportadmin"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
@@ -125,7 +125,7 @@ func fixture(t *testing.T) (*Store, docstoretest.Bench, docstoretest.Bench, supp
 	if !ok {
 		t.Fatal("invalid fixture uid")
 	}
-	return store, pinned, directory, uid, apitest.CallForTest(t, "")
+	return store, pinned, directory, uid, apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthAdminKey}})
 }
 
 func TestTargetCustodyUsesPinnedPlane(t *testing.T) {
@@ -166,7 +166,7 @@ func TestAuditRecordsOnPinnedPlane(t *testing.T) {
 		id, err := store.Start(t.Context(), call, supportadmin.AuditStart{Operator: supportadmin.Operator{
 			Principal: "admin_key:fixture", Actor: "operator", Mechanism: "admin_key", ActorVerified: true,
 			Ticket: "T-1", Reason: "accidental fixture@example.test",
-		}, Attributes: supportadmin.Attributes{Route: "/v1/admin/feedback/events/{event_id}/context", TargetSource: "feedback_event", EventID: "event-1"}})
+		}, Attributes: supportadmin.Attributes{Route: "/v1/admin/fair-use/case/{case_ref}", TargetSource: "case_ref", CaseRef: "FU-123456789ABC"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -199,24 +199,7 @@ func TestAuditRecordsOnPinnedPlane(t *testing.T) {
 			t.Fatalf("finished record %v", fields)
 		}
 	})
-	t.Run("support-lookup-audit-no-email-hash", func(t *testing.T) {
-		t.Parallel()
-		if err := store.Legacy(t.Context(), call, supportadmin.LegacyAudit{ActorUID: "supporter", Action: "lookup", Target: uid}); err != nil {
-			t.Fatal(err)
-		}
-		rows, err := pinned.Raw.Collection("support_audit_log").Documents(t.Context()).GetAll()
-		if err != nil || len(rows) != 1 {
-			t.Fatalf("legacy records %d, err %v", len(rows), err)
-		}
-		row := rows[0].Data()
-		if _, exists := row["email_sha256"]; exists {
-			t.Fatal("lookup audit includes email_sha256")
-		}
-		if len(row) != 4 || row["actor_uid"] != "supporter" || row["target_uid"] != fixtureOwner ||
-			directory.Exists(t, "support_audit_log/"+rows[0].Ref.ID) {
-			t.Fatalf("legacy record %v", row)
-		}
-	})
+
 }
 
 func TestOwnerAndAggregateQueriesOnEmulator(t *testing.T) {
@@ -247,11 +230,6 @@ func TestOwnerAndAggregateQueriesOnEmulator(t *testing.T) {
 	flagged, err := store.Flagged(t.Context(), call, "", 50)
 	if err != nil || len(flagged) != 1 || flagged[0]["stage"] != "restrict" {
 		t.Fatalf("flagged %v, err %v", flagged, err)
-	}
-	put(t, pinned, "feedback_events/f-1", map[string]any{"uid": fixtureOwner, "comment": "fixture comment"})
-	got, err := store.EventOwner(t.Context(), call, "f-1")
-	if err != nil || got != fixtureOwner {
-		t.Fatalf("feedback owner %q, err %v", got, err)
 	}
 	for _, date := range []string{"2026-12-11", "2026-12-10"} {
 		put(t, pinned, "feedback_reports/"+date, map[string]any{"date": date})

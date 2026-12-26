@@ -7,7 +7,7 @@
 | Owner deletion races | `TestFence` |
 | Preference and expiring demand | `TestRedis` |
 | OIDC and export response | `TestCallbackAndExport` |
-| Cutover projection, budget conflicts and encrypted evidence | `TestControl`, `TestBudget`, `TestConcurrentChoice`, `TestEvidence` |
+| Cutover projection and budget conflicts | `TestControl`, `TestBudget`, `TestConcurrentChoice` |
 | Validation and authentication | `TestValidation` |
 | All user admissions | `TestAllAdmissions` |
 | Individual batch task, dispatch generation, gate, journal, cursor and shadow reconciliation | `TestPurgeParity` |

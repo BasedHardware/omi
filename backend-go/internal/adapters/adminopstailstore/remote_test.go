@@ -44,12 +44,6 @@ func (remote) NonActive(_ context.Context, _ apix.Call, _, _ string, s []string)
 func (remote) OwnerRuns(_ context.Context, _ apix.Call, n int) (api.Object, error) {
 	return api.Object{"limit": n}, nil
 }
-func (remote) Census(context.Context, apix.Call, float64, float64) (api.Object, error) {
-	return api.Object{"total": 0}, nil
-}
-func (remote) Explain(_ context.Context, _ apix.Call, _, id string) (api.Object, error) {
-	return api.Object{"conversation": id}, nil
-}
 func (remote) Submit(_ context.Context, _ apix.Call, s api.Submission) (api.Object, error) {
 	return api.Object{"version": s.Version}, nil
 }
@@ -67,10 +61,7 @@ func (remote) Resolve(_ context.Context, _ apix.Call, email string) (string, err
 	}
 	return "", nil
 }
-func (remote) Dossier(context.Context, apix.Call, string) (api.Object, error) {
-	return api.Object{"exists": true}, nil
-}
-func (remote) Section(context.Context, apix.Call, string, string) (api.Object, error) {
+func (remote) Transcription(context.Context, apix.Call, string, time.Time) (api.Object, error) {
 	return api.Object{}, nil
 }
 func (remote) Trace(_ context.Context, _ apix.Call, _ string, _, _ time.Time, n int) ([]api.Object, error) {
@@ -79,13 +70,10 @@ func (remote) Trace(_ context.Context, _ apix.Call, _ string, _, _ time.Time, n 
 func (remote) Conversation(context.Context, apix.Call, string, string) (api.Object, error) {
 	return api.Object{"internal": "private", "transcript_segments": []any{api.Object{"text": "consented", "secret": "private"}}}, nil
 }
-func (remote) Retention(_ context.Context, _ apix.Call, _, _, month string) (api.Object, error) {
+func (remote) Retention(_ context.Context, _ apix.Call, _, _, month string, _ *api.Outcome) (api.Object, error) {
 	return api.Object{"month": month}, nil
 }
 func (remote) Holds(_ context.Context, _ apix.Call, a api.Action, _ bool, _ string) (api.Object, error) {
-	return api.Object{"command": a.Command}, nil
-}
-func (remote) Credits(_ context.Context, _ apix.Call, a api.Action, _ api.CreditOptions) (api.Object, error) {
 	return api.Object{"command": a.Command}, nil
 }
 func (remote) Uploads(_ context.Context, _ apix.Call, a api.Action, _ api.CancelOptions) (api.Object, error) {

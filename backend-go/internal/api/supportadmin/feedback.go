@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"regexp"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -70,22 +71,6 @@ func feedbackPointer(row map[string]any) map[string]any {
 	return out
 }
 
-func (s service) feedbackContext(ctx context.Context, call apix.Call, req request) (apix.Output, error) {
-	result, err := s.ports.Chat.FeedbackContext(ctx, call, req.target, ContextQuery{
-		EventID: req.attributes.EventID, ReportDate: req.attributes.ReportDate,
-	})
-	if err != nil {
-		return apix.Output{}, readError(err, absentRecordMessage(req.attributes))
-	}
-	if result.Turns == nil {
-		result.Turns = []ContextTurn{}
-	}
-	if result.Unavailable == nil {
-		result.Unavailable = []string{}
-	}
-	return output(result)
-}
-
 // FairStateProjection is the Firestore field mask and the response allowlist.
 func FairStateProjection() []string {
 	return []string{"stage", "violation_count_7d", "violation_count_30d", "last_violation_at", "throttle_until",
@@ -110,16 +95,17 @@ func fairEventFields(row map[string]any) map[string]any {
 			out[data] = fields(value, keys...)
 		}
 	}
-	if classifier, ok := row["classifier"].(map[string]any); ok {
-		// The classifier's free text can describe conversations the owner deleted since.
-		clean := fields(classifier, "misuse_score", "usage_type", "confidence")
-		if values, present := classifier["evidence"]; present {
-			evidence := make([]map[string]any, 0)
-			for _, proof := range list(values) {
-				evidence = append(evidence, fields(proof, "conversation_id"))
+	if row["classifier"] != nil {
+		classifier := objectField(row["classifier"])
+		clean := fields(classifier, "misuse_score", "usage_type", "confidence", "model", "prompt_version")
+		evidence := make([]map[string]any, 0)
+		valid := regexp.MustCompile(`^[\pL\pN_.:-]{1,128}$`)
+		for _, proof := range list(classifier["evidence"]) {
+			if id, ok := proof["conversation_id"].(string); ok && valid.MatchString(id) {
+				evidence = append(evidence, map[string]any{"conversation_id": id})
 			}
-			clean["evidence"] = evidence
 		}
+		clean["evidence"] = evidence
 		out["classifier"] = clean
 	}
 	return out

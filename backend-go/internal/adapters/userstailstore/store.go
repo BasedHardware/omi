@@ -1,4 +1,4 @@
-// Package userstailstore implements tenant-fenced user settings and evidence.
+// Package userstailstore implements tenant-fenced user settings.
 package userstailstore
 
 import (
@@ -21,16 +21,17 @@ type doc = map[string]any
 
 // Store uses only injected dependencies. Authority hooks must complete before acknowledgement.
 type Store struct {
-	Docs      *docstore.Store
-	Redis     *redisx.Client
-	Clock     clock.Clock
-	Codec     crypt.Codec
-	Pepper    []byte
-	SessionID func() string
-	Stage     string
-	Reporting func(string) bool
-	Available func(context.Context, apix.Call, string) (bool, error)
-	Authority Authority
+	Docs        *docstore.Store
+	Redis       *redisx.Client
+	Clock       clock.Clock
+	Codec       crypt.Codec
+	Pepper      []byte
+	SessionID   func() string
+	Stage       string
+	HarnessRoot string
+	Reporting   func(string) bool
+	Available   func(context.Context, apix.Call, string) (bool, error)
+	Authority   Authority
 }
 
 // Authority connects existing privacy cascades and cached account decisions.

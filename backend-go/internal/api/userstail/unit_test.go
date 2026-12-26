@@ -13,7 +13,7 @@ import (
 
 func TestPolicies(t *testing.T) {
 	u := Unit(Ports{})
-	if len(u.Routes) != 24 {
+	if len(u.Routes) != 23 {
 		t.Fatal(len(u.Routes))
 	}
 	apitest.CheckPolicies(t, u)

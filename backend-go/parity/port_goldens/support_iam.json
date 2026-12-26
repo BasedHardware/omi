@@ -1,0 +1,592 @@
+[
+  {
+    "headers": {},
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 401,
+      "body": {
+        "detail": "Invalid support authentication"
+      }
+    }
+  },
+  {
+    "headers": {
+      "X-Admin-Key": "fixture"
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 401,
+      "body": {
+        "detail": "Invalid support authentication"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "Basic fixture"
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 401,
+      "body": {
+        "detail": "Invalid support authentication"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "Bearer invalid"
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 401,
+      "body": {
+        "detail": "Invalid support authentication"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture"
+    },
+    "claims": {
+      "aud": "other",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 401,
+      "body": {
+        "detail": "Invalid support authentication"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "other",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 401,
+      "body": {
+        "detail": "Invalid support authentication"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "other@example.org",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 403,
+      "body": {
+        "detail": "Support access denied"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": false
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 403,
+      "body": {
+        "detail": "Support access denied"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": "true"
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 403,
+      "body": {
+        "detail": "Support access denied"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": null,
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 403,
+      "body": {
+        "detail": "Support access denied"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "%20"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Ticket is required"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "a%0Ab"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Ticket must be one line of at most 128 characters"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Ticket must be one line of at most 128 characters"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "example",
+      "X-Support-Actor": "%20"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Actor is required"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "example",
+      "X-Support-Actor": "a%0Ab"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Actor must be one line of at most 200 characters"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "example",
+      "X-Support-Actor": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Actor must be one line of at most 200 characters"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "example",
+      "X-Support-Actor": "example",
+      "X-Support-Reason": "%20"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Reason is required"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "example",
+      "X-Support-Actor": "example",
+      "X-Support-Reason": "a%0Ab"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Reason must be one line of at most 300 characters"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "example",
+      "X-Support-Actor": "example",
+      "X-Support-Reason": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Reason must be one line of at most 300 characters"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "example",
+      "X-Support-Actor": "example",
+      "X-Support-Reason": "example",
+      "X-Support-Agent": "%20"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Agent is required"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "example",
+      "X-Support-Actor": "example",
+      "X-Support-Reason": "example",
+      "X-Support-Agent": "a%0Ab"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Agent must be one line of at most 128 characters"
+      }
+    }
+  },
+  {
+    "headers": {
+      "Authorization": "bEaReR fixture",
+      "X-Support-Ticket": "example",
+      "X-Support-Actor": "example",
+      "X-Support-Reason": "example",
+      "X-Support-Agent": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "claims": {
+      "aud": "test",
+      "iss": "accounts.google.com",
+      "email": "FIXTURE@EXAMPLE.ORG",
+      "email_verified": true
+    },
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 422,
+      "body": {
+        "detail": "X-Support-Agent must be one line of at most 128 characters"
+      }
+    }
+  },
+  {
+    "headers": {},
+    "disabled": "audience",
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 503,
+      "body": {
+        "detail": "Support API authentication is not configured"
+      }
+    }
+  },
+  {
+    "headers": {},
+    "disabled": "callers",
+    "health": {
+      "status": 200,
+      "body": {
+        "status": "ok",
+        "service": "omi-support-api",
+        "release_sha": "unknown"
+      }
+    },
+    "expected": {
+      "status": 503,
+      "body": {
+        "detail": "Support API authentication is not configured"
+      }
+    }
+  }
+]

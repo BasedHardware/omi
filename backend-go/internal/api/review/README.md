@@ -27,10 +27,21 @@ The query ceiling includes the extra truncation probe. Marker failure
 is a 503. After visibility succeeds, budget exhaustion returns the
 selected entities and X-Omi-List-Truncated.
 
+## Entity pages
+
+The entity-pages unit reads the summary, linked conversations, facts and
+project tasks under a shared 1,536-document ceiling. The pending identity
+question can commit an offer before graph expansion. Keep the offer write
+grant and ENCRYPTION_SECRET with the read grants. REVIEW_SURFACE_MODE,
+Dream eligibility and memory visibility follow the service environment.
+
+TestEntityPages in cmd/apidreplay checks the route, including the decrypted
+offer and the partial page header. Use the same recording procedure as for
+conversation-entities, with unit entity-pages. The comparison decrypts only
+new offer payloads so random encryption nonces do not affect the result.
+
 ## Remaining Python work
 
-Keep the item and entity page flows on Python. The item GET enriches
-candidates and commits offers before ranking. The entity page can also
-offer questions. A read-only registration would skip those receipts.
-The v1 item list and v1 item answer have no direct caller in the checked
-clients. The app uses v2 for both.
+Keep the item flows on Python. The item GET enriches candidates and commits
+offers before ranking. The v1 item list and v1 item answer have no direct
+caller in the checked clients. The app uses v2 for both.

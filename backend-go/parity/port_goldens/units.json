@@ -19,6 +19,23 @@
       ],
       "routes": []
     },
+    "agent-inbox": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/voice_inbox.py",
+        "backend/dependencies.py",
+        "backend/database/voice_inbox.py",
+        "backend/database/voice_chat_wake.py",
+        "backend/database/mcp_api_key.py",
+        "backend/database/lead_agent.py",
+        "backend/database/chat.py",
+        "backend/utils/voice_inbox.py",
+        "backend/config/mcp_agents.py",
+        "backend/utils/rate_limit_config.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
     "auto-model": {
       "kind": "http",
       "python_sources": [
@@ -353,6 +370,22 @@
       ],
       "routes": []
     },
+    "dev-harness": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/daily_summary_e2e.py",
+        "backend/routers/chat_first_e2e.py",
+        "backend/models/chat_first_e2e.py",
+        "backend/models/chat_first.py",
+        "backend/database/chat_first_intents.py",
+        "backend/utils/task_intelligence/chat_first_fixture_capture.py",
+        "backend/utils/task_intelligence/chat_first_e2e_fixture.py",
+        "backend/config/chat_first_e2e_fixture.py",
+        "backend/database/daily_summaries.py",
+        "backend/models/daily_summary_payload.py",
+        "backend/utils/other/endpoints.py"
+      ]
+    },
     "developer-goals": {
       "python_sources": [
         "backend/routers/developer.py",
@@ -416,6 +449,48 @@
       ],
       "routes": []
     },
+    "entity-pages": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/review.py",
+        "backend/utils/entity_pages.py",
+        "backend/database/knowledge_graph.py",
+        "backend/database/conversation_markers.py",
+        "backend/database/conversation_sources.py",
+        "backend/database/conversations.py",
+        "backend/database/memories.py",
+        "backend/database/users.py",
+        "backend/database/task_intelligence_control.py",
+        "backend/database/review_store.py",
+        "backend/database/review_queries.py",
+        "backend/database/action_item_codec.py",
+        "backend/config/dream_agent.py",
+        "backend/models/product_memory.py",
+        "backend/models/review.py",
+        "backend/models/entity_pages.py",
+        "backend/utils/action_item_visibility.py",
+        "backend/utils/other/list_budget.py",
+        "backend/utils/memory/memory_service.py",
+        "backend/utils/memory/canonical_visibility_filter.py",
+        "backend/utils/memory/canonical_memory_adapter.py",
+        "backend/utils/memory/product_memory_read_service.py",
+        "backend/utils/review.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "fair-use": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/fair_use_admin.py",
+        "backend/database/fair_use.py",
+        "backend/database/serving_query_reads.py",
+        "backend/utils/fair_use.py",
+        "backend/utils/fair_use_disclosure.py",
+        "backend/utils/admin_key.py",
+        "backend/utils/other/endpoints.py"
+      ]
+    },
     "messaging-links": {
       "kind": "http",
       "python_sources": [
@@ -423,6 +498,40 @@
         "backend/database/messaging.py",
         "backend/models/messaging.py",
         "backend/utils/messaging/access.py",
+        "backend/utils/other/endpoints.py",
+        "backend/config/messaging.py",
+        "backend/config/rollout_cohorts.py",
+        "backend/config/subscription_promo.py",
+        "backend/database/users.py",
+        "backend/utils/subscription.py"
+      ],
+      "routes": []
+    },
+    "messaging-proofs": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/messaging.py",
+        "backend/database/messaging.py",
+        "backend/database/messaging_lines.py",
+        "backend/models/messaging.py",
+        "backend/utils/messaging/access.py",
+        "backend/utils/messaging/identity.py",
+        "backend/config/messaging.py",
+        "backend/config/rollout_cohorts.py",
+        "backend/config/subscription_promo.py",
+        "backend/database/users.py",
+        "backend/utils/subscription.py",
+        "backend/utils/rate_limit_config.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": []
+    },
+    "messaging-settings": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/messaging.py",
+        "backend/database/messaging.py",
+        "backend/models/messaging.py",
         "backend/utils/other/endpoints.py"
       ],
       "routes": []

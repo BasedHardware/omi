@@ -276,3 +276,21 @@ The runner compares the final state after each leg, without recording transient 
 `TestSocketQueryPython` replays the admission results recorded by Python. To refresh
 `testdata/socket/queries.json`, run the push suite and copy `queries.json` from the
 trace directory. A filtered run records only the selected queries.
+
+## Local load measurement
+
+On 55de8dff9 with the socket patches, four cores and 16 GiB, 40 clients
+each sent one 20 ms mono Opus frame at 16 kHz every 20 ms for 20 minutes.
+A loopback Parakeet peer returned a numbered word per second. Delay runs
+from sending the corresponding final frame to first seeing that word.
+Both paths used one Python listen worker, test identities and local stores.
+
+| Path | Mean mCPU/socket | Mean RSS MiB/socket | Median / p95 / p99 ms |
+| --- | ---: | ---: | --- |
+| Native listend edge, Python listen, shadow pushd | 30.53 | 14.31 | 892 / 2184 / 2746 |
+| Python listen and pusher | 23.99 | 22.60 | 719 / 1752 / 2508 |
+
+RSS includes warm process baselines. At 80 clients the listener used
+about one core. Of 1,000 Go path attempts at eight starts per second,
+28 remained after the first 30 s sample following warmup. Shadow mode
+excludes cloud delivery and audio custody. Measure those costs before sizing.

@@ -1,7 +1,27 @@
 # User tail HTTP
 
-`TestPolicies` checks all 24 routes against manifest policies and mounts the unit in the test shell. The adapter suite checks HTTP behavior against real local stores. See the route ledger in docs/ports/userstail/DESIGN.md.
+`TestPolicies` checks all routes against manifest policies and mounts the unit in the test shell. The adapter suite checks HTTP behavior against real local stores. See the route ledger in docs/ports/userstail/DESIGN.md.
  `TestSubscriptionLimits` distinguishes closed quotas from unlimited access.
+
+The generated boundary-evidence clients have no call sites. Retire the Python intake route and its generated bindings together.
+
+## Local fixture unit
+
+The full-mode dev-harness unit needs the loopback Firestore emulator and
+OMI_ENV_STAGE set to local or offline. The daily-summary fixture replaces a
+single day through the tenant fence. Chat-first reads the isolated identities
+from `$OMI_HARNESS_STATE_ROOT/manifests/canonical-auth-uids.json`. Preparation
+resets the local proactive rows and advances the fixture revision. A clock
+advance makes pending first-generation deferrals due before returning the new
+snapshot. The replay checks Firestore and Redis after the call, including the
+capture markers, as well as the HTTP result. Keep the unit out of serving lists.
+Generate the Python activity inventory with OMI_ENV_STAGE=local to include
+the local-only router. Record and replay from backend-go with
+
+```sh
+(cd ../backend && ../backend-go/scripts/with-firestore.sh env PYTHONHASHSEED=0 PYTHONPATH=../backend-go .venv/bin/python -m parity.port_goldens record --unit dev-harness --dir ../backend-go/cmd/apidreplay/testdata/dev-harness --jobs 3)
+./scripts/with-redis.sh ./scripts/with-firestore.sh go test -race ./cmd/apidreplay -run '^TestDevHarness$'
+```
 
 ## Deletion state machine at aa3c92098c6a (Python)
 

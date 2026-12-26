@@ -13,6 +13,7 @@ import (
 )
 
 func TestOpenLoops(t *testing.T)            { replayReview(t, "open-loops") }
+func TestEntityPages(t *testing.T)          { replayReview(t, "entity-pages") }
 func TestConversationEntities(t *testing.T) { replayReview(t, "conversation-entities") }
 
 func replayReview(t *testing.T, unit string) {
@@ -24,12 +25,16 @@ func replayReview(t *testing.T, unit string) {
 		loops := review.OpenLoopsEnabled(e.Variables["OPEN_LOOPS_ENABLED"])
 		limit, err := strconv.Atoi(e.Variables["OMI_LIST_READ_MAX_DOCUMENTS"])
 		if err != nil {
-			limit = 768
+			limit = 25000
 		}
 		budget := 24 * time.Second
 		if seconds, err := strconv.ParseFloat(e.Variables["OMI_LIST_READ_BUDGET_SECONDS"], 64); err == nil {
 			budget = time.Duration(seconds * float64(time.Second))
 		}
-		return review.Unit(reviewwire.Reader(e.Docs, e.Clock, "apidreplay-secret-0123456789abcdef0123", limit, budget), enabled, loops)
+		reader := reviewwire.Reader(e.Docs, e.Clock, "apidreplay-secret-0123456789abcdef0123", limit, budget)
+		if unit == "entity-pages" {
+			return review.Pages(reader.WithAudience(func(key string) string { return e.Variables[key] }), enabled)
+		}
+		return review.Unit(reader, enabled, loops)
 	}, func(deps *apitest.Deps) { deps.RecordsActivity = records })
 }

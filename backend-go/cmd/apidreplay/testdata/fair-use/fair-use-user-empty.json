@@ -1,0 +1,62 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "env": {
+      "FAIR_USE_ENABLED": "false"
+    },
+    "firestore": {},
+    "id_seed": 7,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "fair-use-user-empty",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "443cd53e3b0cd1af68cf1c4368b01024f145a01e",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "fair-use.user"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "current_speech_ms": {
+        "daily_ms": 0,
+        "three_day_ms": 0,
+        "weekly_ms": 0
+      },
+      "events": [],
+      "state": {},
+      "uid": "uid-test-w1"
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 2,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "fair-use",
+  "when": {
+    "headers": [
+      [
+        "X-Admin-Key",
+        "apitest-admin-key-0123456789abcdef"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/admin/fair-use/user/uid-test-w1",
+    "query": []
+  }
+}

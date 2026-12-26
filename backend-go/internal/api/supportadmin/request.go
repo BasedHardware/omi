@@ -124,13 +124,13 @@ func decodeTrace(in apix.Input) (request, *apix.Error) {
 	if refusal != nil {
 		return request{}, refusal
 	}
-	from, refusal := isoTime(query(in, "from"))
-	if refusal != nil {
-		return request{}, refusal
-	}
-	to, refusal := isoTime(query(in, "to"))
-	if refusal != nil {
-		return request{}, refusal
+	from, first := isoTime(query(in, "from"))
+	to, second := isoTime(query(in, "to"))
+	if first != nil || second != nil {
+		if first != nil && first.Detail == "ISO-8601 timestamps are required" || second != nil && second.Detail == "ISO-8601 timestamps are required" {
+			return request{}, invalid("ISO-8601 timestamps are required")
+		}
+		return request{}, invalid("Timezone-aware timestamps are required")
 	}
 	if span := to.Sub(from); span <= 0 || span > 7*24*time.Hour {
 		return request{}, invalid("Window must be greater than zero and at most 7 days")
@@ -167,12 +167,6 @@ func decodeFlagged(in apix.Input) (request, *apix.Error) {
 		return request{}, refusal
 	}
 	stage := query(in, "stage")
-	switch stage {
-	case "", "none", "warning", "throttle", "restrict":
-	default:
-		// Unknown stage values have no matching rows and are never copied to audit.
-		stage = "unknown"
-	}
 	return request{limit: limit, attributes: Attributes{Stage: stage}}, nil
 }
 
@@ -220,22 +214,6 @@ func decodeCase(in apix.Input) (request, *apix.Error) {
 		return request{}, missing("Case not found")
 	}
 	return request{attributes: Attributes{TargetSource: "case_ref", CaseRef: ref}}, nil
-}
-
-func decodeContext(in apix.Input) (request, *apix.Error) {
-	event := in.Path("event_id")
-	if _, ok := ParseTarget(event); !ok || strings.Contains(event, "@") {
-		return request{}, missing("No feedback event")
-	}
-	date := query(in, "report_date")
-	if date != "" {
-		var refusal *apix.Error
-		date, refusal = reportDate(date)
-		if refusal != nil {
-			return request{}, refusal
-		}
-	}
-	return request{attributes: Attributes{TargetSource: "feedback_event", EventID: event, ReportDate: date}}, nil
 }
 
 func decodeTicket(in apix.Input) (request, *apix.Error) {

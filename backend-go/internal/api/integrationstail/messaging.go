@@ -1,10 +1,13 @@
 package integrationstail
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -42,14 +45,46 @@ type Settings interface {
 	Patch(context.Context, apix.Call, string, map[string]bool) error
 }
 
+const channelPattern = "^[a-z0-9_-]+$"
+
+var channelID = regexp.MustCompile(channelPattern)
+
 func linkRequest(in apix.Input) (LinkRequest, *apix.Error) {
 	var r LinkRequest
-	valid := regexp.MustCompile("^[a-z0-9_-]{1,80}$")
-	if json.Unmarshal(in.Body, &r) != nil || !valid.MatchString(r.Channel) || !valid.MatchString(r.Provider) || r.Kind != "token" && r.Kind != "code" {
-		return r, invalid()
+	fields, err := linkBody(in)
+	if err != nil {
+		return r, err
+	}
+	var issues []apix.Issue
+	for i, k := range []string{"channel", "provider", "kind"} {
+		value, found := fields[k]
+		v, ok := value.(string)
+		issue := apix.Issue{Loc: []any{"body", k}, Input: value}
+		switch {
+		case !found:
+			issue.Type, issue.Msg, issue.Input = "missing", "Field required", fields
+		case k == "kind" && v != "token" && v != "code":
+			issue.Type, issue.Msg, issue.Context = "literal_error", "Input should be 'token' or 'code'", map[string]any{"expected": "'token' or 'code'"}
+		case !ok:
+			issue.Type, issue.Msg = "string_type", "Input should be a valid string"
+		case v == "":
+			issue.Type, issue.Msg, issue.Context = "string_too_short", "String should have at least 1 character", map[string]any{"min_length": 1}
+		case utf8.RuneCountInString(v) > 80:
+			issue.Type, issue.Msg, issue.Context = "string_too_long", "String should have at most 80 characters", map[string]any{"max_length": 80}
+		case !channelID.MatchString(v):
+			issue.Type, issue.Msg, issue.Context = "string_pattern_mismatch", "String should match pattern '"+channelPattern+"'", map[string]any{"pattern": channelPattern}
+		default:
+			*[3]*string{&r.Channel, &r.Provider, &r.Kind}[i] = v
+			continue
+		}
+		issues = append(issues, issue)
+	}
+	if len(issues) > 0 {
+		return r, apix.Invalid(issues...)
 	}
 	return r, nil
 }
+
 func linkID(in apix.Input) (string, *apix.Error) {
 	id := in.Path("link_id")
 	if !regexp.MustCompile("^[a-f0-9]{64}$").MatchString(id) {
@@ -63,23 +98,70 @@ type patch struct {
 	fields map[string]bool
 }
 
-func settings(in apix.Input) (patch, *apix.Error) {
-	var fields map[string]json.RawMessage
-	r := patch{fields: map[string]bool{}}
-	if json.Unmarshal(in.Body, &fields) != nil {
-		return r, invalid()
-	}
-	for _, k := range []string{"visible_in_app", "voice_notes", "keep_private_memories_in_app", "insights"} {
-		if v := fields[k]; v != nil && string(v) != "null" {
-			var b bool
-			if json.Unmarshal(v, &b) != nil {
-				return r, invalid()
-			}
-			r.fields[k] = b
+func settingBool(value any) (bool, bool) {
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case float64:
+		return v == 1, v == 1 || v == 0
+	case string:
+		switch strings.ToLower(v) {
+		case "1", "on", "t", "true", "y", "yes":
+			return true, true
+		case "0", "off", "f", "false", "n", "no":
+			return false, true
 		}
 	}
+	return false, false
+}
+
+func linkBody(in apix.Input) (map[string]any, *apix.Error) {
+	raw := bytes.TrimSpace(bytes.TrimPrefix(in.Body, []byte{0xef, 0xbb, 0xbf}))
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return nil, apix.Invalid(apix.Issue{Loc: []any{"body"}, Type: "missing", Msg: "Field required"})
+	}
+	var fields map[string]any
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil, apix.Invalid(apix.Issue{Loc: []any{"body"}, Type: "model_attributes_type", Msg: "Input should be a valid dictionary or object to extract fields from", Input: json.RawMessage(raw)})
+	}
+	return fields, nil
+}
+
+func settings(in apix.Input) (patch, *apix.Error) {
+	r := patch{fields: map[string]bool{}}
+	fields, bodyErr := linkBody(in)
+	if bodyErr != nil {
+		return r, bodyErr
+	}
+	var issues []apix.Issue
+	for _, key := range []string{"visible_in_app", "voice_notes", "keep_private_memories_in_app", "insights"} {
+		value := fields[key]
+		if value == nil {
+			continue
+		}
+		if flag, ok := settingBool(value); ok {
+			r.fields[key] = flag
+			continue
+		}
+		issue := apix.Issue{Type: "bool_type", Loc: []any{"body", key}, Msg: "Input should be a valid boolean", Input: value}
+		switch v := value.(type) {
+		case string:
+			issue.Type = "bool_parsing"
+		case float64:
+			if v == float64(int64(v)) {
+				issue.Type = "bool_parsing"
+			}
+		}
+		if issue.Type == "bool_parsing" {
+			issue.Msg += ", unable to interpret input"
+		}
+		issues = append(issues, issue)
+	}
+	if len(issues) > 0 {
+		return r, apix.Invalid(issues...)
+	}
 	if len(r.fields) == 0 {
-		return r, invalid()
+		return r, apix.Invalid(apix.Issue{Loc: []any{"body"}, Type: "value_error", Msg: "Value error, At least one setting is required", Input: fields, Context: map[string]any{"error": struct{}{}}})
 	}
 	id, err := linkID(in)
 	r.id = id
@@ -130,9 +212,9 @@ func (p Ports) messageRoutes() []apix.Route {
 	hook.Policy.Surface = apix.SurfaceWebhook
 	hook.Verify = p.verify
 	routes := []apix.Route{
-		limited(route("POST", "/v1/messaging/link-proofs", 8192, apix.Typed(linkRequest, p.mint, body[Proof])), "chat:send_message", 120, time.Hour, apix.OutageAllow),
+		proofRoute(p.mint),
 		route("DELETE", "/v1/messaging/links/{link_id}", apix.BodyNone, apix.Typed(linkID, p.unlink, body[result])),
-		route("PATCH", "/v1/messaging/links/{link_id}", 8192, apix.Typed(settings, p.patch, body[result])), hook,
+		p.settingsRoute(), hook,
 	}
 	for i := range routes {
 		routes[i].Policy.DataDomain = apix.DomainChat
@@ -141,4 +223,35 @@ func (p Ports) messageRoutes() []apix.Route {
 		}
 	}
 	return routes
+}
+
+// SettingsUnit exposes the app's partial link update independently of provider delivery.
+func SettingsUnit(store Settings) apix.Unit {
+	p := Ports{Settings: store}
+	r := p.settingsRoute()
+	r.Policy.AuthActivity = apix.AuthWithActivityHooks
+	return apix.Unit{Name: "messaging-settings", Reasons: Reasons(), Routes: []apix.Route{r}}
+}
+
+func (p Ports) settingsRoute() apix.Route {
+	r := route("PATCH", "/v1/messaging/links/{link_id}", 1<<20, apix.Typed(settings, p.patch, body[result]))
+	r.Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
+	r.Policy.DataDomain = apix.DomainChat
+	r.Policy.JSONBody = true
+	return r
+}
+
+// ProofUnit admits first-party link requests without accepting provider events.
+func ProofUnit(mint func(context.Context, apix.Call, LinkRequest) (Proof, error)) apix.Unit {
+	r := proofRoute(mint)
+	r.Policy.AuthActivity = apix.AuthWithActivityHooks
+	return apix.Unit{Name: "messaging-proofs", Reasons: Reasons(), Routes: []apix.Route{r}}
+}
+
+func proofRoute(mint func(context.Context, apix.Call, LinkRequest) (Proof, error)) apix.Route {
+	r := route("POST", "/v1/messaging/link-proofs", 1<<20, apix.Typed(linkRequest, mint, body[Proof]))
+	r.Policy.Auth = []apix.AuthClass{apix.AuthFirebaseUser}
+	r.Policy.DataDomain = apix.DomainChat
+	r.Policy.JSONBody = true
+	return limited(r, "chat:send_message", 120, time.Hour, apix.OutageAllow)
 }
