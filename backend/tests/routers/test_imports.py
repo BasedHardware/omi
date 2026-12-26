@@ -13,6 +13,7 @@ and blocks network), so the module is imported normally and the db helpers are p
 import asyncio
 import io
 import os
+from contextlib import nullcontext
 
 os.environ.setdefault("ENCRYPTION_SECRET", "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv")
 os.environ.setdefault("OPENAI_API_KEY", "sk-test")
@@ -312,6 +313,30 @@ class TestSelectiveDeleteLimitlessConversations:
         assert result["deleted_ids"] == ["imp"]
         assert fake_db.docs == {}
         assert fake_db.owner is None
+
+    @pytest.mark.parametrize('fails', [False, True])
+    def test_owner_row_is_dated_before_the_first_full_delete(self, monkeypatch, fails):
+        """These rows get no tombstone either, and a deletion that stops half way must still leave its date."""
+        docs = {
+            cid: {"id": cid, "imported": True, "source": "limitless", "has_transcript_corrections": True}
+            for cid in ("a", "b")
+        }
+        fake_db = _FakeFirestoreForSelectiveDelete(docs)
+        dated = []
+
+        def full_delete(_uid, cid):
+            dated.append(conversations_db.LIMITLESS_IMPORTS_DELETED_AT in fake_db.owner)
+            if fails and len(dated) == 2:
+                raise ServiceUnavailable("later")
+
+        monkeypatch.setattr(conversations_db, "delete_conversation", full_delete)
+        monkeypatch.setattr(conversations_db, "invalidate_people_stats_cache", lambda uid: None)
+
+        with pytest.raises(ServiceUnavailable) if fails else nullcontext():
+            conversations_db.delete_imported_limitless_conversations(UID, firestore_client=fake_db)
+
+        assert dated == [True, True]
+        assert conversations_db.LIMITLESS_IMPORTS_DELETED_AT in fake_db.owner
 
     def test_failed_owner_write_leaves_the_imports_in_place(self, monkeypatch):
         fake_db = _FakeFirestoreForSelectiveDelete({"imp": {"id": "imp", "imported": True, "source": "limitless"}})

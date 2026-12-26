@@ -4460,14 +4460,16 @@ def delete_imported_limitless_conversations(
             batch_delete_refs.append(doc.reference)
             batch_delete_ids.append(cid)
 
-    for cid in full_delete_ids:
-        delete_conversation(uid, cid)
-
-    if batch_delete_refs:
+    if full_delete_ids or batch_delete_refs:
         try:  # update(), so that an erased account's row does not come back
             client.collection('users').document(uid).update({LIMITLESS_IMPORTS_DELETED_AT: datetime.now(timezone.utc)})
         except NotFound:
             pass
+
+    for cid in full_delete_ids:
+        delete_conversation(uid, cid)
+
+    if batch_delete_refs:
         batch = client.batch()
         pending = 0
         for ref in batch_delete_refs:
