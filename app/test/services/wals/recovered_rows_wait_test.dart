@@ -1372,6 +1372,7 @@ void main() {
     final db = sqlite3.open('${dir.path}/wal_index.sqlite');
     db.execute('UPDATE wals SET payload_json = substr(payload_json, 1, 40) WHERE timer_start = ?', [start]);
     db.dispose();
+    await File('${dir.path}/wals.json').delete(); // The import leaves it, and it still has the whole row.
     await withoutMarks();
     await WalFileManager.init();
     expect(waitingNames(), {name(0)});
