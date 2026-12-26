@@ -303,6 +303,7 @@ def assign_in_transaction(
     redrive_target = incoming.pop('_batch_redrive_target', False)
     record_span = incoming.pop('_batch_replace_live', None)
     record_target = redrive_target or record_span is not None
+    held_accepted_at = incoming.pop('_batch_held_accepted_at', None)
     # Reliability experiment end_open_conversation: the Ends around this unit's first speech (None when off).
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
@@ -1223,6 +1224,7 @@ def assign_in_transaction(
             if result.get('recording'):
                 # v3: the landing time commits with the speech it describes.
                 result[SPEECH_LANDED_FIELD] = datetime.now(timezone.utc)
+                quiet_server.stamp_released_words(result, records, held_accepted_at)
         donor_updates = {cid: _donor_redirect_patch(raw, canonical) for cid, raw in matched.items() if cid != canonical}
         custody_donors = {
             row['id']: row

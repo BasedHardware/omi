@@ -16,6 +16,7 @@ from config.batch_pipeline import provider_backlog_release_closed, provider_back
 from config.policy.kill_switches import kill_switch
 from config.batch_pipeline_backlog_release import WriterConfig
 from database.firestore_transaction_retry import is_transaction_retry_failure
+from utils.batch_pipeline.backlog_release import CLOSED_VERSION, OPEN_VERSION
 from utils.batch_pipeline.backlog_release import Gate, HEARTBEAT_SECONDS, TOKENS_USED, WINDOW
 
 logger = logging.getLogger(__name__)
@@ -108,7 +109,7 @@ class HeartbeatAuthority:
                 window=window,
                 tokens_used=used,
                 updated_at=now,
-                schema_version=2,
+                schema_version=OPEN_VERSION if state == 'open' else CLOSED_VERSION,
                 mode=config.mode,
                 owner_keys=list(config.owner_keys),
             )

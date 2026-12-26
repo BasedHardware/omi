@@ -332,11 +332,7 @@ def _force_legacy_memory_paths(module):
     module.pin_memory_system = MagicMock(return_value=MemorySystem.LEGACY)
     if hasattr(module, 'read_default_read_rollout'):
         module.read_default_read_rollout = MagicMock(return_value=legacy)
-    for attr in (
-        'list_default_chat_memories_decision_text',
-        'list_default_mcp_memories',
-        'search_default_mcp_memories_vector',
-    ):
+    for attr in ('list_default_chat_memories_decision_text',):
         if hasattr(module, attr):
             setattr(module, attr, MagicMock(return_value=legacy))
     if hasattr(module, 'guard_legacy_memory_write'):
@@ -1026,7 +1022,6 @@ class TestMcpSseLockRedaction:
     def test_mcp_sse_search_memories_filters_locked_and_backfills_limit(self):
         """MCP SSE search delegates filtering and limiting to universal authority."""
 
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool
         from utils.mcp_server.handlers import memories as sse_memories
 
@@ -1528,7 +1523,6 @@ class TestPersonaGenerationLockFilter:
         utils.apps is fully stubbed due to deep import chains, so we reload it
         inside the test to get the real function with all deps pre-stubbed.
         """
-        import importlib
 
         # Temporarily remove the stub so we can load the real module
         old_mod = sys.modules.pop('utils.apps', None)
@@ -1821,7 +1815,6 @@ class TestMcpSseMemoryLockEnforcement:
     """Gaps 8-9: MCP SSE delete/edit must reject locked memories."""
 
     def test_mcp_sse_delete_memory_rejects_locked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool, ToolExecutionError
         from utils.mcp_server.handlers import memories as sse_memories
         from fastapi import HTTPException
@@ -1837,7 +1830,6 @@ class TestMcpSseMemoryLockEnforcement:
         assert 'paid plan' in exc_info.value.message.lower()
 
     def test_mcp_sse_delete_memory_allows_unlocked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool
         from utils.mcp_server.handlers import memories as sse_memories
 
@@ -1850,7 +1842,6 @@ class TestMcpSseMemoryLockEnforcement:
         memory_service.return_value.delete_external_memory.assert_called_once()
 
     def test_mcp_sse_delete_memory_404_missing(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool, ToolExecutionError
         from utils.mcp_server.handlers import memories as sse_memories
         from fastapi import HTTPException
@@ -1867,7 +1858,6 @@ class TestMcpSseMemoryLockEnforcement:
         assert exc_info.value.code == -32001
 
     def test_mcp_sse_edit_memory_rejects_locked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool, ToolExecutionError
         from utils.mcp_server.handlers import memories as sse_memories
         from fastapi import HTTPException
@@ -1887,7 +1877,6 @@ class TestMcpSseMemoryLockEnforcement:
         assert exc_info.value.code == -32002
 
     def test_mcp_sse_edit_memory_allows_unlocked(self):
-        from routers import mcp_sse
         from routers.mcp_sse import execute_tool
         from utils.mcp_server.handlers import memories as sse_memories
 

@@ -283,9 +283,3 @@ def decode_universal_list_cursor(
     if as_of is not None and (state.as_of or None) != as_of:
         raise UniversalListCursorError('as_of_mismatch')
     return UniversalListCursorClaims(state=state, expires_at_epoch_seconds=expires_at)
-
-
-def scope_fingerprint(device_scope: str, client_device_id: Optional[str]) -> str:
-    """Stable content-free fingerprint for logging only."""
-    material = f'{device_scope}|{client_device_id or ""}'.encode('utf-8')
-    return hashlib.sha256(material).hexdigest()[:12]

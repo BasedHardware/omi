@@ -103,7 +103,6 @@ def _make_client():
     # utils.retrieval.graph is imported by both utils.chat and routers.chat -- stub it
     # so tests can install per-scenario streaming behaviour.
     graph = _install('utils.retrieval.graph')
-    graph.execute_graph_chat = MagicMock()
     graph.execute_graph_chat_stream = MagicMock()
     graph.execute_chat_stream = MagicMock()
 

@@ -161,33 +161,6 @@ class MemoryAccessPolicy:
             own_sensitive=own_sensitive,
         )
 
-    @classmethod
-    def for_third_party(
-        cls, app_has_default_memory_grant: bool = False, archive_capability: bool = False
-    ) -> "MemoryAccessPolicy":
-        return cls(
-            consumer=MemoryConsumer.third_party,
-            app_has_default_memory_grant=app_has_default_memory_grant,
-            archive_capability=archive_capability,
-        )
-
-
-class MemoryItemAlias(BaseModel):
-    old_memory_id: str
-    canonical_memory_id: str
-    uid: str
-    reason: str
-    created_at: datetime
-
-    @model_validator(mode="after")
-    def validate_alias(self):
-        if self.old_memory_id == self.canonical_memory_id:
-            raise ValueError("alias cannot point to self")
-        return self
-
-
-MemoryItemAlias = MemoryItemAlias
-
 
 class MemoryItem(BaseModel):
     model_config = ConfigDict(validate_assignment=True)
@@ -370,12 +343,6 @@ class MemoryItem(BaseModel):
 MemoryItem = MemoryItem
 
 
-def memory_item_has_lifecycle_metadata(item: MemoryItem) -> bool:
-    """Return whether a row still carries legacy lifecycle audit metadata."""
-
-    return item.promotion is not None
-
-
 def new_memory_id() -> str:
     return f"mem_{uuid.uuid4().hex}"
 
@@ -493,14 +460,6 @@ def is_archive_access_eligible(
     return AccessDecision(True, "archive_explicit_allowed")
 
 
-def derived_default_access_allowed(item: MemoryItem, consumer: str) -> bool:
-    try:
-        policy = MemoryAccessPolicy(consumer=MemoryConsumer(consumer), app_has_default_memory_grant=True)
-    except ValueError:
-        policy = MemoryAccessPolicy(consumer=MemoryConsumer.unknown)
-    return is_default_access_eligible(item, policy).allowed
-
-
 __all__ = [
     "AccessDecision",
     "DEFAULT_SHORT_TERM_TTL",
@@ -508,15 +467,12 @@ __all__ = [
     "MemoryAccessPolicy",
     "MemoryConsumer",
     "MemoryItem",
-    "MemoryItemAlias",
     "MemoryItemStatus",
     "MemoryLayer",
     "MemoryTier",
     "ProcessingState",
     "MemoryItem",
-    "MemoryItemAlias",
     "default_short_term_expiry",
-    "derived_default_access_allowed",
     "effective_short_term_expiry",
     "is_archive_access_eligible",
     "is_default_access_eligible",
