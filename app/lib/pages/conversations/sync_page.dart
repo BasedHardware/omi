@@ -93,6 +93,16 @@ class WalListItem extends StatelessWidget {
     if (!result.complete) OmiFeedback.error(feedback, l.failedToDeleteSomeItems);
   }
 
+  /// The whole recording as one audio file, instead of one share per short file.
+  Future<void> _shareRecording(BuildContext context, SyncProvider sync, List<Wal> wals) async {
+    try {
+      await sync.shareRecordingAsWav(wals);
+    } catch (e) {
+      Logger.error('Sync: failed to share recording audio: $e');
+      if (context.mounted) OmiFeedback.error(context, context.l10n.audioPlaybackFailed);
+    }
+  }
+
   void _open(BuildContext context, SyncProvider sync, String title) {
     final members = _members;
     if (members.length == 1) {
@@ -120,16 +130,33 @@ class WalListItem extends StatelessWidget {
             final history = sync.syncedHistory;
             final current = selected.where((w) => live.contains(w) || history?.holds(w) == true).toList();
             if (current.isEmpty) return const SizedBox.shrink();
+            // Audio still on the device has nothing on the phone to share yet.
+            final onPhone = current.where((w) => w.storage != WalStorage.sdcard && sync.canPlayOrShareWal(w)).toList();
             return ConstrainedBox(
               constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7),
-              child: ListView.builder(
-                itemCount: current.length,
-                itemBuilder: (_, i) => WalListItem(
-                  key: ObjectKey(current[i]),
-                  wal: current[i],
-                  fileOffset: current[i].timerStart - start,
-                  recordingStart: recordingDisplayDate(current[i].timerStart),
-                ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (onPhone.isNotEmpty)
+                    OmiSettingsRow(
+                      leading: const Icon(Icons.ios_share_rounded),
+                      title: context.l10n.shareRecording,
+                      showChevron: false,
+                      onTap: () => _shareRecording(context, sync, onPhone),
+                    ),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: current.length,
+                      itemBuilder: (_, i) => WalListItem(
+                        key: ObjectKey(current[i]),
+                        wal: current[i],
+                        fileOffset: current[i].timerStart - start,
+                        recordingStart: recordingDisplayDate(current[i].timerStart),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             );
           },
