@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The chat draft, an unfinished voice note, recent searches, the saved Wi-Fi for updates and the developer webhooks stay with the account that made them. A typed message whose reply had not arrived when the app was killed is back in the composer."
+}

@@ -24,6 +24,7 @@ import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
 import 'package:omi/pages/onboarding/signup_offers.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/paywall/trial_upsell_sheet.dart';
+import 'package:omi/pages/settings/sign_out.dart' show clearPreferencesForDifferentAccount;
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/services/experiments/onboarding_paywall_hard_position.dart';
@@ -548,7 +549,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     if (rootContext != null && rootContext.mounted) {
       await rootContext.read<AuthenticationProvider>().retireUserState(rootContext);
     }
-    await SharedPreferencesUtil().clear();
+    await clearPreferencesForDifferentAccount();
     await AuthService.instance.signOut();
     if (navigator.mounted) {
       navigator.pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);

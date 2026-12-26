@@ -1072,7 +1072,7 @@ void main() {
             expect(asA.testWals.where((w) => w.conversationId == 'conv-a'), isEmpty);
             asA.clearUserData();
             if (onboarding) {
-              await SharedPreferencesUtil().clear(); // Use a Different Account
+              await clearPreferencesForDifferentAccount();
             } else {
               await clearPreferencesForSignOut();
             }

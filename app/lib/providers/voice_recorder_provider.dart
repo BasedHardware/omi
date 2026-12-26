@@ -99,8 +99,9 @@ class VoiceRecorderProvider extends ChangeNotifier {
   bool get hasPendingRecording => _state == VoiceRecorderState.pendingRecovery;
 
   /// Check for a WAV file persisted from a previous session.
-  /// Call this on app startup to recover interrupted recordings.
+  /// Call this on app startup, and when chat opens, to recover interrupted recordings.
   Future<void> checkPendingRecording() async {
+    if (isActive) return;
     final path = SharedPreferencesUtil().getString(_wavPathKey);
     if (path.isEmpty) return;
 
@@ -131,10 +132,12 @@ class VoiceRecorderProvider extends ChangeNotifier {
     if (identical(_onTranscriptReady, onTranscriptReady)) clearCallbacks();
   }
 
-  /// Sign-out: discards a pending, recording or in-flight voice note so the next account can
-  /// neither retry nor receive the previous account's audio or transcript.
+  /// The sign-in ended: a pending, recording or in-flight voice note leaves memory, so the next account can
+  /// neither retry nor receive the previous account's audio or transcript. The file of a pending one waits for
+  /// the person who made it; SharedPreferencesUtil deletes it on Sign Out or for another account.
   Future<void> clearUserData() async {
     clearCallbacks();
+    _wavFile = null;
     await discardRecording();
   }
 
@@ -390,7 +393,8 @@ class VoiceRecorderProvider extends ChangeNotifier {
       await _cleanupPcmFile();
 
       // Split into chunks if the WAV is large, then transcribe
-      final chunks = await _splitWavFile(_wavFile!, 16000, 1);
+      final note = _wavFile!;
+      final chunks = await _splitWavFile(note, 16000, 1);
       try {
         if (generation != _recordingGeneration) return;
         final transcript = await _transcribeVoiceMessage(chunks);
@@ -411,7 +415,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           );
         }
       } finally {
-        _cleanupChunkFiles(chunks);
+        _cleanupChunkFiles(chunks, note);
       }
     } catch (e) {
       _wavConversion = null;
@@ -450,7 +454,8 @@ class VoiceRecorderProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final chunks = await _splitWavFile(_wavFile!, 16000, 1);
+      final note = _wavFile!;
+      final chunks = await _splitWavFile(note, 16000, 1);
       try {
         if (generation != _recordingGeneration) return;
         final transcript = await _transcribeVoiceMessage(chunks);
@@ -471,7 +476,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           );
         }
       } finally {
-        _cleanupChunkFiles(chunks);
+        _cleanupChunkFiles(chunks, note);
       }
     } catch (e) {
       if (generation != _recordingGeneration) return;
@@ -536,6 +541,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
   }
 
   Future<void> _cleanupWavFile() async {
+    final path = _wavFile?.path;
     try {
       if (_wavFile != null && _wavFile!.existsSync()) {
         await _wavFile!.delete();
@@ -544,7 +550,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
       Logger.debug('Error cleaning up WAV file: $e');
     }
     _wavFile = null;
-    await SharedPreferencesUtil().remove(_wavPathKey);
+    if (SharedPreferencesUtil().getString(_wavPathKey) == path) await SharedPreferencesUtil().remove(_wavPathKey);
   }
 
   /// Split a WAV file into multiple chunk files if it exceeds [maxChunkPcmBytes].
@@ -610,10 +616,10 @@ class VoiceRecorderProvider extends ChangeNotifier {
   }
 
   /// Clean up chunk files after transcription (but not the original WAV).
-  void _cleanupChunkFiles(List<File> chunks) {
+  void _cleanupChunkFiles(List<File> chunks, File note) {
     for (final chunk in chunks) {
       // Don't delete the original WAV file — only delete split chunks
-      if (chunk.path != _wavFile?.path) {
+      if (chunk.path != note.path) {
         try {
           if (chunk.existsSync()) chunk.deleteSync();
         } catch (e) {
