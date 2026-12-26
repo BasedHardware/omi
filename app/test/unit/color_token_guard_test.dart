@@ -34,7 +34,7 @@ const Map<String, int> _ceiling = {
   'lib/pages/chat/widgets/typing_indicator.dart': 2,
   'lib/pages/conversation_detail/page.dart': 1,
   'lib/pages/conversation_detail/widgets/summarized_apps_sheet.dart': 6,
-  'lib/pages/conversations/wal_item_detail/wal_item_detail_page.dart': 10,
+  'lib/pages/conversations/wal_item_detail/wal_item_detail_page.dart': 1,
   'lib/pages/conversations/widgets/conversation_list_item.dart': 1,
   'lib/pages/conversations/widgets/create_folder_sheet.dart': 10,
   'lib/pages/conversations/widgets/device_download_meter.dart': 2,

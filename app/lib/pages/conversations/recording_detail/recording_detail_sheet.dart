@@ -58,6 +58,20 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> with Widge
     _syncTicker();
   }
 
+  /// Where the finger holds the playhead (0 to 1); null when nobody drags. Until the player has
+  /// moved there, its own position would pull the playhead back.
+  double? _scrub;
+
+  Future<void> _endScrub(LocalRecordingsProvider provider, Duration total) async {
+    final released = _scrub;
+    if (released == null) return;
+    try {
+      await provider.seekTo(total * released);
+    } finally {
+      if (mounted && _scrub == released) setState(() => _scrub = null);
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) => _syncTicker();
 
@@ -67,6 +81,7 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> with Widge
         (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) == AppLifecycleState.resumed &&
         (_provider?.isPlaying(widget.recording) ?? false);
     if (!active) {
+      _scrub = null;
       _ticker?.cancel();
       _ticker = null;
       return;
@@ -126,8 +141,13 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> with Widge
         final total = provider.totalDuration.inMilliseconds > 0 && isPlaying
             ? provider.totalDuration
             : Duration(seconds: rec.seconds);
-        final position = isPlaying ? provider.currentPosition : Duration.zero;
-        final progress = isPlaying ? provider.playbackProgress.clamp(0.0, 1.0) : 0.0;
+        final scrub = isPlaying ? _scrub : null;
+        final position = scrub != null
+            ? total * scrub
+            : isPlaying
+                ? provider.currentPosition
+                : Duration.zero;
+        final progress = scrub ?? (isPlaying ? provider.playbackProgress.clamp(0.0, 1.0) : 0.0);
 
         return Stack(
           children: [
@@ -255,16 +275,16 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> with Widge
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        void seek(double dx) {
-          if (total.inMilliseconds <= 0) return;
-          final p = (dx / constraints.maxWidth).clamp(0.0, 1.0);
-          provider.seekTo(Duration(milliseconds: (p * total.inMilliseconds).round()));
-        }
+        double fraction(double dx) => (dx / constraints.maxWidth).clamp(0.0, 1.0);
+        final canSeek = isPlaying && total.inMilliseconds > 0;
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: isPlaying ? (d) => seek(d.localPosition.dx) : null,
-          onHorizontalDragUpdate: isPlaying ? (d) => seek(d.localPosition.dx) : null,
+          onTapUp: canSeek ? (d) => provider.seekTo(total * fraction(d.localPosition.dx)) : null,
+          // The playhead and the time follow the finger; the audio seeks once, on release.
+          onHorizontalDragUpdate: canSeek ? (d) => setState(() => _scrub = fraction(d.localPosition.dx)) : null,
+          onHorizontalDragEnd: canSeek ? (_) => _endScrub(provider, total) : null,
+          onHorizontalDragCancel: canSeek ? () => setState(() => _scrub = null) : null,
           child: SizedBox(
             width: double.infinity,
             height: double.infinity,

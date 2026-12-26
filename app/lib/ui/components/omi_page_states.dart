@@ -135,7 +135,9 @@ class _StateLayout extends StatelessWidget {
   Widget build(BuildContext context) {
     final messageStyle = OmiType.subhead.copyWith(color: OmiColors.textSecondary);
     return Center(
-      child: Padding(
+      // Taller than its space at large text sizes or on a short phone: scrolls, so the action is reachable.
+      child: SingleChildScrollView(
+        primary: false,
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxl, vertical: OmiSpacing.xl),
         child: Column(
           mainAxisSize: MainAxisSize.min,

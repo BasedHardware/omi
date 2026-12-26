@@ -10,6 +10,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/utils/enums.dart';
 
 class _TestConnectivityPlatform extends ConnectivityPlatform {
@@ -33,6 +34,11 @@ class _StubCaptureProvider implements CaptureProvider {
 
   @override
   bool get isPaused => paused;
+
+  int pausedReminderChecks = 0;
+
+  @override
+  void checkPausedReminder() => pausedReminderChecks++;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
@@ -105,6 +111,20 @@ void main() {
 
   tearDown(() {
     SharedPreferencesUtil().batchModeEnabled = false;
+  });
+
+  test('the paused reminder is checked on the watchdog round only while the pendant is linked', () async {
+    final provider = makeProvider(makeMonitor());
+    addTearDown(provider.dispose);
+    final capture = _StubCaptureProvider()..device = pendant();
+    provider.captureProvider = capture;
+    // A recovery disconnect keeps the recording device while the link is down.
+    provider.isConnected = false;
+    SyncHealthWatchdog.instance.evaluateSyncHealth();
+    expect(capture.pausedReminderChecks, 0);
+    provider.isConnected = true;
+    SyncHealthWatchdog.instance.evaluateSyncHealth();
+    expect(capture.pausedReminderChecks, 1);
   });
 
   test('rapid BLE drops of a live device-capture pendant declare a wedge', () async {
