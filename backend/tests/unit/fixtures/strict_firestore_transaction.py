@@ -115,11 +115,12 @@ _SUPPORTED_OPERATIONS = (
 
 
 class StrictFirestoreSnapshot:
+    create_time: datetime | None = None
+
     def __init__(self, data: dict[str, Any] | None):
         self._data = deepcopy(data)
         self.exists = data is not None
         self.read_time = None
-        self.create_time = None
         self.reference: Any = None
 
     @property
