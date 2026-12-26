@@ -55,6 +55,7 @@ def _ws_n_import_isolation():
 ensure_utils_memory_packages_importable(str(BACKEND_DIR))
 from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState
 from models.product_memory import MemoryItemStatus, MemoryTier, ProcessingState, MemoryItem
+from utils.memory import kg_chat_access
 from utils.memory.kg_graph_traversal import (
     MAX_EDGES_PER_NODE,
     MAX_TRAVERSAL_HOPS,
@@ -88,6 +89,7 @@ def _long_term_item(memory_id: str, content: str) -> MemoryItem:
         memory_id=memory_id,
         uid=CANONICAL_UID,
         version=1,
+        account_generation=0,
         tier=MemoryTier.long_term,
         status=MemoryItemStatus.active,
         processing_state=ProcessingState.processed,
@@ -168,6 +170,7 @@ def canonical_graph_context():
             "utils.memory.kg_graph_traversal.fetch_authoritative_product_memory_items_by_ids",
             return_value=items,
         ),
+        patch.object(kg_chat_access, "_read_access", return_value=(0, set())),
         patch("database.knowledge_graph.get_knowledge_graph", return_value=graph),
         patch("database.knowledge_graph.upsert_knowledge_node") as upsert_node,
         patch("database.knowledge_graph.upsert_knowledge_edge") as upsert_edge,
@@ -344,7 +347,9 @@ def test_traversal_reads_only_graph_references_and_returned_citations() -> None:
         return snapshots
 
     db.get_all.side_effect = get_all
-    result = traverse_knowledge_graph(CANONICAL_UID, "Alice", hops=1, graph=_sample_graph(), db_client=db)
+    with patch.object(kg_chat_access, "_read_access", return_value=(0, set())) as access:
+        result = traverse_knowledge_graph(CANONICAL_UID, "Alice", hops=1, graph=_sample_graph(), db_client=db)
+    access.assert_called_once_with(CANONICAL_UID, ["conv-1"], db)
     assert [triple.memory_ids for triple in result.triples] == [("mem-alice-omi",), ("mem-hop3-only",)]
     assert result.memory_citations == [
         {"memory_id": "mem-alice-omi", "content": "Alice works at Omi."},
@@ -392,3 +397,145 @@ def test_unmatched_graph_seed_does_not_read_memories() -> None:
     assert result.seed_node_ids == []
     db.get_all.assert_not_called()
     db.collection.assert_not_called()
+
+
+def _chat_access_db(items, *, deleted=(), generation=0, fail=False):
+    db = MagicMock()
+    db.document.side_effect = lambda path: path
+    rows = {item.memory_id: item for item in items}
+
+    def snapshots(refs, **kwargs):
+        docs = []
+        for path in reversed(refs):
+            key = path.split("/")[-1]
+            if "/memory_items/" in path:
+                row = rows[key].model_dump()
+            elif "/memory_state/" in path:
+                if fail:
+                    raise TimeoutError("test-only private error")
+                row = dict(
+                    schema_version=1,
+                    source="memory_state_head",
+                    uid=CANONICAL_UID,
+                    account_generation=generation,
+                    head_commit_id="commit",
+                    commit_sequence=10,
+                )
+            else:
+                row = {} if key in deleted else None
+            doc = MagicMock(id=key, exists=row is not None)
+            doc.reference.path = path
+            doc.to_dict.return_value = row
+            docs.append(doc)
+        return docs
+
+    db.get_all.side_effect = snapshots
+    return db
+
+
+def _with_sources(mid, *source_ids):
+    item = _long_term_item(mid, "Test citation")
+    item.evidence = [
+        _evidence().model_copy(update={"conversation_id": cid, "source_id": cid}) for cid in source_ids
+    ] or [
+        _evidence().model_copy(
+            update={"source_type": "explicit_user_correction", "source_id": mid, "conversation_id": None}
+        )
+    ]
+    return item
+
+
+def _traverse(items, **options):
+    db = _chat_access_db(items, **options)
+    graph = _sample_graph()
+    graph["edges"] = [{**graph["edges"][0], "memory_ids": [item.memory_id for item in items]}]
+    return traverse_knowledge_graph(CANONICAL_UID, "Alice", graph=graph, db_client=db), db
+
+
+def test_drop_either_deleted_source_but_keep_explicitly_detached_and_current():
+    items = [_with_sources("shared", "head", "removed"), _with_sources("detached"), _with_sources("live", "head")]
+    with patch.object(kg_chat_access, "_HIDDEN") as hidden:
+        result, db = _traverse(items, deleted={"removed"})
+    assert result.triples[0].memory_ids == ("detached", "live")
+    assert [c["memory_id"] for c in result.memory_citations] == ["detached", "live"]
+    hidden.labels.assert_called_once_with("deleted")
+    assert len(db.get_all.call_args_list) == 3
+    assert len(db.get_all.call_args.args[0]) == 3
+
+
+def test_graph_hides_old_generation_even_after_detach():
+    with patch.object(kg_chat_access, "_HIDDEN") as hidden:
+        result, db = _traverse([_with_sources("stale")], generation=1)
+    assert not result.triples and not result.nodes and not result.memory_citations
+    assert len(db.get_all.call_args.args[0]) == 1
+    hidden.labels.assert_called_once_with("generation")
+
+
+def test_first_hundred_sources_are_checked_in_answer_order():
+    items = [_with_sources("first", *(f"s{i}" for i in range(99))), _with_sources("boundary", "s99")]
+    items.extend([_with_sources("unchecked", "s0", "s100"), _with_sources("again", "s99")])
+    with patch.object(kg_chat_access, "_HIDDEN") as hidden, patch.object(kg_chat_access, "_REQUESTS") as requests:
+        result, db = _traverse(items)
+    assert result.triples[0].memory_ids == ("first", "boundary", "again")
+    refs = db.get_all.call_args.args[0]
+    assert len(refs) == 101 and refs[-1].endswith("/s99")
+    assert db.get_all.call_args.kwargs["timeout"] <= 0.05
+    requests.labels.assert_called_once_with("101+")
+    hidden.labels.assert_called_once_with("unchecked")
+
+
+def test_deleted_bridge_also_disconnects_second_hop():
+    graph = _sample_graph()
+    graph["edges"] = graph["edges"][:2]
+    db = _chat_access_db(
+        [_with_sources("mem-alice-omi", "removed"), _with_sources("mem-omi-seattle", "live")], deleted={"removed"}
+    )
+    result = traverse_knowledge_graph(CANONICAL_UID, "Alice", hops=2, graph=graph, db_client=db)
+    assert not result.triples and not result.memory_citations and not result.nodes
+
+
+def test_no_graph_or_private_log_on_access_failure(caplog):
+    with patch.object(kg_chat_access, "record_fallback") as fallback:
+        result, _ = _traverse([_with_sources("mid", "source")], fail=True)
+    assert result.skipped_reason == "access_unavailable" and not result.triples
+    assert "Alice" not in format_traversal_result(result)
+    assert "private error" not in caplog.text
+    fallback.assert_called_once()
+    assert fallback.call_args.kwargs["reason"] == "authorization_unavailable"
+
+
+@pytest.mark.parametrize("change", ["missing", "duplicate", "wrong_owner"])
+def test_incomplete_marker_batch_never_authorizes_an_answer(change):
+    db = _chat_access_db([])
+    read = db.get_all.side_effect
+
+    def incomplete(refs, **kwargs):
+        rows = read(refs, **kwargs)
+        if change == "missing":
+            return rows[1:]
+        if change == "duplicate":
+            return rows + [rows[0]]
+        rows[-1].to_dict.return_value["uid"] = "other"
+        return rows
+
+    db.get_all.side_effect = incomplete
+    assert kg_chat_access.visible_citations(CANONICAL_UID, [_with_sources("mid", "conv")], client=db) is None
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"promotion": {"pre_pairing_quarantined": True}},
+        {"promotion": {"home_hidden_reason": "pre_account_untrusted_capture"}},
+        {"promotion": {"suppressed": True}},
+        {"promotion": {"hidden": True}},
+        {"promotion": {"chat_deleted": True}},
+        {"promotion": {"is_locked": True}},
+        {"visibility": "unknown"},
+        {"valid_to": NOW},
+    ],
+)
+def test_graph_requires_chat_eligibility_before_any_source_check(update):
+    result, db = _traverse([_with_sources("mid", "source").model_copy(update=update)])
+    assert not result.triples and not result.memory_citations
+    assert db.get_all.call_count == 1
