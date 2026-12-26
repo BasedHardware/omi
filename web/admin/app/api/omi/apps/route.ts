@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { staffAppRow } from "@/lib/app-rows";
 import { requireScope } from "@/lib/auth";
 import { getApps } from "@/lib/services/omi-api/apps"; // Import your Omi service
 import { OmiApiError } from "@/lib/services/omi-api/client"; // Import custom error
@@ -12,7 +13,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const apps = await getApps(authResult.uid);
-    return authResult.json(apps);
+    return authResult.json(apps.map(staffAppRow));
   } catch (error) {
     console.error("[API Route] Error fetching Omi apps:", error);
     if (error instanceof OmiApiError) {
