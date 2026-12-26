@@ -66,7 +66,7 @@ the worker Deployment.
 ## Final try after two vendor errors
 
 The leader checks up to 32 due uploads each minute, or 46,080 pieces per day.
-A full rolling 24-hour budget stops the pass before any more Firestore reads.
+A full rolling one-day budget stops the pass before any more Firestore reads.
 Each piece can read five documents for visibility and policy (owner deletion
 marker, owner, legal hold, conversation and claiming card), at most 230,400
 per day. The deletion check also reads a card and tombstone for up to three
