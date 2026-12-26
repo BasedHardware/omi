@@ -45,15 +45,15 @@ type publicationSchedule struct {
 	wait         *prometheus.HistogramVec
 	retries      prometheus.Counter
 	failures     *prometheus.CounterVec
-	sizeSessions prometheus.Gauge
+	sizeSessions *prometheus.GaugeVec
 }
 
 func newPublicationSchedule(registry *prometheus.Registry) publicationSchedule {
 	p := publicationSchedule{
-		sizeSessions: prometheus.NewGauge(prometheus.GaugeOpts{
+		sizeSessions: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "omi_go_batch_publication_size_sessions",
 			Help: "Distinct sessions in this replica's retry cache whose latest publication failure was size. May overlap other replicas.",
-		}),
+		}, []string{"kind", "never_flushed"}),
 		wait: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "omi_go_batch_publication_selected_age_seconds",
 			Help:    "Age since first dirty result or intake at selection, including retries.",
@@ -270,6 +270,9 @@ func (p *recordPublisher) logFailure(err error) {
 		return
 	}
 	attrs := []any{"cause", sessionFailureCause(err)}
+	if limit := publicationSizeLimit(err); limit != "" {
+		attrs = append(attrs, "size_limit", limit)
+	}
 	if stats, ok := errors.AsType[*sessionstore.FlushError](err); ok {
 		attrs = append(attrs, "kind", stats.Kind, "protection", stats.Protection, "never_flushed", stats.NeverFlushed, "chunks", stats.Chunks, "result_bytes", stats.ResultBytes, "revision_lag", stats.Lag)
 	}

@@ -507,14 +507,18 @@ by cause. A failed flush also logs its session kind, protection level and
 already have text even then. The level comes from the session and can differ
 from the current document. Handoffs and erased or absent sessions are excluded. Neither counter
 measures distinct owners or proves that objects remain in storage. `size` is a
-Firestore document or field size rejection. Each failed attempt also logs
+Firestore document or field size rejection. The log distinguishes the two with
+`size_limit=document_1048576` or `size_limit=field_1048487`. Each failed attempt also logs
 `go_batch_publication_failed` with its cause, the chunks and stored result bytes
 it read, and how many revisions the conversation lags, never an identifier or
 text (`TestPublicationFailureLogNamesCauseAndSizeOnly`, `TestFailedFlushReportsItsSize`).
 
 `omi_go_batch_publication_size_sessions` counts distinct sessions in this
 replica's retry cache at the start of a publication pass whose latest failure
-was a size rejection. Do not sum replicas. A session last seen by another
+was a size rejection. The disjoint bins separate `native_record` from other
+kinds and split both by `never_flushed`. Failures without classification
+are in the unknown bin. Sum bins within one replica only, and report the
+unknown count with either fraction. Do not sum replicas. A session last seen by another
 replica can linger for an hour after its retry deadline. Restarts clear the
 cache. This measures sessions, and cannot identify distinct conversations.
 

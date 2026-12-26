@@ -23,7 +23,7 @@ func TestPublicationFailureLogNamesCauseAndSizeOnly(t *testing.T) {
 	p.logFailure(&sessionstore.FlushError{Kind: "native_record", Protection: "enhanced", NeverFlushed: true, Chunks: 1733, ResultBytes: 4646912, Lag: 402,
 		Err: fmt.Errorf("users/private-owner/conversations/private-id said private words: %w", &docstore.DocumentSizeError{})})
 	line := out.String()
-	for _, want := range []string{"go_batch_publication_failed", "cause=size", "kind=native_record", "protection=enhanced", "never_flushed=true", "chunks=1733", "result_bytes=4646912", "revision_lag=402"} {
+	for _, want := range []string{"go_batch_publication_failed", "cause=size", "size_limit=document_1048576", "kind=native_record", "protection=enhanced", "never_flushed=true", "chunks=1733", "result_bytes=4646912", "revision_lag=402"} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("log line %q lacks %q", line, want)
 		}
@@ -33,25 +33,44 @@ func TestPublicationFailureLogNamesCauseAndSizeOnly(t *testing.T) {
 	}
 }
 
+func TestPublicationFieldLimit(t *testing.T) {
+	var out bytes.Buffer
+	p := recordPublisher{logger: slog.New(slog.NewTextHandler(&out, nil))}
+	p.logFailure(fmt.Errorf("private path: %w", docstore.ErrFieldSize))
+	if line := out.String(); !strings.Contains(line, "cause=size") || !strings.Contains(line, "size_limit=field_1048487") || strings.Contains(line, "private") {
+		t.Fatal(line)
+	}
+	out.Reset()
+	p.logFailure(fmt.Errorf("private size error"))
+	if strings.Contains(out.String(), "size_limit=") {
+		t.Fatal(out.String())
+	}
+}
+
 func TestPublicationSizeCacheCountsDistinctSessions(t *testing.T) {
 	p := recordPublisher{publicationSchedule: newPublicationSchedule(prometheus.NewRegistry())}
 	now := time.Now()
 	row := sessionprivacy.PublicationCandidate{UID: "a", ID: "one", Since: now, Revision: 1}
 	for range 3 {
-		p.failed(row, &docstore.DocumentSizeError{}, now)
+		p.failed(row, &sessionstore.FlushError{Kind: "native_record", NeverFlushed: true, Err: &docstore.DocumentSizeError{}}, now)
 	}
 	row.ID = "two"
 	p.failed(row, &docstore.DocumentSizeError{}, now)
-	check := func(at time.Time, want float64) {
+	check := func(at time.Time, kind, never string, want float64) {
 		t.Helper()
 		p.sweep(at)
 		metric := &dto.Metric{}
-		if err := p.sizeSessions.Write(metric); err != nil || metric.GetGauge().GetValue() != want {
+		if err := p.sizeSessions.WithLabelValues(kind, never).Write(metric); err != nil || metric.GetGauge().GetValue() != want {
 			t.Fatal(err, metric)
 		}
 	}
-	check(now, 2)
+	check(now, "native_record", "true", 1)
+	check(now, "unknown", "unknown", 1)
+	p.failed(row, &sessionstore.FlushError{Kind: "external_upload", Err: docstore.ErrFieldSize}, now)
+	check(now, "unknown", "unknown", 0)
+	check(now, "other", "false", 1)
 	p.failed(row, fmt.Errorf("temporary"), now)
-	check(now, 1)
-	check(now.Add(publicationForget+publicationRetryMax+time.Second), 0)
+	check(now, "other", "false", 0)
+	check(now, "native_record", "true", 1)
+	check(now.Add(publicationForget+publicationRetryMax+time.Second), "native_record", "true", 0)
 }

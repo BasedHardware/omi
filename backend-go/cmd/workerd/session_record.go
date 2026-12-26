@@ -11,6 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -96,24 +97,70 @@ type publicationHold struct {
 	revision int64
 	failures int
 	handoff  bool
-	size     bool
+	size     sizeGroup
+}
+
+// The cache needs no extra owner or conversation identifiers. Each hold
+// belongs to one bin and contributes once regardless of its retry count.
+type sizeGroup uint8
+
+const (
+	notSize sizeGroup = iota
+	unclassifiedSize
+	nativeSaved
+	nativeUnsaved
+	otherSaved
+	otherUnsaved
+)
+
+var sizeLabels = [...]struct{ kind, never string }{
+	unclassifiedSize: {"unknown", "unknown"},
+	nativeSaved:      {"native_record", "false"},
+	nativeUnsaved:    {"native_record", "true"},
+	otherSaved:       {"other", "false"},
+	otherUnsaved:     {"other", "true"},
+}
+
+func publicationSizeGroup(err error) sizeGroup {
+	if sessionFailureCause(err) != "size" {
+		return notSize
+	}
+	f, ok := errors.AsType[*sessionstore.FlushError](err)
+	if !ok {
+		return unclassifiedSize
+	}
+	switch session.Kind(f.Kind) {
+	case session.NativeRecord:
+		if f.NeverFlushed {
+			return nativeUnsaved
+		}
+		return nativeSaved
+	case session.ExternalUpload, session.WAL:
+		if f.NeverFlushed {
+			return otherUnsaved
+		}
+		return otherSaved
+	}
+	return unclassifiedSize
 }
 
 // sweep forgets sessions that stopped being offered, such as erased ones. A
 // session waiting for its turn keeps its failure count.
 func (p *recordPublisher) sweep(now time.Time) {
-	n := 0
+	var counts [len(sizeLabels)]int
 	maps.DeleteFunc(p.parked, func(_ sessionprivacy.PublicationTarget, hold publicationHold) bool {
 		if now.Sub(hold.until) > publicationForget {
 			return true
 		}
-		if hold.size {
-			n++
-		}
+		counts[hold.size]++
 		return false
 	})
 	if p.sizeSessions != nil {
-		p.sizeSessions.Set(float64(n))
+		for i, label := range sizeLabels {
+			if i != int(notSize) {
+				p.sizeSessions.WithLabelValues(label.kind, label.never).Set(float64(counts[i]))
+			}
+		}
 	}
 }
 
@@ -132,7 +179,7 @@ func (p *recordPublisher) failed(row sessionprivacy.PublicationCandidate, err er
 		failures += prior.failures
 	}
 	p.set(row, publicationHold{until: now.Add(publicationDelay(err, now.Sub(row.Since), failures)),
-		revision: row.Revision, failures: failures, size: sessionFailureCause(err) == "size"})
+		revision: row.Revision, failures: failures, size: publicationSizeGroup(err)})
 }
 
 func (p *recordPublisher) set(row sessionprivacy.PublicationCandidate, hold publicationHold) {
