@@ -177,20 +177,30 @@ def _owner_deleted(owner: str, target: str) -> bool:
     )
 
 
-def _delete_sources_with_their_card(job: dict) -> None:
-    """The owner deleted the merged card before the merge was done. Its sources hold the same speech and must not return.
+def _delete_sources_with_their_card(job: dict, *, sealed: bool = False) -> bool:
+    """If the owner deleted the merged card, its sources hold the same speech and go with it. False if they did not.
 
-    The rollback removes the card without a mark, so a mark is always the owner's.
+    Before the seal the rollback removes the card without a mark, so a mark is always the owner's.
     """
     from database import conversations
 
-    owner = job['uid']
-    if not _owner_deleted(owner, job['merge_target_id']):
-        return
+    owner, target = job['uid'], job['merge_target_id']
+    if not _owner_deleted(owner, target):
+        return False
     for cid in job['conversation_ids']:
-        source = conversations.get_conversation(owner, cid) or {}
-        if source.get('merge_job_id') == job['job_id']:
+        if sealed:
+            checkpoint(job['job_id'], job['lease_epoch'])
+        # Raw: the erasure of a source that an earlier try deleted can already have taken its transcript.
+        source = conversations.get_conversation_raw_snapshot(owner, cid)
+        if source is None:
+            continue
+        bound = source.get('merge_job_id') == job['job_id']
+        if sealed and not (bound and source.get('transcript_corrections_moved_to') == target):
+            raise MergeLeaseLost('merge source binding changed; retain it')
+        redirected = source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source
+        if bound and not redirected:
             _accept_owner_delete(owner, cid)
+    return True
 
 
 def _accept_owner_delete(owner: str, cid: str) -> None:
@@ -207,7 +217,7 @@ def _accept_owner_delete(owner: str, cid: str) -> None:
 def resume_source_cleanup(job: dict) -> bool:
     """Replay only sealed source cleanup: no transcription or paid notes call.
 
-    If the owner deleted the merged card meanwhile, its sources hold the same speech and go with it.
+    If the owner deleted the merged card meanwhile, its sources go with it.
     """
     from database import conversations, conversations_v3
     from utils.conversations import merge_conversations
@@ -215,16 +225,16 @@ def resume_source_cleanup(job: dict) -> bool:
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
-    owner_deleted = _owner_deleted(owner, target)
-    if not owner_deleted:
-        survivor = conversations.get_conversation(owner, target)
-        if not survivor or survivor.get('deleted'):
-            raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
-        rows = [conversations.get_conversation(owner, cid) or {} for cid in job['conversation_ids']]
-        cards = [row for row in rows if row.get('v3_derived') and row.get('merge_job_id') == job['job_id']]
-        if cards:
-            # The lost worker may have stopped before this. A repeat changes nothing.
-            conversations_v3.transfer_claims(owner, cards, survivor, resumed=True)
+    if _delete_sources_with_their_card(job, sealed=True):
+        return True
+    survivor = conversations.get_conversation(owner, target)
+    if not survivor or survivor.get('deleted'):
+        raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
+    rows = [conversations.get_conversation(owner, cid) or {} for cid in job['conversation_ids']]
+    cards = [row for row in rows if row.get('v3_derived') and row.get('merge_job_id') == job['job_id']]
+    if cards:
+        # The lost worker may have stopped before this. A repeat changes nothing.
+        conversations_v3.transfer_claims(owner, cards, survivor, resumed=True)
     for cid in job['conversation_ids']:
         checkpoint(job['job_id'], job['lease_epoch'])
         source = conversations.get_conversation(owner, cid)
@@ -235,13 +245,10 @@ def resume_source_cleanup(job: dict) -> bool:
         if source.get('deleted') and source.get('sync_merged_into') == target and 'status' not in source:
             # The prior delivery already replaced this Go-bound source with its redirect.
             continue
-        if owner_deleted:
-            _accept_owner_delete(owner, cid)
-        elif enforces_audio(job):
+        if enforces_audio(job):
             claim = store.CleanupClaim(job['job_id'], job['lease_epoch'], target)
             merge_conversations.delete_merged_source(owner, cid, target, merge_claim=claim)
         else:
             merge_conversations.delete_merged_source(owner, cid, target)
-    if not owner_deleted:
-        dispatch_merge_completed(owner, target, job['conversation_ids'])
+    dispatch_merge_completed(owner, target, job['conversation_ids'])
     return True

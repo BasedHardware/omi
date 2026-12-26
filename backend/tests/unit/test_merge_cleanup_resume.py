@@ -101,7 +101,7 @@ def merged_card_deleted(monkeypatch, deleted_by_owner):
     rows = {cid: {'id': cid, 'merge_job_id': 'job', 'transcript_corrections_moved_to': 'target'} for cid in ['a', 'b']}
     accept, notify = Mock(), Mock()
     monkeypatch.setattr(coordinator, 'checkpoint', lambda *_args: None)
-    monkeypatch.setattr(conversations, 'get_conversation', lambda _owner, cid: rows.get(cid))
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda _owner, cid: rows.get(cid))
     monkeypatch.setattr(conversation_tombstones, 'accept_deletion', accept)
     monkeypatch.setattr(
         merge, 'delete_merged_source', Mock(side_effect=AssertionError('no merged card holds this now'))
@@ -138,9 +138,17 @@ def test_a_source_of_another_merge_survives_the_deleted_merged_card(merged_card_
     accept.assert_not_called()
 
 
+def test_a_source_that_is_only_a_redirect_by_now_is_left_alone(merged_card_deleted):
+    rows, accept = merged_card_deleted
+    rows['a'].update(deleted=True, sync_merged_into='target')
+    assert coordinator.resume_source_cleanup(JOB)
+    assert accept.call_args_list == [call('owner', 'b')]
+
+
 def test_a_merged_card_removed_by_another_merge_keeps_its_sources(monkeypatch, merged_card_deleted):
     _rows, accept = merged_card_deleted
     monkeypatch.setattr(conversation_tombstones, 'marked_by_merge', lambda _owner, cid: cid == 'target')
+    monkeypatch.setattr(conversations, 'get_conversation', lambda *_: None)
     with pytest.raises(coordinator.MergeLeaseLost, match='survivor'):
         coordinator.resume_source_cleanup(JOB)
     accept.assert_not_called()
@@ -164,7 +172,7 @@ def rolled_back(monkeypatch, deleted_by_owner):
     order = Mock()
     client = Mock()
     client.collection().document().collection().document().get.return_value.exists = False
-    monkeypatch.setattr(conversations, 'get_conversation', lambda _owner, cid: rows.get(cid))
+    monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda _owner, cid: rows.get(cid))
     monkeypatch.setattr(conversation_tombstones, 'accept_deletion', order.accept)
     monkeypatch.setattr(coordinator.store, 'begin_recovery', lambda *_args, **_kw: {**JOB, 'recovery': 'rollback'})
     monkeypatch.setattr(coordinator.store, 'finish_recovery', order.release)

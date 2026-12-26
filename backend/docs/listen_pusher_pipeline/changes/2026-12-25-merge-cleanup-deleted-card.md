@@ -19,3 +19,5 @@ Four cases used to go wrong there:
 - **The owner deleted the merged card before the seal.** The rollback handed the sources back, so the deleted words
   returned as the old cards, 10 to 15 minutes later. They are now deleted with the merged card in the same way, before
   the rollback releases them. The rollback removes the merged card without a mark, so a mark is always the owner's.
+- **A second try** reads the sources without their transcripts. The erasure of the first one can already have run, and
+  its missing words must not keep the second one.

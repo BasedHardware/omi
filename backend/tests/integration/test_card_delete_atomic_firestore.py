@@ -18,6 +18,7 @@ from database import conversations_v3 as v3
 from database import legal_holds
 from database import privacy_check_metrics as metrics
 from database import recording_cuts as cuts
+from database import transcript_multipart
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: F401
     _drain_erasures,
@@ -456,6 +457,24 @@ def test_deleting_a_merged_card_before_its_merge_is_done_takes_the_sources(monke
     assert row['claims'] == [] and not row.get(cuts.SEND_BLOCKED)
     assert _claim('gone', 0, 60) in row['deleted_spans'] and _claim('kept', 90, 150) in row['deleted_spans']
     assert not any(_rows(cards).document(cid).get().exists for cid in ('gone', 'kept'))
+
+
+@pytest.mark.parametrize('sealed', [True, False], ids=['sealed', 'before the seal'])
+def test_a_source_whose_transcript_is_erased_already_does_not_stop_the_rest(monkeypatch, cards, route, sealed):
+    """An earlier try deleted the first source and stopped. Its erasure ran before the second source had its turn."""
+    if sealed:
+        finish = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
+    else:
+        finish = _lost_before_the_seal(cards)
+        monkeypatch.setattr(merge_conversations, 'cleanup_failed_merge_target', lambda *_: True)
+    _busy(monkeypatch, route)
+    assert _delete(route, 'merged').status_code == 204
+    tombstones.accept_deletion(cards.uid, 'gone')
+    parts_erased = {'format': transcript_multipart.FORMAT}
+    _rows(cards).document('gone').update({'transcript_segments': parts_erased})
+
+    assert finish()
+    assert _mark(cards, 'kept').exists and _rows(cards).document('kept').get().to_dict()['deleted']
 
 
 def test_a_rolled_back_merge_still_hands_its_sources_back(monkeypatch, cards):
