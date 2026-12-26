@@ -29,6 +29,7 @@ vi.mock('./liveMicSession', () => ({
   onLiveMicSessionHealth: () => () => {}
 }))
 
+import { buildListenEndpoint } from '../../../main/ipc/omiListen'
 import { LAST_UID_KEY } from '../lib/authTeardown'
 import { startMeetingSession, type MeetingSessionHandle } from './meetingSession'
 
@@ -121,6 +122,27 @@ async function started(): Promise<Awaited<ReturnType<typeof start>>> {
   await vi.advanceTimersByTimeAsync(10)
   return starting
 }
+
+it('names one conversation for the microphone on every reconnect', async () => {
+  const { session } = await started()
+  for (let i = 0; i < 3; i++) {
+    drop('mic')
+    await vi.advanceTimersByTimeAsync(40_000)
+  }
+  const ids = lanes('mic').map(({ mode, language, clientConversationId }) =>
+    new URL(buildListenEndpoint(mode!, language!, clientConversationId)).searchParams.get(
+      'client_conversation_id'
+    )
+  )
+  expect(ids).toHaveLength(4)
+  expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/)
+  expect(new Set(ids).size).toBe(1)
+  await session.stop()
+
+  const next = await started()
+  expect(lanes('mic').at(-1)!.clientConversationId).not.toBe(ids[0])
+  await next.session.stop()
+})
 
 describe('a meeting ends with its session', () => {
   it.each([

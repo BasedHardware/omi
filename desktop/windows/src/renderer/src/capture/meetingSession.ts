@@ -85,6 +85,8 @@ export async function startMeetingSession(args: {
   // started it.
   const startedBy = auth.currentUser?.uid ?? null
   const sameOwner = captureOwner()
+  // One server conversation for the meeting's microphone, however often it reconnects.
+  const micConversationId = crypto.randomUUID()
   // Reconnect state per lane. `openedAt` stays undefined until the lane first connects.
   type Drops = {
     attempts: number
@@ -207,7 +209,7 @@ export async function startMeetingSession(args: {
         }
       },
       mode,
-      undefined,
+      source === 'mic' ? micConversationId : undefined,
       args.signal,
       () => !stopped && sameOwner()
     ).then((handle) => {
