@@ -100,8 +100,8 @@ def _read(client: Any, account: Any, ids: Sequence[str], transaction: Any = None
         gone = [account.collection('deleted_conversations').document(rid) for rid in some]
         rows = client.get_all(kept, field_paths=_FIELDS, transaction=transaction)
         markers = client.get_all(gone, field_paths=['conversation_id'], transaction=transaction)
-        found.update({row.id: (row.to_dict() or {}) if row.exists else {'deleted': True} for row in rows})
-        found.update({marker.id: {'deleted': True} for marker in markers if marker.exists})
+        found |= {row.id: (row.to_dict() or {}) if row.exists else {'deleted': True} for row in rows}
+        found |= {marker.id: {'deleted': True} for marker in markers if marker.exists}
     return found
 
 
