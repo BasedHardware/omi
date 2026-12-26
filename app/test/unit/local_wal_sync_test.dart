@@ -983,6 +983,10 @@ void main() {
   });
 
   group('synced-copy auto-remove (expired synced retention)', () {
+    setUp(() {
+      sync = LocalWalSyncImpl(listener, freeDiskBytes: () async => 600 << 20, walFileLength: (_) async => 1);
+    });
+
     Wal syncedCopy({
       required int syncedAt,
       WalStatus status = WalStatus.synced,
@@ -990,6 +994,7 @@ void main() {
     }) =>
         Wal(
           timerStart: syncedAt - 1000,
+          audioEvidence: WalAudioEvidence.serverAudio,
           codec: BleAudioCodec.opus,
           seconds: 60,
           storage: storage,
@@ -2368,14 +2373,15 @@ void main() {
       File('${directory.path}/$nameB').writeAsBytesSync([2]);
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final local = build();
+      final local = LocalWalSyncImpl(listener, freeDiskBytes: () async => 600 << 20, persistWals: (_) async {});
       final expired = stamped(
         100,
         filePath: nameA,
         status: WalStatus.synced,
         syncedAt: now - 31 * Duration.secondsPerDay,
-      );
-      final fresh = stamped(100, filePath: nameB, status: WalStatus.synced, syncedAt: now);
+      )..audioEvidence = WalAudioEvidence.serverAudio;
+      final fresh = stamped(100, filePath: nameB, status: WalStatus.synced, syncedAt: now)
+        ..audioEvidence = WalAudioEvidence.serverAudio;
       expect(expired.id, fresh.id);
       local.testWals = [expired, fresh];
 
