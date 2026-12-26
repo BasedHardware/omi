@@ -48,7 +48,7 @@ from utils.sync.resume_policy import ResumeCheck, may_resume
 from utils.sync.recovery_source import recovery_source_conversation
 from utils.sync.deleted_conversation import deleted_conversation_result, is_conversation_deleted
 from utils.sync import designed_refusal
-from utils.batch_pipeline import go_session_intake, late_rollover
+from utils.batch_pipeline import go_session_intake, late_rollover, record_wal_metrics
 from utils.batch_pipeline.go_engine import GO_STATUS_PREFIX as GO_BATCH_STATUS_PREFIX
 from utils.sync.go_batch_status import read_go_sync_job_status
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -1229,6 +1229,7 @@ async def sync_local_files_v2(
 
     byok_enabled = has_byok_keys()
 
+    measurement_clock = (request.headers.get('x-request-start-time'), upload_arrived_at) if request else None
     # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
     refusal = await early_session_conflict.refusal(
         qualifies=repair_identity is None
@@ -1247,6 +1248,7 @@ async def sync_local_files_v2(
         trailing_slack=SESSION_CLAIM_TRAILING_SLACK_SECONDS,
     )
     if refusal is not None:
+        record_wal_metrics.observe_phone_clock(measurement_clock)
         return refusal
 
     # Create job_id early so we have it for the directory
@@ -1586,7 +1588,7 @@ async def sync_local_files_v2(
                 None if future_capture or estimated_capture or retained_capture else recording_session_id
             ),
             before_coverage=archive_originals,
-            measurement_clock=(request.headers.get('x-request-start-time'), upload_arrived_at) if request else None,
+            measurement_clock=measurement_clock,
             audio_end_seconds=record_end,
             capture_claims=capture_claims,
             legacy_mode=legacy_mode,
