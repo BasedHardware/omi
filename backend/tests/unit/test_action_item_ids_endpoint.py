@@ -8,6 +8,7 @@ patches the import-cheap db helper with monkeypatch.setattr, and calls the handl
 """
 
 import os
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -169,7 +170,8 @@ def test_visible_action_item_ids_matches_explicit_bucket_and_excludes_deleted():
 
     assert ids == ['active']
     # `status` is never read in the function body, so it is dropped from the projection.
-    assert client.query.projected_fields == ['completed', 'deleted', 'conversation_id']
+    marks = ['hidden', 'suppressed', 'pre_pairing_quarantined', 'home_hidden_reason']
+    assert client.query.projected_fields == ['completed', 'deleted', 'conversation_id', *marks]
     # The completion bucket is filtered server-side, not in Python.
     assert client.query.applied_filters == [('completed', '==', False)]
 
@@ -260,8 +262,8 @@ def test_active_description_lookup_continues_after_first_bounded_page(monkeypatc
 def test_batch_delete_rejects_locked_items_before_any_delete(monkeypatch):
     monkeypatch.setattr(
         ai_mod.action_items_db,
-        'get_action_items_by_ids',
-        lambda uid, ids: [{'id': ids[0], 'is_locked': True}],
+        'hidden_action_item_ids',
+        lambda uid, ids: (set(), True),
     )
     delete_calls = []
     monkeypatch.setattr(
@@ -280,29 +282,18 @@ def test_batch_delete_rejects_locked_items_before_any_delete(monkeypatch):
 def test_batch_delete_preflight_chunks_large_id_lists(monkeypatch):
     """Lock preflight must be chunked so large Select All batches don't hit
     Firestore batch-get limits or load unbounded document data in one RPC."""
-    preflight_chunks: list[list[str]] = []
-
-    def fake_get(uid, ids):
-        preflight_chunks.append(list(ids))
-        return []
-
-    monkeypatch.setattr(ai_mod.action_items_db, 'get_action_items_by_ids', fake_get)
-    monkeypatch.setattr(
-        ai_mod.action_items_db,
-        'delete_action_items_batch',
-        lambda uid, ids: ids,
-    )
+    preflight_chunks: list[int] = []
+    client = MagicMock()
+    client.get_all.side_effect = lambda refs, field_paths: preflight_chunks.append(len(refs)) or []
+    monkeypatch.setattr(action_items_db, 'db', client)
+    monkeypatch.setattr(action_items_db, 'delete_action_items_batch', lambda uid, ids: ids)
     monkeypatch.setattr(ai_mod, 'delete_action_item_vectors_batch', lambda *a, **kw: None)
     monkeypatch.setattr(ai_mod, 'send_action_items_batch_deletion_message', lambda *a, **kw: None)
 
-    # 1,200 IDs should be split into 3 chunks: 500 + 500 + 200
     big_ids = [f'task-{i}' for i in range(1200)]
     result = ai_mod.batch_delete_action_items(ai_mod.BatchDeleteActionItemsRequest(ids=big_ids), uid='user-9')
 
-    assert len(preflight_chunks) == 3
-    assert len(preflight_chunks[0]) == 500
-    assert len(preflight_chunks[1]) == 500
-    assert len(preflight_chunks[2]) == 200
+    assert preflight_chunks == [500, 500, 200]
     assert result['deleted_count'] == 1200
 
 

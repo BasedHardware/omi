@@ -456,7 +456,7 @@ def test_closing_an_ungrouped_capture_fences_a_racing_join(store):
     assert groups_db.join_capture_group(UID, 'pendant', 'desktop', evidence()) is None
 
 
-@pytest.mark.parametrize('gone', ['soft_deleted', 'hard_deleted', 'departed'])
+@pytest.mark.parametrize('gone', ['soft_deleted', 'hidden', 'hard_deleted', 'departed'])
 def test_stale_members_are_pruned_when_the_group_is_touched_again(store, gone):
     store.rows.update(
         {
@@ -470,6 +470,8 @@ def test_stale_members_are_pruned_when_the_group_is_touched_again(store, gone):
     assert store.rows[path('desktop')]['capture_group']['primary_id'] == 'long'
     if gone == 'soft_deleted':  # e.g. absorbed by sync, which never calls the delete hook
         store.rows[path('long')].update(deleted=True, discarded=True)
+    elif gone == 'hidden':
+        store.rows[path('long')].update(pre_pairing_quarantined=True)
     elif gone == 'hard_deleted':
         del store.rows[path('long')]
     else:
@@ -479,6 +481,21 @@ def test_stale_members_are_pruned_when_the_group_is_touched_again(store, gone):
     assert {m['id'] for m in record['members']} == {'frag1', 'desktop'}
     assert record['primary_id'] == 'desktop' and record['revision'] == 3
     assert store.rows[path('frag1')]['capture_group'] == record
+
+
+def test_leaving_a_group_drops_a_hidden_member(store):
+    store.rows.update(
+        {
+            path('frag1'): row('frag1', 'omi', 0, 300),
+            path('desktop'): row('desktop', 'desktop', 0, 600),
+            path('long'): row('long', 'omi', 0, 1800),
+        }
+    )
+    groups_db.join_capture_group(UID, 'frag1', 'desktop', evidence())
+    groups_db.join_capture_group(UID, 'long', 'desktop', evidence())
+    store.rows[path('long')].update(pre_pairing_quarantined=True)
+    assert groups_db.leave_capture_group(UID, 'frag1', sticky=True)
+    assert store.rows[path('desktop')]['capture_group'] is None
 
 
 # --------------------------------------------------------------- route

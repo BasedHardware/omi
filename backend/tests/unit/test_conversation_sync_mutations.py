@@ -206,6 +206,24 @@ def test_new_mutation_cannot_bypass_conversation_lock():
     assert len(database.rows) == 1
 
 
+@pytest.mark.parametrize(
+    'mark',
+    [{'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}, {'deleted': True}],
+)
+def test_hidden_or_deleted_recording_is_answered_as_missing(mark):
+    database = _Firestore(_conversation())
+    _apply(database)
+    database.rows[database.conversation_path].update(mark, is_locked=True)
+    before = deepcopy(database.rows)
+
+    # The stored answer, a guessed revision and the right one.
+    for mutation_id, revision in (('mutation-1', BASE_REVISION), ('two', BASE_REVISION), ('three', COMMIT_REVISION)):
+        with pytest.raises(mutations_db.ConversationMutationNotFoundError):
+            _apply(database, mutation_id=mutation_id, base_revision=revision)
+
+    assert database.rows == before
+
+
 def test_new_mutation_returns_not_found_without_creating_orphan_receipt():
     database = _Firestore(_conversation())
     del database.rows[database.conversation_path]

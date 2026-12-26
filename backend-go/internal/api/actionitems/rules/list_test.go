@@ -162,24 +162,18 @@ func TestLiveDropsSoftDeletedRowsAndSyncedOrderIsNewestUpdateFirst(t *testing.T)
 	}
 }
 
-func TestCountLiveSubtractsSoftDeletedRowsAndStaysConsistent(t *testing.T) {
+func TestCountLiveCountsWhatAListShows(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name                                             string
-		total, completed, deletedTotal, deletedCompleted int64
-		want                                             rules.Counts
-	}{
-		{name: "nothing deleted", total: 3, completed: 2, want: rules.Counts{Total: 3, Completed: 2, Incomplete: 1}},
-		{name: "a deleted completed row leaves both counts", total: 3, completed: 2, deletedTotal: 1, deletedCompleted: 1, want: rules.Counts{Total: 2, Completed: 1, Incomplete: 1}},
-		{name: "completed is capped at total when a write lands between the two counts", total: 1, completed: 3, want: rules.Counts{Total: 1, Completed: 1}},
-		{name: "counts never go below zero", total: 1, completed: 0, deletedTotal: 4, deletedCompleted: 2, want: rules.Counts{}},
+	row := func(fields rules.Fields) rules.Row { return rules.Row{ID: "task", Fields: fields} }
+	rows := []rules.Row{
+		row(rules.Fields{"completed": true}), row(rules.Fields{"completed": false}), row(rules.Fields{}),
+		row(rules.Fields{"completed": true, "deleted": true}), row(rules.Fields{"completed": true, "hidden": true}),
+		row(rules.Fields{"completed": true, "pre_pairing_quarantined": true}),
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := rules.CountLive(tc.total, tc.completed, tc.deletedTotal, tc.deletedCompleted); got != tc.want {
-				t.Errorf("counts = %+v, want %+v", got, tc.want)
-			}
-		})
+	if got, want := rules.CountLive(rows), (rules.Counts{Total: 3, Completed: 1, Incomplete: 2}); got != want {
+		t.Errorf("counts = %+v, want %+v", got, want)
+	}
+	if got := rules.CountLive(nil); got != (rules.Counts{}) {
+		t.Errorf("counts of nothing = %+v", got)
 	}
 }

@@ -45,7 +45,7 @@ func TestVisibilityHintsRespectOwner(t *testing.T) {
 }
 
 func TestCustodyBeforeEdit(t *testing.T) {
-	for _, fields := range []map[string]any{{"owner_uid": "other", "visibility": "shared", "is_locked": true}, {"deleted": int64(1)}, {"recording": "active"}} {
+	for _, fields := range []map[string]any{{"owner_uid": "other", "visibility": "shared", "is_locked": true}, {"deleted": int64(1)}, {"recording": "active"}, {"pre_pairing_quarantined": true}, {"home_hidden_reason": "pre_account_untrusted_capture"}} {
 		b, s, call := setup(t, fields)
 		for _, kind := range []conversationwrites.Kind{conversationwrites.Title, conversationwrites.Summary, conversationwrites.Starred, conversationwrites.Events, conversationwrites.Visibility} {
 			if _, err := s.Apply(t.Context(), call, conversationwrites.Edit{ID: "note", Kind: kind}, nil); !errors.Is(err, rules.ErrMissing) {

@@ -27,7 +27,7 @@ from typing import (
 )
 from uuid import UUID
 
-from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON, is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined, is_withheld
 
 from fastapi import HTTPException
 from google.cloud.firestore_v1 import FieldFilter, transactional
@@ -4061,16 +4061,6 @@ class MemoryService:
         return item.status == MemoryItemStatus.hidden or row.invalid_at is not None or row.superseded_by is not None
 
     @staticmethod
-    def _is_quarantined_or_suppressed_item(item: MemoryItem) -> bool:
-        promotion = getattr(item, 'promotion', None) or {}
-        return (
-            promotion.get(QUARANTINE_FIELD) is True
-            or promotion.get('home_hidden_reason') == QUARANTINE_REASON
-            or promotion.get('suppressed') is True
-            or promotion.get('hidden') is True
-        )
-
-    @staticmethod
     def _is_quarantined_or_suppressed_memory(row: Any) -> bool:
         if is_pre_pairing_quarantined(row):
             return True
@@ -4112,7 +4102,7 @@ class MemoryService:
                 canonical_ids.add(item.memory_id)
                 if item.source_state in {SourceState.tombstoned, SourceState.purged}:
                     continue
-                if self._is_quarantined_or_suppressed_item(item):
+                if is_withheld(item):
                     continue
                 if item.tier == MemoryTier.archive and not archive_explicit:
                     continue

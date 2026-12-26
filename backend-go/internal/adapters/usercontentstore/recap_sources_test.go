@@ -35,8 +35,10 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 	b.setDoc(t, owner+"conversations/kept", map[string]any{"sync_merged_from": []any{"redirected", "merged"}})
 	b.setDoc(t, owner+"conversations/gone", map[string]any{"id": "gone"})
 	b.setDoc(t, owner+"conversations/hidden", map[string]any{"deleted": true})
+	b.setDoc(t, owner+"conversations/early", map[string]any{"pre_pairing_quarantined": true})
+	b.setDoc(t, owner+"conversations/early-reason", map[string]any{"home_hidden_reason": "pre_account_untrusted_capture"})
 	b.setDoc(t, "users/other/conversations/erased", map[string]any{"id": "erased"})
-	for source, into := range map[string]string{"twice": "redirected", "to-gone": "gone", "to-erased": "erased"} {
+	for source, into := range map[string]string{"twice": "redirected", "to-gone": "gone", "to-early": "early", "to-erased": "erased"} {
 		b.setDoc(t, owner+"conversations/"+source, map[string]any{"deleted": true, "sync_merged_into": into})
 	}
 
@@ -75,6 +77,9 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 		"live sources":               {list("highlights", "conversation_ids", append(many, "kept", "kept")), 200},
 		"no longer stored":           {list("highlights", "conversation_ids", []any{"kept", "erased"}), 404},
 		"hidden without a marker":    {list("highlights", "conversation_ids", []any{"hidden"}), 404},
+		"an early recording":         {list("highlights", "conversation_ids", []any{"kept", "early"}), 404},
+		"an early one by its reason": {list("highlights", "conversation_ids", []any{"early-reason"}), 404},
+		"merged into an early one":   {list("highlights", "conversation_ids", []any{"to-early"}), 404},
 		"only in the carry list":     {map[string]any{"carry_conversation_ids": []any{"gone"}}, 200},
 		"malformed sections":         {map[string]any{"highlights": nil, "conversation_refs": "gone", "locations": map[string]any{"a": map[string]any{"conversation_id": "gone"}}}, 200},
 		"malformed rows":             {map[string]any{"conversation_refs": []any{"gone", 7, nil, map[string]any{"id": 7}}}, 200},

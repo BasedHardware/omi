@@ -99,11 +99,11 @@ func Rank(rows []Row, limit int) []Row {
 	return out
 }
 
-// Live drops soft-deleted rows from a scanned prefix.
+// Live drops soft-deleted and hidden rows from a scanned prefix.
 func Live(rows []Row) []Row {
 	out := make([]Row, 0, len(rows))
 	for _, row := range rows {
-		if !row.Fields.Deleted() {
+		if !row.Fields.Deleted() && !row.Fields.Hidden() {
 			out = append(out, row)
 		}
 	}
@@ -190,10 +190,15 @@ type Counts struct {
 	Total, Completed, Incomplete int64
 }
 
-// CountLive derives the badge from aggregation counts and the soft-deleted subset. The two
-// counts are not read atomically, so completed is capped at total.
-func CountLive(total, completed, deletedTotal, deletedCompleted int64) Counts {
-	total = max(0, total-deletedTotal)
-	completed = min(max(0, completed-deletedCompleted), total)
-	return Counts{Total: total, Completed: completed, Incomplete: max(0, total-completed)}
+// CountLive counts the rows that a list of the conversation can show.
+func CountLive(rows []Row) Counts {
+	var counts Counts
+	for _, row := range Live(rows) {
+		counts.Total++
+		if Truthy(row.Fields[FieldCompleted]) {
+			counts.Completed++
+		}
+	}
+	counts.Incomplete = counts.Total - counts.Completed
+	return counts
 }

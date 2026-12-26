@@ -79,7 +79,13 @@ func ListProjection() []string {
 		FieldIndentLevel, FieldRecurrenceRule, FieldRecurrenceParentID, FieldCreatedAt, FieldUpdatedAt,
 		FieldCompletedAt, FieldSupersededBy, FieldConversationID, FieldIsLocked, FieldExported,
 		FieldExportDate, FieldExportPlatform, FieldAppleReminderID, FieldSyncRequested,
+		"pre_pairing_quarantined", "home_hidden_reason", "hidden", "suppressed",
 	}
+}
+
+// HiddenReadFields is what Hidden reads, for queries that name their fields.
+func HiddenReadFields() []string {
+	return []string{"pre_pairing_quarantined", "home_hidden_reason", "hidden", "suppressed"}
 }
 
 // timestampFields are the four fields the read and write rules coerce to UTC instants.

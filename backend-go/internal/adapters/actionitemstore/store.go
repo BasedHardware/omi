@@ -22,6 +22,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
@@ -192,7 +193,7 @@ func conversationState(get tenantGet, id string) (ConversationState, error) {
 		return ConversationState{}, err
 	}
 	row := rules.Fields(fields)
-	visible := !rules.Truthy(row["deleted"]) && !rules.Truthy(row["recording"])
+	visible := !rules.Truthy(row["deleted"]) && !rules.Truthy(row["recording"]) && !playback.Quarantined(fields)
 	return ConversationState{Visible: visible, Locked: visible && row.Locked()}, nil
 }
 

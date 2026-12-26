@@ -347,7 +347,7 @@ func SyncWrite(current, patch Fields, now time.Time) Write {
 // A linked row follows only its task. Legacy copies follow the exact wording.
 // It returns the updated array, or nil when no write is needed.
 func MirrorCompletion(conversation Fields, id, description string, done bool, now time.Time) []any {
-	if conversation.Deleted() || Truthy(conversation["recording"]) {
+	if conversation.Deleted() || conversation.Hidden() || Truthy(conversation["recording"]) {
 		return nil
 	}
 	structured, ok := conversation["structured"].(map[string]any)

@@ -2,6 +2,7 @@ package actionitemstore
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Budget is the unit's list read budget.
@@ -81,6 +83,19 @@ func appendRange(filters []docstore.Filter, field string, from, to *time.Time) [
 	return filters
 }
 
+// earlyRecording reports whether a list asks for the tasks of a recording that is answered as missing.
+func earlyRecording(tx *docstore.Tx, owner string, id *string) (bool, error) {
+	if id == nil {
+		return false, nil
+	}
+	var row map[string]any
+	_, err := mutationGet(tx, owner)([]string{conversationsCollection, *id}, &row)
+	if errors.Is(err, docstore.ErrPath) {
+		return false, nil
+	}
+	return playback.Quarantined(row), err
+}
+
 // List reads one page of the task list. A list never scans a whole collection: the open
 // bucket, the compatibility scan for rows with no completed field, and the completed
 // bucket are each a bounded prefix, ranked in process.
@@ -100,7 +115,10 @@ func (s *Store) list(ctx context.Context, call apix.Call, q ListQuery, hosted bo
 	var rows []rules.Row
 	var documents int
 	err := s.readWithCounts(ctx, call, func(tx *docstore.Tx, owner string) error {
-		documents = 0
+		documents, rows = 0, nil
+		if hidden, err := earlyRecording(tx, owner, q.ConversationID); err != nil || hidden {
+			return err
+		}
 		reader := bucketReader{hosted: hosted, tx: tx, owner: owner, query: q, meter: m, documents: &documents}
 		var err error
 		rows, err = reader.rows(ctx, need)
@@ -211,7 +229,7 @@ func (r bucketReader) bucket(completed *bool, want int) ([]rules.Row, error) {
 }
 
 // scan reads at most maxDocs documents of the query, with an optional completed filter,
-// in pages. It returns normalized rows, soft-deleted ones included.
+// in pages. It returns normalized rows, soft-deleted and hidden ones included: rules.Live drops them.
 func (r bucketReader) scan(completed *bool, maxDocs int) ([]rules.Row, error) {
 	filters, orders := base(r.query)
 	if completed != nil {
@@ -221,17 +239,10 @@ func (r bucketReader) scan(completed *bool, maxDocs int) ([]rules.Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	fields := rules.ListProjection()
-	if r.hosted {
-		fields = append(fields, "hidden", "suppressed", "pre_pairing_quarantined", "home_hidden_reason")
-	}
 	rows, err := scanItems(r.tx.ScanChildren, parent, itemScan{
-		filters: filters, orders: orders, fields: fields, maxDocs: maxDocs,
+		filters: filters, orders: orders, fields: rules.ListProjection(), maxDocs: maxDocs,
 		meter: r.meter, documents: r.documents, hosted: r.hosted,
 	})
-	if r.hosted {
-		rows = slices.DeleteFunc(rows, func(row rules.Row) bool { return MCPHidden(row.Fields) })
-	}
 	return rows, err
 }
 
@@ -314,12 +325,12 @@ func documentID(path string) string {
 }
 
 // IDs returns the owner's action-item ids. With completed nil it is every id, soft-deleted
-// rows included (the reconciliation census). With completed set it is the non-deleted ids
+// rows included (the reconciliation census) and rows with the pre-pairing mark left out. With completed set it is the non-deleted ids
 // of that bucket.
 func (s *Store) IDs(ctx context.Context, call apix.Call, completed *bool, budget Budget) (ids []string, truncated bool, err error) {
 	m := s.meter(budget)
 	err = s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
-		scan := itemScan{fields: []string{rules.FieldCompleted, rules.FieldDeleted}, maxDocs: int(^uint(0) >> 1), meter: m}
+		scan := itemScan{fields: append(rules.HiddenReadFields(), rules.FieldCompleted, rules.FieldDeleted), maxDocs: int(^uint(0) >> 1), meter: m}
 		if completed != nil {
 			scan.filters = []docstore.Filter{{Field: rules.FieldCompleted, Operator: "==", Value: *completed}}
 		}
@@ -330,6 +341,7 @@ func (s *Store) IDs(ctx context.Context, call apix.Call, completed *bool, budget
 		if completed != nil {
 			rows = rules.Live(rows)
 		}
+		rows = slices.DeleteFunc(rows, func(row rules.Row) bool { return playback.Quarantined(row.Fields) })
 		ids = ids[:0]
 		for _, row := range rows {
 			ids = append(ids, row.ID)
@@ -377,9 +389,8 @@ func (s *Store) PendingSync(ctx context.Context, call apix.Call) (pending, synce
 	return pending, synced, err
 }
 
-// Count returns the task-progress badge of one conversation: its live items and how many
-// of them are completed. It is two count aggregations and a read of the soft-deleted subset,
-// all in one snapshot.
+// Count returns the task-progress badge of one conversation: the items its list can show, and how
+// many of them are completed.
 func (s *Store) Count(ctx context.Context, call apix.Call, conversationID string) (rules.Counts, error) {
 	var counts rules.Counts
 	err := s.readWithCounts(ctx, call, func(tx *docstore.Tx, owner string) error {
@@ -387,32 +398,14 @@ func (s *Store) Count(ctx context.Context, call apix.Call, conversationID string
 		if err != nil {
 			return err
 		}
-		inConversation := docstore.Filter{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}
-		total, err := tx.CountChildren(ctx, parent, itemsCollection, inConversation)
-		if err != nil {
-			return err
-		}
-		completed, err := tx.CountChildren(ctx, parent, itemsCollection, inConversation,
-			docstore.Filter{Field: rules.FieldCompleted, Operator: "==", Value: true})
-		if err != nil {
-			return err
-		}
-		// Soft-deleted rows are rare: read that subset and subtract it, which needs no
-		// composite index for a filtered aggregation.
-		removed, err := scanItems(tx.ScanChildren, parent, itemScan{
-			filters: []docstore.Filter{inConversation, {Field: rules.FieldDeleted, Operator: "==", Value: true}},
-			fields:  []string{rules.FieldCompleted, rules.FieldDeleted}, maxDocs: int(^uint(0) >> 1), raw: true,
+		rows, err := scanItems(tx.ScanChildren, parent, itemScan{
+			filters: []docstore.Filter{{Field: rules.FieldConversationID, Operator: "==", Value: conversationID}},
+			fields:  append(rules.HiddenReadFields(), rules.FieldCompleted, rules.FieldDeleted), maxDocs: int(^uint(0) >> 1), raw: true,
 		})
 		if err != nil {
 			return err
 		}
-		var removedCompleted int64
-		for _, row := range removed {
-			if rules.Truthy(row.Fields[rules.FieldCompleted]) {
-				removedCompleted++
-			}
-		}
-		counts = rules.CountLive(total, completed, int64(len(removed)), removedCompleted)
+		counts = rules.CountLive(rows)
 		return nil
 	})
 	return counts, err

@@ -22,6 +22,7 @@ MCP_DELETION_RULE_FIELD_PATHS = (
     'client_device_id',
     'device_key',
     'capture_device_key',
+    'early_recording_opened',
 )
 MCP_CONVERSATION_CARD_FIELD_PATHS = (
     *MCP_DELETION_RULE_FIELD_PATHS,

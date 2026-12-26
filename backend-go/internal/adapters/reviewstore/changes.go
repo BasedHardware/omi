@@ -17,6 +17,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const (
@@ -279,6 +280,10 @@ func changeTasks(row map[string]any) []string {
 	return slices.DeleteFunc(ids, func(id string) bool { return !docstore.StorableID(id) })
 }
 
+// earlyTask stands in for the conversation of a task that carries the pre-pairing mark itself.
+// It is no document ID, so no stored conversation can have it.
+const earlyTask = "/"
+
 // taskConversations maps each stored task of these changes to its conversation.
 func taskConversations(tx docstore.TenantReadTx, rows []map[string]any) (map[string]string, error) {
 	var ids []string
@@ -296,6 +301,9 @@ func taskConversations(tx docstore.TenantReadTx, rows []map[string]any) (map[str
 		for i, task := range tasks {
 			if task.Exists {
 				found[chunk[i]] = text(task.Fields["conversation_id"])
+				if playback.Quarantined(task.Fields) {
+					found[chunk[i]] = earlyTask
+				}
 			}
 		}
 	}
@@ -319,12 +327,36 @@ func taskDeleted(row map[string]any, tasks map[string]string, deleted docstore.D
 	return deletedSince(row, newest)
 }
 
+// goneConversations is DeletedConversations with the ones that carry the pre-pairing mark
+// counted as deleted: a change must not show their words either.
+func goneConversations(tx docstore.TenantReadTx, ids []string) (docstore.DeletedSet, error) {
+	gone, err := tx.DeletedConversations(ids)
+	if err != nil {
+		return nil, err
+	}
+	var stored []string
+	for id, deleted := range gone {
+		if !deleted {
+			stored = append(stored, id)
+		}
+	}
+	rows, err := tx.GetMasked("conversations", stored, playback.PairingReadFields())
+	if err != nil {
+		return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+	}
+	for i, row := range rows {
+		gone[stored[i]] = playback.Quarantined(row.Fields)
+	}
+	gone[earlyTask] = true
+	return gone, nil
+}
+
 func applied(row map[string]any) bool {
 	phase, present := row["phase"]
 	return !present || phase == "applied"
 }
 
-// visibleChanges keeps the applied changes that this reader may see and that show nothing of a deleted conversation.
+// visibleChanges keeps the applied changes that this reader may see and that show nothing of a deleted or marked conversation.
 func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) ([]map[string]any, error) {
 	var shown []map[string]any
 	var sources []string
@@ -342,8 +374,11 @@ func visibleChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 	if err != nil {
 		return nil, err
 	}
-	deleted, err := tx.DeletedConversations(slices.AppendSeq(sources, maps.Values(tasks)))
+	deleted, err := goneConversations(tx, slices.AppendSeq(sources, maps.Values(tasks)))
 	if err != nil {
+		return nil, err
+	}
+	if shown, err = withoutWithheld(tx, shown); err != nil {
 		return nil, err
 	}
 	newest := sync.OnceValues(tx.NewestDeletion)

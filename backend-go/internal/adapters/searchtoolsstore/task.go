@@ -9,6 +9,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/searchtools"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func location(tx *docstore.Tx, uid string) (*time.Location, error) {
@@ -91,7 +92,7 @@ func createTask(tx *docstore.Tx, uid string, ref docstore.Ref, b searchtools.Cha
 		if err != nil {
 			return "", err
 		}
-		if !found || row["deleted"] == true || row["recording"] == true {
+		if !found || row["deleted"] == true || row["recording"] == true || playback.Quarantined(row) {
 			return fmt.Sprintf("Error: Conversation '%s' not found.", cid), nil
 		}
 		data["conversation_id"] = cid
@@ -117,7 +118,7 @@ func updateTask(tx *docstore.Tx, ref docstore.Ref, id string, b searchtools.Chan
 	if err != nil {
 		return "", err
 	}
-	if !found || row["deleted"] == true {
+	if !found || hiddenTask(row) {
 		return fmt.Sprintf("Error: Action item '%s' not found.", id), nil
 	}
 	if row["is_locked"] == true {

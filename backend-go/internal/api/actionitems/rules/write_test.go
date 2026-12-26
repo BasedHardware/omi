@@ -360,7 +360,7 @@ func TestSyncPatchAndSyncWriteFollowTheRemindersSyncContract(t *testing.T) {
 
 func TestMirrorSkipsRecordingDeletedAndUnchangedRows(t *testing.T) {
 	t.Parallel()
-	for _, field := range []string{"recording", "deleted", "live"} {
+	for _, field := range []string{"recording", "deleted", "pre_pairing_quarantined", "live"} {
 		row := map[string]any{"description": "buy milk", "completed": field == "live"}
 		conversation := rules.Fields{field: true, "structured": map[string]any{"action_items": []any{nil, row}}}
 		if rules.MirrorCompletion(conversation, "a", "buy milk", true, time.Time{}) != nil || row["completed_at"] != nil {
