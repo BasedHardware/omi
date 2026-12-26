@@ -19,10 +19,6 @@
 schema_version: 1
 
 firestore_collections:
-  sync_archive_links: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
-  sync_archive_links_dev: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
-  sync_archive_links_local: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
-  sync_archive_links_offline: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   users: {"retention_class": "user_data", "notes": "Canonical user accounts", "owner": "code"}
   conversations: {"retention_class": "user_data", "notes": "User conversations"}
   people: {"retention_class": "user_data", "notes": "User-defined speaker profiles"}
@@ -39,8 +35,13 @@ firestore_collections:
   account_deletions: {"retention_class": "internal_ttl:90d", "notes": "Account deletion orchestration receipts", "owner": "code"}
   go_session_erase_gates: {"retention_class": "internal_ttl:1d", "notes": "Go session erase gate: deleted on release; expires after 20 s and the next cleanup of the owner replaces and deletes a leftover", "owner": "code"}
   session_audio_purge_jobs: {"retention_class": "internal_ttl:2d", "notes": "Erasures a delete, a manual merge or a playable-audio save owes for audio that lands late. Holds a plain uid and conversation ids. No TTL policy: the save or its runner deletes the row, within about 25 hours, or later under a legal hold or failures. Rows outlive an account wipe until drained, because a write can land after it", "owner": "code"}
+  sync_archive_links: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_dev: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_local: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
+  sync_archive_links_offline: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links until resolved or owner erasure"}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
   import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state", "owner": "field:uid"}
+  conversation_search_index_jobs: {"retention_class": "user_data", "owner": "field:uid", "notes": "Pending search-index retries: account and conversation ids, no content. The worker deletes a row once the index confirms it"}
   conversation_finalization_jobs: {"retention_class": "internal_ttl:14d", "notes": "Finalization worker bookkeeping", "owner": "code"}
   processing_retry_claims: {"retention_class": "internal_ttl:7d", "notes": "Retry claim leases"}
   processing_attention_items: {"retention_class": "internal_ttl:30d", "notes": "Attention queue bookkeeping"}
@@ -76,6 +77,7 @@ firestore_collections:
   counts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   csat_config: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   csat_ratings: {"retention_class": "user_data", "owner": "field:uid", "keep": ["platform", "score", "created_at"], "notes": "One rating per account and platform; the account wipe keeps the score unlinked and erases the comment"}
+  deletion_requests: {"retention_class": "user_data", "owner": "doc_id", "notes": "Mark set by Support: the owner asked for deletion and waits for it"}
   desktop_beta_admission: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_beta_breakglass_audits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_preview_manifests: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

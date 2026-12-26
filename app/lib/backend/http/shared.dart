@@ -645,6 +645,7 @@ Future<http.Response> sendUncaughtApiCall({
   int? retries,
   bool retryServerErrors = true,
   bool signOutOn401 = true,
+  bool shareGet = true,
   ApiExecutionSeams? execution,
   bool Function()? canSend,
   void Function(AuthTokenResult refresh)? onAuthRefresh,
@@ -700,6 +701,7 @@ Future<http.Response> sendUncaughtApiCall({
     timeout: effectiveTimeout,
     retries: effectiveRetries,
     retryServerErrors: retryServerErrors,
+    shareGet: shareGet,
   );
 
   if (requireAuthCheck && response.statusCode == 401) {
@@ -726,6 +728,7 @@ Future<http.Response> sendUncaughtApiCall({
           },
           timeout: effectiveTimeout,
           retries: 0,
+          shareGet: shareGet,
         );
       },
     );
@@ -751,6 +754,7 @@ Future<http.Response?> makeApiCall({
   int? retries,
   bool retryServerErrors = true,
   bool signOutOn401 = true,
+  bool shareGet = true,
   ApiExecutionSeams? execution,
   bool Function()? canSend,
   void Function(ApiNoResponse)? onNoResponse,
@@ -765,6 +769,7 @@ Future<http.Response?> makeApiCall({
       retries: retries,
       retryServerErrors: retryServerErrors,
       signOutOn401: signOutOn401,
+      shareGet: shareGet,
       execution: execution,
       canSend: canSend,
     );

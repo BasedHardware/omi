@@ -1029,7 +1029,9 @@ jobs:
               --canary-config-map "$PUSHER_CANARY_CONFIG" \
               --image "$PUSHER_IMAGE_REPOSITORY@$PUSHER_IMAGE_DIGEST"
           else
+            CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
             helm -n prod-omi-backend upgrade --install "$PUSHER_CANARY" ./backend/charts/pusher \
+              --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
               -f ./backend/charts/pusher/prod_omi_pusher_values.yaml \
               --set-string "fullnameOverride=$PUSHER_CANARY" \
               --set serviceAccount.create=false \
@@ -1368,7 +1370,8 @@ jobs:
               # Recorded pre-roll Service state has no zone preference; the old values still carry PreferClose.
               TRAFFIC_SETTING=(--set-string 'service.trafficDistribution=')
             fi
-            helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-pusher ./backend/charts/pusher -f ./backend/charts/pusher/${{ vars.ENV }}_omi_pusher_values.yaml --set-string "image.repository=${PUSHER_IMAGE_REPOSITORY}" --set-string "image.digest=${PUSHER_IMAGE_DIGEST}" --set-string image.tag= --set-string image.pullPolicy=IfNotPresent "${TRAFFIC_SETTING[@]}"
+            CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
+            helm -n ${{ vars.ENV }}-omi-backend upgrade --install ${{ vars.ENV }}-omi-pusher ./backend/charts/pusher -f ./backend/charts/pusher/${{ vars.ENV }}_omi_pusher_values.yaml --set-string "image.repository=${PUSHER_IMAGE_REPOSITORY}" --set-string "image.digest=${PUSHER_IMAGE_DIGEST}" --set-string image.tag= --set-string image.pullPolicy=IfNotPresent "${TRAFFIC_SETTING[@]}" --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT"
             # Must cover the chart-derived Pusher rollout budget (fourteen
             # availability waves at the current production HPA ceiling).
             if ! kubectl -n ${{ vars.ENV }}-omi-backend rollout status deploy/${{ vars.ENV }}-omi-pusher --timeout=9600s; then

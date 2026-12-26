@@ -429,6 +429,13 @@ An old progress timestamp alone cannot fail an active worker, override standby, 
 completed result. Inline coordinators retain terminal-write authority. See the
 [two-lane sync runbook](../runbooks/sync-two-lane.md) for recovery and retained-audio limits.
 
+On the Python route, authentication and Python batch status reads share
+`SYNC_STATUS_READ_DEADLINE_SECONDS` from request arrival (default 8 seconds, 0 disables both limits).
+An auth timeout returns 503 with `auth_deadline_exceeded` and `Retry-After: 1`.
+After authentication, an expired batch read returns 200 with `processing` and a 3-second poll hint.
+A transient Firestore transport failure during the status transaction returns 503 with
+`Retry-After: 10`. None of these responses acknowledges audio custody.
+
 ### Sync backfill handler-budget deferral (Cloud Run request timeout)
 
 `backend-sync-backfill` runs each Cloud Tasks sync job inside one `POST /v2/sync-jobs/run` request. Stale sequencer epochs and no-op
@@ -1054,6 +1061,8 @@ The drain checks it at each step and before comparison, including for previously
 To stop, set `stopped=1` there (create if absent), then remove the override. Each admission checks that document. A concurrent stop fences the final write. Read the same document for `segments=1000` and positive `cross_upload_pairs`. Missing counts mean incomplete. Report exact and approximate matches separately to SCA-5943.
 
 ## Held audio replay acknowledgement
+
+Only the held WAV GET has a [90-second minimum](changes/2026-12-25-held-wav-preparation.md) to finish authorization and prepare the response. Flutter's 120-second attempt includes the transfer.
 
 [Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. A deleted target returns 404. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
 

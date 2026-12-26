@@ -415,6 +415,8 @@ FIELD_SITES = {
                 'v3_process_pending',
             ),
         ),
+        # Only a discarded row whose text holds a deleted piece. `lifecycle.complete` leaves such a row alone.
+        ('settle_processing.settle', 'status', "'completed'", ('status',)),
         (
             'store_summary.persist',
             'status',
