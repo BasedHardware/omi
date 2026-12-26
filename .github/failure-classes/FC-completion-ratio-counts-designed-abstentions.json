@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-completion-ratio-counts-designed-abstentions",
+  "family": "product-intent",
+  "violated_contract": "A completion threshold must count only work the stage can complete. When its denominator includes rows the same pipeline abstains on by design (batch speaker resolution counted diarizer-gap rows, which never get a speaker, in the 90% coverage bar), no re-run can reach the bar and the status stays partial for reasons the stage cannot change: 38% of uncovered speech on sampled partial conversations on 2026-12-13.",
+  "canonical_prevention": "Leave designed abstentions out of the total for the status decision only while they stay unplaced, keep every stricter receipt (owner comparison) on raw coverage, and prove both with a stage test that builds the abstained rows the way production's projection does.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_batch_identity_evidence.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/conversations/speaker_resolution.py",
+    "backend/utils/stt/conversation_speakers.py"
+  ],
+  "status": "open"
+}
