@@ -62,7 +62,7 @@ func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
 	}
 	releaseFailed, err := registerOnce(reg, prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "omi_go_batch_release_settled_failures_total",
-		Help: "Settled chunks whose unused held audio could not be released after the settlement committed. A repeated failure leaves the owner's audio held.",
+		Help: "Settled chunks whose unused held audio could not be released after the settlement committed, and releases on request whose recordings could not be read. A repeated failure leaves the owner's audio held.",
 	}))
 	if err != nil {
 		return err

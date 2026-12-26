@@ -460,7 +460,11 @@ log has the count, the repeated seconds and `left_seconds`, the audio in those c
 one back on request, set its `already_recorded` to `0`: the next release takes it without comparing.
 A chunk that was sent again is compared too, but only by a call with nothing else to do (`over_limit` asks for it), because
 the ones that stay closed would use up every call's reads. One that is already recorded is set aside; the rest are `sent_again`.
-The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
+The owner's Process button and a paid release without the signed decision (`releaseHeldSQL`) compare the same way, for audio
+still held only, in at most 2 s. A repeat uses none of the owner's minutes. A chunk that was not compared stays held; a failed
+lookup is counted in `omi_go_batch_release_settled_failures_total`. The button compares newest first, as it releases. It
+answers `none` when everything was set aside, and `waiting_choice`, with no receipt for its key, when nothing was released
+because it was not compared. The paid release answers 503 then, so Python asks again.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
 The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded","unsealed","not_considered"}`, 410 for an erased owner
@@ -480,6 +484,7 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 | Audio released again after its copy was gone is charged for its speech only, and its minutes are given back once | `TestAudioReleasedAgainAfterItsCopyWasGoneIsSettledAgain`, `TestAnUnlimitedReleaseGivesNoMinutesBackTwice` in sessionstore |
 | Missing copies and a large owner cost a call a bounded number of look-ups and queries, and the next call goes on behind them | `TestMissingCopiesHoldUpAReleaseForOneCallOnly`, `TestAReleaseOfALargeOwnerIsBounded` in sessionstore |
 | The comparison is bounded per call and never blocks the owner's later audio | `TestRecordedLookupIsBoundedPerCall`, `TestRecordedQueriesAreBoundedPerCall`, `TestACrowdedHalfDayDoesNotBlockTheRelease` in sessionstore |
+| The button and a paid release without the signed decision skip repeats and leave audio they could not compare held | `TestTheButtonSkipsRepeatsAndSpendsTheSecondsOnTheNextFile`, `TestTheButtonAnswersNoneWhenEverythingWasThere`, `TestTheButtonLosesNothingWhenItsComparisonFails`, `TestAPaidReleaseWithoutADecisionSkipsRepeatsAndLosesNothing`, `TestAudioPastTheLimitOfOneComparisonStaysHeld` in sessionstore |
 | Set-aside audio stays closed and held on the phone until an operator clears it, and does not keep the phone from resending a failed neighbour | `TestAudioSetAsideStaysClosedUntilAnOperatorClearsIt` in sessionstore, `TestAPhoneKeepsAudioThatWasAlreadyRecorded`, `TestARepeatedClipDoesNotKeepAPhoneFromResendingItsNeighbour` |
 
 ## What happened to a recording's audio

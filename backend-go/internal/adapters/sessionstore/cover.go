@@ -75,7 +75,9 @@ const olderAudio = `(` + oldCopy + ` OR EXISTS (SELECT FROM seal e WHERE e.uid=c
 // deleted, refused or retained recording is never one.
 const coverable = `((c.state='pending' AND ` + parkedChunk + `) OR (` + expiredHold + ` AND ` + expiredFence + `)) AND ` + openable
 
-const openable = `NOT ` + byokChunk + ` AND ` + visibleSession + ` AND NOT EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
+const openable = `NOT ` + byokChunk + ` AND ` + visibleSession + ` AND NOT ` + retained
+
+const retained = `EXISTS (SELECT FROM session_record_retention r WHERE r.uid=c.uid AND r.blocked
   AND r.conversation_id IN (s.session_id,s.conversation_id,NULLIF(s.target_conversation_id,'')))`
 
 const ownerChunks = ` FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
@@ -96,8 +98,7 @@ const chunkSource = `COALESCE(NULLIF(c.metadata->>'source',''),'omi')`
 const coveredSQL = `WITH ` + ownerSeal + `
  SELECT c.chunk_key,c.state='failed',c.capture_start_s,c.capture_end_s,COALESCE(c.object_generation,0),
  ` + chunkSource + `,COALESCE(c.metadata->>'client_device_id',''),
- c.kind='external_upload' AND ` + oneIPhone + ` AND NOT COALESCE(c.metadata->'untrusted_capture'='true'::jsonb,false)
- AND NOT COALESCE(c.metadata ?| ARRAY['already_recorded','journal_generation','journal_content','hold_content'],false),` + givenBack + `,c.state='failed' AND ` + olderAudio +
+ ` + dated + `,` + givenBack + `,c.state='failed' AND ` + olderAudio +
 	ownerCoverable + ` AND (c.state='pending' OR c.chunk_key=ANY($2))` + oldestFirst
 
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A

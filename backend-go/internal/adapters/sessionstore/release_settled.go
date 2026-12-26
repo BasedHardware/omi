@@ -71,9 +71,8 @@ func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting, period st
 	return s.releaseCompared(ctx, uid, period, recorded)
 }
 
-func (s *Store) releaseCompared(ctx context.Context, uid, period string, recorded map[session.IdempotencyKey]float64) error {
-	var aside, wanted []string
-	var seconds []float64
+// splitCompared parts the chunks whose seconds a conversation has from those that nothing has.
+func splitCompared(recorded map[session.IdempotencyKey]float64) (aside []string, seconds []float64, wanted []string) {
 	for key, repeat := range recorded {
 		if repeat > 0 {
 			aside, seconds = append(aside, string(key)), append(seconds, repeat)
@@ -81,15 +80,20 @@ func (s *Store) releaseCompared(ctx context.Context, uid, period string, recorde
 			wanted = append(wanted, string(key))
 		}
 	}
+	return aside, seconds, wanted
+}
+
+func (s *Store) releaseCompared(ctx context.Context, uid, period string, recorded map[session.IdempotencyKey]float64) error {
+	aside, seconds, wanted := splitCompared(recorded)
 	return s.withLeft(ctx, uid, period, func(tx pgx.Tx, left float64) error {
 		if _, err := tx.Exec(ctx, setAsideHeldSQL, uid, aside, seconds); err != nil || len(wanted) == 0 {
 			return err
 		}
 		var waiting bool
 		var charged float64
-		var chunks int64
-		if err := tx.QueryRow(ctx, releaseHeldSQL, uid, false, left, 0, PaidReleaseRate, period, wanted).
-			Scan(&waiting, &charged, &chunks); err != nil || charged <= 0 {
+		var chunks, unread int64
+		if err := tx.QueryRow(ctx, releaseHeldSQL, uid, false, left, 0, PaidReleaseRate, period, wanted, nil).
+			Scan(&waiting, &charged, &chunks, &unread); err != nil || charged <= 0 {
 			return err
 		}
 		return reserve(ctx, tx, uid, grantKey+period, period, "processing", charged)

@@ -59,7 +59,7 @@ type Store struct {
 	// observeAudioEvent counts audio seconds per committed transition (RegisterAudioEvents).
 	observeAudioEvent func(AudioEvent)
 	custody           custodyBounds
-	// observeReleaseFailed counts a releaseSettled transaction that failed.
+	// observeReleaseFailed counts a releaseSettled transaction that failed, and a failed lookup of compareChosen.
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
