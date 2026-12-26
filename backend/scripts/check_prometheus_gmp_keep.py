@@ -23,7 +23,7 @@ metric, or moving a backend-only metric out of these packages, then remove it he
 list may only shrink: an entry that is now kept, or no longer defined, fails as stale.
 
 A keep branch that another branch of the same profile already covers also fails: it changes
-nothing in production. Add new full-name patterns to the appropriate .keep file.
+nothing in production. Add full-name patterns in a new cloud_run_gmp_<profile>.d/<feature>.keep file.
 ``--check METRIC`` says whether a sample name is already kept before anyone edits a profile.
 """
 
@@ -496,7 +496,7 @@ def findings(defined: list[Metric], profiles: dict[str, Rules], baseline=BASELIN
         if metric.name not in baseline:
             problems.append(
                 f'{metric.path}:{metric.line}: {metric.kind} {metric.name!r} is dropped by every sync-family '
-                f'GMP profile ({", ".join(Path(p).name for p in profiles)}); add it to the .keep file for '
+                f'GMP profile ({", ".join(Path(p).name for p in profiles)}); create a cloud_run_gmp_<profile>.d/<feature>.keep file for '
                 'the service that emits it'
             )
     for name in sorted(baseline - unkept):
@@ -583,7 +583,11 @@ def redundant_keep_branches(profiles: dict[str, Rules]) -> list[str]:
             for index in reversed(range(len(branches))):  # of two equal branches, report the later one
                 branch = branches[index]
                 # The broad sidecar deliberately pins this readout even if omi_.* is narrowed.
-                if path == SIDECAR_PROFILE and branch == 'omi_listen_server_batch_suppression_total':
+                if (
+                    path == SIDECAR_PROFILE
+                    and branch == 'omi_listen_server_batch_suppression_total'
+                    and branch not in branches[:index]
+                ):
                     continue
                 names = _expand(branch)
                 covering = [
@@ -596,7 +600,7 @@ def redundant_keep_branches(profiles: dict[str, Rules]) -> list[str]:
                     del live[index]
                     problems.append(
                         f'{path}: keep branch {branch!r} is already covered by {covering[0]!r} — '
-                        "already covered, don't edit cloud_run_gmp_*.keep"
+                        "already covered, don't add a cloud_run_gmp_<profile>.d/<feature>.keep file"
                     )
     return problems
 

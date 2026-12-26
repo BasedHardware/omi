@@ -1164,7 +1164,7 @@ def _select_paths(
 
     # Profile-specific and common keep files are loaded dynamically. Select every
     # consumer of the renderer, including tests that build profile names at runtime.
-    gmp_inputs = {path for path in backend_paths if fnmatch.fnmatch(path, 'backend/deploy/cloud_run_gmp_*.keep')}
+    gmp_inputs = {path for path in backend_paths if fnmatch.fnmatch(path, 'backend/deploy/cloud_run_gmp_*.d/**')}
     if gmp_inputs and graph_selection_enabled():
         readers = import_graph().dependent_tests('scripts/attach_cloud_run_gmp_sidecar.py', all_tests)
         if readers:

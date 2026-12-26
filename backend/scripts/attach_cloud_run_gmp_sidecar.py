@@ -164,8 +164,30 @@ def ensure_config_secret(*, project: str, secret: str, config_path: Path) -> str
     return match.group(1)
 
 
+def _keep_branches(config_path: Path, name: str) -> list[str]:
+    if not isinstance(name, str) or not re.fullmatch(r'cloud_run_gmp_[a-z_]+\.d', name):
+        raise ValueError(f'{config_path}: invalid keep directory {name!r}')
+    directory = config_path.with_name(name)
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f'{directory}: expected a keep directory')
+    branches = []
+    for source in sorted(directory.iterdir()):
+        if source.is_symlink() or not source.is_file() or not re.fullmatch(r'[a-z0-9][a-z0-9._-]*\.keep', source.name):
+            raise ValueError(f'{source}: unexpected entry in keep directory')
+        lines = source.read_text(encoding='utf-8').splitlines()
+        if not lines:
+            raise ValueError(f'{source}: empty keep file')
+        for number, branch in enumerate(lines, 1):
+            if not branch or branch.strip() != branch or re.compile(branch).fullmatch(''):
+                raise ValueError(f'{source}:{number}: expected a nonempty metric pattern')
+            branches.append(branch)
+    if not branches:
+        raise ValueError(f'{directory}: empty keep directory')
+    return branches
+
+
 def load_cloud_run_gmp(config_path: Path) -> ConfigDict:
-    """Expand each keepFiles list relative to its template before validation or deployment."""
+    """Expand each keepDirs list relative to its template before validation or deployment."""
     config = yaml.safe_load(config_path.read_text(encoding='utf-8'))
     if (
         not isinstance(config, dict)
@@ -177,24 +199,13 @@ def load_cloud_run_gmp(config_path: Path) -> ConfigDict:
         raise ValueError('expected a RunMonitoring config with scrape endpoints')
     for endpoint in config['spec']['endpoints']:
         for rule in endpoint.get('metricRelabeling', []):
-            if 'keepFiles' not in rule:
+            if 'keepDirs' not in rule:
                 continue
-            sources = rule.pop('keepFiles')
+            sources = rule.pop('keepDirs')
             if rule.get('action') != 'keep' or 'regex' in rule or not isinstance(sources, list) or not sources:
-                raise ValueError(f'{config_path}: expected keepFiles on a keep rule without an inline regex')
-            branches = set()
-            for name in sources:
-                if not re.fullmatch(r'cloud_run_gmp_[a-z_]+\.keep', name):
-                    raise ValueError(f'{config_path}: invalid keep file {name!r}')
-                source = config_path.with_name(name)
-                lines = source.read_text(encoding='utf-8').splitlines()
-                if not lines:
-                    raise ValueError(f'{source}: empty keep file')
-                for number, branch in enumerate(lines, 1):
-                    if not branch or branch.strip() != branch or re.compile(branch).fullmatch(''):
-                        raise ValueError(f'{source}:{number}: expected a nonempty metric pattern')
-                    branches.add(branch)
-            # Git's union merge may return either insertion order, including duplicates.
+                raise ValueError(f'{config_path}: expected keepDirs on a keep rule without an inline regex')
+            # Preserve duplicates so the GMP checker can report overlapping drop-ins.
+            branches = [branch for name in sources for branch in _keep_branches(config_path, name)]
             rule['regex'] = '|'.join(sorted(branches))
             re.compile(rule['regex'])
     return config

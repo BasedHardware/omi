@@ -255,7 +255,7 @@ def test_config_versions_pin_own_add_response_despite_concurrent_writer(monkeypa
             # A legacy hash label is deliberately present: it cannot route to latest.
             return module.subprocess.CompletedProcess(args, 0, '{"labels":{"config-sha":"stale"}}', '')
         assert args[1:4] == ['secrets', 'versions', 'add'], args
-        assert '--data-file=-' in args and 'keepFiles' not in stdin
+        assert '--data-file=-' in args and 'keepDirs' not in stdin
         number = str(len(payloads) + 7)
         payloads[number] = stdin
         if number == '7':

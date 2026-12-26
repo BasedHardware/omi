@@ -56,19 +56,21 @@ The application therefore starts a second Prometheus HTTP listener bound specifi
 ## Adding a Cloud Run metric
 
 Run `python3 backend/scripts/check_prometheus_gmp_keep.py --check <sample_name>`
-from the repository root to check sync coverage first. Under `backend/deploy/`,
-add one complete metric-name regex per line, including any `omi_` prefix.
+from the repository root. Skip any sync profile that already keeps the sample.
+Create a new `backend/deploy/cloud_run_gmp_sync_family.d/<feature>.keep` for
+all three sync services, or use `cloud_run_gmp_<profile>.d/<feature>.keep`
+under the same deploy directory for a specific profile. Choose `backend_sync`,
+`backend_integration`, `sync` (backfill) or `sidecar` (backend, desktop and
+notifications). The sidecar already covers all `omi_` names.
 
-- Use `cloud_run_gmp_sync_family.keep` for all three sync services.
-- For one service, use `cloud_run_gmp_backend_sync.keep`, `cloud_run_gmp_backend_integration.keep`,
-  or `cloud_run_gmp_sync.keep` (backfill).
-- Use `cloud_run_gmp_sidecar.keep` for the broad backend, desktop and notifications profile.
-  It already covers all `omi_` names.
-
-The YAML files are templates. The attachment script replaces each `keepFiles`
-list with one regex before delivery. Git unions concurrent additions, so line
-order is immaterial. The renderer sorts and deduplicates the branches.
-Review removals and replacements explicitly when resolving concurrent edits.
+Choose a distinct lowercase feature name such as `archive-age.keep`. Use one
+full metric-name regex per line, including any `omi_` prefix. Leave
+`00-base.keep` and the YAML templates alone. Separate filenames let Git merge
+independent additions without editing a shared file. The renderer reads each
+`keepDirs` directory in filename order and sorts all branches into one regex.
+Empty directories, empty files and unexpected entries fail validation.
+Run `python3 backend/scripts/check_prometheus_gmp_keep.py` to catch duplicate
+or redundant branches across files, then run the metric's scrape test.
 
 ## Backend collector CPU
 

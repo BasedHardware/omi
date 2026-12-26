@@ -19,7 +19,7 @@ spec:
           sourceLabels:
             - __name__
           # Pin the suppression readout explicitly as well as the broad application keep.
-          keepFiles: [cloud_run_gmp_sidecar.keep]
+          keepDirs: [cloud_run_gmp_sidecar.d]
         # Diagnostic distributions and ignored deaths remain on local Prometheus.
         - action: drop
           sourceLabels: [__name__]

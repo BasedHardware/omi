@@ -118,10 +118,10 @@ spec:
         - action: keep
           sourceLabels:
             - __name__
-          # Before adding a branch to a .keep file, check whether the metric is already kept:
+          # Before creating a .d/<feature>.keep drop-in, check coverage:
           # python3 backend/scripts/check_prometheus_gmp_keep.py --check <metric_name>
           # MCP search phases add at most 195 series (5 phases x 3 outcomes x 13 samples).
-          keepFiles: [cloud_run_gmp_sync_family.keep, cloud_run_gmp_backend_integration.keep]
+          keepDirs: [cloud_run_gmp_sync_family.d, cloud_run_gmp_backend_integration.d]
         # Diagnostic distributions and ignored deaths remain on local Prometheus.
         - action: drop
           sourceLabels: [__name__]
