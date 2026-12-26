@@ -109,7 +109,8 @@ def service_recovery(job: dict, entry: dict) -> bool:
         for k in ('allowance_held_at', 'idle_backlog', 'release', 'held_accepted_at', 'journal_generation')
     ):
         return False
-    if (job.get('last_policy_hold') or {}).get('reason') == 'allowance_exhausted':
+    hold = job.get('last_policy_hold')
+    if hold is not None and (not isinstance(hold, dict) or hold.get('reason') == 'allowance_exhausted'):
         return False
     # Still-open recoveries may predate the stamp. recovery_version also covers ordinary vendor work.
     return (
@@ -118,35 +119,64 @@ def service_recovery(job: dict, entry: dict) -> bool:
         or job.get('recovery_state') == 'recovered'
         or entry.get('aged_gpu_release') is True
         or entry.get('backlog_release') is True
-        or any(
-            type(job.get(k)) in (int, float)
-            for k in ('held_requeued_at', 'language_unparked_at', 'empty_asr_unparked_at')
-        )
-        or type(entry.get('projection_redriven_at')) in (int, float)
+        or any(_valid_time(job.get(k)) for k in ('held_requeued_at', 'language_unparked_at', 'empty_asr_unparked_at'))
+        or _valid_time(entry.get('projection_redriven_at'))
     )
 
 
-def allowance_parts(stamp, ledger, units, idle, previous_idle, previous_nonidle, charged):
-    """Round ordinary speech independently of gross speech. Freeze each partial's decisions."""
+def _valid_time(value):
+    return type(value) in (float, int) and 0 < value < 253402300800
+
+
+def _valid_basis(basis, ledger, units, charged, previous_idle):
+    """An older writer can advance the gross boundary without changing this field."""
+    if not isinstance(basis, dict) or set(basis) != {'gross', 'included', 'exempt', 'seconds', 'periods'}:
+        return False
+    paid, free = basis['included'], basis['exempt']
+    if not all(isinstance(group, list) and all(isinstance(k, str) for k in group) for group in (paid, free)):
+        return False
+    keys = set(paid + free)
+    amounts = {sid: value for sid, value, *_ in units}
+    if len(keys) != len(paid) + len(free) or not keys.issubset(amounts):
+        return False
+    seconds, periods = basis['seconds'], basis['periods']
+    if not isinstance(periods, dict) or any(
+        not isinstance(k, str) or (k != 'intake' and not re.fullmatch(r'[0-9]{4}-(0[1-9]|1[0-2])', k)) for k in periods
+    ):
+        return False
+    if any(type(n) not in (float, int) or not 0 <= n <= charged for n in (seconds, basis['gross'], *periods.values())):
+        return False
+    billed = ledger.get('allowance_billed_seconds')
+    return (
+        basis['gross'] == charged
+        and math.isclose(math.fsum(amounts[k] for k in keys), charged, abs_tol=1e-8)
+        and math.isclose(math.fsum(amounts[k] for k in paid), seconds, abs_tol=1e-8)
+        and math.isclose(sum(periods.values()) + sum(previous_idle.values()), seconds, abs_tol=1e-8)
+        and (billed is None or (type(billed) is int and billed == int(seconds)))
+    )
+
+
+def allowance_parts(stamp, ledger, units, idle, previous_idle, previous_nonidle, charged, ordinary):
+    """A broken or ambiguous history keeps the ordinary incremental debit, never the whole upload."""
     from database.batch_pipeline_legacy_period import bill_late
     from database.batch_pipeline_projection_protocol import ProjectionBlocked
 
-    prior = ledger.get('usage_allowance_basis') or {}
+    saved = ledger.get('usage_allowance_basis')
+    if saved is not None and not _valid_basis(saved, ledger, units, charged, previous_idle):
+        return ordinary, None
+    prior = saved or {}
     paid = set(prior.get('included', ()))
     free = set(prior.get('exempt', ()))
     before = prior.get('seconds', charged)
     periods = prior.get('periods', previous_nonidle)
     previously_charged = set()
     if charged and not prior and any(unit[4] for unit in units):
-        # A receipt can be rewritten. Trust clocks only if the complete prior set reconciles.
         at = ledger.get('usage_committed_at')
-        if not isinstance(at, datetime):
-            raise ProjectionBlocked('missing prior recovery charge boundary')
-        old = {
-            sid: value for sid, value, _, _, _, written in units if written is not None and written <= at.timestamp()
-        }
+        if not isinstance(at, datetime) or any(not _valid_time(unit[5]) for unit in units):
+            return ordinary, None
+        old = {sid: value for sid, value, _, _, _, written in units if written <= at.timestamp()}
         if not math.isclose(sum(old.values()), charged, abs_tol=1e-8):
-            raise ProjectionBlocked('ambiguous prior recovery charge boundary')
+            return ordinary, None
         previously_charged = set(old)
     late, regular = {}, {}
     included, exempt = [], []
@@ -155,8 +185,6 @@ def allowance_parts(stamp, ledger, units, idle, previous_idle, previous_nonidle,
         if sid in paid or sid in free:
             waive = sid in free
         elif charged and not prior and waive:
-            if written is None:
-                raise ProjectionBlocked('missing prior recovery charge boundary')
             waive = sid not in previously_charged
         if waive:
             exempt.append(sid)
@@ -169,9 +197,18 @@ def allowance_parts(stamp, ledger, units, idle, previous_idle, previous_nonidle,
     for period, value in bill_late(late, (periods or {}).get('intake', 0.0)).items():
         regular[period] = regular.get(period, 0.0) + value
     if seconds < before - 1e-8:
-        raise ProjectionBlocked('allowance basis regressed')
-    parts = billing_parts(stamp, None, idle, regular, previous_idle, periods, seconds, before)
-    return parts, {'included': included, 'exempt': exempt, 'seconds': seconds, 'periods': regular}
+        return ordinary, None
+    try:
+        parts = billing_parts(stamp, None, idle, regular, previous_idle, periods, seconds, before)
+    except ProjectionBlocked:
+        return ordinary, None
+    return parts, {
+        'gross': sum(unit[1] for unit in units),
+        'included': included,
+        'exempt': exempt,
+        'seconds': seconds,
+        'periods': regular,
+    }
 
 
 def hourly_charges(client, owner_id, ledger, deltas, billable):

@@ -287,8 +287,14 @@ func TestAReleaseByReadingTheReceiptIsSeenBeforeItHappens(t *testing.T) {
 
 // A file another transcriber takes over, or whose reply is saved but not counted yet, still waits.
 func TestAFileWaitsThroughAHandoverAndASavedReply(t *testing.T) {
+	t.Run("default", func(t *testing.T) { checkHandoverCharge(t, false, 30) })
+	t.Run("waived", func(t *testing.T) { checkHandoverCharge(t, true, 0) })
+}
+
+func checkHandoverCharge(t *testing.T, enabled bool, want float64) {
 	s := claimStore(t, map[string]map[string]any{"o": {}})
 	s.Plans.Clock, s.SecondTranscriber = clock.System{}, true
+	s.WaiveServiceRecovery = enabled
 	admitWithMetadata(t, s, "o", 1000, 100, `{}`, funded)
 	whole := map[string]float64{thisMonth(): 100}
 	run := func(route session.Route, finish func(queue.Admitting, Lease) error) {
@@ -323,8 +329,8 @@ func TestAFileWaitsThroughAHandoverAndASavedReply(t *testing.T) {
 		t.Fatalf("replayed %t: %v", changed, err)
 	}
 	waitingFor(t, s, "o", map[string]float64{})
-	if got := speechOf(t, s, "o"); got != 30 {
-		t.Fatalf("receipt = %v, want 30", got)
+	if got := speechOf(t, s, "o"); got != want {
+		t.Fatalf("receipt = %v, want %v", got, want)
 	}
 }
 

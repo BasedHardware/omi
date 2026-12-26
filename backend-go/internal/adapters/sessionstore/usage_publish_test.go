@@ -288,11 +288,17 @@ func TestHeldAudioWaitsForACurrentDecision(t *testing.T) {
 	}
 }
 
-// A failed file gives its seconds back. When the phone sends it again it takes them again, or other audio would
-// use them too, and its speech, which is published as used, would never be taken off what Go has left.
+// Reopening a failed file retakes its reservation. The settlement decision
+// determines whether its speech is charged or the full reservation returned.
 func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
+	t.Run("default", func(t *testing.T) { checkResendAfterFailure(t, false, 30) })
+	t.Run("waiver", func(t *testing.T) { checkResendAfterFailure(t, true, 0) })
+}
+
+func checkResendAfterFailure(t *testing.T, enabled bool, want float64) {
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	s.Plans.Clock, s.SecondTranscriber = clock.System{}, true
+	s.WaiveServiceRecovery = enabled
 	month := "monthly:" + thisMonth()
 	edge := &session.AllowanceClaim{Seconds: 600, Period: thisMonth()}
 	admitWithMetadata(t, s, "free", 1000, 100, `{}`, edge)
@@ -329,8 +335,8 @@ func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
 		return err
 	})
 	admitWithMetadata(t, s, "free", 5000, 1, `{}`, edge) // gives back what the speech did not use
-	if used, got := speechOf(t, s, "free"), reservedSeconds(t, s, "free", month); used != 30 || got != 32 {
-		t.Fatalf("published %v and reserved %v, want 30 and 32", used, got)
+	if used, got := speechOf(t, s, "free"), reservedSeconds(t, s, "free", month); used != want || got != want+2 {
+		t.Fatalf("published %v and reserved %v, want %v and %v", used, got, want, want+2)
 	}
 }
 

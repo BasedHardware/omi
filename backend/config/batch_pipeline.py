@@ -56,6 +56,11 @@ def python_intake_refused() -> bool:
     return os.getenv('BATCH_PIPELINE_PYTHON_INTAKE_REFUSE', '').strip().lower() == 'true'
 
 
+def service_recovery_waiver_enabled() -> bool:
+    """Stamp recoveries on every worker. Only an explicit rollout changes new debits."""
+    return os.getenv('BATCH_SERVICE_RECOVERY_WAIVER') == 'on'
+
+
 def projection_source_deleted_enabled() -> bool:
     """Ship-on no-text settlement for a deleted source without a tombstone or redirect."""
     return rollout_default_on(

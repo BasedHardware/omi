@@ -38,6 +38,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
 		route=CASE WHEN $6::jsonb IS NULL THEN c.route ELSE 'modulate' END,
+        service_recovery=`+recoveryDecision+`,
 		settled_at=CASE WHEN $6::jsonb IS NULL THEN statement_timestamp() END,
 		reservation=CASE WHEN $6::jsonb IS NULL THEN c.reservation END,
 		reserved_at=CASE WHEN $6::jsonb IS NULL THEN c.reserved_at END,

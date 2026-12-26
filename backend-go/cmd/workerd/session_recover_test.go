@@ -127,6 +127,7 @@ func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
 	for name, counted := range map[string]bool{"already counted": true, "not counted": false} {
 		t.Run(name, func(t *testing.T) {
 			f := newHandoverFixture(t)
+			f.gpu.store.WaiveServiceRecovery = true
 			f.failAsOldWorker(session.Modulate)
 			if !counted {
 				f.exec("UPDATE session_chunks SET paid=false")
@@ -148,13 +149,16 @@ func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
 	}
 }
 
-// A service recovery leaves a previous refund alone, including when other audio spent the balance.
+// Reopening temporarily reserves the file again. Waiver and release commit together.
 func TestRecoveredChunkKeepsItsRefund(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.failAsOldWorker(session.Modulate)
 	f.exec(`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"free_period":"2026-12","free_reserved":7,"free_settled":true}'`)
 	f.exec(`INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES ('owner','monthly:2026-12','2026-12','processing',5)`)
+	f.gpu.store.WaiveServiceRecovery = true
 	f.reopen(1)
+	f.vendor(session.Soniox, &countingVendor{words: heardWords()})
+	f.want(session.Complete, session.Soniox)
 	var seconds float64
 	var settled bool
 	if err := f.pool.QueryRow(t.Context(), `SELECT r.seconds,c.metadata ? 'free_settled' FROM session_audio_reservations r,session_chunks c
@@ -477,5 +481,15 @@ func TestRecoveryLimitSurvivesRestarts(t *testing.T) {
 	defer b.Close(ctx)
 	if !a.Acquire(ctx) || b.Acquire(ctx) {
 		t.Fatal("expected a single recovery leader")
+	}
+}
+
+func TestRecoveryWaiverDefaultsOff(t *testing.T) {
+	for _, v := range []string{"", "off", "on", "unknown"} {
+		var cfg sessionConfig
+		err := cfg.readSwitches(envLookup(map[string]string{"BATCH_SERVICE_RECOVERY_WAIVER": v}))
+		if (err != nil) != (v == "unknown") || cfg.waiveServiceRecovery != (v == "on") {
+			t.Fatalf("switch %q: %v %v", v, cfg.waiveServiceRecovery, err)
+		}
 	}
 }

@@ -19,7 +19,11 @@ from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
 
-from config.batch_pipeline import projection_followup_page_enabled, projection_source_deleted_enabled
+from config.batch_pipeline import (
+    projection_followup_page_enabled,
+    projection_source_deleted_enabled,
+    service_recovery_waiver_enabled,
+)
 from config.firestore_read_levers import lever_enabled
 from config.record_latency import recent_native_record_notes, record_notes_eager_enabled
 from config.reliability_experiments import enabled as experiment
@@ -788,6 +792,7 @@ class ProjectionStore:
         idle_execution_seconds = 0.0
         late_seconds: dict[str, float] = {}
         units: list[tuple[str, dict, float, bool]] = []
+        waiver_enabled = service_recovery_waiver_enabled()
         waived = set()
         allowance_units = []
         written: dict[str, float | None] = {}
@@ -817,7 +822,7 @@ class ProjectionStore:
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
             units.append((sid, job, value, entry.get('backlog_release') is True))
-            if service_recovery(job, entry):
+            if waiver_enabled and service_recovery(job, entry):
                 waived.add(sid)
             written[sid] = text_written_at(entry)
             if len(binding.segment_ids) > 1:
@@ -912,13 +917,14 @@ class ProjectionStore:
             charged,
         )
         billable = deltas
-        basis = {}
-        needs_basis = waived or held or ledger.get('usage_allowance_basis')
+        prior = ledger.get('usage_allowance_basis')
+        basis = {'previous_basis': prior}
+        needs_basis = waived or (held and waiver_enabled) or prior is not None
         if needs_basis and not intake.get('usage_period') and ledger.get('status') != 'completed':
             billable, current = allowance_parts(
-                stamp, ledger, allowance_units, idle_seconds, previous_idle, previous_nonidle, charged
+                stamp, ledger, allowance_units, idle_seconds, previous_idle, previous_nonidle, charged, deltas
             )
-            basis = {'basis': current, 'previous_basis': ledger.get('usage_allowance_basis')}
+            basis['basis'] = current
         by_hour, billing_delta, idle_billed = hourly_charges(self.client, binding.owner_id, ledger, deltas, billable)
         hour_key = next(iter(by_hour), stamp.strftime('%Y-%m-%d-%H'))
         return {

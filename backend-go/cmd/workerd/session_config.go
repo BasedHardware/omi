@@ -21,6 +21,7 @@ type sessionConfig struct {
 	byok, nativeRecord                bool
 	disableAmbientIdleOnly            bool
 	disableRepeatCheck                bool
+	waiveServiceRecovery              bool
 	routeMetrics                      bool
 	secondTranscriber                 bool
 	keepStagedAudio                   bool
@@ -98,6 +99,11 @@ func (s *sessionConfig) readSwitches(lookup lookupEnv) error {
 		return errors.New("invalid GO_BATCH_REPEAT_CHECK_ENABLED; want on or off")
 	}
 	s.disableRepeatCheck = repeatCheck == "off"
+	waiver, _ := lookup("BATCH_SERVICE_RECOVERY_WAIVER")
+	if waiver != "" && waiver != "off" && waiver != "on" {
+		return errors.New("invalid BATCH_SERVICE_RECOVERY_WAIVER; want on or off")
+	}
+	s.waiveServiceRecovery = waiver == "on"
 	idleOnly, _ := lookup("BATCH_PIPELINE_AMBIENT_IDLE_ONLY_ENABLED")
 	s.disableAmbientIdleOnly = strings.EqualFold(strings.TrimSpace(idleOnly), "false")
 	metrics, _ := lookup("GO_BATCH_ROUTE_METRICS_ENABLED")

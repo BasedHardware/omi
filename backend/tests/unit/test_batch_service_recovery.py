@@ -16,6 +16,7 @@ NOW = datetime(2026, 12, 10, tzinfo=timezone.utc).timestamp()
 @pytest.fixture
 def batch(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setenv('BATCH_SERVICE_RECOVERY_WAIVER', 'on')
     monkeypatch.setattr(llm_usage, 'resolve_usage_plan_id', lambda *args, **kwargs: 'plan')
     return projection(None)
 
@@ -146,8 +147,8 @@ def test_pre_rollout_partial_never_reverses_old_debit(batch):
     a = store.prepare_accounting(replace(binding, segment_ids=('seg', 'new', 'ordinary')), NOW + 2)
     assert a['billing_delta'] == 3 and a['basis']['exempt'] == ['new']
     store.client.rows['batch_pipeline_dev_results', 'new']['projection']['persisted_at'] = NOW - 1
-    with pytest.raises(ProjectionBlocked, match='ambiguous prior'):
-        store.prepare_accounting(replace(binding, segment_ids=('seg', 'new', 'ordinary')), NOW + 2)
+    fallback = store.prepare_accounting(replace(binding, segment_ids=('seg', 'new', 'ordinary')), NOW + 2)
+    assert fallback['billing_delta'] == 8 and fallback['basis'] is None
 
 
 def test_no_wire_field_or_client_time_can_mark_service_recovery():
@@ -160,3 +161,87 @@ def test_no_wire_field_or_client_time_can_mark_service_recovery():
     assert not service_recovery({'service_recovery': 'true'}, {'recovered_release': True})
     assert not service_recovery({'release': 'owner'}, {'backlog_release': True})
     assert service_recovery({}, {'projection_redriven_at': NOW})
+
+
+@pytest.mark.parametrize('field', ['aged_gpu_release', 'service_recovery'])
+def test_receipt_mark_only_waives_when_enabled(batch, monkeypatch, field):
+    store, binding = batch
+    piece(store, 'seg', 30)
+    store.client.rows['batch_pipeline_dev_results', 'seg'][field] = True
+    monkeypatch.delenv('BATCH_SERVICE_RECOVERY_WAIVER')
+    assert store.prepare_accounting(binding, NOW)['billing_delta'] == 30
+    monkeypatch.setenv('BATCH_SERVICE_RECOVERY_WAIVER', 'on')
+    assert store.prepare_accounting(binding, NOW)['billing_delta'] == 0
+
+
+@pytest.mark.parametrize('bad', [float('nan'), -1, 0, True, float('inf'), 'bad'])
+def test_invalid_service_mark_is_charged_as_ordinary(batch, bad):
+    store, binding = batch
+    piece(store, 'seg', 30, held_requeued_at=bad)
+    assert store.prepare_accounting(binding, NOW)['billing_delta'] == 30
+    assert not service_recovery({'last_policy_hold': 'bad', 'service_recovery': True}, {})
+
+
+@pytest.mark.parametrize(
+    'basis',
+    [
+        'bad',
+        {'seconds': 0, 'periods': {}},
+        {'included': ['seg'], 'exempt': ['seg'], 'periods': {}, 'gross': 30, 'seconds': 0},
+        {'included': [], 'exempt': ['seg'], 'periods': {}, 'gross': 30, 'seconds': 0},
+        {'included': ['seg'], 'exempt': [], 'periods': {'intake': float('nan')}, 'gross': 30, 'seconds': 30},
+    ],
+)
+def test_damaged_partial_never_reissues_debit(batch, basis):
+    store, binding = batch
+    piece(store, 'seg', 30)
+    ledger = store.client.rows.setdefault(('users', UID, collection_name('sync_content_ledger'), 'content'), {})
+    ledger.update(
+        status=BATCH_PARTIAL_STATUS,
+        usage_committed_seconds=30,
+        allowance_billed_seconds=30,
+        usage_committed_nonidle_periods={'intake': 30},
+        usage_allowance_basis=basis,
+    )
+    assert store.prepare_accounting(binding, NOW)['billing_delta'] == 0
+    piece(store, 'new', 5, service_recovery=True)
+    assert store.prepare_accounting(replace(binding, segment_ids=('seg', 'new')), NOW)['billing_delta'] == 5
+
+
+@pytest.mark.parametrize('enabled', [True, False])
+def test_legacy_writer_advanced_gross_after_waiver(batch, monkeypatch, enabled):
+    store, binding = batch
+    ledger = store.client.rows.setdefault(('users', UID, collection_name('sync_content_ledger'), 'content'), {})
+    ledger.update(status='processing', job_id=binding.job_id)
+    piece(store, 'seg', 10, service_recovery=True)
+    first = store.prepare_accounting(binding, NOW, held=True)
+    assert first['billing_delta'] == 0
+    piece(store, 'paid', 5)
+    piece(store, 'last', 3, service_recovery=True)
+    ledger.update(
+        status=BATCH_PARTIAL_STATUS,
+        usage_committed_seconds=15,
+        allowance_billed_seconds=5,
+        usage_committed_nonidle_periods={'intake': 15},
+        usage_allowance_basis=first['basis'],
+    )
+    monkeypatch.setenv('BATCH_SERVICE_RECOVERY_WAIVER', 'on' if enabled else 'off')
+    result = store.prepare_accounting(replace(binding, segment_ids=('seg', 'paid', 'last')), NOW + 2)
+    assert result['billing_delta'] == 3 and result['basis'] is None
+
+
+def test_switch_off_preserves_paid_and_waived_partial_decisions(batch, monkeypatch):
+    store, binding = batch
+    ledger = store.client.rows.setdefault(('users', UID, collection_name('sync_content_ledger'), 'content'), {})
+    ledger.update(status='processing', job_id=binding.job_id)
+    for i, (sid, amount, mode, want) in enumerate([('seg', 10, 'on', 0), ('b', 5, 'off', 5), ('c', 3, 'on', 0)]):
+        monkeypatch.setenv('BATCH_SERVICE_RECOVERY_WAIVER', mode)
+        piece(store, sid, amount, service_recovery=True)
+        current = replace(binding, segment_ids=('seg', 'b', 'c')[: i + 1])
+        accounting = store.prepare_accounting(current, NOW + i, held=i < 2)
+        assert accounting['billing_delta'] == want
+        tx = Mock()
+        commit_usage(store.client, tx, Mock(), ledger, current, accounting, accounting['seconds'], NOW + i, Mock())
+        ledger.update(tx.update.call_args.args[1], status=BATCH_PARTIAL_STATUS if i < 2 else 'completed')
+    assert ledger['allowance_billed_seconds'] == 5
+    assert ledger['usage_committed_seconds'] == 18

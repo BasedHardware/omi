@@ -125,14 +125,14 @@ const (
 
 // Only a server retry of interrupted ordinary sync can waive a debit. A previously
 // funded hold or a prior exemption keeps its decision across subsequent attempts.
-const recoveryDecision = "COALESCE(c.service_recovery, c.kind='external_upload' AND NOT COALESCE(c.metadata ?| " + serverHeldKeys + ",false))"
+const recoveryDecision = "COALESCE(c.service_recovery, c.recovery_eligible IS TRUE AND c.kind='external_upload' AND NOT " + byokChunk + " AND NOT COALESCE(c.metadata ?| " + serverHeldKeys + ",false))"
 
 // settleReservedSQL gives back what a settled chunk reserved above what it used:
-// only a billable completion keeps speech seconds. It runs once
+// Waived completions already returned their own reservation in settle. It runs once
 // per chunk under the tenant lock, whichever path settled it.
 const settleReservedSQL = `WITH done AS (
  SELECT chunk_key, (metadata->>'free_reserved')::float8 AS reserved,
-  CASE WHEN state='complete' AND service_recovery IS NOT TRUE THEN LEAST((metadata->>'free_reserved')::float8, speech_seconds) ELSE 0 END AS kept
+  CASE WHEN state='complete' THEN LEAST((metadata->>'free_reserved')::float8, speech_seconds) ELSE 0 END AS kept
  FROM session_chunks WHERE uid=$1 AND metadata->>'free_period'=$2 AND state IN ('complete','failed')
  AND NOT COALESCE(metadata ? 'free_settled',false) FOR UPDATE
  ), marked AS (
@@ -143,10 +143,10 @@ const settleReservedSQL = `WITH done AS (
 
 // retakeSQL finds what a failed chunk gave back, and lets settling correct it again.
 const retakeSQL = `UPDATE session_chunks SET metadata=metadata-'free_settled'
- WHERE uid=$1 AND chunk_key=$2 AND service_recovery IS NOT TRUE AND metadata ? 'free_settled' AND metadata ? 'free_reserved'
+ WHERE uid=$1 AND chunk_key=$2 AND metadata ? 'free_settled' AND metadata ? 'free_reserved'
  RETURNING metadata->>'free_period',(metadata->>'free_reserved')::float8`
 
-// retake reserves a billable failed chunk's seconds again when it gets another try, under the tenant lock.
+// retake reserves a failed chunk's seconds again when it gets another try, under the tenant lock.
 // Without them other audio takes its place, and its speech is published but never taken off.
 func retake(ctx context.Context, tx pgx.Tx, uid, key string) error {
 	var period string
@@ -268,6 +268,7 @@ const parkSQL = `WITH inputs AS (
  SELECT chunk_key,blocked OR ($3 AND $4::bigint=0 AND seconds>$5) AS held FROM inputs
  ), stamped AS (
  UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
+ recovery_eligible=NOT d.held,service_recovery=CASE WHEN d.held THEN false ELSE c.service_recovery END,
  allowance_deadline=CASE WHEN d.held THEN ` + parkDeadline + ` ELSE c.allowance_deadline END,
  metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
  WHEN $6::text<>'' AND NOT d.held THEN COALESCE(c.metadata,'{}'::jsonb)||

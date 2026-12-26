@@ -69,8 +69,10 @@ type Store struct {
 	observeReleaseFailed func()
 	// DisableRepeatCheck counts new files immediately. Pending files still resolve.
 	DisableRepeatCheck bool
-	observeRepeat      func(outcome string, seconds float64)
-	speechAfter        string // where the next ResolveOverdueSpeech pass starts
+	// WaiveServiceRecovery enables new waivers only after every worker writes recovery marks.
+	WaiveServiceRecovery bool
+	observeRepeat        func(outcome string, seconds float64)
+	speechAfter          string // where the next ResolveOverdueSpeech pass starts
 	// ReceiptCandidates runs after commit. A chunk can belong to several uploads,
 	// each of which may still have outstanding work in other sessions.
 	ReceiptCandidates func(context.Context, string, []string)

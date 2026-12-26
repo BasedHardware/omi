@@ -119,6 +119,21 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 	return changed && err == nil, err
 }
 
+// Do not infer a refund from a recovery mark. An older settler may already
+// have published the debit or deferred it for repeat detection. Return only
+// this chunk's outstanding reservation, in the transaction suppressing both
+// receipts. Even an old reconciler respects free_settled after a crash.
+func releaseWaived(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, period string) error {
+	_, err := tx.Exec(ctx, `WITH waived AS (
+    UPDATE session_chunks SET metadata=metadata||'{"free_settled":true}'::jsonb
+    WHERE uid=$1 AND chunk_key=$2 AND metadata->>'free_period'=$3
+      AND metadata ? 'free_reserved' AND NOT metadata ? 'free_settled'
+    RETURNING (metadata->>'free_reserved')::float8 AS reserved)
+    UPDATE session_audio_reservations r SET seconds=GREATEST(0,r.seconds-w.reserved) FROM waived w
+    WHERE r.uid=$1 AND r.request_key=$4`, uid, key, period, grantKey+period)
+	return err
+}
+
 // A closed grant can also be an expired attempt. A transcript is durable
 // only at its own revision. Silence and repeated failure reports carry no text.
 const matchingSettlement = `state=$4 AND
@@ -136,7 +151,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND state='reserved' AND authorized_at IS NOT NULL
 		  AND $6 <= capture_end_s-capture_start_s+0.0000625
 		RETURNING CASE WHEN COALESCE(c.metadata ? 'gpu_handover',false) THEN 'gpu' ELSE COALESCE(route,'') END,session_id,CASE WHEN c.kind='external_upload' THEN c.upload_ids END,` + byokChunk + `,
-		c.service_recovery IS NOT TRUE AND c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
+		c.service_recovery IS TRUE AND c.recovery_eligible IS TRUE, c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata->>'free_period',''),
 		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
@@ -149,10 +164,10 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 		state = session.Failed
 	}
 	var sid string
-	var byok, ordinary, fresh, counted, dated, publish bool
+	var byok, recovered, ordinary, fresh, counted, dated, publish bool
 	var due bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &recovered, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
@@ -173,6 +188,14 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 		result.Paid = result.Paid && !counted
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
+		}
+		if ordinary && recovered && s.WaiveServiceRecovery {
+			ordinary = false
+			if *charged != "" {
+				if err = releaseWaived(ctx, tx, uid, key, *charged); err != nil {
+					return false, err
+				}
+			}
 		}
 		due = ordinary && result.SpeechSeconds > 0 && *charged != "" && dated && !s.DisableRepeatCheck
 		if ordinary && result.SpeechSeconds > 0 && !due {
@@ -270,7 +293,7 @@ const waitingSQL = `WITH files AS (
  SELECT COALESCE(c.metadata->>'hold_period',c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')) AS period,
  CASE WHEN c.state='complete' THEN c.speech_seconds ELSE c.capture_end_s-c.capture_start_s END AS seconds,
  c.state='failed' OR c.metadata ? 'hold_content' OR (c.state='pending' AND ` + parkedChunk + `) AS open
- FROM session_chunks c WHERE c.uid=$1 AND c.service_recovery IS NOT TRUE AND c.kind='external_upload' AND NOT ` + byokChunk + `
+ FROM session_chunks c WHERE c.uid=$1 AND c.kind='external_upload' AND NOT ` + byokChunk + `
  AND (c.state IN ('pending','reserved') OR (` + expiredHold + ` AND ` + copyKept + `)
   OR (c.state='complete' AND (c.metadata ? 'speech_due' OR (c.metadata ? 'hold_content' AND c.settled_at>=to_timestamp($5)))))
  ), months AS (

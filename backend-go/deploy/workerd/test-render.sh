@@ -108,6 +108,11 @@ if render "${intake[@]}" --set-string intake.gpuSecondTranscriber=false >/dev/nu
   echo 'intake accepted a second transcriber value the binary would not read' >&2; exit 1
 fi
 
+[[ "$intake_render" != *BATCH_SERVICE_RECOVERY_WAIVER* ]] || { echo 'default waiver must be off' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.serviceRecoveryWaiver=on)" == *'{name: BATCH_SERVICE_RECOVERY_WAIVER, value: "on"}'* ]] ||
+  { echo 'service recovery waiver did not render' >&2; exit 1; }
+! render "${intake[@]}" --set-string intake.serviceRecoveryWaiver=true >/dev/null 2>&1 || { echo 'invalid waiver accepted' >&2; exit 1; }
+
 # SCA-7612: keeping settled audio is on in the binary; the chart renders only an explicit choice.
 # SCA-10393: recovery is off in the chart's own values; only values-prod.yaml selects the count, which sends nothing.
 chart_default="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-backend --set-string "image.digest=$digest" \
