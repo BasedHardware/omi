@@ -150,6 +150,7 @@ worker:
   # blocked by #22352 and needs separate approval; these defaults are inert.
   cloudAdmissionGateEnabled: false
   capDispatchEnforcement: false
+  # Non-production only. Prod keeps the live valueFrom or leaves the cohort unset.
   capDispatchCohort: ""
   capDispatchLanes: live
   # Default-off unlimited_v2 backfill/import daily transcribed-hours cap (see

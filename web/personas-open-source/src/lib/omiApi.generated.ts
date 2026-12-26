@@ -2217,6 +2217,7 @@ export interface DailySummaryResponse {
   overview?: string | null;
   stats?: DailySummaryDayStats | null;
   unresolved_questions?: Array<DailySummaryUnresolvedQuestion> | null;
+  visibility?: string | null;
   window_end?: string | null;
   window_start?: string | null;
   [key: string]: unknown;
@@ -3349,10 +3350,12 @@ export interface GoogleCalendarEvent {
   attendees?: Array<string>;
   description?: string;
   end_time: string;
+  end_time_local?: string | null;
   event_id: string;
   html_link?: string | null;
   location?: string;
   start_time: string;
+  start_time_local?: string | null;
   title: string;
 }
 
@@ -5156,6 +5159,10 @@ export interface ReminderOrigin {
   review_reason?: "owner_unresolved" | null;
   source_at?: string | null;
   speaker_evidence_revision: string;
+}
+
+export interface RemoveFcmTokenRequest {
+  fcm_token: string;
 }
 
 export interface ReorderFoldersRequest {
@@ -7946,6 +7953,7 @@ export interface OmiApiSchemas {
   "ReleaseChannel": ReleaseChannel;
   "ReminderIntent": ReminderIntent;
   "ReminderOrigin": ReminderOrigin;
+  "RemoveFcmTokenRequest": RemoveFcmTokenRequest;
   "ReorderFoldersRequest": ReorderFoldersRequest;
   "ReplyToReviewRequest": ReplyToReviewRequest;
   "ResponseMessage": ResponseMessage;
@@ -9691,6 +9699,16 @@ export interface OmiApiPaths {
   message: string;
 };
 };
+      };
+    };
+  };
+  "/v1/conversations/{conversation_id}/reprocess/stream": {
+    post: {
+      operationId: "reprocess_conversation_stream_v1_conversations__conversation_id__reprocess_stream_post";
+      responses: {
+        "200": Conversation;
+        "401": void;
+        "422": HTTPValidationError;
       };
     };
   };
@@ -12809,6 +12827,14 @@ export interface OmiApiPaths {
   "/v1/users/fcm-token": {
     post: {
       operationId: "save_token_v1_users_fcm_token_post";
+      responses: {
+        "200": FcmTokenResponse;
+        "401": void;
+        "422": HTTPValidationError;
+      };
+    };
+    delete: {
+      operationId: "remove_token_v1_users_fcm_token_delete";
       responses: {
         "200": FcmTokenResponse;
         "401": void;
@@ -17080,6 +17106,28 @@ export async function assign_recording_speakers_v1_conversations__conversation_i
 export async function reprocess_conversation_v1_conversations__conversation_id__reprocess_post(path: { conversation_id: string }, query: { language_code?: string | null, app_id?: string | null, source?: "omi" | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Conversation> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/conversations/${path.conversation_id}/reprocess`;
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function reprocess_conversation_stream_v1_conversations__conversation_id__reprocess_stream_post(path: { conversation_id: string }, query: { language_code?: string | null, app_id?: string | null, source?: "omi" | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<Conversation> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/conversations/${path.conversation_id}/reprocess/stream`;
   const _params = query ? Object.entries(query)
     .filter(([, v]) => v !== undefined && v !== null)
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
@@ -23072,6 +23120,27 @@ export async function save_token_v1_users_fcm_token_post(header: { X_App_Platfor
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function remove_token_v1_users_fcm_token_delete(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: RemoveFcmTokenRequest, init?: OmiApiClientInit): Promise<FcmTokenResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/fcm-token`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "DELETE",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,

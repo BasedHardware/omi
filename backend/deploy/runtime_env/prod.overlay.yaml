@@ -250,8 +250,6 @@ overlay:
           value: http://prod-omi-diarizer.prod-omi-backend.svc.cluster.local:8080
         PUBLIC_SHARED_CONVERSATION_CHAT_MODE:
           value: 'off'
-        REFERRAL_PUBLIC_BASE_URL:
-          value: https://omi.me
         DREAM_AGENT_ENABLED:
           value: 'true'
           category: rollout
@@ -875,6 +873,8 @@ overlay:
           # which stays unset until every conversation writer serves the stamping code (no cutoff before it).
           # Rollback: OMI_HOME_VISIBILITY_INDEX_ENABLED 'false' in one config train.
           OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
+          # Store owners by stable hash: 1 -> 10 -> 50 -> 100, one full day per step. Rollback: ENABLED 'false'.
+          OMI_HOME_VISIBILITY_INDEX_PERCENT: {value: '1', category: rollout}
           OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
           OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT: {value: '2026-12-02T05:15:00Z', category: rollout}
           # SCA-7207 step 2a (David 2026-12-12/12-16, ANX ev_a0df8a3a; runbook list-read-serving.md): serving switch
@@ -1487,6 +1487,9 @@ overlay:
           # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
           # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
           CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
+          # SCA-2520: the conversations-v3-sweep job on backend-sync removes expired, unreferenced transcript parts.
+          # Collection-group index on transcript_parts.transcript_retirement_oldest_at is READY. Rollback: revert this PR.
+          CONVERSATIONS_V3_MULTIPART_RECLAIM: {value: 'on', category: config}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
@@ -2677,12 +2680,12 @@ overlay:
           # RAMP_STEP_25K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '15000'.
           # Closed 2026-12-16 (SCA-8765 stop rule): guard 02:25Z tripped firestore_gt_100_over_baseline
           # (+$119.46/day over $622.31/day). Reopen: STATE back to open after a new GO.
-          # Reopened for the first paid accounts, transcripts only (SCA-10452): allowlist_only, RATE 1000.
-          # Owner digests are set live by Release (live_only.yaml carries them); with none, nothing is released.
-          # Rollback: STATE closed, or remove OWNER_KEYS from the serving revision.
+          # Closed again: #29773 (SCA-10452) merged STATE open, RATE 1000 with an empty owner list. It opens for named
+          # accounts only (OWNER_KEYS, set live; live_only.yaml carries them), once every committer runs the per-piece
+          # checks (docs/listen_pusher_pipeline/changes/2026-12-25-named-account-release.md). Close it before a rollback.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '1000', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: closed, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '100', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),

@@ -26,12 +26,6 @@ class V3AccountGenerationFailureReason(str, Enum):
     READ_FAILED = 'read_failed'
 
 
-class V3TrustedAccountGenerationReadError(RuntimeError):
-    def __init__(self, reason: V3AccountGenerationFailureReason, message: str | None = None):
-        super().__init__(message or reason.value)
-        self.reason = reason
-
-
 @dataclass(frozen=True)
 class V3TrustedAccountGenerationResult:
     uid: str
@@ -42,13 +36,6 @@ class V3TrustedAccountGenerationResult:
     source: str | None = None
     schema_version: int | None = None
     read_error_reason: V3AccountGenerationFailureReason | None = None
-
-    def require_account_generation(self) -> int:
-        if self.read_error_reason is not None or self.account_generation is None:
-            raise V3TrustedAccountGenerationReadError(
-                self.read_error_reason or V3AccountGenerationFailureReason.MALFORMED_ACCOUNT_GENERATION
-            )
-        return self.account_generation
 
 
 _MALFORMED_SNAPSHOT_DATA = object()

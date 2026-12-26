@@ -179,6 +179,7 @@ def _build_fakes() -> dict[str, ModuleType]:
         'validate_structured_source_segment_ids',
         'generate_summary_with_prompt',
         'SummaryProviderError',
+        'stream_app_result',
     ):
         setattr(conv_proc, attr, MagicMock())
     add('utils.llm.conversation_processing', conv_proc)
