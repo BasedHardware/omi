@@ -139,8 +139,8 @@ func TestUpdateHTTPParity(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() {
-				if err := resp.Body.Close(); err != nil {
-					t.Error(err)
+				if closeErr := resp.Body.Close(); closeErr != nil {
+					t.Error(closeErr)
 				}
 			}()
 			body, err := io.ReadAll(resp.Body)
