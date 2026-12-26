@@ -1,7 +1,9 @@
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { afterEach, expect, it, vi } from 'vitest'
 
-vi.mock('../firebase', () => ({ auth: { currentUser: null } }))
+vi.mock('../firebase', () => ({
+  auth: { authStateReady: async () => {}, currentUser: null }
+}))
 vi.mock('../authSession', () => ({ refreshIdToken: vi.fn(), forceReauth: vi.fn() }))
 vi.mock('../analytics', () => ({ trackEvent: vi.fn() }))
 vi.mock('../clientDevice', () => ({ getWindowsDeviceIdHash: async () => 'device' }))
