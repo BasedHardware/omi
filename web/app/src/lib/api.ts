@@ -1,5 +1,6 @@
 import type { AudioUrlsResponse } from './omiApi.generated';
 import { playbackFiles, type PlaybackFile } from './conversationPlayback';
+import type { User } from 'firebase/auth';
 import { getIdToken } from './firebase';
 import { version as webAppVersion } from '../../package.json';
 import { getWebDeviceIdHash } from './clientDevice';
@@ -118,12 +119,13 @@ async function sessionFetch(url: string, options: RequestInit): Promise<Response
 async function fetchWithAuthResponse<T>(
   endpoint: string,
   options: RequestInit = {},
+  owner?: User,
 ): Promise<AuthenticatedResponse<T>> {
-  const isCurrent = cacheSession();
+  const isCurrent = owner ? () => true : cacheSession();
   let token: string | null = null;
 
   try {
-    token = await getSessionToken();
+    token = await (owner ? owner.getIdToken() : getSessionToken());
   } catch (tokenError) {
     console.error('Failed to get auth token:', tokenError);
     throw new Error('Failed to get authentication token');
@@ -153,7 +155,7 @@ async function fetchWithAuthResponse<T>(
   if (!isCurrent()) throw new Error(SESSION_ENDED);
 
   try {
-    const response = await sessionFetch(url, {
+    const response = await (owner ? fetch : sessionFetch)(url, {
       ...options,
       headers,
     });
@@ -205,8 +207,12 @@ async function fetchWithAuthResponse<T>(
   }
 }
 
-async function fetchWithAuth<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
-  const { data } = await fetchWithAuthResponse<T>(endpoint, options);
+async function fetchWithAuth<T>(
+  endpoint: string,
+  options: RequestInit = {},
+  owner?: User,
+): Promise<T> {
+  const { data } = await fetchWithAuthResponse<T>(endpoint, options, owner);
   return data;
 }
 
@@ -222,6 +228,11 @@ export interface GetConversationsParams {
   endDate?: Date;
   folderId?: string;
   starred?: boolean;
+  /**
+   * How far the server moved through stored rows, and whether more follow. It skips
+   * hidden rows, so the number of conversations returned says neither.
+   */
+  onPage?: (page: { storageRows: number; hasMore: boolean; truncated: boolean }) => void;
 }
 
 /** Flags owned by Omi's flag store for this account; unlisted keys keep reading PostHog. */
@@ -254,6 +265,11 @@ export async function getClientFlags(): Promise<ClientFlagsResponse> {
   return fetchWithAuth<ClientFlagsResponse>('/v1/flags?surface=web-app');
 }
 
+/** The server ran out of time and sent only the start of the page. */
+function isTruncated(response: Response): boolean {
+  return response.headers.get('X-Omi-List-Truncated')?.toLowerCase() === 'true';
+}
+
 export async function getConversations(
   params: GetConversationsParams = {},
 ): Promise<Conversation[]> {
@@ -266,6 +282,7 @@ export async function getConversations(
     endDate,
     folderId,
     starred,
+    onPage,
   } = params;
 
   const queryParams = new URLSearchParams({
@@ -291,7 +308,19 @@ export async function getConversations(
     queryParams.set('starred', starred.toString());
   }
 
-  return fetchWithAuth<Conversation[]>(`/v1/conversations?${queryParams}`);
+  const { data, response } = await fetchWithAuthResponse<Conversation[]>(
+    `/v1/conversations?${queryParams}`,
+  );
+  const storageRows = response.headers.get('X-Omi-Conversation-Page-Size');
+  const hasMore = response.headers.get('X-Omi-Has-More');
+  const truncated = isTruncated(response);
+  if ((storageRows !== null && hasMore !== null) || truncated)
+    onPage?.({
+      storageRows: Number(storageRows ?? data.length),
+      hasMore: truncated || hasMore === 'true',
+      truncated,
+    });
+  return data;
 }
 
 /**
@@ -481,9 +510,11 @@ export async function processInProgressConversation(): Promise<CreateConversatio
  * Prefer this over processInProgressConversation when a socket owns a
  * conversation_id — the Redis in_progress pointer is shared across device +
  * web and must not steal a pendant session (#5388).
+ * `owner` sends it for the account that recorded, whoever is signed in by then.
  */
 export async function finalizeConversationById(
   conversationId: string,
+  owner?: User,
 ): Promise<CreateConversationResponse | null> {
   try {
     const result = await fetchWithAuth<CreateConversationResponse>(
@@ -492,6 +523,7 @@ export async function finalizeConversationById(
         method: 'POST',
         body: JSON.stringify({}),
       },
+      owner,
     );
     invalidateCache(invalidationPatterns.conversations);
     return result;
@@ -656,6 +688,8 @@ export interface GetMemoriesParams {
   offset?: number;
   categories?: MemoryCategory[];
   cursor?: string;
+  /** For the Memories list alone, which marks the `owner_only` rows this adds. */
+  includeOwnSensitive?: boolean;
 }
 
 export interface MemoriesPage {
@@ -668,13 +702,14 @@ export interface MemoriesPage {
 export async function getMemoriesPage(
   params: GetMemoriesParams = {},
 ): Promise<MemoriesPage> {
-  const { limit = 100, offset = 0, cursor } = params;
+  const { limit = 100, offset = 0, cursor, includeOwnSensitive } = params;
 
   const queryParams = new URLSearchParams({
     limit: limit.toString(),
     offset: cursor ? '0' : offset.toString(),
   });
   if (cursor) queryParams.set('cursor', cursor);
+  if (includeOwnSensitive) queryParams.set('include_own_sensitive', 'true');
 
   const { data: raw, response } = await fetchWithAuthResponse<unknown>(
     `/v3/memories?${queryParams}`,
@@ -682,7 +717,7 @@ export async function getMemoriesPage(
   return {
     memories: normalizeKnowledgeLedgerMemories(raw),
     nextCursor: response.headers.get('X-Omi-Memory-Next-Cursor'),
-    truncated: response.headers.get('X-Omi-List-Truncated')?.toLowerCase() === 'true',
+    truncated: isTruncated(response),
   };
 }
 
@@ -765,9 +800,9 @@ export async function createMemory(params: CreateMemoryParams): Promise<Memory> 
  * Update memory content
  */
 export async function updateMemoryContent(id: string, content: string): Promise<void> {
-  const encodedValue = encodeURIComponent(content);
-  await fetchWithAuth(`/v3/memories/${id}?value=${encodedValue}`, {
+  await fetchWithAuth(`/v3/memories/${id}`, {
     method: 'PATCH',
+    body: JSON.stringify({ value: content }),
   });
   invalidateCache(invalidationPatterns.memories);
 }
@@ -1777,52 +1812,14 @@ export async function generateAppDescriptionAndEmoji(
   }
 }
 
-/**
- * Get proactive notification scopes
- * Note: This endpoint may not exist in all API versions, returns empty array on 404
- */
+/** Get the notification scopes an app can ask for. */
 export async function getNotificationScopes(): Promise<NotificationScope[]> {
-  try {
-    const token = await getSessionToken();
-    if (!token) return [];
-
-    const response = await fetch(`${API_BASE_URL}/v1/app/proactive-notification-scopes`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-App-Platform': 'web',
-      },
-    });
-
-    if (!response.ok) return [];
-    return response.json();
-  } catch {
-    return [];
-  }
+  return fetchWithAuth<NotificationScope[]>('/v1/app/proactive-notification-scopes');
 }
 
-/**
- * Get available payment plans
- * Note: This endpoint may not exist in all API versions, returns empty array on 404
- */
+/** Get available payment plans */
 export async function getPaymentPlans(): Promise<PaymentPlan[]> {
-  try {
-    const token = await getSessionToken();
-    if (!token) return [];
-
-    const response = await fetch(`${API_BASE_URL}/v1/app/plans`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'X-App-Platform': 'web',
-      },
-    });
-
-    if (!response.ok) return [];
-    return response.json();
-  } catch {
-    return [];
-  }
+  return fetchWithAuth<PaymentPlan[]>('/v1/app/plans');
 }
 
 // ============================================================================
@@ -1959,11 +1956,24 @@ export async function getDeveloperWebhook(type: WebhookType): Promise<WebhookSet
 }
 
 /**
- * Set developer webhook URL
+ * Set developer webhook URL, which also turns the webhook on
  */
 export async function setDeveloperWebhook(type: WebhookType, url: string): Promise<void> {
   await fetchWithAuth(`/v1/users/developer/webhook/${type}`, {
     method: 'POST',
+    body: JSON.stringify({ url }),
+  });
+}
+
+/**
+ * Save a developer webhook URL without turning the webhook on
+ */
+export async function setDeveloperWebhookUrlOnly(
+  type: WebhookType,
+  url: string,
+): Promise<void> {
+  await fetchWithAuth(`/v1/users/developer/webhook/${type}`, {
+    method: 'PUT',
     body: JSON.stringify({ url }),
   });
 }
@@ -2859,20 +2869,12 @@ export async function getConversationAudioUrls(
   signal?: AbortSignal,
   onOriginals?: (ids: string[]) => void,
 ): Promise<PlaybackFile[]> {
-  try {
-    const response = await fetchWithAuth<AudioUrlsResponse>(
-      `/v1/sync/audio/${conversationId}/urls`,
-      { signal },
-    );
-    if (!signal?.aborted) onOriginals?.(response.original_file_ids ?? []);
-    return playbackFiles(response);
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      return []; // Silently return empty for aborted requests
-    }
-    console.error('Error fetching audio URLs:', error);
-    return [];
-  }
+  const response = await fetchWithAuth<AudioUrlsResponse>(
+    `/v1/sync/audio/${conversationId}/urls`,
+    { signal },
+  );
+  if (!signal?.aborted) onOriginals?.(response.original_file_ids ?? []);
+  return playbackFiles(response);
 }
 
 /**
@@ -2987,12 +2989,8 @@ function mapFolderResponse(folder: Folder): Folder {
  * Get all folders for the current user
  */
 export async function getFolders(): Promise<Folder[]> {
-  try {
-    const folders = await fetchWithAuth<Folder[]>('/v1/folders');
-    return folders.map(mapFolderResponse);
-  } catch {
-    return [];
-  }
+  const folders = await fetchWithAuth<Folder[]>('/v1/folders');
+  return folders.map(mapFolderResponse);
 }
 
 /**
@@ -3074,31 +3072,6 @@ export async function registerFCMToken(fcmToken: string): Promise<void> {
       time_zone: timeZone,
     }),
   });
-}
-
-/**
- * Unregister FCM token (called on sign out)
- * @param fcmToken - The FCM registration token to remove
- */
-export async function unregisterFCMToken(fcmToken: string): Promise<void> {
-  try {
-    const deviceIdHash = await getWebDeviceIdHash();
-    if (!deviceIdHash) return;
-
-    await fetchWithAuth('/v1/users/fcm-token', {
-      method: 'DELETE',
-      headers: {
-        'X-App-Platform': 'web',
-        'X-Device-Id-Hash': deviceIdHash,
-      },
-      body: JSON.stringify({
-        fcm_token: fcmToken,
-      }),
-    });
-  } catch (error) {
-    // Silently fail on logout - token cleanup is best-effort
-    console.warn('Failed to unregister FCM token:', error);
-  }
 }
 
 // ============================================================================

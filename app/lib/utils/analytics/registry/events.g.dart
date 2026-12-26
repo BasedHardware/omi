@@ -2899,13 +2899,15 @@ enum PaywallOpenedCurrentPlan {
 }
 
 final class PaywallOpened extends RegisteredEvent {
-  const PaywallOpened({required this.source, required this.currentPlan});
+  const PaywallOpened({required this.source, required this.currentPlan, this.hasOmi, this.omiRecording});
   final PaywallOpenedSource source;
   final PaywallOpenedCurrentPlan currentPlan;
+  final bool? hasOmi;
+  final bool? omiRecording;
   @override
   String get wireName => "Paywall Opened";
   @override
-  Map<String, Object> get properties => {"source": source.wireName, "current_plan": currentPlan.wireName};
+  Map<String, Object> get properties => {"source": source.wireName, "current_plan": currentPlan.wireName, if (hasOmi != null) "has_omi": hasOmi!, if (omiRecording != null) "omi_recording": omiRecording!};
 }
 
 enum FreeCapSheetChoiceChoice {

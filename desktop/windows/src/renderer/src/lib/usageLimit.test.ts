@@ -1,9 +1,5 @@
+// @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-
-// Mock the renderer BYOK cache so we can drive the "BYOK active" branch. Default
-// inactive, matching a free (non-BYOK) user; individual tests flip it on.
-const h = vi.hoisted(() => ({ hasTranscriptionByokCached: vi.fn(() => false) }))
-vi.mock('./byokKeys', () => ({ hasTranscriptionByokCached: h.hasTranscriptionByokCached }))
 
 import {
   onUsageLimit,
@@ -13,10 +9,11 @@ import {
   __resetUsageLimitSession,
   type UsageLimitReason
 } from './usageLimit'
+import { refreshByokKeys, resetByokKeys } from './byokKeys'
 
 beforeEach(() => {
   __resetUsageLimitSession()
-  h.hasTranscriptionByokCached.mockReturnValue(false)
+  resetByokKeys()
 })
 
 describe('usage-limit pub/sub', () => {
@@ -69,29 +66,15 @@ describe('maybeTriggerTranscriptionQuotaPopup', () => {
     expect(maybeTriggerTranscriptionQuotaPopup('error', QUOTA_ERR)).toBe(true)
   })
 
-  it('never paywalls a Deepgram BYOK user — no popup on a quota error', () => {
-    h.hasTranscriptionByokCached.mockReturnValue(true)
-    const seen: (UsageLimitReason | null)[] = []
-    onUsageLimit((r) => seen.push(r))
-    // A quota-exhausted error that WOULD raise the popup for a free user...
-    expect(maybeTriggerTranscriptionQuotaPopup('error', QUOTA_ERR)).toBe(false)
-    expect(seen).toEqual([null]) // only the immediate value; never 'transcription'
-  })
-
-  it('still shows the popup for a non-Deepgram (free) user on the same quota error', () => {
-    h.hasTranscriptionByokCached.mockReturnValue(false)
+  it('raises the popup for a person with an accepted Deepgram key', async () => {
+    ;(window as unknown as { omi: unknown }).omi = {
+      byokGetAll: vi.fn().mockResolvedValue({ deepgram: 'dg' }),
+      byokValidatedProviders: vi.fn().mockResolvedValue(['deepgram'])
+    }
+    await refreshByokKeys()
     const seen: (UsageLimitReason | null)[] = []
     onUsageLimit((r) => seen.push(r))
     expect(maybeTriggerTranscriptionQuotaPopup('error', QUOTA_ERR)).toBe(true)
     expect(seen.at(-1)).toBe('transcription')
-  })
-
-  it('does not consume the latch while Deepgram BYOK is active — a later exhaustion after it clears still shows', () => {
-    h.hasTranscriptionByokCached.mockReturnValue(true)
-    expect(maybeTriggerTranscriptionQuotaPopup('error', QUOTA_ERR)).toBe(false)
-    // Deepgram BYOK is cleared; the guard no longer suppresses and the
-    // still-armed latch lets the genuine exhaustion show.
-    h.hasTranscriptionByokCached.mockReturnValue(false)
-    expect(maybeTriggerTranscriptionQuotaPopup('error', QUOTA_ERR)).toBe(true)
   })
 })

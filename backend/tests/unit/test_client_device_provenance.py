@@ -4,7 +4,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from models.memories import Evidence
+from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from utils.client_device import (
     build_client_device_id,
     resolve_client_device,
@@ -41,6 +44,7 @@ def test_resolve_client_device_from_websocket_auth_message_uses_web_platform():
     assert context.platform == "web"
 
 
+@pytest.mark.usefixtures("direct_account_writes")
 @patch("database.redis_db.try_acquire_client_device_write_lock", return_value=True)
 def test_record_client_device_upserts_and_throttles(mock_lock):
     import importlib

@@ -258,6 +258,11 @@ def bindings(source):
             for key, child in value.items():
                 if key in ('llm_gateway', 'llm-gateway'):
                     continue
+                if key == 'forbidden_env' and isinstance(child, list):
+                    for item in child:
+                        if not isinstance(item, str):
+                            yield from visit(item, f'{scope}.{key}')
+                    continue
                 if KEY.fullmatch(str(key)):
                     yield scope, key
                 yield from visit(child, f'{scope}.{key}')

@@ -42,9 +42,13 @@ class _OfferSheetCodeEntryState extends State<OfferSheetCodeEntry> {
   @override
   Widget build(BuildContext context) {
     final rtl = Directionality.of(context) == TextDirection.rtl;
-    // Beside the handle, never under it: half the sheet (640 at most), less the handle and the margins.
+    // Beside the handle, never under it: half the sheet (600 at most), less the handle and the margins.
     final maxWidth = math.max(
-        0.0, math.min(MediaQuery.sizeOf(context).width, 640) / 2 - _handleWidth / 2 - OmiSpacing.md - OmiSpacing.sm);
+        0.0,
+        math.min(MediaQuery.sizeOf(context).width, OmiPaneGeometry.readableWidth) / 2 -
+            _handleWidth / 2 -
+            OmiSpacing.md -
+            OmiSpacing.sm);
     return OverlayPortal(
       controller: _portal,
       // Always the same tree, so a gate that flips while the sheet is open keeps the sheet's state.

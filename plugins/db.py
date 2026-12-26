@@ -216,6 +216,26 @@ def _credential_doc(client, uid: str):
     return client.collection(CREDENTIAL_COLLECTION).document(uid)
 
 
+# Mirrors backend/database/account_deletion_policy.py. Any other marker blocks, a malformed one included.
+DELETION_COLLECTION = 'account_deletions'
+_DELETION_LIFTED = ('cancelled', 'billing_failed')
+_DELETION_CANCELLABLE = ('pending_deletion', 'pending')
+
+
+def _in_deletion(client, uid: str, transaction=None, removal: bool = False) -> bool:
+    """Whether the account is in deletion; taking a credential away stays possible while the owner can cancel."""
+    snapshot = client.collection(DELETION_COLLECTION).document(uid).get(transaction=transaction)
+    if not snapshot.exists:
+        return False
+    status = (snapshot.to_dict() or {}).get('wipe_status')
+    return status not in _DELETION_LIFTED + (_DELETION_CANCELLABLE if removal else ())
+
+
+def _drop_mirror(uid: str) -> None:
+    """Firestore keeps the values and refills Redis on a later read, unless the account was erased."""
+    r.delete(*(f'{field}:{uid}' for field in LEGACY_KEY_PREFIXES), f'{MIRROR_REV_PREFIX}:{uid}')
+
+
 def _text(value) -> str | None:
     if value is None:
         return None
@@ -345,7 +365,7 @@ def _mirror(uid: str, rev: int, view: _RedisView, state: dict) -> int:
     return int(r.register_script(_MIRROR_LUA)(keys=keys, args=args))
 
 
-def _sync(client, uid: str, mutate=None) -> tuple[dict, bool]:
+def _sync(client, uid: str, mutate=None, removal: bool = False) -> tuple[dict, bool]:
     """Reconcile one user across Firestore and Redis, optionally applying `mutate(state)` once.
 
     One Firestore transaction reads the doc, then reads Redis, adopts fields a
@@ -355,6 +375,10 @@ def _sync(client, uid: str, mutate=None) -> tuple[dict, bool]:
     is never older than the state it is compared with. Then the Lua mirror runs;
     a conflict re-runs the reconciliation without re-applying a committed
     mutation. Returns (state, mutation result).
+
+    An account in deletion is only read. The mirror lands after the commit, so
+    the deletion is asked again behind it: a wipe that started in between has
+    already cleared Redis, and the mirror must not stay there.
     """
     ref = _credential_doc(client, uid)
     result = True
@@ -364,8 +388,14 @@ def _sync(client, uid: str, mutate=None) -> tuple[dict, bool]:
         mutation = pending
 
         def transaction_body(transaction):
+            blocked = _in_deletion(client, uid, transaction, removal)
+            if blocked and mutation is not None:
+                raise CredentialStoreUnavailable('the account is in deletion')
             snapshot = ref.get(transaction=transaction)
             state = (snapshot.to_dict() or {}) if snapshot.exists else {}
+            seen['blocked'] = blocked
+            if blocked:
+                return state, True
             view = _redis_view(uid)
             changed = view.changed_fields(state)
             _adopt(state, view, changed)
@@ -398,13 +428,24 @@ def _sync(client, uid: str, mutate=None) -> tuple[dict, bool]:
         if mutation is not None:
             result = outcome
             pending = None  # committed (or refused); a retry only reconciles
+        if seen['blocked']:
+            return state, result
         if seen['changed']:
             _log('adopt', str(len(seen['changed'])))
         rev = int(state.get(REV_FIELD) or 0)
         view = seen['view']
-        if rev > view.stamp_rev and _mirror(uid, rev, view, state) < 0:
-            _log('mirror_conflict')
-            continue
+        if rev > view.stamp_rev:
+            if _mirror(uid, rev, view, state) < 0:
+                _log('mirror_conflict')
+                continue
+            try:
+                blocked = _in_deletion(client, uid, removal=removal)
+            except Exception as e:
+                _log('read_error', type(e).__name__)
+                blocked = True
+            if blocked:
+                _drop_mirror(uid)
+                raise CredentialStoreUnavailable('the account is in deletion, or its state is unreadable')
         return state, result
     raise CredentialStoreUnavailable('redis mirror kept changing')
 
@@ -481,7 +522,7 @@ def _load_state(uid: str, fail_closed: bool = False) -> dict | None:
         return None
 
 
-def _write_state(uid: str, mutate, legacy_write) -> bool:
+def _write_state(uid: str, mutate, legacy_write, removal: bool = False) -> bool:
     """Apply `mutate(state)` (False aborts) to Firestore and mirror it, or run the legacy write."""
     mode = _store_mode()
     if mode == 'redis':
@@ -499,11 +540,13 @@ def _write_state(uid: str, mutate, legacy_write) -> bool:
             raise CredentialStoreUnavailable('firestore is not configured')
         return legacy_write()
     if mode == 'dual':
-        _, result = _sync(client, uid, mutate)
+        _, result = _sync(client, uid, mutate, removal)
         return result
     ref = _credential_doc(client, uid)
 
     def transaction_body(transaction):
+        if _in_deletion(client, uid, transaction, removal):
+            raise CredentialStoreUnavailable('the account is in deletion')
         snapshot = ref.get(transaction=transaction)
         state = (snapshot.to_dict() or {}) if snapshot.exists else {}
         if mutate(state) is False:
@@ -647,7 +690,7 @@ def remove_zapier_subscribes(uid: str, target_url: str):
         r.srem(f'zapier_subscribes:{uid}', target_url)
         return True
 
-    _write_state(uid, mutate, legacy)
+    _write_state(uid, mutate, legacy, removal=True)
 
 
 # **********************************************************

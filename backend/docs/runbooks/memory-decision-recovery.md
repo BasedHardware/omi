@@ -229,7 +229,7 @@ After deployment acceptance and separate operator authorization:
    the same deletion fences. Live external TTL configuration could change
    physical recoverability and remains unverified.
 
-Sizing from the **supplied** 1,743/163,588 owner sample: 441 decisionless rows
+Sizing from the **supplied** sample of about 1% of owners: 441 decisionless rows
 across 10-19..10-22 projects to roughly **41,400 rows**. This is a user-clustered
 rough extrapolation, not a measured fleet count or confidence interval. At 25
 items/batch its ideal packing lower bound is ~1,656 model batches; batching must
