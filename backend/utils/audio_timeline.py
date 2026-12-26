@@ -111,7 +111,7 @@ def segment_wall_window(conversation: Mapping, start: float, end: float) -> Opti
     return (started + start_f, started + end_f)
 
 
-def _validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tuple[float, float]]]:
+def validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tuple[float, float]]]:
     """Union-merge the validated ``chunk_spans`` of every audio file.
 
     Returns None when no file carries spans (legacy lists) or any span is
@@ -147,7 +147,7 @@ def _validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tup
 
 def windows_covered(audio_files: Optional[Sequence], windows: Sequence[Tuple[float, float]]) -> Optional[bool]:
     """``covered_window`` for every window, validating the spans once. None: no valid spans, so nothing is known."""
-    spans = _validated_chunk_spans(audio_files)
+    spans = validated_chunk_spans(audio_files)
     if spans is None:
         return None
     starts = [start for start, _ in spans]
@@ -169,7 +169,7 @@ def covered_window(
     """
     if abs_end <= abs_start:
         return False
-    spans = _validated_chunk_spans(audio_files)
+    spans = validated_chunk_spans(audio_files)
     if spans is None:
         return False
     remaining_start, remaining_end = abs_start, abs_end
@@ -203,7 +203,7 @@ def coverage_outcome(conversation: Mapping, start: float, end: float) -> Coverag
         return 'no_audio'
     if not audio_files:
         return 'pending_upload'
-    spans = _validated_chunk_spans(audio_files)
+    spans = validated_chunk_spans(audio_files)
     if spans is None:
         return 'unsupported'
     abs_start, abs_end = window

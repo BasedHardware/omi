@@ -21383,6 +21383,18 @@
             "title": "End Time",
             "type": "string"
           },
+          "end_time_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End as the calendar holds it, with its own UTC offset; null for all-day events",
+            "title": "End Time Local"
+          },
           "event_id": {
             "description": "Google Calendar event ID",
             "title": "Event Id",
@@ -21411,6 +21423,18 @@
             "format": "date-time",
             "title": "Start Time",
             "type": "string"
+          },
+          "start_time_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start as the calendar holds it, with its own UTC offset; null for all-day events",
+            "title": "Start Time Local"
           },
           "title": {
             "description": "Event title/summary",
