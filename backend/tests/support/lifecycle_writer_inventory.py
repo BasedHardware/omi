@@ -4601,32 +4601,6 @@ FIELD_SITES = {
             ('processing_state', 'processing_statuses', 'required', 'status', 'tier'),
         ),
     ],
-    'utils/memory/decision_path_telemetry.py': [
-        (
-            'emit_memory_promotion_decision',
-            'status',
-            'status',
-            (
-                'aboutness',
-                'basis_for_memory',
-                'confidence',
-                'memory_id',
-                'reason_code',
-                'reconciliation',
-                'relationship_to_user',
-                'route',
-                'stage',
-                'status',
-                'uid',
-            ),
-        ),
-        (
-            'emit_memory_promotion_failure',
-            'status',
-            'status',
-            ('memory_id', 'reason_code', 'route', 'stage', 'status', 'uid'),
-        ),
-    ],
     'utils/memory/legacy_backfill.py': [
         (
             '_apply_one_legacy_row',

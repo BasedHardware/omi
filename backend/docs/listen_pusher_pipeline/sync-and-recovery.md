@@ -16,8 +16,6 @@ the GPU language barrier and fenced recovery path. Ledger custody and duplicate
 fences are unchanged. Live vendor retirement still requires its separate
 language-quality and durable capture eligibility checks.
 
-Prepare draining/dark env sets with `scripts.rollout.legacy_env`, which forces
-`BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED=false` on each Cloud Run entry.
 Serve the cohort-aware implementation everywhere before setting a partial
 mode/percent; rollback remains a single `legacy_sync=on` write. Operational
 preconditions and the C9 holds are in [the legacy-dark runbook](../runbooks/legacy-dark.md).
@@ -580,10 +578,6 @@ or out-of-range values preserve 86400. Neither rewrites existing Redis entries, 
 Backfill ownership and expired-head retirement are defined in [the two-lane runbook](../runbooks/sync-two-lane.md#expired-head-retirement-train-1). Under `SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM`, Redis-absent unbound waiting work is retired transactionally before dispatch, with a bounded loop and a per-job run lock. Dispatching owners are reconciled under the same guard; running/bound work remains protected. Retirement emits `sync_backfill_expired_retired` and never counts as completed transcription or deletes client audio. Flutter/macOS retain queued WAL audio for completion or 404-triggered re-upload.
 
 Backfill admission transactionally creates or repairs its sequencer owner. Completion and retirement transactionally park empty owners outside the hot reconcile query while retaining their fencing epochs; admission wakes them atomically. The bounded pending reconcile scan self-heals legacy missing owners over a configurable window (default 30 minutes), honors the staggered deadline before claiming or retiring waiting work, and meters `sync_backfill_owner_repaired`. The operator-only dry-run/apply procedure is in [backfill owner repair](../runbooks/sync-two-lane.md#backfill-owner-repair).
-
-### Bounded backfill preparation
-
-The per-owner sequencer can warm a bounded prefix of staged-audio downloads while its head runs. Execution remains serial, including adjacent recordings, assignment, merge and billing. `SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED=off` stops preparation and ignores cached bytes; the default width is 2 only with at least 8 pending jobs. Generation validation protects deletion and replacement. Queue limits and backfill maxScale are unchanged. Bounds, fairness and throughput limits are in [bounded owner preparation](../runbooks/sync-owner-concurrency.md).
 
 ### Sync VAD segment cache
 
