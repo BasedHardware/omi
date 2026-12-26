@@ -175,7 +175,7 @@ scripts/with-postgres.sh scripts/with-redis.sh scripts/with-firestore.sh go test
   The durable path skips the legacy batch digest ledger in `routers/pusher.py:1003`.
   Both engines treat an overlap outside the open window as unverified in this mode.
 * Before any traffic, size the termination budget for up to 230 s in the hook
-  plus SIGTERM and worker cleanup. The current chart budgets only 5 s for the hook.
+  plus SIGTERM and worker cleanup.
   The load balancer must retain removed connections across that window.
   Keep Python projection repair and backend-sync available. Neither a shutdown nor
   an exhausted readback schedule guarantees a retry after a later repair. The three
