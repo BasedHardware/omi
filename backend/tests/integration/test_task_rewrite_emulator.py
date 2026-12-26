@@ -697,3 +697,15 @@ def test_a_manual_merge_keeps_only_the_newest_removals_and_uses_them_in_its_note
     action_item_refresh.reconcile(person.uid, target.id, items, expected_revision=None, merged=True)
     assert not person.said()
     assert task in target.get().to_dict()['action_item_refresh']['removed']
+
+
+def test_a_rewrite_never_redelivers_the_survivor_of_a_hidden_copy(person):
+    person.notes('Buy paint')
+    _merge_source(person, 'source', 'copy', 'Buy paint', deleted=True, smart_merge={'survivor_id': 'c'})
+    action_item_refresh.reconcile(person.uid, 'c', [], expected_revision=None, donor_id='source')
+    before = person.rows()
+    assert before['copy']['deleted']
+    writer.upsert_action_item_vectors_batch.reset_mock()
+    person.notes('Buy paint')
+    assert person.rows() == before
+    writer.upsert_action_item_vectors_batch.assert_not_called()
