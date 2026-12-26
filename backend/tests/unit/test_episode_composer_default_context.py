@@ -595,8 +595,9 @@ def test_a_deleted_conversation_gives_no_title_task_or_loop_while_its_row_still_
 def test_a_task_accepted_from_a_suggestion_of_a_deleted_conversation_is_left_out(store):
     client, rows, _ = store
     populate(rows)
-    task = next(row for key, row in rows.items() if key[2:3] == ('action_items',) and row.get('person_id') == 'p1')
-    task.pop('conversation_id', None)
+    task = rows[path('action_items', 'action')]
+    del task['conversation_id']
+    task['person_id'] = 'p1'
     task['provenance'] = [{'kind': 'memory_item', 'id': 'gone'}, {'kind': 'conversation', 'id': 'other'}]
     found = sources.actions(UID, ['p1'], [], [], budget(), firestore_client=client)
     assert task['description'] in [row['description'] for row in found]

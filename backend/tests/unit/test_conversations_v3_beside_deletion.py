@@ -1218,8 +1218,10 @@ async def test_a_recording_without_room_for_the_deleted_time_is_counted_and_the_
         return UNREAD in row and bool(row.get('transcript_segments'))  # measured with everything that is stored
 
     world.monkeypatch.setattr('database.conversation_headroom.needs_space', full)
-    world.delete('gone')
+    client = world.firestore()
+    world.delete('gone', client=client)
     assert UNREAD not in world.recordings['mac'] and ('mac', RESERVE) in asked and fallbacks == ['hidden']
+    assert marker(client)[UNCHECKED]['left'] == ['kept'], 'another look may find room'
     world.notes()
     assert world.shown() == ('', '') and not world.leaks() and not world.cards['kept'][CLEAN_OF]
 
@@ -1801,13 +1803,28 @@ async def test_only_the_same_words_at_the_same_time_are_one_line(world, start, e
 
 
 async def test_a_line_without_room_for_its_mark_still_goes_and_is_counted(world, fallbacks):
-    two_devices(world, (45, 50, f'and the {SECRET} too'), (51, 95, OWN), title=f'The {SECRET}')
+    earlier = {'conversation_id': 'earlier', 'start': at(60), 'end': at(61)}
+    lines = (45, 50, f'and the {SECRET} too'), (51, 95, OWN)
+    two_devices(world, *lines, title=f'The {SECRET}', **{UNMARKED: [earlier]})
     world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
     client = world.firestore()
     world.delete('gone', client=client)
-    assert not world.leaks() and fallbacks == ['hidden']
-    assert world.cards['kept'][UNMARKED] == [{'conversation_id': 'gone', 'start': at(45), 'end': at(50)}]
+    assert not world.leaks() and fallbacks == ['hidden'] and world.indexed == ['kept']
+    assert world.cards['kept'][UNMARKED] == [earlier, {'conversation_id': 'gone', 'start': at(45), 'end': at(50)}]
     assert UNCHECKED not in marker(client), 'without the words another look finds nothing'
+
+
+async def test_a_line_without_room_is_woken_when_the_deletion_ended_first(world):
+    two_devices(world, (45, 50, f'and the {SECRET} too'), (51, 95, OWN), title=f'The {SECRET}')
+    world.monkeypatch.setattr('database.conversation_headroom.needs_space', lambda row, *_: UNREAD_LINES in row)
+    client, late = world.firestore(), []
+    with world.monkeypatch.context() as patch:
+        patch.setattr(beside, '_go_on', lambda work, wait: late.append(work) or True)
+        world.commit_deletion('gone', client)
+    world.erase('gone', client)
+    assert not world.wakes
+    late[0]()
+    assert world.wakes == ['beside_deletion']
 
 
 @pytest.mark.parametrize('looks', [0, 1, 5])
