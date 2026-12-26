@@ -167,7 +167,7 @@ func TestSessionAudioOwnsOnlyItsOwnTranscribedPieces(t *testing.T) {
 		}
 		return key
 	}
-	failed, blocked := strings.Repeat("0", 64), f.add("bss_a", "a", 200, 3)
+	failed, blocked := strings.Repeat("0", 64), f.add(200, 3)
 	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at) VALUES ('owner',$1,'bss_a',1,2,'failed',now())`, failed)
 	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"phone_retry_blocked":true}' WHERE chunk_key=$1`, blocked)
 	owned := func(uid string, keys ...string) bool {
@@ -266,12 +266,12 @@ func (f sessionAudioFixture) publish(id string, revision int64) {
 }
 
 // add settles one more transcribed piece, captured at start, in the given revision.
-func (f sessionAudioFixture) add(id, key string, start, revision int) string {
+func (f sessionAudioFixture) add(start, revision int) string {
 	f.t.Helper()
-	key = strings.Repeat(key, 64)
+	key := strings.Repeat("a", 64)
 	f.exec(`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,settled_at,object_uri,object_generation,metadata,result,speech_seconds,result_revision)
-		VALUES ('owner',$1,$2,$3::int,$3::int+2,'complete',now(),'gs://bucket/late',7,'{"privacy_generation":2,"source":"omi","language":"en"}',$4::jsonb,1,$5)`,
-		key, id, start, audioFixtureResult, revision)
+		VALUES ('owner',$1,'bss_a',$2::int,$2::int+2,'complete',now(),'gs://bucket/late',7,'{"privacy_generation":2,"source":"omi","language":"en"}',$3::jsonb,1,$4)`,
+		key, start, audioFixtureResult, revision)
 	return key
 }
 
@@ -334,7 +334,7 @@ func TestOneSaveIsOutAtATimeAndTheNextTakesWhatWasPublishedMeanwhile(t *testing.
 	}
 	first := f.unsaved()
 	// Three publications while the save runs ask for nothing.
-	late := f.add("bss_a", "a", 40, 5) // Captured before the first piece, finished after it.
+	late := f.add(40, 5) // Captured before the first piece, finished after it.
 	f.publish("bss_a", 5)
 	f.publish("bss_a", 6)
 	f.publish("bss_a", 7)
@@ -441,7 +441,7 @@ func TestOnlySomeStatesAreLookedAtAgain(t *testing.T) {
 func TestAnUnpublishedPieceIsNotListed(t *testing.T) {
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 1)
-	key := f.add("bss_a", "a", 200, 4) // Settled after revision 3 was published.
+	key := f.add(200, 4) // Settled after revision 3 was published.
 	if got := f.unsaved(); len(got) != 1 || got[0] == key {
 		t.Fatalf("unsaved = %v", got)
 	}
@@ -463,7 +463,8 @@ func TestSwitchedOffPiecesStayOwedUntilItIsOnAgain(t *testing.T) {
 	})
 	f.publish("bss_a", 4)
 	f.publish("bss_deleted", 4)
-	f.exec("UPDATE sessions SET deleted_at=now() WHERE session_id='bss_deleted'")
+	f.exec("UPDATE sessions SET deleted_at=now(),last_result_at=now()-interval '5 days' WHERE session_id='bss_deleted'")
+	f.exec("UPDATE sessions SET last_result_at=now()-interval '25 hours' WHERE session_id='bss_a'")
 	tick := func() {
 		t.Helper()
 		if err := runtime.saveAudio(t.Context()); err != nil {
@@ -475,6 +476,10 @@ func TestSwitchedOffPiecesStayOwedUntilItIsOnAgain(t *testing.T) {
 		t.Fatalf("switched off: sent = %+v", sent)
 	}
 	checkGauge(t, runtime.audio.owed, 1)
+	var age dto.Metric
+	if err := runtime.audio.oldest.Write(&age); err != nil || age.GetGauge().GetValue() < 90000 || age.GetGauge().GetValue() > 90100 {
+		t.Fatalf("oldest owed age = %v, %v", age.GetGauge().GetValue(), err)
+	}
 	runtime.audio.on, f.s.Audio = true, runtime.audio
 	tick()
 	if len(sent) != 1 || sent[0].ID != "bss_a" || sent[0].Revision != 4 {
@@ -483,4 +488,5 @@ func TestSwitchedOffPiecesStayOwedUntilItIsOnAgain(t *testing.T) {
 	f.settle("saved", true, f.unsaved()...)
 	tick()
 	checkGauge(t, runtime.audio.owed, 0)
+	checkGauge(t, runtime.audio.oldest, 0)
 }

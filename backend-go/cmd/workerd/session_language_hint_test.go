@@ -179,3 +179,66 @@ func TestVendorSendsNothingForADeletingOwner(t *testing.T) {
 		}
 	}
 }
+
+// One vendor reply counts once, by the chunk's requested language. Every series is
+// registered at zero, because the exporter drops a series' first sample.
+func TestVendorReplyCountsReportedLanguage(t *testing.T) {
+	ctx := t.Context()
+	store, _, pool, q := openSessionHTTPTestStores(t)
+	registry := prometheus.NewRegistry()
+	gpu := sessionGPU{store: store, queue: q, logger: slog.New(slog.DiscardHandler), language: newLanguageGate(&fakePrefs{}, registry)}
+	if got := languageReplies(t, registry); len(got) != 2*3*len(speech.CountedLanguages()) {
+		t.Fatalf("registered series = %d", len(got))
+	}
+	seedVendorWork(t, &gpu, []session.Route{session.Modulate})
+	if _, err := pool.Exec(ctx, `UPDATE session_chunks SET metadata=metadata||'{"language":"iw"}'::jsonb`); err != nil {
+		t.Fatal(err)
+	}
+	var group sync.WaitGroup
+	claimed, err := gpu.startVendor(ctx, session.Modulate, arabicVendor{}, make(chan struct{}, 1), &group)
+	group.Wait()
+	if !claimed || err != nil {
+		t.Fatalf("claim %t: %v", claimed, err)
+	}
+	for series, count := range languageReplies(t, registry) {
+		want := 0.0
+		if series == "he/other/modulate" {
+			want = 1
+		}
+		if count != want {
+			t.Errorf("%s = %v, want %v", series, count, want)
+		}
+	}
+	// Automatic and batch-Parakeet languages ask for nothing to compare.
+	for _, language := range []string{"", "multi", "en"} {
+		gpu.language.reply(session.Soniox, language, []speech.Utterance{{Text: "word", Language: "en"}})
+	}
+	if got := languageReplies(t, registry); len(got) != 2*3*len(speech.CountedLanguages()) {
+		t.Fatalf("series after uncounted languages = %d", len(got))
+	}
+}
+
+type arabicVendor struct{}
+
+func (arabicVendor) SendReserved(context.Context, queue.Admitting, speech.Request) (speech.Transcript, error) {
+	return speech.Transcript{Language: "ar", Utterances: []speech.Utterance{{Text: "word", Start: .1, End: .5, Language: "ar"}}}, nil
+}
+
+func languageReplies(t *testing.T, registry *prometheus.Registry) map[string]float64 {
+	t.Helper()
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != "omi_batch_pipeline_vendor_language_total" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := metric.GetLabel() // sorted by name: language, outcome, provider
+			out[labels[0].GetValue()+"/"+labels[1].GetValue()+"/"+labels[2].GetValue()] = metric.GetCounter().GetValue()
+		}
+	}
+	return out
+}

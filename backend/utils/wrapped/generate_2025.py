@@ -407,7 +407,7 @@ Pick something genuinely funny and retell it in an entertaining way. Make the us
             content = content.split("```")[1].split("```")[0].strip()
 
         result = json.loads(content)
-        logger.warning(f"[Wrapped]     - Successfully parsed funniest event: {result.get('title', 'Unknown')}")
+        logger.info("[Wrapped]     - Successfully parsed funniest event")
         return result
 
     except Exception as e:
@@ -467,7 +467,7 @@ Frame it in a lighthearted, relatable way - we've all been there! Make it funny 
             content = content.split("```")[1].split("```")[0].strip()
 
         result = json.loads(content)
-        logger.warning(f"[Wrapped]     - Successfully parsed embarrassing event: {result.get('title', 'Unknown')}")
+        logger.info("[Wrapped]     - Successfully parsed embarrassing event")
         return result
 
     except Exception as e:
@@ -610,7 +610,7 @@ Be specific with actual names. If something isn't clearly mentioned, make your b
             loaded = cast(Any, loaded[0])
         result = cast(Dict[str, Any], loaded)
 
-        logger.info(f"[Wrapped]     - Obsessions found: {result}")
+        logger.info(f"[Wrapped]     - Obsessions found: {len(result)}")
         return result
 
     except Exception as e:
@@ -667,7 +667,7 @@ Include a mix of movies they mentioned AND movies that match their vibe/interest
             return cast(List[str], loaded)[:5]
         result = cast(Dict[str, Any], loaded)
         movies = cast(List[str], result.get("movies", []))
-        logger.info(f"[Wrapped]     - Movie recommendations: {movies}")
+        logger.info(f"[Wrapped]     - Movie recommendations: {len(movies)}")
         return movies[:5]
 
     except Exception as e:
@@ -820,7 +820,6 @@ def generate_wrapped_2025(uid: str, year: int = 2025):
         logger.info(f"[Wrapped] Step 3 complete: Statistics computed (took {time.time() - step_start:.2f}s)")
         logger.info(f"[Wrapped]   - Total hours: {result.get('total_time_hours', 0)}")
         logger.info(f"[Wrapped]   - Top categories: {result.get('top_categories', [])}")
-        logger.info(f"[Wrapped]   - Signature phrase: {result.get('signature_phrase', {})}")
 
         # Step 4: Determine decision style with Gemini
         step_start = time.time()
@@ -850,13 +849,6 @@ def generate_wrapped_2025(uid: str, year: int = 2025):
         memorable_days = _analyze_memorable_days_with_llm(conversations) or {}
         result["memorable_days"] = memorable_days
         logger.info(f"[Wrapped] Step 6 complete: Memorable days analyzed (took {time.time() - step_start:.2f}s)")
-        logger.info(f"[Wrapped]   - Most fun day: {(memorable_days.get('most_fun_day') or {}).get('title', 'N/A')}")
-        logger.info(
-            f"[Wrapped]   - Most productive day: {(memorable_days.get('most_productive_day') or {}).get('title', 'N/A')}"
-        )
-        logger.info(
-            f"[Wrapped]   - Most stressful day: {(memorable_days.get('most_stressful_day') or {}).get('title', 'N/A')}"
-        )
 
         # Step 7: Find funniest event with Gemini
         step_start = time.time()
@@ -866,7 +858,6 @@ def generate_wrapped_2025(uid: str, year: int = 2025):
         funniest_event = _find_funniest_event_with_llm(conversations)
         result["funniest_event"] = funniest_event
         logger.info(f"[Wrapped] Step 7 complete: Funniest event found (took {time.time() - step_start:.2f}s)")
-        logger.info(f"[Wrapped]   - Funniest: {funniest_event.get('title', 'N/A')}")
 
         # Step 8: Find most embarrassing event with Gemini
         step_start = time.time()
@@ -876,7 +867,6 @@ def generate_wrapped_2025(uid: str, year: int = 2025):
         embarrassing_event = _find_most_embarrassing_event_with_llm(conversations)
         result["most_embarrassing_event"] = embarrassing_event
         logger.info(f"[Wrapped] Step 8 complete: Embarrassing event found (took {time.time() - step_start:.2f}s)")
-        logger.info(f"[Wrapped]   - Most embarrassing: {embarrassing_event.get('title', 'N/A')}")
 
         # Step 9: Find top buddies with Gemini
         step_start = time.time()
@@ -896,7 +886,6 @@ def generate_wrapped_2025(uid: str, year: int = 2025):
         obsessions = _find_obsessions_with_llm(conversations)
         result["obsessions"] = obsessions
         logger.info(f"[Wrapped] Step 10 complete: Obsessions found (took {time.time() - step_start:.2f}s)")
-        logger.info(f"[Wrapped]   - Obsessions: {obsessions}")
 
         # Step 11: Find movie recommendations
         step_start = time.time()
@@ -906,7 +895,6 @@ def generate_wrapped_2025(uid: str, year: int = 2025):
         movie_recs = _find_movie_recommendations_with_llm(conversations)
         result["movie_recommendations"] = movie_recs
         logger.info(f"[Wrapped] Step 11 complete: Movie recommendations found (took {time.time() - step_start:.2f}s)")
-        logger.info(f"[Wrapped]   - Movies: {movie_recs}")
 
         # Step 12: Find struggles and wins
         step_start = time.time()

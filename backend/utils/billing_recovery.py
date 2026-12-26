@@ -4,8 +4,8 @@ The webhook deliberately projects a past_due subscription to Basic
 (utils/subscription_state_machine.py), so the stored plan alone cannot say why a
 payer is on Free. This module reads Stripe for that one case and reports a
 PaymentIssue only when the stored subscription is past_due or unpaid, the user
-did not choose to cancel, and its latest cycle invoice is open with money due.
-Two kinds: ``renewal_declined`` (a paid period's renewal failed) and
+did not choose to cancel, and its latest renewal invoice is open with money due.
+Two kinds: ``renewal_declined`` (a paid period's renewal, or the plan switch scheduled for that date, failed) and
 ``trial_charge_declined`` (the first charge after a free trial failed). It never
 writes, never charges and never returns a payment URL: the client opens a
 Stripe-hosted page through POST /v1/payments/customer-portal. A declined yearly
@@ -99,6 +99,16 @@ def notification_copy(issue: PaymentIssue) -> tuple[str, str]:
     return PAYMENT_RECOVERY_NOTIFICATION_TITLE, PAYMENT_RECOVERY_NOTIFICATION_BODY
 
 
+def _renewal_invoice(subscription: Mapping[str, Any], invoice: Mapping[str, Any]) -> bool:
+    """A normal renewal, or the first charge of a plan switch scheduled for the renewal date.
+
+    Stripe labels the switch charge ``subscription_update``, like an immediate plan change;
+    only a scheduled switch has a schedule attached.
+    """
+    reason = invoice.get('billing_reason')
+    return reason == 'subscription_cycle' or (reason == 'subscription_update' and bool(subscription.get('schedule')))
+
+
 def payment_issue_from_stripe(
     uid: str, subscription: Mapping[str, Any], invoice: Optional[Mapping[str, Any]]
 ) -> Optional[PaymentIssue]:
@@ -126,7 +136,7 @@ def payment_issue_from_stripe(
         return None
     if not invoice or invoice.get('status') != 'open' or not invoice.get('attempted'):
         return None
-    if invoice.get('billing_reason') != 'subscription_cycle':
+    if not _renewal_invoice(subscription, invoice):
         return None
     if (invoice.get('amount_remaining') or 0) <= 0:
         return None

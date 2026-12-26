@@ -143,6 +143,8 @@ def test_audit_is_written_once_inside_the_absorb_transaction(world, recorded, re
     assert [path for txn, path in reads if txn is absorb] == [
         ('users', UID, 'conversations', 'p'),
         ('users', UID, 'conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'p'),
         MARKER,
         GATE,
     ]
@@ -372,6 +374,8 @@ def test_flag_off_is_the_pre_audit_absorb(world, recorded, reads, monkeypatch, r
     assert [path for txn, path in reads if txn is absorb] == [
         ('users', UID, 'conversations', 'p'),
         ('users', UID, 'conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'p'),
     ]
     assert not any(key[:3] == ('users', UID, 'smart_merge_audit') for key in world.store.rows)
     assert recorded.audit == ['disabled']

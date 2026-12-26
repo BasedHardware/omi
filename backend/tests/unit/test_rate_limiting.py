@@ -672,6 +672,7 @@ class TestRouterPolicyMapping(unittest.TestCase):
             "speaker_tag_prompts:list",
             "speaker_tag_prompts:clip",
             "speaker_tag_prompts:answer",
+            "users:lead_agent_test",
         ]
         for policy in used_policies:
             self.assertIn(policy, RATE_POLICIES, f"Policy '{policy}' used in router but missing from config")
@@ -698,7 +699,11 @@ class TestRouterWiring(unittest.TestCase):
     def test_conversations_router_has_rate_limits(self):
         matches = self._grep_file("routers/conversations.py", r"with_rate_limit.*conversations:")
         self.assertEqual(len(matches), 5, f"conversations.py expected 5 standard rate limits, got {len(matches)}")
-        self.assertEqual(len(self._grep_file("routers/conversations.py", r"Depends\(_reserve_reprocess_slot\)")), 1)
+        self.assertEqual(
+            len(self._grep_file("routers/conversations.py", r"Depends\(_reserve_reprocess_slot\)")),
+            2,
+            "both /reprocess and /reprocess/stream reserve the same reprocess slot",
+        )
         self.assertEqual(
             len(
                 self._grep_file(
@@ -913,9 +918,9 @@ class TestRouterWiring(unittest.TestCase):
 
     def test_memories_router_has_rate_limits(self):
         matches = self._grep_file("routers/memories.py", r"with_rate_limit.*memories:")
-        # extract, create, batch, 3 review (list/get/resolve), delete, delete_all, delete_batch,
-        # 6 modify (review/edit/visibility/baseline/read/revert) = 15
-        self.assertEqual(len(matches), 15, f"memories.py expected 15 rate limits, got {len(matches)}")
+        # extract, create, batch, 2 review (list/resolve), delete, delete_all, delete_batch,
+        # 6 modify (review/edit/visibility/baseline/read/revert) = 14
+        self.assertEqual(len(matches), 14, f"memories.py expected 14 rate limits, got {len(matches)}")
 
     def test_memories_create_endpoint_rate_limited(self):
         matches = self._grep_file("routers/memories.py", r"with_rate_limit.*memories:create")

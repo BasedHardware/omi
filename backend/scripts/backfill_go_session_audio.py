@@ -16,7 +16,7 @@ Input is a JSON-lines file of {"uid": ..., "session": ...}, kept private. Worker
     SELECT s.uid, s.session_id AS session FROM sessions s JOIN session_chunks c USING (uid, session_id)
     WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS NOT NULL AND s.flushed > 0
       AND s.audio_retry_at IS NULL AND c.state='complete' AND c.object_uri IS NOT NULL
-      AND (c.audio_state IS NULL OR c.audio_state = 'row_sync_off')
+      AND (c.audio_state IS NULL OR c.audio_state IN ('row_sync_off', 'conflict'))
     GROUP BY 1, 2 ORDER BY min(c.received_at)
 
 Oldest audio first: a staged piece expires 14 days after it arrived.
@@ -26,7 +26,7 @@ estimate of the Firestore reads a dry run or ``--apply`` of the same file would 
 
 ``--apply`` refuses to start until a dry run's output (``--dry-run-report``) shows no piece that would keep no
 saved copy and that the operator has not explained (``--explained N``): ``no_retained_text``, because none of its
-text is in the conversation, or ``conflict``, because its name holds other audio.
+text is in the conversation, or ``conflict``, because other audio holds every name within 5 ms.
 
 ``--apply`` starts at most 25 sessions a minute and stops once 100 of them ended still owed or in error, which it
 reports as ``stopped``: find the reason before running it again. Run one copy at a time.

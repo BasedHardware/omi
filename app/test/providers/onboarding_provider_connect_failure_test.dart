@@ -1,14 +1,17 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart' show releaseAccessory;
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
@@ -52,6 +55,25 @@ class _Link extends DeviceTransport {
   Future<void> dispose() => _states.close();
 }
 
+/// The app's device state, as far as a connect sets it.
+class _Devices extends ChangeNotifier implements DeviceProvider {
+  @override
+  BtDevice? connectedDevice;
+  @override
+  bool isConnected = false;
+  @override
+  int get batteryLevel => -1;
+  @override
+  Future<void> setConnectedDevice(BtDevice? device) async => connectedDevice = device;
+  @override
+  void setIsConnected(bool value) => isConnected = value;
+  @override
+  Future<void> scanAndConnectToDevice() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 void main() {
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -93,6 +115,63 @@ void main() {
 
       // notifyError stores the code on MessageNotifierMixin.error for FoundDevices to display.
       expect(provider.error, 'DEVICE_CONNECT_FAILED');
+    });
+
+    test('refusing the Android window is an answer: no dialog asks to pair again', () async {
+      const requests = 'dev.flutter.pigeon.omi_pigeon.BleHostApi';
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final asked = <Object?>[];
+      messenger.setMockMessageHandler('$requests.stopScan', (_) async {
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]);
+      });
+      messenger.setMockMessageHandler('$requests.requestCompanionDeviceAssociation', (message) async {
+        asked.addAll(BleHostApi.pigeonChannelCodec.decodeMessage(message)! as List<Object?>);
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>['']);
+      });
+      addTearDown(() {
+        messenger.setMockMessageHandler('$requests.stopScan', null);
+        messenger.setMockMessageHandler('$requests.requestCompanionDeviceAssociation', null);
+      });
+      expect(SharedPreferencesUtil().companionAssociationPrompted, isFalse);
+
+      await OnboardingProvider().askCompanionAssociation('AA:BB:CC:DD:EE:01');
+
+      expect(asked, ['AA:BB:CC:DD:EE:01']);
+      expect(SharedPreferencesUtil().companionAssociationPrompted, isTrue);
+    });
+
+    test('an Omi that just connected is not given back to iOS while it is being saved', () async {
+      const id = 'A1B2C3D4-0000-4000-8000-000000000001';
+      final picked = BtDevice(
+          id: id, name: 'Omi', type: DeviceType.friendPendant, rssi: 0, locator: DeviceLocator.bluetooth(deviceId: id));
+      final givenBack = <Object?>[];
+      final previous = AccessorySetup.instance;
+      AccessorySetup.instance = AccessorySetup(
+        isIOS: true,
+        debugLog: (_) {},
+        invoke: (method, [arguments]) async {
+          if (method == 'remove') givenBack.add(arguments);
+          return method == 'isSupported' ? true : null;
+        },
+      );
+      DeviceConnectionFactory.debugTransportOverride = (device) => _Link(device.id, comesUp: true);
+      addTearDown(() {
+        AccessorySetup.instance = previous;
+        DeviceConnectionFactory.debugTransportOverride = null;
+      });
+
+      final provider = OnboardingProvider()..deviceProvider = _Devices();
+      final connect = provider.connectAuthorizedDevice(picked);
+      for (var i = 0; i < 300 && !provider.isSettlingConnection; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(provider.isSaving(picked), isTrue);
+      expect(provider.isSaving(_device(id: 'AA:BB:CC:DD:EE:05', name: 'Omi')), isFalse);
+
+      await releaseAccessory(picked, provider);
+      expect(givenBack, isEmpty);
+      expect(await connect, isTrue);
+      expect(SharedPreferencesUtil().btDevice.id, id);
     });
 
     test('a connect the pairing screen stopped ends quietly and can be tapped again', () async {

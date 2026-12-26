@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,12 +23,14 @@ from routers.listen.contracts import CustomSttMode, ListenRequest, ListenSession
 from routers.listen.conversations import LiveConversationController
 from routers.listen.receiver import ListenReceiver
 from routers.listen.runtime import ListenSessionRuntime
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_cap_hold_durability import fragment_sink  # noqa: F401
 from tests.unit.test_recording_sessions import recording_store  # noqa: F401
 from utils.observability import held_content
 from utils.sync import capture_deadline
 from utils.sync import live_cap_hold as live
 from utils.sync import live_cap_capture, live_cap_tail
+from utils.sync.live_cap_capacity import acquire as real_acquire, release as real_release
 from utils.sync.live_cap_codec import encode
 
 SILENCE = bytes(320)
@@ -341,3 +344,29 @@ async def test_quota_still_closes_on_real_capture(stream, monkeypatch):
     acquire.assert_called_once()
     assert stream.host.state.close_code == 1011
     assert stream.host.receiver.raw_archive.append.await_args.args[0] == SILENCE
+
+
+async def test_hour_of_legacy_silence_charges_real_bytes_and_keeps_later_speech(stream, monkeypatch):
+    # Shipped Windows builds send 10 ms of zeros every 15 s. 183 bytes is the Opus size measured above.
+    capacity, client = live.live_cap_capacity, StrictFirestore()
+    monkeypatch.setattr(capacity, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(capacity, 'external_write_fence', lambda *args, **kwargs: nullcontext())
+    monkeypatch.setattr(capacity, 'acquire', real_acquire)
+    monkeypatch.setattr(capacity, 'release', real_release)
+    monkeypatch.setattr(live, 'record_live_storage_quota_refusal', refusal := Mock())
+    monkeypatch.setattr(live, '_encode_audio', lambda uid, pcm, *_: pcm[:183])
+    monkeypatch.setattr(live, '_upload_audio', lambda uid, encoded, *_: {'audio_size': len(encoded) + 32})
+    month = datetime.fromtimestamp(START, timezone.utc).strftime('%Y-%m')
+    key = ('users', 'synthetic', 'stt_cap_live_storage', month)
+    # Room for two blocks only. A minute slot per beat would need four.
+    used = capacity.MAX_MONTHLY_BYTES - 2 * capacity.BLOCK_BYTES
+    client.rows[key] = {'bytes': used, 'chunks': 0}
+    hour = 3600
+    beats = [(t, SILENCE) for t in range(15, hour, 15)]
+    speech = [(hour + i / 10, b'\x01\x00' * 1600) for i in range(1, 61)]
+    groups = await stream.run(beats + speech)
+    assert groups == [0.01] * len(beats) + [6]
+    assert stream.host.state.close_code == 1000
+    refusal.assert_not_called()
+    files = sum(len(parts) for _, parts in stream.sealed)
+    assert client.rows[key] == {'bytes': used + files * (183 + 32), 'chunks': len(groups)}

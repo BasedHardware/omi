@@ -49,14 +49,40 @@ request to check again supplies no evidence for an amount, date or name. The
 serving agent's post-template instruction applies even when its base prompt is
 loaded remotely.
 
-Both legacy OpenAI and shaped chat runners share a turn-local evidence gate.
-After an explicit transcript read has been attempted, model follow-on text is
-withheld until the read registers a real source. With no evidence, the visible
-and persisted final reply uses the same fixed, honest unverified message. Tool
-continuations still run, so a later page can supply evidence and resume normal
-answers. The state contains a boolean only, is never persisted, and resets for
-each user turn. It does not claim to fact-check every generated statement when
-a model has not attempted transcript retrieval or has returned some evidence.
+Both legacy OpenAI and shaped chat runners, and the shaped budget synthesis,
+share one turn-local evidence gate (`utils/retrieval/transcript_recall.py`).
+After a literal transcript read misses, the final reply is one of these:
+
+- **Another read this turn showed the model a saved record** (conversations,
+  memories, tasks, daily recaps, screen activity, calendar or mail): the model's
+  own answer is sent. The miss alone does not discard it.
+- **Nothing was found:** model text is withheld. A tool-free call that receives
+  only the user's message returns one short "I couldn't find that" in the
+  language of the message. It never sees tool results or the withheld draft, and
+  a reply that is empty, too long or has a number the message did not is rejected.
+- **What was found may still carry removed text:** also withheld, with the same
+  not-found reply. `unknown_source` is a recap, memory or task that does not name
+  its source conversation, or a source that cannot be read. `blanked_line` is a
+  source conversation in which the user blanked a transcript line. Sources are
+  read only after a literal miss, and only for an answer that would be kept.
+- **That call fails, times out or is rejected:** the fixed English
+  `UNVERIFIED_TRANSCRIPT_ANSWER`, with `record_fallback`.
+
+Evidence is read from the turn's structured registries (`turn_refs`,
+`conversations_collected`, `evidence_references`), never from result text. The
+attached conversation is registered before any read and does not count. A new
+personal read tool must call `register_record_ref` for the records it shows (and
+`register_sources` for records made from conversations), or
+its results are treated as nothing found after a literal miss.
+
+`omi_chat_transcript_recall_miss_total{outcome}` counts the replies as
+`answered_other_evidence`, `honest_not_found`, `unknown_source`, `blanked_line`
+or `fixed_sentence`; it carries no text. Tool continuations still run, so a later page can supply evidence. The
+state is never persisted and resets for each user turn. The gate does not claim
+to fact-check every statement once some evidence was returned.
+
+Known limit: editing a transcript line does not rewrite the summary, memories,
+tasks or recap made from it, so chat can still read the earlier wording there.
 
 ## Verification checklist
 

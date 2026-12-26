@@ -66,10 +66,30 @@ func Rows(v any) ([]Doc, error) {
 	return out, nil
 }
 
+// PairingReadFields is what Quarantined reads, for queries that name their fields.
+func PairingReadFields() []string { return []string{"pre_pairing_quarantined", "home_hidden_reason"} }
+
 // Quarantined matches models.pre_pairing_quarantine.is_pre_pairing_quarantined.
 // Either marker alone excludes a conversation or recording from product reads.
 func Quarantined(d Doc) bool {
 	return d["pre_pairing_quarantined"] == true || d["home_hidden_reason"] == "pre_account_untrusted_capture"
+}
+
+// WithheldReadFields is what Withheld reads, for queries that name their fields.
+func WithheldReadFields() []string {
+	return append(PairingReadFields(), "hidden", "suppressed", "promotion")
+}
+
+// Withheld matches models.pre_pairing_quarantine.is_withheld: a stored row is marked or hidden, on
+// the row itself or, for a memory, under its promotion.
+func Withheld(d Doc) bool {
+	promotion, ok := d["promotion"].(Doc)
+	if !ok {
+		promotion = nil
+	}
+	return slices.ContainsFunc([]Doc{d, promotion}, func(part Doc) bool {
+		return Quarantined(part) || part["hidden"] == true || part["suppressed"] == true
+	})
 }
 
 // Active rejects locked, deleted or quarantined owners.

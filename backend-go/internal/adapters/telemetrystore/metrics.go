@@ -29,6 +29,7 @@ type peakKey struct{ owner, day string }
 // registry or a closed set of this unit; nothing a client sends becomes a label unchecked.
 type Metrics struct {
 	ingest, rejected, events, snapshots, passes, product *prometheus.CounterVec
+	fileReports, files, filePhones                       *prometheus.CounterVec
 	servedEmpty, homeSum, homeCount                      prometheus.Counter
 	histograms, backlog, ring                            map[string]buckets
 	bound                                                int
@@ -62,7 +63,7 @@ func NewMetrics(reg prometheus.Registerer, registry rules.FleetRegistry) (*Metri
 	m := &Metrics{peaks: map[peakKey]int{}, bound: seriesBound(registry)}
 	base := []string{"platform", "build_channel"}
 	ringDims := []string{"platform", "build_channel", "drain_cohort", "fw_band"}
-	var errs [9]error
+	var errs [12]error
 	m.ingest, errs[0] = counter(reg, "omi_client_telemetry_ingest_events_total",
 		"Complementary client-telemetry ingest outcomes. Accepted counters live in Firestore, not here.", "result")
 	m.rejected, errs[1] = counter(reg, "omi_client_telemetry_rejected_total", "Rejected fleet beacon requests.", "reason")
@@ -77,6 +78,12 @@ func NewMetrics(reg prometheus.Registerer, registry rules.FleetRegistry) (*Metri
 	m.histograms, errs[6] = bucketFamilies(reg, "", registry.Histograms, base...)
 	m.backlog, errs[7] = bucketFamilies(reg, "sync_backlog_", registry.Backlog.Amounts, "platform", "build_channel", "build_band")
 	m.ring, errs[8] = bucketFamilies(reg, "pendant_ring_", registry.Backlog.Observations, ringDims...)
+	m.fileReports, errs[9] = counter(reg, "omi_client_upload_files_reports_total",
+		"Phones that reported their refused recording files.", base...)
+	m.files, errs[10] = counter(reg, "omi_client_upload_files_total",
+		"Recording files reported by phones, by state.", "platform", "build_channel", "state")
+	m.filePhones, errs[11] = counter(reg, "omi_client_upload_files_phones_total",
+		"Phones that reported at least one recording file in a state.", "platform", "build_channel", "state")
 	m.servedEmpty = prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "omi_announcements_store_fault_served_empty_total",
 		Help: "Announcement lists answered empty because the store could not be read.",
@@ -114,7 +121,8 @@ func seriesBound(r rules.FleetRegistry) int {
 	bands := len(r.Backlog.Builds) + 2
 	ring := mobile * len(r.Backlog.DrainCohorts) * len(r.Backlog.FirmwareBands)
 	return pairs*base + perEdge(r.Histograms)*base + (perEdge(r.Backlog.Amounts)+1)*mobile*bands +
-		(perEdge(r.Backlog.Observations)+len(r.Backlog.PassOutcomes))*ring + len(rules.FleetReasons())
+		(perEdge(r.Backlog.Observations)+len(r.Backlog.PassOutcomes))*ring + len(rules.FleetReasons()) +
+		(2*len(r.Backlog.UploadFiles)+1)*mobile
 }
 
 // SeriesBound is the most fleet series this process can expose.
@@ -181,7 +189,22 @@ func (m *Metrics) FleetAccepted(summary rules.FleetSummary, buildBand string) {
 			m.passes.WithLabelValues(platform, channel, ring.DrainCohort, ring.FwBand, outcome).Add(count)
 		}
 	}
+	m.uploadFiles(summary.Backlog.UploadFiles, platform, channel)
 	m.snapshots.WithLabelValues(platform, channel, buildBand).Inc()
+}
+
+// uploadFiles counts one phone's refused recording files; nil means the phone did not report.
+func (m *Metrics) uploadFiles(files map[string]float64, platform, channel string) {
+	if files == nil {
+		return
+	}
+	m.fileReports.WithLabelValues(platform, channel).Inc()
+	for state, count := range files {
+		if count > 0 {
+			m.files.WithLabelValues(platform, channel, state).Add(count)
+			m.filePhones.WithLabelValues(platform, channel, state).Inc()
+		}
+	}
 }
 
 // HomeRows is observe_home_rows: the owner's peak for the UTC day of now, pod-local and at

@@ -793,6 +793,7 @@ WORKERD_HELM_FRAGMENTS = (
     '.metadata.uid == $r.uid and .metadata.generation == $r.generation',
     'jq -e --arg sha "$manifest_sha" \'.manifest_sha256 | test("^[0-9a-f]{64}$") and . == $sha\' <<< "$RECEIPT"',
     '--set migration.enabled=false --no-hooks',
+    '[[ "$RELEASE" != prod-omi-workerd ]] || values+=(--wait --timeout 5m)',
     "id: install\n        if: env.ACTION == 'install'",
     'kubectl -n "$NAMESPACE" wait --for=condition=complete "job/$job" --timeout=150s',
     "$RELEASE migration did not complete; the Deployment is unchanged.",
@@ -803,6 +804,10 @@ WORKERD_HELM_FRAGMENTS = (
     'helm -n "$NAMESPACE" rollback "$RELEASE" "$REVISION" --wait --timeout 5m',
     'check-intake-transition.sh "$ACTION" "$INTAKE_ROLLBACK_DISARMED" "$live_values" "$target_values"',
     'check-intake-transition.sh restore "" "$install_values" "$prior_values"',
+    # Both ways back to an earlier revision keep a setting changed outside Helm instead of overwriting it.
+    "if: env.ACTION == 'ledger' || inputs.mode == 'workerd-install' || inputs.mode == 'workerd-rollback'\n",
+    'python3 ledger-control/.github/scripts/workerd_restore.py "$RUNNER_TEMP/restore" | tee -a "$GITHUB_STEP_SUMMARY"',
+    'if [[ -d "$RUNNER_TEMP/restore" ]]; then',
     'if [[ "$REVISION" == 0 ]]; then',
     'if [[ "$ACTION" == install && "$image" != "$REPOSITORY@$WORKERD_DIGEST" ]]; then',
     '[[ "${ready%/*}" == "${ready#*/}" ]]',
@@ -852,6 +857,8 @@ def validate_workerd_helm_job(text: str) -> list[str]:
     for fragment in ("gcloud run", "--to-revisions", "update-traffic"):
         if fragment in job:
             errors.append(f"workerd helm must not touch Cloud Run: {fragment}")
+    if "--force" in job:
+        errors.append("workerd helm must not force over another field manager")
     return errors
 
 

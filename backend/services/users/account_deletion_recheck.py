@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import logging
 import os
+import re
 import time
 from typing import Any, Callable
 
@@ -17,6 +18,11 @@ from firebase_admin import auth as firebase_auth
 from config.llm_spend import pinecone_enabled
 from database import account_deletion_recheck as recheck_db
 from database import account_redis_keys
+from database.account_deletion_plugin_holdback import (
+    PluginHoldbackReadError,
+    log_plugin_holdback_unavailable,
+    verify_global_plugin_holdback_store,
+)
 from database.account_deletion_transitions import reopen_user_deletion_wipe
 from database import vector_db
 from database._client import get_data_plane_firestore_client
@@ -43,8 +49,11 @@ _GCS_LIST_TIMEOUT_SECONDS = 15.0
 _T7_PASS_BUDGET_SECONDS = 60.0
 # Shorter than the 3600s alert alignment window so an active overdue incident does not flap open/closed.
 _OVERDUE_SCAN_INTERVAL_SECONDS = 3000.0
+_HOLDBACK_HEALTH_SCAN_INTERVAL_SECONDS = 3000.0
+_HOLDBACK_HEALTH_FLEET_COOLDOWN_PREFIX = 'omi:account_deletion:plugin_holdback_health:cooldown'
 _RECHECK_STALLED_AFTER = timedelta(days=2)
 _last_overdue_scan_at: float | None = None
+_last_holdback_health_scan_at: float | None = None
 
 
 def _offline() -> bool:
@@ -138,6 +147,24 @@ def _check_vectors(uid: str, *, sleep: Callable[[float], None] = time.sleep) -> 
     return sorted(hits)
 
 
+def _check_search_indexes(uid: str) -> tuple[list[str], list[str]]:
+    """The indexes that still answer for this owner, and the ones that could not be asked."""
+    if _offline():
+        return [], []
+    from utils.conversations.typesense_index import user_has_indexed_conversations  # lazy, as in the wipe's own purge
+    from utils.memory.atom_keyword_index import user_has_indexed_memories
+
+    probes = {'conversations': user_has_indexed_conversations, 'memories': user_has_indexed_memories}
+    nonempty, unreadable = list[str](), list[str]()
+    for name, still_indexed in probes.items():
+        try:
+            if still_indexed(uid):
+                nonempty.append(name)
+        except Exception as exc:
+            unreadable.append(f'search_index:{name}:{type(exc).__name__}')
+    return nonempty, unreadable
+
+
 def _check_redis(uid: str) -> list[str]:
     if _offline():
         return []
@@ -161,11 +188,13 @@ def verify_account_deletion(
         vectors = _check_vectors(uid)
     except Exception as exc:
         errors.append(f'vectors:{type(exc).__name__}')
+    indexes, unasked = _check_search_indexes(uid)
+    errors.extend(unasked)
     try:
         redis_keys = _check_redis(uid)
     except Exception as exc:
         errors.append(f'redis:{type(exc).__name__}')
-    residual = bool(root_exists or subcollections or buckets or vectors or redis_keys)
+    residual = bool(root_exists or subcollections or buckets or vectors or indexes or redis_keys)
     return {
         'checked_at': now or datetime.now(timezone.utc),
         'clean': not residual and not errors,
@@ -175,6 +204,7 @@ def verify_account_deletion(
         'gcs_buckets_checked': checked,
         'gcs_nonempty_buckets': buckets,
         'vector_nonempty_namespaces': vectors,
+        'search_nonempty_indexes': indexes,
         'redis_keys': redis_keys,
         'probe_errors': errors,
     }
@@ -183,19 +213,21 @@ def verify_account_deletion(
 def _log_failure(stage: str, uid: str, result: dict[str, Any]) -> None:
     logger.error(
         'event=account_deletion_recheck_failed stage=%s owner_hash=%s firestore_root=%s '
-        'firestore_subcollections=%d gcs_buckets=%d vector_namespaces=%d redis_keys=%d probe_errors=%d',
+        'firestore_subcollections=%d gcs_buckets=%d vector_namespaces=%d search_indexes=%d redis_keys=%d '
+        'probe_errors=%d',
         stage,
         privacy_owner_key(uid)[:12],
         str(result['firestore_root_exists']).lower(),
         len(result['firestore_subcollections']),
         len(result['gcs_nonempty_buckets']),
         len(result['vector_nonempty_namespaces']),
+        len(result['search_nonempty_indexes']),
         len(result['redis_keys']),
         len(result['probe_errors']),
     )
 
 
-def _sign_in_exists(uid: str) -> bool:
+def sign_in_exists(uid: str) -> bool:
     try:
         firebase_auth.get_user(uid)
     except firebase_auth.UserNotFoundError:
@@ -274,7 +306,7 @@ def run_due_t7_checks(
                 result['clean'] = False
             # Leftovers run the same idempotent wipe again, which ends in a new recheck. Never for an account
             # that can sign in again: the wipe would delete it.
-            if result['residual'] and not _sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result):
+            if result['residual'] and not sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result):
                 outcome = recheck_db.RECHECK_STATUS_RESIDUAL
             else:
                 outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts)
@@ -306,9 +338,65 @@ def report_overdue_deletions(*, firestore_client: Any = None, now: datetime | No
             )
 
 
+def report_plugin_holdback_store_health(*, firestore_client: Any = None) -> bool:
+    """Verify the global plugin holdback store integrity and emit an alert event on any outage."""
+    if _offline() and firestore_client is None:
+        return True
+    try:
+        verify_global_plugin_holdback_store(firestore_client=firestore_client)
+        return True
+    except PluginHoldbackReadError as exc:
+        log_plugin_holdback_unavailable(
+            reason=exc.reason,
+            source='monitor',
+            error_type=type(exc).__name__,
+        )
+        return False
+    except Exception as exc:
+        log_plugin_holdback_unavailable(
+            reason='store_read_failed',
+            source='monitor',
+            error_type=type(exc).__name__,
+        )
+        return False
+
+
+def _holdback_health_fleet_cooldown_key() -> str:
+    """Scope the fleet cooldown key by stage and GCP project so dev never starves prod on shared Redis."""
+    stage = (
+        re.sub(r'[^a-z0-9_-]+', '-', (os.getenv('OMI_ENV_STAGE') or 'unknown').strip().lower()).strip('-') or 'unknown'
+    )
+    project = (
+        re.sub(
+            r'[^a-z0-9_-]+',
+            '-',
+            (os.getenv('GOOGLE_CLOUD_PROJECT') or os.getenv('GCLOUD_PROJECT') or 'unknown').strip().lower(),
+        ).strip('-')
+        or 'unknown'
+    )
+    return f'{_HOLDBACK_HEALTH_FLEET_COOLDOWN_PREFIX}:{stage}:{project}'
+
+
+def _claim_holdback_health_fleet_slot(ttl_seconds: int) -> bool:
+    """Best-effort fleet-wide cooldown in Redis so leader handoffs do not multiply 17-read store checks.
+
+    Returns True when this process should run the check (either it claimed the fleet slot, or
+    running offline / Redis is unavailable so the process falls back to its local 50-minute cap).
+    """
+    if _offline():
+        return True
+    try:
+        from database.redis_connection import create_bounded_redis_client
+
+        client = create_bounded_redis_client(0.25)
+        return bool(client.set(_holdback_health_fleet_cooldown_key(), '1', nx=True, ex=max(1, int(ttl_seconds))))
+    except Exception:
+        return True
+
+
 def run_monitoring_pass(*, force_overdue: bool = False, monotonic: Callable[[], float] = time.monotonic) -> None:
     """One timer pass. Each part fails on its own and loudly, so a broken monitor is an alert too."""
-    global _last_overdue_scan_at
+    global _last_overdue_scan_at, _last_holdback_health_scan_at
     now_mono = monotonic()
     if (
         force_overdue
@@ -322,6 +410,27 @@ def run_monitoring_pass(*, force_overdue: bool = False, monotonic: Callable[[], 
             logger.error(
                 'event=account_deletion_recheck_failed stage=monitor_overdue error_type=%s', type(exc).__name__
             )
+    if (
+        force_overdue
+        or _last_holdback_health_scan_at is None
+        or now_mono - _last_holdback_health_scan_at >= _HOLDBACK_HEALTH_SCAN_INTERVAL_SECONDS
+    ):
+        # Leave _last_holdback_health_scan_at untouched when another fleet process already holds
+        # the Redis cooldown so a leader handoff near TTL expiry re-checks on the next 5m pass
+        # (gap <= 3300s < 3600s) instead of stretching to 6000s.
+        if force_overdue or _claim_holdback_health_fleet_slot(int(_HOLDBACK_HEALTH_SCAN_INTERVAL_SECONDS)):
+            try:
+                report_plugin_holdback_store_health()
+            except Exception as exc:
+                log_plugin_holdback_unavailable(
+                    reason='store_read_failed',
+                    source='monitor',
+                    error_type=type(exc).__name__,
+                )
+            finally:
+                # Throttle both healthy and failing checks to the 50-minute (<1h) window so a
+                # sustained outage keeps the 3600s alert open without flooding logs on every 5m pass.
+                _last_holdback_health_scan_at = monotonic()
     try:
         run_due_t7_checks()
     except Exception as exc:

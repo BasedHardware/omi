@@ -36,6 +36,10 @@ def close_fast_path_enabled() -> bool:
     return default_on('PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED')
 
 
+def close_refresh_retry_enabled() -> bool:
+    return default_on('PUSHER_CLOSE_REFRESH_RETRY_ENABLED')
+
+
 def seal_wake_enabled() -> bool:
     return default_on('PUSHER_RECORD_SEAL_WAKE_ENABLED')
 

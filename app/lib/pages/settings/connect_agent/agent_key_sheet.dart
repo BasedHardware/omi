@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/pages/settings/connect_agent/connect_agent_widgets.dart';
-import 'package:omi/pages/settings/connect_agent/lead_agent_controls.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -228,7 +227,6 @@ Future<ActiveAgentAction?> showActiveAgentSheet(
   required String keyId,
   required DateTime? lastUsedAt,
   required AgentConnectService service,
-  bool isLeadAgent = false,
   bool voiceReady = false,
   String? keyPrefix,
 }) {
@@ -239,7 +237,6 @@ Future<ActiveAgentAction?> showActiveAgentSheet(
       keyId: keyId,
       lastUsedAt: lastUsedAt,
       service: service,
-      isLeadAgent: isLeadAgent,
       voiceReady: voiceReady,
       keyPrefix: keyPrefix,
     ),
@@ -253,7 +250,6 @@ class ActiveAgentSheet extends StatefulWidget {
     required this.keyId,
     required this.lastUsedAt,
     required this.service,
-    this.isLeadAgent = false,
     this.voiceReady = false,
     this.keyPrefix,
   });
@@ -263,10 +259,7 @@ class ActiveAgentSheet extends StatefulWidget {
   final DateTime? lastUsedAt;
   final AgentConnectService service;
 
-  /// Whether this agent receives pendant voice questions now.
-  final bool isLeadAgent;
-
-  /// Whether the agent has set up a way to receive them.
+  /// Whether the agent has set up a way to receive pendant voice questions.
   final bool voiceReady;
 
   /// The shown part of the key.
@@ -337,18 +330,27 @@ class _ActiveAgentSheetState extends State<ActiveAgentSheet> {
             ],
           ),
           const SizedBox(height: OmiSpacing.xl),
-          // An agent that has not used its key yet has nothing to receive voice with. A key made
-          // elsewhere is listed only for voice, so it can always be chosen or given up.
+          // An agent that has not used its key yet has nothing to receive voice with. Which agent
+          // answers the pendant is chosen on the page, in the Pendant Button card.
           if (widget.service.leadAgentEnabled &&
               widget.agent.supportsLeadAgent &&
+              !widget.voiceReady &&
               (lastUsed != null || widget.agent.isManual)) ...[
-            LeadAgentControls(
-              agent: widget.agent,
-              keyId: widget.keyId,
-              service: widget.service,
-              isLeadAgent: widget.isLeadAgent,
-              voiceReady: widget.voiceReady,
-              keyPrefix: widget.keyPrefix,
+            Text(
+              l10n.leadAgentNeedsSetup(_name),
+              style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+            ),
+            const SizedBox(height: OmiSpacing.sm),
+            OmiButton(
+              key: const ValueKey('lead_agent_copy_setup'),
+              label: l10n.leadAgentCopySetupPrompt,
+              icon: Icons.copy,
+              expand: true,
+              onPressed: () => OmiClipboard.copy(
+                context,
+                widget.service.voiceSetupPrompt(widget.agent, keyPrefix: widget.keyPrefix),
+                what: l10n.prompt,
+              ),
             ),
             const SizedBox(height: OmiSpacing.xl),
           ],

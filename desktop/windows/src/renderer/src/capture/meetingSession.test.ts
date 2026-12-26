@@ -29,6 +29,12 @@ vi.mock('../lib/transcriptionClient', () => ({
   })
 }))
 
+vi.mock('../lib/firebase', () => ({
+  auth: { currentUser: null },
+  onAuthStateChanged: () => () => {}
+}))
+vi.mock('../lib/ownerGuard', () => ({ captureOwner: () => () => true }))
+
 // The meeting session defers its mic lane only to a healthy continuous mic (C6).
 const live = vi.hoisted(() => ({
   health: 'inactive' as 'inactive' | 'connecting' | 'ready' | 'failed',

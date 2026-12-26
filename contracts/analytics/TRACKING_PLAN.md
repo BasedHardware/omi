@@ -22,6 +22,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | signInFailureDetail | Sign In Failure Detail | provider, error_code | active | onboarding-activation-funnel |
 | onboardingNotificationRequest | Onboarding Notification Request | stage | active | onboarding-activation-funnel |
 | onboardingPermissionResult | Onboarding Permission Result | permission, granted, permanently_denied, services_disabled | active | onboarding-activation-funnel |
+| onboardingWaitingRoom | Onboarding Waiting Room | action | active | onboarding-activation-funnel |
 | devicePairingBlocked | Device Pairing Blocked | reason, android_sdk, ios_version | active | onboarding-activation-funnel |
 | deviceScanEmpty | Device Scan Empty | after_seconds | active | onboarding-activation-funnel |
 | deviceScanEmptyDiagnosis | Device Scan Empty Diagnosis | scan_outcome, peripherals_seen | active | device-scan-empty-diagnosis |
@@ -183,7 +184,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | chatAppConnected | Chat App Connected | channel | active | chat-apps-funnel |
 | chatAppDisconnected | Chat App Disconnected | channel | active | chat-apps-funnel |
 | chatAppWaitlistJoined | Chat App Waitlist Joined | none | active | chat-apps-funnel |
-| paywallOpened | Paywall Opened | source, current_plan | active | subscription-funnel |
+| paywallOpened | Paywall Opened | source, current_plan, has_omi, omi_recording | active | subscription-funnel |
 | freeCapSheetChoice | Free Cap Sheet Choice | choice | active | subscription-funnel |
 | upgradePlanSelected | Upgrade Plan Selected | plan, billing_interval, source | active | subscription-funnel |
 | checkoutOpened | Checkout Opened | plan, billing_interval, source, provider | active | subscription-funnel |
@@ -227,6 +228,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | pendantFramesDropped | Pendant Frames Dropped | count, reason | active | wal-backlog-health |
 | mobileHeldWalBacklog | Mobile Held WAL Backlog | trigger, held_wal_count, oldest_held_age_s, hold_flag_on, hold_state, cohort | active | mobile-held-wal-backlog |
 | walLocalFailuresDaily | WAL Local Failures Daily | unsupported_audio_count, retry_exhausted_count, audio_minutes, oldest_age_days, age_0_7_count, age_8_30_count, age_31_45_count, age_46_60_count, age_over_60_count | active | wal-local-failures |
+| walRefusalRecoveryDaily | WAL Refusal Recovery Daily | recovered_count, recording_wait_count, wait_under_10m_count, wait_10_60m_count, wait_1_6h_count, wait_6_24h_count, wait_1_3d_count, wait_over_3d_count, longest_wait_minutes, still_waiting_count, oldest_waiting_hours | active | wal-refusal-recovery |
 | walReconcilePollSummary | WAL Reconcile Poll Summary | backlog_jobs, polled_jobs, transient_jobs, throttled_jobs, missing_confirmation_jobs, locally_deferred_jobs | active | wal-backlog-health |
 | nativeCustodyObserved | Native Custody Observed | outcome | active | native-custody-health |
 | livePreviewEngineSelected | Live Preview Engine | engine, reason, platform, os_major, bundled_installed | active | live-preview |
@@ -260,6 +262,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | walIndexMix | WAL Index Mix | rows, encoded_bytes, invalid_rows, invalid_bytes, not_disk_rows, not_disk_bytes, playback_copy_rows, playback_copy_bytes, empty_ring_marker_rows, empty_ring_marker_bytes, protected_rows, protected_bytes, pending_rows, pending_bytes, synced_unconfirmed_rows, synced_unconfirmed_bytes, synced_recent_rows, synced_recent_bytes, synced_old_rows, synced_old_bytes, duplicate_groups, duplicate_extra_rows, duplicate_extra_bytes, duplicate_file_missing_rows, same_path_variant_rows, census_complete | active | wal-index-mix |
 | walCustodyAudit | WAL Custody Audit | agree_covered, agree_pending, disagree, unknown, released | active | wal-custody-audit |
 | appForegroundEnded | App Foreground Ended | foreground_seconds, capturing_seconds | active | app-foreground-time |
+| accountCheckErrorShown | Account Check Error Shown | reason | active | account-check-error |
 | batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
 | conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
 | subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
@@ -276,6 +279,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | agentConnectOptionTapped | Agent Connect Option Tapped | surface, option | active | agent-connect |
 | agentKeyCreated | Agent Key Created | agent, method | active | agent-connect |
 | onboardingAiToolsAnswered | Onboarding AI Tools Answered | chatgpt, claude, coding_agents, personal_agents, other, none | active | agent-connect |
+| onboardingAboutYouAnswered | Onboarding About You Answered | work, meetings, memory, tasks, studying | active | onboarding-activation-funnel |
+| onboardingOrderShown | Onboarding Order Shown | order | active | onboarding-activation-funnel |
 | homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
 | homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
 | homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |
@@ -303,6 +308,11 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
 | lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts, entry_wait_s, native_attempts, held_dispatches | active | locked-uplink-park |
 | onDeviceCapabilityObserved | On Device Capability Observed | capable, monthly_cloud_minutes, engine, blocked_reason, model_state, speech_permission, os_version | active | on-device-capability |
+| pausedOmiReminderEnrolled | Paused Omi Reminder Enrolled | arm, hours_paused, notifications_allowed | active | paused-pendant-reminder |
+| pausedOmiReminderNotified | Paused Omi Reminder Notified | none | active | paused-pendant-reminder |
+| pausedOmiReminderTapped | Paused Omi Reminder Tapped | none | active | paused-pendant-reminder |
+| pausedOmiReminderResumed | Paused Omi Reminder Resumed | arm, notified, on_home | active | paused-pendant-reminder |
+| pausedOmiReminderRecorded | Paused Omi Reminder Recorded | arm, hours_since_enrolled | active | paused-pendant-reminder |
 
 ## App Review Opportunity decisions
 

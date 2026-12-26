@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/scriptwords"
 )
 
 type vendorReply struct {
@@ -69,7 +71,7 @@ func parseReply(body []byte, fallback string) (Transcript, error) {
 		}
 		out.Utterances = append(out.Utterances, Utterance{
 			Text: text, Start: utt.Start / 1000, End: (utt.Start + utt.Duration) / 1000,
-			Speaker: fmt.Sprintf("SPEAKER_%02d", speaker-1),
+			Speaker: fmt.Sprintf("SPEAKER_%02d", speaker-1), Language: utt.Language,
 		})
 		hasLong = hasLong || len(strings.Fields(text)) >= 3
 	}
@@ -100,10 +102,14 @@ func (raw vendorReply) validSilence() bool {
 func detectLanguage(utterances []*vendorUtterance, hasLong bool, fallback string) string {
 	totals := make(map[string]languageVote)
 	order := make([]string, 0)
+	spoken := make([]scriptwords.Speech, 0, len(utterances))
 	for _, utt := range utterances {
 		words := len(strings.Fields(utt.Text))
 		lang, _, _ := strings.Cut(strings.ToLower(utt.Language), "-")
 		lang, _, _ = strings.Cut(lang, "_")
+		if words > 0 {
+			spoken = append(spoken, scriptwords.Speech{Language: lang, Text: utt.Text, Duration: max(0, utt.Duration)})
+		}
 		if lang == "" || words == 0 || (hasLong && words < 3) {
 			continue
 		}
@@ -112,6 +118,9 @@ func detectLanguage(utterances []*vendorUtterance, hasLong bool, fallback string
 			order = append(order, lang)
 		}
 		totals[lang] = languageVote{words: vote.words + words, duration: vote.duration + max(0, utt.Duration)}
+	}
+	if lang := scriptwords.MainLanguage(spoken); lang != "" {
+		return lang
 	}
 	best := languageVote{}
 	winner := fallback

@@ -6,7 +6,9 @@ Reads `backend-go/parity/corpus/conversations-read/*.json` (`then.taps`, packed 
 writes `backend-go/internal/adapters/conversationviews/readmodel/<component>/testdata/goldens/taps.json.gz`:
 one gzipped JSON array of that component's taps across all cases, in case order (`gunzip -c` to read one), each
 `{case, component, oracle, input, output | error}` (readmodel.Tap; replay with readmodel/readmodeltest).
-A derived case (`derived` set: its Python answer is not the Go target) is left out. `--check`
+A derived case (`derived` set: its Python answer is not the Go target) is left out, and so are the
+`cut` cases: Python cuts the deleted parts inside the read that detailread's taps stop at, Go after
+it (readmodel/disclosure, with an oracle of its own), so the handler replays them whole. `--check`
 writes nothing and fails when a file would change. Pure file work: no backend import.
 """
 
@@ -53,6 +55,8 @@ def unpack(packed: dict) -> list:
 def planned() -> dict[Path, bytes]:
     grouped = defaultdict(list)
     for path in sorted(CORPUS.glob('conversations-read-*.json')):
+        if '-cut-' in path.stem:
+            continue
         case = json.loads(path.read_text(encoding='utf-8'))
         if case.get('derived') or not (case.get('then') or {}).get('taps'):
             continue

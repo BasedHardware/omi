@@ -45,6 +45,7 @@ from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_ser
 from utils.llm.managed_spend_ledger import shutdown_managed_spend_ledger
 from utils.executors import log_executor_health, start_background_task
 from utils.desktop_loop_watchdog import DesktopLoopWatchdog, InFlightRequestsMiddleware
+from utils.stt import server_text
 
 
 def _initialize_firebase_admin() -> None:
@@ -85,6 +86,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     prepare_google_credentials()
     _initialize_firebase_admin()
     install_month_shadow()
+    server_text.configure()
     start_metrics_sidecar_server()
     watchdog: DesktopLoopWatchdog = app.state.loop_watchdog
     watchdog.start()
@@ -162,6 +164,7 @@ def _build_app() -> FastAPI:
     app.include_router(omi_flags.router)
     app.include_router(retired_desktop_proactivity.router)
     app.include_router(retired_app_client_contracts.router)
+    app.include_router(retired_app_client_contracts.desktop_only)
     app.include_router(desktop_realtime.router)
     # This service accepts screen sync but has no frame claim, upload or promotion handlers.
     app.state.frame_request_delivery_enabled = False

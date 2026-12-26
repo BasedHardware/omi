@@ -1,7 +1,9 @@
 import { readdir, stat, readFile } from 'fs/promises'
 import { join } from 'path'
 import { nativeImage } from 'electron'
-import { rewindRoot } from './paths'
+import { DAY_DIR_RE, realSubdirs, rewindAccountDir } from './paths'
+import { isRewindWaiting } from './heldFile'
+import { getRewindAccount, getRewindAccountEpoch } from './rewindAccount'
 import { rewindImagePathsBetween, insertRewindFrame } from '../ipc/db'
 import { deriveKeepSetWindow, parseFrameTs } from './orphanSelection'
 import { selectFramesToReindex, type DiskFrameFile } from './rebuildSelection'
@@ -12,10 +14,13 @@ import { signalRewindOcrPending } from './ocrService'
  * disk. macOS has a live `rebuildFromVideoFiles` reached from its recovery banner;
  * Windows had NO analog — the orphan sweep only ever DELETES unreferenced files, it
  * never re-associates them. So after a whole-DB reset/recovery (PR2b) wiped
- * rewind_frames, every surviving `<userData>/rewind/<day>/<ts>.jpg` became
+ * rewind_frames, every surviving `<userData>/rewind/<account>/<day>/<ts>.jpg` became
  * unreachable garbage the sweep would eventually delete, even though the pixels are
  * intact. This closes that gap: for each JPEG with no row, INSERT one with
  * `indexed=0` so the EXISTING OCR backfill (ocrService.ts) re-OCRs it.
+ *
+ * Only the signed-in account's dir is read. Day dirs from before accounts had their own
+ * are left alone, because nothing on disk says whose they are.
  *
  * Strictly additive and non-destructive:
  *  - Only INSERTs. Never deletes a file (that's the orphan sweep's job) and never
@@ -31,10 +36,7 @@ import { signalRewindOcrPending } from './ocrService'
  * Pure selection lives in rebuildSelection.ts.
  */
 
-const DAY_DIR_RE = /^\d{4}-\d{2}-\d{2}$/
-
-async function rebuildDayDir(dayName: string): Promise<number> {
-  const dir = join(rewindRoot(), dayName)
+async function rebuildDayDir(dir: string, epoch: number): Promise<number> {
   let entries: string[]
   try {
     entries = await readdir(dir)
@@ -63,6 +65,7 @@ async function rebuildDayDir(dayName: string): Promise<number> {
   const effectiveTs = files.map((f) => parseFrameTs(f.filename) ?? f.mtimeMs)
   const win = deriveKeepSetWindow(effectiveTs)
   if (!win) return 0 // no files to bound (all stats failed) — nothing to do
+  if (epoch !== getRewindAccountEpoch()) return 0
   const dbImagePaths = new Set(rewindImagePathsBetween(win.fromMs, win.toMs))
 
   const targets = selectFramesToReindex({ files, dbImagePaths })
@@ -70,6 +73,7 @@ async function rebuildDayDir(dayName: string): Promise<number> {
   for (const t of targets) {
     try {
       const buf = await readFile(t.fullPath)
+      if (epoch !== getRewindAccountEpoch()) break
       // Decode-validate: a row must never be created for a file that isn't a
       // readable image, so a stray non-JPEG never becomes a phantom frame. This
       // also yields the real dimensions the frame viewer needs (the OCR backfill
@@ -106,8 +110,7 @@ async function rebuildDayDir(dayName: string): Promise<number> {
 let inFlight: Promise<number> | null = null
 
 /**
- * Re-create missing `rewind_frames` rows from the JPEGs on disk across every day
- * dir. Returns the number of rows inserted. Safe to call any time — it only fills
+ * Re-create missing `rewind_frames` rows from the signed-in account's JPEGs on disk. Returns the number of rows inserted. Safe to call any time — it only fills
  * gaps (idempotent) — but it exists for the post-recovery case where rewind_frames
  * was wiped while the JPEGs survived. Single-flighted (see above).
  */
@@ -120,14 +123,14 @@ export function rebuildRewindIndexFromDisk(): Promise<number> {
 }
 
 async function runRebuild(): Promise<number> {
-  let dayNames: string[]
-  try {
-    dayNames = (await readdir(rewindRoot())).filter((n) => DAY_DIR_RE.test(n))
-  } catch {
-    return 0 // rewind root doesn't exist yet (no frames ever captured)
-  }
+  const account = getRewindAccount()
+  // Rows on their way back carry the text: an empty row in their place would lose it.
+  if (account === null || isRewindWaiting(account)) return 0
+  const epoch = getRewindAccountEpoch()
+  const root = rewindAccountDir(account)
+  const dayNames = (await realSubdirs(root)).filter((n) => DAY_DIR_RE.test(n))
   let total = 0
-  for (const day of dayNames) total += await rebuildDayDir(day)
+  for (const day of dayNames) total += await rebuildDayDir(join(root, day), epoch)
   if (total > 0) {
     console.log(`[rewind] index rebuild inserted ${total} row(s) from disk`)
     // These rows are inserted indexed=0 for the OCR backlog sweep to re-OCR. The

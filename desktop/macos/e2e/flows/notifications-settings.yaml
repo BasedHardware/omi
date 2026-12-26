@@ -12,9 +12,13 @@ covers:
   # subtree; the bridge's set_notification_settings bypasses the view layer via APIClient).
   - desktop/macos/Desktop/Sources/Theme/OmiToggleStyle.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Components/SettingsContentView+SettingsUpdates.swift
+  - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Components/AccountScopedContent.swift
+  - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Components/AccountSwitch.swift
+  - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Components/AccountSwitchSync.swift
   - desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/MemoryExtraction/MemoryAssistantSettings.swift
   - desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/Suggestions/SuggestionAssistantTelemetry.swift
   - desktop/macos/Desktop/Sources/ProactiveAssistants/Services/NotificationService.swift
+  - desktop/macos/Desktop/Sources/ProactiveAssistants/Services/NotificationService+PendingSync.swift
   - desktop/macos/Desktop/Sources/ProactiveAssistants/Services/NotificationDeliveryTelemetry.swift
   - desktop/macos/Desktop/Sources/ProactiveAssistants/Services/MeetingActionItemBannerService.swift
   - desktop/macos/Desktop/Sources/ProactiveAssistants/Services/NotificationSpeech.swift

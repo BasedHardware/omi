@@ -2,7 +2,7 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
 
 from models.advice import Advice
@@ -63,28 +63,6 @@ def _log_database_failure(action: str, uid: str, error: Exception) -> None:
     logger.error(f'advice {action} failed uid={uid}: {sanitize(str(error))}', exc_info=True)
 
 
-def _safe_advice_responses(items: list[Advice] | list[dict], uid: str) -> list[Advice]:
-    """Build validated Advice objects from raw records, dropping any malformed or legacy
-    rows so a single bad document cannot 500 the whole list endpoint (mirrors the defensive
-    deserialization pattern in calendar_meetings and action_items)."""
-    valid: list[Advice] = []
-    for item in items:
-        if isinstance(item, Advice):
-            valid.append(item)
-            continue
-        try:
-            valid.append(Advice.model_validate(item))
-        except ValidationError as exc:
-            advice_id = item.get('id')
-            logger.warning(
-                'Skipping malformed advice item for uid=%s id=%s: %s',
-                uid,
-                advice_id,
-                type(exc).__name__,
-            )
-    return valid
-
-
 # ============================================================================
 # ENDPOINTS
 # ============================================================================
@@ -114,26 +92,6 @@ def create_advice(
     except Exception as e:
         _log_database_failure('create', uid, e)
         raise HTTPException(status_code=500, detail='Failed to create advice')
-
-
-@router.get('/v1/advice', tags=['advice'], response_model=list[Advice])
-def get_advice(
-    limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    category: str | None = Query(None),
-    include_dismissed: bool = Query(False),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    try:
-        raw_items = advice_db.get_advice(
-            uid, limit=limit, offset=offset, category=category, include_dismissed=include_dismissed
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        _log_database_failure('list', uid, e)
-        raise HTTPException(status_code=500, detail='Failed to load advice')
-    return _safe_advice_responses(raw_items, uid)
 
 
 @router.patch('/v1/advice/{advice_id}', tags=['advice'], response_model=Advice)

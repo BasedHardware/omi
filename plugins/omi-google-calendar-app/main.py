@@ -630,7 +630,6 @@ async def tool_create_event(request: Request):
         if not isinstance(body, dict):
             body = {}
         log(f"=== CREATE_EVENT ===")
-        log(f"Request: {body}")
 
         uid = body.get("uid")
         title = body.get("title")
@@ -699,8 +698,6 @@ async def tool_create_event(request: Request):
 
         if attendees:
             event_data["attendees"] = [{"email": email} for email in attendees]
-
-        log(f"Creating event: {event_data}")
 
         result = calendar_api_request(uid, "POST", f"/calendars/{calendar_id}/events", json_data=event_data)
 

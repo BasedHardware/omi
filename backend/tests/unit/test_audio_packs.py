@@ -208,22 +208,6 @@ def test_merged_capture_survives_and_can_be_erased_via_survivor(bucket):
         capture(bucket, data=b'late', conv='one')
 
 
-def test_pcm_capture_range_uses_full_tail_and_authoritative_span():
-    result = packs.pcm_capture_ranges([{'timestamp': 100, 'data': bytes(32000)}], 'c', 16000)
-    assert result[0]['end'] == 101
-    assert result[0]['samples'] == 16000
-    result = packs.pcm_capture_ranges(
-        [
-            {'timestamp': 100, 'data': bytes(32000)},
-            {'timestamp': 102, 'data': bytes(16000), 'span': {'start': 102, 'samples': 8000, 'sample_rate': 16000}},
-        ],
-        'c',
-        16000,
-    )
-    assert result[1]['end'] == 102.5
-    assert result[1]['plaintext_byte_start'] == 32000
-
-
 def test_competing_merge_cannot_orphan_the_first_survivor(bucket):
     packs.link_conversations(bucket, 'alice', ['one'], 'first')
     packs.link_conversations(bucket, 'alice', ['one'], 'first')

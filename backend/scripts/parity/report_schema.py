@@ -1,7 +1,7 @@
 """Report schema for the legacy-retirement parity gate (contract (j)).
 
 Pure data: no IO, no clients. ``parity_gate.py`` writes ``parity_report.json``
-in this shape; ``soak_check.py`` reuses the verdict vocabulary. Thresholds are
+in this shape; Thresholds are
 frozen by contract (j): change them only through the M1 review with measured
 baseline noise and captain plus lead sign-off.
 

@@ -13,10 +13,8 @@ Clients support the offer starting with 1.0.608.
 **Question.** On the last cancel step, do trial cancellers and paid yearly cancellers keep their plan more
 often when they get an offer that answers their reason than with today's screen?
 
-**Why.** Stripe, cancel requests Dec 9 back 14 days, all channels: 685. Trials 430 (yearly trial 288, monthly
-trial 142) and paid yearly 89 get no offer today; paid monthly (160) gets the live 50%-off-3-months stay offer
-(`utils/retention_offer.py`, 54 redemptions since Oct 25). In-app, 227 of 530 stated reasons were "too
-expensive".
+**Why.** Trials and paid yearly get no offer today; paid monthly gets the live 50%-off-3-months stay offer
+(`utils/retention_offer.py`). "Too expensive" is the most common stated reason in-app. The counts are private.
 
 **Enrollment.** Omi flag store rule `cancel-flow-offer`, read only by the backend at
 `GET /v1/payments/cancel-flow-offer?reason=…`, which the app calls when the last cancel step opens. The
@@ -75,9 +73,8 @@ Read separately for three groups: trial too expensive, trial other reasons, paid
 **Secondary / guardrails.** Revenue at day 60 per exposed account (paid invoices net of refunds); refunds and
 disputes on accepted offers; first-charge failures after an extension.
 
-**Sample size.** About 21 eligible cancel flows a day (registry, Nov 25 to Dec 9), most of them trials. Trial
-groups reach about 300 per arm in roughly 4 weeks at 100%; paid yearly too expensive is small (about 45 paid
-yearly cancels a week, of which a share say too expensive) and reads only large effects.
+**Sample size.** Most eligible cancel flows are trials; plan for about 300 per arm in each trial group. Paid
+yearly too expensive is small and reads only large effects. Expected volume is private.
 
 **Decision rule.** Ship an offer for a group when its day-30 plans kept beats control by at least 10 points
 with both arms at 300+ exposed accounts and day-60 revenue per exposed account is not lower; otherwise keep

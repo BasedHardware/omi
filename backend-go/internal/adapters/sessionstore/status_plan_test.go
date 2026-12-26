@@ -155,8 +155,19 @@ func tenantArgs(name string) []any {
 	case "heldAudio":
 		return []any{"u1"}
 	case "release":
-		return []any{"u1", false, 10.0, int64(0), PaidReleaseRate, "", false}
+		return []any{"u1", false, 10.0, int64(0), PaidReleaseRate, "", nil}
 	default:
 		return []any{"u1", "hp7-0", "token"}
+	}
+}
+
+func TestUploadLookupFastUpdateOff(t *testing.T) {
+	s, _ := testStore(t)
+	var options []string
+	if err := s.pool.QueryRow(t.Context(), "SELECT reloptions FROM pg_class WHERE oid='session_upload_lookup'::regclass").Scan(&options); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(options, "fastupdate=off") {
+		t.Fatalf("session_upload_lookup options = %v, want fastupdate=off", options)
 	}
 }

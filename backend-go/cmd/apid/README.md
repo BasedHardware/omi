@@ -42,7 +42,7 @@ read-only does, plus the exact `METHOD pattern` lines in the file, writable. A
 unit that owns a listed route is built with full wiring and mounts only its
 listed routes and its read-only-eligible routes; every other unit is the
 read-only selection. Boot refuses a listed route that no allowlisted unit
-declares, any `DELETE`, any `pilot` route, a staged-tasks write (no resolution
+declares, any `DELETE`, a staged-tasks write (no resolution
 wiring) and an activity route without the production hook. Unlike
 `--mode=all`, it uses real Firestore and may bind `0.0.0.0:<port>`. Wave W1 is
 [`deploy/apid/routes/w1.txt`](../../deploy/apid/routes/w1.txt);
@@ -131,7 +131,6 @@ allowlist before any client opens.
 | mcp-metadata | 8 | 8 | 4 | 8 | 4 |
 | memories | 1 | 1 | 1 | 1 | 1 |
 | phone-calls | 6 | 0 | 0 | 0 | 0 |
-| pilot | 2 | 0 | 0 | 0 | 0 |
 | review | 4 | 4 | 4 | 4 | 4 |
 | screen-frames | 17 | 6 | 6 | 1 | 1 |
 | speech-stt-availability | 1 | 1 | 1 | 1 | 1 |
@@ -309,9 +308,9 @@ the limiter's Redis script, workerd's reply and the class-B Firestore client are
 records [`python.json`](testdata/statuspoll/python.json). `TestStatusPollMatchesPython` serves
 each recorded workerd reply (queued, processing, completed with and without
 `speech_detected_no_text`, partial failure, failed or owner-cancelled, `allowance_held` queued
-and processing, empty lane) through the unit and compares status, body bytes and `Retry-After`,
-plus the 404, 503, 429 and 422 answers and the Redis key. Workerd emits no `frame_outcomes_v1`,
-`batch_unit_held` or `batch_artifact_missing` for a session, so those class-A rows have no
+and processing, `batch_unit_held`, empty lane) through the unit and compares status, body bytes and `Retry-After`,
+plus the 404, 503, 429 and 422 answers and the Redis key. Workerd emits no `frame_outcomes_v1`
+or `batch_artifact_missing` for a session, so those class-A rows have no
 session form. The class-B answers (malformed `bp_go_` with no row, over 128 characters, a seeded
 ledger row with a view, privacy-blocked, authority-blocked, cancelled, without a view, two rows,
 Python engine) are recorded as Python serves them today, for the cleanup PR; Python's own pins

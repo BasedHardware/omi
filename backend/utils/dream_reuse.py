@@ -99,7 +99,7 @@ class Shadow:
             if (
                 result.get('errors')
                 or result.get('truncated')
-                or result.get('unavailable_refs')
+                or (result.get('counts') or {}).get('unavailable')
                 or result.get('skipped_refs')
                 or result.get('cursors')
                 or ('results' in result and result.get('complete') is not True)

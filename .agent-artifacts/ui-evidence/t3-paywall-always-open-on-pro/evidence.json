@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-trial-slide.png",
+      "platform": "mobile-ios",
+      "description": "iPhone: first slide of the trial screen",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-trial-list.png",
+      "platform": "mobile-ios",
+      "description": "iPhone: feature list of the trial screen",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-android-trial-slide.png",
+      "platform": "mobile-android",
+      "description": "Android: first slide of the trial screen",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-android-trial-list.png",
+      "platform": "mobile-android",
+      "description": "Android: feature list of the trial screen",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -19,8 +19,12 @@ import (
 type batchFactory func(context.Context, string, *http.Request) (listen.Batch, bool)
 
 func directQuery(r *http.Request) (rules.Query, bool) {
+	return directQueryFor(r, "en")
+}
+
+func directQueryFor(r *http.Request, language string) (rules.Query, bool) {
 	q := rules.ParseQuery(r.URL.RawQuery)
-	if r.URL.Path != listenPath || rules.Admit(&q, true) != rules.AdmitEdge || q.SampleRate != 16000 || q.Language != "en" ||
+	if r.URL.Path != listenPath || rules.Admit(&q, true) != rules.AdmitEdge || q.SampleRate != 16000 || q.Language != language ||
 		len(r.Header.Values("Authorization")) != 1 || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") ||
 		r.Header.Get("Sec-WebSocket-Protocol") != "" {
 		return q, false
@@ -31,7 +35,7 @@ func directQuery(r *http.Request) (rules.Query, bool) {
 		}
 	}
 	params, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || params.Get("language") != "en" || params.Get("client_conversation_id") == "" ||
+	if err != nil || params.Get("language") != language || params.Get("client_conversation_id") == "" ||
 		(params.Get("source") != "omi" && params.Get("source") != "phone") {
 		return q, false
 	}
@@ -81,6 +85,7 @@ func (s *server) tryBatch(w http.ResponseWriter, r *http.Request, token string) 
 	b.Audio = listen.EdgeAudio{Decoder: decoder, Rate: q.SampleRate, VAD: s.model.Stream()}
 	lifetime, stop := context.WithCancel(r.Context())
 	defer stop()
+	s.observeReconnect(r.Header)
 	go s.drainSession(lifetime, stop, s.directDrain)
 	b.Run(lifetime, s.wall, listenws.New(client, s.wall, s.closeErrors.Inc))
 	return true

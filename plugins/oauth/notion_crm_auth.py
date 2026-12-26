@@ -1,0 +1,116 @@
+"""Verify Plugin Transport v2 credentials for Notion CRM."""
+
+import asyncio
+import logging
+import os
+
+logger = logging.getLogger(__name__)
+
+APP_ID = 'notion-crm'  # The app's id in Omi, which the backend signs for.
+
+
+def _unavailable():
+    from fastapi import HTTPException
+
+    return HTTPException(status_code=503, detail='Notion CRM transport is unavailable')
+
+
+def _unauthorized():
+    from fastapi import HTTPException
+
+    return HTTPException(status_code=401, detail='Invalid, expired, or revoked Notion CRM credential')
+
+
+def _enforce() -> bool:
+    mode = os.getenv('OMI_NOTION_CRM_AUTH_MODE', 'transition')
+    if mode not in ('transition', 'enforce'):
+        raise _unavailable()
+    return mode == 'enforce'
+
+
+def verification_keys(*, allow_unsigned: bool = False):
+    raw_keys = os.getenv('OMI_PLUGIN_VERIFY_KEYS', '')
+    if allow_unsigned and not raw_keys:
+        return None
+    try:
+        from plugin_transport_wire import verify_keyring
+
+        return verify_keyring(raw_keys)
+    except ValueError:
+        raise _unavailable() from None
+
+
+def _legacy_uid(uid: str) -> str:
+    if _enforce():
+        raise _unauthorized()
+    if not uid:
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=400, detail='UID is required')
+    logger.warning('notion_crm_unsigned_request_count=1')
+    return uid
+
+
+def _verify(request, token: str, keys, uid: str, payload) -> tuple[str, dict]:
+    import jwt
+    from plugin_transport_wire import canonical_payload, check_delivery, decode_token
+
+    try:
+        claims = decode_token(token, APP_ID, 'delivery', keys)
+        subject = claims['sub']
+        if uid and uid != subject:
+            raise ValueError('Notion CRM account does not match credential')
+        check_delivery(request, claims, subject, canonical_payload(payload))
+        return subject, claims
+    except (ValueError, TypeError, RecursionError, UnicodeError, jwt.PyJWTError):
+        raise _unauthorized() from None
+
+
+def claim_nonce(key: str, ttl: int) -> bool:
+    from redis.exceptions import RedisError
+
+    if ttl <= 0:
+        return False
+    try:
+        import db
+
+        return bool(db.r.set(key, '1', nx=True, ex=ttl))
+    except (OSError, ValueError, RedisError):
+        raise _unavailable() from None
+
+
+def _consume_nonce(claims: dict) -> None:
+    from plugin_transport_wire import nonce_key, nonce_ttl
+
+    if not claim_nonce(nonce_key(claims), nonce_ttl(claims)):
+        raise _unauthorized()
+
+
+async def delivery_uid(request, uid: str = '') -> str:
+    """Return the account bound to a verified delivery credential.
+
+    Transition accepts an unsigned legacy request and counts it. Enforce requires
+    the transport credential; a supplied credential is always verified.
+    """
+    keys = verification_keys(allow_unsigned=not _enforce())
+    try:
+        from plugin_transport_wire import DELIVERY_HEADER, single_header
+
+        signature = single_header(request, DELIVERY_HEADER)
+    except ValueError:
+        raise _unauthorized() from None
+    if keys is None:
+        if signature is not None:
+            raise _unavailable()
+        return _legacy_uid(uid)
+    if signature is None:
+        return _legacy_uid(uid)
+    if not signature:
+        raise _unauthorized()
+    try:
+        payload = await request.json()
+    except (ValueError, TypeError, UnicodeError):
+        raise _unauthorized() from None
+    subject, claims = _verify(request, signature, keys, uid, payload)
+    await asyncio.to_thread(_consume_nonce, claims)
+    return subject

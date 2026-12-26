@@ -16,13 +16,16 @@ from utils.enrichment.admission import require_transcript_decoded
 from utils.enrichment.admission import run_created_webhook as _run_conversation_created_webhook
 
 import logging
+import re
 import time
 from functools import partial
+
+from google.api_core.exceptions import InvalidArgument
 
 from config.occasion_relevance import enabled as occasion_relevance_enabled
 from database import conversations as conversations_db
 from database._client import get_firestore_client
-from database.summary_processing import claim_from_snapshot
+from database import summary_processing
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.fragment_visibility import is_user_curated
@@ -53,6 +56,29 @@ logger = logging.getLogger(__name__)
 
 # Shared with legacy sync's lineage retry intents; the stored row's language wins.
 _LINEAGE_RETRY_LANGUAGE = '__stored_conversation_language__'
+
+
+class SummaryClaimTooLarge(Exception):
+    """Only the enrichment consumer can acknowledge a rejected claim as a dormant obligation."""
+
+
+def claim_from_snapshot(client, uid: str, conversation_id: str, row: dict) -> bool:
+    try:
+        return summary_processing.claim_from_snapshot(client, uid, conversation_id, row)
+    except InvalidArgument as error:
+        context = PROCESS_CONTEXT.get()
+        if not context or not context.get('hold_oversized_claim'):
+            raise
+        # A headroom transaction can also write parts. Only the parent document's
+        # explicit 1 MiB rejection makes retrying this claim futile.
+        path = re.escape(f'users/{uid}/conversations/{conversation_id}')
+        if not re.fullmatch(
+            rf"Document '(?:projects/[^/]+/databases/[^/]+/documents/)?{path}' cannot be written "
+            r"because its size \([0-9,]+ bytes\) exceeds the maximum allowed size of (?:1,048,576|1048576) bytes\.?",
+            error.message,
+        ):
+            raise
+        raise SummaryClaimTooLarge from None
 
 
 @observe_sync_failures

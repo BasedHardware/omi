@@ -65,7 +65,7 @@ async def test_count_once_per_claim_despite_replayed_transactions(monkeypatch, e
 async def test_claim_lost_before_admission_is_not_an_attempt(monkeypatch):
     store = _store(1)
     metrics = QueueMetrics(registry=CollectorRegistry())
-    monkeypatch.setattr(store, 'due', lambda *_: ['s0'])
+    monkeypatch.setattr(store, 'due_records', lambda *_, **__: [('s0', 1.0)])
     store.rows['jobs', 's0']['available_at'] = float('inf')
     await live.drain_recordings(store, metrics=metrics)
     assert counts(metrics) == []

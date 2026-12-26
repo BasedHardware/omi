@@ -22,6 +22,7 @@ class BacklogLane:
         self.frontier: Any = frontier  # Encrypted cursor or its lazy factory.
         self.shard, self.shards = shard, shards
         self.initialized, self.after, self.exhausted = False, None, False
+        self.started_at_head = False
         self.checkpoint_pending = False
         self.selected_cursors = {}
         self.last_attempted = None
@@ -42,6 +43,7 @@ class BacklogLane:
                 if callable(self.frontier):
                     self.frontier = self.frontier()
                 self.after = self.frontier.read(budget)
+                self.started_at_head = self.after is None
                 self.initialized = True
             elif self.mode == 'apply' and self.checkpoint_pending:
                 # Includes an explicit end-of-pass reset. Never persist the

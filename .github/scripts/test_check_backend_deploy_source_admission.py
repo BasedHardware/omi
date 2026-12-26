@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import base64
+import gzip
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -977,7 +980,7 @@ class WorkflowContractTests(unittest.TestCase):
         helm() {
           case "$*" in
             template*) cat "$RUNNER_TEMP/target" ;;
-            *history*) echo '[{"revision":7,"chart":"workerd-0.1.0","status":"deployed"}]' ;;
+            *history*) echo "$HISTORY" ;;
             *'get manifest'*) cat "$RUNNER_TEMP/manifest" ;;
             *'get values'*) echo "$VALUES" ;;
             *) return 1 ;;
@@ -987,6 +990,7 @@ class WorkflowContractTests(unittest.TestCase):
           case "$*" in
             'create --dry-run=client'*) cat ;;
             *'get deployment/'*) cat "$RUNNER_TEMP/live" ;;
+            *'get -f '*) cat "$RUNNER_TEMP/objects" ;;
             *'wait --for=condition=Ready externalsecret/prod-omi-backend-external-secret'*) return "$WAIT" ;;
             *'get secret prod-omi-backend-secrets -o json'*) cat "$RUNNER_TEMP/keys" ;;
             *'create -f -'*) cat > "$RUNNER_TEMP/job" ;;
@@ -1008,12 +1012,17 @@ class WorkflowContractTests(unittest.TestCase):
                          "annotations": {"meta.helm.sh/release-name": release, "meta.helm.sh/release-namespace": namespace}},
             "spec": {"replicas": 2, "template": {"spec": {"serviceAccountName": release, "containers": [worker]}}},
         }
+
+        def history(*statuses):
+            return json.dumps([{"revision": 7 + i, "chart": "workerd-0.1.0", "status": s} for i, s in enumerate(statuses)])
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(root / "output"), GITHUB_STEP_SUMMARY=str(root / "summary"),
                        RELEASE=release, NAMESPACE=namespace, REPOSITORY=repository, WORKERD_DIGEST=target, REVISION="7",
                        CHART="chart", RELEASE_VALUES="values", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
-                       EXPECTED_IDENTITY=identity, LISTENER_ADMISSION="", WAIT="0",
+                       EXPECTED_IDENTITY=identity, LISTENER_ADMISSION="", WAIT="0", ACTION="install",
+                       SERVING_REVISION=job["env"]["SERVING_REVISION"], HISTORY=history("deployed"),
                        VALUES=json.dumps({"image": {"digest": digest}}))
             (root / "live").write_text(json.dumps(live))
             (root / "target").write_text(json.dumps(live).replace(digest, target))
@@ -1041,7 +1050,67 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(container["args"], ["preflight"])
             self.assertEqual(container["image"], repository + "@" + target)
             self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+            original = receipt
+            # A failed install and its failed restore leave revision 7 serving. It stays the rollback target.
+            before = steps["Record current release"]["run"]
+            revision = {"run": before[before.index('if [[ "$ACTION" == install'):before.index("# A first batchshadow")]
+                        + '\necho "$revision"'}
+            service = {"kind": "Service", "metadata": {"name": "intake"}, "spec": {"ports": [{"port": 443}], "selector": {"app": "a"}}}
+            plain = (root / "manifest").read_text()
+            deployed = {"kind": "Deployment", "metadata": {"name": release}, "spec": live["spec"]}
+            (root / "manifest").write_text(yaml.safe_dump_all([service, deployed]))
+
+            def objects(edit=lambda service, container: None):
+                found = json.loads(json.dumps([service, {**live, "kind": "Deployment"}]))
+                found[0]["spec"]["clusterIP"] = "10.0.0.1"  # The cluster fills in fields of its own.
+                found[0]["spec"]["ports"][0]["protocol"] = "TCP"
+                container = found[1]["spec"]["template"]["spec"]["containers"][0]
+                container["env"].append({"name": "HAND_SET", "value": "off"})
+                edit(found[0], container)
+                (root / "objects").write_text(json.dumps({"kind": "List", "items": found}))
+
+            objects()
+            serving = run(preflight)
+            self.assertEqual(serving.returncode, 0, serving.stderr)
+            receipt = (root / "output").read_text().strip().splitlines()[-1].removeprefix("rollback=")
+            for statuses, allowed in ((("deployed", "failed"), True), (("deployed", "failed", "failed"), True),
+                                      (("deployed", "superseded", "failed"), True), (("superseded", "deployed"), False),
+                                      (("deployed", "pending-upgrade"), False), (("deployed", "failed", "pending-rollback"), False),
+                                      (("superseded", "failed"), False), (("failed",), False)):
+                with self.subTest(statuses=statuses):
+                    state = {"HISTORY": history(*statuses)}
+                    self.assertEqual(run(preflight, **state).returncode == 0, allowed)
+                    self.assertEqual(run(recheck, RECEIPT=receipt, **state).returncode == 0, allowed)
+                    self.assertEqual(run(revision, **state).stdout.strip() == "7", allowed)
+            # A failed install that did reach the Deployment still refuses: the live image is not revision 7's.
+            (root / "live").write_text(json.dumps(live).replace(digest, target))
+            self.assertNotEqual(run(preflight, HISTORY=history("deployed", "failed")).returncode, 0)
+            (root / "live").write_text(json.dumps(live))
+            # So does one that changed anything else the serving revision set, whatever image is live.
+            for edit in (lambda service, container: service["spec"]["selector"].update(app="b"),
+                         lambda service, container: service["spec"]["ports"].append({"port": 80}),
+                         lambda service, container: container.update(resources={}, name="other"),
+                         lambda service, container: service["metadata"].update(name="gone")):
+                objects(edit)
+                result = run(preflight, HISTORY=history("deployed", "failed"))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("A failed install left this changed", result.stderr)
+                self.assertEqual(run(preflight).returncode, 0)
+            (root / "manifest").write_text(plain)
+            receipt = original
             self.assertNotEqual(run(preflight, WAIT="1").returncode, 0)
+            # SCA-10741: the audio saver's key may appear on a running worker, but only from its own Secret.
+            key = "GO_BATCH_AUDIO_SAVER_KEY"
+            for source, ok in (
+                ({"valueFrom": {"secretKeyRef": {"name": "go-playback-saver", "key": key}}}, True),
+                ({"valueFrom": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": key}}}, False),
+                ({"value": "plain"}, False),
+            ):
+                changed = json.loads(json.dumps(live).replace(digest, target))
+                changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": key, **source})
+                (root / "target").write_text(json.dumps(changed))
+                result = run(preflight)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
             for port in ("ERASE_PORT", "INTAKE_PORT"):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})
@@ -1104,6 +1173,139 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertNotEqual(run(recheck, RECEIPT=json.dumps(no_sha)).returncode, 0)
             (root / "live").write_text(json.dumps(live).replace("uid1", "uid2"))
             self.assertNotEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+
+    def test_workerd_return_keeps_only_settings_changed_outside_helm(self) -> None:
+        text = (ROOT / CHECKER.MANUAL_WORKFLOW_PATH).read_text()
+        job = yaml.safe_load(text)["jobs"]["workerd-helm"]
+        steps = {step["name"]: step for step in job["steps"]}
+        ways = [steps[name]["run"] for name in ("Restore prior revision after a failed install", "Roll back to requested revision")]
+        chart, release, namespace = ROOT / "backend-go/deploy/workerd", "prod-omi-workerd", "prod-omi-backend"
+        listener = {"enabled": True, "loadBalancerIP": "172.16.160.90", "tlsSecret": "tls", "edgeSecret": "edge",
+                    "bucket": "based-hardware-batch-pipeline-staging", "namespace": "batch_pipeline_prod",
+                    "computeAudience": "https://fixture.internal", "computeSubject": "123456", "privacySubject": "654321",
+                    "summaryQueue": "projects/based-hardware/locations/us-central1/queues/enrichment",
+                    "summaryHandler": "https://fixture.run.app/v2/enrichment/run",
+                    "summaryInvoker": "fixture@based-hardware.iam.gserviceaccount.com"}
+        config = yaml.safe_load((chart / "values-prod.yaml").read_text())
+        config["image"] = {"digest": "sha256:" + "a" * 64}
+        config["intake"] = {**config["intake"], **listener, "chunkRecovery": "off", "saveSessionAudio": ""}
+        manifest = subprocess.run(["helm", "template", release, str(chart), "--namespace", namespace, "-f", "-"],
+                                  input=json.dumps(config), capture_output=True, text=True, check=True).stdout
+
+        def stored(manifest, extra=()):
+            body = json.dumps({"manifest": manifest, "config": config, "chart": {
+                "metadata": yaml.safe_load((chart / "Chart.yaml").read_text()),
+                "values": yaml.safe_load((chart / "values.yaml").read_text()),
+                "templates": [{"name": f"templates/{path.name}", "data": base64.b64encode(path.read_bytes()).decode()}
+                              for path in sorted((chart / "templates").iterdir())] + list(extra)}}).encode()
+            return json.dumps({"data": {"release": base64.b64encode(base64.b64encode(gzip.compress(body))).decode()}})
+
+        def deployment(changes, owned):
+            live = next(doc for doc in yaml.safe_load_all(manifest) if doc and doc["kind"] == "Deployment")
+            worker = live["spec"]["template"]["spec"]["containers"][0]
+            env = {entry["name"]: entry for entry in worker["env"]}
+            env.update({name: change and {"name": name, **({"value": change} if isinstance(change, str) else change)}
+                        for name, change in changes.items()})
+            worker["env"] = [entry for entry in env.values() if entry]
+            fields = lambda names: {"f:spec": {"f:template": {"f:spec": {"f:containers": {'k:{"name":"worker"}': {
+                "f:env": {".": {}, **{f"k:{json.dumps({'name': name})}": {"f:value": {}} for name in names}}}}}}}}
+            live["metadata"]["managedFields"] = [
+                {"manager": "helm", "operation": "Apply", "fieldsV1": fields(env)},
+                {"manager": "kubectl-set", "operation": "Update", "fieldsV1": fields(owned)},
+                {"manager": "kube-controller-manager", "operation": "Update", "subresource": "status", "fieldsV1": {"f:status": {}}}]
+            return json.dumps(live)
+
+        stubs = {
+            "kubectl": """
+                case "$*" in
+                  *"get secret/sh.helm.release.v1.prod-omi-workerd.v53 "*) cat "$RUNNER_TEMP/secret" ;;
+                  *"get deployment/prod-omi-workerd "*" --show-managed-fields") cat "$RUNNER_TEMP/live" ;;
+                  *"apply --server-side --dry-run=server --field-manager=helm -f -") cat >/dev/null; exit "$CONFLICT" ;;
+                  *"rollout status "*) ;;
+                  *) exit 1 ;;
+                esac""",
+            "helm": """
+                case "$*" in
+                  template*) exec "$REAL_HELM" "$@" ;;
+                  *"get values "*) cat "$RUNNER_TEMP/values" ;;
+                  *" history prod-omi-workerd -o json") echo "$HISTORY" ;;
+                  *" upgrade "*|*" rollback "*) echo "$*" >> "$RUNNER_TEMP/writes" ;;
+                  *) exit 1 ;;
+                esac""",
+        }
+        recovery, secret_ref = "GO_BATCH_CHUNK_RECOVERY", {"valueFrom": {"secretKeyRef": {"name": "other", "key": "k"}}}
+        rollback = f"-n {namespace} rollback {release} 53 --wait --timeout 5m\n"
+        pending = json.dumps([{"revision": 53, "status": "deployed"}, {"revision": 54, "status": "pending-upgrade"}])
+        extra_doc = manifest + "\n---\n{kind: ConfigMap, metadata: {name: other}}\n"
+        cases = (
+            ("nothing changed", {}, [], {}, "rollback"),
+            ("an equal value is no conflict", {recovery: "off"}, [recovery], {}, "rollback"),
+            ("a setting the revision does not render", {"GO_BATCH_SAVE_SESSION_AUDIO": "off"}, ["GO_BATCH_SAVE_SESSION_AUDIO"], {}, "rollback"),
+            ("a change by the failed install itself", {recovery: "count"}, [], {}, "rollback"),
+            ("a setting deleted by hand", {recovery: None}, [], {"notes": f"has no {recovery}; revision 53 sets it again"}, "rollback"),
+            ("an unfinished operation and nothing kept", {}, [], {"HISTORY": pending}, "rollback"),
+            ("batchshadow", {recovery: "4321"}, [recovery], {"RELEASE": "prod-omi-batchshadow"}, "shadow"),
+            ("one kept setting", {recovery: "4321"}, [recovery], {}, {"chunkRecovery": "4321"}),
+            ("two kept settings", {recovery: "count", "GO_BATCH_VENDOR_CONCURRENCY": "9+9"}, [recovery, "GO_BATCH_VENDOR_CONCURRENCY"], {},
+             {"chunkRecovery": "count", "vendorConcurrency": "9+9"}),
+            ("a claim input", {recovery: "count", "WORKERS": "4321"}, [recovery, "WORKERS"], {}, None),
+            ("a secret reference", {recovery: secret_ref}, [recovery], {}, None),
+            ("a value the chart refuses", {recovery: "4321x"}, [recovery], {}, None),
+            ("the revision is not what its chart renders", {recovery: "count"}, [recovery], {"manifest": extra_doc}, None),
+            ("another conflict", {recovery: "count"}, [recovery], {"CONFLICT": "1"}, None),
+            ("an unfinished operation", {recovery: "count"}, [recovery], {
+                "HISTORY": pending, "notes": f"delete secret sh.helm.release.v1.{release}.v54"}, None),
+            ("a template outside the chart", {recovery: "count"}, [recovery], {
+                "templates": [{"name": "../../escaped", "data": ""}], "notes": "a template outside its directory"}, None),
+        )
+        for way, (name, changes, owned, extra, want) in itertools.product(ways, cases):
+            with self.subTest(name, way=ways.index(way)), tempfile.TemporaryDirectory() as tmp:
+                root, extra = Path(tmp), dict(extra)
+                templates, notes = extra.pop("templates", ()), extra.pop("notes", "")
+                for tool, body in stubs.items():
+                    (root / "bin").mkdir(exist_ok=True)
+                    (root / "bin" / tool).write_text("#!/usr/bin/env bash\n" + body)
+                    (root / "bin" / tool).chmod(0o755)
+                (root / "ledger-control").symlink_to(ROOT)
+                (root / "backend-go").symlink_to(ROOT / "backend-go")
+                (root / "secret").write_text(stored(extra.pop("manifest", manifest), templates))
+                (root / "live").write_text(deployment(changes, owned))
+                (root / "values").write_text(json.dumps({"intake": listener}))
+                result = subprocess.run(["bash", "-c", way], cwd=root, capture_output=True, text=True, env={
+                    **os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}", "REAL_HELM": shutil.which("helm"), "RUNNER_TEMP": tmp,
+                    "NAMESPACE": namespace, "RELEASE": release, "REVISION": "53", "RELEASE_VALUES": str(root / "values"),
+                    "GITHUB_STEP_SUMMARY": str(root / "summary"), "CONFLICT": "0",
+                    "HISTORY": '[{"revision": 53, "status": "superseded"}, {"revision": 54, "status": "failed"}]', **extra})
+                writes = (root / "writes").read_text() if (root / "writes").exists() else ""
+                self.assertNotIn("4321", result.stdout + result.stderr)
+                self.assertIn(notes, result.stdout + result.stderr)
+                self.assertFalse((root / "escaped").exists())
+                if want is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("Restore refused, nothing changed", result.stderr)
+                    self.assertEqual(writes, "")
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if isinstance(want, str):
+                    self.assertEqual(writes, rollback if want == "rollback" else rollback.replace(release, "prod-omi-batchshadow"))
+                    continue
+                self.assertRegex(writes, rf"\A-n {namespace} upgrade {release} \S+/restore/chart -f \S+/values.json "
+                                         r"-f \S+/kept.json --no-hooks --wait --timeout 5m\n\Z")
+                self.assertEqual(json.loads((root / "restore/kept.json").read_text()), {"intake": want})
+                self.assertEqual(json.loads((root / "restore/values.json").read_text()), config)
+                self.assertIn(f"live value of {recovery}, set by kubectl-set", (root / "summary").read_text())
+
+        # A worker revision is deployed, and so a later restore target, only once it is ready.
+        for name, waits in ((release, True), ("prod-omi-batchshadow", False)):
+            result = subprocess.run(["bash", "-c", 'helm() { echo "$*"; }\n' + steps["Install chart"]["run"]], capture_output=True, text=True,
+                                    check=True, env={**os.environ, "CHART": "chart", "RELEASE": name, "NAMESPACE": namespace,
+                                                     "RELEASE_VALUES": "", "WORKERD_DIGEST": "sha256:0"})
+            self.assertEqual("--wait --timeout 5m" in result.stdout, waits)
+
+        fixture = self.fixture_root()
+        path = fixture / CHECKER.MANUAL_WORKFLOW_PATH
+        path.write_text(path.read_text().replace('rollback "$RELEASE" "$REVISION" --wait', 'rollback "$RELEASE" "$REVISION" --force-conflicts --wait'))
+        self.assertIn("workerd helm must not force over another field manager", CHECKER.validate(fixture))
 
     def test_workerd_helm_checks_identity_before_mutation(self) -> None:
         root = self.fixture_root()

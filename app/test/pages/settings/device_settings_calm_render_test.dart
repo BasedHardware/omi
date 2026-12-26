@@ -122,12 +122,23 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   double get bleReceiveRateKbps => 0;
   @override
   double get wsSendRateKbps => 0;
+  _Capture({this.pausePending = false, this.resumePending = false});
+
+  /// The reader paused the pendant, which has not confirmed it.
   @override
-  String? get liveCaptureSource => null;
+  final bool pausePending;
+
+  /// And then resumed it, which is not confirmed either.
   @override
-  bool get isPaused => false;
+  final bool resumePending;
   @override
-  bool get havingRecordingDevice => false;
+  String? get liveCaptureSource => pausePending ? 'omi' : null;
+  @override
+  bool get isPaused => pausePending;
+  @override
+  bool get isCallActive => false;
+  @override
+  bool get havingRecordingDevice => pausePending;
   @override
   List<TranscriptSegment> get segments => const [];
   @override
@@ -228,7 +239,11 @@ void main() {
     });
   }
 
-  Future<_Device> pumpDevice(WidgetTester tester, {int batteryLevel = 72, bool firstChargePending = false}) async {
+  Future<_Device> pumpDevice(WidgetTester tester,
+      {int batteryLevel = 72,
+      bool firstChargePending = false,
+      bool pausePending = false,
+      bool resumePending = false}) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -241,7 +256,7 @@ void main() {
       loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
     );
     final device = _Device(batteryLevel, firstChargePending: firstChargePending);
-    final capture = _Capture();
+    final capture = _Capture(pausePending: pausePending, resumePending: resumePending);
     final sync = _Sync([_stalledUpload()]);
     final conversations = ConversationProvider(isSignedIn: () => false);
     final home = HomeProvider();
@@ -317,6 +332,26 @@ void main() {
       expect(find.text('Try Again'), findsNothing);
     } finally {
       semantics.dispose();
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Device Settings does not say Paused before the device confirms it', (tester) async {
+    try {
+      await pumpDevice(tester, pausePending: true);
+      expect(tester.widget<Text>(find.byKey(const Key('device_status_label'))).data, 'Still recording · Connected');
+      expect(find.textContaining('Paused'), findsNothing);
+      await writeFrame(tester, '005-mobile-ios-device-pause-pending');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Device Settings says neither Paused nor recording before the device confirms a Resume', (tester) async {
+    try {
+      await pumpDevice(tester, pausePending: true, resumePending: true);
+      expect(tester.widget<Text>(find.byKey(const Key('device_status_label'))).data, 'Waiting for device… · Connected');
+    } finally {
       debugDefaultTargetPlatformOverride = null;
     }
   });

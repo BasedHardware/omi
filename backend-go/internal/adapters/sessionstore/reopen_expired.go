@@ -12,8 +12,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// expiredHold is a chunk that failed only because its allowance hold ran out. A
-// claim clears the deadline, so a row that still has one was never sent. Work
+// expiredHold is a chunk that failed only because its allowance hold ran out, or
+// because its staged copy was gone (CloseCopyGone). A claim clears the deadline, so a
+// row that still has one ended before that attempt was sent. Work
 // stopped before its deadline failed for another reason. A privacy refusal leaves
 // the staged copy due for cleanup, or already gone, whenever it came. Journal and
 // held-backfill audio has its own handback. One set aside as already recorded stays closed.
@@ -45,14 +46,51 @@ func (s *Store) Replaced(ctx context.Context, a queue.Admitting, key session.Ide
 	return err
 }
 
+// CloseCopyGone ends a claimed chunk whose staged copy the bucket no longer has. No
+// retry can read it, and the phone may still have the audio, so the chunk ends like an
+// expired hold: the phone may send it again. Its reserved minutes go back at once,
+// because a new upload overwrites the row's note of them. If a new upload has replaced
+// the copy meanwhile, the lease runs out and the next claim reads that one.
+func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease) (bool, error) {
+	if err := a.Err(); err != nil {
+		return false, err
+	}
+	uid, closed := a.Tenant(), false
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.lockAdmission(ctx, tx, uid); err != nil {
+			return err
+		}
+		var period string
+		err := tx.QueryRow(ctx, `UPDATE session_chunks c SET state='failed',lease_until=NULL,
+			settled_at=statement_timestamp(),allowance_deadline=statement_timestamp()
+			WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
+			  AND c.authorized_at IS NULL AND c.object_generation=$4
+			RETURNING COALESCE(c.metadata->>'free_period','')`,
+			uid, held.Chunk.Key, held.Reservation(), held.Chunk.Object.Generation).Scan(&period)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		closed = err == nil
+		if err != nil || period == "" {
+			return err
+		}
+		_, err = tx.Exec(ctx, settleReservedSQL, uid, period, grantKey+period)
+		return err
+	})
+	return closed && err == nil, err
+}
+
 // reopenExpiredSQL starts an expired chunk again as its new upload describes it:
 // that upload's audio, route and metadata, and no trace of the earlier hold.
 // received_at stays, because deletions are compared with when the audio first came.
+// $7 says the stored copy is under a hold: it does not end with its age, so the new
+// attempt gets its full time.
 const reopenExpiredSQL = `WITH reopened AS (
 	UPDATE session_chunks c SET state='pending',route=$3,object_uri=$4,object_generation=$5,attempts=0,
 		settled_at=NULL,allowance_deadline=NULL,ready_at=statement_timestamp(),
 		metadata=(COALESCE($6::jsonb,'{}'::jsonb)-` + bindingKeys + `)||COALESCE((SELECT jsonb_object_agg(key,value)
 			FROM jsonb_each(c.metadata) WHERE key=ANY(` + bindingKeys + `)),'{}'::jsonb)
+			||CASE WHEN $7::boolean THEN '{"held_copy":true}'::jsonb ELSE '{}'::jsonb END
 	FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND ` + expiredHold + ` AND ` + reopenScope + `
 		AND NOT COALESCE($6::jsonb ?| ` + serverHeldKeys + `,false)
 	RETURNING c.uid,c.session_id
@@ -67,7 +105,7 @@ func (s *Store) reopenExpired(ctx context.Context, tx pgx.Tx, row, c session.Chu
 		return row, false, nil
 	}
 	var deleted bool
-	err := tx.QueryRow(ctx, reopenExpiredSQL, c.UID, c.Key, c.Route, c.Object.URI, c.Object.Generation, c.Metadata).Scan(&deleted)
+	err := tx.QueryRow(ctx, reopenExpiredSQL, c.UID, c.Key, c.Route, c.Object.URI, c.Object.Generation, c.Metadata, c.HeldCopy).Scan(&deleted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row, false, nil
 	}
