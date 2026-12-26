@@ -568,17 +568,19 @@ def test_the_words_must_stand_at_the_same_moment(start, end, shown):
         assert added(stored, heard('new', (10 + start, 16 + end, said), (30, 34, END))) == shown
 
 
-def test_of_two_equal_new_lines_the_nearest_one_is_the_stored_one():
+def test_of_two_equal_new_lines_none_is_left_out():
+    """One of them was not heard by the phone. Nobody can say which one, so both are shown."""
     said = speech(8)
     card = heard('old', (10, 11, ' '.join(said[:4])), (11, 12, ' '.join(said[4:])), (20, 24, END))
     new = heard('new', (8.5, 10.5, ' '.join(said)), (10.3, 12.3, ' '.join(said)), (20, 24, END))
-    assert added(card, new) == added(card, new[::-1]) == ['new0']
+    assert added(card, new) == added(card, new[::-1])[::-1] == ['new0', 'new1']
+    assert added(card, new[1:]) == []
 
 
-def test_a_line_that_stands_at_two_places_uses_up_one():
+def test_words_the_card_and_the_new_text_both_hold_twice_are_shown_again():
     said = ' '.join(speech(6))
     card = heard('old', (0, 3, f'{said} {said}'), (20, 24, END))
-    assert added(card, heard('new', (0.75, 2.25, said), (2.4, 3.9, said), (20, 24, END))) == []
+    assert added(card, heard('new', (0.75, 2.25, said), (2.4, 3.9, said), (20, 24, END))) == ['new0', 'new1']
 
 
 def test_a_line_the_cards_own_check_leaves_out_uses_up_its_words_first():
@@ -638,6 +640,106 @@ def test_a_line_whose_id_names_two_lines_is_shown():
     new = [rent, segment('new', 10, 12, CALL), segment('last', 20, 24, END)]
     assert added(card, new) == ['new', 'new']
     assert added(card, new[1:]) == []
+
+
+# What the phone wrote, what the server wrote around the same time, and the lines that repeat nothing for certain.
+SAID_BY_TWO = {
+    'inside a longer line': ('no', [(8, 9.5, 'No, it is too much.'), (9.7, 10.1, 'No.')]),
+    'the longer line is later': ('yes', [(7.1, 7.5, 'Yes.'), (8, 9.9, 'Yes, but only in May.')]),
+    'at the end of a line': ('bye', [(7.6, 8.5, 'Okay, bye.'), (9.2, 9.6, 'Bye.')]),
+    'twice in a line': ('let it be', [(8, 11, 'Let it be, let it be, whisper words.'), (9.4, 10.6, 'Let it be.')]),
+    'across two lines': (
+        'okay thank you',
+        [(8, 8.4, 'Okay thank'), (8.5, 9.6, 'Okay, thank you.'), (9.7, 10, 'you bye.')],
+    ),
+    'with a word misheard': (
+        'one two three four five',
+        [(8, 10, 'One two three or five.'), (8.6, 10.6, 'One two three four five.')],
+    ),
+    'Chinese': ('\u5bf9', [(8, 9.6, '\u5bf9\uff0c\u5f88\u597d\u770b\u3002'), (9.7, 10, '\u5bf9\u3002')]),
+    'Japanese': (
+        '\u306f\u3044',
+        [(8, 9.4, '\u306f\u3044\u3001\u305d\u3046\u3067\u3059\u3002'), (9.6, 10, '\u306f\u3044\u3002')],
+    ),
+}
+
+
+@pytest.mark.parametrize('stored, new', SAID_BY_TWO.values(), ids=SAID_BY_TWO)
+@pytest.mark.parametrize('deleted', [False, True])
+def test_words_two_people_can_have_said_are_shown(stored, new, deleted):
+    """The server heard both, the phone one of them: the stored words answer for neither."""
+    card = {**card_of(heard('old', (0, 4, KITCHEN), (8, 9.2, stored), (20, 24, END))), 'deleted': deleted}
+    lines = heard('new', (0, 4, KITCHEN), *new, (20, 24, END))
+    every = [s['id'] for s in lines[1:-1]]
+    assert added(card, lines) == every
+    # The one that says just the stored words is a repeat where nobody else says them.
+    alone = next(s for s in lines[1:-1] if replaced_text._tokens(s['text']) == replaced_text._tokens(stored))
+    assert added(card, [lines[0], {**alone, 'start': 8, 'end': 9.2}, lines[-1]]) == []
+
+
+@pytest.mark.parametrize('nearer, farther', [((6.9, 7.3), (5.2, 5.6)), ((9, 9.4), (10.9, 11.3))])
+def test_the_one_of_two_sayings_that_a_wrong_clock_brings_nearer_is_shown(nearer, farther):
+    card = heard('old', (0, 4, KITCHEN), (8, 8.4, 'no'), (20, 24, END))
+    near, far, last = (*nearer, 'No.'), (*farther, 'No.'), (20, 24, END)
+    assert added(card, heard('new', near, far, last)) == ['new0', 'new1']
+    assert added(card, heard('new', near, last)) == []
+
+
+def test_a_repeat_of_one_stored_line_only_shows_the_line_that_joins_two():
+    """Another line said the last of the two stored sentences, or the first: the joined one may say it again."""
+    first, second = 'i will be there', 'see you on monday'
+    card = heard('old', (0, 4, KITCHEN), (8, 9.2, first), (9.4, 10.8, second), (20, 24, END))
+    joined, last = (8, 10.8, f'{first} {second}'), (20, 24, END)
+    assert added(card, heard('new', joined, last)) == []
+    for again in (first, second):
+        assert added(card, heard('new', joined, (11, 12.4, f'okay {again}'), last)) == ['new0', 'new1']
+
+
+@pytest.mark.parametrize(
+    'stored, new',
+    [
+        ('it was 50', 'It was 50%.'),
+        ('it was 50', 'It was $50.'),
+        ('it is 5 outside', 'It is -5 outside.'),
+        ('it is 5 outside', 'It is \u22125 outside.'),
+        ('it is 1 5', 'It is 1.5.'),
+        ('room 5 6', 'Room 5/6.'),
+        ('\u0e23\u0e32\u0e04\u0e32 \u0e51\u0e50\u0e50', '\u0e23\u0e32\u0e04\u0e32 \u0e52\u0e50\u0e50'),
+        ('\u1041\u1040\u1040 \u1000\u103b\u1015\u103a', '\u1045\u1040\u1040 \u1000\u103b\u1015\u103a'),
+        ('\u4e00\u767e\u4e8c\u5341\u5757', '\u4e00\u767e\u3007\u4e8c\u5341\u5757'),
+    ],
+    ids=['percent', 'dollars', 'minus', 'minus-sign', 'point', 'slash', 'thai', 'burmese', 'chinese-zero'],
+)
+def test_a_sign_or_a_digit_is_a_word(stored, new):
+    card = heard('old', (0, 4, KITCHEN), (8, 9, stored), (20, 24, END))
+    assert added(card, heard('new', (0, 4, KITCHEN), (8, 9.4, new), (20, 24, END))) == ['new1']
+    assert added(card, heard('new', (0, 4, KITCHEN), (8, 9.4, f'\u201c{stored}!\u201d'), (20, 24, END))) == []
+
+
+OWNER = {'is_user': True, 'speaker': 'SPEAKER_00', 'speaker_id': 0}
+OTHER = {'is_user': False, 'speaker': 'SPEAKER_01', 'speaker_id': 1, 'speaker_identity_status': 'not_user'}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['an answer in another language', 'a chorus'])
+async def test_leaving_a_repeat_out_costs_no_other_new_line(world, case):
+    """The quality guards judge a line by the ones around it, a repeat too."""
+    if case == 'a chorus':
+        turn, sing = 'Turn it up now.', 'Everybody sing!'
+        stored = [segment('sing', 5, 6.5, 'everybody sing')]
+        new = [segment('t0', 5.1, 6, turn), segment('t1', 6, 6.9, turn), segment('s', 6.95, 8.4, sing)]
+        new, other, who, count = [*new, segment('t2', 8.4, 9.3, turn)], turn, OTHER, 3
+    else:
+        stored = heard('ja', (10, 11.2, WAKARI[:3]), (11.2, 12.5, WAKARI[3:]))
+        answer = {**segment('yes', 14, 17, '\u306f\u3044'), **OTHER}
+        new, other, who, count = [segment('whole', 10, 12.5, WAKARI), answer], '\u306f\u3044', OWNER, 1
+    edge = [{**segment('first', 0, 4, KITCHEN), **OWNER}, {**segment('last', 30, 34, END), **OWNER}]
+    await world.publish([edge[0], *({**s, **who} for s in stored), edge[1]], language='en')
+    world.record(
+        [edge[0], *({**who, **s, **(OTHER if s['id'] == 'yes' else who)} for s in new), edge[1]], language='en'
+    )
+    assert await world.go() == 'committed'
+    assert [s['text'] for s in world.lines(world.card())].count(other) == count
 
 
 @pytest.mark.asyncio
@@ -797,7 +899,7 @@ def test_both_ways_to_split_a_full_card_give_away_the_same_lines():
     said = texts(2)
     card = card_of(heard('old', (0, 4.8, said[0]), (12, 16.8, said[1])))
     words = said[0].split()
-    new = heard('new', (0, 2.4, ' '.join(words[:6])), (2.4, 4.8, ' '.join(words[6:])), (7, 11.8, said[0]))
+    new = heard('new', (0, 2.4, ' '.join(words[:6])), (2.4, 4.8, ' '.join(words[6:])), (9, 11.8, said[0]))
     recordings = {'r': recording_of('r', new)}
     recordings['r']['claims'] = [  # in one-second pieces no line lies whole in the audio only this card can play
         {'conversation_id': 'card', 'start': T0 + timedelta(seconds=i), 'end': T0 + timedelta(seconds=i + 1)}

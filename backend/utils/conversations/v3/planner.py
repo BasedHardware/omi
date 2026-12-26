@@ -986,11 +986,17 @@ def build(
             segments, language=first.get('language'), resolution=prior.get('speaker_resolution')
         )[0]
 
-    once = guarded([segment for segment in segments if id(segment) not in repeats])
-    if repeats and not stored <= {(s.get('id'), s.get('text')) for s in once}:
-        # A guard took a stored line away. Its words may be the ones a repeat was left out for: show them all.
-        once, repeats = guarded(segments), []
-    segments = once
+    if repeats:
+        once = guarded([segment for segment in segments if id(segment) not in repeats])
+        others = {s.get('id') for s in segments if id(s) not in repeats}
+        shown = {(s.get('id'), s.get('text')) for s in guarded(segments) if s.get('id') in others}
+        # A guard judges a line by the ones around it: show the repeats where it took another line without them.
+        if stored | shown <= {(s.get('id'), s.get('text')) for s in once}:
+            segments = once
+        else:
+            repeats = []
+    if not repeats:
+        segments = guarded(segments)
     replaced_text.report(len(repeats))
     own_words = word_count(segments)
     words = window.get('_stretch_words', own_words)

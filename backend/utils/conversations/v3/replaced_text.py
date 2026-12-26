@@ -10,27 +10,30 @@ became a small card of its own, also when the card was deleted.
 card's stored lines that no loaded recording holds any more, in the time a recording it could read claims. A new line
 is left out only when all of these hold:
 
-- all its words stand there in a row, also across line breaks;
+- all its words, digits and signs stand there in a row, also across line breaks;
 - its first and its last word are at most ``NEAR`` away in recorded time (six words or more of a deleted card:
   ``sync_repeats.WINDOW``). The words between them have no times of their own;
 - they are at least ``sync_repeats.MIN_REPEAT_WORDS`` words, or whole stored lines: a "don't" or a "yes" inside another
   sentence proves nothing;
-- no other new line was left out for the same stored words, neither here nor by ``planner.present_in``. That older check
-  uses up its words first, whichever recording its line is from.
-- the card then still shows every stored line: ``planner.build`` shows all new lines where a quality guard took one.
+- nobody else can have said them: around each of these stored lines the other new lines hold less than half of its words
+  (``_said_by_others``). Where the server heard a sentence twice, the card shows it stored and new;
+- leaving it out takes no other line from the card: ``planner.build`` shows all new lines where a quality guard would.
 
-In doubt the words show twice: one other word, a missed one or a clock that is off, and the new line is added whole, as
-before this rule. A line is never cut, and no wording is taken for another one. Stored lines are never changed or
-removed. A line its owner corrected is compared by the words it was heard with (``original_text``) and keeps the
-correction. Only the stored card and its recordings decide.
+In doubt the words show twice: one other word, a missed one, a clock that is off or the same words again, and the new
+line is added whole, as before this rule. A line is never cut, and no wording is taken for another one. Stored lines
+are never changed or removed. A line its owner corrected is compared by the words it was heard with
+(``original_text``) and keeps the correction. Only the stored card and its recordings decide.
 """
 
 import logging
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from typing import Any, NamedTuple
+
+import regex
 
 from config.refactor_modes import default_on
 from utils.conversations.final_pass_split import expand_split, unsplit_lines
@@ -38,13 +41,17 @@ from utils.conversations.v3 import sync_repeats
 from utils.conversations.v3.sync_repeats import (
     _MIN_REPEAT_WEIGHT,  # pyright: ignore[reportPrivateUsage] -- one definition of a repeat
     _token_weight,  # pyright: ignore[reportPrivateUsage]
-    _tokens,  # pyright: ignore[reportPrivateUsage]
+    WORD,
 )
 
 logger = logging.getLogger(__name__)
 
 REPLACED_TEXT_ONCE_ENV = 'CONVERSATIONS_V3_REPLACED_TEXT_ONCE'
 NEAR = 2.0  # seconds; how far apart two texts may time one word, as in ``same_line``
+# A word, one digit of a script ``WORD`` leaves out, a sign that is said ("%", "$", a minus) or a mark inside a number.
+_SAID = regex.compile(
+    WORD.pattern + r'|[\p{N}\p{S}%‰#&@*/]|[-\u2212](?=\p{N})|(?<=\p{N})\p{P}(?=\p{N})', flags=regex.VERSION1
+)
 
 Line = tuple[str, str]  # (recording, line id)
 Hidden = frozenset[Line]
@@ -100,18 +107,23 @@ class _Word(NamedTuple):
     at: float  # epoch seconds: the words are spread evenly over their line
     starts: bool  # its line
     ends: bool
+    line: str  # the stored one's id
 
 
-def _timed(span: _Span) -> dict[str, Any]:
-    return {'start': span[0].timestamp(), 'end': span[1].timestamp(), 'text': span[2]}
+_Stored = tuple[float, float, list[str]]  # a stored line: its start, end and the words it was corrected to
+_Said = tuple[Line | None, float, float, list[_Word]]  # a new line: its place, start, end and words
 
 
-def _words(span: _Span) -> list[_Word]:
+def _tokens(text: str) -> list[str]:
+    return [unicodedata.normalize('NFC', match.group()).casefold() for match in _SAID.finditer(text)]
+
+
+def _words(span: _Span, sid: str = '') -> list[_Word]:
     start, end, text = span
     tokens, long = _tokens(text), (end - start).total_seconds()
     last = len(tokens) - 1
     return [
-        _Word(token, start.timestamp() + long * (i + 0.5) / len(tokens), i == 0, i == last)
+        _Word(token, start.timestamp() + long * (i + 0.5) / len(tokens), i == 0, i == last, sid)
         for i, token in enumerate(tokens)
     ]
 
@@ -168,45 +180,61 @@ def _compare(card: Mapping[str, Any], replaced: dict[str, _Span], recordings: Ma
             line = (rid, sid) if claims and sid and sid not in stored and ids[sid] == 1 else None
             new.append((line, _span(s, origin)))
     words: list[_Word] = []
-    runs: dict[str, list[int]] = {}
+    lines: dict[str, _Stored] = {}
     for sid, span in sorted(replaced.items(), key=lambda item: item[1]):
         if any(a <= span[0] + (span[1] - span[0]) / 2 <= b for a, b in claimed):
-            line = _words(span)
-            runs[sid] = list(range(len(words), len(words) + len(line)))
-            words += line
-    lines = []
-    for old in compared(list(stored.values())) if words else ():
-        if run := [i for piece in expand_split(old['id'], stored) for i in runs.get(piece['id'], ())]:
-            lines.append((_timed(_span({**old, 'original_text': None}, card['started_at'])), run))
+            words += _words(span, sid)
+            corrected = str(stored[sid].get('text') or '')
+            lines[sid] = span[0].timestamp(), span[1].timestamp(), _tokens(corrected) if corrected != span[2] else []
+    if not words:
+        return frozenset()
     places: dict[str, list[int]] = {}
     for i, word in enumerate(words):
         places.setdefault(word.token, []).append(i)
     # What an owner deleted must not come back because a clock is a little off.
     far = sync_repeats.WINDOW.total_seconds() if card.get('deleted') else NEAR
-    found = []
-    used: set[int] = set()
-    for line, span in new:
-        said, timed = _words(span), _timed(span)
-        tokens = [word.token for word in said]
-        for old, run in lines:
-            if same_line(timed, old):  # the card's own check leaves this line out for these words
-                if line and _tokens(old['text']) == tokens:
-                    found.append((False, abs(timed['start'] - old['start']), span[0], line, run))
-                else:
-                    used.update(run)
-        for begin in places.get(tokens[0], []) if line and tokens else []:
-            run = words[begin : begin + len(said)]
-            if [word.token for word in run] != tokens:
-                continue
-            whole = run[0].starts and run[-1].ends
-            long = sum(_token_weight(token) for token in tokens) >= _MIN_REPEAT_WEIGHT
-            apart = max(abs(said[0].at - run[0].at), abs(said[-1].at - run[-1].at))
-            if (long or whole) and apart <= (far if long else NEAR):
-                found.append((True, apart, span[0], line, list(range(begin, begin + len(said)))))
-    # First the lines the card's own check leaves out anyway, then the nearest.
+    first, last = min(word.at for word in words) - far, max(word.at for word in words) + far
+    said = [(line, *(at.timestamp() for at in span[:2]), _words(span)) for line, span in new]
     hidden: set[Line] = set()
-    for _, _, _, line, run in sorted(found, key=lambda match: match[:4]):
-        if line not in hidden and used.isdisjoint(run):
-            hidden.add(line)
-            used.update(run)
+    for n, (line, _, _, own) in enumerate(said):
+        if line is None or not own or own[-1].at < first or own[0].at > last:
+            continue
+        tokens = [word.token for word in own]
+        long = sum(_token_weight(token) for token in tokens) >= _MIN_REPEAT_WEIGHT
+        near = far if long else NEAR
+        for begin in places.get(tokens[0], ()):
+            run = words[begin : begin + len(own)]
+            if (
+                [word.token for word in run] == tokens
+                and (long or (run[0].starts and run[-1].ends))
+                and max(abs(own[0].at - run[0].at), abs(own[-1].at - run[-1].at)) <= near
+                and not _said_by_others(n, run, lines, said, near)
+            ):
+                hidden.add(line)
+                break
     return frozenset(hidden)
+
+
+def _said_by_others(
+    n: int, run: list[_Word], stored: Mapping[str, _Stored], said: Sequence[_Said], near: float
+) -> bool:
+    """Whether the other new lines around one of the run's stored lines hold half of its words too, however they are cut.
+
+    Then those stored words may be another line's, and leaving this one out could take a saying from the card."""
+    for sid in {word.line for word in run}:
+        begin, end, corrected = stored[sid]
+        # Every time a saying of this stored line may have, as ``same_line`` and ``near`` allow it, and ``NEAR`` more: where
+        # the two texts' clocks differ, the wrong one of two sayings is the nearer one.
+        others = [
+            word
+            for m, (_, first, last, own) in enumerate(said)
+            if m != n and first <= end + near + NEAR and last >= begin - near - NEAR
+            for word in own
+        ]
+        heard = [word.token for word in sorted(others, key=lambda word: word.at)]
+        # The same speech recognised again can also say what the owner corrected the line to.
+        for tokens in ([word.token for word in run if word.line == sid], corrected):
+            blocks = SequenceMatcher(None, tokens, heard, autojunk=False).get_matching_blocks()
+            if tokens and 2 * sum(block.size for block in blocks) >= len(tokens):
+                return True
+    return False

@@ -71,8 +71,8 @@ exact matches. Unmatched receipt words, including a single word in a live gap, r
 
 The server's own transcript can replace a recording's phone words after its card finished, with new line ids and
 line breaks. The card keeps every stored line and leaves out a new line only when it already shows all its words in a
-row, its first and last within two seconds, in stored lines that no loaded recording holds any more. Each stored word
-answers for one new line. A new line with any other word is added whole: in doubt words show twice
+row, its first and last within two seconds, in stored lines that no loaded recording holds any more, and no other new
+line near them says half of those words too. A new line with any other word is added whole: in doubt words show twice
 ([note](changes/2026-12-25-v3-replaced-text-once.md); off: `CONVERSATIONS_V3_REPLACED_TEXT_ONCE=off`).
 
 Trusted device-sync speech at least five minutes late can extend a card across a touching file edge (two
