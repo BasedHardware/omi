@@ -16,7 +16,7 @@ func TestAudioOfAnEpochGoContinuedComesBackOnce(t *testing.T) {
 	f.expire("owner")
 	f.exec(`INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',2);` + goReceipt(2, true) + ";" + goReceipt(3, true))
 	f.exec(`INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at,capture_start_s,capture_end_s)
-		VALUES ('owner','elsewhere',now(),now(),5000,5040)`)
+		VALUES ('owner','bss_elsewhere',now(),now(),5000,5040)`)
 	if owners := f.due(); len(owners) != 0 {
 		t.Fatalf("due = %v", owners)
 	}
