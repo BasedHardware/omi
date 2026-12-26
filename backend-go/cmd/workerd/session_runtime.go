@@ -39,6 +39,7 @@ type sessionRuntime struct {
 	purger  sessionPurger
 	custody *custodyCollector
 	ages    *ageCollector
+	speech  *speechBacklog
 	writer  batchconv.SessionWriter
 	records *recordPublisher
 
@@ -120,6 +121,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		PartsEnabled:       s.parts.admits,
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
+	backlog := newSpeechBacklog(sampler, store.SpeechBacklog)
+	registry.MustRegister(backlog)
 	vendors := sessionVendors(s, registry, &gpu, sampler, logger, store)
 	edge := sessionHTTP{queue: q, store: store, clock: clock.System{}, secret: []byte(s.edgeKey), vendor: vendors, byok: s.byok, admitUpload: privacy.AdmitPrepared,
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
@@ -157,7 +160,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
-	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, ages: ages, writer: writer, records: records,
+	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, ages: ages, speech: backlog, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
 }
 
@@ -389,6 +392,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
 	group.Go(func() { s.tick(ctx, logger, "custody_counts", time.Minute, s.custody.refresh) })
+	group.Go(func() { s.tick(ctx, logger, "speech_backlog", 5*time.Minute, s.speech.refresh) })
 	group.Go(func() { s.tick(ctx, logger, "age_sample", 30*time.Second, s.ages.refresh) })
 	if s.gpu.routes != nil {
 		group.Go(func() { s.tick(ctx, logger, "route_depth", time.Minute, s.gpu.routes.refresh) })
