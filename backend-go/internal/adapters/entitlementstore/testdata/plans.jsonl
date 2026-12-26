@@ -1,0 +1,43 @@
+{"id": "basic", "name": "empty", "paid": false, "until": 0, "user": {}}
+{"error": true, "name": "malformed", "user": {"subscription": "bad"}}
+{"id": "basic", "name": "legacy", "paid": false, "until": 0, "user": {"subscription": {"plan": "free"}}}
+{"id": "basic", "name": "inactive", "paid": false, "until": 0, "user": {"subscription": {"status": "inactive"}}}
+{"id": "basic", "name": "basic", "paid": false, "until": 0, "user": {"subscription": {"plan": "basic"}}}
+{"id": "basic", "name": "referral", "paid": false, "until": 0, "user": {"referral_campaign_grant": {"campaign_id": "omi_pocket_match_v1", "ends_at": 1800000020, "starts_at": 1800000000, "status": "active"}}}
+{"id": "plus", "name": "backer", "paid": true, "until": 1800000060, "user": {"subscription_promo": {"expires_at": 1800000060, "plan": "plus"}}}
+{"id": "plus", "name": "granted-now", "paid": true, "until": 1800000060, "user": {"subscription_promo": {"expires_at": 1800000060, "granted_at": 1800000000, "plan": "plus", "status": "active"}}}
+{"id": "plus", "name": "timestamp", "paid": true, "until": 1800000100, "user": {"subscription_promo": {"expires_at": {"$timestamp": "2027-01-15T08:01:40+00:00"}, "granted_at": {"$timestamp": "2027-01-15T07:59:50+00:00"}, "plan": "plus"}}}
+{"id": "basic", "name": "string-instant", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": "2027-01-15T08:00:10+00:00", "plan": "plus"}}}
+{"id": "plus", "name": "null-start", "paid": true, "until": 1800000060, "user": {"subscription_promo": {"expires_at": 1800000060, "granted_at": null, "plan": "plus"}}}
+{"id": "basic", "name": "boolean-end", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": true, "plan": "plus"}}}
+{"id": "basic", "name": "missing-end", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": null, "plan": "plus"}}}
+{"id": "basic", "name": "future", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": 1800000060, "granted_at": 1800000001, "plan": "plus"}}}
+{"id": "basic", "name": "expired", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": 1799999999, "plan": "plus"}}}
+{"id": "basic", "name": "boundary", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": 1800000000, "plan": "plus"}}}
+{"id": "basic", "name": "fraction", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": 1800000000.9, "plan": "plus"}}}
+{"id": "basic", "name": "invalid-start", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": 1800000060, "granted_at": false, "plan": "plus"}}}
+{"id": "basic", "name": "invalid-end", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": "1800000010", "plan": "plus"}}}
+{"id": "basic", "name": "revoked", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": 1800000060, "plan": "plus", "status": "revoked"}}}
+{"id": "basic", "name": "unknown", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": 1800000060, "plan": "pro"}}}
+{"id": "basic", "name": "free", "paid": false, "until": 0, "user": {"subscription_promo": {"expires_at": 1800000060, "plan": "basic"}}}
+{"id": "plus", "name": "null-status", "paid": true, "until": 1800000060, "user": {"subscription_promo": {"expires_at": 1800000060, "plan": "plus", "status": null}}}
+{"id": "operator", "name": "operator", "paid": true, "until": 1800000060, "user": {"subscription_promo": {"expires_at": 1800000060, "plan": "operator"}}}
+{"id": "architect", "name": "architect", "paid": true, "until": 1800000060, "user": {"subscription_promo": {"expires_at": 1800000060, "plan": "architect"}}}
+{"id": "unlimited", "name": "neo", "paid": true, "until": 1800000060, "user": {"subscription_promo": {"expires_at": 1800000060, "plan": "unlimited"}}}
+{"id": "unlimited_v2", "name": "unlimited", "paid": true, "until": 1800000060, "user": {"subscription_promo": {"expires_at": 1800000060, "plan": "unlimited_v2"}}}
+{"id": "unlimited_v2", "name": "prepaid", "paid": true, "until": 1800000100, "user": {"subscription": {"current_period_end": 1800000100, "plan": "unlimited_v2", "prepaid": true}}}
+{"id": "unlimited_v2", "name": "prepaid-promo", "paid": true, "until": 1800000100, "user": {"subscription": {"current_period_end": 1800000100, "plan": "unlimited_v2", "prepaid": true}, "subscription_promo": {"expires_at": 1800000060, "plan": "plus"}}}
+{"id": "unlimited_v2", "name": "prepaid-last", "paid": true, "until": 1800000000, "user": {"subscription": {"current_period_end": 1800000000, "plan": "unlimited_v2", "prepaid": true}}}
+{"id": "unlimited_v2", "name": "prepaid-last-promo", "paid": true, "until": 1800000000, "user": {"subscription": {"current_period_end": 1800000000, "plan": "unlimited_v2", "prepaid": true}, "subscription_promo": {"expires_at": 1800000060, "plan": "plus"}}}
+{"id": "basic", "name": "prepaid-ended", "paid": false, "until": 0, "user": {"subscription": {"current_period_end": 1799999999, "plan": "unlimited_v2", "prepaid": true}}}
+{"id": "plus", "name": "prepaid-ended-promo", "paid": true, "until": 1800000060, "user": {"subscription": {"current_period_end": 1799999999, "plan": "unlimited_v2", "prepaid": true}, "subscription_promo": {"expires_at": 1800000060, "plan": "plus"}}}
+{"id": "unlimited_v2", "name": "cancelled", "paid": true, "until": 1800000010, "user": {"subscription": {"cancel_at_period_end": true, "current_period_end": 1800000010, "plan": "unlimited_v2"}}}
+{"id": "unlimited_v2", "name": "cancelled-promo", "paid": true, "until": 1800000010, "user": {"subscription": {"cancel_at_period_end": true, "current_period_end": 1800000010, "plan": "unlimited_v2"}, "subscription_promo": {"expires_at": 1800000060, "plan": "plus"}}}
+{"id": "unlimited_v2", "name": "inactive-paid", "paid": true, "until": 1800000010, "user": {"subscription": {"current_period_end": 1800000010, "plan": "unlimited_v2", "status": "inactive"}}}
+{"id": "plus", "name": "inactive-paid-promo", "paid": true, "until": 1800000060, "user": {"subscription": {"current_period_end": 1800000010, "plan": "unlimited_v2", "status": "inactive"}, "subscription_promo": {"expires_at": 1800000060, "plan": "plus"}}}
+{"id": "basic", "name": "open", "paid": false, "until": 0, "user": {"subscription": {"plan": "unlimited_v2"}}}
+{"id": "basic", "name": "open-promo", "paid": false, "until": 0, "user": {"subscription": {"plan": "unlimited_v2"}, "subscription_promo": {"expires_at": 1800000060, "plan": "plus"}}}
+{"error": true, "name": "bad-end", "user": {"subscription": {"current_period_end": "invalid", "plan": "unlimited_v2"}}}
+{"error": true, "name": "bad-end-promo", "user": {"subscription": {"current_period_end": "invalid", "plan": "unlimited_v2"}, "subscription_promo": {"expires_at": 1800000060, "plan": "plus"}}}
+{"id": "unlimited_v2", "name": "play", "paid": true, "until": 1800000010, "user": {"subscription": {"current_period_end": 1800000010, "plan": "unlimited_v2", "provider": "play"}}}
+{"id": "unlimited_v2", "name": "play-promo", "paid": true, "until": 1800000010, "user": {"subscription": {"current_period_end": 1800000010, "plan": "unlimited_v2", "provider": "play"}, "subscription_promo": {"expires_at": 1800000060, "plan": "plus"}}}

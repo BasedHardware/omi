@@ -21,7 +21,7 @@ from config.llm_input_legacy import (
 )
 
 import dataclasses
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
 import hashlib
@@ -51,6 +51,7 @@ from database import notes_quality_repair
 from utils.observability.fallback import record_fallback
 from config.llm_spend import memory_model_call_reuse_enabled
 from utils.observability import memory_call_reuse
+from utils.observability.rejection_reuse import RejectionImpact
 from utils.observability.reasons import NotesQualityRepairReason, ReasonFamily, reason_label
 
 SKIPPED = Counter(
@@ -467,12 +468,15 @@ def invalidate_l1(uid: str, conversation: Any, *, db_client: Any = None) -> bool
     return True
 
 
-def l1_input(uid: str, conversation: Any, inputs: Any, *, db_client: Any = None) -> tuple[str | None, bool]:
+def l1_input(
+    uid: str, conversation: Any, inputs: Any, *, db_client: Any = None, impact: RejectionImpact | None = None
+) -> tuple[str | None, bool]:
     if not dedupe_enabled():
         return None, False
     digest = fingerprint('l1', inputs)
     saved = _stored(uid, conversation, db_client=db_client).get(L1_HASH)
     matched = _matches(saved, 'l1', inputs, digest)
+    original = None
     # A display translation can land after extraction. Neither the L1 prompt
     # nor quote/subject binding consumes it. Prove the previous, untranslated
     # input exactly without changing any stored keys or the source segments.
@@ -496,6 +500,19 @@ def l1_input(uid: str, conversation: Any, inputs: Any, *, db_client: Any = None)
             if matched:
                 outcome = 'reused' if saved == original_digest else 'compatible_reuse'
         memory_call_reuse.record('memory-l1', outcome)
+    if impact is not None and saved and not matched:
+        # Only credit the filter if these exact inputs would otherwise have reused the checkpoint.
+        # The diagnostic must never make an old checkpoint eligible or change extraction.
+        with suppress(Exception):
+            if impact.cache_already_filtered:
+                impact.reason = 'unknown_cache'
+            elif impact.previous is not None:
+                for variant in (inputs, original):
+                    if variant is not None:
+                        prior = {**variant, 'rejected_examples': impact.previous}
+                        if _matches(saved, 'l1', prior, fingerprint('l1', prior)):
+                            impact.reason = 'confirmed'
+                            break
     if matched:
         SKIPPED.labels(feature='l1').inc()
     else:
