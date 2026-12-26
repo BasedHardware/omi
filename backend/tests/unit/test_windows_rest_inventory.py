@@ -34,7 +34,7 @@ WINDOWS_SOURCE_ROOT = ROOT_DIR / 'desktop' / 'windows' / 'src'
 # Python-backend REST SSoT.
 OUT_OF_SCOPE_PREFIXES = (
     '/v2/realtime',  # Rust desktop backend
-    '/v1/x/',  # integration OAuth (desktop-mediated)
+    '/v1/x/',  # X public-post import
     '/v1/tts/synthesize',  # Rust desktop backend
     '/v2/chat/',  # streaming chat / Rust
     '/v2/chat-sessions',  # Rust desktop backend
@@ -59,6 +59,9 @@ KNOWN_MISSING_ROUTES: Set[str] = {
     # `unmodeled_success_response_count == 0` gate (see the macOS inventory's
     # identical entries). Tracked for the response_model-first follow-up.
     '/v1/personas',
+    # Finds the account for the X public-post import. Like the import's own /v1/x/ routes it
+    # is not published in the app-client spec; both would be exported together.
+    '/v1/personas/twitter/profile',
     '/v1/staged-tasks',
     '/v1/staged-tasks/promote',
     '/v1/tools/conversations',
