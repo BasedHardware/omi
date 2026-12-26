@@ -112,6 +112,38 @@ def test_operator_changes_select_portable_files_and_retain_generic_guards(select
         assert 'tests/unit/test_reason_label_enums.py' in selected
 
 
+@pytest.mark.parametrize(
+    ('source', 'guardrail'),
+    [
+        # Area-mapped sources: the import graph is not consulted for them, so the guardrail must be named.
+        ('backend/routers/users.py', 'llm_gateway_coverage_guardrails'),
+        ('backend/docs/llm/model_endpoint_inventory.yaml', 'llm_gateway_coverage_guardrails'),
+        ('backend/utils/batch_pipeline/serving.py', 'reliability_experiment_commit_wake'),
+        ('backend/diarizer/batch_pipeline_runtime.py', 'reliability_experiment_commit_wake'),
+        ('backend/utils/subscription.py', 'plan_quota_env_retirement'),
+        ('backend/deploy/runtime_env/prod.overlay.yaml', 'managed_spend_ledger'),
+        ('backend/charts/backend-listen/prod_omi_backend_listen_values.yaml', 'managed_spend_ledger'),
+        ('backend/utils/stt/vad.py', 'thread_join_elimination'),
+        ('backend/scripts/listen_canary_guard.py', 'verify_backend_release_vector'),
+        ('desktop/macos/Desktop/Sources/Chat/New.swift', 'desktop_gemini_attribution'),
+        ('desktop/windows/src/renderer/src/new.ts', 'desktop_gemini_attribution'),
+    ],
+)
+def test_a_source_guardrail_runs_on_the_pull_request_that_can_break_it(selector, source, guardrail):
+    # SCA-9202: these ran only in the merge queue, where a failure ejects the pull request.
+    test = f'tests/unit/test_{guardrail}.py'
+    assert test in selector['SOURCE_GUARD_TESTS']
+    selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'], max_hops=2)
+    assert test in selected
+
+
+def test_source_guardrails_exist_and_ignore_test_edits(selector):
+    guards = set(selector['SOURCE_GUARD_TESTS'])
+    assert guards <= set(selector['all_tests'])
+    selected, _ = selector['tests_for_changed_paths'](['backend/' + SELECTED_TEST], selector['all_tests'])
+    assert not guards & set(selected)
+
+
 def test_operator_fixture_cli_selection_matches_portable_discovery(tmp_path):
     changed = tmp_path / 'changed.txt'
     changed.write_text('backend/scripts/jobstore_operator/tests/fixtures/pod-api-response.json\n')

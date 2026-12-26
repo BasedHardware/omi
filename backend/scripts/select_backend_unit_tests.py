@@ -276,6 +276,35 @@ def is_people_writer_audit_path(path: str) -> bool:
     return path == INVENTORY or path.endswith('.py') and path.startswith(tuple(f'backend/{name}/' for name in SCANNED))
 
 
+# Guardrails that read source they do not import: neither an area nor the import graph selects them for it. They ran
+# only in the merge queue's slow-guardrail lane until SCA-9202, so a pull request could not see them fail. Additive:
+# matching here never counts as mapping a path. ``*`` also matches ``/``; edits under backend/tests/ never match.
+SOURCE_GUARD_TESTS = {
+    'tests/unit/test_llm_gateway_coverage_guardrails.py': (
+        'backend/*.py',
+        'backend/docs/llm/model_endpoint_inventory.yaml',
+    ),
+    'tests/unit/test_reliability_experiment_commit_wake.py': (
+        'backend/utils/batch_pipeline/commit_wake*.py',
+        'backend/utils/batch_pipeline/projection.py',
+        'backend/utils/batch_pipeline/pump.py',
+        'backend/utils/batch_pipeline/serving.py',
+        'backend/diarizer/batch_pipeline_runtime.py',
+    ),
+    'tests/unit/test_plan_quota_env_retirement.py': ('backend/config/plan_catalog*', 'backend/utils/subscription.py'),
+    'tests/unit/test_managed_spend_ledger.py': (
+        'backend/charts/backend-listen/*_values.yaml',
+        'backend/deploy/runtime_env*',
+    ),
+    'tests/unit/test_thread_join_elimination.py': (
+        'backend/utils/stt/speaker_embedding.py',
+        'backend/utils/stt/vad.py',
+    ),
+    'tests/unit/test_verify_backend_release_vector.py': ('backend/scripts/*.py',),
+    'tests/unit/test_desktop_gemini_attribution.py': ('desktop/macos/Desktop/Sources/*', 'desktop/windows/src/*'),
+}
+
+
 def is_reason_label_scope_path(path: str) -> bool:
     return path.startswith('backend/') and path.endswith('.py') and not path.startswith('backend/tests/')
 
@@ -1031,6 +1060,12 @@ def _select_paths(
         )
     for path in changed_paths:
         selected.update(test for test in LIFECYCLE_SOURCE_REGRESSION_TESTS.get(path, ()) if test in all_tests)
+    guarded_paths = [path for path in changed_paths if not path.startswith('backend/tests/')]
+    selected.update(
+        test
+        for test, patterns in SOURCE_GUARD_TESTS.items()
+        if test in all_tests and any(fnmatch.fnmatch(path, pattern) for path in guarded_paths for pattern in patterns)
+    )
     if any(is_sync_legacy_ratchet_path(path) for path in changed_paths):
         selected.update(test for test in SYNC_LEGACY_RATCHET_TESTS if test in all_tests)
     if any(path.startswith(CENSUS_GUARD_PREFIXES) for path in changed_paths):
