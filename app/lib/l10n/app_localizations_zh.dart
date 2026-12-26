@@ -13998,7 +13998,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get processingPaused => '处理已暂停。你已达到本月上限。';
 
   @override
-  String get processingStored => '你的录音和转录文本已保存。等待中的录音会继续等待，直到你选择处理。';
+  String get processingStored => 'Your recordings are saved for later.';
 
   @override
   String processingWaiting(String duration, String percent) {
@@ -14006,8 +14006,8 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String processingEstimate(String hours, String percent) {
-    return '约$hours小时的处理 · 本月额度的$percent%。';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% of this month\'s time.';
   }
 
   @override
@@ -17969,4 +17969,43 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get couldNotLoadTask => 'Couldn\'t load this task';
+
+  @override
+  String get homeLockedProcess => 'Tap to process';
+
+  @override
+  String get processingLimitReached => 'Monthly limit reached';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Process $count recordings?',
+      one: 'Process $count recording?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'About $count minutes',
+      one: 'About $count minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'About $hours hours',
+      one: 'About $hours hour',
+    );
+    return '$_temp0';
+  }
 }

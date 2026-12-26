@@ -78,9 +78,9 @@ class _HomeLockedRowViewState extends State<HomeLockedRowView> {
       tile: HomeRowTile(child: Icon(Icons.lock_outline_rounded, size: 20, color: OmiColors.textSecondary)),
       title: l10n.homeLockedTitle(widget.row.count),
       subtitle: limitUsed
-          ? l10n.onDeviceAtCapTitle
+          ? l10n.processingLimitReached
           : waitingChoice
-              ? l10n.processingAction
+              ? l10n.homeLockedProcess
               : plans
                   ? l10n.homeLockedSubtitle
                   : l10n.homeLockedSubtitleNoPlans,

@@ -11694,9 +11694,9 @@
     "heldAudioAndMore": "{count, plural, =1{మరో 1} other{మరో {count}}}",
     "heldAudioRecovering": "వేచి ఉన్న మీ రికార్డింగ్‌లు లిప్యంతరీకరించబడుతున్నాయి",
     "processingPaused": "ప్రాసెసింగ్ నిలిపివేయబడింది. మీరు ఈ నెల పరిమితిని చేరుకున్నారు.",
-    "processingStored": "మీ రికార్డింగ్‌లు మరియు లిప్యంతరీకరణలు సేవ్ చేయబడ్డాయి. మీరు ప్రాసెస్ చేయాలని ఎంచుకునే వరకు వేచి ఉన్న రికార్డింగ్‌లు అలాగే ఉంటాయి.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} వేచి ఉంది · ఇప్పుడు ప్రాసెస్ చేస్తే ఈ నెలలో సుమారు {percent}% ఉపయోగించబడుతుంది",
-    "processingEstimate": "సుమారు {hours} గంటల ప్రాసెసింగ్ · ఈ నెల కోటాలో {percent}%.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "అందుబాటులో ఉన్న కోటాలో కొత్త రికార్డింగ్‌లను ముందుగా ప్రాసెస్ చేస్తాము. మిగిలినవి వేచి ఉంటాయి.",
     "processingAction": "వేచి ఉన్న రికార్డింగ్‌లను ప్రాసెస్ చేయండి",
     "processingProgress": "మీ వేచి ఉన్న రికార్డింగ్‌లు ప్రాసెస్ అవుతున్నాయి…",
@@ -12929,5 +12929,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

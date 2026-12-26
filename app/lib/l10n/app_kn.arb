@@ -11694,9 +11694,9 @@
     "heldAudioAndMore": "{count, plural, =1{ಮತ್ತು ಇನ್ನೂ 1} other{ಮತ್ತು ಇನ್ನೂ {count}}}",
     "heldAudioRecovering": "ನಿಮ್ಮ ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಲಿಪ್ಯಂತರಿಸಲಾಗುತ್ತಿದೆ",
     "processingPaused": "ಪ್ರಕ್ರಿಯೆ ವಿರಾಮಗೊಂಡಿದೆ. ಈ ತಿಂಗಳ ಮಿತಿಯನ್ನು ತಲುಪಿದ್ದೀರಿ.",
-    "processingStored": "ನಿಮ್ಮ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಮತ್ತು ಪ್ರತಿಲಿಪಿಗಳನ್ನು ಉಳಿಸಲಾಗಿದೆ. ನೀವು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲು ಆಯ್ಕೆ ಮಾಡುವವರೆಗೆ ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳು ಕಾಯುತ್ತವೆ.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} ಕಾಯುತ್ತಿದೆ · ಈಗ ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿದರೆ ಈ ತಿಂಗಳ ಸುಮಾರು {percent}% ಬಳಸುತ್ತದೆ",
-    "processingEstimate": "ಸುಮಾರು {hours} ಗಂಟೆಗಳ ಪ್ರಕ್ರಿಯೆ · ಈ ತಿಂಗಳ ಕೋಟಾದ {percent}%.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "ಲಭ್ಯವಿರುವ ಕೋಟಾದೊಳಗೆ ಹೊಸ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಮೊದಲು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸುತ್ತೇವೆ. ಉಳಿದವು ಕಾಯುತ್ತವೆ.",
     "processingAction": "ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಿ",
     "processingProgress": "ನಿಮ್ಮ ಕಾಯುತ್ತಿರುವ ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಪ್ರಕ್ರಿಯೆಗೊಳಿಸಲಾಗುತ್ತಿದೆ…",
@@ -12929,5 +12929,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

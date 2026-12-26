@@ -14249,8 +14249,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get processingPaused => 'Processamento pausado. Atingiu o limite deste mês.';
 
   @override
-  String get processingStored =>
-      'As suas gravações e transcrições estão guardadas. As gravações pendentes continuarão à espera até escolher processá-las.';
+  String get processingStored => 'Your recordings are saved for later.';
 
   @override
   String processingWaiting(String duration, String percent) {
@@ -14258,8 +14257,8 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String processingEstimate(String hours, String percent) {
-    return 'Cerca de $hours horas de processamento · $percent% da quota deste mês.';
+  String processingEstimate(String duration, String percent) {
+    return '$duration, $percent% of this month\'s time.';
   }
 
   @override
@@ -18330,4 +18329,43 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get couldNotLoadTask => 'Couldn\'t load this task';
+
+  @override
+  String get homeLockedProcess => 'Tap to process';
+
+  @override
+  String get processingLimitReached => 'Monthly limit reached';
+
+  @override
+  String processingConfirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Process $count recordings?',
+      one: 'Process $count recording?',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutMinutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'About $count minutes',
+      one: 'About $count minute',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String processingAboutHours(num count, String hours) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'About $hours hours',
+      one: 'About $hours hour',
+    );
+    return '$_temp0';
+  }
 }

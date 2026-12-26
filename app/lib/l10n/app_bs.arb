@@ -11694,9 +11694,9 @@
     "heldAudioAndMore": "{count, plural, =1{i još 1} other{i još {count}}}",
     "heldAudioRecovering": "Transkribujemo vaše snimke na čekanju",
     "processingPaused": "Obrada je pauzirana. Dostigli ste limit za ovaj mjesec.",
-    "processingStored": "Vaši snimci i transkripti su sačuvani. Snimci na čekanju ostaju na čekanju dok ne odaberete obradu.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} na čekanju · Obrada sada koristi oko {percent}% ovog mjeseca",
-    "processingEstimate": "Oko {hours} sati obrade · {percent}% mjesečnog limita.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Prvo ćemo obraditi najnovije snimke do dostupnog limita. Ostali ostaju na čekanju.",
     "processingAction": "Obradi snimke na čekanju",
     "processingProgress": "Obrada vaših snimaka na čekanju…",
@@ -12929,5 +12929,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

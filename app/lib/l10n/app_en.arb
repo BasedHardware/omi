@@ -17364,7 +17364,7 @@
     },
     "heldAudioRecovering": "Transcribing your waiting recordings",
     "processingPaused": "Processing paused. You've reached this month's limit.",
-    "processingStored": "Your recordings and transcripts are saved. Waiting recordings stay waiting until you choose to process them.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} waiting · Process now uses about {percent}% of this month",
     "@processingWaiting": {
         "placeholders": {
@@ -17376,16 +17376,17 @@
             }
         }
     },
-    "processingEstimate": "About {hours} hours of processing · {percent}% of this month's allowance.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "@processingEstimate": {
         "placeholders": {
-            "hours": {
+            "duration": {
                 "type": "String"
             },
             "percent": {
                 "type": "String"
             }
-        }
+        },
+        "description": "Message of the dialog that asks whether to process the waiting recordings. {duration} is 'About 20 minutes', 'About 1.5 hours' or 'Less than a minute'; {percent} is the share of the plan's transcription time for this month that it uses."
     },
     "processingNewestFirst": "We'll process the newest recordings first, up to what fits. The rest will stay waiting.",
     "processingAction": "Process waiting recordings",
@@ -22826,5 +22827,46 @@
     "couldNotLoadTask": "Couldn't load this task",
     "@couldNotLoadTask": {
         "description": "One quiet line on a task card inside a chat, shown when the task could not be read from the server. The whole card is a button that tries again. No trailing period."
+    },
+    "homeLockedProcess": "Tap to process",
+    "@homeLockedProcess": {
+        "description": "Second line of the Home row '2 recordings waiting' for a reader on a paid plan: tapping the row asks whether to process (transcribe and summarize) the waiting recordings now."
+    },
+    "processingLimitReached": "Monthly limit reached",
+    "@processingLimitReached": {
+        "description": "Second line of the Home row '2 recordings waiting', and title of the dialog it opens, when the plan's transcription time for this month is used up. Keep it short enough for one line."
+    },
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "@processingConfirmTitle": {
+        "description": "Title of the dialog that asks whether to process (transcribe and summarize) the waiting recordings now. {count} is how many wait.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "@processingAboutMinutes": {
+        "description": "Estimated amount of recorded time to process, under an hour. Shown on its own, or as {duration} in 'About 20 minutes, 5% of this month's time.'",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}",
+    "@processingAboutHours": {
+        "description": "Estimated amount of recorded time to process, an hour or more. {count} is the number and only picks singular or plural; {hours} is the same number formatted for the language, such as '1.5' or '2'.",
+        "placeholders": {
+            "count": {
+                "type": "num"
+            },
+            "hours": {
+                "type": "String"
+            }
+        }
+    },
+    "@processingStored": {
+        "description": "Message of the dialog titled 'Monthly limit reached': the waiting recordings are kept and can be processed later. Keep it short enough for one line."
     }
 }

@@ -4354,9 +4354,9 @@
     "heldAudioAndMore": "{count, plural, =1{un vēl 1} other{un vēl {count}}}",
     "heldAudioRecovering": "Tiek transkribēti jūsu gaidošie ieraksti",
     "processingPaused": "Apstrāde apturēta. Sasniegts šī mēneša limits.",
-    "processingStored": "Jūsu ieraksti un atšifrējumi ir saglabāti. Gaidošie ieraksti gaidīs, līdz izvēlēsieties tos apstrādāt.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} gaida · Apstrāde tagad izmantos aptuveni {percent}% no mēneša limita",
-    "processingEstimate": "Aptuveni {hours} stundas apstrādes · {percent}% no šī mēneša limita.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Vispirms apstrādāsim jaunākos ierakstus līdz pieejamajam limitam. Pārējie turpinās gaidīt.",
     "processingAction": "Apstrādāt gaidošos ierakstus",
     "processingProgress": "Notiek gaidošo ierakstu apstrāde…",
@@ -5455,5 +5455,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

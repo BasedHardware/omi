@@ -4354,9 +4354,9 @@
     "heldAudioAndMore": "{count, plural, =1{și încă 1} other{și încă {count}}}",
     "heldAudioRecovering": "Se transcriu înregistrările tale în așteptare",
     "processingPaused": "Procesarea este în pauză. Ai atins limita pentru această lună.",
-    "processingStored": "Înregistrările și transcrierile tale sunt salvate. Înregistrările în așteptare vor rămâne așa până alegi să le procesezi.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} în așteptare · Procesarea acum folosește aproximativ {percent}% din această lună",
-    "processingEstimate": "Aproximativ {hours} ore de procesare · {percent}% din cota acestei luni.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Vom procesa mai întâi cele mai noi înregistrări, în limita cotei disponibile. Restul vor rămâne în așteptare.",
     "processingAction": "Procesează înregistrările în așteptare",
     "processingProgress": "Se procesează înregistrările în așteptare…",
@@ -5455,5 +5455,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

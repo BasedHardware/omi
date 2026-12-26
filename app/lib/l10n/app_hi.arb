@@ -4354,9 +4354,9 @@
     "heldAudioAndMore": "{count, plural, =1{और 1 अन्य} other{और {count} अन्य}}",
     "heldAudioRecovering": "आपकी प्रतीक्षारत रिकॉर्डिंग का लिप्यंतरण हो रहा है",
     "processingPaused": "प्रोसेसिंग रुकी हुई है। आप इस महीने की सीमा तक पहुँच गए हैं।",
-    "processingStored": "आपकी रिकॉर्डिंग और ट्रांसक्रिप्ट सहेजे गए हैं। प्रतीक्षारत रिकॉर्डिंग तब तक प्रतीक्षा में रहेंगी जब तक आप उन्हें प्रोसेस करने का विकल्प नहीं चुनते।",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} प्रतीक्षा में · अभी प्रोसेस करने पर इस महीने का लगभग {percent}% उपयोग होगा",
-    "processingEstimate": "लगभग {hours} घंटे की प्रोसेसिंग · इस महीने के कोटे का {percent}%।",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "हम उपलब्ध कोटे में सबसे नई रिकॉर्डिंग पहले प्रोसेस करेंगे। बाकी प्रतीक्षा में रहेंगी।",
     "processingAction": "प्रतीक्षारत रिकॉर्डिंग प्रोसेस करें",
     "processingProgress": "आपकी प्रतीक्षारत रिकॉर्डिंग प्रोसेस हो रही हैं…",
@@ -5455,5 +5455,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

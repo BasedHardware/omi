@@ -4354,9 +4354,9 @@
     "heldAudioAndMore": "{count, plural, =1{a 1 ďalšia} other{a {count} ďalších}}",
     "heldAudioRecovering": "Prepisujeme vaše čakajúce nahrávky",
     "processingPaused": "Spracovanie pozastavené. Dosiahli ste limit na tento mesiac.",
-    "processingStored": "Vaše nahrávky a prepisy sú uložené. Čakajúce nahrávky zostanú čakať, kým si nevyberiete ich spracovanie.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} čaká · Spracovanie teraz využije približne {percent}% mesačného limitu",
-    "processingEstimate": "Približne {hours} hodín spracovania · {percent}% limitu na tento mesiac.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Najskôr spracujeme najnovšie nahrávky do výšky dostupného limitu. Zvyšok zostane čakať.",
     "processingAction": "Spracovať čakajúce nahrávky",
     "processingProgress": "Spracúvanie čakajúcich nahrávok…",
@@ -5455,5 +5455,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

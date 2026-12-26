@@ -11694,9 +11694,9 @@
     "heldAudioAndMore": "{count, plural, =1{і яшчэ 1} other{і яшчэ {count}}}",
     "heldAudioRecovering": "Транскрыбуем вашы запісы ў чаканні",
     "processingPaused": "Апрацоўка прыпынена. Вы дасягнулі ліміту на гэты месяц.",
-    "processingStored": "Вашы запісы і расшыфроўкі захаваны. Запісы будуць чакаць, пакуль вы не выбераце іх апрацоўку.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} у чаканні · Апрацаваць зараз — каля {percent}% месячнага ліміту",
-    "processingEstimate": "Каля {hours} гадзін апрацоўкі · {percent}% ліміту на гэты месяц.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Спачатку апрацуем найноўшыя запісы ў межах даступнага ліміту. Астатнія будуць чакаць.",
     "processingAction": "Апрацаваць запісы ў чаканні",
     "processingProgress": "Апрацоўваем запісы ў чаканні…",
@@ -12929,5 +12929,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

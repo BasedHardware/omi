@@ -11694,9 +11694,9 @@
     "heldAudioAndMore": "{count, plural, =1{ועוד 1} other{ועוד {count}}}",
     "heldAudioRecovering": "מתמללים את ההקלטות הממתינות שלך",
     "processingPaused": "העיבוד הושהה. הגעת למגבלה של החודש.",
-    "processingStored": "ההקלטות והתמלילים שלך נשמרו. ההקלטות הממתינות יישארו בהמתנה עד לבחירתך לעבד אותן.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} בהמתנה · עיבוד עכשיו ישתמש בכ־{percent}% מהמכסה החודשית",
-    "processingEstimate": "כ־{hours} שעות עיבוד · {percent}% מהמכסה של החודש.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "נעבד תחילה את ההקלטות החדשות ביותר עד לגבול המכסה הזמינה. השאר יישארו בהמתנה.",
     "processingAction": "עיבוד הקלטות ממתינות",
     "processingProgress": "ההקלטות הממתינות שלך בעיבוד…",
@@ -12929,5 +12929,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

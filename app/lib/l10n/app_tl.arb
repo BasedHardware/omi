@@ -11694,9 +11694,9 @@
     "heldAudioAndMore": "{count, plural, =1{at 1 pa} other{at {count} pa}}",
     "heldAudioRecovering": "Isinasalin sa teksto ang mga naghihintay mong recording",
     "processingPaused": "Naka-pause ang pagproseso. Naabot mo na ang limitasyon ngayong buwan.",
-    "processingStored": "Naka-save ang iyong mga recording at transcript. Mananatiling naghihintay ang mga recording hanggang piliin mong iproseso ang mga ito.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} ang naghihintay · Ang pagproseso ngayon ay gagamit ng humigit-kumulang {percent}% ngayong buwan",
-    "processingEstimate": "Humigit-kumulang {hours} oras ng pagproseso · {percent}% ng allowance ngayong buwan.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "Uunahin naming iproseso ang pinakabagong mga recording hanggang sa kasya sa natitirang allowance. Maghihintay ang iba.",
     "processingAction": "Iproseso ang naghihintay na mga recording",
     "processingProgress": "Pinoproseso ang iyong naghihintay na mga recording…",
@@ -12929,5 +12929,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }

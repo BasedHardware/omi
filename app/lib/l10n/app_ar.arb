@@ -4354,9 +4354,9 @@
     "heldAudioAndMore": "{count, plural, =1{و1 أخرى} other{و{count} أخرى}}",
     "heldAudioRecovering": "جارٍ تحويل تسجيلاتك المنتظرة إلى نص",
     "processingPaused": "المعالجة متوقفة مؤقتًا. لقد بلغت حد هذا الشهر.",
-    "processingStored": "تم حفظ تسجيلاتك ونصوصك. ستبقى التسجيلات قيد الانتظار حتى تختار معالجتها.",
+    "processingStored": "Your recordings are saved for later.",
     "processingWaiting": "{duration} قيد الانتظار · المعالجة الآن تستخدم نحو {percent}% من حصة هذا الشهر",
-    "processingEstimate": "نحو {hours} ساعات من المعالجة · {percent}% من حصة هذا الشهر.",
+    "processingEstimate": "{duration}, {percent}% of this month's time.",
     "processingNewestFirst": "سنعالج أحدث التسجيلات أولًا ضمن الحصة المتاحة. وسيبقى الباقي قيد الانتظار.",
     "processingAction": "معالجة التسجيلات المنتظرة",
     "processingProgress": "جارٍ معالجة تسجيلاتك المنتظرة…",
@@ -5455,5 +5455,10 @@
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
     "tasksLoadFailed": "Couldn't load your tasks.",
-    "couldNotLoadTask": "Couldn't load this task"
+    "couldNotLoadTask": "Couldn't load this task",
+    "homeLockedProcess": "Tap to process",
+    "processingLimitReached": "Monthly limit reached",
+    "processingConfirmTitle": "{count, plural, =1{Process {count} recording?} other{Process {count} recordings?}}",
+    "processingAboutMinutes": "{count, plural, =1{About {count} minute} other{About {count} minutes}}",
+    "processingAboutHours": "{count, plural, =1{About {hours} hour} other{About {hours} hours}}"
 }
