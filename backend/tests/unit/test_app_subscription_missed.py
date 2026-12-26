@@ -81,7 +81,7 @@ def test_a_link_made_while_a_pass_runs_is_switched_off_too(world, first):
     assert world.stripe.on() == {'link_new'}
     stops.run_due(later(days=0 if first else 2))
     assert world.stripe.on() == set()
-    assert ('next_try_at' in world.store.order()) is first  # the look a day later still comes
+    assert 'next_try_at' in world.store.order()  # count from the latest closure
 
 
 def test_a_link_made_between_two_looks_does_not_wait_a_day(world):
@@ -132,9 +132,10 @@ def test_a_stop_that_lands_after_the_return_remains_in_effect(world, others):
 
     world.stripe.before['modify'] = back
     assert stops.run_due(now) == {'replaced': 1}
-    assert world.stripe.ending() == {'sub_1'}
-    assert stops.run_due(later()) == {'recheck': 1}
-    assert world.stripe.ending() == {'sub_1'}
+    expected = {'sub_1', 'sub_2'} if others else {'sub_1'}
+    assert world.stripe.ending() == expected
+    stops.run_due(later())
+    assert world.stripe.ending() == expected
 
 
 @pytest.mark.parametrize('name', ['modify', 'cancel'])

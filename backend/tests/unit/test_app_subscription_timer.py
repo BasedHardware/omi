@@ -71,7 +71,7 @@ def test_a_newer_decision_stops_the_pass_that_is_running(world):
     assert world.stripe.ending() == {'sub_1'}  # its call was already on the way
     assert world.store.order()['reoffered_at'] and world.store.order()['next_try_at']
     stops.run_due(later())
-    assert world.stripe.ending() == {'sub_1'}
+    assert world.stripe.ending() == {'sub_1', 'sub_2'}
 
 
 @pytest.mark.parametrize('write', [stops_db.finish, lambda order, fields, now: stops_db.try_again(order, fields)])
@@ -237,3 +237,26 @@ def test_one_slow_failure_does_not_starve_another_payer(world, clock):
     assert stops.run_due(later(minutes=6)) == {'failed': 1}
     assert world.store.order()['attempts'] == 2
     assert 'sub_2' in world.stripe.ending()
+
+
+def test_two_slow_then_one_recovers(world, monkeypatch):
+    clock = [0]
+    monkeypatch.setattr(stops.time, 'monotonic', lambda: clock[0])
+    world.stripe.add('slow')
+    world.stripe.add('recovered', uid='other payer')
+    reject(world)
+    read = world.stripe.retrieve
+    calls = []
+
+    def timed(sid, **kw):
+        calls.append(sid)
+        if sid == 'slow' or calls.count('recovered') == 1 and sid == 'recovered':
+            clock[0] += 46
+            raise stripe.APIConnectionError('slow read')
+        return read(sid, **kw)
+
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', timed)
+    for n in range(8):
+        stops.run_due(later(hours=n * 7))
+    assert calls.count('recovered') >= 2
+    assert world.stripe.ending() == {'recovered'}

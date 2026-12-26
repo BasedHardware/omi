@@ -212,7 +212,7 @@ def test_only_subscriptions_labelled_with_this_app_end_and_the_others_are_counte
     stops.run_due(later())
     stops.run_due(later(days=2))
     assert world.stripe.writes == []
-    assert world.store.order()['unlabelled'] == 1 and world.store.order()['outcome'] == 'stopped'
+    assert world.store.order()['unlabelled'] == 1 and world.store.order()['next_try_at']
     assert any('without a label go on app_id=app count=1' in r.getMessage() for r in caplog.records)
 
 
@@ -400,16 +400,15 @@ def test_rejected_approved_hidden_and_shown_keeps_completed_stops(world):
     show(world)
     world.stripe.refuse = set()
     stops.run_due(later())
-    assert world.stripe.ending() == {'sub_1'} and world.sub()['metadata'].get('ended_with_app')
+    assert world.stripe.ending() == {'sub_1', 'sub_2'} and world.sub()['metadata'].get('ended_with_app')
 
 
-def test_an_app_approved_and_hidden_at_once_stops_after_a_week(world):
+def test_readvertising_does_not_postpone_an_existing_order(world):
     world.stripe.add('sub_1')
     reject(world)
     approve(world)
     hide(world)
-    assert stops.run_due(later(days=1)) == {}
-    assert stops.run_due(later(days=7)) == {'recheck': 1}
+    stops.run_due(later(days=1))
     assert world.stripe.ending() == {'sub_1'}
 
 
@@ -472,3 +471,94 @@ def test_unconfirmed_period_end_is_retried(world, monkeypatch):
     reject(world)
     monkeypatch.setattr(stops.stripe.Subscription, 'modify', lambda *a, **k: world.sub())
     assert stops.run_due(later()) == {'failed': 1}
+
+
+def test_legacy_purchase_uses_unique_receipt(world):
+    world.stripe.add('legacy', app_id=None, uid=None)
+    world.store.docs[('users', 'payer')]['paid_app_subscription_ids'] = {'app': ['legacy']}
+    apps_db.delete_app_from_db('app', world.app())
+    stops.run_due(later())
+    stops.run_due(later(hours=26))
+    assert world.stripe.ending() == {'legacy'}
+    assert 'next_try_at' not in world.store.order()
+
+
+def test_checkout_after_last_link_closes(world):
+    reject(world)
+    stops.run_due(later())
+    world.stripe.link('new')
+    stops_db.look_again('app')
+    assert stops.run_due(later(hours=24)) == {'recheck': 1}
+    assert not world.stripe.on()
+    assert stops.run_due(later(hours=26)) == {}
+    world.stripe.add('late')
+    stops.run_due(later(days=3))
+    assert world.stripe.ending() == {'late'}
+
+
+def test_invoice_boundary_at_write(world):
+    world.stripe.add('sub_1')
+    reject(world)
+
+    def rollover():
+        world.sub().update(
+            current_period_end=PERIOD_END + 30 * 86400, latest_invoice={'status': 'draft', 'attempted': False}
+        )
+
+    world.stripe.before['modify'] = rollover
+    stops.run_due(later())
+    assert world.sub()['status'] == 'canceled'
+
+
+def test_open_invoice_requires_review(world, caplog):
+    world.stripe.add('sub_1', invoice='open')
+    world.sub()['latest_invoice'].update(attempted=False, payment_intent=None)
+    reject(world)
+    for n in range(3):
+        assert stops.run_due(later(hours=n)) == {'failed': 1}
+        assert world.store.order()['invoice_review']
+        assert world.store.order()['last_error'] == 'InvoiceReview'
+    assert 'invoice needs review' in caplog.text
+    assert not world.stripe.writes
+
+
+def price_change(world, monkeypatch):
+    monkeypatch.setattr(apps_utils, 'get_app_by_id_db', lambda app_id: copy.deepcopy(world.app()))
+    world.app().update(category='other', author='creator', description='fake', image='fake', capabilities=['memories'])
+    monkeypatch.setattr(apps_utils, 'get_stripe_connect_account_id', lambda uid: 'acct_fake')
+    monkeypatch.setattr(apps_utils, 'update_app_in_db', lambda fields: world.app().update(fields))
+    monkeypatch.setattr(
+        apps_utils.stripe, 'create_app_monthly_recurring_price', lambda *a: SimpleNamespace(id='new_price')
+    )
+
+    def make(*a):
+        world.stripe.link('new_link')
+        return SimpleNamespace(id='new_link', url='https://example.test')
+
+    monkeypatch.setattr(apps_utils.stripe, 'create_app_payment_link', make)
+    assert apps_utils.upsert_app_payment_link('app', True, 2, 'monthly_recurring', 'creator', previous_price=1)
+    assert world.stripe.on() == {'new_link'}
+
+
+def test_first_link_after_rejection(world, monkeypatch):
+    # Product exists, with no previously saved link.
+    reject(world)
+    stops.run_due(later())
+    stops.run_due(later(hours=26))
+    price_change(world, monkeypatch)
+    assert stops.run_due(later(days=5)) == {'recheck': 1}
+    assert not world.stripe.on()
+
+
+@pytest.mark.parametrize('duplicate', [False, True])
+def test_unresolved_receipt_keeps_work_open(world, duplicate):
+    world.stripe.add('legacy', app_id=None, uid='other payer')
+    world.store.docs[('users', 'payer')]['paid_app_subscription_ids'] = {'app': ['legacy']}
+    if duplicate:
+        world.store.docs[('users', 'other payer')]['paid_app_subscription_ids'] = {'app': ['legacy']}
+    reject(world)
+    assert stops.run_due(later()) == {'failed': 1}
+    approve(world)
+    assert stops.run_due(later(days=2)) == {'failed': 1}
+    assert world.store.order()['pending'] == ['legacy']
+    assert not world.stripe.writes

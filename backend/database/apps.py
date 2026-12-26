@@ -143,6 +143,15 @@ def get_paid_app_subscription_ids(uid: str, app_id: str) -> list[str]:
     return [subscription_id for subscription_id in app_ids if isinstance(subscription_id, str) and subscription_id]
 
 
+def paid_app_receipt_owner(app_id: str, subscription_id: str, *, firestore_client: Any = None) -> Optional[str]:
+    """Only a unique checkout receipt can substitute for missing provider labels."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    field = FieldPath(APP_SUBSCRIPTION_IDS_FIELD, app_id).to_api_repr()
+    query = client.collection('users').where(filter=FieldFilter(field, 'array_contains', subscription_id))
+    owners = [snapshot.id for snapshot in query.select([]).limit(2).stream()]
+    return owners[0] if len(owners) == 1 else None
+
+
 def get_all_paid_app_subscription_ids(uid: str) -> dict[str, list[str]]:
     """Every checkout receipt of this person, by app."""
     snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[APP_SUBSCRIPTION_IDS_FIELD])

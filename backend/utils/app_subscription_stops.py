@@ -27,7 +27,7 @@ import stripe
 
 import database.app_subscription_stops as stops_db
 from config import prepaid_year
-from database.apps import get_all_paid_app_subscription_ids, get_app_by_id_db
+from database.apps import get_all_paid_app_subscription_ids, get_app_by_id_db, paid_app_receipt_owner
 from utils import stripe as stripe_utils
 from utils.executors import run_blocking, stripe_executor
 from utils.observability.fallback import record_fallback
@@ -116,10 +116,8 @@ def billing_app_subscriptions(uid: str) -> list[tuple[str, Any]]:
     return rows
 
 
-def _labelled_subscriptions(order: Mapping[str, Any]) -> tuple[list[Any], int]:
-    """The app's subscriptions, ended ones too, and how many more go on at its product without any label.
-
-    Any failed Stripe read raises."""
+def _candidates(order: Mapping[str, Any]) -> list[str]:
+    """Keep earlier work even if a provider list is temporarily incomplete."""
     app_id = order['app_id']
     found: dict[str, Any] = {}
     # The price list is current; search can lag but also finds a product the app no longer names.
@@ -135,9 +133,23 @@ def _labelled_subscriptions(order: Mapping[str, Any]) -> tuple[list[Any], int]:
     query = f"metadata['app_id']:'{_escaped(app_id)}'"
     for subscription in stripe.Subscription.search(query=query, limit=100).auto_paging_iter():
         found.setdefault(subscription['id'], subscription)
-    # The label is the only proof of ownership: a product id alone never ends a subscription.
-    unlabelled = sum(1 for s in found.values() if _billing(s) and not _label(s, 'app_id') and end_date(s) is None)
-    return [s for s in found.values() if _label(s, 'app_id') == app_id], unlabelled
+    pending = dict.fromkeys(order.get('pending') or [])
+    cutoff = order.get('stop_before')
+    for sid, sub in found.items():
+        if not _billing(sub) or _label(sub, 'app_id') not in (None, app_id):
+            continue
+        if cutoff and sub.get('created', float('inf')) >= int(cutoff.timestamp()):
+            continue  # a later checkout belongs to the new offer
+        pending[sid] = None
+    return list(pending)
+
+
+class ReceiptUnconfirmed(StopIncomplete):
+    """Product membership alone never authorizes a cancellation."""
+
+
+class InvoiceReview(StopIncomplete):
+    """The invoice needs attention before the order can settle."""
 
 
 def _links_to_switch(app: Optional[Mapping[str, Any]], on: bool) -> list[Any]:
@@ -156,24 +168,27 @@ def _links_to_switch(app: Optional[Mapping[str, Any]], on: bool) -> list[Any]:
     return [link] if _label(link, LINK_MARK) else []  # never one somebody switched off by hand
 
 
-def _switch_links(app_id: str, app: Optional[Mapping[str, Any]], on: bool) -> int:
+def _switch_links(app_id: str, app: Optional[Mapping[str, Any]], on: bool) -> tuple[int, bool]:
     """Switch off every link that sells the app; when it is back, switch its current one on again.
 
-    Returns how much failed. That keeps the order open, but no payer waits for it."""
+    Return the failure count and whether the observation window must restart."""
     failed = 0
+    closed = False
     try:
         for link in _links_to_switch(app, on):
             if _label(link, 'app_id') != app_id:
                 continue
             try:
                 stripe.PaymentLink.modify(link['id'], active=on, metadata={LINK_MARK: '' if on else '1'})
+                closed = not on
             except stripe.StripeError as error:
+                closed = not on  # a lost response may still have closed the link
                 failed += 1
                 logger.warning('app payment link change refused app_id=%s: %s', app_id, type(error).__name__)
     except stripe.StripeError as error:
         failed += 1
         logger.warning('app payment links not read app_id=%s: %s', app_id, type(error).__name__)
-    return failed
+    return failed, closed
 
 
 def _collecting(invoice: Mapping[str, Any]) -> bool:
@@ -184,9 +199,16 @@ def _stop(subscription_id: str, order: Mapping[str, Any]) -> Optional[str]:
     mark = f"{int(order['requested_at'].timestamp())}:{order['reason']}"
     # Read again right before the change: a retry may have collected the month, or the person cancelled.
     subscription = stripe.Subscription.retrieve(subscription_id, expand=['latest_invoice.payment_intent'])
-    if not _billing(subscription) or _label(subscription, 'app_id') != order['app_id']:
+    app = _label(subscription, 'app_id')
+    if not _billing(subscription) or app not in (None, order['app_id']):
         return None
     invoice = subscription.get('latest_invoice') or {}
+    if not app:
+        owner = paid_app_receipt_owner(order['app_id'], subscription_id)
+        if not owner or _label(subscription, 'uid') not in (None, owner):
+            if end_date(subscription) is not None and invoice.get('status') == 'paid':
+                return None
+            raise ReceiptUnconfirmed
     failed = subscription['status'] in _FAILED_PAYMENT_STATUSES
     # A renewal moves the period on first; its invoice is a draft for about an hour before the money is taken.
     renewing = invoice.get('status') in ('draft', 'open')
@@ -201,14 +223,22 @@ def _stop(subscription_id: str, order: Mapping[str, Any]) -> Optional[str]:
         ending = stripe.Subscription.modify(
             subscription_id,
             idempotency_key=f'app-stop-{request}',
+            expand=['latest_invoice.payment_intent'],
             metadata={STOP_MARK: f'{mark}:{request}'},
             **params,
         )
-        if end_date(ending) is None:
+        invoice = ending.get('latest_invoice') or {}
+        end = end_date(ending)
+        if not isinstance(invoice, Mapping) or end is None:
             raise StopIncomplete
-        return 'stopped'
+        if invoice.get('status') not in ('draft', 'open'):
+            if end > paid_through(subscription):
+                raise InvoiceReview
+            return 'stopped'
+        # The renewal began during the write. Handle the new invoice in this pass.
+        failed = ending['status'] in _FAILED_PAYMENT_STATUSES
     if _collecting(invoice) or (invoice.get('status') == 'open' and not failed and not invoice.get('attempted')):
-        raise StopIncomplete  # the bank is still answering; the next pass knows whether the month is paid
+        raise InvoiceReview
     try:
         ended = stripe.Subscription.cancel(
             subscription_id,
@@ -251,56 +281,82 @@ def carry_out(order: Mapping[str, Any], now: datetime, out_of_time: Callable[[],
     app = get_app_by_id_db(app_id) if reason != stops_db.DELETED else None
     offered = bool(app and app.get('approved') and not app.get('private'))
     shown_again = reason == stops_db.UNPUBLISHED and app and not app.get('private') and app.get('status') != 'rejected'
-    if not offered and (order.get('reoffered_at') or shown_again):
-        # Back, and under review for an edit. A new rejection or hiding would have replaced this order.
+    reviewing = not offered and (order.get('reoffered_at') or shown_again)
+    if reviewing and not order.get('pending') and not order.get('stop_before'):
         stops_db.finish(order, {'outcome': 'in_review'}, now)
         return 'in_review'
-    failed = _switch_links(app_id, app, on=offered)
-    outcome = 'offered_again' if offered else 'stopped'
-    subscriptions, unlabelled = ([], 0) if offered else _labelled_subscriptions(order)
-    if unlabelled:
-        logger.warning('app subscriptions without a label go on app_id=%s count=%s', app_id, unlabelled)
+    failed, closed = (0, False) if reviewing else _switch_links(app_id, app, on=offered)
+    outcome = 'in_review' if reviewing else 'offered_again' if offered else 'stopped'
+    if closed:
+        stops_db.try_again(order, {'first_done_at': None})
+    targets = (
+        _candidates(order)
+        if not (offered or reviewing) or order.get('stop_before')
+        else list(order.get('pending') or [])
+    )
     changes: dict[str, int] = dict(order.get('changes') or {})
     checked = set(order.get('checked') or [])
-    deferred = set(order.get('deferred') or [])
-    targets = [s for s in subscriptions if _billing(s) and s['id'] not in checked]
-    targets.sort(key=lambda s: s['id'] in deferred)
+    deferred = list(order.get('deferred') or [])
+    queue = {sid: i for i, sid in enumerate(deferred)}
+    targets = [sid for sid in targets if sid not in checked]
+    targets.sort(key=lambda sid: queue.get(sid, -1))
+    pending = dict.fromkeys(targets)
+    unlabelled = 0
+    invoice_review = False
+    # Persist membership before the first provider mutation, including an approval racing this pass.
+    stops_db.try_again(order, {'pending': targets})
 
     def record(**fields: Any) -> dict[str, Any]:
         return {
             'changes': changes,
             'unlabelled': unlabelled,
             'checked': [],
-            'deferred': [],
+            'deferred': [sid for sid in deferred if sid in pending],
+            'pending': list(pending),
+            'invoice_review': invoice_review,
             **fields,
         }
 
-    for position, subscription in enumerate(targets):
+    for position, sid in enumerate(targets):
         if position and out_of_time():
-            progress = record(checked=sorted(checked), deferred=sorted(deferred), next_try_at=now)
+            progress = record(checked=sorted(checked), next_try_at=now)
             stops_db.try_again(order, progress)
+            if invoice_review:
+                raise InvoiceReview
             if failed:
                 raise StopIncomplete
             raise OutOfTime
         if not stops_db.is_current(order):
             return _replaced(app_id)
         try:
-            result = _change(subscription['id'], order)
+            result = _change(sid, order)
         except (stripe.StripeError, StopIncomplete) as error:
             failed += 1
-            deferred.add(subscription['id'])
+            if sid in deferred:
+                deferred.remove(sid)
+            deferred.append(sid)
+            if isinstance(error, ReceiptUnconfirmed):
+                unlabelled += 1
+            if isinstance(error, InvoiceReview):
+                invoice_review = True
+                logger.error('app subscription invoice needs review app_id=%s subscription=%s', app_id, sid)
             logger.warning('app subscription change refused app_id=%s: %s', app_id, type(error).__name__)
             continue
-        checked.add(subscription['id'])
+        checked.add(sid)
+        pending.pop(sid)
         if result:
             changes[result] = changes.get(result, 0) + 1
-            logger.info('app subscription %s app_id=%s reason=%s: %s', result, app_id, reason, subscription['id'])
+            logger.info('app subscription %s app_id=%s reason=%s: %s', result, app_id, reason, sid)
     if not stops_db.is_current(order):
         return _replaced(app_id)
     if failed:
+        if unlabelled:
+            logger.error('app subscriptions without a label go on app_id=%s count=%s', app_id, unlabelled)
         stops_db.try_again(order, record())
+        if invoice_review:
+            raise InvoiceReview
         raise StopIncomplete
-    first_done_at = order.get('first_done_at') or now
+    first_done_at = now if closed else order.get('first_done_at') or now
     if now < first_done_at + RECHECK_AFTER:
         again = {'first_done_at': first_done_at, 'next_try_at': first_done_at + RECHECK_AFTER}
         stops_db.try_again(order, record(attempts=0, last_error=None, **again))
@@ -333,7 +389,8 @@ def _record_failure(order: Mapping[str, Any], now: datetime, error: Exception) -
         outcome='degraded',
         log=logger,
     )
-    again = {'next_try_at': now + _retry_pause(attempts), 'attempts': attempts + 1, 'last_error': name}
+    pause = FIRST_RETRY if isinstance(error, InvoiceReview) else _retry_pause(attempts)
+    again = {'next_try_at': now + pause, 'attempts': attempts + 1, 'last_error': name}
     stops_db.try_again(order, again)
 
 
