@@ -73,6 +73,7 @@ void main() {
         messenger.setMockMethodCallHandler(channel, null);
         _platformKey = 'test-intercom-key';
       });
+      manager.allowStart();
       if (scenario.initialize) await tester.runAsync(manager.initIntercom);
       final available = scenario.initialize && scenario.configured;
       expect(manager.isIntercomEnabled, available);

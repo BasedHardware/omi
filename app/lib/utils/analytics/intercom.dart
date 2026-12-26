@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:intercom_flutter/intercom_flutter.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/utils/help_articles.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 
 class IntercomManager {
@@ -28,6 +30,9 @@ class IntercomManager {
   int _sessionRevision = 0;
   int? _anonymousRevision;
   bool _initialized = false;
+  Completer<void> _startAllowed = Completer<void>();
+  Future<void> _started = Future<void>.value();
+  AppLifecycleListener? _resumeListener;
 
   Future<void> _serializeIdentity(Future<void> Function() operation) {
     final pending = _identityTail.then((_) => operation());
@@ -71,6 +76,7 @@ class IntercomManager {
 
   @visibleForTesting
   Future<void> disposeForTesting() async {
+    allowStart();
     await _identityTail;
     await _sessionSubscription?.cancel();
     _sessionSubscription = null;
@@ -78,12 +84,15 @@ class IntercomManager {
     _nativeSession = null;
     _anonymousRevision = null;
     _initialized = false;
+    _startAllowed = Completer<void>();
+    _started = Future<void>.value();
   }
 
   Intercom get intercom => Intercom.instance;
 
-  /// Whether the messenger can be shown: the SDK was initialized with this platform's
-  /// credentials. UI that offers a chat entry point hides itself when false.
+  /// Whether the messenger can be shown: this platform has credentials and the SDK has not failed
+  /// to start. Opening the messenger starts a waiting SDK. UI that offers a chat entry point hides
+  /// itself when false.
   bool get isIntercomEnabled => _initialized;
 
   /// initialize() needs the App ID and the running platform's SDK key; without both every call fails.
@@ -97,21 +106,50 @@ class IntercomManager {
     return _instance;
   }
 
-  Future<void> initIntercom() async {
-    if (!_isIntercomEnabled) return;
+  /// Queues the SDK start ahead of every identity call. Launch must not wait for the result.
+  ///
+  /// The native start is one synchronous call on the main thread, and an app iOS relaunched in the
+  /// background runs slowly. So off screen it waits for [allowStart], which the launch calls once it
+  /// has tried the pendant. An app on screen starts it at once.
+  Future<void> initIntercom() {
+    if (!_isIntercomEnabled || _initialized) return _started;
     _observeSession();
-    await _serializeIdentity(() => intercom.initialize(
-          Env.intercomAppId!,
-          iosApiKey: Env.intercomIOSApiKey,
-          androidApiKey: Env.intercomAndroidApiKey,
-        ));
     _initialized = true;
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      allowStart();
+    } else {
+      _resumeListener ??= AppLifecycleListener(onResume: allowStart);
+    }
+    return _started = _serializeIdentity(() async {
+      await _startAllowed.future;
+      await intercom.initialize(
+        Env.intercomAppId!,
+        iosApiKey: Env.intercomIOSApiKey,
+        androidApiKey: Env.intercomAndroidApiKey,
+      );
+    }).catchError((Object error) {
+      _initialized = false;
+      Logger.warning('Intercom did not start: ${error.runtimeType}');
+    });
+  }
+
+  /// Lets the SDK start: the launch has tried the pendant, the app is on screen, or support was opened.
+  void allowStart() {
+    _resumeListener?.dispose();
+    _resumeListener = null;
+    if (!_startAllowed.isCompleted) _startAllowed.complete();
+  }
+
+  Future<void> _displayArticle(String id) async {
+    allowStart();
+    await _started;
+    await intercom.displayArticle(id);
   }
 
   Future displayChargingArticle(String device) async {
     return PlatformService.executeIfSupportedAsync(
       _isIntercomEnabled,
-      () => intercom.displayArticle(HelpArticle.charging(device).intercomId),
+      () => _displayArticle(HelpArticle.charging(device).intercomId),
     );
   }
 
@@ -194,6 +232,7 @@ class IntercomManager {
   /// Every messenger entry waits for reconciled identity; none may expose a stale SDK user.
   Future<void> displayMessenger() async {
     if (!_isIntercomEnabled) return;
+    allowStart();
     if (_preferences.uid.isEmpty) {
       await loginUnidentifiedUser();
     } else {
@@ -212,19 +251,22 @@ class IntercomManager {
   Future displayEarnMoneyArticle() async {
     return PlatformService.executeIfSupportedAsync(
       _isIntercomEnabled,
-      () => intercom.displayArticle('10401566-build-publish-and-earn-with-omi-apps'),
+      () => _displayArticle('10401566-build-publish-and-earn-with-omi-apps'),
     );
   }
 
   Future displayFirmwareUpdateArticle() async {
     return PlatformService.executeIfSupportedAsync(
       _isIntercomEnabled,
-      () => intercom.displayArticle('9995941-updating-your-devkit2-firmware'),
+      () => _displayArticle('9995941-updating-your-devkit2-firmware'),
     );
   }
 
   Future logEvent(String eventName, {Map<String, dynamic>? metaData}) async {
-    return PlatformService.executeIfSupportedAsync(_isIntercomEnabled, () => intercom.logEvent(eventName, metaData));
+    return PlatformService.executeIfSupportedAsync(_isIntercomEnabled, () async {
+      await _started;
+      await intercom.logEvent(eventName, metaData);
+    });
   }
 
   Future<void> updateCustomAttributes(Map<String, dynamic> attributes) async {
@@ -265,7 +307,10 @@ class IntercomManager {
   Future<void> sendTokenToIntercom(String token) async {
     return PlatformService.executeIfSupportedAsync(
       _isIntercomEnabled,
-      () => Intercom.instance.sendTokenToIntercom(token),
+      () async {
+        await _started;
+        await intercom.sendTokenToIntercom(token);
+      },
     );
   }
 }

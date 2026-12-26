@@ -225,6 +225,7 @@ void main() {
     _supportEnabled = true;
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(_intercomChannel, (_) async => null);
+    PlatformManager.instance.intercom.allowStart();
     await tester.runAsync(() => PlatformManager.instance.intercom.initIntercom());
     addTearDown(() async {
       _supportEnabled = false;

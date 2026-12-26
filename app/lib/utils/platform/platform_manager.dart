@@ -42,7 +42,7 @@ class PlatformManager {
     unawaited(AnalyticsManager.init());
     RetentionTuning.start();
     unawaited(KlaviyoPushService.instance.initialize());
-    await IntercomManager.instance.initIntercom();
+    unawaited(IntercomManager.instance.initIntercom());
   }
 
   /// Synchronous initialization for the local hermetic journey lane

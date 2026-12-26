@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
@@ -400,10 +401,84 @@ void main() {
     expect(manager.isIntercomEnabled, isFalse);
   });
 
-  test('support chat is offered only once the SDK has initialized', () async {
-    expect(manager.isIntercomEnabled, isFalse);
-    await manager.initIntercom();
-    expect(calls.map((call) => call.method), ['initialize']);
-    expect(manager.isIntercomEnabled, isTrue);
+  group('an app started in the background', () {
+    List<String> methods() => [for (final call in calls) call.method];
+
+    // Each test may reach `resumed`; the next one starts off screen again.
+    tearDown(() {
+      final binding = TestWidgetsFlutterBinding.instance;
+      if (binding.lifecycleState == null) return;
+      for (final state in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        binding.handleAppLifecycleStateChanged(state);
+      }
+    });
+
+    test('starts Intercom only when allowed, then signs in and hands over the push token', () async {
+      statefulNative();
+      unawaited(manager.initIntercom());
+      final signedIn = manager.syncCurrentUser();
+      final token = manager.sendTokenToIntercom('push-token');
+      await pumpEventQueue();
+      expect(calls, isEmpty);
+      expect(manager.isIntercomEnabled, isTrue);
+
+      manager.allowStart();
+      await Future.wait([signedIn, token]);
+      expect(methods().first, 'initialize');
+      expect(methods(), containsAll(['loginIdentifiedUserWithUserId', 'updateUser', 'sendTokenToIntercom']));
+      expect(nativeUser, 'uid-1');
+    });
+
+    test('opening support chat starts Intercom and shows the chat for the signed-in user', () async {
+      statefulNative();
+      unawaited(manager.initIntercom());
+      await manager.displayMessenger();
+      expect(methods().first, 'initialize');
+      expect(methods().last, 'displayMessenger');
+      expect(nativeUser, 'uid-1');
+    });
+
+    test('opening a help article starts Intercom first', () async {
+      unawaited(manager.initIntercom());
+      await manager.displayFirmwareUpdateArticle();
+      expect(methods(), ['initialize', 'displayArticle']);
+    });
+
+    test('an account change before the start signs in only the new account', () async {
+      statefulNative();
+      unawaited(manager.initIntercom());
+      final first = manager.syncCurrentUser();
+      gateway.user = const AuthUserSnapshot(uid: 'uid-2');
+      auth.handleAuthUserChanged('uid-2');
+      SharedPreferencesUtil().uid = 'uid-2';
+      final second = manager.syncCurrentUser();
+      manager.allowStart();
+      await Future.wait([first, second]);
+      expect([
+        for (final call in calls)
+          if (call.method == 'loginIdentifiedUserWithUserId') (call.arguments as Map)['userId']
+      ], [
+        'uid-2'
+      ]);
+      expect(nativeUser, 'uid-2');
+    });
+
+    test('coming on screen starts Intercom', () async {
+      final started = manager.initIntercom();
+      await pumpEventQueue();
+      expect(calls, isEmpty);
+      TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await started;
+      expect(methods(), ['initialize']);
+    });
+
+    test('an SDK that fails to start neither throws nor offers support chat', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async => throw PlatformException(code: 'failed'));
+      manager.allowStart();
+      await manager.initIntercom();
+      expect(manager.isIntercomEnabled, isFalse);
+    });
   });
 }
