@@ -1361,19 +1361,21 @@ def unit_that_can_hold_another_recording(owner):
 
 
 def unit_that_is_only_partly_sorted(owner):
-    """Projection names each recording as it writes it. A unit that stopped halfway names only the deleted one."""
+    """Projection names each recording as it writes it. A unit that stopped halfway, or dropped the rest after the
+    deletion, names only the deleted one."""
     owner.known_to_batch()
-    for name, state, recovery, stays in (
-        ('open', None, None, True),
-        ('held', 'quarantined', None, True),
-        ('again', 'ready', 'running', True),
-        ('whole', 'ready', None, False),
+    for name, state, recovery, dropped, stays in (
+        ('open', None, None, None, True),
+        ('held', 'quarantined', None, None, True),
+        ('again', 'ready', 'running', None, True),
+        ('rest', 'ready', None, 'conversation_deleted', True),
+        ('whole', 'ready', None, None, False),
     ):
         job = f'bp_{name}'
         owner.conversation('gone')
         owner.python_upload(job, ['gone'], placed=False)
         path = owner.held(f'h-{name}', job=job)
-        owner.transcribed(f'{job}-0', conversation_id='gone', state=state)
+        owner.transcribed(f'{job}-0', conversation_id='gone', state=state, privacy_reason=dropped)
         row = {'conversation_ids': ['gone'], 'recovery_state': recovery}
         owner.client.collection(f'{NS}_jobs').document(f'{job}-0').update(row)
         owner.delete('gone')
@@ -1426,9 +1428,6 @@ def last_card_of_a_recording(owner):
     """The person deletes the only card of a recording whose upload still waits for its words.
 
     The recording's own purge owes the batch rows only when the recording has an original on the phone, as before.
-    Otherwise it leaves the unit whole, which another recording can share. If the unit had a result, projection drops
-    the words and the copy goes with the slow rotation. A unit that still waits for its result is blocked for good,
-    and the copy stays, as before.
     """
     end = purge_jobs._now()
     span = {'started_at': end - timedelta(minutes=1), 'finished_at': end}

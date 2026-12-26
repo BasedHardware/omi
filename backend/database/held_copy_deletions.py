@@ -365,9 +365,10 @@ def _deleted(tx: Any, client: Any, uid: str, names: set[str]) -> set[str]:
 
 def _sorted(job: dict[str, Any], result: dict[str, Any]) -> bool:
     """Whether the part names every conversation of its speech. Projection names each one as it writes it, so a part
-    that stopped halfway, or whose words are recognised again, can lack a living one."""
+    that stopped halfway, whose words are recognised again, or that lost words to a deletion can lack a living one."""
     return (
         bool(job.get('conversation_ids'))
+        and not _dropped(result)
         and (result.get('projection') or {}).get('state') in ('persisted', 'ready')
         and job.get('recovery_state') in (None, 'recovered')
     )

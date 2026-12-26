@@ -27,8 +27,8 @@ If another purge took the job of a part, and with it the names, the copy stays, 
 
 One unit can hold the speech of two recordings. Projection names each one as it writes it (`conversation_ids`), so a
 unit names all of them only once the whole of it is sorted, unless the upload was made for one conversation
-(`target_conversation_id`). So when a deletion takes a unit that is not sorted to the end, or whose words projection
-dropped before that, nothing proves that it took no living speech. Without such a target the copy then stays as
+(`target_conversation_id`). So when a deletion takes a unit that is not sorted to the end, or that lost words to a
+deletion before that, nothing proves that it took no living speech. Without such a target the copy then stays as
 `unknown`, also after the other parts have their words.
 
 The binding of every part names all the original parts of its upload (`projection_binding.segment_ids`). A purge

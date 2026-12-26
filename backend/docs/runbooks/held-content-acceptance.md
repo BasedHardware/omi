@@ -139,9 +139,8 @@ It does not hold a copy
 - of a Go upload whose parts are all published or silent (its deletion releases it at once);
 - of an upload that its owner cancelled.
 
-After a stop, or with a new date, a Python copy of a conversation deleted before that date stays until the limit is
-lifted with `all`, unless its upload finishes. A Go copy is judged again on each slow rotation, by the value that is set
-then.
+A Python copy of a conversation deleted during a stop, or before a new date, stays until the limit is lifted with
+`all`, unless its upload finishes. A Go copy is judged again on each slow rotation, by the value that is set then.
 
 `go_outdated` waits for a Go worker that sends `released`; one slow
 rotation after that worker is live it must be 0.

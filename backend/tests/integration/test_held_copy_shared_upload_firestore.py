@@ -103,7 +103,7 @@ def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, dele
     assert slow_rotation()['state'] == ('completed' if stage == 'published' else 'batch_admitted')
 
 
-@pytest.mark.parametrize('stage', ['halfway', 'dropped', 'sorted'])
+@pytest.mark.parametrize('stage', ['halfway', 'resumed', 'dropped', 'sorted'])
 def test_a_unit_of_two_recordings_keeps_the_copy_until_all_of_it_is_sorted(lane, monkeypatch, stage):  # noqa: F811
     """One unit, two talks five minutes apart. The deletion takes the first one, and the whole upload with it."""
     monkeypatch.setenv(HELD_COPIES_SINCE, 'all')
@@ -117,15 +117,18 @@ def test_a_unit_of_two_recordings_keeps_the_copy_until_all_of_it_is_sorted(lane,
     batch, intake, hold = held_upload(lane, ('one',), duration_seconds=400.0)
     part = batch.ids[0]
     lane.finish(batch)
-    if stage == 'halfway':
+    stops = stage in ('halfway', 'resumed')
+    if stops:
         session = lane.projector.store.session
 
         def out_of_time(*args, **kwargs):
-            if kwargs.get('part_index') == 1:
+            if stops and kwargs.get('part_index') == 1:
                 raise StepDeadline()
             return session(*args, **kwargs)
 
         monkeypatch.setattr(lane.projector.store, 'session', out_of_time)
+        # In this mode, as in production, projection goes on to the rest of a unit after the deletion of its first talk.
+        monkeypatch.setenv('BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED', 'true')
     if stage == 'dropped':
         conversation = batch.items[0].conversation_id
         tombstone(lane, conversation)
@@ -134,9 +137,15 @@ def test_a_unit_of_two_recordings_keeps_the_copy_until_all_of_it_is_sorted(lane,
     else:
         project(lane)
         named = lane.projector.store.ref('jobs', part).get().to_dict()['conversation_ids']
-        assert len(named) == (1 if stage == 'halfway' else 2)
+        assert len(named) == (1 if stops else 2)
         conversation = named[0]
         tombstone(lane, conversation)
+    if stage == 'resumed':
+        stops = False
+        project(lane)
+        projection = lane.projector.store.ref('results', part).get().to_dict()['projection']
+        assert projection['state'] in ('persisted', 'ready') and projection['privacy_reason']
+        assert lane.projector.store.ref('jobs', part).get().to_dict()['conversation_ids'] == named
     if stage == 'dropped':
         assert handoff_projected(lane.uid, batch.binding.job_id, store=lane.store)
     held_copy_deletions.erase_intake(
