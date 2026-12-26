@@ -5,6 +5,7 @@ import time
 from fastapi import HTTPException, Response
 from fastapi.responses import JSONResponse
 
+from config.sync_owner_cancel import owner_cancelled
 from config.batch_pipeline_coverage_wait import coverage_recovery_due_at, coverage_recovery_enabled
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_custody_append import resolve_target
@@ -34,7 +35,7 @@ def accepted_wal_receipt(uid: str, claims: list[dict]) -> Response:
     if (
         row.get('dispatch_protocol') != 'batch_v1'
         or row.get('artifact_missing_units')
-        or row.get('status') == 'owner_cancelled'
+        or owner_cancelled(row)
         or not isinstance(job_id, str)
     ):
         return Response(status_code=204)

@@ -26,6 +26,7 @@ import wave
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter
 
+from config.sync_owner_cancel import owner_cancelled
 from config.batch_pipeline import (
     known_unsupported_batch_language,
     record_capture_eligible,
@@ -528,7 +529,7 @@ async def _external_replay(store, pin, uid, cid, content_id, paths, source, devi
     prior, generation, revision, held, alias, native, retained_merge = first
     status = None
     coverage_memo_hit = False
-    if prior.get('status') == 'owner_cancelled' or prior.get('artifact_missing_units'):
+    if owner_cancelled(prior) or prior.get('artifact_missing_units'):
         return _pending(RecordUploadWait.CONTENT_RECEIPT_CONFLICT)
     if prior.get('engine') == 'go':
         handle = prior.get('job_id')

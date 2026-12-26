@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional, cast
 
 from google.cloud import firestore
 
+from config.sync_owner_cancel import owner_cancel_requested, owner_cancelled
 from config.sync_telemetry import SYNC_REPEAT_FAILURE_PERSISTENCE_FINGERPRINTS
 from database._client import get_firestore_client
 from database.sync_jobs import get_sync_job
@@ -172,7 +173,10 @@ def batch_ledger_owes_held_units(ledger: Dict[str, Any]) -> bool:
 
     A partial charged only its projected siblings, so a reviewed redrive of a
     held unit stays allowed; its ordinary completion charges the remainder.
+    Never after the owner deleted the recording.
     """
+    if owner_cancel_requested(ledger):
+        return False
     if ledger.get('status') == BATCH_PARTIAL_STATUS:
         return is_valid_partial_sync_content_result(ledger.get('result'))
     return ledger.get('status') != 'completed' and ledger.get('usage_committed_at') is None
@@ -225,7 +229,7 @@ def _claim_transaction(
 ) -> Dict[str, Any]:
     snapshot = ref.get(transaction=transaction)
     existing = cast(Dict[str, Any], snapshot.to_dict() or {}) if getattr(snapshot, 'exists', False) else {}
-    if existing.get('status') == 'owner_cancelled':
+    if owner_cancelled(existing):
         return {'outcome': 'owner_cancelled', 'job_id': existing.get('job_id')}
     if existing.get('dispatch_protocol') == 'stt_cap_hold_v1' and existing.get('status') == 'held':
         if is_valid_held_sync_content_result(existing.get('result')):

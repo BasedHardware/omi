@@ -121,6 +121,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_go_transcript_parts_app_delete_firestore.py",
     "backend/tests/integration/test_held_custody_conformance.py",
     "backend/tests/integration/test_held_partial_cursor_emulator.py",
+    "backend/tests/integration/test_owner_cancel_partial_upload_firestore.py",
     "backend/tests/integration/test_parity_outbox_durability.py",
     "backend/tests/integration/test_repair_live_archive_firestore.py",
     "backend/tests/integration/test_partial_pull_conformance.py",

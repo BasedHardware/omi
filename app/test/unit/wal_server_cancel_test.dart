@@ -293,6 +293,69 @@ void main() {
     await sync.stop();
   });
 
+  // The status bodies are what `cancelled_status` (backend/utils/batch_pipeline/owner_cancel.py) answers for a
+  // partly transcribed upload after the owner's delete.
+  for (final (:name, :status, :reason, :returned) in [
+    (name: 'uploads again', status: 'failed', reason: 'owner_cancelled', returned: true),
+    (name: 'keeps its file and waits', status: 'processing', reason: 'batch_unit_held', returned: false),
+  ]) {
+    test('after a partly transcribed upload settles, a sibling that was not deleted $name', () async {
+      final store = _MemoryStore();
+      final listener = _Listener();
+      final polled = <String>[];
+      var answer = const SyncJobCancelResult(SyncJobCancelOutcome.retryLater);
+      final sync = LocalWalSyncImpl(listener,
+          now: () => now,
+          persistWals: (_) async {},
+          serverCancelStore: store,
+          serverCancel: (_) async => answer,
+          jobStatusFetcher: (jobId) async {
+            polled.add(jobId);
+            return SyncJobFetch(
+              SyncJobFetchOutcome.ok,
+              SyncJobStatusResponse.fromJson({
+                'job_id': jobId,
+                'status': status,
+                'lane': 'fresh',
+                'total_files': 2,
+                'total_segments': 2,
+                'processed_segments': 0,
+                'successful_segments': 0,
+                'failed_segments': returned ? 2 : 0,
+                'errors': [],
+                'reason_code': reason,
+                'poll_after_ms': returned ? 0 : 300000,
+              }),
+            );
+          });
+      final deleted = await uploaded('a');
+      final sibling = await uploaded('b', offset: 30);
+      sync.testWals = [deleted, sibling];
+
+      // 409 sync_job_processing: the request is kept and the sibling is left alone.
+      expect((await sync.deleteWal(deleted))?.outcome, SyncJobCancelOutcome.retryLater);
+      expect(store.rows.single.jobId, 'bp_job');
+      await sync.reconcileUploadedWals();
+      expect(polled, isEmpty);
+      expect(sibling.status, WalStatus.uploaded);
+
+      now = now.add(const Duration(minutes: 6));
+      answer = const SyncJobCancelResult(SyncJobCancelOutcome.alreadyProcessed, conversationIds: ['conv-1']);
+      await sync.reconcileUploadedWals();
+      expect(store.rows, isEmpty);
+      now = now.add(const Duration(hours: 7));
+      await sync.reconcileUploadedWals();
+
+      expect(polled, isNotEmpty);
+      expect(sibling.status, returned ? WalStatus.miss : WalStatus.uploaded);
+      expect(sibling.jobId, returned ? isNull : 'bp_job');
+      // Never marked synced, never without its file.
+      expect(listener.synced, isEmpty);
+      expect(File('${dir.path}/b.bin').existsSync(), isTrue);
+      await sync.stop();
+    });
+  }
+
   test('offline: the tombstone survives, the job is not polled, and a later pass finishes the cancel', () async {
     final store = _MemoryStore();
     final polled = <String>[];

@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from google.cloud import firestore
 
+from config.sync_owner_cancel import owner_cancel_requested
 from config.batch_pipeline import projection_gone_target_head_enabled
 from config.batch_pipeline_source_reuse import racer_unsettled_ledger_enabled
 from database.batch_pipeline_source_reuse import (
@@ -81,6 +82,9 @@ def project_alias(store, item, binding, now, *, policy, empty_evidence: bool | N
 
             session.detach_source_alias = True
             session.prepare(transaction, replay=False)
+            if owner_cancel_requested(session.ledger):
+                session.persist(transaction, superseded=True)  # Never transcribe a deleted recording again.
+                return True, False
             enqueue(session, view, item, now)
             return True, 'fallback'
         try:

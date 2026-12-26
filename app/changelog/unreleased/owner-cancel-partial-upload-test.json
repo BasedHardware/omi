@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Unit test only: the phone handles two server answers after deleting a partly transcribed upload. No app behavior changes."
+}

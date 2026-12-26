@@ -58,10 +58,12 @@ def _disabled() -> JSONResponse:
 def cancel_sync_upload(job_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Owner deletes an uploaded recording that has not been transcribed; its server copy is erased.
 
-    Batch (``bp_``) uploads and legacy uploads held in cap holds are both covered. Idempotent. Wrong-owner, unknown and legacy handles share the ``not_found``
-    answer. Work that a worker is computing, merging or projecting answers 409
-    ``sync_job_processing`` (retry later); a committed transcript is never
-    deleted here and answers ``already_processed`` with its conversations.
+    Batch (``bp_``) uploads and legacy uploads held in cap holds are both covered. Idempotent. Wrong-owner,
+    unknown and legacy handles share the ``not_found`` answer. The request is recorded even when only part of
+    the upload can be erased now. While a worker is computing, merging or projecting a piece, or erasure is
+    unfinished, the answer is 409 ``sync_job_processing`` (retry later). ``already_processed`` means that
+    every piece not yet in a conversation is erased; transcripts already in one are never deleted here and
+    are named by their conversations.
     Runs under the account destructive-operation gate, so a legal hold refuses it.
     """
     if not admit_sync_job_poll(uid):

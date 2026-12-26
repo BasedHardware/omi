@@ -15,6 +15,7 @@ import wave
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
+from config.sync_owner_cancel import owner_cancelled
 from config import mobile_late_upload
 from config.account_cloud_sync import account_cloud_sync_setting
 from config.batch_pipeline import Priority, known_unsupported_batch_language, language_inheritance_enabled, priority_for
@@ -100,7 +101,7 @@ from utils.batch_pipeline.intake_silence import (
     silence_duration,
 )
 from utils.batch_pipeline.merge import _backlog_held  # pyright: ignore[reportPrivateUsage]
-from utils.batch_pipeline.owner_cancel import cancelled_status
+from utils.batch_pipeline.owner_cancel import HELD_REASON_CODE, cancelled_status
 from database.outbox import Outbox, OutboxKind, outbox_for
 from utils.batch_pipeline import (
     backlog_release,
@@ -142,7 +143,6 @@ logger = logging.getLogger(__name__)
 JOB_PREFIX = 'bp_'
 # Every failed unit settled its one paid recovery without words and waits for a
 # reviewed operator decision server-side. Released apps ACK `completed`.
-HELD_REASON_CODE = 'batch_unit_held'
 ALLOWANCE_HELD_REASON_CODE = 'allowance_held'
 
 
@@ -869,7 +869,7 @@ async def _prior_record_replay(store, uid, conversation_id, previous, pin, eligi
         or not pin
         or not pin.admits_go
         or not eligible
-        or previous.get('status') == 'owner_cancelled'
+        or owner_cancelled(previous)
         or not (conversation_id or previous.get('record_content_id'))
         or not go_session_intake.external_record_enabled(uid, policy, established=True)
     ):
@@ -1869,7 +1869,7 @@ async def _existing_upload_response(
     if refused is not None:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
         return refused
-    if previous.get('status') == 'owner_cancelled':
+    if owner_cancelled(previous):
         future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
         return owner_cancelled_response(previous.get('job_id'), total_files=len(paths), lane=lane)
     if previous.get('dispatch_protocol') == 'batch_v1':
