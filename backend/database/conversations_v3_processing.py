@@ -31,6 +31,7 @@ from database.conversation_effect_fence import (
     require_conversation_not_tombstoned,
 )
 from database.conversation_processing_result import cleared_native_visibility
+from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
@@ -287,6 +288,12 @@ def store_summary(
             raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
+        # The owner can edit these lists while notes are being generated, including clearing the last item.
+        stored = current.get('structured') or {}
+        if current.get(ACTION_ITEMS_EDIT_REVISION):
+            patch['structured']['action_items'] = stored.get('action_items', [])
+        if current.get(EVENTS_EDIT_REVISION) or conversations.has_created_calendar_events(stored):
+            patch['structured']['events'] = stored.get('events', [])
         if current.get('user_overview'):
             # The user's own summary stands alone: shared pages show sections first.
             patch['structured'].update(overview=current['user_overview'], sections=[])

@@ -1791,6 +1791,36 @@ def test_full_builder_prunes_stale_provisional_lease_ids(strict):
     assert strict.rows[live]['v3_unlocked']
 
 
+@pytest.mark.parametrize(
+    'field, revision, kept',
+    [
+        ('action_items', 'user_action_items_revision', [{'description': 'Edited'}]),
+        ('events', 'user_events_revision', []),
+        ('events', None, [{'created': True}]),
+    ],
+)
+def test_summary_refresh_preserves_owner_lists(strict, monkeypatch, field, revision, kept):
+    card = R[:-1] + ('card',)
+    before = {'id': 'card', 'status': 'processing', 'v3_derived': True, 'transcript_segments': [{'text': 'same'}]}
+    strict.rows[card] = {**before, 'structured': {field: kept}}
+    if revision:
+        strict.rows[card][revision] = 'edited'
+    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
+    token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    writers.store_summary(
+        'synthetic',
+        'card',
+        token,
+        'earlier',
+        {'title': 'New notes', field: [{'description': 'Generated'}]},
+        AT,
+        summary_input=before,
+        firestore_client=strict,
+    )
+    assert strict.rows[card]['structured'][field] == kept
+    assert strict.rows[card]['structured']['title'] == 'New notes'
+
+
 @pytest.mark.parametrize('wipe_status', ['cancelled', 'billing_failed', 'pending'])
 def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     card = R[:-1] + ('card',)
