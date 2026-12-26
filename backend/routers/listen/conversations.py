@@ -45,7 +45,7 @@ from utils.observability.fallback import record_fallback
 from utils.observability.transcription import record_listen_audio_outcome
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations import quiet_finalization
-from utils.conversations.live_continuation import resolve_live_continuation
+from utils.conversations.live_continuation import conversation_to_resume, resolve_live_continuation
 from database.listen_continuations import calendar_continuity_row
 from database.listen_continuations import read_live_continuation_pointer
 from database.listen_continuations import supersede_live_continuation
@@ -53,7 +53,6 @@ from models.conversation_continuity import calendar_continuity_identity, continu
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.finalization_failure import classify_finalization_failure
 from utils.conversations.projection_payload import omit_null_processing_state
-from utils.conversations.process_conversation import retrieve_in_progress_conversation
 from utils.transcribe_decisions import (
     ConversationLifecycleAction,
     RecordingSessionReconnectAction,
@@ -1210,7 +1209,7 @@ class LiveConversationController:
             existing = self.host._policy_resume_candidate
             del self.host._policy_resume_candidate
         else:
-            existing = await self.host.persistence.call(retrieve_in_progress_conversation, self.host.request.uid)
+            existing = await self.host.persistence.call(conversation_to_resume, self.host.request.uid)
         if not existing:
             await self.create_new_in_progress_conversation()
             return None

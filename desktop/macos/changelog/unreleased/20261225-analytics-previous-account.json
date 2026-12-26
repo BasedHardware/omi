@@ -1,0 +1,3 @@
+{
+  "change": "Fixed usage analytics staying tied to the previous account after that account was deleted or signed out from another device"
+}

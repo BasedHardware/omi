@@ -3234,6 +3234,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get public => 'Veřejné';
 
   @override
+  String get transcriptEditLimitReached => 'Tento přepis dosáhl limitu úprav. Vaše změna nebyla uložena.';
+
+  @override
   String get failedToSaveCheckConnection => 'Uložení se nezdařilo. Zkontrolujte připojení.';
 
   @override
@@ -13276,10 +13279,13 @@ class AppLocalizationsCs extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Nahrávejte své telefonní hovory s Omi';
+
+  @override
   String get paywallTrialHeadline => 'Takto funguje vaše bezplatná zkušební verze.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Neomezené souhrny, uchované navždy';
+  String get paywallTrialSlideSummariesTitle => 'Neomezené souhrny, vždy přístupné s Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

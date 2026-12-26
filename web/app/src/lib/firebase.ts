@@ -13,6 +13,7 @@ import {
   AuthProvider as FirebaseAuthProvider,
 } from 'firebase/auth';
 import {
+  deleteToken,
   getMessaging,
   getToken,
   onMessage,
@@ -366,6 +367,26 @@ export const getCurrentFCMToken = async (): Promise<string | null> => {
   } catch (error) {
     console.error('Failed to get current FCM token:', error);
     return null;
+  }
+};
+
+/**
+ * End this browser's push subscription and delete its token. Without the
+ * subscription nothing sent to the token is delivered, so a token that could not
+ * be deleted does not fail the call; the next getToken replaces it.
+ */
+export const deleteFCMToken = async (): Promise<void> => {
+  const registration = await navigator.serviceWorker?.getRegistration();
+  await (await registration?.pushManager?.getSubscription())?.unsubscribe();
+  // Asked again, because unsubscribe() also answers false when another tab was first
+  if (await registration?.pushManager?.getSubscription()) {
+    throw new Error('Push subscription is still active');
+  }
+  try {
+    const messaging = await getMessagingInstance();
+    if (messaging) await deleteToken(messaging);
+  } catch (error) {
+    console.warn('Failed to delete FCM token:', error);
   }
 };
 

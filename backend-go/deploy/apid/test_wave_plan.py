@@ -1141,6 +1141,26 @@ def test_transcript_percent_is_safe_only_for_the_exact_capture_poll():
         assert "outside the capture poll" in wave_plan.backend_drift(broader, serving)[0][0]
 
 
+@pytest.mark.parametrize("name, value", [
+    ("OMI_HOME_VISIBILITY_INDEX_PERCENT", "1"), ("OMI_HOME_VISIBILITY_INDEX_ENABLED", "false")])
+def test_the_home_index_ramp_and_its_rollback_hold_only_the_default_home_list(name, value):
+    for wave in ("P1", "P2", "D1"):
+        serving = matching_backend(wave_plan.wave(wave))
+        serving["backend-prod-00001"].append({"name": name, "value": value})
+        problems, notes = wave_plan.backend_drift(wave_plan.wave(wave), serving)
+        assert problems == [] and any(name in n and "reported" in n for n in notes)
+        assert name not in wave_plan.apid_compared_names(wave_plan.wave(wave))
+    broader = deepcopy(wave_plan.wave("P1"))
+    del broader["routes"][0]["queryParameterMatches"]
+    problems, _ = wave_plan.backend_drift(broader, serving)
+    assert any(f"{name} is {value!r} on backend, None in apid" in p for p in problems)
+    # A chart that carries the value is not enough: the installed release must carry it too.
+    broader["env"] = [*broader["env"], {"name": name, "value": value}]
+    assert not any(name in p for p in wave_plan.backend_drift(broader, serving)[0])
+    stale = installed_manifest([e for e in broader["env"] if e["name"] != name])
+    assert wave_plan.apid_install_drift(broader, stale) == [f"{name} is None in the installed apid, {value!r} in the wave"]
+
+
 def test_transcript_certified_owners_still_hold_p1():
     name = "OMI_HOME_LIST_TRANSCRIPT_V1_CERTIFIED_OWNERS"
     p1 = wave_plan.wave("P1")
