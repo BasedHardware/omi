@@ -3,6 +3,7 @@
 from typing import Any, cast
 
 from database._client import get_firestore_client
+from database.conversation_effect_fence import conversation_tombstoned
 from database.ports.action_items import ActionItemDraft
 from database.ports.base import SpaceTx
 from database.space_store import FirestoreSpaceStore, FirestoreSpaceTx
@@ -30,6 +31,7 @@ def commit_capture(
             or row.get('finalization_job_id') != job_id
             or row.get('deleted')
             or row.get('discarded')
+            or conversation_tombstoned(transaction, client, uid, conversation_id)
         ):
             return []
         ids = tx.action_items.create_batch([ActionItemDraft(data=item) for item in items])

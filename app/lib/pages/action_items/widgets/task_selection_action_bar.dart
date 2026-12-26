@@ -136,10 +136,6 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
       {TaskIntegrationApp? retryTarget}) async {
     if (_busy) return;
     OmiHaptics.light();
-    if (retryTarget == null) {
-      if (!await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration)) return;
-      if (!context.mounted || _busy) return;
-    }
     final selection = provider.selectedItems;
     final ids = Set<String>.of(selection);
     final integrations = context.read<TaskIntegrationProvider>();
@@ -176,6 +172,10 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
       if (retryTarget != null && target != retryTarget) {
         OmiFeedback.info(context, context.l10n.tasksExportedOneApp);
         return;
+      }
+      if (retryTarget == null && provider.canExportSelection) {
+        if (!await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration)) return;
+        if (!context.mounted || !identical(read, _destinationRead) || !sameSelection()) return;
       }
       setState(() => _writing = true);
       await provider.bulkExportSelected(context, target,
