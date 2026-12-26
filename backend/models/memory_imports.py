@@ -78,25 +78,6 @@ class MemoryImportBatchResponse(BaseModel):
     status: MemoryImportRunStatus = MemoryImportRunStatus.received
 
 
-class MemoryImportRun(BaseModel):
-    run_id: str
-    uid: str
-    source_type: str
-    source_account_hash: Optional[str] = None
-    importer_version: str
-    extractor_version: Optional[str] = None
-    status: MemoryImportRunStatus = MemoryImportRunStatus.received
-    artifact_count: int = 0
-    candidate_count: int = 0
-    accepted_count: int = 0
-    promoted_count: int = 0
-    deduped_count: int = 0
-    started_at: datetime
-    updated_at: datetime
-    completed_at: Optional[datetime] = None
-    last_error: Optional[str] = None
-
-
 class MemoryImportArtifact(BaseModel):
     artifact_id: str
     uid: str

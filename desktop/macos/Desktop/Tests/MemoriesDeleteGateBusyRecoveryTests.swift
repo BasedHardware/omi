@@ -43,6 +43,8 @@ final class MemoriesDeleteGateBusyRecoveryTests: XCTestCase {
     let fixture = try await RewindStorageTestIsolation.setUp(userIdPrefix: "memories-delete-gate-busy")
     userDir = fixture.userDir
     RewindStorageTestIsolation.signInForTests(userId: fixture.testUserId)
+    RuntimeOwnerAuthorizationAuthority.shared.beginTransition()
+    RuntimeOwnerAuthorizationAuthority.shared.endTransition(ownerID: fixture.testUserId)
   }
 
   override func tearDown() async throws {
@@ -194,6 +196,57 @@ final class MemoriesDeleteGateBusyRecoveryTests: XCTestCase {
     XCTAssertEqual(viewModel.deferredDeleteRetry.pendingDelay, nil)
     let record = try await MemoryStorage.shared.getMemoryByBackendId(memory.id)
     XCTAssertEqual(record?.deleted, true, "a still-busy gate keeps the row soft-deleted")
+  }
+
+  /// Quitting inside the undo window used to leave the memory on the server for good.
+  func testDeleteLeftUnconfirmedAtQuitIsSentByTheNextLaunch() async throws {
+    let memory = makeServerMemory(id: "quit-inside-undo-window")
+    try await MemoryStorage.shared.syncServerMemories([memory])
+    try await MemoryStorage.shared.deleteMemory(surfacedId: memory.id)
+
+    let sent = Locked<[String]>([])
+    let relaunched = MemoriesViewModel(deleteMemoryRequest: { sent.value.append($0) })
+    let shown = await relaunched.withoutPendingDeletes([memory])
+    XCTAssertTrue(shown.isEmpty, "a server page must not bring the deleted memory back on screen")
+    await relaunched.flushPendingDeletes()
+    await relaunched.flushPendingDeletes()
+
+    XCTAssertEqual(sent.value, [memory.id], "sent once, then settled")
+    let record = try await MemoryStorage.shared.getMemoryByBackendId(memory.id)
+    XCTAssertEqual(record?.deleted, true)
+  }
+
+  func testUnconfirmedDeleteSurvivesABusyServerAndIsRestoredWhenRefused() async throws {
+    let memory = makeServerMemory(id: "busy-then-refused")
+    try await MemoryStorage.shared.syncServerMemories([memory])
+    try await MemoryStorage.shared.deleteMemory(surfacedId: memory.id)
+    let failure = Locked<Error>(APIError.memoryDeleteGateBusy(retryAfterSeconds: nil))
+    let viewModel = MemoriesViewModel(deleteMemoryRequest: { _ in throw failure.value })
+
+    await viewModel.flushPendingDeletes()
+    let waiting = try await MemoryStorage.shared.getPendingDeleteBackendIds()
+    XCTAssertEqual(waiting, [memory.id])
+
+    failure.value = APIError.httpError(statusCode: 403)
+    await viewModel.flushPendingDeletes()
+    let record = try await MemoryStorage.shared.getMemoryByBackendId(memory.id)
+    XCTAssertEqual(record?.deleted, false)
+    let left = try await MemoryStorage.shared.getPendingDeleteBackendIds()
+    XCTAssertTrue(left.isEmpty)
+  }
+
+  /// A row a sync pruned is not a user delete: it must never be sent, and it comes
+  /// back when the server lists it again.
+  func testPrunedMemoryIsNeverSentAsADeleteAndReturnsWithTheServerCopy() async throws {
+    let memory = makeServerMemory(id: "pruned-by-mistake")
+    try await MemoryStorage.shared.syncServerMemories([memory])
+    try await MemoryStorage.shared.softDeleteSyncedOrphans(keepingBackendIds: [], within: .allIncludingArchive)
+    let pending = try await MemoryStorage.shared.getPendingDeleteBackendIds()
+    XCTAssertTrue(pending.isEmpty)
+
+    try await MemoryStorage.shared.syncServerMemories([memory])
+    let record = try await MemoryStorage.shared.getMemoryByBackendId(memory.id)
+    XCTAssertEqual(record?.deleted, false)
   }
 
   /// Non-retryable failures keep the existing behavior: the row is restored.

@@ -10,8 +10,6 @@
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/canonical_vector_sync.py": 1,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/canonical_visibility_filter.py": 3,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/decision_path_telemetry.py": 5,
-    "consolidation_promotion|consolidation_symbol|backend/utils/memory/graph_enrichment.py": 18,
-    "consolidation_promotion|consolidation_symbol|backend/utils/memory/historical_graph_enrichment.py": 1,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/knowledge_ledger_migration.py": 1,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/legacy_backfill.py": 45,
     "consolidation_promotion|consolidation_symbol|backend/utils/memory/memory_service.py": 7,
