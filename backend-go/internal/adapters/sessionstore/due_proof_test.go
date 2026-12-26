@@ -10,7 +10,8 @@ import (
 )
 
 // Every test states the wanted rule: undecided speech stays due, reserved and unpublished.
-func (f coverFixture) wantDeferred(due, reserved float64) {
+func (f coverFixture) wantDeferred() {
+	const due, reserved = 1.0, 30.0
 	f.t.Helper()
 	if s, d, r := speechOf(f.t, f.Store, "owner"), f.one(dueCount), f.one(monthlyReserved); s != 0 || d != due || r != reserved {
 		f.t.Errorf("published %v, due %v, reserved %v; want 0, %v, %v", s, d, r, due, reserved)
@@ -25,7 +26,7 @@ func TestDueScanFirstReadFailsAfterADay(t *testing.T) {
 	settlePhone(t, f, freshPhone)
 	f.exec(age24)
 	f.docs.Mark(t, "owner", map[string]any{})
-	f.wantDeferred(1, 30)
+	f.wantDeferred()
 }
 
 func (f coverFixture) phoneFiles(n int, first float64) {
@@ -52,7 +53,7 @@ func TestDueScanWaitsForAnInconclusiveRecording(t *testing.T) {
 			f.conversation("live", c)
 			settlePhone(t, f, freshPhone)
 			f.exec(twoHours)
-			f.wantDeferred(1, 30)
+			f.wantDeferred()
 		})
 	}
 }
@@ -104,7 +105,7 @@ func TestDueScanResolvesWhenRecordingAnswers(t *testing.T) {
 		f.conversation("live", with(final, "record_units_landed_seal_at", nil))
 		settlePhone(t, f, freshPhone)
 		f.exec(age24)
-		f.wantDeferred(1, 30)
+		f.wantDeferred()
 		f.conversation("live", final)
 		f.exec(nextMinute)
 		for range 2 {

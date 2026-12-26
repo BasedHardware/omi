@@ -182,7 +182,7 @@ func TestDueScanDefersOpenOrOverlappingFailures(t *testing.T) {
 			f.conversation("live", card)
 			settlePhone(t, f, freshPhone)
 			f.exec(age24)
-			f.wantDeferred(1, 30)
+			f.wantDeferred()
 		})
 	}
 }
