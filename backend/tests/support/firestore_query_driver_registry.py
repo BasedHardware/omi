@@ -329,8 +329,9 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
-    # Re-reviewed 2026-12-24: reads account_deletions/{uid} point doc for preserve_plugin_app_ids and delegates creator-owned app enumeration to _creator_owned_apps.
-    'database.user_data_deletion.purge_user_subtree': '446ef99b9176b650149aa184fc75191fbb1e32c7be3e1f0b8a3d4dd2dde3007f',
+    # Re-reviewed 2026-12-24: reads account_deletions/{uid} + global holdback point docs and delegates creator-owned app enumeration to account_deletion_creator_apps.creator_owned_apps.
+    'database.user_data_deletion.purge_user_subtree': '851aea6b87c51d360112ba216e92cf6c200ce6274a1e2b0846571ca8611e06df',
+    'database.account_deletion_creator_apps.creator_owned_app_ids': 'e250be3610f95fafe7be6bcabc4c650ab65d51cf786a9d8732bbadcb6dfebefa',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
@@ -840,8 +841,18 @@ _add(
 
 _add(
     DriverEntry(
-        'database.user_data_deletion._creator_owned_apps',
+        'database.account_deletion_creator_apps.creator_owned_apps',
         base={'uid': UID},
+    )
+)
+
+_add(
+    CoveredByEntry(
+        'database.account_deletion_creator_apps.creator_owned_app_ids',
+        covered_by=('database.account_deletion_creator_apps.creator_owned_apps',),
+        reason='delegates creator-owned app enumeration directly to creator_owned_apps',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.account_deletion_creator_apps.creator_owned_app_ids'],
     )
 )
 
@@ -856,7 +867,7 @@ _add(
     CoveredByEntry(
         'database.user_data_deletion.purge_user_subtree',
         covered_by=(
-            'database.user_data_deletion._creator_owned_apps',
+            'database.account_deletion_creator_apps.creator_owned_apps',
             'database.user_data_deletion.purge_selfheal_pilot_rows',
             'database.user_data_deletion.purge_finalization_jobs',
             'database.user_data_deletion._purge_outbox_matches',
