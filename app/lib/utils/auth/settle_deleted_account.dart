@@ -52,6 +52,7 @@ Future<void> settleDeletedAccount(String uid, AccountStanding standing,
         if (listed) await forgetDeletedAccountUid(uid);
       }
     } else if (listed) {
+      await endReturnedAccount(uid); // First, so the next launch erases what a step that failed left behind.
       await audio().purgeAccountWals(uid);
       await frames.erase(uid, pendingOnly: false, authorized: () => SharedPreferencesUtil().uid == uid);
       await endUnfinishedDeletion(uid);

@@ -196,6 +196,15 @@ void main() {
     expect(await drops(), isEmpty);
   });
 
+  test('a question of a deleted account that came back stays while the server has not answered', () async {
+    await SharedPreferencesUtil().saveStringList('deletedAccountUids', ['came-back']);
+    await SharedPreferencesUtil().saveStringList('returnedAccountUids', ['came-back']);
+    final kept = save('1000-a', owner: 'came-back');
+    await connect();
+    expect(asked.sent, isEmpty);
+    expect(kept.existsSync(), isTrue);
+  });
+
   test('an old question stays when the account changes while an earlier one is being answered', () async {
     final answer = Completer<VoiceQuestionResult>();
     asked.pending = answer;

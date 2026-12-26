@@ -55,6 +55,8 @@ const Set<String> kPreferencesKeptOnSignOut = {
   PendantAbsence.questionReceiptsKey,
   // Audio of accounts deleted from this phone is purged by the WAL index on load
   deletedAccountUidsKey,
+  // Except of those that came back and wait for the server's answer
+  returnedAccountUidsKey,
   // A sign-out's ownerless-row stamp the next launch must finish with the outgoing uid
   WalFileManager.ownerStampPendingKey,
 };

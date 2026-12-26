@@ -21,16 +21,36 @@ Future<List<String>> readDeletedAccountUids() async {
   }
 }
 
-/// The listed accounts whose audio is erased and refused now. A signed-in account whose deletion was
-/// finished signed in again afterwards, so it can be restored: here, on another phone or by support.
-/// Its recordings wait for the server's answer (`settleDeletedAccount`).
+/// Listed accounts that signed in again on this phone after their deletion was finished. Each can be restored: here,
+/// on another phone or by support. Only the server's clear answer erases their recordings (`settleDeletedAccount`),
+/// also after a sign-out before it answered.
+const String returnedAccountUidsKey = 'returnedAccountUids';
+
+/// Records that [uid] is signed in, in case it is a listed account that came back.
+Future<void> keepReturnedAccount(String uid) async {
+  if (!(await readDeletedAccountUids()).contains(uid)) return;
+  final prefs = await SharedPreferences.getInstance();
+  final returned = prefs.getStringList(returnedAccountUidsKey) ?? const [];
+  if (returned.contains(uid) || prefs.getString(_unfinishedDeletionKey) == uid) return;
+  await prefs.setStringList(returnedAccountUidsKey, [...returned, uid]);
+}
+
+/// The account is deleted here, or the server has answered: the list decides about its recordings again.
+Future<void> endReturnedAccount(String uid) async {
+  final prefs = await SharedPreferences.getInstance();
+  final returned = prefs.getStringList(returnedAccountUidsKey) ?? const [];
+  if (!returned.contains(uid)) return;
+  await prefs.setStringList(returnedAccountUidsKey, returned.where((u) => u != uid).toList());
+}
+
+/// The listed accounts whose audio is erased and refused now.
 Future<Set<String>> readErasableAccountUids() async {
   final listed = await readDeletedAccountUids();
   if (listed.isEmpty) return const {};
   final prefs = await SharedPreferences.getInstance();
-  final signedIn = prefs.getString('uid') ?? '';
-  final unfinished = prefs.getString(_unfinishedDeletionKey);
-  return {...listed.where((uid) => uid != signedIn || uid == unfinished)};
+  await keepReturnedAccount(prefs.getString('uid') ?? '');
+  final returned = prefs.getStringList(returnedAccountUidsKey) ?? const [];
+  return {...listed.where((uid) => !returned.contains(uid))};
 }
 
 /// Returns [previous] plus [uid] (deduplicated, newest last, bounded).
@@ -41,7 +61,10 @@ List<String> withDeletedAccountUid(List<String> previous, String uid) {
 
 Future<bool> saveDeletedAccountUids(List<String> uids) async {
   final prefs = SharedPreferencesUtil();
-  if (uids.isNotEmpty && uids.last == prefs.uid) await prefs.saveString(_unfinishedDeletionKey, prefs.uid);
+  if (uids.isNotEmpty) {
+    if (uids.last == prefs.uid) await prefs.saveString(_unfinishedDeletionKey, prefs.uid);
+    await endReturnedAccount(uids.last);
+  }
   return prefs.saveStringList(deletedAccountUidsKey, uids);
 }
 
@@ -56,4 +79,5 @@ Future<void> forgetDeletedAccountUid(String uid) async {
   final listed = await readDeletedAccountUids();
   if (!listed.contains(uid)) return;
   await SharedPreferencesUtil().saveStringList(deletedAccountUidsKey, listed.where((u) => u != uid).toList());
+  await endReturnedAccount(uid);
 }
