@@ -46,7 +46,7 @@ from database.privacy_check_metrics import (
     observe_session_audio_overdue,
     observe_session_audio_scan_failure,
 )
-from database._client import get_firestore_client
+from database._client import get_firestore_client, is_expired_transaction_error
 from database import rpc_deadline
 from database import legal_holds
 from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
@@ -893,6 +893,18 @@ def lost_gate_to_peer(error: BaseException, uid: str) -> bool:
         return False
 
 
+def _erasure_transaction_expired(error: BaseException) -> bool:
+    """Memory cleanup and exhausted retries can wrap the original Firestore error."""
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        if is_expired_transaction_error(current):
+            return True
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def run_erasure_job(
     job: str,
     generation: int,
@@ -942,6 +954,11 @@ def run_erasure_job(
         except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked):
             raise
         except Exception as error:
+            # An expired read can also look like peer contention. Keep the same
+            # durable handoff but let Cloud Tasks retry this generation too.
+            if _erasure_transaction_expired(error):
+                finish('busy')
+                return 'expired_transaction'
             if not lost_gate_to_peer(error, uid):
                 raise
             logger.info('conversation erasure waiting for the account gate job=%s', job)

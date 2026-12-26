@@ -5,6 +5,7 @@ Part of the [Listen + Pusher pipeline](../listen_pusher_pipeline.mdx). See [outl
 ## Day pagination and reconcile reads
 
 Python `FIRESTORE_READ_LEVERS` default to 100. Use 0 to revert. Only when `conversation_day_list_cursor` echoes `X-Omi-Day-Cursor: 1` can the client resume via `X-Omi-Next-Cursor`. Send cumulative offset for fallback. Off ignores cursors. Home unchanged.
+A commit reads the deletion marker of every recording that joins a conversation. [Rules](changes/2026-12-26-builder-reads-the-deletion-marker.md).
 `conversation_reconcile_snapshot_reuse` lets the first `lean_builder_pass` load reuse pending snapshots of linked sources. Retries read fresh. Commit checks lease, revisions and tombstones. [Checks](changes/2026-12-19-firestore-origin-reads.md).
 
 Exports omit deleted spans, require claims for pending sources and set `export_complete: false` for unknown bounds. [Rules](changes/2026-12-23-interval-disclosure.md).
@@ -252,6 +253,8 @@ wake per committed pass and every settlement deadline. An earlier settlement rep
 C3 names continuations `-<minute>-unvisited` or `-backoff-<expiry second>`.
 Write wakes and slot follow-ups carry optional `c1_cohort` (`on` or `passes`) and `c1_wake_ms` (Unix ms at enqueue)
 for [C1 telemetry](changes/2026-12-20-c1-guard-inputs.md). Retries keep both. Budget continuations keep only the cohort.
+For `settle` and `backoff`, [C1 finish delay](changes/2026-12-22-c1-finish-delay.md) measures time
+from the scheduled task second to the first committed lock.
 
 At first lock, device-sync commits check source speech timestamps and content revisions against transaction reads.
 Changed sources stay pending for retry. `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` disables this check.
