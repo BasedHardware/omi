@@ -17911,6 +17911,21 @@ class AppLocalizationsTe extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'పునరుద్ధరణ పూర్తి కాలేదు';
 
   @override
+  String get summaryReadingTranscript => 'ట్రాన్‌స్క్రిప్ట్ చదువుతోంది…';
+
+  @override
+  String get summaryGeneratingTitle => 'శీర్షికను ఉత్పత్తి చేస్తోంది…';
+
+  @override
+  String get summarySafeToLeave => 'నేపథ్యంలో నడుస్తోంది · వదిలివెళ్లడానికి సురక్షితం';
+
+  @override
+  String get summaryStageTranscriptReady => 'ట్రాన్‌స్క్రిప్ట్ సిద్ధం';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'శీర్షిక & చర్యా అంశాలు';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'మీ ఫ్రీ ప్లాన్ మీ ఫోన్‌లోనే ట్రాన్స్‌క్రైబ్ చేస్తుంది. క్లౌడ్‌లో ట్రాన్స్‌క్రైబ్ చేయడానికి అప్‌గ్రేడ్ చేయండి.';
 
