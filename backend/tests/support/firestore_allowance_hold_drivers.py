@@ -68,7 +68,7 @@ def entries():
             'database.batch_pipeline_store.FirestoreStore.unsettled_pieces',
             domains={'self': stores},
             base={'owner_key': 'synthetic-owner-hash'},
-            neutrals={'limit': (301, 'read bound only')},
+            neutrals={'limit': (1501, 'read bound only')},
         ),
         DriverEntry(
             'database.batch_idle_backlog.candidates',

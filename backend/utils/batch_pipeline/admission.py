@@ -122,7 +122,7 @@ def _privacy_identity(job):
 
 def _read_batch(tx, leases, current):
     """One snapshot. Only read intakes for active leases that passed their own privacy fence."""
-    prefetch = getattr(tx, '_prefetch', None)
+    prefetch = getattr(tx, 'prefetch', None)
     if prefetch:
         prefetch('jobs', [lease['segment_id'] for lease in leases])
     checked, ready, blocked = {}, [], {}
@@ -477,7 +477,7 @@ async def authorize(
         checked = {}
 
         def recheck_batch(tx):
-            prefetch = getattr(tx, '_prefetch', None)
+            prefetch = getattr(tx, 'prefetch', None)
             if prefetch:
                 prefetch('jobs', [entry[0] for entry in entries])
             outcome = {}

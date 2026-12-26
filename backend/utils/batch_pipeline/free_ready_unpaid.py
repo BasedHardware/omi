@@ -5,8 +5,9 @@ its bypasses, fresh or recovered audio, an alias recognised after all, a hold th
 report itself. The answer is read from the rows the charge is made from:
 
 - Published pieces whose upload is not settled, until ``prepare_accounting`` has them.
-- Pieces in the queue, or still in recovery, that will be published without asking ``free_ready``: fresh ones, those of
-  our own recogniser, an alias. One that will ask is judged when its turn comes.
+- Pieces in the queue, and those held out of it, that will be published without asking ``free_ready``: fresh ones, those
+  of our own recogniser, an alias. One that will ask is judged when its turn comes. A held one counts also when its
+  recovery gave up: an expired hold is queued again every night, and a sweep lifts parked ones.
 - Every piece parked for the allowance, in the month it was recorded in: the idle release lets it go without asking for
   room in that month. A credit or a new month puts it back in the queue. When it will not ask there, it counts in the
   months it would be charged to then as well.
@@ -14,12 +15,13 @@ report itself. The answer is read from the rows the charge is made from:
 - For an owner whose uploads went to Go at any time, what Go says it can still put on the counter. Audio that was over
   the cap before is charged here once Go is done with it (``open_in_go``): while there is some, nothing is given out.
 
-Not here: a piece of another recording that failed for good and only an operator can send again, and audio that has not
-reached the queue. Both count from the moment they are in it.
+Not here: a piece whose audio was deleted or no longer matches its digest, which only an operator can send again, and
+audio that has not reached the queue. Both count from the moment they are in it.
 
 The read is too long for the commit transaction, so it goes before it. Its answer holds while the queue of the owner is
 as it was (``_queue``): every admission, recovery and commit changes the owner row, and a release of the allowance hold
-its own. An operator's redrive through Go and Go's own queue change neither, hence the short life. A charge made in
+its own. Lifting a parked piece changes neither, and the piece counts before and after it. An operator's redrive through
+Go and Go's own queue change neither, hence the short life. A charge made in
 between counts twice, never not at all, because the month is read last.
 """
 
@@ -34,26 +36,28 @@ from time import monotonic
 from cachetools import TTLCache
 
 from config import batch_idle_backlog
+from config.go_batch import declared_server_batch_native_record_enabled
 from database._client import get_data_plane_firestore_client
 from database.batch_engine_pin import read_pin
 from database.batch_pipeline_allowance_hold import STATE as PARKED
 from database.batch_pipeline_legacy_period import capture_period, legacy_period, stamped_period
 from database.batch_pipeline_projection_usage import usage_stamp
+from database.rpc_deadline import bind_firestore_client, rpc_deadline
 from database.sync_content_documents import sync_content_document
 from database.sync_ledger_ownership import BATCH_PARTIAL_STATUS  # sync_ledger pulls Cloud Tasks into the GPU worker.
 from utils.batch_pipeline.backlog_release_checks import queued_behind
 from utils.batch_pipeline.go_uncounted import open_in_go, uncounted
-from utils.batch_pipeline.held_terminal import held_without_recovery
+from utils.batch_pipeline.held_terminal import HELD_STATES, refused_for_good
 from utils.batch_pipeline.scheduler import owner_key
 
 logger = logging.getLogger(__name__)
 FIELD = 'free_ready'  # On the owner row: the pieces that were let through and are still to come.
 GO = 'go'  # Beside the uploads, whose names are hashes.
 MAX_PENDING = 1500
-MAX_UNSETTLED = 300
-MAX_SIBLINGS = 1000
+MAX_UNSETTLED = 1500
+MAX_SIBLINGS = 3000
 PAGE_ROWS = 100
-READ_SECONDS = 40
+READ_SECONDS = 20  # For the whole read: a commit of this owner waits for it.
 ASK_SECONDS = 60  # One read of an owner a minute, also when it fails.
 KEEP_SECONDS = 120
 RECENT_SECONDS = 72 * 3600  # Later, a piece is charged to the month of its recording (``late_period``).
@@ -82,8 +86,11 @@ def read(store, owner_id: str, now: float) -> bool:
         if owner_id in _asked:
             return False
         _asked[owner_id] = True
+    for client in (getattr(store, 'client', None), get_data_plane_firestore_client()):
+        bind_firestore_client(client)
     try:
-        unpaid = _read(store, owner_id, now)
+        with rpc_deadline(monotonic() + READ_SECONDS):
+            unpaid = _read(store, owner_id, now)
     except Exception as error:
         logger.warning('event=free_ready outcome=unpaid_unavailable exception_type=%s', type(error).__name__)
         return False
@@ -101,7 +108,7 @@ def _queue(owner: dict, allowance: dict) -> tuple:
 
 
 def _read(store, owner_id: str, now: float) -> Unpaid:
-    key = owner_key(owner_id)
+    deadline, key = monotonic() + READ_SECONDS, owner_key(owner_id)
     # First of all: whatever joins the queue or is published after this changes one of the two.
     owner, allowance = store.run(lambda tx: (tx.get('owners', key), tx.get('allowance_holds', key)))
     queue, through = _queue(owner, allowance), granted(owner)
@@ -114,7 +121,10 @@ def _read(store, owner_id: str, now: float) -> Unpaid:
 
     def body(tx) -> Unpaid:
         uploads: dict[str, list[str]] = {}
-        rows = [tx.get('jobs', segment) for segment in {*through, *outside, *parked}]
+        intakes: set[str] = set()
+        apart = {*through, *outside, *parked}
+        load(tx, 'jobs', apart)
+        rows = [tx.get('jobs', segment) for segment in apart]
         cursor = None
         for _ in range(MAX_PENDING // PAGE_ROWS):
             page = tx.pending_page(key, PAGE_ROWS, after=cursor)
@@ -128,11 +138,15 @@ def _read(store, owner_id: str, now: float) -> Unpaid:
             binding = row.get('projection_binding')
             if binding and comes(owner, row):
                 uploads.setdefault(binding['content_id'], binding['segment_ids'])
-        if sum(map(len, uploads.values())) > MAX_SIBLINGS:
+                intakes.add(binding['job_id'])
+        siblings = {segment for segments in uploads.values() for segment in segments}
+        if len(siblings) > MAX_SIBLINGS:
             return Unpaid(queue, None, ())
-        client, months, waiting = get_data_plane_firestore_client(), {GO: in_go} if in_go else {}, []
+        for table, names in (('jobs', siblings), ('results', siblings), ('intakes', intakes)):
+            load(tx, table, names)
+        charged, months, waiting = _ledgers(owner_id, uploads), {GO: in_go} if in_go else {}, []
         for content, segments in uploads.items():
-            known = ledger(client, owner_id, content)
+            known = charged.get(content, {})
             left = [] if _closed(known) else uncharged(tx, known, segments, lambda row: comes(owner, row))
             if left:
                 months[content] = by_month(tx, owner, left, now)
@@ -142,7 +156,7 @@ def _read(store, owner_id: str, now: float) -> Unpaid:
         return Unpaid(queue, months, tuple(waiting))
 
     snapshot = getattr(store, 'run_read_only', None)
-    return snapshot(body, deadline=monotonic() + READ_SECONDS) if snapshot else store.run(body)
+    return snapshot(body, deadline=deadline) if snapshot else store.run(body)
 
 
 def _parked(store, key: str) -> list[str] | None:
@@ -160,6 +174,8 @@ def _parked(store, key: str) -> list[str] | None:
 def _in_go(owner_id: str, epoch: int) -> dict[str, float] | None:
     """Seconds by month; None while they cannot be told. Zero is an owner who was never on Go; one who came back can still
     have some there."""
+    if epoch and declared_server_batch_native_record_enabled():
+        return None  # Go does not name the server-only recordings it takes.
     known = uncounted(owner_id) if epoch else {}
     return None if open_in_go(owner_id) else known  # Second: a hold is reserved here before Go can be done with it.
 
@@ -173,7 +189,7 @@ def comes(owner: dict, row: dict) -> bool:
     asks = asks or _waited_before(owner, row)
     if asks and not row.get('source_alias_fallback'):
         return False
-    return bool(row.get('merge_pending')) or (row['state'] == 'quarantined' and not held_without_recovery(row))
+    return bool(row.get('merge_pending')) or (row['state'] in HELD_STATES and not refused_for_good(row))
 
 
 def _waited_before(owner: dict, row: dict) -> bool:
@@ -265,5 +281,18 @@ def place(row: dict) -> tuple[float, str]:
     return row['capture_at'], row['segment_id']
 
 
+def load(tx, table: str, keys) -> None:
+    """Read these together where the store can, instead of one by one when each is asked for."""
+    prefetch = getattr(tx, 'prefetch', None)
+    if prefetch:
+        prefetch(table, keys)
+
+
 def ledger(client, owner_id: str, content: str) -> dict:
     return sync_content_document(client, owner_id, content).get().to_dict() or {}
+
+
+def _ledgers(owner_id: str, contents) -> dict[str, dict]:
+    client = get_data_plane_firestore_client()
+    refs = [sync_content_document(client, owner_id, content) for content in contents]
+    return {snapshot.id: snapshot.to_dict() or {} for snapshot in client.get_all(refs)} if refs else {}

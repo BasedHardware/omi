@@ -29,23 +29,25 @@ from the rows the charge is made from, so the way a piece was published does not
 | Piece | Counts with |
 |---|---|
 | let through and still to come, also when parked meanwhile | its length |
-| waiting or in recovery, and published without a judgement: a fresh one, one of our own recogniser, an alias | its length |
+| waiting, in recovery or held in any other way, and published without a judgement: a fresh one, one of our own recogniser, an alias. A held one counts also when its recovery gave up: an expired hold is queued again every night, and a sweep lifts parked ones | its length |
 | waiting, and judged when its turn comes | nothing |
 | published, not on a card yet | its length |
 | on a card, the upload is not charged for all of that speech yet | its speech, with the rest of the upload |
 | in the charge; the upload is completed; its conversation was deleted; its record expired | nothing |
 | parked for the allowance | its length in the month of the recording, where the idle release charges it. One that comes back without a judgement: in every month it can be charged to then, too |
-| failed for good, and only an operator can send it again | nothing until it is back in the queue |
+| its audio was deleted or no longer matches its digest, so only an operator can send it again | nothing until it is back in the queue |
 | in Go, for an owner whose uploads went there at any time | what `session-waiting` says, plus what is settled there and not debited |
 | in Go, over the cap before (`stt_cap_hold_reservations`) | nothing is released while there is one |
 
 This read is too long for the commit, so it goes before it, at most once a minute for an owner in each process. The
 answer holds for two minutes from the end of the read, and only while the queue of the owner is as it was. More than
-1,500 waiting pieces, 1,500 parked, 300 uncharged, 5,000 quarantined or 1,000 in their uploads: nothing is released.
+1,500 waiting pieces, 1,500 parked, 1,500 uncharged or held, 5,000 held rows, 3,000 in their uploads, or a read of over
+20 seconds: nothing is released.
 
 **Go.** The GPU worker has no Go address. For an owner who may have audio in Go it cannot tell what waits there, so it
 releases nothing. The four backend services have the address, and their serving pass releases it. An older
-workerd without the route, or any other answer, releases nothing.
+workerd without the route, or any other answer, releases nothing. Neither does anything while Go takes server-only
+recordings on its own (`GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED`, off today): it does not name them.
 
 Nothing is recognised again and nothing is sent out. A released piece is marked as backlog like a paid one: a transcript
 only, no push, no live fair use.
@@ -59,6 +61,7 @@ only, no push, no live fair use.
   admitted by the minutes charged so far.
 - An operator's redrive through Go, and Go's own queue, change neither of the two rows the answer is compared with. They
   are seen after two minutes at most.
+- A held piece takes its minutes off the month for as long as it is held, also when it never comes back.
 - An upload with a piece that was refused for good is never charged in full, as for a paid owner.
 - A piece longer than two hours is `malformed` for the checks and stays held.
 

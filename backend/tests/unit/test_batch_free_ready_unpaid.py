@@ -13,7 +13,11 @@ import pytest
 from cachetools import TTLCache
 
 from config import reliability_experiments
+from config.batch_census import JOB_STATES
+from database import rpc_deadline
 from database.batch_pipeline_allowance_hold import park
+from database.batch_pipeline_quarantine_recovery import expire_held_in_transaction
+from database.batch_pipeline_store import FirestoreTransaction
 from tests.unit.test_batch_free_ready import (
     DEC,
     LANGUAGE_PARKED,
@@ -253,9 +257,30 @@ def recovery_gave_up(world):
     world.store.rows['jobs', 'g'].update(row, quarantine_reason='worker_failed')
 
 
-def its_audio_was_lost(world):
+def its_audio_was_deleted(world):
     recovery_gave_up(world)
+    refused = {'refusal': {'reason': held_terminal.AUDIO_DELETED}, 'settled_at': world.now}
+    world.store.rows['jobs', 'g']['recovery'] = refused
+
+
+def its_audio_was_lost(world):
+    its_audio_was_deleted(world)
     world.store.rows['jobs', 'g']['artifact_disposition'] = {'state': 'restored'}
+
+
+def its_hold_expires(tx, job, now):
+    job['held_deadline_at'] = now - 1
+    return expire_held_in_transaction(tx, job, now) == 'expired'
+
+
+def parked_for_its_language(world):
+    recovery_gave_up(world)
+    world.store.rows['jobs', 'g'].update(LANGUAGE_PARKED)
+
+
+def lifted(tx, job, now):
+    """As ``unpark_language`` does: no row of the owner changes."""
+    tx.put('jobs', 'g', {**job, 'state': 'quarantined', 'recovery_state': 'held'})
 
 
 def sent_again(tx, job, now):
@@ -296,13 +321,13 @@ def test_a_piece_that_is_not_parked_counts_only_where_it_is_charged(asks):
     assert owed(asks) == {'u9': {'2027-01': 60 * MINUTE}}
 
 
-def test_a_piece_of_the_same_upload_that_failed_for_good_does_not_count(asks):
+def test_a_piece_of_the_same_upload_that_cannot_come_back_does_not_count(asks):
     both = ['g', 'f']
     piece(asks, siblings=both)
     row = piece(asks, 'f', FRONT + 3600, 60, siblings=both, merge_pending=False, recovery_state='failed_held')
-    row['state'] = 'quarantined'
+    row.update(state='quarantined', recovery={'refusal': {'reason': held_terminal.AUDIO_DELETED}})
     assert owed(asks) == COMES
-    asks.store.rows['jobs', 'f']['recovery_state'] = 'prepared'
+    asks.store.rows['jobs', 'f']['recovery'] = {}
     assert owed(asks) == {'u9': {'2026-12': 120 * MINUTE}}
 
 
@@ -337,11 +362,50 @@ def test_a_piece_parked_with_a_broken_clock_counts_where_the_idle_release_charge
     assert owed(asks) == {'u9': {'2026-10': 60 * MINUTE}}
 
 
-BACK = [(recovery_gave_up, Scheduler.requeue_quarantined_in_transaction), (its_audio_was_lost, sent_again)]
+def night(tx, job, now):
+    return Scheduler.requeue_quarantined_in_transaction(tx, job, now)
+
+
+@pytest.mark.parametrize(
+    ('leave', 'steps'),
+    [(recovery_gave_up, [its_hold_expires, night]), (parked_for_its_language, [lifted, night])],
+    ids=['nightly_requeue', 'lifted_language_hold'],
+)
+def test_350_of_300_when_a_held_piece_comes_back_by_itself(asks, monkeypatch, leave, steps):
+    """The recovery gave up or never began. Nobody touches the piece, and it is charged all the same."""
+    monkeypatch.setenv('BATCH_HELD_DEAD_LETTER_ENABLED', 'true')
+    leave(asks)
+    queued_after_the_release_began(asks, asks.store.rows['jobs', 'g'])
+    asks.open()
+    assert owed(asks) == known(asks) == COMES
+    assert publish(asks) is None and asks.refusal() == 'free_uncharged'
+    for step in steps:
+        change(asks, lambda tx, job: step(tx, job, asks.now))
+        assert owed(asks) == COMES
+    assert asks.store.rows['jobs', 'g']['state'] == 'ready'
+    finish(asks)
+    assert publish(asks)['segment_id'] == 'g'
+    settle(asks)
+
+
+# How the rule knows of the pieces in every state of the queue.
+QUEUED = {'ready', 'leased', 'retry', 'result_ready', 'vendor_held', 'provider_pending', 'provider_running'}
+PUBLISHED, PARKED = {'committed'}, {'allowance_held'}
+BEFORE_THE_QUEUE = {'record_pending', 'record_recovery_waiting'}  # A known limit: no length yet.
+NEVER = {'privacy_blocked', 'partial_retired', 'provider_superseded'}  # Not this piece: blocked, or another took over.
+
+
+def test_every_state_of_a_piece_is_accounted_for():
+    """A new state must be counted by ``free_ready_unpaid`` or named here."""
+    known_states = [QUEUED, PUBLISHED, PARKED, set(held_terminal.HELD_STATES), BEFORE_THE_QUEUE, NEVER]
+    assert sorted(state for states in known_states for state in states) == sorted(JOB_STATES)
+
+
+BACK = [(its_audio_was_deleted, Scheduler.requeue_quarantined_in_transaction), (its_audio_was_lost, sent_again)]
 
 
 @pytest.mark.parametrize(('leave', 'back'), BACK, ids=['operator_redrive', 'sent_again'])
-def test_a_piece_that_failed_for_good_counts_from_the_moment_it_is_sent_again(asks, leave, back):
+def test_a_piece_whose_audio_is_gone_counts_from_the_moment_it_is_sent_again(asks, leave, back):
     """The answer read before is not used: ``next`` would have fitted by it."""
     leave(asks)
     asks.open()
@@ -602,13 +666,14 @@ def test_too_many_parked_pieces_hold_the_owner(asks, monkeypatch):
     assert owed(asks) is None
 
 
-def test_pieces_that_failed_for_good_do_not_stop_the_account(asks, monkeypatch):
+def test_pieces_whose_audio_is_gone_do_not_stop_the_account(asks, monkeypatch):
     for index in range(5):
         row = piece(asks, f'g{index}', FRONT + index * 61, 1, upload=f'v{index}', merge_pending=False)
-        row.update(state='quarantined', recovery_state='failed_held')
+        gone = {'refusal': {'reason': held_terminal.RETAINED_DIGEST_CHANGED}}
+        row.update(state='quarantined', recovery_state='failed_held', recovery=gone)
     monkeypatch.setattr(unpaid, 'MAX_UNSETTLED', 4)
     assert owed(asks) == {}
-    monkeypatch.setattr(held_terminal, 'MAX_QUARANTINED', 5)
+    monkeypatch.setattr(held_terminal, 'MAX_HELD', 5)
     asks.open()
     assert publish(asks) is None and publish(asks) is None and asks.refusal() == free_ready.UNREAD
 
@@ -657,3 +722,56 @@ def test_an_owner_whose_uploads_never_went_to_go_is_not_asked_about(asks, go):
     del asks.store.rows['owners', KEY]
     assert asks.drain() == ['next']
     go.uncounted.assert_not_called()
+
+
+def test_nothing_is_given_out_while_go_takes_recordings_it_does_not_name(asks, go, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    assert asks.drain() == [] and asks.refusal() == 'free_uncounted'
+    monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED')
+    ten_minutes_later()
+    assert asks.drain() == ['next']
+
+
+def test_that_switch_does_not_touch_an_owner_who_was_never_on_go(asks, monkeypatch):
+    monkeypatch.setenv('GO_BATCH_NATIVE_RECORD_DECLARED_SERVER_BATCH_ENABLED', 'true')
+    assert asks.drain() == ['next']
+
+
+def test_one_clock_covers_the_whole_read(asks, monkeypatch):
+    """A commit of this owner waits for it, so every request in it gets what is left of the same time."""
+    bound, left, read = [], [], unpaid._read
+    monkeypatch.setattr(unpaid, 'bind_firestore_client', bound.append)
+
+    def timed(*args):
+        left.append(rpc_deadline.remaining())
+        return read(*args)
+
+    monkeypatch.setattr(unpaid, '_read', timed)
+    assert unpaid.read(asks.store, OWNER, asks.now) and len(bound) == 2
+    assert 0 < left[0] <= unpaid.READ_SECONDS and rpc_deadline.remaining() is None
+    unpaid._asked.clear()
+    unpaid._answers.clear()
+    monkeypatch.setattr(asks.store, 'unsettled_pieces', Mock(side_effect=rpc_deadline.RpcDeadlineExceeded))
+    assert unpaid.read(asks.store, OWNER, asks.now) is False and not unpaid._answers
+
+
+def test_the_rows_of_the_uploads_are_read_together(asks, monkeypatch):
+    piece(asks, siblings=['g', 'g2'])
+    asked = []
+    monkeypatch.setattr(MemoryTransaction, 'prefetch', lambda _, table, keys: asked.append((table, set(keys))), False)
+    owed(asks)
+    assert asked[1:] == [('jobs', {'g', 'g2'}), ('results', {'g', 'g2'}), ('intakes', {'job-u9'})]
+
+
+def test_rows_read_together_come_in_pages_and_only_once():
+    pages = []
+
+    def get_all(refs, transaction, **options):
+        pages.append((len(refs), options))
+        return [SimpleNamespace(id=ref, exists=True, to_dict=lambda: {'state': 'ready'}) for ref in refs]
+
+    table = SimpleNamespace(document=lambda key: key)
+    tx = FirestoreTransaction(SimpleNamespace(collection=lambda name: table, get_all=get_all), 'ns', object())
+    tx.prefetch('jobs', [str(n) for n in range(650)])
+    tx.prefetch('jobs', ['1', '2', '650'])
+    assert pages == [(300, {}), (300, {}), (50, {}), (1, {})] and tx.get('jobs', '649') == {'state': 'ready'}

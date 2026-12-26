@@ -67,7 +67,7 @@ from database.batch_pipeline_transaction_labels import (
 )
 from utils.sync.stage import collection_name
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, status_read_budget
-from utils.batch_pipeline.held_terminal import HELD_FIELDS, MAX_QUARANTINED, may_come_back
+from utils.batch_pipeline.held_terminal import HELD_FIELDS, HELD_STATES, MAX_HELD, may_come_back
 from utils.batch_pipeline.input_retention import (
     INPUT_AGE_DELETED_FIELD,
     age_deleted,
@@ -88,6 +88,7 @@ PROJECTION_ASSIGNMENT_STATES = ('pending',)
 
 T = TypeVar('T')
 logger = logging.getLogger(__name__)
+PREFETCH_ROWS = 300
 _SYNC_READ_LEVERS = {
     'http:/v2/sync-local-files': 'sync_upload_transaction_reads',
     'http:/v2/sync-local-files/{job_id}': 'sync_status_transaction_reads',
@@ -214,19 +215,17 @@ class FirestoreTransaction:
             )
         return self.client.collection(f'{self.namespace}_{table}').document(key)
 
-    def _prefetch(self, table: str, keys) -> None:
-        """Populate this snapshot's point-read cache. BatchGet returns rows in arbitrary order."""
-        if self.read_budget is None:
-            raise ValueError('prefetch requires a budgeted snapshot')
-        refs = [self._ref(table, key) for key in dict.fromkeys(keys)]
-        if not refs:
-            return
-        for snapshot in self.client.get_all(
-            refs, transaction=self.transaction, timeout=self.read_budget.timeout(10), retry=None
-        ):
-            address = (table, snapshot.id)
-            self.exists[address] = snapshot.exists
-            self.cache[address] = snapshot.to_dict() or {}
+    def prefetch(self, table: str, keys) -> None:
+        """Populate this transaction's point-read cache. BatchGet returns rows in arbitrary order."""
+        refs = [self._ref(table, key) for key in dict.fromkeys(keys) if (table, key) not in self.cache]
+        for start in range(0, len(refs), PREFETCH_ROWS):
+            page, options = refs[start : start + PREFETCH_ROWS], {}
+            if self.read_budget is not None:
+                options = dict(timeout=self.read_budget.timeout(10), retry=None)
+            for snapshot in self.client.get_all(page, transaction=self.transaction, **options):
+                address = (table, snapshot.id)
+                self.exists[address] = snapshot.exists
+                self.cache[address] = snapshot.to_dict() or {}
 
     def get(self, table: str, key: str) -> dict:
         address = (table, key)
@@ -481,8 +480,7 @@ class FirestoreStore:
 
     def unsettled_pieces(self, owner_key: str, limit: int) -> list[str]:
         """The owner's pieces outside the merge queue that a charge may still come for: published ones whose upload is
-        not settled, at most ``limit``, and quarantined ones that did not fail for good. A long read: not for a
-        transaction."""
+        not settled, at most ``limit``, and held ones (``may_come_back``). A long read: not for a transaction."""
         published = (
             self.client.collection(f'{self.namespace}_results')
             .where('owner_key', '==', owner_key)
@@ -491,16 +489,16 @@ class FirestoreStore:
         )
         held = (
             self.client.collection(f'{self.namespace}_jobs')
-            .where('state', '==', 'quarantined')
+            .where('state', 'in', list(HELD_STATES))
             .where('owner_key', '==', owner_key)
             .order_by('capture_at')
             .order_by('segment_id')
         )
-        size = max(1, min(limit, 500))
+        size = max(1, min(limit, 2000))
         pieces, rows = [], []
         for doc in published.select([]).limit(size).stream(timeout=20):
             pieces.append(doc.id)
-        for doc in held.select(HELD_FIELDS).limit(MAX_QUARANTINED).stream(timeout=20):
+        for doc in held.select(HELD_FIELDS).limit(MAX_HELD).stream(timeout=20):
             rows.append((doc.id, doc.to_dict()))
         return [*pieces, *may_come_back(rows)]
 

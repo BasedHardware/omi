@@ -53,16 +53,18 @@ def held_without_recovery(job: dict) -> bool:
     )
 
 
-# What ``held_without_recovery`` reads of a quarantined row.
-HELD_FIELDS = ('dead_letter_reason', 'result', *OPERATOR_INTENTS, 'recovery_state', 'recovery', 'policy_parts')
-MAX_QUARANTINED = 5000
+# Out of the owner's queue or stopped in it, without a result. Most come back by themselves: recovery runs, an expired
+# hold is queued again every night, a sweep lifts parked ones. An operator can send any of them again.
+HELD_STATES = ('quarantined', 'quarantine_parked', 'dead')
+HELD_FIELDS = ('recovery_state', 'recovery')  # What ``refused_for_good`` reads.
+MAX_HELD = 5000
 
 
 def may_come_back(rows: list[tuple[str, dict]]) -> list[str]:
-    """Those of an owner's quarantined pieces that something automatic can still bring back."""
-    if len(rows) >= MAX_QUARANTINED:
-        raise ValueError('more quarantined pieces than one read covers')
-    return [key for key, row in rows if not held_without_recovery({**row, 'state': 'quarantined'})]
+    """Those of an owner's held pieces that can still be recognised. Which path would bring them back is not guessed."""
+    if len(rows) >= MAX_HELD:
+        raise ValueError('more held pieces than one read covers')
+    return [key for key, row in rows if not refused_for_good(row)]
 
 
 def assignment_held_without_recovery(job: dict, entry: dict) -> bool:

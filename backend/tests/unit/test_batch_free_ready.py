@@ -56,6 +56,7 @@ class World:
         client.collection.return_value.document.return_value.get.side_effect = lambda **_: Mock(
             to_dict=lambda: deepcopy(self.user)
         )
+        client.get_all.side_effect = lambda refs: [ref.get() for ref in refs]
         for module in (gate, free_ready, unpaid):
             monkeypatch.setattr(module, 'get_data_plane_firestore_client', lambda: client)
         monkeypatch.setattr(free_ready, 'read_month', self._month)
@@ -64,7 +65,7 @@ class World:
             unpaid,
             'sync_content_document',
             lambda _, uid, content: Mock(
-                get=lambda: Mock(to_dict=lambda: self.ledgers.get(content, {'status': 'partial'})),
+                get=lambda: Mock(id=content, to_dict=lambda: self.ledgers.get(content, {'status': 'partial'})),
             ),
         )
         self.over_cap_in_go = False
@@ -114,6 +115,9 @@ class World:
 
     def put(self, table, key, row):
         self.store.run(lambda tx: tx.put(table, key, row))
+
+    def tx(self):
+        return MemoryTransaction(self.store.rows)
 
     def open(self):
         # A counter set back to zero below a block that is already prepaid reads as closed.
@@ -281,13 +285,24 @@ def test_a_long_piece_reaches_over_short_ones_inside_it(world):
     assert world.drain() == [] and world.passed() == ['free_minutes'], '71 of 65: one recording'
 
 
-def test_a_piece_without_a_length_stops_the_account(world):
-    """No worker makes one. How much it would take cannot be told."""
-    for field, value in (('duration_seconds', None), ('duration_seconds', -600.0), ('projection_binding', None)):
-        world.piece('a', DEC, 10)
-        world.piece('b', DEC + 11 * MINUTE, 10, upload='u2')
-        world.store.rows['jobs', 'b'][field] = value
-        assert world.drain() == [] and world.refusal() == 'free_uncounted' and world.passed() == []
+@pytest.mark.parametrize('broken', ['a', 'b', 'c'])
+@pytest.mark.parametrize(
+    ('field', 'value'), [('duration_seconds', None), ('duration_seconds', -600.0), ('projection_binding', None)]
+)
+def test_a_piece_without_a_length_does_not_stop_the_account(world, broken, field, value):
+    """No worker makes one. The checks refuse it for good, and what is left of its recording goes."""
+    for index, name in enumerate('abc'):
+        world.piece(name, DEC + index * MINUTE, 1, upload=f'u-{name}')
+    world.piece('next', DEC + 5 * 3600, 10, upload='u3')
+    row = world.store.rows['jobs', broken]
+    row[field] = value
+    rows, whole = free_ready._recording(world.tx(), {}, world.store.rows['jobs', 'a'], lambda row: None, whole=True)
+    assert not whole and [row['segment_id'] for row in rows] == ['a', 'b', 'c'], 'its length is not guessed'
+    if field == 'projection_binding' and broken != 'a':  # Not refused by the first checks: its recording waits.
+        assert world.drain() == ['next'] and world.passed() == ['free_unfinished']
+        return
+    assert world.drain() == [name for name in ('a', 'b', 'c', 'next') if name != broken]
+    assert world.passed() == ['sync_off' if field == 'projection_binding' else 'malformed']
 
 
 def test_a_refused_piece_in_front_does_not_join_its_recording_with_the_next(world):

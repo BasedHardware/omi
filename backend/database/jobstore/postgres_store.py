@@ -62,7 +62,7 @@ from config import batch_pipeline_protected_share as protected_share
 
 import database.jobstore.codec as codec
 from database.jobstore.connection import Pool, sql
-from utils.batch_pipeline.held_terminal import HELD_FIELDS, MAX_QUARANTINED, may_come_back
+from utils.batch_pipeline.held_terminal import HELD_FIELDS, HELD_STATES, MAX_HELD, may_come_back
 from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 # Mirrors the recovery protocol's state names without binding to its enum.
@@ -321,7 +321,7 @@ class PostgresStore:
         return [row[0] for row in rows]
 
     def unsettled_pieces(self, owner_key: str, limit: int) -> list[str]:
-        size = max(1, min(limit, 500))
+        size = max(1, min(limit, 2000))
         with self._read_conn() as conn:
             published = conn.execute(
                 "SELECT key FROM results WHERE namespace=%s AND doc->>'owner_key'=%s AND projection_state = ANY(%s) "
@@ -331,9 +331,9 @@ class PostgresStore:
             held = conn.execute(
                 "SELECT key, (SELECT COALESCE(jsonb_object_agg(field, jobs.doc -> field), '{}'::jsonb) "
                 'FROM unnest(%s::text[]) AS requested(field) WHERE jobs.doc ? field) FROM jobs '
-                "WHERE namespace=%s AND state='quarantined' AND owner_key=%s "
+                "WHERE namespace=%s AND state = ANY(%s) AND owner_key=%s "
                 'ORDER BY capture_at, key COLLATE "C" LIMIT %s',
-                (list(HELD_FIELDS), self.namespace, owner_key, MAX_QUARANTINED),
+                (list(HELD_FIELDS), self.namespace, list(HELD_STATES), owner_key, MAX_HELD),
             ).fetchall()
         return [*(row[0] for row in published), *may_come_back(held)]
 

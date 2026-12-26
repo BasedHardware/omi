@@ -39,7 +39,7 @@ from utils.batch_pipeline.held_terminal import held_without_recovery
 logger = logging.getLogger(__name__)
 FREE_PLAN = 'basic'
 MAX_ROWS = 100
-MAX_SIBLINGS = 300  # Read one by one while the release gate and the owner are locked.
+MAX_SIBLINGS = 300  # Read while the release gate and the owner are locked.
 PAGE_ROWS = 100
 PARKED_SECONDS = 86400  # No piece is longer.
 UNREAD = 'free_unread'  # The next attempt has the answer of ``free_ready_unpaid``.
@@ -74,12 +74,12 @@ def judge(
     if owed.uploads is None or len(owed.waiting) > MAX_ROWS:
         return 'free_uncounted', None
     rows, whole = _recording(tx, owner, job, early, whole=reason is None)
-    if not rows:
-        return 'free_uncounted', None  # A piece without a length: how much would go cannot be told.
+    last = place(rows[-1])
+    rows = [row for row in rows if measured(row)]
     if not whole or (parked and _parked(tx, store, rows)):
-        return reason or 'free_unfinished', place(rows[-1])
+        return reason or 'free_unfinished', last
     reason = _no_room(tx, owner, job, rows, owed.uploads, owed.waiting, now)
-    return reason, place(rows[-1] if reason else job)
+    return reason, last if reason else place(job)
 
 
 def _no_room(tx, owner: dict, job: dict, rows: list[dict], unpaid_uploads: dict, coming, now: float) -> str | None:
@@ -92,6 +92,9 @@ def _no_room(tx, owner: dict, job: dict, rows: list[dict], unpaid_uploads: dict,
         # A pending piece in front of this one was refused for good: it takes no minutes.
         return row['segment_id'] in together or not row.get('merge_pending') or unpaid.comes(owner, row)
 
+    pieces = {segment for segments in uploads.values() for segment in segments}
+    unpaid.load(tx, 'jobs', pieces)
+    unpaid.load(tx, 'results', pieces)
     own = []
     for content, segments in uploads.items():
         own += unpaid.uncharged(tx, unpaid.ledger(client, owner_id, content), segments, counts)
@@ -151,10 +154,12 @@ def _recording(
                 whole = whole and not back
                 if through or not more:
                     return rows, whole and not more
-            if not measured(row):
-                return [], False
-            whole = whole and len(rows) < MAX_ROWS and (row is job or early(row) not in TEMPORARY)
             rows.append(row)
+            if not measured(row):  # The checks refuse it for good. If they do not, how much would go cannot be told.
+                whole = whole and row is not job and early(row) not in (None, *TEMPORARY)
+                end = max(end, row['capture_at'])
+                continue
+            whole = whole and len(rows) <= MAX_ROWS and (row is job or early(row) not in TEMPORARY)
             new = set(row['projection_binding']['segment_ids']) - siblings
             siblings |= new
             wanted |= new
@@ -174,6 +179,8 @@ def _siblings(tx, wanted: set[str], rows: list[dict]) -> tuple[bool, bool]:
     in recovery are not ``merge_pending``, but they come back.
     """
     wanted -= {row['segment_id'] for row in rows}
+    unpaid.load(tx, 'jobs', wanted)
+    unpaid.load(tx, 'results', wanted)
     more = back = False
     for segment in sorted(wanted):
         row = tx.get('jobs', segment)
