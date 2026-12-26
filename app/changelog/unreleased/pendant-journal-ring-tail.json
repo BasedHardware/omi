@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Only changes recordings of the pendant journal, which is behind pendant_journal, off by default. Other recordings are saved and sent as before."
+}
