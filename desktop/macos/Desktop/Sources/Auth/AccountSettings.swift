@@ -122,10 +122,10 @@ enum AccountSettings {
   private static func putAsideProviderKeys(_ inPlace: [String: Any], of ownerID: String, defaults: UserDefaults) {
     let values = inPlace.filter { providerKeys.contains($0.key) }
     guard !values.isEmpty else { return }
-    if !ownerID.isEmpty {
-      // Stopped halfway, only a part is still in place the next time.
-      let saved = defaults.dictionary(forKey: savedProviderKeysKey(for: ownerID)) ?? [:]
-      defaults.set(saved.merging(values) { $1 }, forKey: savedProviderKeysKey(for: ownerID))
+    // Saved ones are complete: what is in place then is left from an interrupted
+    // sign-out, or was stored while nobody was signed in.
+    if !ownerID.isEmpty, defaults.dictionary(forKey: savedProviderKeysKey(for: ownerID)) == nil {
+      defaults.set(values, forKey: savedProviderKeysKey(for: ownerID))
     }
     for key in values.keys { defaults.removeObject(forKey: key) }
   }

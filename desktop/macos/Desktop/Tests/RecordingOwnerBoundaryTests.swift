@@ -219,6 +219,25 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
 
   // MARK: - The recording ends with its account
 
+  func testKeysOutsideTheSettingsEndWithTheirSession() async throws {
+    let variable = "GEMINI_API_KEY"
+    let original = getenv(variable).map { String(cString: $0) }
+    defer { if let original { setenv(variable, original, 1) } else { unsetenv(variable) } }
+    let session = try XCTUnwrap(RuntimeOwnerIdentity.captureAuthorizationSnapshot())
+    setenv(variable, "made-up", 1)
+
+    try await changeOwner(to: nil)
+    XCTAssertNil(getenv(variable))
+    let enrolled = APIKeyService.enrolledFingerprints()
+    APIKeyService.persistEnrolledFingerprints(["openai": "late"], in: session)
+    XCTAssertEqual(APIKeyService.enrolledFingerprints(), enrolled)
+
+    let lab = ChatLabViewModel(chatProvider: ChatProvider())
+    await lab.runAllQuestions()
+    XCTAssertFalse(lab.isRunningAll)
+    XCTAssertEqual(lab.versions.first?.evaluations.count, 0, "a run needs a session")
+  }
+
   func testAccountChangeFinishesTheRecordingInItsOwnDatabase() async throws {
     let row = try await beginRecording()
     state.handleBackendSegments([segment("opening", text: "first words")])

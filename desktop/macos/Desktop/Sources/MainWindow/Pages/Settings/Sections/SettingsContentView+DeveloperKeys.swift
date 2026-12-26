@@ -210,6 +210,7 @@ extension SettingsContentView {
     devDeepgramKey = ""
     byokKeyStatuses = [:]
     byokActivationError = nil
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     // Clearing the fields is an explicit "take me off the free plan", so say so
     // now rather than leaving it to the debounced reconcile. Cleared within the
     // debounce window the reconcile sees an untouched-looking form and — quite
@@ -217,8 +218,8 @@ extension SettingsContentView {
     // backend believing BYOK was still active with no keys behind it. Both
     // paths only ever deactivate, so the duplicate call is harmless.
     Task {
-      try? await APIClient.shared.deactivateBYOK()
-      APIKeyService.persistEnrolledFingerprints([:])
+      try? await APIClient.shared.deactivateBYOK(authorizationSnapshot: session)
+      APIKeyService.persistEnrolledFingerprints([:], in: session)
       await FloatingBarUsageLimiter.shared.fetchPlan()
     }
   }
@@ -229,12 +230,13 @@ extension SettingsContentView {
 
   @MainActor
   func refreshBYOKActivation() async {
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     guard !selectedBYOKLLMKey.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       byokKeyStatuses = [:]
       byokActivationError = nil
       if hasAnyBYOKKey || !APIKeyService.enrolledFingerprints().isEmpty {
-        try? await APIClient.shared.deactivateBYOK()
-        APIKeyService.persistEnrolledFingerprints([:])
+        try? await APIClient.shared.deactivateBYOK(authorizationSnapshot: session)
+        APIKeyService.persistEnrolledFingerprints([:], in: session)
         await FloatingBarUsageLimiter.shared.fetchPlan()
       }
       loadSubscriptionInfo()
@@ -284,8 +286,8 @@ extension SettingsContentView {
           }
         }
         do {
-          try await APIClient.shared.activateBYOK(fingerprints: fingerprints)
-          APIKeyService.persistEnrolledFingerprints(fingerprints)
+          try await APIClient.shared.activateBYOK(fingerprints: fingerprints, authorizationSnapshot: session)
+          APIKeyService.persistEnrolledFingerprints(fingerprints, in: session)
           await FloatingBarUsageLimiter.shared.fetchPlan()
           await MainActor.run {
             // Clear any sticky paywall flag from a prior `freemium_threshold_reached`
@@ -319,8 +321,8 @@ extension SettingsContentView {
           return true
         }
         let names = failed.keys.map(\.displayName).sorted().joined(separator: ", ")
-        try? await APIClient.shared.deactivateBYOK()
-        APIKeyService.persistEnrolledFingerprints([:])
+        try? await APIClient.shared.deactivateBYOK(authorizationSnapshot: session)
+        APIKeyService.persistEnrolledFingerprints([:], in: session)
         await FloatingBarUsageLimiter.shared.fetchPlan()
         await MainActor.run {
           byokKeyStatuses = results
@@ -330,8 +332,8 @@ extension SettingsContentView {
       }
 
     case .deactivate:
-      try? await APIClient.shared.deactivateBYOK()
-      APIKeyService.persistEnrolledFingerprints([:])
+      try? await APIClient.shared.deactivateBYOK(authorizationSnapshot: session)
+      APIKeyService.persistEnrolledFingerprints([:], in: session)
       await FloatingBarUsageLimiter.shared.fetchPlan()
       await MainActor.run {
         byokKeyStatuses = [:]

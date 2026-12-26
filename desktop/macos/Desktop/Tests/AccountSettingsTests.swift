@@ -111,6 +111,8 @@ final class AccountSettingsTests: XCTestCase {
     for key in AccountSettings.providerKeys { XCTAssertNil(defaults.object(forKey: key), key) }
     signIn(nil)
     defaults.set("nobody", forKey: otherApiKey)
+    signIn(nil)
+    defaults.set("nobody", forKey: otherApiKey)
 
     XCTAssertFalse(signIn("a"))
     XCTAssertEqual(defaults.string(forKey: apiKey), "key-a")

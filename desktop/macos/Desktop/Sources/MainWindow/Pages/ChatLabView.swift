@@ -352,7 +352,7 @@ class ChatLabViewModel: ObservableObject {
   func runAllQuestions() async {
     isRunningAll = true
     let vIdx = selectedVersionIndex
-    guard vIdx < versions.count else {
+    guard let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot(), vIdx < versions.count else {
       isRunningAll = false
       return
     }
@@ -363,7 +363,8 @@ class ChatLabViewModel: ObservableObject {
     }
     versions[vIdx].evaluations = evals
 
-    for i in 0..<questions.count {
+    // The key and the answers belong to the session that started the run.
+    for i in 0..<questions.count where RuntimeOwnerIdentity.isAuthorizationCurrent(session) {
       let q = questions[i]
       versions[vIdx].evaluations[i].isRunning = true
 
@@ -380,7 +381,9 @@ class ChatLabViewModel: ObservableObject {
       versions[vIdx].evaluations[i].response = response
 
       // AI-grade the response
-      let (aiScore, aiComment) = await gradeResponse(question: q.text, response: response)
+      let (aiScore, aiComment) =
+        RuntimeOwnerIdentity.isAuthorizationCurrent(session)
+        ? await gradeResponse(question: q.text, response: response) : (0, "")
       versions[vIdx].evaluations[i].aiScore = aiScore
       versions[vIdx].evaluations[i].aiComment = aiComment
       versions[vIdx].evaluations[i].isRunning = false
@@ -412,7 +415,7 @@ class ChatLabViewModel: ObservableObject {
   }
 
   func generateNextVersion() async {
-    guard !anthropicKey.isEmpty else { return }
+    guard !anthropicKey.isEmpty, let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
     isGenerating = true
 
     let currentVersion = versions[selectedVersionIndex]
@@ -442,7 +445,7 @@ class ChatLabViewModel: ObservableObject {
       """
 
     let (newPrompt, _, _) = await callClaude(
-      systemPrompt: "You are a prompt engineering expert.", userMessage: metaPrompt)
+      systemPrompt: "You are a prompt engineering expert.", userMessage: metaPrompt, session: session)
 
     if !newPrompt.isEmpty {
       let newVersion = LabPromptVersion(
@@ -469,7 +472,9 @@ class ChatLabViewModel: ObservableObject {
     selectedVersionIndex = versions.count - 1
   }
 
-  private func callClaude(systemPrompt: String, userMessage: String) async -> (String, Int, String) {
+  private func callClaude(
+    systemPrompt: String, userMessage: String, session: RuntimeOwnerAuthorizationSnapshot
+  ) async -> (String, Int, String) {
     guard !anthropicKey.isEmpty else { return ("No API key", 0, "") }
 
     do {
@@ -492,6 +497,7 @@ class ChatLabViewModel: ObservableObject {
       let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
       let content = json?["content"] as? [[String: Any]]
       let responseText = content?.first?["text"] as? String ?? "No response"
+      guard RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return ("", 0, "") }
 
       // Grade the response
       let (aiScore, aiComment) = await gradeResponse(question: userMessage, response: responseText)

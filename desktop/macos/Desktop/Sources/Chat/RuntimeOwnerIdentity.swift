@@ -451,6 +451,8 @@ enum RuntimeOwnerIdentity {
       from: previousOwner, to: nextOwner, sharedFolder: LocalSkillsStore.sharedRootURL, defaults: defaults)
     {
       await AccountSettings.clearSharedState()
+    } else if previousOwner != nil, nextOwner == nil {
+      await APIKeyService.shared.clear()
     }
     guard previousOwner != nextOwner else {
       await RewindDatabase.shared.retargetEffectiveOwner(to: nextOwner)
