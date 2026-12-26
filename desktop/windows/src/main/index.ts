@@ -812,7 +812,9 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:remapConversationId', async (_e, fromId: string, toId: string) =>
     remapConversationId(fromId, toId)
   )
-  ipcMain.handle('db:insertLocalConversation', async (_e, c) => insertLocalConversation(c))
+  ipcMain.handle('db:insertLocalConversation', async (_e, c, localDataId?: number) =>
+    insertLocalConversation(c, localDataId)
+  )
   ipcMain.handle('db:getLocalConversation', async (_e, id: string) => getLocalConversation(id))
   ipcMain.handle('db:listLocalConversations', async () => listLocalConversations())
   ipcMain.handle(

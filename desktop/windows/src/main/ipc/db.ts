@@ -21,6 +21,7 @@ import {
 } from './dbRecovery'
 import { captureError } from '../sentry'
 import { startedBeforeWipe, wipeUserDataOn } from './dbWipe'
+import { isPresentLocalData } from '../rewind/rewindAccount'
 import {
   deleteRewindRowsOn,
   heldImagePathsOn,
@@ -792,8 +793,8 @@ const LOCAL_CONVERSATION_COLUMNS =
   'id, started_at AS startedAt, ended_at AS endedAt, transcript, created_at AS createdAt, kind, messages, title, ' +
   'sync_state AS syncState, segments_json AS segmentsJson, cloud_id AS cloudId, sync_attempts AS syncAttempts, sync_error AS syncError'
 
-export function insertLocalConversation(c: LocalConversation): void {
-  if (startedBeforeWipe(c)) return
+export function insertLocalConversation(c: LocalConversation, localDataId?: number): void {
+  if (startedBeforeWipe(c) || !isPresentLocalData(localDataId)) return
   cachedStmt(
     get(),
     'INSERT OR REPLACE INTO local_conversation (id, started_at, ended_at, transcript, created_at, kind, messages, title, sync_state, segments_json, cloud_id, sync_attempts, sync_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'

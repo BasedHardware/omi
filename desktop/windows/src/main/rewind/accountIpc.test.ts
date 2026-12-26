@@ -20,12 +20,14 @@ vi.mock('./eraseHistory', () => ({ finishErase: h.finishErase }))
 vi.mock('./heldFile', () => ({ reason: (e: { code?: string }) => e.code ?? 'Error' }))
 
 import { registerRewindAccountHandlers } from './accountIpc'
-import { getRewindAccount, setRewindAccount } from './rewindAccount'
+import { getRewindAccount, isPresentLocalData, setRewindAccount } from './rewindAccount'
 
 const setAccount = (uid: string | null, sender: object = h.main): Promise<void> =>
   h.handlers.get('rewind:setAccount')!({ sender }, uid)
 const wipe = (uid: string | null, sender: object = h.main): Promise<void> =>
   h.handlers.get('db:wipeUserData')!({ sender }, uid, 'sign-out')
+const localDataId = (uid: string | null): Promise<unknown> =>
+  h.handlers.get('db:localDataId')!({ sender: {} }, uid)
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -106,5 +108,51 @@ describe('leaving an account', () => {
     await expect(wipe('a', {})).rejects.toThrow('refused')
     await expect(wipe('refused')).rejects.toThrow('refused')
     expect(h.clearAccountData).not.toHaveBeenCalled()
+  })
+})
+
+describe('local data a recording belongs to', () => {
+  it('is named only for the account that is working', async () => {
+    expect(await localDataId('a')).toBeNull()
+    await setAccount('a')
+    expect(await localDataId('b')).toBeNull()
+    expect(await localDataId(null)).toBeNull()
+    expect(await localDataId('a')).toEqual(expect.any(Number))
+  })
+
+  it('stays the same after an expired session and the same sign-in', async () => {
+    await setAccount('a')
+    const id = (await localDataId('a')) as number
+    await setAccount(null)
+    expect(isPresentLocalData(id)).toBe(true)
+    await setAccount('a')
+    expect(isPresentLocalData(id)).toBe(true)
+    expect(await localDataId('a')).toBe(id)
+  })
+
+  it('is another one from the start of a clearing on, also when that fails', async () => {
+    await setAccount('a')
+    const id = (await localDataId('a')) as number
+    h.clearAccountData.mockImplementationOnce(async () => {
+      expect(isPresentLocalData(id)).toBe(false)
+      throw new Error('in use')
+    })
+    await expect(wipe('a')).rejects.toThrow()
+    vi.setSystemTime(0)
+    expect(isPresentLocalData(id)).toBe(false)
+    await setAccount('b')
+    expect(isPresentLocalData(id)).toBe(false)
+    expect(isPresentLocalData((await localDataId('b')) as number)).toBe(true)
+  })
+
+  it('changes nothing for a save that names none', () => {
+    expect(isPresentLocalData(undefined)).toBe(true)
+  })
+
+  it('does not change on a refused request', async () => {
+    await setAccount('a')
+    const id = (await localDataId('a')) as number
+    await expect(wipe('a', {})).rejects.toThrow('refused')
+    expect(isPresentLocalData(id)).toBe(true)
   })
 })

@@ -35,3 +35,21 @@ export function getRewindAccount(): string | null {
 export function getRewindAccountEpoch(): number {
   return epoch
 }
+
+// Counts the account changes that clear local data.
+let localData = 0
+
+/** An account change starts now. What was recorded before it can no longer be saved. */
+export function startNewLocalData(): void {
+  localData += 1
+}
+
+/** Names the local data of `uid`. null while it is not the account that is working. */
+export function localDataIdFor(uid: string | null): number | null {
+  return uid && uid === account ? localData : null
+}
+
+/** Whether local data named earlier is still the present one. True when none was named. */
+export function isPresentLocalData(id?: number): boolean {
+  return id === undefined || id === localData
+}

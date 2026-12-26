@@ -78,8 +78,9 @@ const omi: OmiBridgeApi = {
   getCaptureSources: () => ipcRenderer.invoke('capture:getSources'),
   remapConversationId: (fromId: string, toId: string) =>
     ipcRenderer.invoke('db:remapConversationId', fromId, toId),
-  insertLocalConversation: (c: LocalConversation) =>
-    ipcRenderer.invoke('db:insertLocalConversation', c),
+  insertLocalConversation: (c: LocalConversation, localDataId?: number) =>
+    ipcRenderer.invoke('db:insertLocalConversation', c, localDataId),
+  localDataId: (uid: string | null) => ipcRenderer.invoke('db:localDataId', uid),
   getLocalConversation: (id: string) => ipcRenderer.invoke('db:getLocalConversation', id),
   listLocalConversations: () => ipcRenderer.invoke('db:listLocalConversations'),
   pruneSyncedRecording: (id, cloudId, endedAt, transcript) =>

@@ -30,6 +30,12 @@ vi.mock('./liveMicSession', () => ({
 }))
 
 import { buildListenEndpoint } from '../../../main/ipc/omiListen'
+import {
+  isPresentLocalData,
+  localDataIdFor,
+  setRewindAccount,
+  startNewLocalData
+} from '../../../main/rewind/rewindAccount'
 import { LAST_UID_KEY } from '../lib/authTeardown'
 import { startMeetingSession, type MeetingSessionHandle } from './meetingSession'
 
@@ -40,7 +46,12 @@ let opened: ListenStartArgs[]
 let stoppedIds: string[]
 let messages: Set<(m: ListenMessage) => void>
 let commands: Set<(c: CaptureCommand) => void>
-const insertLocalConversation = vi.fn(async (_: unknown): Promise<void> => {})
+// The real rule of the main process: saved only into the local data that was named.
+const saved: { transcript: string }[] = []
+const insertLocalConversation = vi.fn(async (c: unknown, localDataId?: number): Promise<void> => {
+  if (isPresentLocalData(localDataId)) saved.push(c as { transcript: string })
+})
+const localDataId = vi.fn(async (uid: string | null) => localDataIdFor(uid))
 
 const emit = (m: ListenMessage): void => [...messages].forEach((fn) => fn(m))
 const lanes = (source: 'mic' | 'system'): ListenStartArgs[] =>
@@ -77,11 +88,14 @@ beforeEach(() => {
   h.authListeners.clear()
   h.auth.currentUser = user('a')
   insertLocalConversation.mockClear()
+  saved.length = 0
+  setRewindAccount('a')
   const captureEvents = new Set<(e: unknown) => void>()
   vi.stubGlobal('localStorage', { getItem: (key: string) => (key === LAST_UID_KEY ? 'a' : null) })
   vi.stubGlobal('window', {
     omi: {
       insertLocalConversation,
+      localDataId,
       notifyConversationsChanged: vi.fn(),
       listenStart: vi.fn(async (args: ListenStartArgs) => {
         opened.push(args)
@@ -147,7 +161,13 @@ it('names one conversation for the microphone on every reconnect', async () => {
 describe('a meeting ends with its session', () => {
   it.each([
     ['another account', (): void => signIn(user('b'))],
-    ['a sign-out', (): void => signIn(null)],
+    [
+      'a sign-out',
+      (): void => {
+        startNewLocalData()
+        signIn(null)
+      }
+    ],
     [
       'the word of the main window',
       (): void => [...commands].forEach((fn) => fn({ type: 'auth-changed', uid: 'b' }))
@@ -163,7 +183,7 @@ describe('a meeting ends with its session', () => {
     await vi.advanceTimersByTimeAsync(PAST_LAST_RETRY_MS)
     expect(opened).toHaveLength(2)
     await session.stop()
-    expect(insertLocalConversation).not.toHaveBeenCalled()
+    expect(saved).toEqual([])
     expect(h.authListeners.size + commands.size).toBe(0)
   })
 
@@ -198,5 +218,70 @@ describe('a meeting ends with its session', () => {
     await session.stop()
     expect(onError).not.toHaveBeenCalled()
     expect(insertLocalConversation).toHaveBeenCalledOnce()
+  })
+})
+
+describe('what the others said when the session expires', () => {
+  const expired = async (): Promise<Awaited<ReturnType<typeof start>>> => {
+    const meeting = await started()
+    say('first')
+    setRewindAccount(null)
+    signIn(null)
+    return meeting
+  }
+
+  it('is saved once, for the account that recorded it', async () => {
+    const { session } = await expired()
+    await vi.advanceTimersByTimeAsync(10)
+    await session.stop()
+    expect(saved.map((c) => c.transcript)).toEqual(['Meeting (Zoom)\n\nfirst'])
+  })
+
+  it('is saved when the meeting ends before this window hears of it', async () => {
+    const { session } = await started()
+    say('first')
+    signIn(null, false)
+    await session.stop()
+    expect(saved).toHaveLength(1)
+  })
+
+  it.each(['switch', 'sign-out'])('is not saved once a %s has started', async () => {
+    const { session } = await started()
+    say('first')
+    startNewLocalData()
+    setRewindAccount(null)
+    vi.setSystemTime(0) // the time plays no part in it
+    signIn(null)
+    await vi.advanceTimersByTimeAsync(10)
+    setRewindAccount('b')
+    await session.stop()
+    expect(insertLocalConversation).toHaveBeenCalledOnce()
+    expect(saved).toEqual([])
+  })
+
+  it('is not saved when the account was already changing at the start', async () => {
+    setRewindAccount(null)
+    const { session } = await expired()
+    await vi.advanceTimersByTimeAsync(10)
+    await session.stop()
+    expect(insertLocalConversation).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['refused', async (): Promise<number | null> => Promise.reject(new Error('gone'))],
+    ['not known', async (): Promise<number | null> => null]
+  ])('a normal end is saved as before when the name is %s', async (_, answer) => {
+    localDataId.mockImplementationOnce(answer)
+    const { session } = await started()
+    say('first')
+    await session.stop()
+    expect(saved).toHaveLength(1)
+  })
+
+  it('leaves no empty row', async () => {
+    await started()
+    signIn(null)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(insertLocalConversation).not.toHaveBeenCalled()
   })
 })

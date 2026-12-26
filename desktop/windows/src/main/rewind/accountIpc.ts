@@ -8,7 +8,13 @@ import {
 } from './accountData'
 import { finishErase } from './eraseHistory'
 import { reason } from './heldFile'
-import { getRewindAccount, getRewindAccountEpoch, setRewindAccount } from './rewindAccount'
+import {
+  getRewindAccount,
+  getRewindAccountEpoch,
+  localDataIdFor,
+  setRewindAccount,
+  startNewLocalData
+} from './rewindAccount'
 
 const RETRY_MS = 60_000
 
@@ -48,11 +54,14 @@ export function registerRewindAccountHandlers(mainContents: () => WebContents | 
       throw new Error('account change refused')
     }
     const leaving = uid ?? getRewindAccount()
+    startNewLocalData()
     setRewindAccount(null)
     await withKgGraphCleared(() => clearAccountData(leaving, change)).catch((err) => {
       throw new Error(reason(err)) // the message of a file error names a path
     })
   })
+  // A recording asks at its start, and is saved only into the local data named here.
+  ipcMain.handle('db:localDataId', async (_e, uid: string | null) => localDataIdFor(uid))
   // The signed-in account, sent by the main window once its local data is ready.
   ipcMain.handle('rewind:setAccount', async (e, uid: string | null) => {
     if (!uid) return setRewindAccount(null)
