@@ -63,7 +63,7 @@ from database.sync_ledger import (
 )
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.audio import AudioUnit, with_context
-from utils.batch_pipeline import frame_outcomes, wal_overlap
+from utils.batch_pipeline import frame_outcomes, pcm_overlap, wal_overlap
 from utils.batch_pipeline.capture_decode import (
     AUDIO_DECODE_FAILED_DETAIL,
     is_deterministic_decode_failure,
@@ -1314,7 +1314,7 @@ async def accept_upload(
             'byok_enabled': byok_enabled,
             'intake_context': intake_context,
         }
-        check_overlap = wal_overlap.eligible(
+        check_overlap = pcm_overlap.eligible(
             intake_context,
             device=client_device_id,
             platform=client_platform,

@@ -111,7 +111,7 @@ func (r *DeletionReader) sendBlocked(ctx context.Context, uid string, b *Deletio
 		}
 	}
 	if len(missing) > 0 {
-		if err := r.read(ctx, slices.Collect(maps.Keys(missing)), docs, bindingFields...); err != nil {
+		if err := r.read(ctx, slices.Collect(maps.Keys(missing)), docs, bindingFields()...); err != nil {
 			return err
 		}
 	}
@@ -152,12 +152,14 @@ func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []
 	if len(missing) == 0 {
 		return paths, nil
 	}
-	return paths, r.read(ctx, slices.Collect(maps.Keys(missing)), docs, bindingFields...)
+	return paths, r.read(ctx, slices.Collect(maps.Keys(missing)), docs, bindingFields()...)
 }
 
 // bindingFields are the only fields a deletion check may load.
-var bindingFields = []string{
-	"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims",
+func bindingFields() []string {
+	return []string{
+		"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims",
+	}
 }
 
 func (r *DeletionReader) read(ctx context.Context, paths []string, docs map[string]*pb.Document, fields ...string) error {
