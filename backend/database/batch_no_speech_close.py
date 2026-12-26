@@ -315,6 +315,8 @@ class NoSpeechClose:
         at = datetime.fromtimestamp(now, timezone.utc)
 
         def body(tx: FirestoreTransaction, transaction: Any, touched: list) -> str:
+            # The dates that are put back can be earlier, and the database deletes a record at its date, held or not.
+            assert_legal_hold_inactive_transaction(transaction, self.store.client, uid=uid)
             ledger = tx.get('content', f'{uid}/{content_id}')
             closed = ledger.get(NO_SPEECH_CLOSE) or {}
             if closed.get('plan') != plan:

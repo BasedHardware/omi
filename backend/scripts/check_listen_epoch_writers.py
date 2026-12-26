@@ -109,6 +109,14 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Admission patches conversations.record_lane_owner for record-origin uploads (batch_pipeline_intake.py:222-236), but that field is outside the socket's watched epoch fields; intake silence otherwise settles a staged result through batch-pipeline collections into ordered merge",
     ),
+    'backend/database/batch_no_speech_close.py::NoSpeechClose._close': _writer(
+        NOT_LIVE,
+        "Updates users/{uid}/sync_content_ledger and the batch-pipeline intakes, jobs, results and artifacts of one finished upload. 'status' sits on the content receipt",
+    ),
+    'backend/database/batch_no_speech_close.py::NoSpeechClose.reopen': _writer(
+        NOT_LIVE,
+        "The undo of _close, on the same records. 'status' sits on the content receipt",
+    ),
     'backend/database/batch_pipeline_coalescing.py::enqueue': _writer(
         NOT_LIVE,
         "Tx.put targets the batch-pipeline store collections (coalesce_*, intakes, content) at batch_pipeline_coalescing.py:106-128. 'status' sits on the content receipt",

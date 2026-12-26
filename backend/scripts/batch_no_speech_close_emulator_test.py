@@ -167,5 +167,6 @@ def test_the_program_plans_closes_checks_and_undoes(plane, monkeypatch, tmp_path
     assert run('apply', 'plan.json', *checksum, '--exclude', str(lists['other'])) == {'uploads': {'closed': 1}}
     assert run('apply', 'plan.json', *checksum, '--exclude', str(lists['other'])) == {'uploads': {'already': 1}}
     assert run('check', 'plan.json', *checksum) == {'uploads': {'closed_sound_kept': 1}}
-    assert run('undo', 'plan.json', *checksum) == {'uploads': {'reopened': 1}}
+    assert run('undo', 'plan.json', *checksum, '--exclude', str(lists['same'])) == {'uploads': {'excluded': 1}}
+    assert run('undo', 'plan.json', *checksum, '--exclude', str(lists['other'])) == {'uploads': {'reopened': 1}}
     assert without_clocks(everything(client)) == without_clocks(before)

@@ -10,7 +10,8 @@ apply  closes the first ``--limit`` uploads of the plan (default all). Each is o
 check  reads every upload of the plan back
 undo   puts the closed uploads back as they were, while their sound has more than a day left
 
-``--exclude`` takes CSV files with a ``uid`` column, more than once. Nothing is planned or closed for those accounts.
+``--exclude`` takes CSV files with a ``uid`` column, more than once. Nothing is planned, closed or undone for those
+accounts.
 ``apply``, ``check`` and ``undo`` need the checksum ``plan`` printed. The rule: database/batch_no_speech_close.py.
 """
 
@@ -55,10 +56,16 @@ def checksum(plan: dict) -> str:
 
 
 def read_private(path: str) -> str:
-    info = os.lstat(path)
-    if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) & 0o077:
-        raise SystemExit('refused: a private file must be a plain file that only its owner can read')
-    return Path(path).read_text()
+    refused = 'refused: a private file must be a plain file that only its owner can read'
+    try:
+        # The file that was checked is the one that is read.
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as source:
+            info = os.fstat(source.fileno())
+            if stat.S_ISREG(info.st_mode) and not stat.S_IMODE(info.st_mode) & 0o077:
+                return source.read()
+    except OSError:
+        pass  # A link, a folder, or nothing there.
+    raise SystemExit(refused)
 
 
 def excluded(paths: list[str]) -> set[str]:
@@ -128,7 +135,7 @@ def main(argv=None):
         parser.error('--checksum is required')
     if (args.step == 'plan') != bool(args.pieces):
         parser.error('--pieces is for plan, and plan needs it')
-    if args.step in ('plan', 'apply') and not args.exclude:
+    if args.step != 'check' and not args.exclude:
         parser.error('--exclude is required: name the accounts that must stay as they are')
     if args.limit is not None and args.limit < 1:
         parser.error('--limit is a number of uploads, at least 1')
@@ -167,14 +174,10 @@ def main(argv=None):
     uploads, name = [tuple(upload) for upload in plan['uploads']][: args.limit], args.checksum[:16]
     if args.step == 'check':
         return {'uploads': Counter(each(lambda uid, content: state(store, uid, content, name), uploads))}
-    if args.step == 'undo':
-        return {'uploads': Counter(each(lambda uid, content: asked(close.reopen, uid, content, name, now), uploads))}
+    step = close.reopen if args.step == 'undo' else close.close
     return {
         'uploads': Counter(
-            each(
-                lambda uid, content: 'excluded' if uid in skip else asked(close.close, uid, content, name, now),
-                uploads,
-            )
+            each(lambda uid, content: 'excluded' if uid in skip else asked(step, uid, content, name, now), uploads)
         )
     }
 

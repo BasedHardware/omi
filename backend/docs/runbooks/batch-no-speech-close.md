@@ -32,7 +32,7 @@ export GOOGLE_CLOUD_PROJECT=<project>
 python scripts/batch_no_speech_close.py plan  --stage prod --plan PLAN --exclude LIST.csv --pieces PIECES.json
 python scripts/batch_no_speech_close.py apply --stage prod --plan PLAN --checksum SUM --exclude LIST.csv --limit 1
 python scripts/batch_no_speech_close.py check --stage prod --plan PLAN --checksum SUM
-python scripts/batch_no_speech_close.py undo  --stage prod --plan PLAN --checksum SUM
+python scripts/batch_no_speech_close.py undo  --stage prod --plan PLAN --checksum SUM --exclude LIST.csv
 ```
 
 An answer `malformed_…` is an upload with a record that does not read as ours, with the kind of error. Nothing is written for
@@ -53,7 +53,8 @@ runs of 45 days together below 3,000 as well.
 **Undo** puts every row back as it was, for 29 days. The clocks of the finished projection start anew, and a record whose
 old end date has passed keeps the later one. After 29 days the sound may be gone and `undo` answers `too_late`. What was
 erased meanwhile stays erased. When a piece or its card changed in another way, or a repair of it began, `undo` answers
-`upload_changed` and writes nothing.
+`upload_changed` and writes nothing. An account with a legal hold and those `--exclude` names keep the closed upload: give
+`undo` the lists of the day.
 
 **Deploy and rollback.** A server without this change tells the phone that a closed upload has "failed". The app then marks
 the recording as not uploaded and sends it again. No sound is lost, but the upload comes back. So run `apply` only when

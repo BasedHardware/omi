@@ -426,6 +426,24 @@ def test_asking_writes_nothing_and_a_legal_hold_is_an_answer(upload):
     assert client.rows == before
 
 
+def test_an_account_under_a_legal_hold_is_not_reopened(upload):
+    """An end date that is put back is earlier, and the database would delete the record then."""
+    client, _, close = upload
+    soon = datetime.fromtimestamp(NOW + 3 * DAY, timezone.utc)
+    _ledger(client)['expires_at'] = _row(client, 'intakes', JOB)['expires_at'] = soon
+    assert _close(upload) == 'closed'
+    for hold, answer in (
+        ({'schema_version': LEGAL_HOLD_SCHEMA_VERSION, 'issuer': 'admin', 'active': True}, 'legal_hold'),
+        ({'active': 'broken'}, 'legal_hold_unreadable'),
+    ):
+        client.rows[('legal_holds', UID)] = hold
+        before = deepcopy(client.rows)
+        assert script.asked(close.reopen, UID, CONTENT, 'plan', NOW + DAY) == answer
+        assert client.rows == before
+    del client.rows[('legal_holds', UID)]
+    assert script.asked(close.reopen, UID, CONTENT, 'plan', NOW + DAY) == 'reopened'
+
+
 def test_a_second_run_changes_nothing(upload):
     client = upload[0]
     assert _close(upload) == 'closed'
@@ -693,7 +711,7 @@ def test_the_program_refuses_what_was_not_prepared_for_it(upload, run, monkeypat
     assert client.rows == before
 
 
-def test_an_excluded_account_is_neither_planned_nor_closed(upload, run, tmp_path):
+def test_an_excluded_account_is_neither_planned_nor_closed_nor_undone(upload, run, tmp_path):
     client = upload[0]
     name = ('--checksum', run('plan')['checksum'])
     before = deepcopy(client.rows)
@@ -704,6 +722,27 @@ def test_an_excluded_account_is_neither_planned_nor_closed(upload, run, tmp_path
     said = run('plan', plan='second.json')
     assert (said['uploads'], said['people'], said['closes_pieces']) == ({'excluded': 1}, 0, 0)
     assert client.rows == before
+    (tmp_path / 'others.csv').write_text('uid\nsomebody-else\n')
+    assert run('apply', *name) == {'uploads': {'closed': 1}}
+    closed = deepcopy(client.rows)
+    (tmp_path / 'others.csv').write_text(f'uid\n{UID}\n')
+    assert run('undo', *name) == {'uploads': {'excluded': 1}}
+    with pytest.raises(SystemExit):  # Without a list nothing says who has to stay.
+        script.main(['undo', '--stage', 'prod', '--plan', str(tmp_path / 'plan.json'), *name])
+    assert client.rows == closed
+
+
+@pytest.mark.parametrize('kind', ['a link', 'a folder', 'nothing'])
+def test_a_private_file_has_to_be_a_plain_file(tmp_path, kind):
+    path = tmp_path / 'plan.json'
+    if kind == 'a link':
+        (tmp_path / 'real').write_text('{}')
+        (tmp_path / 'real').chmod(0o600)
+        path.symlink_to(tmp_path / 'real')
+    elif kind == 'a folder':
+        path.mkdir(0o700)
+    with pytest.raises(SystemExit, match='plain file'):
+        script.read_private(str(path))
 
 
 def test_an_upload_with_only_silence_beside_it_says_so(upload):
