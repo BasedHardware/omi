@@ -128,7 +128,12 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
         target = real;
       }
 
-      await provider.handleTap(device: target, isFromOnboarding: widget.isFromOnboarding, goNext: widget.goNext);
+      await provider.handleTap(
+        device: target,
+        isFromOnboarding: widget.isFromOnboarding,
+        goNext: widget.goNext,
+        onScreen: () => mounted,
+      );
     } catch (e) {
       Logger.debug('Error handling Ray-Ban Meta onboarding: $e');
       if (!mounted) return;
@@ -459,6 +464,7 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
                   device: device,
                   isFromOnboarding: widget.isFromOnboarding,
                   goNext: widget.goNext,
+                  onScreen: () => mounted,
                 );
 
                 if (!mounted) return;

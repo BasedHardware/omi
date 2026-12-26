@@ -5,6 +5,7 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/saved_pendant_reconnect.dart';
+import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -170,6 +171,14 @@ class DeviceService {
     _staleBondRecoveryRequired = false;
   }
 
+  /// Devices whose last connect ended because the link was lost.
+  final Set<String> _lostLinks = {};
+
+  bool lostLink(String id) {
+    final Object? transport = _connections[id]?.transport;
+    return _lostLinks.contains(id) || (transport is LinkLossReporter && transport.linkLost);
+  }
+
   DateTime? _firstConnectedAt;
 
   /// Runs one follow-up scan when a caller retries while the current scan is
@@ -244,6 +253,7 @@ class DeviceService {
   }
 
   Future<void> _connectToDevice(String id) async {
+    _lostLinks.remove(id);
     await _teardownConnection(id);
 
     var device = _devices.firstWhereOrNull((f) => f.id == id);
@@ -283,6 +293,7 @@ class DeviceService {
           onConnectionStateChanged: onDeviceConnectionStateChanged,
         );
       } catch (e) {
+        if (connection.transport case final LinkLossReporter link when link.linkLost) _lostLinks.add(id);
         // A disconnect/retirement already owns cleanup once it removes this
         // connection. Its in-flight connect must not unmanage or dispose again.
         if (!identical(_connections[id], connection)) rethrow;
