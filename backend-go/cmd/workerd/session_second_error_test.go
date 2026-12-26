@@ -216,7 +216,7 @@ func TestSecondErrorLiveFences(t *testing.T) {
 				}
 				ctx := t.Context()
 				err = f.gpu.executeVendor(ctx, ctx, ctx, leases[0], v)
-				if err != nil && !(name == "gone/before-send" && errors.Is(err, session.ErrCopyGone)) {
+				if err != nil && (name != "gone/before-send" || !errors.Is(err, session.ErrCopyGone)) {
 					t.Fatal(err)
 				}
 				if v.sends != 0 {
