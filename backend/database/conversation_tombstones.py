@@ -494,8 +494,11 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 recordings = beside.marked(conversation_id, recordings)
             else:
                 beside = None
+            unchecked = beside.unchecked() if beside is not None else {}
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                transaction.create(tombstone_ref, {**_tombstone_payload(conversation_id, row), **unchecked})
+            elif unchecked:
+                transaction.update(tombstone_ref, unchecked)
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row)
             for reference, fields in obligations:

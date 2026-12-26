@@ -22,6 +22,8 @@ NOTES_AFTER_ERASURE = 'v3_notes_after_erasure'
 # These notes replace earlier ones after such a deletion: a ``v3_quiet_repair`` that ends with the settle. Holds the
 # value ``v3_quiet_repair`` had before.
 REWRITE_WAS_QUIET = 'v3_rewrite_was_quiet'
+# The revision at which such a deletion took the notes away. A pass that read an older one can neither settle nor fail.
+NOTES_VOID_BEFORE = 'v3_notes_void_before'
 # Reliability experiment end_open_conversation: True on a user-ended conversation the builder wrote from
 # its End's live words alone (utils/conversations/v3/end_record.py), until its first stored speech lands.
 END_RECORD = 'v3_end_record'

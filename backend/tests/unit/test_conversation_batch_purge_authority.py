@@ -356,3 +356,35 @@ def test_a_finished_purge_wakes_the_conversations_the_request_left_waiting(
     deletion_batch_purge.reconcile_conversation_batch_purges()
     assert _run(armed, 1) == 'purged'
     assert woken == ([(UID, ['c1'])] if waiting else [])
+
+
+@pytest.mark.parametrize('post_window', [False, True], ids=['first pass', 'last pass'])
+@pytest.mark.parametrize('checked', [True, None, False], ids=['all looked at', 'request still at work', 'some left'])
+def test_a_purge_finishes_the_conversations_the_request_did_not_look_at(
+    monkeypatch, owner, tombstone_db, gate_client, armed, dispatch, checked, post_window
+):
+    from database import conversations_v3_beside_deletion as beside
+    from database.conversation_disclosure import UNCHECKED
+
+    asked, woken = [], []
+    monkeypatch.setattr(
+        beside, 'finish_neighbours', lambda uid, ids, firestore_client: asked.append((uid, ids)) or checked
+    )
+    monkeypatch.setattr(beside, 'wake_neighbours', lambda uid, ids, firestore_client: woken.append((uid, ids)))
+    owner.plane()
+    tombstone_db.docs[f'users/{UID}/deleted_conversations/c1'][UNCHECKED] = {'recordings': ['r']}
+    job = f'{purge_jobs.COLLECTION}/{armed}'
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    if post_window:
+        tombstone_db.docs[job].update(post_window=True, owner_batch={})
+    if checked is None and not post_window:
+        assert _run(armed, 1) == 'busy' and tombstone_db.docs[job]['last_outcome'] == 'busy' and not woken
+    elif checked is False and post_window:
+        with pytest.raises(RuntimeError):
+            _run(armed, 1)
+        assert tombstone_db.docs[job]['last_outcome'] == 'failed' and not woken
+        tombstone_db.docs[job].update(attempts=purge_jobs.NEIGHBOUR_ATTEMPTS)
+        assert _run(armed, 1) == 'purged' and woken, 'not for ever'
+    else:
+        assert _run(armed, 1) == 'purged' and woken == [(UID, ['c1'])]
+    assert set(map(str, asked)) == {str((UID, ['c1']))}

@@ -368,6 +368,11 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
 PROCESS_DECLINE_BACKOFF = timedelta(minutes=15)
 
 
+def _notes_void(row, revision) -> bool:
+    """A deletion took the notes of this pass away. The transcript alone does not show that: it can be the same."""
+    return int(row.get(policy.NOTES_VOID_BEFORE) or 0) > int(revision or 0)
+
+
 def settle_processing(
     uid,
     cid,
@@ -448,6 +453,8 @@ def settle_processing(
         if not skipped and not row.get('deleted') and not permits_native_source(tx, client, uid, row, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         absorbed_landing = False
+        if not skipped and not row.get('deleted') and _notes_void(row, revision):
+            raise Conflict('processing_source_changed')
         if not skipped and not row.get('deleted') and row.get('sync_content_revision') != revision:
             decoded = store.decode_row(uid, snapshot)
             if not content_hash or processing_hash(decoded) != content_hash:
@@ -1241,6 +1248,8 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
             return False
         if not permits_native_source(tx, client, uid, row, repairs=repairs):
             return _STALE_NATIVE_SOURCE
+        if _notes_void(row, revision):
+            raise Conflict('processing_source_changed')
         if row.get('sync_content_revision') != revision:
             if not content_hash or processing_hash(store.decode_row(uid, snapshot)) != content_hash:
                 raise Conflict('processing_source_changed')

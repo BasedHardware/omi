@@ -72,6 +72,7 @@ RUN_FINALIZE_SECONDS = 120
 # still in its queue is re-checked after this instead of redriven.
 REDRIVE_SECONDS = 600
 MAX_REDRIVE_SECONDS = 6 * 60 * 60
+NEIGHBOUR_ATTEMPTS = 5  # of the last pass, for the conversations beside a deletion that are still to be looked at
 HOLD_RECHECK_SECONDS = 60 * 60
 # Each unit waits this long behind a same-kind holder (a user delete), and
 # after releasing it sleeps past the foreground waiter's longest backoff (0.5 s).
@@ -683,6 +684,7 @@ def run_job(
 ) -> str:
     """Execute (or resume) one dispatched generation. Raises on a retryable failure."""
     from database.batch_go_privacy import push_conversation_deletion
+    from database.conversation_disclosure import UNCHECKED, WAITING_NOTES
     from database.batch_pipeline_conversation_purge import (
         ArtifactUploadPending,
         PurgeCheckpointed,
@@ -744,6 +746,15 @@ def run_job(
             for cid in members:
                 if not push_conversation_deletion(uid, cid):
                     raise RuntimeError('Go session purge notice unavailable')
+            from database.conversations_v3_beside_deletion import finish_neighbours
+
+            unchecked = [cid for cid, mark in markers.items() if (mark.to_dict() or {}).get(UNCHECKED)]
+            checked = finish_neighbours(uid, unchecked, firestore_client=client) if unchecked else True
+            if checked is None and not post_window:  # its request may still be at work on them
+                finish('busy')
+                return 'busy'
+            if checked is False and post_window and int(row.get('attempts') or 0) < NEIGHBOUR_ATTEMPTS:
+                raise RuntimeError('conversations beside a deletion are still unchecked')
         except RunSuperseded:
             finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched
             return 'superseded'
@@ -769,11 +780,12 @@ def run_job(
             raise
         if not finish('completed'):
             return 'superseded'
-        from database.conversation_disclosure import WAITING_NOTES
         from database.conversations_v3_beside_deletion import wake_neighbours
 
         # What the delete request had no time for.
-        waiting = [cid for cid, mark in markers.items() if (mark.to_dict() or {}).get(WAITING_NOTES)]
+        waiting = [
+            c for c, mark in markers.items() if any((mark.to_dict() or {}).get(k) for k in (WAITING_NOTES, UNCHECKED))
+        ]
         if waiting:
             wake_neighbours(uid, waiting, firestore_client=client)
         if post_window:

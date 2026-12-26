@@ -22,6 +22,8 @@ UNREAD = 'v3_beside_deleted_spans'
 UNREAD_LINES = 'v3_deleted_lines'
 # On a deletion marker: the conversations whose notes wait until that deletion has erased everything.
 WAITING_NOTES = 'v3_notes_beside'
+# On a deletion marker: the conversations beside the deleted one still have to be looked at, all or those ``left``.
+UNCHECKED = 'v3_beside_unchecked'
 
 
 @dataclass(frozen=True)

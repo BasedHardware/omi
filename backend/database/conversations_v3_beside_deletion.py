@@ -21,8 +21,10 @@ again. Whatever this step skips, fails on or has no time for stays hidden there.
 """
 
 from collections.abc import Callable, Iterable, Mapping
+from concurrent import futures
+from concurrent.futures import Future
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import logging
 from types import SimpleNamespace
 from typing import Any, TypeVar
@@ -30,18 +32,19 @@ from typing import Any, TypeVar
 from google.cloud import firestore
 
 from database._client import get_firestore_client
-from database import conversations, conversations_v3_unread_lines as unread_lines, home_visibility_index, rpc_deadline
-from database.conversation_disclosure import CLEAN_OF, UNREAD, WAITING_NOTES
+from database import conversations, conversations_v3 as store, conversations_v3_unread_lines as unread_lines
+from database import home_visibility_index, rpc_deadline
+from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNREAD, WAITING_NOTES
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
+from database.conversations_v3_deleted_words import Said, strings, words
 from database.conversations_v3_row_codec import decode_row
 from database.legal_holds import LEGAL_HOLDS_COLLECTION, validate_legal_hold_snapshot
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from models.finalization_owner import python_owns_finalization
 from utils.conversations.deterministic_minimum import deterministic_minimum_title
-from utils.conversations.quality_text import tokens
 from utils.conversations.summary_delivery import unmarked_owner_overview
 from utils.conversations.v3 import policy
-from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
+from utils.conversations.v3.word_floor import MIN_TASK_WORDS, text_word_count
 from utils.executors import postprocess_executor, submit_with_context
 from utils.home_feed import list_transcript
 from utils.home_feed.projection import stamp as stamp_home_display
@@ -50,8 +53,6 @@ from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, 
 
 logger = logging.getLogger(__name__)
 
-# Read without the transcript, to find the few conversations a deletion concerns.
-_WINDOW_FIELDS = ['started_at', 'finished_at', 'deleted', 'structured', 'user_title', 'user_overview']
 _CLAIM_FIELDS = ['claims', 'deleted_spans', 'deleted', 'is_locked']
 # Other stored text made from the transcript or the notes.
 _RETOLD = (
@@ -62,43 +63,44 @@ _RETOLD = (
     OPEN_LOOP_EXTRACTIONS_FIELD,
     OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD,
 )
+_TEMPLATES = ('apps_results', 'plugins_results')  # lists, one entry for each template
+# Read without the transcript, to find the few conversations a deletion concerns.
+_WINDOW_FIELDS = ['started_at', 'finished_at', 'deleted', 'structured', 'user_title', 'user_overview', *_RETOLD]
 # What the owner may have ticked, edited or exported stays as it is.
 _KEPT_LISTS = ('action_items', 'events')
-_MIN_LETTERS = 4
-# Words of any title or summary. They name nothing that was said.
-_EVERYDAY = frozenset(
-    'about after again agreed also always another around asked because been before being between both brief chat could '
-    'conversation decided discuss discussed discusses discussing discussion does doing done during each even every '
-    'everybody everything explained explains first from going good have having here into just know last later like '
-    'little long made make many meeting more most mentioned much need needs never next notes only other others over '
-    'people planned planning plans points really review right said same says several shared should some someone '
-    'something speaker speakers still such summary take talked talking talks than that their them then there these '
-    'they thing things think this those three through time today together tomorrow topic topics under until update '
-    'user very want wants well went were what when where which while will with without work would yeah year yesterday '
-    'your'.split()
-)
-# Waited for inside the delete request: before the erasure, and after it. A read of a large transcript is waited for no
-# longer than that either, so the work runs on a thread of its own.
-_SECONDS, _WAKE_SECONDS = 2.0, 1.0
+# A delete request waits this long for the step: before the erasure, and after it. The work has a thread of its own and
+# goes on without the request, up to ``_WORK_SECONDS``. What is left then is on the marker, for the delayed purge.
+_SECONDS, _WAKE_SECONDS, _WORK_SECONDS = 2.0, 1.0, 25.0
+# From when on nobody else is at work on what the marker of a deletion still names.
+_LEFT_ALONE = timedelta(seconds=60)
 
 # (deleted conversation, start, end) on a recording
 _Cut = tuple[str, datetime, datetime]
 _T = TypeVar('_T')
 
 
-def _within(seconds: float, work: Callable[[], _T]) -> _T:
-    """``work`` for at most ``seconds``; no request it sends to Firestore outlives them."""
+def _start(work: Callable[[], _T], seconds: float) -> Future[_T]:
+    """``work`` on a thread of its own; no request it sends to Firestore outlives ``seconds``."""
     end = rpc_deadline.now() + seconds
 
     def bounded() -> _T:
         with rpc_deadline.rpc_deadline(end):
             return work()
 
-    future = submit_with_context(postprocess_executor, bounded)
+    return submit_with_context(postprocess_executor, bounded)
+
+
+def _log_error(error: Exception) -> None:
+    logger.warning('event=v3_beside_deletion outcome=error exception_type=%s', type(error).__name__)
+
+
+def _go_on(work: Callable[[], Any], wait: float) -> None:
+    """Start ``work``, which never raises, and wait for it a while."""
     try:
-        return future.result(timeout=max(0.0, seconds))
-    finally:
-        future.cancel()
+        futures.wait([_start(work, _WORK_SECONDS)], timeout=max(0.0, wait))
+    except Exception as error:  # no thread to be had
+        _log_error(error)
+        _count(['error'])
 
 
 @dataclass
@@ -115,6 +117,14 @@ class Deleted:
             return set()  # Another conversation owns its words now.
         pieces = self.raw.get('recording_pieces') or []
         return {*(self.raw.get('v3_recording_ids') or []), *(piece['recording_id'] for piece in pieces)}
+
+    def unchecked(self) -> dict[str, Any]:
+        """For the marker, in the commit of the deletion: where the conversations beside it are still to be looked at."""
+        if not (recordings := self.recordings()):
+            return {}
+        until = datetime.now(timezone.utc) + _LEFT_ALONE
+        time = {'start': self.raw.get('started_at'), 'end': self.raw.get('finished_at')}
+        return {UNCHECKED: {'recordings': sorted(recordings), **time, 'until': until}}
 
     def marked(self, cid: str, writes: list[tuple[Any, dict[str, Any], Any]]) -> list[tuple[Any, dict[str, Any], Any]]:
         """The writes of ``recording_cuts.plan_cut``, with the deleted lines that no cut covers marked too.
@@ -140,24 +150,11 @@ def read_deleted(client, uid: str, snapshot, earlier: Deleted | None = None) -> 
     started, row, seconds = rpc_deadline.now(), None, earlier.seconds if earlier else _SECONDS
     try:
         rpc_deadline.bind_firestore_client(client)
-        row = _within(min(_SECONDS / 2, seconds), lambda: decode_row(uid, snapshot))
+        wait = max(0.0, min(_SECONDS / 2, seconds))
+        row = _start(lambda: decode_row(uid, snapshot), wait).result(timeout=wait)
     except Exception as error:
         logger.warning('event=v3_beside_deletion outcome=unread exception_type=%s', type(error).__name__)
     return Deleted(raw, row, seconds - (rpc_deadline.now() - started))
-
-
-def _words(texts: Iterable[Any]) -> set[str]:
-    found: set[str] = set()
-    for word in (word for text in texts for word in tokens(text)):
-        if has_unspaced_script(word):  # no spaces to split at: compare pairs of letters
-            found.update(word[i : i + 2] for i in range(max(1, len(word) - 1)))
-        elif (len(word) >= _MIN_LETTERS or any(map(str.isdigit, word))) and word not in _EVERYDAY:
-            found.add(word)
-    return found
-
-
-def _spoken(row: Mapping[str, Any]) -> list[Any]:
-    return [segment.get('text') for segment in row.get('transcript_segments') or []]
 
 
 def _notes(row: Mapping[str, Any], *, without: Iterable[str] = ()) -> list[Any]:
@@ -200,18 +197,21 @@ def _rewrite(
     row: dict[str, Any],
     kept: list[dict[str, Any]],
     shorter: bool,
+    retold: dict[str, Any],
     deleted_id: str,
 ) -> dict[str, Any]:
-    """The patch that takes every text of the card away and says who writes it again."""
+    """The patch that takes title and summary away and says who writes them again. ``retold``: see ``_without``."""
     title, overview = str(row.get('user_title') or '').strip(), _owner_overview(row)
     held = list(dict.fromkeys([*(raw.get(policy.NOTES_AFTER_ERASURE) or []), deleted_id]))
+    revision = int(raw.get('sync_content_revision') or 0) + 1
     patch: dict[str, Any] = {
         'title_locked': bool(title),
         'summary_covers_through': None,
         # A notes pass that read the old transcript can no longer write its result.
-        'sync_content_revision': int(raw.get('sync_content_revision') or 0) + 1,
+        'sync_content_revision': revision,
+        policy.NOTES_VOID_BEFORE: revision,
         **({'user_overview': overview} if overview else {}),
-        **{key: firestore.DELETE_FIELD for key in _RETOLD if raw.get(key) is not None},
+        **retold,
     }
     if not kept:  # its own reader already answers 404: nothing to name, nothing to list
         patch.update(v3_process_pending=False, home_hidden=True, home_hidden_reason='source_unavailable')
@@ -261,6 +261,23 @@ def _rewrite(
     return home_visibility_index.stamp(prepared, raw)
 
 
+def _without(uid: str, raw: Mapping[str, Any], repeats: Callable[[Iterable[Any]], bool]) -> dict[str, Any]:
+    """The patch that takes away what ``repeats`` the deleted conversation in the other texts, and nothing else."""
+    patch: dict[str, Any] = {}
+    for key in _TEMPLATES:
+        entries = raw.get(key) or []
+        clean = [entry for entry in entries if not repeats(strings(entry))]
+        if len(clean) != len(entries):
+            patch[key] = clean or firestore.DELETE_FIELD
+    for key in ('live_summary', policy.LIVE_SUMMARY_FIELD):
+        if raw.get(key) is not None and repeats(strings(raw[key])):
+            patch[key] = firestore.DELETE_FIELD
+    loops = conversations.get_open_loop_extractions(uid, dict(raw))
+    if loops and repeats(strings(loops)):
+        patch[OPEN_LOOP_EXTRACTIONS_FIELD] = patch[OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD] = firestore.DELETE_FIELD
+    return patch
+
+
 def _outside(cut: _Cut, claims: Iterable[Mapping[str, Any]]) -> list[_Cut]:
     """The parts of a deleted time that none of ``claims`` owns. A claim without a time may own all of it."""
     parts = [cut]
@@ -296,7 +313,17 @@ def _also_heard(tx, ref, row: Mapping[str, Any], touching: list[_Cut]) -> list[t
     return found
 
 
-def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said) -> str:
+def _heard_elsewhere(tx, ref, row: Mapping[str, Any], lines: list[dict[str, Any]]) -> list[tuple[Any, dict | None]]:
+    """(recording, the patch that marks ``lines`` on it): a later builder pass would read them there again."""
+    found = []
+    for rid in row.get('v3_recording_ids') or [] if lines else []:
+        recording = ref.parent.document(rid)
+        if stored := recording.get(transaction=tx).to_dict():
+            found.append((recording, unread_lines.marked(recording, stored, lines)))
+    return found
+
+
+def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said: Said | None) -> str:
     """One neighbour, in one transaction. Returns what was done, never what was read."""
     snapshot = ref.get(transaction=tx)
     raw = snapshot.to_dict() or {}
@@ -315,7 +342,7 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said) -> str:
     # Not every deletion runs under the gate that keeps a hold out, and this rewrites stored words.
     held = validate_legal_hold_snapshot(hold.get(transaction=tx))
     if held is not None and held['active']:
-        return 'skipped'
+        return 'held'
     row = decode_row(uid, snapshot, data=dict(raw)) or {}
     touching = _touching(row, cuts)
     # A deletion from before this step existed is cleaned up with the new one.
@@ -334,13 +361,23 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said) -> str:
     bounds = [((a - origin).total_seconds(), (b - origin).total_seconds()) for _, a, b in touching if origin]
     # The reader's own rule (conversation_disclosure.project_intervals).
     kept = [s for s in lines if not any(s['start'] < right and s['end'] > left for left, right in bounds)]
+    echoes = []
+    if said and origin and not cuts:  # another device, with no recording in common: only what it heard of the deleted
+        for segment in kept:
+            start, end = (origin + timedelta(seconds=segment[key]) for key in ('start', 'end'))
+            if segment.get('id') and said.heard_in(segment.get('text'), start, end):
+                echoes.append({'id': segment['id'], 'start': start, 'end': end, 'text': segment.get('text')})
+        kept = [s for s in kept if s.get('id') not in {echo['id'] for echo in echoes}]
     shorter = len(kept) != len(lines)
     if shorter and not inline:
         return 'skipped'
-    foreign = said is None or bool(_words(_written(row)) & said - _words(s.get('text') for s in kept))
-    if not shorter and not foreign and not touching:
-        return 'kept'
-    also_heard = _also_heard(tx, ref, row, touching)
+    own = words(s.get('text') for s in kept)
+
+    def repeats(texts: Iterable[Any]) -> bool:
+        return said is None or said.named_in(texts, own)
+
+    foreign = repeats(_written(row))
+    also_heard = [(recording, {UNREAD: marks}) for recording, marks in _also_heard(tx, ref, row, touching)]
     remade = bool(
         set(ids) == {*known, deleted_id}
         and known
@@ -348,30 +385,37 @@ def _clean(tx, uid, ref, marker, hold, deleted_id, cuts, said) -> str:
         and row.get('summary_covers_through')
         and not row.get('v3_process_pending')
     )
-    if not shorter and not foreign and remade:
-        for recording, marks in also_heard:
-            tx.update(recording, {UNREAD: marks})
-        tx.update(ref, {CLEAN_OF: ids})
-        return 'kept'
-    patch = _rewrite(uid, ref.id, raw, row, kept, shorter, deleted_id)
+    if not shorter and not foreign and (remade or not touching):  # title and summary stay
+        patch = _without(uid, raw, repeats)
+        if not patch and not touching:
+            return 'kept'
+    else:
+        whole = {key: firestore.DELETE_FIELD for key in _RETOLD if raw.get(key) is not None}
+        retold = whole if shorter or touching else _without(uid, raw, repeats)
+        patch = _rewrite(uid, ref.id, raw, row, kept, shorter, retold, deleted_id)
     waiting = None
     if policy.NOTES_AFTER_ERASURE in patch:
         waiting = (marker.get(field_paths=[WAITING_NOTES], transaction=tx).to_dict() or {}).get(WAITING_NOTES) or []
-    for recording, marks in also_heard:
-        tx.update(recording, {UNREAD: marks})
+    marked = _heard_elsewhere(tx, ref, row, echoes)
+    for recording, marks in [*also_heard, *marked]:
+        if marks:
+            tx.update(recording, marks)
     tx.update(ref, {**patch, CLEAN_OF: ids})
     if waiting is not None:
         tx.update(marker, {WAITING_NOTES: list(dict.fromkeys([*waiting, ref.id]))})
-    return 'cleared'
+    if any(marks is None for _, marks in marked):
+        return 'unmarked'
+    return 'cleared' if patch else 'kept'
 
 
 def _marker(client, uid: str, deleted_id: str) -> Any:
     return client.collection('users').document(uid).collection('deleted_conversations').document(deleted_id)
 
 
-def _neighbours(client, collection, uid, deleted_id, recording_ids, said, outcomes: list[str]) -> None:
+def _concerned(client, collection, uid, deleted_id, unchecked, said: Said | None, outcomes) -> dict[str, list[_Cut]]:
+    """{conversation: the deleted times on the recordings it shares}, first those the reader would go on showing."""
     cuts: dict[str, list[_Cut]] = {}
-    for rid in sorted(recording_ids):
+    for rid in unchecked['recordings']:
         recording = collection.document(rid).get(field_paths=_CLAIM_FIELDS).to_dict() or {}
         spans = [
             (span['conversation_id'], span['start'], span['end'])
@@ -381,62 +425,120 @@ def _neighbours(client, collection, uid, deleted_id, recording_ids, said, outcom
         for claim in recording.get('claims') or []:
             if claim.get('conversation_id') not in (None, deleted_id):
                 cuts.setdefault(claim['conversation_id'], []).extend(spans)
+    if unchecked.get('start') and unchecked.get('end'):  # at the same time, on a device of its own
+        rows = store.overlapping(uid, unchecked['start'], unchecked['end'], firestore_client=client)
+        if rows is None:  # more at one time than are read
+            outcomes.append('error')
+        for row in rows or []:
+            if row['id'] != deleted_id and not row.get('deleted'):
+                cuts.setdefault(row['id'], [])
+    if (left := unchecked.get('left')) is not None:
+        cuts = {cid: spans for cid, spans in cuts.items() if cid in left}
     if not cuts:
-        return
-    concerned = []
+        return {}
+    found = []
     for snapshot in client.get_all([collection.document(cid) for cid in cuts], field_paths=_WINDOW_FIELDS):
-        row = snapshot.to_dict() or {}
-        if row.get('deleted'):
-            continue
-        touched = any(cut[0] == deleted_id for cut in _touching(row, cuts[snapshot.reference.id]))
-        if touched or (said is not None and _words(_written(row)) & said):
-            concerned.append((touched, snapshot.reference))
-        elif said is None:
-            outcomes.append('unchecked')
-    # First those the reader would go on showing.
-    for _, ref in sorted(concerned, key=lambda item: (item[0], item[1].id)):
-        try:
-            with bump_conversation_epoch(uid, ref.id, writer=EpochWriter.V3_PROJECTION):
-                outcome = run_preloaded_transaction_with_contention_retry(
-                    client,
-                    firestore.transactional(_clean),
-                    uid,
-                    ref,
-                    _marker(client, uid, deleted_id),
-                    client.collection(LEGAL_HOLDS_COLLECTION).document(uid),
-                    deleted_id,
-                    cuts[ref.id],
-                    said,
-                )
-        except Exception as error:
-            outcome = 'error'
-            logger.warning('event=v3_beside_deletion outcome=error exception_type=%s', type(error).__name__)
-        outcomes.append(outcome)
-        if outcome == 'cleared':
-            submit_with_context(postprocess_executor, conversations.sync_conversation_search_index_public, uid, ref.id)
-    if said is None and set(outcomes) - {'known'}:
-        logger.warning('event=v3_beside_deletion outcome=error exception_type=unread')
+        row, cid = snapshot.to_dict() or {}, snapshot.reference.id
+        touched = any(cut[0] == deleted_id for cut in _touching(row, cuts[cid]))
+        if not row.get('deleted') and (
+            touched
+            or not cuts[cid]
+            or said is None
+            or said.named_in(_written(row))
+            or _without(uid, row, said.named_in)
+        ):
+            found.append((touched, cid))
+    return {cid: cuts[cid] for _, cid in sorted(found)}
+
+
+def _look(client, uid, deleted_id, unchecked: Mapping[str, Any], said: Said | None, outcomes: list[str]) -> bool:
+    """Every conversation beside a deletion, once. False when some are left; the marker then names them."""
+    collection = client.collection('users').document(uid).collection('conversations')
+    marker = _marker(client, uid, deleted_id)
+    try:
+        concerned = _concerned(client, collection, uid, deleted_id, unchecked, said, outcomes)
+        if concerned:
+            marker.update({UNCHECKED: {**unchecked, 'left': list(concerned)}})
+        left = []
+        for cid, cuts in concerned.items():
+            ref = collection.document(cid)
+            try:
+                with bump_conversation_epoch(uid, cid, writer=EpochWriter.V3_PROJECTION):
+                    outcome = run_preloaded_transaction_with_contention_retry(
+                        client,
+                        firestore.transactional(_clean),
+                        uid,
+                        ref,
+                        marker,
+                        client.collection(LEGAL_HOLDS_COLLECTION).document(uid),
+                        deleted_id,
+                        cuts,
+                        said,
+                    )
+            except Exception as error:
+                outcome = 'error'
+                _log_error(error)
+            outcomes.append(outcome)
+            if outcome in {'error', 'held'}:
+                left.append(cid)
+            if outcome in {'cleared', 'unmarked'}:
+                submit_with_context(postprocess_executor, conversations.sync_conversation_search_index_public, uid, cid)
+        marker.update({UNCHECKED: {**unchecked, 'left': left} if left else firestore.DELETE_FIELD})
+    except Exception as error:
         outcomes.append('error')
+        _log_error(error)
+        return False
+    return not left
 
 
 def clean_neighbours(client, uid, deleted_id, gone: Deleted) -> None:
-    """After ``deleted_id`` is cut out of its recordings. Never raises: the deletion itself is already durable."""
-    recording_ids = gone.recordings()
-    if not recording_ids:
+    """After ``deleted_id`` is cut out of its recordings. Never raises: the deletion itself is already durable.
+
+    The request waits for what is left of ``_SECONDS``. The rest is done without it, while the deleted words are still
+    in memory; they are stored nowhere.
+    """
+    if not (unchecked := gone.unchecked()):
         return
-    collection = client.collection('users').document(uid).collection('conversations')
-    outcomes = ['error'] if gone.unmarked else []
-    said = None if gone.row is None else _words([*_spoken(gone.row), *_notes(gone.row)])
-    try:
-        _within(gone.seconds, lambda: _neighbours(client, collection, uid, deleted_id, recording_ids, said, outcomes))
-    except Exception as error:
-        outcomes.append('error')
-        logger.warning('event=v3_beside_deletion outcome=error exception_type=%s', type(error).__name__)
-    _count(outcomes)
+    said = None if gone.row is None else Said.of(gone.row, _notes(gone.row))
+
+    def work() -> None:
+        outcomes = ['error'] if gone.unmarked else []
+        _look(client, uid, deleted_id, unchecked[UNCHECKED], said, outcomes)
+        if said is None and set(outcomes) - {'known'}:
+            outcomes.append('error')
+        _count(outcomes)
+        if 'cleared' in outcomes:
+            _wake_all(client, uid, [deleted_id])  # for those the end of the deletion came too early for
+
+    _go_on(work, gone.seconds)
+
+
+def finish_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client) -> bool | None:
+    """What the request of a deletion left behind. False when some of it still is, None when it may be at work.
+
+    The deleted words are gone by now. A conversation that was not compared with them loses its title and summary and
+    gets new ones, whatever they said.
+    """
+    done: bool | None = True
+    for deleted_id in deleted_ids:
+        unchecked = (_marker(firestore_client, uid, deleted_id).get(field_paths=[UNCHECKED]).to_dict() or {}).get(
+            UNCHECKED
+        )
+        if not unchecked:
+            continue
+        if unchecked['until'] > datetime.now(timezone.utc):
+            done = done and None
+            continue
+        outcomes: list[str] = []
+        with rpc_deadline.rpc_deadline(rpc_deadline.now() + _WORK_SECONDS):
+            if not _look(firestore_client, uid, deleted_id, unchecked, None, outcomes):
+                done = False
+        _count(outcomes)
+    return done
 
 
 def _count(outcomes: list[str]) -> None:
-    if 'error' in outcomes:
+    if {'error', 'unmarked'} & set(outcomes):
         record_fallback(component='other', from_mode='rewrite', to_mode='hidden', reason='other', outcome='degraded')
 
 
@@ -460,17 +562,12 @@ def _wake(tx, ref, marker, deleted_id: str) -> bool:
     return due
 
 
-def wake_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client=None) -> None:
-    """After the erasure of ``deleted_ids``: the conversations beside them get their notes now.
-
-    Called at the end of a deletion and again by its delayed purge, which finds what the first call had no time for.
-    Never raises. A conversation that still exists wakes nobody.
-    """
-
-    def run() -> None:
-        client = rpc_deadline.bind_firestore_client(firestore_client or get_firestore_client())
+def _wake_all(client, uid: str, deleted_ids: Iterable[str]) -> None:
+    """Never raises."""
+    due = False
+    try:
+        client = rpc_deadline.bind_firestore_client(client or get_firestore_client())
         collection = client.collection('users').document(uid).collection('conversations')
-        due = False
         for deleted_id in deleted_ids:
             marker = _marker(client, uid, deleted_id)
             waiting = (marker.get(field_paths=[WAITING_NOTES]).to_dict() or {}).get(WAITING_NOTES)
@@ -481,13 +578,19 @@ def wake_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client=No
                     due |= run_preloaded_transaction_with_contention_retry(
                         client, firestore.transactional(_wake), collection.document(cid), marker, deleted_id
                     )
-        if due:
-            from utils.conversations.v3 import triggers
-
-            triggers.enqueue(uid, source='beside_deletion')
-
-    try:
-        _within(_WAKE_SECONDS, run)
     except Exception as error:
-        logger.warning('event=v3_beside_deletion outcome=error exception_type=%s', type(error).__name__)
+        _log_error(error)
         _count(['error'])
+    if due:
+        from utils.conversations.v3 import triggers
+
+        triggers.enqueue_pending(uid, source='beside_deletion')
+
+
+def wake_neighbours(uid: str, deleted_ids: Iterable[str], *, firestore_client=None) -> None:
+    """After the erasure of ``deleted_ids``: the conversations beside them get their notes now.
+
+    Called at the end of a deletion, which waits for ``_WAKE_SECONDS``, and again by its delayed purge. Never raises. A
+    conversation that still exists wakes nobody.
+    """
+    _go_on(lambda: _wake_all(firestore_client, uid, list(deleted_ids)), _WAKE_SECONDS)
