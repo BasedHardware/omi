@@ -19,9 +19,7 @@ from early_recording_fixture import UID, WORD, account
 
 pytestmark = pytest.mark.usefixtures('account')
 
-LISTED = json.loads(
-    (Path(__file__).parents[3] / 'backend-go/cmd/apid/testdata/recording_routes.json').read_text(encoding='utf-8')
-)
+LISTED = json.loads((Path(__file__).parents[3] / 'contracts/recording_routes.json').read_text(encoding='utf-8'))
 ONE = '/v1/conversations/{conversation_id}'
 AT = '2026-12-01T12:00:00Z'
 SEGMENTS = {'segment_ids': ['s1'], 'assign_type': 'is_user', 'value': 'true'}

@@ -15,7 +15,7 @@ import (
 // for each language the test that proves a recording with the pre-pairing mark is answered as one
 // that is not there, or why none is needed. The Python half is checked by
 // backend/testing/e2e/test_every_route_by_recording.py ("call" means that test calls it).
-const recordingRoutes = "testdata/recording_routes.json"
+const recordingRoutes = "../../../contracts/recording_routes.json"
 
 func TestEveryRouteByRecordingIsListed(t *testing.T) {
 	raw, err := os.ReadFile(recordingRoutes)
