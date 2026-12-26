@@ -634,6 +634,7 @@ FIELD_SITES = {
             'status',
             "status; literal aliases=[('status', ('processing',))]",
             (
+                'created_at',
                 'detail_id',
                 'emoji',
                 'finished_at',
@@ -900,18 +901,31 @@ FIELD_SITES = {
         )
     ],
     'database/apps.py': [
-        ('_oauth_completion_status', 'status', "'under-review'", ('approved', 'status')),
-        (
-            '_oauth_completion_status',
-            'status',
-            "'under-review' if is_public and (not current.get('approved')) else 'approved'",
-            ('status',),
-        ),
-        ('apply_versioned_app_review', 'status', "'approved' if approved else 'rejected'", ('approved', 'status')),
         (
             'change_app_approval_status.change',
             'status',
             "'approved' if approved else 'rejected'",
+            ('approved', 'status'),
+        )
+    ],
+    'database/marketplace_drafts.py': [
+        ('moderate.commit', 'status', "'approved'", ('approved', 'baseline_revision', 'has_draft', 'status')),
+        ('moderate.commit', 'status', "'rejected'", ('app_id', 'fields', 'revision', 'status', 'uid')),
+        ('moderate.commit', 'status', "'rejected'", ('status',)),
+        ('resolve', 'status', "app['status']", ('status',)),
+        ('resolve', 'status', "draft['status']", ('approved', 'status')),
+        ('stage', 'status', "'approved'", ('status',)),
+        ('stage', 'status', "current['status']", ('status',)),
+        (
+            'stage',
+            'status',
+            "status; literal aliases=[('status', ('private', 'rejected', 'under-review'))]",
+            ('app_id', 'fields', 'revision', 'status', 'uid'),
+        ),
+        (
+            'stage',
+            'status',
+            "status; literal aliases=[('status', ('private', 'rejected', 'under-review'))]",
             ('approved', 'status'),
         ),
     ],
@@ -1109,6 +1123,7 @@ FIELD_SITES = {
                 'merge_pending',
                 'record_dead_letter_at',
                 'record_dead_letter_deadline_at',
+                'record_refusal_code',
                 'state',
             ),
         ),
@@ -2871,6 +2886,8 @@ FIELD_SITES = {
         ('set_record_upload_pending.commit', 'record_upload_sessions', 'sessions', ('record_upload_sessions',)),
     ],
     'database/record_partial.py': [
+        ('admit_with_gaps.commit', 'record_audio_closed', 'False', ('record_audio_closed', 'record_audio_partial')),
+        ('admit_with_gaps.commit', 'record_audio_partial', 'mark', ('record_audio_closed', 'record_audio_partial')),
         (
             'finish_partial.commit',
             'record_audio_closed',
@@ -3498,7 +3515,7 @@ FIELD_SITES = {
             'drain_recordings.admit_and_defer.defer',
             'state',
             "'dead'",
-            ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'state'),
+            ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'record_refusal_code', 'state'),
         ),
         (
             'drain_recordings.admit_and_defer.defer',
@@ -3548,7 +3565,7 @@ FIELD_SITES = {
     ],
     'utils/batch_pipeline/merge.py': [
         (
-            'OrderedMerge.commit_next.commit',
+            'OrderedMerge.commit_next.append',
             'projection_state',
             "'pending'",
             (
@@ -3566,7 +3583,7 @@ FIELD_SITES = {
                 'result',
             ),
         ),
-        ('OrderedMerge.commit_next.commit', 'state', "'committed'", ('merge_pending', 'state')),
+        ('OrderedMerge.commit_next.append', 'state', "'committed'", ('merge_pending', 'state')),
         # Transactional fresh gate: the skipped-row note copies the unready first row's state
         # for the commit record; it is read, never written to a job.
         (
@@ -4463,6 +4480,7 @@ FIELD_SITES = {
             'REQUIRED_PROMOTION_STATUS_PENDING',
             (
                 'attempt_count',
+                'person_edited',
                 'processing_history',
                 'processing_status',
                 'processor_id',
@@ -4482,6 +4500,7 @@ FIELD_SITES = {
             'REQUIRED_PROMOTION_STATUS_PENDING',
             (
                 'attempt_count',
+                'person_edited',
                 'processing_history',
                 'processing_status',
                 'processor_id',
@@ -4583,32 +4602,6 @@ FIELD_SITES = {
             'status',
             "'active'",
             ('processing_state', 'processing_statuses', 'required', 'status', 'tier'),
-        ),
-    ],
-    'utils/memory/decision_path_telemetry.py': [
-        (
-            'emit_memory_promotion_decision',
-            'status',
-            'status',
-            (
-                'aboutness',
-                'basis_for_memory',
-                'confidence',
-                'memory_id',
-                'reason_code',
-                'reconciliation',
-                'relationship_to_user',
-                'route',
-                'stage',
-                'status',
-                'uid',
-            ),
-        ),
-        (
-            'emit_memory_promotion_failure',
-            'status',
-            'status',
-            ('memory_id', 'reason_code', 'route', 'stage', 'status', 'uid'),
         ),
     ],
     'utils/memory/legacy_backfill.py': [

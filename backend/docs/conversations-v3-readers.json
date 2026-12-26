@@ -119,6 +119,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/held_live_target.py:collection": {
+    "policy": "storage",
+    "reason": "Reads only the fields that place a recording in time and custody for one owner-scoped conversation, by id, to count whether the live lane stored the held minutes; a deletion marker reads as gone and nothing is written."
+  },
   "backend/database/conversation_tombstones.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
@@ -194,6 +198,10 @@
   "backend/database/frame_requests.py:collection": {
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
+  },
+  "backend/database/free_history.py:collection": {
+    "policy": "conversations",
+    "reason": "Asks only whether an account has a note older than a date before it is told that older notes will be hidden. Skips recordings, deleted, discarded, locked and hidden rows, and returns no content."
   },
   "backend/database/hidden_noise_counts.py:collection": {
     "policy": "storage",
@@ -1226,6 +1234,10 @@
   "backend/database/missing_target_placement_reads.py:collection": {
     "policy": "both",
     "reason": "Placement guard: one owner's conversations of every layer (legacy rows, v3 recordings and windows) near a held unit's capture, metadata fields only, so a deletion or another conversation nearby keeps the unit held; never returns conversation content."
+  },
+  "backend/database/backlog_release_reads.py:collection": {
+    "policy": "both",
+    "reason": "Held speech release: one account's recordings of every layer near a held piece, its first ones, and the times on its deletion markers, metadata fields only, so sound that is already recorded, deleted or older than the first connection stays held; never returns conversation content."
   },
   "backend/utils/batch_pipeline/missing_target_placement_guard.py:collection": {
     "policy": "both",

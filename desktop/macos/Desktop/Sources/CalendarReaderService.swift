@@ -11,6 +11,35 @@ struct CalendarEvent: Identifiable {
   let location: String
   let description: String
   let isAllDay: Bool
+  /// The start as the calendar holds it, with its own UTC offset. Nil for all-day events and
+  /// from a server that sends UTC only. The memory saved for each event keeps using
+  /// `startTime`: the server recognises an event it already imported by that text.
+  var localStartTime: String? = nil
+
+  /// Nil for an all-day event, whose midnight is not an instant.
+  var startDate: Date? {
+    guard !isAllDay else { return nil }
+    let fractional = ISO8601DateFormatter()
+    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    return ISO8601DateFormatter().date(from: startTime) ?? fractional.date(from: startTime)
+  }
+
+  /// The start for a reader, in this Mac's time zone. An all-day event keeps its calendar day.
+  func startLabel(
+    now: Date = Date(), calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent
+  ) -> String {
+    if let startDate {
+      return OmiDateFormat.timestamp(startDate, now: now, calendar: calendar, locale: locale)
+    }
+    let day = startTime.prefix(10).split(separator: "-").compactMap { Int($0) }
+    guard isAllDay, day.count == 3 else { return startTime }
+    var gregorian = Calendar(identifier: .gregorian)
+    gregorian.timeZone = calendar.timeZone
+    guard let date = gregorian.date(from: DateComponents(year: day[0], month: day[1], day: day[2])) else {
+      return startTime
+    }
+    return OmiDateFormat.dayHeader(date, now: now, calendar: calendar, locale: locale)
+  }
 }
 
 /// Result of a functional connection probe (philosophy §3/§4). Distinct from a
@@ -279,14 +308,11 @@ actor CalendarReaderService {
     }
     await APIKeyService.shared.waitForKeys()
     guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { throw APIError.unauthorized }
-    let events = try fetchCalendarViaCookies(
-      daysBack: daysBack,
-      daysForward: daysForward,
-      maxResults: maxResults,
-      userInitiated: userInitiated
-    )
+    let events = try await Self.newestEvents(
+      in: .normalized(daysBack: daysBack, daysForward: daysForward, maxResults: maxResults), pageLimit: 2500
+    ) { try fetchCalendarViaCookies($0, userInitiated: userInitiated) }
     guard RuntimeOwnerIdentity.isAuthorizationCurrent(owner) else { throw APIError.unauthorized }
-    return events.sorted { $0.startTime > $1.startTime }
+    return events
   }
 
   /// Returns nil only when this account has no Google grant. Provider and
@@ -306,13 +332,46 @@ actor CalendarReaderService {
       if configured { throw CalendarReaderError.savedSelectionNeedsGrant }
       return nil
     }
-    let events = try await calendarAPI.googleCalendarGrantEvents(
-      daysBack: daysBack,
-      daysForward: daysForward,
-      maxResults: maxResults,
-      authorizationSnapshot: owner
-    )
-    return events.sorted { $0.startTime > $1.startTime }
+    return try await Self.newestEvents(
+      in: CalendarFetchParameters(daysBack: daysBack, daysForward: daysForward, maxResults: maxResults), pageLimit: 500
+    ) {
+      try await calendarAPI.googleCalendarGrantEvents(
+        daysBack: $0.daysBack, daysForward: $0.daysForward, maxResults: $0.maxResults, authorizationSnapshot: owner)
+    }
+  }
+
+  /// The newest `maxResults` events of the window, newest first.
+  ///
+  /// Google lists events oldest first and stops at the limit, so a full answer has lost
+  /// the recent and upcoming ones. The window is then halved and its later half read
+  /// first. A calendar that fits the limit still costs one request.
+  static func newestEvents(
+    in window: CalendarFetchParameters,
+    pageLimit: Int,
+    isolation: isolated (any Actor)? = #isolation,
+    read: (CalendarFetchParameters) async throws -> [CalendarEvent]
+  ) async throws -> [CalendarEvent] {
+    let limit = min(window.maxResults, pageLimit)
+    let events = try await read(
+      CalendarFetchParameters(daysBack: window.daysBack, daysForward: window.daysForward, maxResults: limit))
+    let days = window.daysBack + window.daysForward
+    guard events.count >= limit, days > 7 else { return events.sorted { $0.startTime > $1.startTime } }
+
+    // `daysBack` is negative for a half that lies wholly in the future, and the reverse.
+    let middle = window.daysForward - days / 2
+    var newest = try await newestEvents(
+      in: CalendarFetchParameters(
+        daysBack: -middle, daysForward: window.daysForward, maxResults: window.maxResults),
+      pageLimit: pageLimit, read: read)
+    let left = window.maxResults - newest.count
+    if left > 0 {
+      let seen = Set(newest.map(\.id))
+      newest += try await newestEvents(
+        in: CalendarFetchParameters(daysBack: window.daysBack, daysForward: middle, maxResults: window.maxResults),
+        pageLimit: pageLimit, read: read
+      ).filter { !seen.contains($0.id) }.prefix(left)
+    }
+    return newest
   }
 
   /// Best-effort OAuth completion polling only. Event reads must use the
@@ -357,7 +416,7 @@ actor CalendarReaderService {
     // Format events compactly for the backend
     var eventLines: [String] = []
     for event in events {
-      var parts = ["[\(event.startTime)] \(event.summary)"]
+      var parts = ["[\(event.localStartTime ?? event.startTime)] \(event.summary)"]
       if !event.attendees.isEmpty {
         parts.append("With: \(event.attendees.prefix(5).joined(separator: ", "))")
       }
@@ -372,6 +431,7 @@ actor CalendarReaderService {
     }
 
     // Retry the synthesis on transient failure instead of silently dropping the import.
+    let history = await ConnectorImportHistory.load(tag: "calendar")
     let maxAttempts = 2
     for attempt in 1...maxAttempts {
       do {
@@ -383,7 +443,8 @@ actor CalendarReaderService {
         }
         let synthesis = try await APIClient.shared.synthesizeConnectorItems(
           source: "calendar",
-          items: eventLines
+          items: eventLines,
+          existingMemories: history.knownFacts
         )
 
         let memoryStrings = synthesis.memories
@@ -417,7 +478,7 @@ actor CalendarReaderService {
         var tasksSaved = 0
         for taskDict in taskDicts {
           let description = taskDict.description
-          guard !description.isEmpty else { continue }
+          guard !description.isEmpty, !history.hasTask(description) else { continue }
           let priority = taskDict.priority.isEmpty ? "medium" : taskDict.priority
           let dueAt = taskDict.dueAt.isEmpty ? nil : ISO8601DateFormatter().date(from: taskDict.dueAt)
           let task = await TasksStore.shared.createTask(
@@ -507,18 +568,11 @@ actor CalendarReaderService {
   // MARK: - Python: decrypt cookies + fetch Calendar events via SAPISID auth
 
   private func fetchCalendarViaCookies(
-    daysBack: Int,
-    daysForward: Int,
-    maxResults: Int,
+    _ parameters: CalendarFetchParameters,
     userInitiated: Bool = false
   ) throws
     -> [CalendarEvent]
   {
-    let parameters = CalendarFetchParameters.normalized(
-      daysBack: daysBack,
-      daysForward: daysForward,
-      maxResults: maxResults
-    )
     guard let calendarKey = getenv("GOOGLE_CALENDAR_API_KEY").flatMap({ String(validatingCString: $0) }),
       !calendarKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else {

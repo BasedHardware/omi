@@ -48,12 +48,28 @@ def safe_metric(fn: Callable[[], None]) -> None:
 
 RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and processing outcomes', ['outcome'])
 BLOCKED = Counter(
-    'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
+    'omi_conversations_v3_blocked_total',
+    'Deterministic reconcile conflicts parked behind owner backoff. An owner whose builder has committed nothing for '
+    'a day parks about once an hour, so one hour of over_a_day parks is about how many owners stand still',
+    ['reason', 'stopped'],
 )
+for _reason in (
+    'document_too_large',
+    'multiple_open_conversations',
+    'recording_decode_unavailable',
+    'request_too_large',
+    'target_deleted',
+    'target_exists',
+    'v3_derived_budget',
+    'v3_multipart_budget',
+    'v3_multipart_writer_disabled',
+    'v3_source_closure_budget',
+):
+    BLOCKED.labels(_reason, 'over_a_day')  # From zero: increase() misses the first count of a new series.
 SET_ASIDE = Counter(
     'omi_conversations_v3_set_aside_total',
     'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
-    'outcome full is a park whose list had no room',
+    'outcome full is a park whose list had no room. source_deleted counts recordings their owner deleted, and is no park',
     ['reason', 'outcome'],
 )
 END_LOCK_WAIT_SECONDS = Histogram(

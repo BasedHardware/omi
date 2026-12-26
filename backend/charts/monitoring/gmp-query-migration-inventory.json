@@ -1316,6 +1316,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_soniox_connected_seconds_total{fallback_reason=\"display_only\"}[1h]))",
+      "file": "alerts/display-only-live-words.json",
+      "issues": [],
+      "metrics": [
+        "omi_soniox_connected_seconds_total"
+      ],
+      "owner_title": "Display-only live words exceeded hourly provider budget",
+      "owner_uid": "omi-display-only-live-words",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "time() - max(omi_error_class_last_fired_timestamp_seconds) < 900",
       "file": "alerts/error-classes.json",
       "issues": [],
@@ -4626,24 +4639,6 @@
         "title": "Playback repair markers"
       },
       "pointer": "/panels/22/panels/2/targets/1/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum by (outcome) (increase(omi_playback_index_derive_total[$__interval]))",
-      "file": "dashboards/general/batch-stuck-census.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_playback_index_derive_total"
-      ],
-      "owner_title": "Pipeline queues",
-      "owner_uid": "omi-batch-stuck-census",
-      "panel": {
-        "id": 123,
-        "title": "Playback index derives per hour, by outcome"
-      },
-      "pointer": "/panels/22/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {

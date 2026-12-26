@@ -109,7 +109,7 @@ func TestStatusReturnsOnlyConnectionStateAndIndependentDefault(t *testing.T) {
 	f := newFixture(t, nil, nil)
 	f.call("GET", "/v1/task-integrations/default", nil, nil, 200)
 	f.seed("users/"+uid, row{"default_task_integration": "unlinked"})
-	f.seed(root+"task_integrations/asana", row{"connected": "false", "access_token": "never-in-response", "refresh_token": "canary-two"})
+	f.seed(root+"task_integrations/asana", row{"connected": "false", "access_token": "never-in-response", "refresh_token": "canary-two", "workspace_gid": "w1", "project_gid": ""})
 	f.seed(root+"task_integrations/todoist", row{"access_token": "canary-three"})
 	f.seed("users/another-tenant/task_integrations/private", row{"connected": true})
 	got := f.call("GET", "/v1/task-integrations", nil, nil, 200)
@@ -117,7 +117,8 @@ func TestStatusReturnsOnlyConnectionStateAndIndependentDefault(t *testing.T) {
 		t.Fatalf("default=%v", got["default_app"])
 	}
 	encoded, err := json.Marshal(got["integrations"])
-	if err != nil || string(encoded) != `{"asana":{"app_key":"asana","connected":true},"todoist":{"app_key":"todoist","connected":false}}` {
+	if err != nil || string(encoded) != `{"asana":{"app_key":"asana","connected":true,"default_list_id":null,"list_id":null,"project_gid":null,"space_id":null,"team_id":null,"workspace_gid":"w1"},`+
+		`"todoist":{"app_key":"todoist","connected":false,"default_list_id":null,"list_id":null,"project_gid":null,"space_id":null,"team_id":null,"workspace_gid":null}}` {
 		t.Fatalf("integrations %s: %v", encoded, err)
 	}
 	if selected := f.call("GET", "/v1/task-integrations/default", nil, nil, 200); selected["default_app"] != "unlinked" {

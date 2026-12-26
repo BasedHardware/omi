@@ -6,11 +6,12 @@ from typing import Any, cast
 
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.batch_account_authority_schema import data_protection_denies, recording_policy_denies
+from database.recording_cuts import SEND_BLOCKED
 
 AUDIO_REASONS = {
     'deleted': 'Deleted in whole or in part',
     'prohibited': 'Excluded by recording permissions',
-    'before_pairing': 'Recorded before device pairing',
+    'before_pairing': 'Recorded before device pairing, or we could not tell',
     'other_voice': 'Other speaker profiles',
     'unrecognized': 'Could not verify the recording or its owner',
 }
@@ -74,6 +75,7 @@ class ExportAudio:
                 'deleted',
                 'deleted_spans',
                 'v3_hides_speech',
+                SEND_BLOCKED,
                 'v3_audio_erased',
                 'v3_audio_purge_pending',
                 'record_audio_removal_pending',
@@ -90,7 +92,8 @@ class ExportAudio:
         ):
             self.block(cid, 'prohibited')
         claims = row.get('claims', [])
-        sources = row.get('v3_recording_ids', [])
+        # The conversation model stores None for a card without recordings.
+        sources = [] if row.get('v3_recording_ids') is None else row['v3_recording_ids']
         # A malformed field must not erase a usable edge from the other field.
         if not isinstance(claims, list):
             self._blocked.add(cid)
@@ -121,6 +124,7 @@ class ExportAudio:
                     'deleted',
                     'deleted_spans',
                     'v3_hides_speech',
+                    SEND_BLOCKED,
                     'v3_pending',
                     'v3_audio_erased',
                     'v3_audio_purge_pending',

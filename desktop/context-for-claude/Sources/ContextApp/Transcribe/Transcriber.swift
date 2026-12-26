@@ -82,6 +82,11 @@ actor Transcriber {
     /// that will run for weeks grow a buffer nobody bounded.
     private static let maxBufferedSeconds = 300.0
 
+    /// How often one window is put to the model before it is given up as a gap. The model can throw
+    /// for a moment (the ANE busy, the pump cancelled mid-window), and a window that always throws
+    /// must not block the ones behind it.
+    private static let maxAttempts = 3
+
     private static var windowBytes: Int { windowSamples * 2 }
     private static var maxBufferedBytes: Int { Int(maxBufferedSeconds * Double(sampleRate)) * 2 }
 
@@ -193,7 +198,11 @@ actor Transcriber {
     /// Called once per accepted line with `(text, startEpoch, endEpoch)`, both Unix epoch seconds.
     var onLine: (@Sendable (String, Double, Double) -> Void)?
 
-    private var manager: AsrManager?
+    /// One window of samples in, the words out. The loaded model, or a test's stand-in for it.
+    typealias Recognize = @Sendable ([Float]) async throws -> (text: String, confidence: Float, rtfx: Float)
+
+    /// Nil until the model is loaded.
+    private var recognize: Recognize?
     private var pump: Task<Void, Never>?
 
     /// Undecoded audio, 16 kHz mono Int16 little-endian — the same bytes the sources hand over, kept
@@ -215,8 +224,28 @@ actor Transcriber {
     /// clock: see ``drain(force:)``.
     private var samplesConsumed = 0
 
-    init(source: SegmentSource) {
+    /// Audio that left the buffer, with the moment it was spoken.
+    private struct Window {
+        let audio: Data
+        let startEpoch: Double
+        let endEpoch: Double
+        var failures = 0
+    }
+
+    /// Counts the runs between `start()` and `finish()`. A window belongs to the run it was spoken in:
+    /// the model can answer after that run has ended, and those words must not reach the next one.
+    private var session = 0
+
+    /// How long `finish()` waits for a window already in the model.
+    private let finishPatience: Duration
+
+    /// A window the model threw on. It goes back to the model before any newer audio does.
+    private var failedWindow: Window?
+
+    init(source: SegmentSource, recognize: Recognize? = nil, finishPatience: Duration = .seconds(5)) {
         self.source = source
+        self.recognize = recognize
+        self.finishPatience = finishPatience
     }
 
     /// Cross-actor setter for ``onLine``. An actor's stored properties cannot be assigned from
@@ -236,12 +265,11 @@ actor Transcriber {
     func start() async throws {
         guard pump == nil else { return }
 
+        beginSession()
         acceptingAudio = true
-        anchorEpoch = nil
-        samplesConsumed = 0
 
         // The pump starts before the model is ready so audio accumulates during a first-run
-        // download instead of being dropped. `drain` no-ops until `manager` exists.
+        // download instead of being dropped. `drain` no-ops until `recognize` exists.
         pump = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.pumpInterval)
@@ -249,7 +277,7 @@ actor Transcriber {
             }
         }
 
-        guard manager == nil else { return }
+        guard recognize == nil else { return }
 
         do {
             let version = Self.modelVersion
@@ -260,7 +288,18 @@ actor Transcriber {
             let models = try await Self.modelPool.models(version: version)
             let loaded = AsrManager()
             try await loaded.loadModels(models)
-            manager = loaded
+            recognize = { samples in
+                // A fresh decoder state for EVERY window. This is the least obvious line in the file
+                // and the most expensive one to get wrong. `TdtDecoderState` is designed to carry
+                // context across *contiguous* streaming chunks; carried across arbitrary 15 s windows —
+                // which are not contiguous here, because silent and music windows are skipped — the
+                // transducer drifts, starts looping on its own last token ("AND AND AND AND"),
+                // Title-Cases every word, and eventually emits nothing but gibberish. Independent
+                // per-window decoding is stable and costs only the words that straddle a seam.
+                var state = try TdtDecoderState()
+                let result = try await loaded.transcribe(samples, decoderState: &state)
+                return (result.text, Float(result.confidence), Float(result.rtfx))
+            }
             ContextLog.info(
                 "Parakeet \(version) ready for \(source.rawValue) in "
                     + "\(String(format: "%.1f", Date().timeIntervalSince(started)))s", "stt")
@@ -304,11 +343,42 @@ actor Transcriber {
 
         // Wait out a window already in the model. Sleeping yields the actor, which is what lets the
         // in-flight `drain` resume and clear the flag.
-        for _ in 0..<50 {
-            if !isFlushing { break }
+        let ending = session
+        let deadline = ContinuousClock.now + finishPatience
+        while isFlushing, session == ending, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(100))
         }
-        await drain(force: true)
+        // The window that failed, then the tail, each up to its last attempt.
+        for _ in 0..<(2 * Self.maxAttempts)
+        where session == ending && !isFlushing && (failedWindow != nil || !buffer.isEmpty) {
+            await drain(force: true)
+        }
+        // The caller closes the session these words belong to once this returns.
+        if session == ending { beginSession() }
+    }
+
+    /// Cuts everything still held or in the model off from what comes next.
+    private func beginSession() {
+        let unheard = buffer.count / 2 + (failedWindow?.audio.count ?? 0) / 2
+        if unheard > 0 {
+            ContextLog.error(
+                "\(source.rawValue) stopped with \(String(format: "%.0f", Double(unheard) / Double(Self.sampleRate)))s "
+                    + "of speech not transcribed", "stt")
+        }
+        session += 1
+        buffer.removeAll(keepingCapacity: false)
+        failedWindow = nil
+        anchorEpoch = nil
+        samplesConsumed = 0
+    }
+
+    /// Whether the run a window was spoken in is still open. Says so when it is not.
+    private func isCurrent(_ session: Int, _ window: Window) -> Bool {
+        guard session != self.session else { return true }
+        ContextLog.error(
+            "\(source.rawValue) dropped a late answer: missing "
+                + "\(String(format: "%.0f", window.endEpoch - window.startEpoch))s of speech", "stt")
+        return false
     }
 
     // MARK: - Timeline
@@ -358,12 +428,17 @@ actor Transcriber {
 
     // MARK: - Decode
 
-    /// Decodes one window (or whatever is left, when `force`) and emits at most one line.
-    private func drain(force: Bool) async {
-        guard !isFlushing, let manager, let anchor = anchorEpoch else { return }
+    /// The next window to decode: the one that failed last, or a full one (whatever is left, when
+    /// `force`) off the front of the buffer.
+    private func nextWindow(force: Bool) -> Window? {
+        if let failedWindow {
+            self.failedWindow = nil
+            return failedWindow
+        }
+        guard let anchor = anchorEpoch else { return nil }
 
         let take = force ? buffer.count : (buffer.count >= Self.windowBytes ? Self.windowBytes : 0)
-        guard take > 0 else { return }
+        guard take > 0 else { return nil }
 
         // FluidAudio rejects anything under 0.3 s outright. A tail that short holds no word worth
         // storing, so it is dropped here rather than thrown from inside the model.
@@ -376,27 +451,34 @@ actor Transcriber {
         guard take / 2 >= ASRConstants.minimumRequiredSamples(forSampleRate: Self.sampleRate) else {
             dropLeadingBytes(take)
             samplesConsumed += take / 2
-            return
+            return nil
         }
 
         // Rebuild as its own `Data`: a slice keeps the parent's indices, and this value travels into
         // helpers that have no reason to know it was ever part of a larger buffer.
-        let window = Data(buffer.prefix(take))
+        let audio = Data(buffer.prefix(take))
         dropLeadingBytes(take)
 
         let startEpoch = anchor + Double(samplesConsumed) / Double(Self.sampleRate)
         samplesConsumed += take / 2
         let endEpoch = anchor + Double(samplesConsumed) / Double(Self.sampleRate)
+        return Window(audio: audio, startEpoch: startEpoch, endEpoch: endEpoch)
+    }
+
+    /// Decodes one window and emits at most one line.
+    private func drain(force: Bool) async {
+        guard !isFlushing, let recognize, var window = nextWindow(force: force) else { return }
 
         isFlushing = true
         defer { isFlushing = false }
+        let session = self.session
 
         // Gate on level before the model, not after. An inference on a silent window is pure
         // battery, and Parakeet answers a window of room tone with a confident hallucination.
-        let rms = PCM.rms(int16LE: window)
+        let rms = PCM.rms(int16LE: window.audio)
         guard !TranscriptFilter.isSilent(rms: rms) else { return }
 
-        let samples = PCM.floatSamples(int16LE: window)
+        let samples = PCM.floatSamples(int16LE: window.audio)
 
         // Songs, TV and videos come through the system tap exactly like a call does — and a speaker
         // in the room reaches the mic exactly like the user does. Apple's on-device classifier is
@@ -434,15 +516,8 @@ actor Transcriber {
         }
 
         do {
-            // A fresh decoder state for EVERY window. This is the least obvious line in the file
-            // and the most expensive one to get wrong. `TdtDecoderState` is designed to carry
-            // context across *contiguous* streaming chunks; carried across arbitrary 15 s windows —
-            // which are not contiguous here, because silent and music windows are skipped — the
-            // transducer drifts, starts looping on its own last token ("AND AND AND AND"),
-            // Title-Cases every word, and eventually emits nothing but gibberish. Independent
-            // per-window decoding is stable and costs only the words that straddle a seam.
-            var state = try TdtDecoderState()
-            let result = try await manager.transcribe(samples, decoderState: &state)
+            let result = try await recognize(samples)
+            guard isCurrent(session, window) else { return }
 
             // The decoder prepends seam punctuation ("...", ". so then"). Strip it before the filter
             // so a good line is not judged on an artifact of where the window happened to start.
@@ -453,17 +528,26 @@ actor Transcriber {
 
             guard let line = TranscriptFilter.clean(text) else { return }
 
-            onLine?(line, startEpoch, endEpoch)
+            onLine?(line, window.startEpoch, window.endEpoch)
 
             // Metrics only, never the words. Transcript text is the most sensitive thing this app
             // holds and os_log is readable by anything with the machine.
             ContextLog.info(
                 String(
                     format: "%@ %.0fs → %d chars (rms %.4f, conf %.2f, %.0fx realtime)",
-                    source.rawValue, Double(take / 2) / Double(Self.sampleRate), line.count, rms,
+                    source.rawValue, window.endEpoch - window.startEpoch, line.count, rms,
                     result.confidence, result.rtfx), "stt")
         } catch {
-            ContextLog.error("\(source.rawValue) transcribe failed: \(error.localizedDescription)", "stt")
+            guard isCurrent(session, window) else { return }
+            window.failures += 1
+            let givingUp = window.failures >= Self.maxAttempts
+            if !givingUp { failedWindow = window }
+            ContextLog.error(
+                "\(source.rawValue) transcribe failed (\(window.failures)/\(Self.maxAttempts)), "
+                    + (givingUp
+                        ? "missing \(String(format: "%.0f", window.endEpoch - window.startEpoch))s of speech"
+                        : "will retry")
+                    + ": \(error.localizedDescription)", "stt")
         }
     }
 

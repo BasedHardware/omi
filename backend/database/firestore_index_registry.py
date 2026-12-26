@@ -430,7 +430,7 @@ INDEX_ONLY_REQUIREMENTS = (
     ),
     # GET /v1/action-items?start_date=...&completed=... orders created_at
     # newest-first (``_apply_action_item_date_filters``). The ascending
-    # composite above serves the ``get_scores`` count but not that ordering;
+    # composite above serves unordered counts but not that ordering;
     # a database provisioned from this manifest alone (an isolated development database,
     # 2026-09-10) failed the read with FailedPrecondition until this existed.
     FirestoreIndexRequirement(
@@ -1477,7 +1477,7 @@ ACTION_ITEMS_COMPLETED_CREATED_RANGE_QUERY = FirestoreQuerySpec(
         FirestoreQueryFilter('created_at', '<', 'end'),
         FirestoreQueryFilter('completed', '==', 'completed'),
     ),
-    # ``build`` is the ``get_scores`` weekly count aggregation (no ordering),
+    # ``build`` is a count aggregation over a created range (no ordering),
     # which Firestore serves only from the ascending composite; the
     # newest-first list read in ``_apply_action_item_date_filters`` is a
     # different composite, declared as ``action_items_completed_created_newest_first``.
@@ -2258,7 +2258,7 @@ FIELD_INDEX_REQUIREMENTS: tuple[FieldIndexRequirement, ...] = MESSAGING_FIELD_RE
         ('ASCENDING',),
     ),
     FieldIndexRequirement('memory_outbox_status_group_ascending', 'memory_outbox', 'status', ('ASCENDING',)),
-    # Legacy dark zero-lost census (scripts/legacy_dark/lost_recordings.py, soak check 5).
+    # Legacy dark zero-lost census (finished; the deployed index stays declared).
     FieldIndexRequirement(
         'sync_content_ledger_created_at_group_ascending', 'sync_content_ledger', 'created_at', ('ASCENDING',)
     ),

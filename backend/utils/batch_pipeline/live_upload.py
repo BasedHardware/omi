@@ -75,7 +75,7 @@ from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
-from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
+from utils.batch_pipeline import go_record_wal, go_session, go_session_intake, late_rollover
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
 from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, record_wal_rollover_shadow, refused_speech
@@ -763,6 +763,7 @@ async def _registered_record_response(
     rollover_s1=False,
     rollover_unsigned=None,
     measurement_clock=None,
+    late_admit=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -951,8 +952,8 @@ async def _registered_record_response(
         or row.get('client_device_id') != client_device_id
     ):
         if expired and not row.get('deleted') and row.get('source') == source:
-            # Only the device differs. Count what the server holds; the answer never changes.
-            await record_wal_device_shadow.observe(
+            # Only the device differs. Count what the server holds, after this answer, which never changes.
+            record_wal_device_shadow.launch(
                 store=store,
                 uid=uid,
                 cid=conversation_id,
@@ -1164,6 +1165,23 @@ async def _registered_record_response(
                         response, 'replayed', s1=rollover_s1, unsigned=rollover_unsigned is not None
                     )
                     return response
+            if binding and not (prior or coalesced or coverage_recovery_handle or recovery_file_ids):
+                accepted = await late_rollover.accept(
+                    store=store,
+                    uid=uid,
+                    sid=recording_session_id,
+                    cid=conversation_id,
+                    source=source,
+                    device=client_device_id,
+                    content_id=content_id,
+                    clock=measurement_clock,
+                    paths=paths,
+                    pin=replay_pin,
+                    admit=late_admit,
+                )
+                if accepted is not None:
+                    return accepted
+            record_wal_metrics.observe_phone_clock(measurement_clock)
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
             probe = await record_wal_rollover_shadow.observe(
                 *proof_args,

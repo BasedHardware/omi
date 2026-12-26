@@ -103,7 +103,7 @@ def summary_edited(raw):
 
 def live_source_block(raw):
     """Why a source recording must not be replanned now (None: it is sealed and settled)."""
-    if raw.get('deleted') or raw.get('sync_merged_into'):
+    if raw.get('deleted') or raw.get('sync_merged_into') or raw.get(policy.OWNER_DELETED):
         return 'deleted'
     if raw.get('discarded'):
         return 'discarded'

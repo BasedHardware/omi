@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, Union
 from datetime import datetime, timedelta, timezone
 
 import redis
+from database import marketplace_installs as installs
 import logging
 
 from database import api_key_cache
@@ -513,12 +514,12 @@ def get_user_app_subscription_customer_id(app_id: str, uid: str) -> Optional[str
     return val.decode()
 
 
-def enable_app(uid: str, app_id: str) -> bool:
-    return bool(r.sadd(f'users:{uid}:enabled_plugins', app_id))
+def enable_app(uid: str, app_id: str, counted: bool = False) -> bool:
+    return bool(r.eval(installs.ENABLE, 3, *installs.keys(uid, app_id), app_id, uid, int(counted)))
 
 
 def disable_app(uid: str, app_id: str) -> bool:
-    return bool(r.srem(f'users:{uid}:enabled_plugins', app_id))
+    return bool(r.eval(installs.DISABLE, 3, *installs.keys(uid, app_id), app_id, uid))
 
 
 def is_app_enabled(uid: str, app_id: str) -> bool:
@@ -560,14 +561,6 @@ def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
 
 def set_app_installs_count(app_id: str, count: int) -> None:
     r.set(f'plugins:{app_id}:installs', count)
-
-
-def increase_app_installs_count(app_id: str) -> None:
-    r.incr(f'plugins:{app_id}:installs')
-
-
-def decrease_app_installs_count(app_id: str) -> None:
-    r.decr(f'plugins:{app_id}:installs')
 
 
 def get_apps_installs_count(app_ids: List[str]) -> Dict[str, int]:
@@ -977,6 +970,18 @@ def get_user_data_protection_level(uid: str) -> Optional[str]:
 @try_catch_decorator
 def cache_mcp_api_key(hashed_key: str, user_id: str, ttl: int = 3600) -> None:
     api_key_cache.fill_if_active(r, "mcp", hashed_key, [(f'mcp_api_key:{hashed_key}', user_id)], ttl)
+
+
+@try_catch_decorator
+def mark_app_delivery_settled(delivery_key: str, app_id: str, ttl: int = 7 * 24 * 60 * 60) -> None:
+    """Remember that this app answered this delivery, so a retry owed to another app skips it."""
+    r.set(f'app_delivery_settled:{delivery_key}:{app_id}', '1', ex=ttl)
+
+
+@try_catch_decorator
+def is_app_delivery_settled(delivery_key: str, app_id: str) -> bool:
+    """Whether this app already answered this delivery. A Redis error delivers again rather than never."""
+    return r.exists(f'app_delivery_settled:{delivery_key}:{app_id}') == 1
 
 
 def claim_mcp_key_first_use(key_id: str, ttl: int = 7 * 24 * 60 * 60) -> bool:

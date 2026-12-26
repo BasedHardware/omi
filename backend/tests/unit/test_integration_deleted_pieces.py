@@ -83,12 +83,11 @@ def _cut(store, cid='card', **fields):
 def app(store, monkeypatch):
     actions = [{'action': 'read_conversations'}]
     monkeypatch.setattr(integration.apps_utils, 'get_api_key_by_hash_db', lambda app_id, key: {'id': app_id})
-    for module in (integration.apps_db, integration.apps_utils):
-        monkeypatch.setattr(
-            module,
-            'get_app_by_id_db',
-            lambda app_id: dict(id='app', external_integration=dict(actions=actions)),
-        )
+    monkeypatch.setattr(
+        integration.apps_utils,
+        'get_app_by_id_db',
+        lambda app_id: dict(id='app', approved=True, private=False, external_integration=dict(actions=actions)),
+    )
 
     def index(**kwargs):
         # This fake index returns every stored row, so only the rule can hide one.

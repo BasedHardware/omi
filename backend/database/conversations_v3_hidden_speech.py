@@ -23,7 +23,7 @@ from database import (
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from utils.conversations.lifecycle_clocks import utc
-from utils.conversations.v3 import metrics
+from utils.conversations.v3 import OWNER_DELETED, metrics
 from utils.conversations.v3.deleted_copies import (
     DELETED_BY,
     HIDDEN_SPANS,
@@ -204,9 +204,10 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
         if kept or asked_for is None:
             tx.update(ref, {HIDDEN_UNTIL: now + LATER})
             return kept or 'mark_gone'
-        if row.get('v3_pending') or asked_for:
+        if (row.get('v3_pending') or asked_for) and not row.get(OWNER_DELETED):
             # The builder decides: the hidden speech may be shown again, and new speech of this recording not be shown yet.
-            # The sweep wakes it when nobody else does.
+            # The sweep wakes it when nobody else does. Not for a recording that its owner deleted: the builder makes no
+            # conversation of it any more.
             tx.update(
                 ref,
                 {

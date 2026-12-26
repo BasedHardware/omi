@@ -72,9 +72,6 @@ def raise_tool_error_from_http(exc: HTTPException) -> NoReturn:
     raise tool_error_from_http(exc) from exc
 
 
-_raise_tool_error_from_http = raise_tool_error_from_http
-
-
 def raise_screen_activity_index_error(exc: FailedPrecondition) -> NoReturn:
     """Turn a missing-Firestore-index failure into a typed, actionable tool error.
 
@@ -103,11 +100,6 @@ def raise_action_item_index_error(exc: FailedPrecondition) -> NoReturn:
         "Retry in a few minutes.",
         code=-32009,
     ) from exc
-
-
-_raise_screen_activity_index_error = raise_screen_activity_index_error
-_raise_conversation_index_error = raise_conversation_index_error
-_raise_action_item_index_error = raise_action_item_index_error
 
 
 def stable_error_code(exc: ToolExecutionError) -> str:

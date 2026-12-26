@@ -30,7 +30,7 @@ from tests.unit.fixtures.deleted_copies_owner import (  # noqa: F401 -- owner is
     stored,
     words,
 )
-from utils.conversations.v3 import backfill, deleted_copies, metrics, service
+from utils.conversations.v3 import backfill, deleted_copies, metrics, policy, service
 from utils.support import late_sound
 
 DAY = timedelta(days=1)
@@ -244,6 +244,24 @@ async def test_the_end_of_the_term_leaves_an_opened_deletion_to_the_builder(owne
     assert (row['v3_pending'], row['v3_pending_since'], until(owner)) == (True, over, over + DAY)
     assert 'deleted_spans' not in row and row['v3_hidden_spans'] and not row.get('v3_audio_purge_pending')
     assert list(await cards_after(owner, monkeypatch, row)) == [(2, 58)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('waits', [{'v3_pending': True}, {}], ids=['pending', 'opened'])
+async def test_the_builder_is_not_asked_about_a_recording_that_its_owner_deleted(
+    owner, monkeypatch, sweep, waits  # noqa: F811
+):
+    """It answers no more, so the end of the term would wait for it for ever."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    owner.rows[OTHER].update({policy.OWNER_DELETED: True, **waits})
+    if not waits:
+        owner.rows[MARK]['late_sound_shown_at'] = at(4000)
+    owner.rows[OTHER].pop('v3_pending_since', None)
+    assert await sweep(until(owner)) == (['erased'], 0)
+    assert 'v3_pending_since' not in owner.rows[OTHER]
+    # The builder's next pass takes it out of its queue (clear_terminal_pending).
+    assert store._is_discarded_or_deleted(owner.rows[OTHER])
+    assert store._audio_purge_due({**owner.rows[OTHER], 'v3_pending': False})
 
 
 @pytest.mark.asyncio

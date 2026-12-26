@@ -33,8 +33,9 @@ void main() {
     expect(standing({}), AccountStanding.unknown);
     expect(standing({'pending_deletion': false}), AccountStanding.unknown, reason: 'no status in the answer');
     expect(standing({'pending_deletion': 'false', 'status': null}), AccountStanding.unknown);
-    // The account of `billing_failed` works, and its deletion can still finish.
-    for (final status in ['billing_failed', 'some later status', '', 1]) {
+    // This account works, and its deletion can still finish.
+    expect(standing({'pending_deletion': false, 'status': 'billing_failed'}), AccountStanding.billingFailed);
+    for (final status in ['some later status', '', 1]) {
       expect(standing({'pending_deletion': false, 'status': status}), AccountStanding.unknown, reason: '$status');
     }
     for (final status in [null, 'cancelled']) {

@@ -16,8 +16,6 @@ the GPU language barrier and fenced recovery path. Ledger custody and duplicate
 fences are unchanged. Live vendor retirement still requires its separate
 language-quality and durable capture eligibility checks.
 
-Prepare draining/dark env sets with `scripts.rollout.legacy_env`, which forces
-`BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED=false` on each Cloud Run entry.
 Serve the cohort-aware implementation everywhere before setting a partial
 mode/percent; rollback remains a single `legacy_sync=on` write. Operational
 preconditions and the C9 holds are in [the legacy-dark runbook](../runbooks/legacy-dark.md).
@@ -581,10 +579,6 @@ Backfill ownership and expired-head retirement are defined in [the two-lane runb
 
 Backfill admission transactionally creates or repairs its sequencer owner. Completion and retirement transactionally park empty owners outside the hot reconcile query while retaining their fencing epochs; admission wakes them atomically. The bounded pending reconcile scan self-heals legacy missing owners over a configurable window (default 30 minutes), honors the staggered deadline before claiming or retiring waiting work, and meters `sync_backfill_owner_repaired`. The operator-only dry-run/apply procedure is in [backfill owner repair](../runbooks/sync-two-lane.md#backfill-owner-repair).
 
-### Bounded backfill preparation
-
-The per-owner sequencer can warm a bounded prefix of staged-audio downloads while its head runs. Execution remains serial, including adjacent recordings, assignment, merge and billing. `SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED=off` stops preparation and ignores cached bytes; the default width is 2 only with at least 8 pending jobs. Generation validation protects deletion and replacement. Queue limits and backfill maxScale are unchanged. Bounds, fairness and throughput limits are in [bounded owner preparation](../runbooks/sync-owner-concurrency.md).
-
 ### Sync VAD segment cache
 
 `vad_is_empty(..., cache=True)` stores sync VAD segments in Redis for 24 hours by
@@ -800,9 +794,9 @@ authorization.
 Sound can become text long after it was recorded: it waits in a queue, or a phone sends a lost file days later.
 Such an upload names no conversation, so the checks by id do not see that a person deleted it. Go compares its time
 with what the owner deleted when it publishes a session (`backend-go/internal/adapters/batchconv/deleted_speech.go`;
-cases in `tests/fixtures/deleted_speech_cases.json`). The Python engine does not compare it: the builder does, for
-[another recording of a deleted conversation](deleted-copies.md). The reasons are in the
-[change note](changes/2026-12-25-late-sound-of-a-deleted-conversation.md).
+cases in `tests/fixtures/deleted_speech_cases.json`). In Python the builder does, with
+[another recording](deleted-copies.md).
+[Reasons](changes/2026-12-25-late-sound-of-a-deleted-conversation.md).
 
 A deletion mark (`users/{uid}/deleted_conversations/{id}`) keeps `started_at`, `finished_at` and
 `client_device_id`. `client_session_id` is present, empty or not, only when a person deleted or merged the
@@ -858,7 +852,7 @@ deletes conversations has this code: an earlier one does not give that command.
 is repeated until workerd has it. It names the conversation, the conversations that were merged into it, also those that
 its sources had taken in before (`absorbed_source_ids` of a manual merge), and a v3 recording of which no conversation is
 left. While a manual merge still holds a source, the command waits: the source goes with the merged conversation, or comes
-back. A merge that failed for good keeps it waiting until it is repaired.
+back, or a failed merge is repaired.
 A recording that a backfill converted can come back by the backfill's undo until a person deletes one of its cards.
 From then on none of the words hidden from these is brought back, also when they are hidden only later
 (`hidden_speech_deletions`), and workerd erases them. A legal hold puts the erasure off. Nothing else counts as the
@@ -1140,9 +1134,8 @@ server admission timestamp and wait the existing orphan age bound.
 
 ### Historical batch projection
 
-`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats results
-marked `backlog_release` as historical. The [release cutoff](changes/2026-12-23-held-release.md)
-separates this mark from the token debit. Projection also applies the historical age rule to trusted
+`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats a metered
+release (`backlog_release` on the result) as historical regardless of its clock or age. Projection also applies the historical age rule to trusted
 batch capture starts. Surviving speech sets the tier on the canonical row in the assignment transaction.
 A v3 recording still reaches the builder. A stretch with historical speech skips the model outline,
 and cards containing that speech retain the tier. Existing notes remain readable. The owner can
@@ -1150,6 +1143,17 @@ request missing notes through the capped historical summary endpoint. Disable th
 closing release. It stops new stamping and leaves stored tiers intact.
 
 A builder can load an ordinary recording just before a historical append. Each paid v3 outline attempt checks the current tier inside its existing lease transaction, before debiting an attempt. This costs one masked read per distinct source in that group per attempted route. A missing or historical source invalidates the pass. A pass already authorized before the append can finish only on its earlier speech. The projection commit rejects a changed tier. A known historical group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
+
+### Release of held provider speech
+
+The gate releases only accounts it names: `allowlist_only`, at most 10 accounts while open, an empty list releases
+nothing. The account must be on a paid plan ([plan lookup](changes/2026-12-23-held-release.md)). The committer then takes the next piece, in capture order, that passes every check in
+`utils/batch_pipeline/backlog_release_checks.py`. A refused piece is passed over and keeps its row and its stored
+input; one refused for a reason that can pass is judged again later. A check that cannot be read refuses and passes nothing
+over. Released pieces are marked transcript-only. An open gate is `schema_version` 3, which older committers read as
+closed. Close the gate before rolling back.
+The unmetered legacy path (meter off and the legacy switch on) has no list and stays off.
+[Checks, limits and how to stop](changes/2026-12-25-named-account-release.md).
 
 ### Server-held backfill custody
 

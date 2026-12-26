@@ -302,7 +302,7 @@ void main() {
       }
     }
 
-    test('overload hands later packets back to live and keeps every owned frame', () async {
+    test('overload seals once and keeps later packets in the batch lane without scoring', () async {
       final dir = await directory.createTemp();
       final published = <Wal>[];
       final buffer = MobileBatchBuffer(directory: dir, publish: (wal) async => published.add(wal));
@@ -316,18 +316,18 @@ void main() {
           now: () => DateTime.utc(2026, 12, 16));
       lane.authorize(true);
       await lane.pendingInitialization;
+      await pumpEventQueue(); // The fake VAD loads independently of buffer readiness.
       final routed = [
         for (var i = 0; i < 40; i++) lane.route(_packet(1, 160, i), codec: BleAudioCodec.opus, realtimeConsumer: false)
       ];
-      // 32 queued scores, the 33rd frame is owned but overloads; later frames stay live.
-      expect(routed.where((r) => r).length, 33);
-      expect(routed.sublist(33), everyElement(isFalse));
+      // Packet 33 seals the backlog before any queued scores can start.
+      expect(routed, everyElement(isTrue));
+      expect(lane.eligible, isTrue);
       step.gate!.complete();
       await lane.pendingInference;
       await lane.close();
-      expect(published.single.totalFrames, 33);
-      expect(step.windows.length, 32 * 160 ~/ 512);
-      expect(step.seen.length, 1);
+      expect(published.map((wal) => wal.totalFrames), [33, 7]);
+      expect(step.calls, 0);
     });
   });
 
@@ -380,10 +380,11 @@ void main() {
       expect(native.events, ['write', 'returned', 'release']);
     });
 
-    test('F1: through the lane, a timeout hands capture back to live and defers release to the late return', () async {
+    test('F1: through the lane, a timeout keeps batch ownership and defers release to the late return', () async {
       final native = _NativeStep();
       final dir = await directory.createTemp();
-      final buffer = MobileBatchBuffer(directory: dir, publish: (_) async {});
+      final published = <Wal>[];
+      final buffer = MobileBatchBuffer(directory: dir, publish: (wal) async => published.add(wal));
       final lane = MobileStandardBatch(
           buffer: buffer,
           loadVad: () async => SileroMobileBatchVad.forTesting(
@@ -397,14 +398,16 @@ void main() {
           now: () => DateTime.utc(2026, 12, 16));
       lane.authorize(true);
       await lane.pendingInitialization;
+      await pumpEventQueue(); // The fake VAD loads independently of buffer readiness.
       final routed = [
         for (var i = 0; i < 12; i++) lane.route(_packet(1, 160, i), codec: BleAudioCodec.opus, realtimeConsumer: false)
       ];
       expect(routed, everyElement(isTrue));
       await lane.pendingInference;
       expect(native.writes, 1, reason: 'later queued windows never reach the retired step');
-      expect(lane.route(_packet(1, 160, 12), codec: BleAudioCodec.opus, realtimeConsumer: false), isFalse);
+      expect(lane.route(_packet(1, 160, 12), codec: BleAudioCodec.opus, realtimeConsumer: false), isTrue);
       await lane.close();
+      expect(published.map((wal) => wal.totalFrames), [12, 1]);
       expect(native.events, ['write']);
       native.late.complete(0.1);
       await pumpEventQueue();
@@ -479,6 +482,7 @@ void main() {
           now: () => clock);
       lane.authorize(true);
       await lane.pendingInitialization;
+      await pumpEventQueue(); // The fake VAD loads independently of buffer readiness.
       bool route(int i) {
         clock = start.add(Duration(milliseconds: 10 * i));
         // One 512-sample window per packet; full scale is speech.
@@ -510,11 +514,15 @@ void main() {
       };
     }
 
-    test('F4: a timed-out window keeps the 2 s silence edge and seal offsets of the no-timeout path', () async {
+    test('F4: a timeout seals the queued frames but cannot certify a 2 s silence edge', () async {
       final expected = await timeoutScenario(timeout: false);
       final actual = await timeoutScenario(timeout: true);
       expect(expected['files'], [217, 14]);
-      expect(actual, expected);
+      expect(actual['files'], expected['files']);
+      final start = DateTime.utc(2026, 12, 16);
+      final seal = start.add(const Duration(milliseconds: 2160));
+      expect(expected['edges'], [('rec', null, start), ('rec', start.add(const Duration(milliseconds: 160)), seal)]);
+      expect(actual['edges'], [('rec', null, start), ('rec', null, seal)]);
     });
 
     test('F3: the worker frees its out-pointer when the state lookup fails at startup', () {
