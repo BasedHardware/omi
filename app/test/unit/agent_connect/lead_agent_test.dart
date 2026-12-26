@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/mcp_api.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/connector_access.dart';
 import 'package:omi/services/agent_connect/agent_connections.dart';
@@ -48,7 +49,7 @@ void main() {
     server.failLeadAgent = true;
     final connections = await server.service().load();
     expect(connections.agentKeys, hasLength(2));
-    expect(connections.leadAgentKeyId, isNull);
+    expect(connections.leadAgentKey?.id, 'key-OpenClaw', reason: 'the pendant still goes there');
     expect(LeadAgentState.instance.isActive, isTrue);
   });
 
@@ -96,6 +97,25 @@ void main() {
     final prompt = backend().service().voiceSetupPrompt(openClaw);
     expect(prompt, contains('`{"ok": true}` only means Omi sent the test'));
     expect(prompt, contains('reply to me right in our own chat, quoting the test text or test ID'));
+  });
+
+  test('testLeadAgent asks the server once and passes its answer on', () async {
+    final server = backend(lead: 'key-OpenClaw')
+      ..leadAgentTest = () async => LeadAgentTestResult.fromJson(const {
+            'ok': false,
+            'mode': 'webhook',
+            'status_code': 500,
+            'error': 'HTTP 500',
+            'latency_ms': 12,
+            'test_id': 'test_1',
+            'agent_name': 'OpenClaw',
+          });
+    final result = await server.service().testLeadAgent();
+    expect((result.ok, result.mode, result.error, result.latencyMs, result.agentName),
+        (false, 'webhook', 'HTTP 500', 12, 'OpenClaw'));
+    expect(server.leadAgentTests, 1);
+    final bare = LeadAgentTestResult.fromJson(const {'ok': false, 'error': 'not_configured', 'mode': null});
+    expect((bare.mode, bare.latencyMs), (null, null));
   });
 
   group('when the Lead Agent moves to a new key', () {

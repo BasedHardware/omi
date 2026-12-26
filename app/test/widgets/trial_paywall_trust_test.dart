@@ -158,6 +158,15 @@ void main() {
     }
   });
 
+  test('every language names the 1,000 questions a month instead of promising unlimited ones', () {
+    for (final locale in AppLocalizations.supportedLocales) {
+      final l10n = lookupAppLocalizations(locale);
+      for (final line in [l10n.paywallTrialSlideAskTitle, l10n.paywallTrialFeatureAsk]) {
+        expect(line.replaceAll(RegExp(r'[\s\u00A0\u202F.,]'), ''), contains('1000'), reason: '$locale: $line');
+      }
+    }
+  });
+
   testWidgets('at the default text size the header stays 44pt tall', (tester) async {
     await _pump(tester);
     expect(tester.getRect(find.byKey(const Key('trial_paywall_restore'))).height, 44);

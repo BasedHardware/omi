@@ -6,6 +6,7 @@ collaborators rather than importing network clients or asserting source strings.
 
 import ast
 import asyncio
+from datetime import datetime, timezone
 from contextlib import ExitStack, nullcontext
 from itertools import islice
 import os
@@ -104,7 +105,7 @@ class Ref:
         assert filter.op_string == '=='
         return EqualityQuery(self, filter.field_path, filter.value)
 
-    def list_documents(self):
+    def list_documents(self, *, page_size=None):
         # Firestore lists child references even when only their subcollections survive.
         prefix = self.path + '/'
         document_ids = {path[len(prefix) :].split('/', 1)[0] for path in self.store.rows if path.startswith(prefix)}
@@ -196,13 +197,28 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert not tombstones.is_deleted('other-user', 'c')
 
 
+@pytest.mark.parametrize('expected_exists', [True, False])
+@pytest.mark.parametrize('donors', ['not-a-list', [None], [''], ['parts/wrong'], ['..']])
+def test_invalid_joined_sources_refused_before_writing_a_marker(store, expected_exists, donors):
+    store.rows['users/u/conversations/c']['sync_merged_from'] = donors
+    with pytest.raises(tombstones.ConversationDeleteTargetChanged):
+        tombstones.record_deletion('u', 'c', expected_exists=expected_exists)
+    assert 'users/u/deleted_conversations/c' not in store.rows
+
+
+def test_merge_donor_is_distinguishable_from_an_owner_deletion_on_retry(store):
+    tombstones.record_deletion('u', 'c', kept_by_merge=True)
+    tombstones.record_deletion('u', 'c')
+    assert store.rows['users/u/deleted_conversations/c']['kept_by_merge'] is True
+
+
 def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_intent(store):
     calls = []
 
     def purge(uid, cid):
         calls.append(('prompt', tombstones.is_deleted(uid, cid)))
 
-    def purge_audio(uid, cid, *, source_ids=None):
+    def purge_audio(uid, cid, *, source_ids=None, keep_shared_originals=False):
         calls.append(('audio', tombstones.is_deleted(uid, cid), list(source_ids or [])))
 
     def hard_delete(uid, cid):
@@ -216,6 +232,7 @@ def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_inten
         'delete_conversation_screen_frames': MagicMock(),
         'delete_conversation_and_frame_evidence': hard_delete,
         'delete_privacy_conversation_audio': purge_audio,
+        'released_audio_purge_paused': lambda: True,
         'delete_vector': MagicMock(),
         'delete_transcript_chunk_vectors': MagicMock(),
         'record_product_event': MagicMock(),
@@ -245,6 +262,7 @@ def test_delete_that_loses_the_row_to_backfill_undo_returns_conflict(store):
         'delete_conversation_screen_frames': MagicMock(),
         'delete_conversation_and_frame_evidence': MagicMock(),
         'delete_privacy_conversation_audio': MagicMock(),
+        'released_audio_purge_paused': lambda: True,
         'delete_vector': MagicMock(),
         'delete_transcript_chunk_vectors': MagicMock(),
         'record_product_event': MagicMock(),
@@ -273,6 +291,7 @@ def test_delete_aborts_with_conflict_when_concurrent_merge_absorbs_row_before_in
         'delete_conversation_screen_frames': MagicMock(),
         'delete_conversation_and_frame_evidence': MagicMock(),
         'delete_privacy_conversation_audio': audio,
+        'released_audio_purge_paused': lambda: True,
         'delete_vector': MagicMock(),
         'delete_transcript_chunk_vectors': MagicMock(),
         'record_product_event': MagicMock(),
@@ -290,7 +309,10 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
     class Conflict(Exception):
         pass
 
-    def retract(*args):
+    store.rows['users/u/conversations/c']['sync_merged_from'] = ['donor']
+
+    def retract(*args, cascade_sources):
+        assert cascade_sources == {'c', 'donor'}
         assert tombstones.is_deleted('u', 'c')
         if failure == 'retraction':
             raise Conflict()
@@ -327,6 +349,7 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
         'delete_conversation_and_frame_evidence': hard_delete,
         'action_items_db': MagicMock(get_action_items_by_conversation=MagicMock(return_value=[])),
         'delete_privacy_conversation_audio': MagicMock(),
+        'released_audio_purge_paused': lambda: True,
         'delete_owner_prompt_embedding_cache': MagicMock(),
         'delete_vector': MagicMock(),
         'delete_transcript_chunk_vectors': MagicMock(),
@@ -367,6 +390,7 @@ def test_background_audio_purge_reports_provider_outcome_once(error, outcome, re
     logger = MagicMock()
     namespace = {
         'delete_privacy_conversation_audio': purge,
+        'released_audio_purge_paused': lambda: True,
         'LegalHoldActive': LegalHoldActive,
         'logger': logger,
         'sanitize': sanitize,
@@ -375,7 +399,7 @@ def test_background_audio_purge_reports_provider_outcome_once(error, outcome, re
 
     background_purge('u', 'c', source_ids=['donor'])
 
-    purge.assert_called_once_with('u', 'c', source_ids=['donor'])
+    purge.assert_called_once_with('u', 'c', source_ids=['donor'], keep_shared_originals=True)
     logger.error.assert_called_once()
     assert logger.error.call_args.args[3] == outcome
     assert reason in logger.error.call_args.args[4]
@@ -388,6 +412,7 @@ def background_purge_with_error(error):
     logger = MagicMock()
     namespace = {
         'delete_privacy_conversation_audio': MagicMock(side_effect=error),
+        'released_audio_purge_paused': lambda: True,
         'conversation_tombstones': obligations,
         'DestructiveOperationInProgress': DestructiveOperationInProgress,
         'DestructiveGateTakeover': DestructiveGateTakeover,
@@ -434,12 +459,31 @@ def test_background_audio_purge_defers_busy_gate(error, revision):
     logger.info.assert_called_once_with('event=conversation_audio_purge outcome=gate_busy')
 
 
-def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch):
+@pytest.mark.parametrize('root_exists', [True, False])
+def test_account_wipe_erases_kept_person_memories_and_tombstones_even_without_root(store, monkeypatch, root_exists):
+    from database._client import delete_collection_recursive
+
     tombstones.record_deletion('u', 'c')
+    store.rows['users/u/deleted_conversations/c']['open_at_delete'] = [
+        {'recording_id': 'r', 'end': None, 'reason': 'unreadable'}
+    ]
+    monkeypatch.setattr(user_data_deletion, 'account_authority_writer_enabled', lambda: False)
+    if root_exists:
+        store.rows['users/u'] = {'id': 'u'}
+    # A conversation delete already detached these memories. A full wipe has no such exception.
+    store.rows['users/u/memories/typed'] = {'manually_added': True, 'content': 'my note'}
+    store.rows['users/u/memories/changed'] = {'edited': True, 'content': 'my correction'}
+    store.rows['users/u/memory_items/edited'] = {'status': 'active', 'promotion': {'person_edited': True}}
+    store.rows['users/u/memory_items/typed'] = {'status': 'active', 'user_asserted': True}
+    store.rows['users/u/memory_evidence/own'] = {'source_type': 'explicit_user_correction'}
+    other_memory = 'users/other/memory_items/edited'
+    store.rows[other_memory] = {'user_asserted': True}
     data_plane = Store()
     store.rows['users/u/conversations/c/pipeline_ledger/live_archive_repair'] = {'payload': b'private'}
+    store.rows['users/u/fcm_tokens/ios_device'] = {'token': 't', 'created_at': datetime.now(timezone.utc)}
     data_plane.rows['rollout_cohorts/u'] = {'cohorts': {'dev': {'batch-pipeline': True}}}
     monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_drafts', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_a: None)
     monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())  # this fake selects ids only
@@ -452,11 +496,6 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
     other_job = f'{job_path}/other'
     store.rows[other_job] = {'uid': 'other', 'conversation_id': 'c'}
 
-    def purge(ref, **kwargs):
-        for path in list(store.rows):
-            if path.startswith(ref.path + '/'):
-                store.rows.pop(path)
-
     wipe = function(
         'database/users.py',
         'delete_user_data',
@@ -465,12 +504,12 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
             'account_authority_writer_enabled': lambda: True,
             'get_data_plane_firestore_client': lambda: store,
             'logger': MagicMock(),
-            'delete_collection_recursive': purge,
+            'delete_collection_recursive': delete_collection_recursive,
         },
     )
     assert wipe('u')['status'] == 'ok'
     assert data_plane.rows == {'llm_gateway_attempts/other': {'keyed_notes_owner': 'other'}}
-    assert store.rows == {other_job: {'uid': 'other', 'conversation_id': 'c'}}
+    assert store.rows == {other_job: {'uid': 'other', 'conversation_id': 'c'}, other_memory: {'user_asserted': True}}
     assert not tombstones.is_deleted('u', 'c')
 
 
@@ -578,6 +617,7 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
             'HTTPException': HTTPException,
             'logger': MagicMock(),
             'conversations_db': SimpleNamespace(get_conversation=lambda *a: {'id': 'c', 'sync_merged_from': ['donor']}),
+            'released_audio_purge_paused': lambda: True,
             'vector_db': vector_db,
         },
     )
@@ -595,7 +635,9 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
     assert result == {"success": True}
     assert calls == ['prompt', 'audio', 'frames', 'parent']
     storage.delete_owner_prompt_embedding_cache.assert_called_once_with('u', 'c')
-    storage.delete_privacy_conversation_audio.assert_called_once_with('u', 'c', source_ids=['donor'])
+    storage.delete_privacy_conversation_audio.assert_called_once_with(
+        'u', 'c', source_ids=['donor'], keep_shared_originals=True
+    )
     screen_frames.delete_conversation_screen_frames.assert_called_once_with('u', 'c')
     frame_evidence.delete_conversation_and_frame_evidence.assert_called_once_with('u', 'c')
     vector_db.delete_vector.assert_called_once_with('u', 'c')

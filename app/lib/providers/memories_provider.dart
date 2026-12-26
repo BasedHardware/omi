@@ -1022,6 +1022,8 @@ class MemoriesProvider extends ChangeNotifier {
               replacement.visibility != memory.visibility) {
             return false;
           }
+          // The edit response does not say who can see the row; the text is still this owner's own.
+          replacement.ownerOnly = memory.ownerOnly;
           _memories[idx] = replacement;
           // An authoritative replacement changes the ledger projection; a
           // progressive load still traversing old pages must not republish the

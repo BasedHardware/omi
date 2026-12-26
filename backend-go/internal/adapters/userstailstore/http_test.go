@@ -189,11 +189,19 @@ func TestPeople(t *testing.T) {
 	const path = "DELETE people/p/speech-samples/"
 	h.check(t, path+"0", "", 404, "Person not found", "Authorization", apitest.Bearer("other-user"))
 	h.check(t, path+"2", "", 404, "Sample not found")
+	// Another phone already removed what this one still shows at 0: nothing may be touched.
+	for _, gone := range []string{"z", ""} {
+		h.check(t, path+"0?sample_id="+gone, "", 409, "Sample list changed")
+	}
+	if len(h.f.events) != 0 {
+		t.Fatal(h.f.events)
+	}
 	h.check(t, path+"0", "", 200, "ok")
 	d := h.read(t, "/people/p")
 	if d["speaker_embedding"] != nil || field[[]any](d, "speech_sample_transcripts")[0] != "two" || h.f.events[0] != owner+":p/a" {
 		t.Fatal(d, h.f.events)
 	}
+	h.check(t, path+"0?sample_id=b", "", 200, "ok")
 	h.check(t, "DELETE people/p", "", 204, "")
 	if h.b.Exists(t, "users/"+owner+"/people/p") {
 		t.Fatal("person survived")

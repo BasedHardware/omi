@@ -1586,7 +1586,7 @@ void main() {
   // ---- "Have a code?" on a Google Play build (the server offers it to every Play build) ---------------
 
   for (final scale in [1.0, 3.2]) {
-    testWidgets('Play build, free reader: "Have a code?" sits under Subscribe and Restore (text x$scale)',
+    testWidgets('Play build, free reader: "Redeem a prepaid code" sits under Subscribe and Restore (text x$scale)',
         (tester) async {
       final world = await _pump(tester, [_response(prepaidCodeRedeem: true)], textScale: scale);
       expect(tester.takeException(), isNull);
@@ -1596,9 +1596,9 @@ void main() {
       final entry = find.byKey(const ValueKey('prepaid_code_entry'));
       await tester.scrollUntilVisible(entry, 200, scrollable: find.byType(Scrollable).first);
       expect(entry, findsOneWidget);
-      expect(find.text('Have a code?'), findsOneWidget);
+      expect(find.text('Redeem a prepaid code'), findsOneWidget);
       // Same component and text style as the Stripe sheet's entry.
-      final style = tester.widget<Text>(find.text('Have a code?')).style!;
+      final style = tester.widget<Text>(find.text('Redeem a prepaid code')).style!;
       expect(style.fontSize, OmiType.subhead.fontSize);
       expect(style.color, OmiColors.textSecondary);
       final below = tester.getTopLeft(entry).dy;
@@ -1939,6 +1939,38 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(refusal.$2), findsOneWidget);
       expect(find.byKey(const ValueKey('prepaid_code_success')), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  // Google Play cannot apply a discount code: the refusal says so before Subscribe charges the full price.
+  for (final (name, child, buy) in [
+    ('plans', null, const Key('play_subscribe')),
+    ('trial paywall', TrialPaywallPage(source: 'test', now: DateTime(2026, 11, 23)), const Key('trial_paywall_cta')),
+  ]) {
+    testWidgets('Play build, $name: a discount code is refused plainly, never saved for the purchase', (tester) async {
+      final world = await _pump(tester, [_response(prepaidCodeRedeem: true)], child: child);
+      world.platform.launchResult = false; // the Play sheet itself is not part of this
+      prepaidCodeRedeemer =
+          (code) async => const ApiFailure(ApiProblem(ApiProblemKind.rejected, statusCode: 400, detail: 'not_prepaid'));
+      addTearDown(() => prepaidCodeRedeemer = redeemPrepaidCode);
+      final entry = find.byKey(const ValueKey('prepaid_code_entry'));
+      await tester.scrollUntilVisible(entry, 200, scrollable: find.byType(Scrollable).first);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('prepaid_code_field')), 'SAVE50');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('prepaid_code_redeem')));
+      await tester.pumpAndSettle();
+      expect(find.text('Only fully prepaid codes can be redeemed here.'), findsOneWidget);
+      expect(find.textContaining('Use it when you choose a plan'), findsNothing);
+
+      Navigator.of(tester.element(find.byKey(const ValueKey('prepaid_code_field')))).pop();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('₹22,500.00'), findsWidgets);
+      await tester.tap(find.byKey(buy));
+      await tester.pumpAndSettle();
+      expect(world.platform.launched, hasLength(1));
+      expect(world.usage.checkoutSessions, 0);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 

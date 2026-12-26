@@ -261,7 +261,8 @@ class HomeRowTile extends StatelessWidget {
           borderRadius: OmiRadius.mdAll,
           border: outline == null ? null : Border.all(color: outline!, width: 1.5),
         ),
-        child: child,
+        // The tile is a fixed 36pt: an emoji that grew with the text was cut by its edges.
+        child: MediaQuery.withNoTextScaling(child: child),
       );
 }
 

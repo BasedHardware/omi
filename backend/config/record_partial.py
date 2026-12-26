@@ -30,6 +30,18 @@ def partial_barrier(row):
     )
 
 
+def rearmed_run(run, now):
+    """The run after a wake: list the stored audio again.
+
+    A page of an unfinished run may already be recognized but not yet covered. Planning again now would recognize and
+    bill its audio twice, so the run goes on and lists again when it is done.
+    """
+    run = {key: value for key, value in run.items() if key != 'retired_at'}
+    if run.get('complete') is False:
+        return {**run, 'rescan_pending': True}
+    return {**run, 'next_inventory_at': now, 'inventory_changed_at': now, 'complete': True, 'fingerprint': ''}
+
+
 def repair_due(row, now):
     """Age permits fresh proof, never removal of a partial custody barrier."""
     from datetime import datetime

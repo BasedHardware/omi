@@ -314,7 +314,7 @@ func reopenParked(old, current document, row session.Session) document {
 // apply only to that version, never to an open request that the late words joined.
 func lateRequest(current, old document, row session.Session, version any) document {
 	request := document{"tasks": "new", "version": nil,
-		"quiet": row.LastResultAt.Sub(field[time.Time](current, "finished_at")) > lateQuietAfter}
+		"quiet": row.Kind == session.NativeRecord || row.LastResultAt.Sub(field[time.Time](current, "finished_at")) > lateQuietAfter}
 	notes := field[document](current, "structured")
 	request["extra"] = current["summary_completed_at"] != nil || current["summary_output_present"] == true ||
 		strings.TrimSpace(field[string](notes, "overview")) != ""

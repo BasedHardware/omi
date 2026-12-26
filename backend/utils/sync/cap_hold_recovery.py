@@ -296,6 +296,18 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
                         return False
                     response = {'new_memories': set(), 'updated_memories': set()}
                     errors, outcome = [], {'provider_called': False}
+                    checkpoint = {
+                        'hold_id': snapshot.id,
+                        'piece': name,
+                        'lease_token': row['lease_token'],
+                        'attempt': attempt,
+                        'receipt': intent,
+                        **(
+                            {'capture_partition': f"live:{snapshot.id}:channel:{meta.get('channel', 0)}"}
+                            if meta.get('origin') == 'live'
+                            else {}
+                        ),
+                    }
                     try:
                         ok = await run_blocking(
                             sync_executor,
@@ -328,18 +340,7 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
                             cap_dispatch_lane=lane,
                             deferred_outcome=outcome,
                             cap_recovery_service=service,
-                            cap_recovery_checkpoint={
-                                'hold_id': snapshot.id,
-                                'piece': name,
-                                'lease_token': row['lease_token'],
-                                'attempt': attempt,
-                                'receipt': intent,
-                                **(
-                                    {'capture_partition': f"live:{snapshot.id}:channel:{meta.get('channel', 0)}"}
-                                    if meta.get('origin') == 'live'
-                                    else {}
-                                ),
-                            },
+                            cap_recovery_checkpoint=checkpoint,
                         )
                     except Exception as error:
                         ok = False
@@ -377,6 +378,7 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
                             'response': _stored(response),
                             'seconds': intent['seconds'] if ok else 0,
                             'has_content': bool(ok),
+                            **({'playback_unsaved': True} if checkpoint.get('playback_unsaved') else {}),
                         }
                         if not await save_receipt(name, receipt):
                             return False
@@ -411,7 +413,7 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
         if pending:
             return False
         failed = any(r.get('state') == 'failed_reconciliation' for r in receipts.values())
-        retained = failed or any(r.get('reconciled_ingested') for r in receipts.values())
+        retained = failed or any(r.get('reconciled_ingested') or r.get('playback_unsaved') for r in receipts.values())
         saved = await _save(
             uid,
             snapshot,

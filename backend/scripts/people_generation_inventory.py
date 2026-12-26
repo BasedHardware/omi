@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = 'backend/docs/people-generation-writers.json'
+SCANNED = ('database', 'utils', 'routers')
 HELPERS = frozenset({'bump_people_generation', 'write_person', 'read_people_generation', 'generation_ref'})
 TOKENS = re.compile(
     r"collection\s*\(\s*(['\"])people\1|bump_people_generation|write_person|read_people_generation|generation_ref"
@@ -53,7 +54,7 @@ def fingerprints(source: str) -> dict[str, str]:
 
 def inventory(root: Path) -> dict[str, str]:
     result = {}
-    for directory in ('database', 'utils', 'routers'):
+    for directory in SCANNED:
         for path in sorted((root / 'backend' / directory).rglob('*.py')):
             source = path.read_text()
             if not TOKENS.search(source):

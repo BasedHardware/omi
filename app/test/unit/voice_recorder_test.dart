@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
 
 void main() {
@@ -429,8 +431,11 @@ void main() {
     });
 
     tearDown(() {
-      if (tempDir.existsSync()) {
+      try {
         tempDir.deleteSync(recursive: true);
+      } on PathNotFoundException {
+        // A closed note deletes its audio in the background and can get there first.
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
       }
     });
 
@@ -597,6 +602,46 @@ void main() {
       expect(wavFile.existsSync(), isFalse);
     });
 
+    test('starting a new note keeps one that still waits to be retried', () async {
+      final wavFile = await createPendingWav('start_over_pending.wav');
+      final provider = VoiceRecorderProvider(transcriber: (_) async => 'the kept words');
+      await provider.checkPendingRecording();
+
+      // Voice Mode starts recording by itself when chat opens.
+      await provider.startRecording().catchError((Object _) {});
+
+      expect(wavFile.existsSync(), isTrue, reason: 'the only copy of the note');
+      expect(provider.state, VoiceRecorderState.pendingRecovery);
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), wavFile.path);
+      String? words;
+      provider.setCallbacks(onTranscriptReady: (transcript, _) => words = transcript);
+      await provider.retry();
+      expect(words, 'the kept words');
+    });
+
+    test('starting a new note does not cut off one being transcribed', () async {
+      await createPendingWav('start_over_transcribing.wav');
+      final pending = Completer<String>();
+      final started = Completer<void>();
+      final provider = VoiceRecorderProvider(transcriber: (_) {
+        started.complete();
+        return pending.future;
+      });
+      String? words;
+      provider.setCallbacks(onTranscriptReady: (transcript, _) => words = transcript);
+      await provider.checkPendingRecording();
+      final retry = provider.retry();
+      await started.future;
+
+      await provider.startRecording().catchError((Object _) {});
+      expect(provider.state, VoiceRecorderState.transcribing);
+      pending.complete('spoken words');
+      await retry;
+
+      expect(words, 'spoken words');
+      expect(provider.isProcessing, isFalse);
+    });
+
     test('sign-out drops a pending note and its in-flight transcript', () async {
       final wavFile = await createPendingWav('sign_out_pending.wav');
       final pending = Completer<String>();
@@ -640,6 +685,54 @@ void main() {
       expect(newerCalled, isTrue);
     });
 
+    test('a transcript that lands after chat closed joins the saved draft', () async {
+      await SharedPreferencesUtil().saveString('chatMessageDraft', 'Remind me to');
+      final wavFile = await createPendingWav('chat_closed.wav');
+      final provider = VoiceRecorderProvider(transcriber: (_) async => 'call the dentist');
+      void onTranscript(String _, bool __) => fail('the chat page is gone');
+      provider.setCallbacks(onTranscriptReady: onTranscript);
+      await provider.checkPendingRecording();
+      provider.clearCallbacksOwnedBy(onTranscript);
+
+      await provider.retry();
+
+      expect(SharedPreferencesUtil().chatMessageDraft, 'Remind me to call the dentist');
+      expect(provider.state, VoiceRecorderState.idle);
+      // close() does not wait for the delete.
+      for (var i = 0; i < 200 && wavFile.existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(wavFile.existsSync(), isFalse);
+    });
+
+    for (final sameSession in [true, false]) {
+      test('a late transcript joins only a draft of the session that recorded it: $sameSession', () async {
+        final auth = _Auth('owner');
+        AuthService.installLocalHarnessTokenGateway(auth);
+        SharedPreferencesUtil().uid = 'owner';
+        AuthService.instance.handleAuthUserChanged('owner');
+        await createPendingWav('session_$sameSession.wav');
+        final answer = Completer<String>();
+        final asked = Completer<void>();
+        final provider = VoiceRecorderProvider(transcriber: (_) {
+          asked.complete();
+          return answer.future;
+        });
+        await provider.checkPendingRecording();
+        final retry = provider.retry();
+        await asked.future;
+
+        if (!sameSession) {
+          auth.uid = SharedPreferencesUtil().uid = 'other';
+          AuthService.instance.handleAuthUserChanged('other');
+        }
+        answer.complete('call the dentist');
+        await retry;
+
+        expect(SharedPreferencesUtil().chatMessageDraft, sameSession ? 'call the dentist' : '');
+      });
+    }
+
     test('discard during WAV preparation prevents retry transcription from starting', () async {
       final wavFile = await createPendingWav('discard_during_split.wav');
       final splitStarted = Completer<void>();
@@ -668,4 +761,18 @@ void main() {
       expect(wavFile.existsSync(), isFalse);
     });
   });
+}
+
+class _Auth implements AuthTokenGateway {
+  _Auth(this.uid);
+  String uid;
+
+  @override
+  AuthUserSnapshot get currentUser => AuthUserSnapshot(uid: uid);
+
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+
+  @override
+  Future<void> signOut() async {}
 }

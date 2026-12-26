@@ -43,10 +43,10 @@ func (p Ports) migrate(ctx context.Context, c call, in input) (output, error) {
 	if json.Unmarshal(in.Body, &v) != nil || v.Target == nil {
 		return output{}, invalid("body", "target_level")
 	}
+	if err := target(v.Target); err != nil {
+		return output{}, err
+	}
 	if v.Kind == nil || v.ID == nil {
-		if err := target(v.Target); err != nil {
-			return output{}, err
-		}
 		return output{Body: object{"status": "ok", "message": "Migration status set."}}, p.Privacy.Level(ctx, c, false)
 	}
 	if !known(*v.Kind) {
@@ -86,6 +86,9 @@ func (p Ports) batch(ctx context.Context, c call, in input) (output, error) {
 	for _, r := range body.Requests {
 		if r.Kind == nil || r.Target == nil || r.ID == nil {
 			return output{}, invalid("body", "requests")
+		}
+		if err := target(r.Target); err != nil {
+			return output{}, err
 		}
 		g := group{*r.Kind, *r.Target}
 		if grouped[g] == nil {

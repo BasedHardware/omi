@@ -21,6 +21,7 @@ class CaptureProvider extends CaptureController {
     super.connectivity,
     super.authBoundary,
     super.now,
+    super.bootClock,
     super.scheduling,
     super.preferences,
     super.bleListeners,

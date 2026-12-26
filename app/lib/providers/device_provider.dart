@@ -35,12 +35,10 @@ import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
-import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/device_pairing_state.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
-import 'package:omi/services/bridges/apple_watch_bridge.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/retention_tuning.dart';
@@ -381,6 +379,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// Mirrors every watchdog evaluation into the wedge monitor's Needs
   /// attention row and rebuilds listeners when the stall state flips.
   void _onSyncHealthEvaluation(SyncHealthEvaluation evaluation) {
+    checkPausedReminder();
     _wedgeMonitor.observeSyncSilence(
       stalled: evaluation.isStalled,
       since: DateTime.fromMillisecondsSinceEpoch(SharedPreferencesUtil().lastSyncTimestamp),
@@ -388,6 +387,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (_isSyncStalled == evaluation.isStalled) return;
     _isSyncStalled = evaluation.isStalled;
     notifyListeners();
+  }
+
+  /// Only while linked: a recovery disconnect keeps capture's recording device.
+  void checkPausedReminder() {
+    if (isConnected) captureProvider?.checkPausedReminder();
   }
 
   bool _isCurrent(int generation) => !_isDisposed && generation >= 0 && generation == _sessionGeneration;
@@ -1608,6 +1612,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
           manufacturerName: device.manufacturerName,
           serialNumber: device.serialNumber,
           bootloaderSha256: await readConnectedBootloaderSha256(device.id),
+          // The OpenGlass update page tells "nothing newer" from a check that failed.
+          noNewerAsUpToDate: _isOmiGlassDevice,
         ) ??
         {};
 
@@ -1685,7 +1691,6 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (_isCurrentBatterySession(generation, batterySession, device.id)) {
       _startedDeviceId = device.id;
       notifyListeners();
-      if (device.type == DeviceType.appleWatch) unawaited(_recordWithSavedWatch(device.id));
     }
 
     await getDeviceInfo();
@@ -1745,17 +1750,6 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
     // Notify interactive device onboarding of reconnect
     captureProvider?.deviceOnboardingProvider?.onDeviceReconnected();
-  }
-
-  /// The app was started again: the iPhone takes no live sound of the saved Watch before the Watch says anew that it
-  /// records. One the person stopped on the Watch stays stopped.
-  Future<void> _recordWithSavedWatch(String id) async {
-    if (_triedDeviceId == id || SharedPreferencesUtil().btDevice.id != id || AppleWatchFlutterBridge.stoppedByHand) {
-      return;
-    }
-    if (capturedDeviceId != id || captureProvider?.recordingState != RecordingState.deviceRecord) return;
-    final watch = await ServiceManager.instance().device.ensureConnection(id);
-    if (watch is AppleWatchDeviceConnection) await watch.checkPermissionAndStartRecording();
   }
 
   Future<void> _checkAndStartAutoSync(BtDevice device, int generation) async {
@@ -1988,7 +1982,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         Map<String, dynamic>? latestOmiGlassFirmwareDetails;
 
         // For OmiGlass devices, populate the firmware details for the OTA UI
-        if (_isOmiGlassDevice && firmwareDetails.isNotEmpty) {
+        if (_isOmiGlassDevice && DeviceUtils.isNoNewerFirmware(firmwareDetails)) {
+          latestOmiGlassFirmwareDetails = DeviceUtils.firmwareNoNewer;
+        } else if (_isOmiGlassDevice && firmwareDetails.isNotEmpty) {
           // Map backend response to OmiGlass OTA UI expected format
           final versionStr = firmwareDetails['version']?.toString() ?? '';
           final cleanVersion = versionStr.startsWith('v') ? versionStr.substring(1) : versionStr;

@@ -420,7 +420,7 @@ class _FailedConversationRowState extends State<_FailedConversationRow> {
     final status = switch ((held, admitted, pending)) {
       (true, _, _) => l.heldAudioWaitingStatus,
       (_, true, _) => l.homeStepTranscribing,
-      (_, _, true) => l.summaryTranscriptionPendingTitle,
+      (_, _, true) => TranscriptionPendingConversations.title(l, c),
       _ when c.showsSummaryRetry => l.conversationSummaryFailed,
       _ => l.processingFailed,
     };
@@ -621,33 +621,31 @@ class _CaptureAttentionRow extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(14, 14, 10, 14),
-        child: Row(
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
-              alignment: Alignment.center,
-              child: ExcludeSemantics(child: Icon(icon, size: 18, color: OmiColors.textSecondary)),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title, style: OmiType.body, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  if (subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
-                  ],
-                ],
-              ),
-            ),
-            if (onTap != null && actionLabel != null)
-              OmiButton.tertiary(label: actionLabel!, onPressed: onTap, size: OmiButtonSize.compact)
-            else if (onTap != null)
-              Icon(Icons.chevron_right, color: OmiColors.textTertiary),
-          ],
+        child: OmiActionRow(
+          gap: 0,
+          leading: Container(
+            width: 36,
+            height: 36,
+            margin: const EdgeInsetsDirectional.only(end: 14),
+            decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
+            alignment: Alignment.center,
+            child: ExcludeSemantics(child: Icon(icon, size: 18, color: OmiColors.textSecondary)),
+          ),
+          action: onTap == null
+              ? null
+              : actionLabel != null
+                  ? OmiButton.tertiary(label: actionLabel!, onPressed: onTap, size: OmiButtonSize.compact)
+                  : Icon(Icons.chevron_right, color: OmiColors.textTertiary),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: OmiType.body, maxLines: 2, overflow: TextOverflow.ellipsis),
+              if (subtitle.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(subtitle, style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
+              ],
+            ],
+          ),
         ),
       ),
     );

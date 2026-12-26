@@ -59,6 +59,40 @@ def test_the_held_piece_is_a_processing_row_on_the_legacy_home_list():
     assert home_step.classify(row, show_held=True) == home_step.WRITING_NOTES
 
 
+def go_piece(**updates):
+    """Go Batch's own row after its first text (batchconv completeFirstText): a debt, no hold and no hint."""
+    row = released(piece())
+    del row['sync_relevance'], row['sync_processing_hold'], row['sync_bridge_pending']
+    pending = NOW.timestamp()
+    row.update(sync_batch_session_id='piece', summary_first_pending_at=pending, summary_due_at=pending + 72 * 3600)
+    return {**row, **updates}
+
+
+def test_a_go_upload_stays_on_the_legacy_home_list_after_its_first_text():
+    before = go_piece(status='processing', has_content=False, summary_due_at=None)
+    assert conversations_db.is_visible_conversation(before, presentation=True, show_held=True)
+    row = go_piece()
+    assert conversations_db.is_visible_conversation(row, presentation=True, show_held=True)
+    assert home_step.classify(row, show_held=True) == home_step.WRITING_NOTES
+    assert not conversations_db.is_visible_conversation(row, presentation=True)  # other readers wait, as before
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'summary_due_at': None},
+        {'sync_batch_session_id': 'another-row'},
+        {'sync_relevance': 'review'},
+        {'has_content': False},
+        {'recording': True},
+        {'summary_completed_at': NOW},
+        {'finished_at': NOW - timedelta(seconds=SETTLING_MAX_HOLD_SECONDS)},
+    ],
+)
+def test_a_go_row_that_waits_for_nothing_is_not_held(change):
+    assert not held_for_notes(go_piece(**change))
+
+
 def test_every_other_reader_keeps_the_settling_hold():
     row = piece()
     assert is_settling_fragment(row)

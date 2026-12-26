@@ -84,7 +84,7 @@ PRIVACY_REASONS = (
 # The spend-gate subset of ``utils.observability.reasons.AdmissionHoldReason``:
 # a refusal that lasts until the owner's plan or budget changes. Fair use, the
 # daily ceiling, privacy and consent holds stay in ``batch:ready_parked``.
-ALLOWANCE_HOLD_REASONS = ('allowance_exhausted', 'allowance_unavailable', 'budget_exhausted')
+ALLOWANCE_HOLD_REASONS = ('allowance_exhausted', 'allowance_unavailable', 'budget_exhausted', 'server_text_off')
 
 # States that represent an unpublished unit in the deep-backlog band. Terminal
 # and delivered states are excluded: an old ``dead`` row is not a backlog.
@@ -986,11 +986,9 @@ NON_JOB_STATE_SITES: dict[str, tuple[tuple[str, str], ...]] = {
 # classified. Collection-scoped result and request-lane documents stay out of
 # the job census entirely.
 NON_JOB_STATE_MODULES = {
+    'utils/batch_pipeline/archive_followup.py': 'archive delivery receipts',
     'utils/batch_pipeline/record_wal_cleanup.py': 'retirement of an unaccepted original in the intake ledger',
     'utils/batch_pipeline/record_wal_original.py': 'phone original reservation and acceptance in the intake ledger',
-    'utils/batch_pipeline/pendant_journal_service.py': 'journal owner generation opened by epoch registration',
-    'utils/batch_pipeline/pendant_journal_worker.py': 'journal dispatch obligation handed to the batch job ledger',
-    'utils/batch_pipeline/pendant_journal_transport.py': 'range storage status returned to the phone, never a job state',
     'utils/batch_pipeline/backlog_heartbeat.py': 'fenced backlog release control gate; never a jobs document',
     'database/batch_pipeline_coalescing.py': 'request-lane intake coalescing, not a pipeline stock',
     'database/batch_pipeline_shadow.py': 'shadow-lane documents',

@@ -258,7 +258,13 @@ LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewCont
   );
   void onFrame(List<int> payload) => vendor.onCaptureFrame(payload, provider.pendantTapCodec);
   provider.addCaptureFrameListener(onFrame);
-  final coordinator = LiveWordsCoordinator(capture: provider, preview: livePreview, vendor: vendor)..start();
+  final coordinator = LiveWordsCoordinator(
+    capture: provider,
+    preview: livePreview,
+    vendor: vendor,
+    visibility: ListenClientState.instance,
+    fallbackActive: () => provider.liveWordsFallbackActive,
+  )..start();
   // Reliability experiment live_words_cascade: an End cuts the live words and takes them for its request.
   provider.liveWordsOnEnd = coordinator.onEnd;
   provider.liveWordsOnEndAccepted = coordinator.onEndAccepted;

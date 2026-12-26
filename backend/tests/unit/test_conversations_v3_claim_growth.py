@@ -294,7 +294,7 @@ async def test_blocked_live_pass_still_drains_committed_notes(monkeypatch):
             raise service.Conflict('document_too_large')
         if fn is store.record_blocked:
             parked.append(args[2])
-            return True
+            return datetime.now(timezone.utc)
         return None
 
     async def drain(uid):
@@ -348,7 +348,7 @@ async def test_deletion_conflict_only_schedules_backoff_for_pending_wipe(monkeyp
             return status
         if fn is store.record_blocked:
             parked.append(args[2])
-            return True
+            return datetime.now(timezone.utc)
         if fn is service.enqueue:
             wakes.append(kwargs['source'])
         if fn is leases.release:
@@ -636,7 +636,6 @@ def test_park_cause_reads_firestore_byte_counts_with_thousands_separators():
         "400 Document 'projects/p/databases/d/documents/users/secret-owner/conversations/secret-row' cannot be "
         'written because its size (1,049,630 bytes) exceeds the maximum allowed size of 1,048,576 bytes.'
     )
-    assert service.store.DOCUMENT_TOO_LARGE in text
     parked = service.Conflict('document_too_large')
     parked.__cause__ = InvalidArgument(text)
     logged = service.redacted_cause(parked)

@@ -22,7 +22,7 @@ func list(section, field string, sources ...any) map[string]any {
 	return map[string]any{section: rows}
 }
 
-// _summary_sources and visible_records (backend/database/conversation_sources.py).
+// The fields are those of _summary_sources (backend/database/conversation_sources.py).
 func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 	t.Parallel()
 	b := openSliceBBench(t)
@@ -33,6 +33,12 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 	b.setDoc(t, owner+"conversations/redirected", map[string]any{"deleted": true, "sync_merged_into": "kept"})
 	b.setDoc(t, owner+"deleted_conversations/merged", map[string]any{"conversation_id": "merged", "sync_merged_into": "kept"})
 	b.setDoc(t, owner+"conversations/kept", map[string]any{"sync_merged_from": []any{"redirected", "merged"}})
+	b.setDoc(t, owner+"conversations/gone", map[string]any{"id": "gone"})
+	b.setDoc(t, owner+"conversations/hidden", map[string]any{"deleted": true})
+	b.setDoc(t, "users/other/conversations/erased", map[string]any{"id": "erased"})
+	for source, into := range map[string]string{"twice": "redirected", "to-gone": "gone", "to-erased": "erased"} {
+		b.setDoc(t, owner+"conversations/"+source, map[string]any{"deleted": true, "sync_merged_into": into})
+	}
 
 	routes := usercontent.Unit(b.base.Ports(), clock.Fixed{T: b.now}).Routes
 	shared := routes[slices.IndexFunc(routes, func(r apix.Route) bool {
@@ -56,7 +62,9 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 
 	many := make([]any, 0, 101)
 	for i := range 100 {
-		many = append(many, fmt.Sprintf("a-%03d", i))
+		id := fmt.Sprintf("a-%03d", i)
+		b.setDoc(t, owner+"conversations/"+id, map[string]any{"id": id})
+		many = append(many, id)
 	}
 	for name, tc := range map[string]struct {
 		sections map[string]any
@@ -64,11 +72,16 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 	}{
 		"no stored sources":          {nil, 200},
 		"empty source ids":           {list("decisions_made", "conversation_id", nil, ""), 200},
-		"live and unknown sources":   {list("highlights", "conversation_ids", []any{"kept", "unknown", "kept"}), 200},
+		"live sources":               {list("highlights", "conversation_ids", append(many, "kept", "kept")), 200},
+		"no longer stored":           {list("highlights", "conversation_ids", []any{"kept", "erased"}), 404},
+		"hidden without a marker":    {list("highlights", "conversation_ids", []any{"hidden"}), 404},
 		"only in the carry list":     {map[string]any{"carry_conversation_ids": []any{"gone"}}, 200},
 		"malformed sections":         {map[string]any{"highlights": nil, "conversation_refs": "gone", "locations": map[string]any{"a": map[string]any{"conversation_id": "gone"}}}, 200},
 		"malformed rows":             {map[string]any{"conversation_refs": []any{"gone", 7, nil, map[string]any{"id": 7}}}, 200},
 		"merged, redirect only":      {list("highlights", "conversation_ids", []any{"redirected"}), 200},
+		"merged twice":               {list("highlights", "conversation_ids", []any{"twice"}), 200},
+		"merged, then deleted":       {list("highlights", "conversation_ids", []any{"to-gone"}), 404},
+		"merged, then erased":        {list("highlights", "conversation_ids", []any{"to-erased"}), 404},
 		"merged, with a marker":      {list("highlights", "conversation_ids", []any{"merged"}), 404},
 		"one of several highlights":  {list("highlights", "conversation_ids", []any{"kept"}, []any{"kept", "gone"}), 404},
 		"one of several tasks":       {list("action_items", "source_conversation_id", "kept", "gone"), 404},

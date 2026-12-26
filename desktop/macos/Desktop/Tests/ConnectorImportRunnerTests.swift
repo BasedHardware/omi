@@ -25,6 +25,39 @@ final class ConnectorImportRunnerTests: XCTestCase {
     }
   }
 
+  func testRunsEndWithTheSessionTheyWereStartedIn() async throws {
+    let owners = RuntimeOwnerAuthorityTestFixture()
+    await owners.establish(authOwnerID: "import-owner-a")
+    let runner = ConnectorImportRunner()
+    let started = Gate()
+    let release = Gate()
+    var wasCancelled = false
+    var wasAuthorized = true
+    let first = runner.start(connectorID: "gmail", progressTitle: "First", progressDetail: "") { _ in
+      await started.open()
+      await release.wait()
+      wasCancelled = Task.isCancelled
+      wasAuthorized = RecordingOwnerScope.isAuthorized
+      return .success(message: "first")
+    }
+    await started.wait()
+
+    await owners.establish(authOwnerID: "import-owner-b")
+    NotificationCenter.default.post(name: .runtimeOwnerDidChange, object: nil)
+    XCTAssertEqual(runner.runs, [:])
+    let next = runner.start(connectorID: "gmail", progressTitle: "Next", progressDetail: "") { _ in
+      .failure(message: "next")
+    }
+    XCTAssertNotNil(next, "an earlier session's run does not block a new one")
+    await release.open()
+    await first?.value
+    await next?.value
+    XCTAssertTrue(wasCancelled)
+    XCTAssertFalse(wasAuthorized)
+    XCTAssertEqual(runner.runs["gmail"]?.errorMessage, "next")
+    await owners.restore()
+  }
+
   func testStartPublishesRunningStateAndAppliesProgressUpdates() async {
     let runner = ConnectorImportRunner()
     let sinkReady = Gate()

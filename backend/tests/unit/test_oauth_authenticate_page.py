@@ -142,7 +142,7 @@ createContext(context);
 def _open_page(**scenario) -> dict:
     app = FastAPI()
     app.include_router(oauth.router)
-    with patch.object(oauth, 'get_app_by_id_db', return_value=APP):
+    with patch.object(oauth, 'get_available_app_by_id', return_value=APP):
         response = TestClient(app).get('/v1/oauth/authorize', params={'app_id': 'app-1', 'state': 'state-1'})
     assert response.status_code == 200
     result = subprocess.run(

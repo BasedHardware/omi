@@ -50,6 +50,7 @@ from config.policy.kill_switches import (  # noqa: E402
     parse_cloud_admission_full_rollout_percentage,
     validate_cloud_admission_payload,
 )
+from config.refused_flag_rules import REFUSED_FLAG_RULES, RefusedFlagRuleError, refuse_rule  # noqa: E402
 from database import omi_flags as store  # noqa: E402
 from scripts import flag_experiment_preview  # noqa: E402
 from scripts.rollout import live_preflight  # noqa: E402
@@ -306,6 +307,7 @@ def cmd_preview(args: argparse.Namespace) -> None:
 
 
 def cmd_set(args: argparse.Namespace) -> None:
+    refuse_rule(args.key)
     entry = registry_entry(load_registry(), args.key)
     client = _client(args)
     _, docs = store.read_all(client)
@@ -546,6 +548,7 @@ def _enrols_differently(current: dict[str, Any] | None, rule: dict[str, Any]) ->
 
 
 def cmd_experiment_start(args: argparse.Namespace) -> None:
+    refuse_rule(args.key)
     entry = registry_entry(load_registry(), args.key)
     now = datetime.now(timezone.utc)
     client = _client(args)
@@ -575,7 +578,8 @@ def cmd_delete(args: argparse.Namespace) -> None:
     _, docs = store.read_all(client)
     if args.key not in docs:
         raise FlagCliError(f'{args.key}: no rule in the Omi store')
-    if live_preflight.widens_exposure(docs[args.key], None):
+    # No rule is the only safe state of a refused key, so removing one needs no live evidence.
+    if args.key not in REFUSED_FLAG_RULES and live_preflight.widens_exposure(docs[args.key], None):
         live_preflight.require(args.key, 100)
     _print({'before': docs[args.key], 'after': None})
     if not args.yes and input('delete (key returns to PostHog)? [y/N] ').strip().lower() != 'y':
@@ -587,7 +591,16 @@ def cmd_delete(args: argparse.Namespace) -> None:
 def cmd_import(args: argparse.Namespace) -> None:
     registry = load_registry()
     rows = posthog_rows()
-    keys = args.keys.split(',') if args.keys else sorted(set(rows) & set(registry))
+    requested = args.keys.split(',') if args.keys else sorted(set(rows) & set(registry))
+    keys = []
+    for key in requested:
+        try:
+            refuse_rule(key)
+            keys.append(key)
+        except RefusedFlagRuleError as refusal:
+            print(f'left out {refusal}', file=sys.stderr)
+    if requested and not keys:
+        raise FlagCliError('every requested key is refused; nothing imported')
     client = _client(args)
     _, docs = store.read_all(client)
     planned = []
