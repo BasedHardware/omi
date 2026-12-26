@@ -260,6 +260,14 @@ def test_mark_completed_refuses_outstanding_late_vm_cleanup():
     assert sets[0][1]['wipe_status'] == 'failed'
 
 
+def test_mark_completed_waits_for_chat_files_still_at_the_provider():
+    result, sets = _run_mark_completed({'wipe_status': 'running', 'pending_chat_provider_files': ['file-1']})
+
+    assert result is False
+    assert sets[0][1]['wipe_status'] == 'failed'
+    assert 'wipe_attempts' in sets[0][1], 'the next attempt backs off'
+
+
 def test_mark_completed_commits_without_late_vm_cleanup():
     from google.cloud.firestore_v1 import DELETE_FIELD
 
