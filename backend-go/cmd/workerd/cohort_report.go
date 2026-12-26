@@ -46,6 +46,9 @@ func runSummaryCohort(ctx context.Context, args []string, lookup lookupEnv, out 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 50*time.Second)
 	defer cancel()
+	if err = pg.DetectDisconnects(ctx, cfg.ConnConfig); err != nil {
+		return err
+	}
 	conn, err := pgx.ConnectConfig(ctx, cfg.ConnConfig)
 	if err != nil {
 		return errors.New("cohort connection failed")
