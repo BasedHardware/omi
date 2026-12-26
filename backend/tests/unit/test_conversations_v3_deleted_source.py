@@ -7,11 +7,13 @@ from unittest.mock import Mock
 
 import pytest
 from google.api_core.exceptions import Aborted, InvalidArgument
+from google.cloud.firestore_v1 import _helpers
 
-from database import conversation_tombstones, conversations_v3 as store, memories
+from database import conversation_tombstones, conversations_v3 as store, home_feed_writer, memories
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
 from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, service
 from utils.observability import queue_flow_transaction
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
     AT,
     R,
@@ -117,10 +119,19 @@ def test_a_deleted_recording_makes_no_second_conversation(deleted, older, planne
     assert NEW not in deleted.rows and deleted.rows[R][policy.OWNER_DELETED] is True
 
 
-def test_a_conversation_that_replaces_the_one_with_the_recording_goes_on(deleted):
+def test_a_skipped_card_is_not_an_actual_removal(deleted):
     deleted.rows[CARD] = card()
-    commit(deleted, card(deleted=True), card(id='n'))
-    assert NEW in deleted.rows and policy.OWNER_DELETED not in deleted.rows[R]
+    with pytest.raises(Conflict, match='^source_changed$'):
+        commit(deleted, card(deleted=True), card(id='n'))
+    assert not deleted.rows[CARD].get('deleted') and NEW not in deleted.rows
+
+
+def test_a_linked_copy_that_stays_does_not_pass_its_recording_on(deleted, monkeypatch):
+    monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *_args, **_kwargs: True)
+    deleted.rows[CARD] = card(backfilled=True)
+    with pytest.raises(Conflict, match='^source_changed$'):
+        commit(deleted, card(id='n', backfilled=True), key='backfill-builder', remove=['c'])
+    assert CARD in deleted.rows and NEW not in deleted.rows
 
 
 @pytest.mark.parametrize('directed', [True, False])
@@ -275,7 +286,16 @@ def test_the_mark_does_not_make_a_recording_larger(deleted, monkeypatch):
 @pytest.mark.parametrize(
     'fields', [{'v3_pending_since': None}, {}, {'v3_pending': True}], ids=['null', 'absent', 'pending_only']
 )
-def test_full_recording_stays_within_one_mib_on_both_passes(deleted, fields):
+def test_full_recording_stays_within_one_mib_on_both_passes(deleted, fields, monkeypatch):
+    update = StrictFirestoreTransaction.update
+
+    def check_home(tx, ref, patch):
+        if ref.path == R:
+            writes = _helpers.pbs_for_update('projects/p/databases/(default)/documents/' + path, patch, None)
+            assert home_feed_writer.augment_home_writes(writes) == writes
+        return update(tx, ref, patch)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'update', check_home)
     path = '/'.join(R)
     row = deleted.rows[R] = {'recording': True, 'started_at': AT, 'padding': b'', **fields}
     row['padding'] = bytes(FIRESTORE_MAX_DOCUMENT_BYTES - estimate_firestore_document_bytes(row, path))
@@ -286,6 +306,7 @@ def test_full_recording_stays_within_one_mib_on_both_passes(deleted, fields):
     # The strict transaction fixture retains transforms literally. Apply Firestore's field removal.
     if 'v3_pending_since' in row:
         assert row.pop('v3_pending_since') is store.firestore.DELETE_FIELD
+    assert not row.get('v3_pending')
     assert estimate_firestore_document_bytes(row, path) <= FIRESTORE_MAX_DOCUMENT_BYTES
     ref = store.user_conversations(deleted, 'synthetic').document('r')
     snapshot = ref.get()

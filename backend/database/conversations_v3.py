@@ -9,7 +9,7 @@ import logging
 import os
 import time
 from bisect import bisect_right
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from itertools import islice
@@ -2588,25 +2588,29 @@ def commit_projection(
         card = card.get('_v3_original') or card  # A re-derive empties the list of its copy.
         return set() if card.get('deleted') else set(card.get('v3_recording_ids') or ())
 
-    # Work out replacements across the whole plan, not separately for each commit batch. A donor can
-    # pass its recording to its survivor, never to a second new conversation in the same pass.
-    successors = {cid: row['id'] for row in rows for cid in row.get('_v3_absorbed', ())}
-    successors.update({cid: retire[cid]['sync_merged_into'] for cid in retired})
-    unnamed = set(remove or ()) | {row['id'] for row in rows if row.get('deleted')}
-    carried = {rid for cid in unnamed - successors.keys() for rid in had(cid)}
-    inherited = defaultdict(set)
-    for donor, target in successors.items():
-        inherited[target].update(had(donor))
-    joins = {}
-    for row in rows:
-        if not row.get('deleted'):
-            cid = row['id']
-            sources = set(row.get('v3_recording_ids') or ()) & recordings.keys()
-            joins[cid] = sources - had(cid) - inherited[cid]
-    targets = Counter(rid for ids in joins.values() for rid in ids if rid in carried)
+    # A planned deletion alone never transfers ownership. The old card must actually go in this transaction.
+    joins = {
+        row['id']: (set(row.get('v3_recording_ids') or ()) & recordings.keys()) - had(row['id'])
+        for row in rows
+        if not row.get('deleted')
+    }
+    targets = Counter(rid for ids in joins.values() for rid in ids)
 
-    def joining(batch_rows):
-        return sorted({rid for row in batch_rows for rid in joins.get(row['id'], ()) if targets[rid] != 1})
+    def joining(batch_rows, deleting=(), final=False):
+        carried = {rid for cid in deleting for rid in had(cid) if targets[rid] == 1}
+        planned = {row['id'] for row in batch_rows}
+        redirects = retired - planned if final else ()
+        taken = set()
+        for row in batch_rows:
+            cid = row['id']
+            new = joins.get(cid, set()) - carried
+            for donor in row.get('_v3_absorbed', ()):
+                new.difference_update(had(donor))
+            for donor in redirects:
+                if retire[donor]['sync_merged_into'] == cid and retire[donor].get('deleted'):
+                    new.difference_update(had(donor))
+            taken.update(new)
+        return sorted(taken)
 
     failure_transitions = {
         r['id']: r.get('v3_process_failed') and not (existing.get(r['id']) or {}).get('v3_process_failed') for r in rows
@@ -2785,14 +2789,6 @@ def commit_projection(
                 conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
                 raise conflict
 
-        markers = _projection_snapshots(client, tombstones, tx, joining(batch_rows), batch_reads=batch_reads)
-        deleted_sources = tuple(rid for rid, marker in markers if _blocks_source(marker, observed[rid]))
-        if deleted_sources:
-            conflict = Conflict('source_changed')
-            conflict.deleted_sources = deleted_sources
-            raise conflict
-        if not written_only:
-            refuse_deleted([*(row['id'] for row in batch_rows), *patched])
         new_ids = sorted({r['id'] for r in batch_rows} - existing.keys())
         taken = {
             cid: snapshot.to_dict() or {}
@@ -2824,6 +2820,16 @@ def commit_projection(
                 )
             if replacing_claimants - deleting:
                 raise Conflict('backfill_rederive_linked_claims')
+        markers = _projection_snapshots(
+            client, tombstones, tx, joining(batch_rows, deleting, final), batch_reads=batch_reads
+        )
+        deleted_sources = tuple(rid for rid, marker in markers if _blocks_source(marker, observed[rid]))
+        if deleted_sources:
+            conflict = Conflict('source_changed')
+            conflict.deleted_sources = deleted_sources
+            raise conflict
+        if not written_only:
+            refuse_deleted([*(row['id'] for row in batch_rows), *patched])
         removed_parts = []
         if deleting:
             part_writes = sum(
@@ -3470,9 +3476,12 @@ def load_derive(uid, *, since, until, run_id, rederive=False, firestore_client=N
         return bool(raw.get('v3_backfill_run')) and (rederive or raw.get('v3_backfill_run') == run_id)
 
     recordings, existing = {}, {}
+    parked, claimed = set(), set()
     for snapshot in snapshots:
         raw = snapshot.to_dict() or {}
-        if raw.get('deleted') or raw.get(policy.OWNER_DELETED):
+        if raw.get('deleted'):
+            continue
+        if raw.get(policy.OWNER_DELETED) and not raw.get('recording'):
             continue
         if backfill_legacy_source(raw) and not rederive:
             row = recording_input(uid, snapshot)
@@ -3488,7 +3497,11 @@ def load_derive(uid, *, since, until, run_id, rederive=False, firestore_client=N
             }
         elif raw.get('recording') and not raw.get('v3_derived') and ours(raw):
             # A donor this run (or, re-deriving, any run) already converted: resume or rebuild it.
-            row = recording_input(uid, snapshot)
+            row = raw if raw.get(policy.OWNER_DELETED) else recording_input(uid, snapshot)
+            if row and row.get(policy.OWNER_DELETED):
+                parked.add(snapshot.id)
+                claimed.update(c.get('conversation_id') for c in raw.get('claims') or ())
+                continue
             if row is None or row.get('_v3_unreadable'):
                 # Its copies are loaded below; planning without it would retire them and leave the
                 # donor hidden with nothing on Home. Block until it reads again.
@@ -3503,6 +3516,9 @@ def load_derive(uid, *, since, until, run_id, rederive=False, firestore_client=N
             row = decode_row(uid, snapshot)
             if row:
                 existing[row['id']] = _rederive_prior(row) if rederive else row
+    # Re-deriving without a parked donor could retire or overwrite its published copies.
+    if parked and (claimed & existing.keys() or any(parked & _direct_documents(row) for row in existing.values())):
+        raise Conflict('backfill_source_unreadable')
     state = leases.lease_ref(client, uid, BACKFILL_LEASE).get().to_dict() or {}
     cache = json.loads(decrypt(state['outline_cache'], uid)) if state.get('outline_cache') else []
     return recordings, existing, cache

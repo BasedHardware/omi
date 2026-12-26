@@ -9,10 +9,12 @@
   ordinary race and the next one tries again (`outcome="left"`).
 - The flag replaces the queue timestamp, even if null. A later pass never puts that field back on a parked row.
   A source without that field and within 128 bytes of the document limit uses its existing marker instead. Its loader
-  reads the marker by ID before decoding and sets the flag in memory only. No content is changed.
+  reads the marker by ID before decoding and sets the flag in memory only. A queue-only change does not stamp
+  a new Home version. A mixed update still invalidates Home.
 - A redirect on the marker or the source distinguishes a merge. A bare marker cannot distinguish an interrupted
   merge from a deletion and blocks new use. Only the successor inherits a donor's recordings. With no explicit
-  successor, a replacement is unambiguous only if a single new conversation takes the recording.
+  successor, the old copy must be removed in the same transaction and only one new conversation may take its place.
+  A parked donor linked to an existing copy stops the backfill partition before it can retire the copy.
 - A live re-derive keeps the conversation of a recording that was set aside as it is.
 
 Cost: one more batch read for a commit that places something new, with one marker for each recording that joins.
