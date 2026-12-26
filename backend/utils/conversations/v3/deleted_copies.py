@@ -181,8 +181,8 @@ def _hidden_before(client: Any, uid: str, row: dict, marks: list[dict]) -> Found
     spans = row.get(HIDDEN_SPANS) or []
     known = {mark['id']: mark for mark in marks}
     known.update(reads.marks_named(client, uid, [mark_id for mark_id in hidden_by(row) if mark_id not in known]))
-    if row.get(HIDES_SPEECH) and not spans:
-        raise ValueError('hidden speech without its parts')
+    if _hid_before(row) and not (spans and _whole_codes(row)):
+        raise ValueError('hidden speech without its parts or its lines')
     before = []
     for span in spans:
         first, last = _part(span)

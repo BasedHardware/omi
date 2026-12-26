@@ -255,12 +255,12 @@ DAMAGED = {
     'cut short': lambda codes: codes[:5],
     'in capitals': str.upper,
     'no code': lambda codes: 'no code!',
-    'of another line': lambda codes: '0' * 8,
 }
+OF_ANOTHER_LINE = {'of another line': lambda codes: '0' * 8}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('damage', DAMAGED.values(), ids=DAMAGED.keys())
+@pytest.mark.parametrize('damage', [*DAMAGED.values(), *OF_ANOTHER_LINE.values()], ids=[*DAMAGED, *OF_ANOTHER_LINE])
 async def test_a_damaged_code_shows_nothing(owner, monkeypatch, damage):  # noqa: F811
     await cards_after(owner, monkeypatch, recording(words(2, 58)))
     row = owner.rows[OTHER]
@@ -271,6 +271,20 @@ async def test_a_damaged_code_shows_nothing(owner, monkeypatch, damage):  # noqa
     del owner.rows[FIRST]
     assert not await cards_after(owner, monkeypatch, owner.rows[OTHER]), 'also without a comparison'
     assert owner.rows[OTHER]['v3_hidden_lines'].startswith(codes)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('gone', [MARK, FIRST], ids=['no mark', 'no deleted recording'])
+@pytest.mark.parametrize('damage', [*DAMAGED.values(), lambda codes: None], ids=[*DAMAGED, 'none'])
+async def test_a_damaged_code_beside_good_parts_shows_nothing(owner, monkeypatch, damage, gone):  # noqa: F811
+    """A line that covers a part of the hidden one arrived with it, so only the code still tells that it is hidden."""
+    lines = recording(words(2, 40), words(50, 76), words(62, 110))
+    assert list(await cards_after(owner, monkeypatch, lines)) == [(62, 110)]
+    row = owner.rows[OTHER]
+    row['v3_hidden_lines'] = damage(row['v3_hidden_lines'])
+    del owner.rows[gone]
+    for _ in range(2):
+        assert list(await cards_after(owner, monkeypatch, owner.rows[OTHER])) == [(62, 110)]
 
 
 @pytest.mark.parametrize('spans', [[{'conversation_id': 'x'}], ['x'], 'text'])
