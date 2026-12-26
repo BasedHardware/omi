@@ -14,6 +14,7 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/wait_for_condition.dart';
 import '../support/wal_audio_proof.dart';
 
 class _Listener implements IWalSyncListener {
@@ -162,7 +163,7 @@ void main() {
         (await sync.indexWorkerForTesting)?.close();
       });
       sync.start();
-      await pumpEventQueue(times: 30);
+      await waitForCondition(() => loads > 0, 'initial index load attempt');
       expect(loads, 1);
       // Real capture and sealing must run despite the failed startup gate.
       final frame = sync.onFrameCaptured(WalFrame(payload: [7, 8, 9], syncKey: FrameSyncKey.fromIndex(1)));
@@ -318,9 +319,13 @@ void main() {
   test('transcript confirmation fails closed when admission prevents its index save', () async {
     await seedOldRow();
     final originalIndex = await File('${documents.path}/wals.json').readAsString();
-    final sync = LocalWalSyncImpl(_Listener(), loadWals: () async => throw StateError('load unavailable'));
+    var attempted = false;
+    final sync = LocalWalSyncImpl(_Listener(), loadWals: () async {
+      attempted = true;
+      throw StateError('load unavailable');
+    });
     sync.start();
-    await pumpEventQueue(times: 30);
+    await waitForCondition(() => attempted, 'initial index load attempt');
     final pending = Wal(
         timerStart: 470,
         codec: BleAudioCodec.opus,
