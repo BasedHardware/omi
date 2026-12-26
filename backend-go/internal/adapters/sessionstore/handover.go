@@ -39,12 +39,8 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	var sid string
 	uid := a.Tenant()
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		// A mixed upload can bind a new part before updating this repeat.
-		// Share its admission barrier before taking the part, so neither waits
-		// for the other with the recording session already locked.
 		if moved == nil {
-			if _, err := tx.Exec(ctx, `SELECT FROM queue_tenants t JOIN session_chunks c ON c.uid=t.uid
-    WHERE c.uid=$1 AND c.chunk_key=$2 AND c.kind='native_record' FOR SHARE OF t`, uid, key); err != nil {
+			if err := shareNativeAdmission(ctx, tx, uid, key); err != nil {
 				return err
 			}
 		}

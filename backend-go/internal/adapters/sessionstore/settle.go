@@ -108,6 +108,9 @@ func (s *Store) SettleWithRetry(ctx context.Context, a queue.Admitting, key sess
 	uid := a.Tenant()
 	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := shareNativeAdmission(ctx, tx, uid, key); err != nil {
+			return err
+		}
 		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio, &retry)
 		changed = updated
 		return err

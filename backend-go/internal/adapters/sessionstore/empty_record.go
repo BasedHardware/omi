@@ -10,6 +10,19 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// A mixed admission may bind a new part before updating a repeat. Share
+// the admission barrier before taking the part, never during receipt replay
+// (which already holds the part). Use the parameter on both keys because
+// the tenant and chunk columns have different collations.
+const shareNativeAdmissionSQL = `SELECT FROM queue_tenants t
+ WHERE t.uid=$1 AND EXISTS (SELECT FROM session_chunks c
+  WHERE c.uid=$1 AND c.chunk_key=$2 AND c.kind='native_record') FOR SHARE OF t`
+
+func shareNativeAdmission(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey) error {
+	_, err := tx.Exec(ctx, shareNativeAdmissionSQL, uid, key)
+	return err
+}
+
 // A zero-revision session with no active leases is discarded by either
 // publisher. Keep a clean revision to bind later parts to this recording.
 // It acknowledges no chunk, publishes nothing and cannot promote Finish.
