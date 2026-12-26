@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:firebase_auth/firebase_auth.dart' show User, UserMetadata;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,12 +16,21 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
+import 'package:omi/backend/schema/message.dart';
+import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
+import 'package:omi/pages/chat/chat_route.dart';
+import 'package:omi/pages/chat/page.dart';
+import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
+import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/pages/home/page.dart';
+import 'package:omi/widgets/home_bottom_bar.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/announcement_provider.dart';
@@ -31,6 +43,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/locale_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/memories_provider.dart';
+import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
@@ -156,6 +169,163 @@ void main() {
         expect(start.isUtc && end.isUtc && !end.isBefore(start), isTrue);
         expect(analytics.events['Pendant Reconnect Nudge Shown']!['event_id'], isNotEmpty);
         await _disposeHomePage(tester);
+      });
+    }
+  });
+
+  group('Home in two panes', () {
+    setUpAll(loadFonts);
+    for (final brightness in Brightness.values) {
+      testWidgets('Ask Omi rests beside Home, and a conversation opens beside it (${brightness.name})', (tester) async {
+        const boundary = _panesBoundary;
+        await _pumpHomeInPanes(tester, brightness: brightness);
+        await settleRenderFrames(tester);
+        final askBar = find.descendant(of: find.byType(HomePage), matching: find.byType(HomeChatBarBackdrop));
+        expect(askBar, findsOneWidget, reason: 'one pane: Home keeps its bar');
+        expect(find.byType(ChatPage), findsNothing);
+        await captureRenderFrame(tester, '001-mobile-ios-duo-closed-home-${brightness.name}', boundaryKey: boundary);
+
+        tester.view.physicalSize = const Size(890, 626);
+        await settleRenderFrames(tester, frames: 12);
+        expect(askBar, findsNothing, reason: 'Ask Omi is beside it');
+        expect(tester.getRect(find.byType(ChatPage)), const Rect.fromLTRB(445, 0, 890, 626));
+        expect(find.byKey(const Key('chat_close')), findsNothing, reason: 'nothing opened it');
+        expect(find.byType(ConversationDetailPage), findsNothing);
+        expect(globalNavigatorKey.currentState!.canPop(), isFalse);
+        await captureRenderFrame(tester, '002-mobile-ios-duo-home-ask-omi-${brightness.name}', boundaryKey: boundary);
+
+        await tester.tap(find.byType(ConversationListItem).first);
+        await settleRenderFrames(tester, frames: 20);
+        expect(tester.getTopLeft(find.byType(ConversationDetailPage)).dx, 445);
+        expect(askBar, findsOneWidget, reason: 'Ask Omi is covered, so Home offers it again');
+        await captureRenderFrame(tester, '003-mobile-ios-duo-home-detail-${brightness.name}', boundaryKey: boundary);
+
+        unawaited(openChatSheet(tester.element(find.byType(ConversationDetailPage)), const ChatPage()));
+        await settleRenderFrames(tester, frames: 20);
+        expect(tester.getTopLeft(find.byType(ConversationDetailPage)).dx, 0);
+        expect(tester.getTopLeft(find.byType(ChatPage)).dx, 445);
+        expect(find.byKey(const Key('chat_close')), findsOneWidget);
+        await captureRenderFrame(tester, '004-mobile-ios-duo-detail-chat-${brightness.name}', boundaryKey: boundary);
+
+        tester.view.physicalSize = const Size(626, 890);
+        await settleRenderFrames(tester, frames: 12);
+        await captureRenderFrame(tester, '005-mobile-ios-duo-upright-chat-${brightness.name}', boundaryKey: boundary);
+
+        HomeNavigation.returnHome(tester.element(find.byType(HomePage, skipOffstage: false)));
+        await settleRenderFrames(tester, frames: 20);
+        await captureRenderFrame(tester, '006-mobile-ios-duo-upright-home-${brightness.name}', boundaryKey: boundary);
+        await _closePanes(tester);
+      });
+    }
+  });
+
+  // Sizes from an iPhone Duo: 951 by 669 unfolded, 466 by 678 closed. iOS stands the island, clock
+  // and Control Center in a column down one side, so the side safe area is the wide one. The closed
+  // insets are what iOS 27.2 reports; there is no top one.
+  group('iPhone Duo keeps its clock at the side', () {
+    setUpAll(loadFonts);
+    const open = Size(951, 669);
+    const closed = Size(466, 678);
+    const column = 84.0;
+    const edge = EdgeInsets.fromLTRB(0, 20, column, 20);
+    const edgeClosed = EdgeInsets.fromLTRB(0, 0, column, 34);
+    const turned = EdgeInsets.fromLTRB(column, 20, 0, 20);
+
+    for (final (name, side) in [('', edge), ('_rotated', turned)]) {
+      final clear = Rect.fromLTRB(side.left, 20, open.width - side.right, open.height);
+
+      testWidgets('unfolded, Home and Ask Omi stay beside it$name', (tester) async {
+        await _pumpHomeInPanes(tester, size: open, padding: side);
+        tester.element(find.byType(HomePage)).read<MessageProvider>()
+          ..messages = [
+            ServerMessage('m1', DateTime(2026, 12, 24, 11, 17), 'Hey, are you there?', MessageSender.human,
+                MessageType.text, null, false, [], [], []),
+            ServerMessage(
+                'm2',
+                DateTime(2026, 12, 24, 11, 18),
+                'I am. You asked me earlier to keep an eye on the plan for tomorrow: the walk is at nine, and '
+                    'dinner is still open. Want me to suggest a place near the mall?',
+                MessageSender.ai,
+                MessageType.text,
+                null,
+                false,
+                [],
+                [],
+                []),
+          ]
+          ..notifyListeners();
+        await settleRenderFrames(tester, frames: 20);
+
+        final chat = tester.getRect(find.byType(ChatPage));
+        expect((chat.left, chat.right), (475.5, clear.right), reason: 'the panes still meet at the fold');
+        expect(MediaQuery.sizeOf(tester.element(find.byType(ChatPage))).width, chat.width);
+        expect(MediaQuery.paddingOf(tester.element(find.byType(ChatPage))), const EdgeInsets.only(top: 20, bottom: 20));
+        expect(tester.getRect(find.byType(HomePage)), Rect.fromLTRB(clear.left, 0, 475.5, open.height));
+
+        final question = tester.getRect(find.text('Hey, are you there?', findRichText: true).last);
+        expect(question.right, inInclusiveRange(clear.right - 60, clear.right - 8),
+            reason: 'right-aligned in the pane');
+        expect(tester.getRect(find.byKey(const ValueKey('omi.chat.input'))).right, lessThan(clear.right));
+        _expectNoBarOnTop(tester, find.byType(HomePage));
+        _expectNoBarOnTop(tester, find.byType(ChatPage));
+        _expectClear(tester, clear);
+        await captureRenderFrame(tester, 'duo_unfolded_home_chat$name', boundaryKey: _panesBoundary);
+        await _closePanes(tester);
+      });
+
+      testWidgets('unfolded, a conversation and its sheet stay beside it$name', (tester) async {
+        await _pumpHomeInPanes(tester, size: open, padding: side, conversations: _longConversations());
+        await tester.tap(find.byType(ConversationListItem).first);
+        await settleRenderFrames(tester, frames: 20);
+        final detail = find.byType(ConversationDetailPage);
+        final page = tester.getRect(detail);
+        expect((page.left, page.right), (475.5, clear.right));
+        final title = find.descendant(of: detail, matching: find.textContaining('Dinner, a Mall Walk'));
+        expect(title, findsWidgets);
+        _expectNoBarOnTop(tester, detail);
+        _expectClear(tester, clear);
+        await captureRenderFrame(tester, 'duo_unfolded_home_detail$name', boundaryKey: _panesBoundary);
+
+        unawaited(showOmiSheet<void>(
+          context: tester.element(detail),
+          title: 'Share Conversation',
+          builder: (_) => Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final label in ['Copy Link', 'Copy Summary', 'Export Transcript'])
+              ListTile(title: Text(label), trailing: const Icon(Icons.chevron_right)),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: OmiSpacing.md),
+              child: OmiButton(label: 'Done', expand: true, onPressed: () {}),
+            ),
+          ]),
+        ));
+        await settleRenderFrames(tester, frames: 12);
+        final sheet =
+            tester.getRect(find.descendant(of: find.byType(BottomSheet), matching: find.byType(Material)).first);
+        expect((sheet.left, sheet.right, sheet.bottom), (475.5, clear.right, open.height));
+        expect(tester.getSize(find.byType(ModalBarrier).last), open, reason: 'the scrim covers the whole screen');
+        _expectClear(tester, clear);
+        await captureRenderFrame(tester, 'duo_unfolded_sheet$name', boundaryKey: _panesBoundary);
+        await _closePanes(tester);
+      });
+    }
+
+    for (final (name, side) in [('', edge), ('_as_reported', edgeClosed)]) {
+      testWidgets('closed, Home and a chat opened over it end where it starts$name', (tester) async {
+        final clear = Rect.fromLTRB(0, side.top, closed.width - column, closed.height);
+        await _pumpHomeInPanes(tester, size: closed, padding: side, conversations: _longConversations());
+        expect(tester.getRect(find.byType(HomePage)), Rect.fromLTRB(0, 0, clear.right, closed.height));
+        _expectNoBarOnTop(tester, find.byType(HomePage));
+        _expectClear(tester, clear);
+        await captureRenderFrame(tester, 'duo_closed_home$name', boundaryKey: _panesBoundary);
+
+        unawaited(openChatSheet(tester.element(find.byType(HomePage)), const ChatPage()));
+        await settleRenderFrames(tester, frames: 20);
+        expect(tester.getRect(find.byType(ChatPage)), Rect.fromLTRB(0, 0, clear.right, closed.height));
+        final blur = find.descendant(of: find.byType(ChatSheetTransition), matching: find.byType(BackdropFilter));
+        expect(tester.getSize(blur.first), closed, reason: 'the page behind is soft up to the edge');
+        _expectClear(tester, clear);
+        await captureRenderFrame(tester, 'duo_closed_chat$name', boundaryKey: _panesBoundary);
+        await _closePanes(tester);
       });
     }
   });
@@ -343,6 +513,161 @@ void main() {
     await _disposeHomePage(tester);
   });
 }
+
+const _panesBoundary = ValueKey('home_panes_render');
+
+/// The real Home and Ask Omi in the real pane host. [padding] is what iOS reports as the safe area.
+Future<void> _pumpHomeInPanes(
+  WidgetTester tester, {
+  Brightness brightness = Brightness.dark,
+  Size size = const Size(466, 678),
+  EdgeInsets padding = EdgeInsets.zero,
+  List<ServerConversation>? conversations,
+}) async {
+  _stubPlugins();
+  await installCrashlyticsRecorder();
+  final insets = FakeViewPadding(left: padding.left, top: padding.top, right: padding.right, bottom: padding.bottom);
+  tester.view
+    ..physicalSize = size
+    ..devicePixelRatio = 1
+    ..padding = insets
+    ..viewPadding = insets;
+  addTearDown(tester.view.reset);
+  final palette = OmiColors.active;
+  OmiColors.active = OmiColors.forBrightness(brightness);
+  addTearDown(() => OmiColors.active = palette);
+  PackageInfo.setMockInitialValues(
+      appName: 'Omi', packageName: 'com.omi.test', version: '1', buildNumber: '1', buildSignature: '');
+  await tester.runAsync(() async {
+    await JourneyHermeticBoot.start(extraPrefs: {'onboardingCompleted': true, 'aiConsentGiven': true});
+    try {
+      await ServiceManager.init();
+    } catch (_) {}
+  });
+  addTearDown(JourneyHermeticBoot.stop);
+  final panes = OmiPanesController();
+  await JourneyHermeticBoot.pumpPage(tester,
+      page: OmiPaneHost(primary: const HomePage(), companion: (_) => const ChatPage(resting: true)),
+      providers: [
+        ..._homeProviders(),
+        ChangeNotifierProvider<ConversationProvider>(
+            create: (_) => seededHomeConversationProvider(items: conversations)),
+        ChangeNotifierProxyProvider2<AppProvider, ConversationProvider, ConversationDetailProvider>(
+          create: (_) => ConversationDetailProvider(
+            fetchConversation: (id) async => conversations?.where((c) => c.id == id).firstOrNull,
+            fetchEnabledSummaryApps: () async => [],
+            fetchSuggestedSummaryApps: (_) async => [],
+          ),
+          update: (_, apps, conversations, detail) => detail!..setProviders(apps, conversations),
+        ),
+      ],
+      appBuilder: (page) => RepaintBoundary(
+          key: _panesBoundary,
+          child: CustomPaint(
+            foregroundPainter: _SystemColumn(padding, OmiColors.active.textPrimary),
+            child: MaterialApp(
+              navigatorKey: globalNavigatorKey,
+              navigatorObservers: [panes],
+              debugShowCheckedModeBanner: false,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: const [Locale('en')],
+              theme: renderEvidenceTheme(brightness: brightness),
+              builder: (_, child) => OmiPanes(controller: panes, child: child!),
+              onGenerateRoute: (_) => omiPageRoute<void>(builder: (_) => page),
+            ),
+          )));
+  await settleRenderFrames(tester);
+}
+
+Future<void> _closePanes(WidgetTester tester) async {
+  await _disposeHomePage(tester);
+  await tester.pump(const Duration(seconds: 5));
+}
+
+/// A long title and summary, so a page that ran under the clock would show it.
+List<ServerConversation> _longConversations() {
+  final [first, ...rest] = sampleHomeConversations();
+  return [
+    ServerConversation(
+      id: first.id,
+      createdAt: first.createdAt,
+      startedAt: first.startedAt,
+      finishedAt: first.finishedAt,
+      structured: Structured(
+        'Dinner, a Mall Walk, and Everything We Still Have to Decide About the Trip Tomorrow',
+        'The group settled the morning and left the evening open. The walk starts at nine from the north '
+            'entrance, and everyone brings their own water. Dinner depends on whether the table for six is '
+            'confirmed by noon; if it is not, the second choice is the noodle place next to the station.',
+        emoji: '🍽️',
+        category: 'work',
+      ),
+      status: ConversationStatus.completed,
+    ),
+    ...rest,
+  ];
+}
+
+/// Stands in for what iOS draws over the app: island, clock and signal ring, at the places measured
+/// on an iPhone Duo. Only there to be looked at in the renders.
+class _SystemColumn extends CustomPainter {
+  const _SystemColumn(this.padding, this.color);
+
+  final EdgeInsets padding;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (padding.horizontal == 0) return;
+    final x = padding.right > 0 ? size.width - 48.5 : 48.5;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(x, 86), width: 37, height: 122), const Radius.circular(19)),
+      Paint()..color = const Color(0xFF3A3A3C),
+    );
+    final clock = TextPainter(
+      textDirection: TextDirection.ltr,
+      text: TextSpan(
+          text: '11:18',
+          style: TextStyle(fontFamily: 'SF Pro Display', fontSize: 17, fontWeight: FontWeight.w600, color: color)),
+    )..layout();
+    clock.paint(canvas, Offset(x - clock.width / 2, 170));
+    canvas.drawCircle(
+        Offset(x, 222),
+        20,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3);
+    clock.dispose();
+  }
+
+  @override
+  bool shouldRepaint(_SystemColumn oldDelegate) => oldDelegate.padding != padding || oldDelegate.color != color;
+}
+
+/// The page starts right at the top safe area, with no empty bar above it.
+void _expectNoBarOnTop(WidgetTester tester, Finder page) {
+  final tops = [for (final rect in _painted(tester, page)) rect.top];
+  expect(tops, isNotEmpty);
+  expect(tops.reduce(math.min), inInclusiveRange(MediaQuery.paddingOf(tester.element(page)).top, 50));
+}
+
+/// All text, icons and fields on screen are inside [clear].
+void _expectClear(WidgetTester tester, Rect clear) {
+  final painted = _painted(tester, find.byType(MaterialApp));
+  expect(painted.length, greaterThan(5));
+  for (final rect in painted) {
+    expect(rect.left, greaterThanOrEqualTo(clear.left), reason: '$rect');
+    expect(rect.right, lessThanOrEqualTo(clear.right), reason: '$rect');
+  }
+}
+
+/// Where the text (icons are text) under [root] is on the screen.
+List<Rect> _painted(WidgetTester tester, Finder root) => [
+      for (final element in find.descendant(of: root, matching: find.byType(RichText)).evaluate())
+        if (element.renderObject case final RenderBox box when box.hasSize && !box.size.isEmpty)
+          MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size),
+    ];
 
 const _surveyTitle = 'Why did you stop wearing your pendant?';
 final _surveyPendant = BtDevice(id: 'survey-pendant', name: 'Omi', type: DeviceType.omi, rssi: -55);
