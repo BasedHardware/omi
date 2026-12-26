@@ -177,6 +177,17 @@ class LivePreviewController extends ChangeNotifier {
   /// Packets decoded per event-loop turn before yielding.
   final int maxPacketsPerTurn;
 
+  bool get engineUnavailable => _start != null && !_start!.running;
+  bool _vendorFallbackActive = false;
+  bool get vendorFallbackActive => _vendorFallbackActive;
+
+  void enableVendorFallback() {
+    if (_phase != LivePreviewPhase.unavailable || !engineUnavailable) return;
+    _vendorFallbackActive = true;
+    _phase = LivePreviewPhase.streaming;
+    notifyListeners();
+  }
+
   LivePreviewPhase _phase = LivePreviewPhase.inactive;
   LivePreviewPhase get phase => _phase;
   bool get admitted => _phase != LivePreviewPhase.inactive;
@@ -441,6 +452,7 @@ class LivePreviewController extends ChangeNotifier {
   }
 
   void _begin(String language) {
+    _vendorFallbackActive = false;
     final generation = ++_generation;
     _language = language;
     _failedEngines.clear();
@@ -513,6 +525,7 @@ class LivePreviewController extends ChangeNotifier {
   /// Admission ended (socket closed, server revoked, reconnecting). Lines are
   /// kept so a quick re-admission within the same capture continues them.
   void revoke() {
+    _vendorFallbackActive = false;
     _grantAdmitted = false;
     // Capture in front keeps the recogniser (reliability experiment vendor_recognizer_on_opened_app).
     if (_frontAdmitted || _screenAdmitted) return;
@@ -530,6 +543,7 @@ class LivePreviewController extends ChangeNotifier {
   /// The capture ended (stop, account change, dispose): the record replaces the
   /// preview through the conversation list's normal refresh, so drop it all.
   void endCapture() {
+    _vendorFallbackActive = false;
     final hadState = _phase != LivePreviewPhase.inactive || _lines.isNotEmpty || _vendorLines.isNotEmpty;
     _grantAdmitted = false;
     _frontAdmitted = false;

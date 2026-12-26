@@ -312,12 +312,13 @@ class CaptureController extends ChangeNotifier
           microphone: _capture.readModel.phoneOwnsCapture);
   LivePreviewController? get livePreview => _localPreview.preview;
   bool get localPreviewAdmitted => _localPreview.admitted;
+  bool get liveWordsFallbackActive =>
+      localPreviewAdmitted && _localPreview.liveWordsFallbackAllowed && livePreview?.vendorFallbackActive == true;
 
   // Refusal revokes the socket grant, but setup remains available for this capture.
   bool get livePreviewNeedsSetup =>
       liveCaptureSource != null &&
-      (_localPreview.engineUnavailableForCapture ||
-          (localPreviewAdmitted && livePreview?.phase == LivePreviewPhase.unavailable));
+      (_localPreview.engineUnavailableForCapture || (localPreviewAdmitted && livePreview?.engineUnavailable == true));
 
   // Reliability experiment vendor_recognizer_on_opened_app (lib/services/live_preview/live_words_coordinator.dart).
   // Routing keeps reading [localPreviewAdmitted]; only what the screens show reads [liveWordsShown].
@@ -2749,11 +2750,27 @@ class CaptureController extends ChangeNotifier
     _mobileStandardBatch?.authorize(false);
   }
 
-  void _checkLocalPreviewEngine() => _localPreview.refuseUnavailableEngine(
-      sendControl: (reason) =>
-          _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
-      send: _sendPendantToSocket,
-      revokeJournal: () => _mobileStandardBatch?.authorize(false));
+  void _checkLocalPreviewEngine() {
+    final preview = livePreview;
+    if (!_localPreview.admitted || preview == null || preview.phase != LivePreviewPhase.unavailable) return;
+    if (_localPreview.liveWordsFallbackAllowed) {
+      if (_localPreview.reportFallbackOnce()) {
+        _socket?.sendText(jsonEncode({
+          'type': 'local_preview_engine_unavailable',
+          'reason': preview.selected!.reason.wireName,
+          'fallback': 'live_words',
+        }));
+      }
+      preview.enableVendorFallback();
+      notifyListeners();
+      return;
+    }
+    _localPreview.refuseUnavailableEngine(
+        sendControl: (reason) =>
+            _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
+        send: _sendPendantToSocket,
+        revokeJournal: () => _mobileStandardBatch?.authorize(false));
+  }
 
   /// The pendant sender while a transcription socket is still connected.
   void Function(HeldPendantFrame frame)? get _openSocketSender =>
@@ -4267,6 +4284,8 @@ class CaptureController extends ChangeNotifier
         // preview model installed; absent/false is today's cloud transcript.
         final localPreview = _localPreview.verdict(
           granted: event.localPreview,
+          ready: event.status == 'ready',
+          liveWordsFallback: event.liveWordsFallback && !_capture.readModel.phoneOwnsCapture,
           socketDeclared: _socket?.localPreview == true,
           // A refusal streams the held frames, in order, before any new one.
           send: _sendPendantToSocket,

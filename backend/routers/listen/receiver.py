@@ -2481,7 +2481,7 @@ class ListenReceiver(ReplayFilterMixin):
                 state.first_audio_byte_timestamp = custom_stt_clock_origin(segments, time.time())
             self._enqueue_stt_segments(segments, provider=provider or 'custom')
         elif kind == 'local_preview_engine_unavailable':
-            if rescind_local_preview(self.host, payload):
+            if rescind_local_preview(self.host, payload) and not self.host.local_preview_batch:
                 restore_non_preview_path(self)
                 attach_watched_stream(self)
         elif kind == 'speaker_assigned':
@@ -2516,6 +2516,9 @@ class ListenReceiver(ReplayFilterMixin):
                         status='mobile_batch_admission',
                         mobile_standard_batch=local_preview,
                         local_preview=True if local_preview else None,
+                        live_words_fallback=(
+                            True if local_preview and getattr(self.host, 'live_words_fallback', False) else None
+                        ),
                         end_silence_seconds=capture_end_silence_seconds(),
                     )
                 )

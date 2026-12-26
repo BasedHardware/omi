@@ -60,6 +60,15 @@ ADMITTED = LocalPreviewOutcome.ADMITTED.value
 REASONS = frozenset(outcome.value for outcome in LocalPreviewOutcome) - {LocalPreviewOutcome.UNKNOWN.value}
 
 
+def display_only_live_words_fallback_enabled() -> bool:
+    return os.getenv('DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED', 'true').strip().lower() not in {
+        'false',
+        '0',
+        'off',
+        'no',
+    }
+
+
 def local_preview_reason(host) -> str:
     """Why this session does or does not run the local-preview lane."""
 
@@ -104,6 +113,11 @@ def admit_local_preview(host) -> bool:
         logger.warning('Local preview admission failed type=%s', type(error).__name__)
         reason = 'policy_error'
     host.local_preview_batch = reason == ADMITTED
+    host.live_words_fallback = (
+        host.local_preview_batch
+        and not getattr(host, 'server_batch_byok', False)
+        and display_only_live_words_fallback_enabled()
+    )
     host._local_preview_pinned = True
     try:
         platform = getattr(getattr(host, 'client_device_context', None), 'platform', None)
@@ -141,7 +155,7 @@ def note_deferred_stream_closed(receiver) -> None:
 
 
 def rescind_local_preview(host, payload) -> bool:
-    """Count once per granted socket and revoke one-way, including lease renewal."""
+    """Count once per granted socket and keep the lease for negotiated display-only words."""
     if (
         not getattr(host.request, 'local_preview', False)
         or not getattr(host, 'local_preview_batch', False)
@@ -163,6 +177,8 @@ def rescind_local_preview(host, payload) -> bool:
         ).inc()
     except Exception:
         pass  # Telemetry never interrupts capture.
+    if getattr(host, 'live_words_fallback', False) and payload.get('fallback') == 'live_words':
+        return True
     if os.getenv('LOCAL_PREVIEW_ENGINE_RESCIND_ENABLED', 'true').strip().lower() in {'false', '0', 'off', 'no'}:
         return False
     revoke_local_preview(host, reason='engine_error')
@@ -172,6 +188,7 @@ def rescind_local_preview(host, payload) -> bool:
 def revoke_local_preview(host, *, reason: str) -> None:
     """Share the one-way state transition for engine failure and lease revocation."""
     host.local_preview_batch = False
+    host.live_words_fallback = False
     host._local_preview_pinned = True
     host.request = replace(host.request, local_preview=False)
     host._local_preview_engine_rescinded = True

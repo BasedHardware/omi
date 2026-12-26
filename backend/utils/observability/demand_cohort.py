@@ -51,6 +51,14 @@ SONIOX_CONNECTED = Counter(
     'Wall seconds a Soniox real-time websocket was open (the vendor bills this, keepalive silence included)',
     ['provider', 'demand_cohort', 'origin', 'visibility', 'fallback_reason'],
 )
+# One fixed label set outside the listen custody matrix. Avoid pre-seeding impossible combinations.
+DISPLAY_ONLY_CONNECTED = SONIOX_CONNECTED.labels(
+    provider='soniox',
+    demand_cohort='live_words_fallback',
+    origin='initial',
+    visibility='visible',
+    fallback_reason='display_only',
+)
 BATCH_WIRE_AUDIO = Counter(
     'omi_batch_live_stt_provider_wire_audio_seconds_total',
     'Successful paid transport PCM seconds including replay, pinned to batch preview admission',

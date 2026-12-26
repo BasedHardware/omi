@@ -200,6 +200,17 @@ class LocalPreviewAdmission {
   bool _engineUnavailableForCapture = false;
   bool get engineUnavailableForCapture => _engineUnavailableForCapture;
 
+  // A reconnect can remove the offer, but cannot opt an older recording in.
+  bool liveWordsFallbackAllowed = false;
+  bool? _captureFallback;
+  bool _reportedFallback = false;
+
+  bool reportFallbackOnce() {
+    if (_reportedFallback) return false;
+    _reportedFallback = true;
+    return true;
+  }
+
   void refuseEngineForCapture({
     required void Function() sendControl,
     required void Function(HeldPendantFrame frame) send,
@@ -288,6 +299,7 @@ class LocalPreviewAdmission {
   void _set(bool value) {
     final changed = admitted != value;
     admitted = value;
+    if (!value) liveWordsFallbackAllowed = false;
     if (changed) onChanged();
     final live = preview;
     if (live == null) return;
@@ -322,6 +334,8 @@ class LocalPreviewAdmission {
   /// refusal [send]s every held frame, in order, before this returns.
   bool verdict({
     required bool granted,
+    bool ready = false,
+    bool liveWordsFallback = false,
     required bool socketDeclared,
     required void Function(HeldPendantFrame frame) send,
   }) {
@@ -330,6 +344,10 @@ class LocalPreviewAdmission {
     _cancelDeadline();
     final effective =
         granted && socketDeclared && preview != null && !_refusedForSocket && !engineUnavailableForCapture;
+    if (ready && _verdictPendingSince != null) {
+      _captureFallback ??= effective && liveWordsFallback;
+      liveWordsFallbackAllowed = effective && liveWordsFallback && _captureFallback!;
+    }
     _report(effective ? LocalPreviewVerdictOutcome.granted : LocalPreviewVerdictOutcome.refused);
     _verdictPendingSince = null;
     if (effective) {
@@ -400,6 +418,9 @@ class LocalPreviewAdmission {
     }
     admitted = false;
     _engineUnavailableForCapture = false;
+    liveWordsFallbackAllowed = false;
+    _captureFallback = null;
+    _reportedFallback = false;
     _verdictPendingSince = null;
     _held.clear();
     preview?.endCapture();

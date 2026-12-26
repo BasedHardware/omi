@@ -1186,6 +1186,7 @@ class ListenSessionRuntime:
                 idle_heartbeat=idle_heartbeat,
                 mobile_standard_batch=local_preview,
                 local_preview=True if local_preview else None,
+                live_words_fallback=True if local_preview and getattr(self, 'live_words_fallback', False) else None,
                 server_batch_only=True if getattr(self, 'server_batch_only', False) else None,
             )
         serving = self.receiver._serving_provider()
@@ -1197,6 +1198,7 @@ class ListenSessionRuntime:
             provider=serving,
             mobile_standard_batch=local_preview,
             local_preview=True if local_preview else None,
+            live_words_fallback=True if local_preview and getattr(self, 'live_words_fallback', False) else None,
             reason=f'fallback_from_{selected}' if fell_back else None,
         )
 
