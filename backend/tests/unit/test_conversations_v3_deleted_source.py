@@ -151,17 +151,20 @@ def test_a_redirect_on_the_source_is_not_owner_deletion(strict):
     assert policy.OWNER_DELETED not in strict.rows[R] and not policy.builder_eligible(strict.rows[R])
 
 
-def test_a_merge_takes_in_what_its_donor_had(deleted, monkeypatch):
+@pytest.fixture
+def unlinked(deleted, monkeypatch):
     monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(memories, 'linked_conversation_ids', lambda *_args, **_kwargs: set())
+
+
+def test_a_merge_takes_in_what_its_donor_had(deleted, unlinked):
     deleted.rows[CARD], deleted.rows[NEW] = card(), card(id='n', v3_recording_ids=['older'])
     commit(deleted, card(id='n', v3_recording_ids=['older', 'r'], _v3_absorbed=['c']))
     assert deleted.rows[CARD]['sync_merged_into'] == 'n' and policy.OWNER_DELETED not in deleted.rows[R]
 
 
 @pytest.mark.parametrize('how', [dict(remove=['c']), dict(retire={'c': {'sync_merged_into': 'n', 'deleted': True}})])
-def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, monkeypatch, how):
-    monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *_args, **_kwargs: False)
-    monkeypatch.setattr(memories, 'linked_conversation_ids', lambda *_args, **_kwargs: set())
+def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, unlinked, how):
     deleted.rows[CARD] = card(backfilled=True)
     commit(deleted, card(id='n', backfilled=True), key='backfill-builder', **how)
     assert deleted.rows.get(CARD, {'deleted': True})['deleted'] and policy.OWNER_DELETED not in deleted.rows[R]
@@ -169,11 +172,9 @@ def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, monkeypatch, 
 
 @pytest.mark.parametrize('written_only', [False, True])
 @pytest.mark.parametrize('batch_reads', ['on', 'off'])
-def test_deleted_copy_cannot_pass_deleted_source_to_rebuild(deleted, monkeypatch, written_only, batch_reads):
+def test_deleted_copy_cannot_pass_deleted_source_to_rebuild(deleted, unlinked, monkeypatch, written_only, batch_reads):
     monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', batch_reads)
     monkeypatch.setattr(store, 'experiment', lambda flag, uid: written_only)
-    monkeypatch.setattr(store, 'merge_donors_have_tasks', lambda *_args, **_kwargs: False)
-    monkeypatch.setattr(memories, 'linked_conversation_ids', lambda *_args, **_kwargs: set())
     deleted.rows[CARD] = card(backfilled=True)
     deleted.rows[MARKER[:-1] + ('c',)] = {'client_session_id': 's'}
     with pytest.raises(Conflict, match='^target_deleted$'):
