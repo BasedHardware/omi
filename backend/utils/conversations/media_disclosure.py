@@ -38,20 +38,36 @@ PAIRING_FIELDS = (
 _RELEASE_TIME = timedelta(minutes=10)
 
 
-def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = None, strict: bool = False) -> bool:
-    """Old untrusted captures may predate the stored quarantine marker. ``strict`` raises a failed read."""
+def pairing_allows(
+    uid: str,
+    row: dict[str, Any],
+    *,
+    firestore_client: Any = None,
+    strict: bool = False,
+    anchors: dict[str, datetime | None] | None = None,
+) -> bool:
+    """Old untrusted captures may predate the stored quarantine marker. ``strict`` raises a failed read.
+
+    ``anchors`` remembers when a device was paired, for a caller that checks many rows of one account.
+    """
     if pairing.is_pre_pairing_quarantined(row):
         return False
     if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end') or pairing.is_opened(row):
         return True
     try:
-        anchor = pairing.resolve_pairing_anchor(
-            uid,
-            recordings=[row],
-            device_key=row.get("client_device_id"),
-            firestore_client=firestore_client,
-            strict=strict,
-        )
+        device = str([row.get(key) for key in ('client_device_id', 'device_key', 'capture_device_key')])
+        if anchors is None or device not in anchors:
+            anchor = pairing.resolve_pairing_anchor(
+                uid,
+                recordings=[row],
+                device_key=row.get("client_device_id"),
+                firestore_client=firestore_client,
+                strict=strict,
+            )
+            if anchors is not None:
+                anchors[device] = anchor
+        else:
+            anchor = anchors[device]
         if anchor is None or not any(pairing.utc_datetime(row.get(key)) for key in ('started_at', 'finished_at')):
             return False
         if row.get('v3_derived'):

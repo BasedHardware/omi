@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/usercontent"
@@ -37,6 +38,8 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 	b.setDoc(t, owner+"conversations/hidden", map[string]any{"deleted": true})
 	b.setDoc(t, owner+"conversations/early", map[string]any{"pre_pairing_quarantined": true})
 	b.setDoc(t, owner+"conversations/early-reason", map[string]any{"home_hidden_reason": "pre_account_untrusted_capture"})
+	b.setDoc(t, owner+"conversations/early-merged", map[string]any{"pre_pairing_quarantined": true, "sync_merged_into": "kept"})
+	b.setDoc(t, owner+"conversations/off-home", map[string]any{"home_hidden": true, "home_hidden_reason": "another"})
 	b.setDoc(t, "users/other/conversations/erased", map[string]any{"id": "erased"})
 	for source, into := range map[string]string{"twice": "redirected", "to-gone": "gone", "to-early": "early", "to-erased": "erased"} {
 		b.setDoc(t, owner+"conversations/"+source, map[string]any{"deleted": true, "sync_merged_into": into})
@@ -87,6 +90,9 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 		"merged twice":               {list("highlights", "conversation_ids", []any{"twice"}), 200},
 		"merged, then deleted":       {list("highlights", "conversation_ids", []any{"to-gone"}), 404},
 		"merged, then erased":        {list("highlights", "conversation_ids", []any{"to-erased"}), 404},
+		"an early one, merged on":    {list("earlier_recap_refs", "id", "early-merged"), 404},
+		"early behind a recap":       {list("earlier_recap_refs", "id", "to-early"), 404},
+		"hidden from Home only":      {list("earlier_recap_refs", "id", "off-home"), 200},
 		"merged, with a marker":      {list("highlights", "conversation_ids", []any{"merged"}), 404},
 		"one of several highlights":  {list("highlights", "conversation_ids", []any{"kept"}, []any{"kept", "gone"}), 404},
 		"one of several tasks":       {list("action_items", "source_conversation_id", "kept", "gone"), 404},
@@ -95,6 +101,28 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 		"a private question":         {list("unresolved_questions", "conversation_id", "gone"), 404},
 		"a private location":         {list("locations", "conversation_id", "gone"), 404},
 		"a private reference":        {list("conversation_refs", "id", "gone"), 404},
+		"behind an earlier recap":    {list("earlier_recap_refs", "id", "gone"), 404},
+		// Earlier sources that can't be read, as in test_shared_recap_deleted_source.py.
+		"earlier: nothing":           {map[string]any{"earlier_recap_refs": nil}, 200},
+		"earlier: empty":             {map[string]any{"earlier_recap_refs": []any{}}, 200},
+		"earlier: no text":           {map[string]any{"earlier_recap_refs": ""}, 503},
+		"earlier: a name":            {map[string]any{"earlier_recap_refs": "kept"}, 503},
+		"earlier: a number":          {map[string]any{"earlier_recap_refs": 7}, 503},
+		"earlier: false":             {map[string]any{"earlier_recap_refs": false}, 503},
+		"earlier: an empty map":      {map[string]any{"earlier_recap_refs": map[string]any{}}, 503},
+		"earlier: a map":             {map[string]any{"earlier_recap_refs": map[string]any{"id": "kept"}}, 503},
+		"earlier: names":             {map[string]any{"earlier_recap_refs": []any{"kept"}}, 503},
+		"earlier: a null entry":      {map[string]any{"earlier_recap_refs": []any{nil}}, 503},
+		"earlier: an empty entry":    {map[string]any{"earlier_recap_refs": []any{map[string]any{}}}, 503},
+		"earlier: a null id":         {list("earlier_recap_refs", "id", nil), 503},
+		"earlier: an empty id":       {list("earlier_recap_refs", "id", ""), 503},
+		"earlier: a number as id":    {list("earlier_recap_refs", "id", 7), 503},
+		"earlier: a list as id":      {list("earlier_recap_refs", "id", []any{"kept"}), 503},
+		"earlier: a path as id":      {list("earlier_recap_refs", "id", "a/b"), 503},
+		"earlier: dots as id":        {list("earlier_recap_refs", "id", ".."), 503},
+		"earlier: a reserved id":     {list("earlier_recap_refs", "id", "__kept__"), 503},
+		"earlier: a long id":         {list("earlier_recap_refs", "id", "kept", strings.Repeat("x", 1501)), 503},
+		"earlier: private":           {map[string]any{"visibility": "private", "earlier_recap_refs": 7}, 404},
 		"a list in place of one id":  {list("locations", "conversation_id", []any{"gone"}), 404},
 		"private, unreadable marker": {map[string]any{"visibility": "private", "conversation_refs": []any{map[string]any{"id": "a/b"}}}, 404},
 		"hidden, unreadable marker":  {map[string]any{"hidden": true, "conversation_refs": []any{map[string]any{"id": "a/b"}}}, 404},

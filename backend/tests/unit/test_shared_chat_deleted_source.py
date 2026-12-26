@@ -262,8 +262,16 @@ def test_a_merged_source_follows_the_conversation_it_became(store, open_link):
         {'deleted': True, 'sync_merged_into': 'erased'},
         {'pre_pairing_quarantined': True},
         {'home_hidden_reason': 'pre_account_untrusted_capture'},
+        {'pre_pairing_quarantined': True, 'sync_merged_into': 'live'},
     ],
-    ids=['erased-by-a-manual-merge', 'hidden', 'merged-into-an-erased-one', 'early', 'early-by-its-reason'],
+    ids=[
+        'erased-by-a-manual-merge',
+        'hidden',
+        'merged-into-an-erased-one',
+        'early',
+        'early-by-its-reason',
+        'early-and-merged-on',
+    ],
 )
 def test_a_source_that_is_gone_without_a_marker_closes_the_link(store, open_link, row):
     if row:

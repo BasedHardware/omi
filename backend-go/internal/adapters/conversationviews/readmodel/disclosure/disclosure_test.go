@@ -13,6 +13,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/readmodeltest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const owner = "synthetic-uid-1"
@@ -235,12 +236,12 @@ func TestPairingUnknown(t *testing.T) {
 func TestInstant(t *testing.T) {
 	want := time.Date(2026, 12, 1, 10, 0, 0, 250000000, time.UTC)
 	for _, v := range []any{want, "2026-12-01T10:00:00.250000+00:00", " 2026-12-01 10:00:00.25Z ", "2026-12-01T12:00:00.250+02:00", "2026-12-01T10:00:00.250000", 1796119200.25} {
-		if at, ok := instant(v); !ok || !at.Equal(want) {
+		if at, ok := playback.StoredInstant(v); !ok || !at.Equal(want) {
 			t.Errorf("%v: %v, %v", v, at, ok)
 		}
 	}
 	for _, v := range []any{nil, "", "soon", true, int64(0), -1.5, 1e18, []any{}} {
-		if at, ok := instant(v); ok {
+		if at, ok := playback.StoredInstant(v); ok {
 			t.Errorf("%v read as %v", v, at)
 		}
 	}

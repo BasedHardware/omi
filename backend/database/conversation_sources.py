@@ -5,11 +5,13 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
+from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
-from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined
+from database.public_sources import any_hidden, names_a_document
 
 T = TypeVar('T')
+# The conversations behind the earlier recaps a recap was written from.
+EARLIER_RECAP_REFS = 'earlier_recap_refs'
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
 _TOOL_IDS = re.compile(
@@ -77,12 +79,6 @@ def _public_sources(row):
                 yield _field(entry, 'sourceID')
 
 
-def names_a_document(key: str) -> bool:
-    """Firestore refuses to look up any other id, so it names no conversation."""
-    refused = re.fullmatch(r'\.\.?|__.*__|.*[/\ud800-\udfff].*', key, re.S)
-    return not refused and 0 < len(key.encode()) <= 1500
-
-
 def _tool_call_ids(row):
     """Ids a Mac tool call mentions. Some belong to a memory or a task."""
     for container in _block_containers(row):
@@ -121,7 +117,18 @@ def memory_conversation_ids(row):
                 yield from _evidence_sources(evidence)
 
 
+def _earlier_recap_ids(row) -> list:
+    """The ids in a list of ``{'id': <document id>}``. Anything else in the field gives None."""
+    refs = row.get(EARLIER_RECAP_REFS)
+    if refs is None:
+        return []
+    if not isinstance(refs, list):
+        return [None]
+    return [ref.get('id') if isinstance(ref, Mapping) else None for ref in refs]
+
+
 def _summary_sources(row):
+    yield from _earlier_recap_ids(row)
     for field in (
         'conversation_refs',
         'highlights',
@@ -191,41 +198,12 @@ class SourceRemoved(LookupError):
     """A message refers to a conversation its owner has deleted."""
 
 
-def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -> bool:
-    """Whether a conversation behind a public answer is gone, by its own marker or through a merge.
-
-    A merge removes a source or points it at the merged conversation, and marks neither. An id a tool
-    call only mentions may not be a conversation, so its missing row proves nothing.
-    """
-    conversations = client.collection('users').document(uid).collection('conversations')
-    required, ids, seen = set(named), named | mentioned, set()
-    while ids:
-        if deleted_ids(uid, ids, client=client):
-            return True
-        seen |= ids
-        merged_into = set()
-        refs = [conversations.document(key) for key in ids]
-        rows = client.get_all(
-            refs,
-            field_paths=['deleted', 'sync_merged_into', QUARANTINE_FIELD, 'home_hidden_reason'],
-            timeout=BATCH_READ_SECONDS,
-            retry=FIRESTORE_NO_RETRY,
-        )
-        for doc in rows:
-            row = (doc.to_dict() if doc.exists else None) or {}
-            if row.get('sync_merged_into'):
-                merged_into.add(row['sync_merged_into'])
-            elif row.get('deleted') or is_pre_pairing_quarantined(row) or (not doc.exists and doc.id in required):
-                return True
-        required |= merged_into
-        ids = merged_into - seen
-    return False
-
-
 def shared_summary_source_gone(uid: str, row: dict, *, client) -> bool:
-    """A recap mixes every source in its text, so one that is gone closes the public link."""
+    """A recap mixes every source in its text, so one that is gone or untrusted closes the public link."""
+    if not all(isinstance(key, str) and names_a_document(key) for key in _earlier_recap_ids(row)):
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable')
     named = {key for key in _summary_sources(row) if isinstance(key, str) and names_a_document(key)}
-    return _source_removed(uid, named, set(), client=client)
+    return any_hidden(uid, named, set(), client=client)
 
 
 def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False, budget=None) -> set[str]:
@@ -236,7 +214,7 @@ def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool 
         ids.update(key for msg in messages for key in _public_sources(msg) if isinstance(key, str))
         named = {key for key in ids if names_a_document(key)}
         mentioned = {key for msg in messages for key in _tool_call_ids(msg) if names_a_document(key)}
-        if _source_removed(uid, named, mentioned, client=client):
+        if any_hidden(uid, named, mentioned, client=client):
             # The text can quote the source, so removing the reference is not enough for a stranger.
             raise SourceRemoved()
     elif ids:

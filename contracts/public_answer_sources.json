@@ -1,0 +1,1001 @@
+{
+  "about": "Public answers that name the conversation 'source'. shown: whether the text may be opened. OWNER stands for the account. Read by test_public_answer_sources.py and TestSharedFollowsWhatIsBehindASource (Go).",
+  "cases": {
+    "merged in by sync": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        },
+        "donor": {
+          "deleted": true,
+          "sync_merged_into": "source"
+        }
+      }
+    },
+    "merged in twice": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "first",
+            "donor"
+          ]
+        },
+        "first": {
+          "deleted": true,
+          "sync_merged_into": "donor"
+        },
+        "donor": {
+          "deleted": true,
+          "sync_merged_into": "source"
+        }
+      }
+    },
+    "merged in by hand": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "external_data": {
+            "merge_metadata": {
+              "source_conversation_ids": [
+                "one",
+                "two"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "merged in by hand, with markers that name it": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "external_data": {
+            "merge_metadata": {
+              "source_conversation_ids": [
+                "one",
+                "two"
+              ]
+            }
+          }
+        },
+        "one": {
+          "deleted": true,
+          "sync_merged_into": "source"
+        }
+      },
+      "deleted_conversations": {
+        "one": {
+          "sync_merged_into": "source"
+        },
+        "two": {
+          "sync_merged_into": "source"
+        }
+      }
+    },
+    "merged by sync, then by hand": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "external_data": {
+            "merge_metadata": {
+              "source_conversation_ids": [
+                "mid",
+                "two"
+              ],
+              "earlier_source_ids": [
+                "first"
+              ]
+            }
+          }
+        },
+        "first": {
+          "deleted": true,
+          "sync_merged_into": "mid"
+        }
+      },
+      "deleted_conversations": {
+        "mid": {
+          "sync_merged_into": "source"
+        }
+      }
+    },
+    "two paths to one conversation": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "deleted": true,
+          "sync_merged_into": "left"
+        },
+        "left": {
+          "deleted": true,
+          "sync_merged_into": "end"
+        },
+        "right": {
+          "deleted": true,
+          "sync_merged_into": "end"
+        },
+        "end": {
+          "sync_merged_from": [
+            "source",
+            "left",
+            "right"
+          ]
+        }
+      }
+    },
+    "a card and its recording": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        },
+        "piece": {
+          "recording": true
+        }
+      }
+    },
+    "a card whose recording moved": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        },
+        "piece": {
+          "deleted": true,
+          "sync_merged_into": "whole",
+          "recording": true
+        },
+        "whole": {
+          "recording": true,
+          "sync_merged_from": [
+            "piece"
+          ]
+        }
+      }
+    },
+    "a card whose recording is not stored": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        }
+      }
+    },
+    "empty lists": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [],
+          "v3_recording_ids": [],
+          "external_data": {
+            "merge_metadata": {}
+          }
+        }
+      }
+    },
+    "an early one was merged in": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        },
+        "donor": {
+          "deleted": true,
+          "sync_merged_into": "source",
+          "pre_pairing_quarantined": true
+        }
+      }
+    },
+    "an early one under a hold was merged in": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        },
+        "donor": {
+          "deleted": true,
+          "sync_merged_into": "source",
+          "pre_pairing_quarantine_hold": true,
+          "home_hidden_reason": "pre_account_untrusted_capture"
+        }
+      }
+    },
+    "a deleted one was merged in": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        },
+        "donor": {
+          "deleted": true,
+          "sync_merged_into": "source"
+        }
+      },
+      "deleted_conversations": {
+        "donor": {
+          "id": "donor"
+        }
+      }
+    },
+    "a deleted one was merged in by hand": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "external_data": {
+            "merge_metadata": {
+              "source_conversation_ids": [
+                "one",
+                "two"
+              ]
+            }
+          }
+        }
+      },
+      "deleted_conversations": {
+        "two": {
+          "id": "two"
+        }
+      }
+    },
+    "a marker that names another conversation": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "external_data": {
+            "merge_metadata": {
+              "source_conversation_ids": [
+                "one",
+                "two"
+              ]
+            }
+          }
+        },
+        "other": {}
+      },
+      "deleted_conversations": {
+        "two": {
+          "sync_merged_into": "other"
+        }
+      }
+    },
+    "a hidden one was merged in": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        },
+        "donor": {
+          "deleted": true
+        }
+      }
+    },
+    "the source of an earlier merge is early": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "external_data": {
+            "merge_metadata": {
+              "source_conversation_ids": [
+                "mid",
+                "two"
+              ],
+              "earlier_source_ids": [
+                "first"
+              ]
+            }
+          }
+        },
+        "first": {
+          "deleted": true,
+          "sync_merged_into": "mid",
+          "pre_pairing_quarantined": true
+        }
+      }
+    },
+    "behind the one it was merged into": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "deleted": true,
+          "sync_merged_into": "end"
+        },
+        "end": {
+          "sync_merged_from": [
+            "source",
+            "donor"
+          ]
+        },
+        "donor": {
+          "deleted": true,
+          "sync_merged_into": "end",
+          "pre_pairing_quarantined": true
+        }
+      }
+    },
+    "behind one that was merged in": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        },
+        "donor": {
+          "deleted": true,
+          "sync_merged_into": "source",
+          "sync_merged_from": [
+            "first"
+          ]
+        },
+        "first": {
+          "deleted": true,
+          "sync_merged_into": "donor",
+          "pre_pairing_quarantined": true
+        }
+      }
+    },
+    "a card with an early recording": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        },
+        "piece": {
+          "recording": true,
+          "pre_pairing_quarantined": true
+        }
+      }
+    },
+    "a card with a deleted recording": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        },
+        "piece": {
+          "recording": true
+        }
+      },
+      "deleted_conversations": {
+        "piece": {
+          "id": "piece"
+        }
+      }
+    },
+    "a card with a hidden recording": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        },
+        "piece": {
+          "recording": true,
+          "deleted": true
+        }
+      }
+    },
+    "a card whose recording was erased": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        },
+        "piece": {
+          "recording": true,
+          "v3_audio_erased": true
+        }
+      }
+    },
+    "a card whose recording is being erased": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        },
+        "piece": {
+          "recording": true,
+          "v3_audio_purge_pending": true
+        }
+      }
+    },
+    "a card whose recording moved to one that is gone": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        },
+        "piece": {
+          "deleted": true,
+          "sync_merged_into": "whole",
+          "recording": true
+        }
+      }
+    },
+    "a card whose recording moved to an early one": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        },
+        "piece": {
+          "deleted": true,
+          "sync_merged_into": "whole",
+          "recording": true
+        },
+        "whole": {
+          "recording": true,
+          "pre_pairing_quarantined": true
+        }
+      }
+    },
+    "a list that names nothing": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "a/b"
+          ]
+        }
+      }
+    },
+    "a list that is none": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "v3_recording_ids": "piece"
+        }
+      }
+    },
+    "from before the pairing, without a mark": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00"
+        }
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00"
+      }
+    },
+    "from before the pairing, merged on": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "deleted": true,
+          "sync_merged_into": "end",
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00"
+        },
+        "end": {}
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00"
+      }
+    },
+    "from before the pairing, merged in": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "donor"
+          ]
+        },
+        "donor": {
+          "deleted": true,
+          "sync_merged_into": "source",
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00"
+        }
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00"
+      }
+    },
+    "a recording from before the pairing": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "v3_derived": true,
+          "v3_recording_ids": [
+            "piece"
+          ]
+        },
+        "piece": {
+          "recording": true,
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00"
+        }
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00"
+      }
+    },
+    "untrusted and without a time": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "capture_time_trust": "untrusted"
+        }
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00"
+      }
+    },
+    "from after the pairing": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-23T10:00:00+00:00",
+          "finished_at": "2026-12-23T10:05:00+00:00"
+        }
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00"
+      }
+    },
+    "a trusted time from before the pairing": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "capture_time_trust": "trusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00"
+        }
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00"
+      }
+    },
+    "opened by Support": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00",
+          "early_recording_opened": true
+        }
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00"
+      }
+    },
+    "ended by hand": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00",
+          "manual_end": true
+        }
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00"
+      }
+    },
+    "its own device was paired earlier": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00",
+          "client_device_id": "a-device"
+        }
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00",
+        "paired_pendants": {
+          "a-device": {
+            "first_paired_at": "2026-12-20T00:00:00+00:00"
+          }
+        }
+      }
+    },
+    "only another device was paired earlier": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00",
+          "client_device_id": "a-device"
+        }
+      },
+      "user": {
+        "paired_pendants": {
+          "a-device": {
+            "first_paired_at": "2026-12-22T00:00:00+00:00"
+          },
+          "b-device": {
+            "first_paired_at": "2026-12-20T00:00:00+00:00"
+          }
+        }
+      }
+    },
+    "one device was paired earlier, the other not": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00",
+          "client_device_id": "a-device",
+          "sync_merged_from": [
+            "donor"
+          ]
+        },
+        "donor": {
+          "deleted": true,
+          "sync_merged_into": "source",
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T10:00:00+00:00",
+          "finished_at": "2026-12-21T10:05:00+00:00",
+          "client_device_id": "b-device"
+        }
+      },
+      "user": {
+        "paired_pendants": {
+          "a-device": {
+            "first_paired_at": "2026-12-20T00:00:00+00:00"
+          },
+          "b-device": {
+            "first_paired_at": "2026-12-22T00:00:00+00:00"
+          }
+        }
+      }
+    },
+    "a few minutes before the pairing": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "capture_time_trust": "untrusted",
+          "started_at": "2026-12-21T23:50:00+00:00",
+          "finished_at": "2026-12-21T23:55:00+00:00"
+        }
+      },
+      "user": {
+        "first_pairing_seen_at": "2026-12-22T00:00:00+00:00"
+      }
+    },
+    "merged into nothing readable, not deleted": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_into": "a/b"
+        }
+      }
+    },
+    "merged into a number": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_into": 7
+        }
+      }
+    },
+    "merged into itself": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "deleted": true,
+          "sync_merged_into": "source"
+        }
+      }
+    },
+    "merged in a circle": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "deleted": true,
+          "sync_merged_into": "other"
+        },
+        "other": {
+          "deleted": true,
+          "sync_merged_into": "source"
+        }
+      }
+    },
+    "a circle further on": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "deleted": true,
+          "sync_merged_into": "a"
+        },
+        "a": {
+          "deleted": true,
+          "sync_merged_into": "b"
+        },
+        "b": {
+          "deleted": true,
+          "sync_merged_into": "a"
+        }
+      }
+    },
+    "merged into nothing readable": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "deleted": true,
+          "sync_merged_into": true
+        }
+      }
+    },
+    "merged in from a circle": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "sync_merged_from": [
+            "a",
+            "b"
+          ]
+        },
+        "a": {
+          "deleted": true,
+          "sync_merged_into": "b"
+        },
+        "b": {
+          "deleted": true,
+          "sync_merged_into": "a"
+        }
+      }
+    },
+    "a chain that is too long": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "deleted": true,
+          "sync_merged_into": "n0"
+        },
+        "n0": {
+          "deleted": true,
+          "sync_merged_into": "n1"
+        },
+        "n1": {
+          "deleted": true,
+          "sync_merged_into": "n2"
+        },
+        "n2": {
+          "deleted": true,
+          "sync_merged_into": "n3"
+        },
+        "n3": {
+          "deleted": true,
+          "sync_merged_into": "n4"
+        },
+        "n4": {
+          "deleted": true,
+          "sync_merged_into": "n5"
+        },
+        "n5": {
+          "deleted": true,
+          "sync_merged_into": "n6"
+        },
+        "n6": {
+          "deleted": true,
+          "sync_merged_into": "n7"
+        },
+        "n7": {
+          "deleted": true,
+          "sync_merged_into": "n8"
+        },
+        "n8": {
+          "deleted": true,
+          "sync_merged_into": "n9"
+        },
+        "n9": {
+          "deleted": true,
+          "sync_merged_into": "n10"
+        },
+        "n10": {
+          "deleted": true,
+          "sync_merged_into": "n11"
+        },
+        "n11": {
+          "deleted": true,
+          "sync_merged_into": "n12"
+        },
+        "n12": {
+          "deleted": true,
+          "sync_merged_into": "n13"
+        },
+        "n13": {
+          "deleted": true,
+          "sync_merged_into": "n14"
+        },
+        "n14": {
+          "deleted": true,
+          "sync_merged_into": "n15"
+        },
+        "n15": {
+          "deleted": true,
+          "sync_merged_into": "n16"
+        },
+        "n16": {
+          "deleted": true,
+          "sync_merged_into": "n17"
+        },
+        "n17": {
+          "deleted": true,
+          "sync_merged_into": "n18"
+        },
+        "n18": {
+          "deleted": true,
+          "sync_merged_into": "n19"
+        },
+        "n19": {
+          "deleted": true,
+          "sync_merged_into": "n20"
+        },
+        "n20": {
+          "deleted": true,
+          "sync_merged_into": "n21"
+        },
+        "n21": {
+          "deleted": true,
+          "sync_merged_into": "n22"
+        },
+        "n22": {
+          "deleted": true,
+          "sync_merged_into": "n23"
+        },
+        "n23": {
+          "deleted": true,
+          "sync_merged_into": "n24"
+        },
+        "n24": {
+          "deleted": true,
+          "sync_merged_into": "n25"
+        },
+        "n25": {
+          "deleted": true,
+          "sync_merged_into": "n26"
+        },
+        "n26": {
+          "deleted": true,
+          "sync_merged_into": "n27"
+        },
+        "n27": {
+          "deleted": true,
+          "sync_merged_into": "n28"
+        },
+        "n28": {
+          "deleted": true,
+          "sync_merged_into": "n29"
+        },
+        "n29": {
+          "deleted": true,
+          "sync_merged_into": "n30"
+        },
+        "n30": {
+          "deleted": true,
+          "sync_merged_into": "n31"
+        },
+        "n31": {
+          "deleted": true,
+          "sync_merged_into": "n32"
+        },
+        "n32": {
+          "deleted": true,
+          "sync_merged_into": "n33"
+        },
+        "n33": {
+          "deleted": true,
+          "sync_merged_into": "n34"
+        },
+        "n34": {
+          "deleted": true,
+          "sync_merged_into": "n35"
+        },
+        "n35": {
+          "deleted": true,
+          "sync_merged_into": "n36"
+        },
+        "n36": {
+          "deleted": true,
+          "sync_merged_into": "n37"
+        },
+        "n37": {
+          "deleted": true,
+          "sync_merged_into": "n38"
+        },
+        "n38": {
+          "deleted": true,
+          "sync_merged_into": "n39"
+        },
+        "n39": {
+          "deleted": true,
+          "sync_merged_into": "n40"
+        },
+        "n40": {}
+      }
+    },
+    "another owner in the row": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "owner_uid": "someone-else"
+        }
+      }
+    },
+    "another id in the row": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "id": "another"
+        }
+      }
+    },
+    "merged into a row of another owner": {
+      "shown": false,
+      "conversations": {
+        "source": {
+          "deleted": true,
+          "sync_merged_into": "end"
+        },
+        "end": {
+          "owner_uid": "someone-else"
+        }
+      }
+    },
+    "the owner in the row": {
+      "shown": true,
+      "conversations": {
+        "source": {
+          "owner_uid": "OWNER",
+          "id": "source"
+        }
+      }
+    }
+  }
+}
