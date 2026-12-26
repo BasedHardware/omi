@@ -270,6 +270,16 @@ def test_display_fallback_keeps_live_citations_without_deleted_labels(monkeypatc
         "label": "former_relation",
         "memory_ids": ["old", "own"],
     }
+    db.docs[f"{root}/knowledge_nodes/legacy-seattle"].update(
+        aliases=["former alias"], summary="former summary", label_lower="old"
+    )
+    db.docs[f"{root}/knowledge_edges/second"] = {
+        "id": "legacy-seattle_second_own",
+        "source_id": "legacy-seattle",
+        "target_id": "own",
+        "label": "former_relation",
+        "memory_ids": ["old", "own"],
+    }
     monkeypatch.setattr(kg_db, "db", db)
 
     def no_head(*args, **kwargs):
@@ -278,12 +288,17 @@ def test_display_fallback_keeps_live_citations_without_deleted_labels(monkeypatc
     monkeypatch.setattr(canonical_graph, "get_canonical_knowledge_graph", no_head)
     graph = kg_router.get_knowledge_graph(uid=UID)
     nodes = {node["id"]: node for node in graph.nodes}
-    assert set(nodes) == {"legacy-user", "legacy-seattle", "old", "own"}
+    assert set(nodes) == {"legacy-user", "legacy-seattle", "own"}
     assert nodes["own"]["label"] == "Kept"
-    assert nodes["old"]["label"] == nodes["legacy-seattle"]["label"] == ""
-    assert nodes["old"]["aliases"] == [] and nodes["old"]["memory_ids"] == ["mem-legacy"]
-    assert "summary" not in nodes["old"] and "label_lower" not in nodes["old"]
-    assert graph.edge_count == 2 and graph.node_count == 4
+    assert nodes["legacy-seattle"]["label"] == ""
+    assert nodes["legacy-seattle"]["aliases"] == [] and nodes["legacy-seattle"]["memory_ids"] == ["mem-legacy"]
+    assert "summary" not in nodes["legacy-seattle"] and "label_lower" not in nodes["legacy-seattle"]
+    assert graph.edge_count == 3 and graph.node_count == 3
+    assert {(edge['source_id'], edge['target_id']) for edge in graph.edges} == {
+        ("legacy-user", "legacy-seattle"),
+        ("legacy-user", "own"),
+        ("legacy-seattle", "own"),
+    }
     assert all(edge["label"] == "" for edge in graph.edges)
     assert {tuple(edge["memory_ids"]) for edge in graph.edges} == {("mem-legacy",), ("own",)}
     assert "former" not in graph.model_dump_json() and "resides_in" not in graph.model_dump_json()
@@ -295,6 +310,39 @@ def test_display_fallback_keeps_live_citations_without_deleted_labels(monkeypatc
     )
     with pytest.raises(ConversationMarkersUnavailable):
         kg_router.get_knowledge_graph(uid=UID)
+
+
+def test_app_only_keeps_unnamed_nodes_with_two_distinct_named_neighbors():
+    from database.graph_sources import keep_named_and_bridges
+
+    data = [
+        {"id": "user", "label": ""},
+        {"id": "user-node", "label": "You"},
+        {"id": "first", "label": "First"},
+        {"id": "second", "label": "Second"},
+        {"id": "kept", "label": "Still named"},
+    ]
+    anonymous = ["isolated", "leaf", "duplicate", "alias", "bridge", "to-owner", "chain"]
+    nodes = data + [{"id": key, "label": " "} for key in anonymous]
+    pairs = [
+        ("leaf", "kept"),
+        ("duplicate", "first"),
+        ("first", "duplicate"),
+        ("alias", "user"),
+        ("user-node", "alias"),
+        ("first", "bridge"),
+        ("bridge", "second"),
+        ("first", "to-owner"),
+        ("user", "to-owner"),
+        ("chain", "bridge"),
+        ("chain", "second"),
+    ]
+    edges = [{"source_id": a, "target_id": b} for a, b in pairs]
+    filtered, links = keep_named_and_bridges(nodes, edges)
+    assert [node["id"] for node in filtered] == [node["id"] for node in data] + ["bridge", "to-owner"]
+    assert links == edges[5:9]
+    # No implicit edge to You. Cutting off the second edge on a short page loses only the bridge.
+    assert keep_named_and_bridges(nodes, edges[:6]) == (data, [])
 
 
 def test_canonical_entity_ids_join_two_fenced_assertions_into_a_two_hop_path():

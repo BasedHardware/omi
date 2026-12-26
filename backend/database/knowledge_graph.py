@@ -15,7 +15,7 @@ from .conversation_effect_fence import ConversationEffectFenced
 from .conversation_effect_fence import require_active_account  # type: ignore[reportUnknownVariableType]
 from .conversation_markers import ConversationMarkersUnavailable
 from .conversation_sources import HISTORICAL_SOURCE_FIELDS, historical_memory_sources
-from .graph_sources import GraphSources
+from .graph_sources import GraphSources, keep_named_and_bridges
 from . import memories as memories_db
 from .read_boundary import parse_snapshot_or_none
 from config.firestore_quick_reads import kg_citation_index_enabled, indexed_string_value_safe
@@ -940,6 +940,8 @@ def get_knowledge_graph(uid: str, *, db_client: Any = None, check_sources: bool 
         or citation_fences_truncated
     )
     edge_page = referentially_closed_edges[:MAX_KNOWLEDGE_GRAPH_EDGES]
+    if check_sources:
+        node_page, edge_page = keep_named_and_bridges(node_page, edge_page)
     return {
         'nodes': node_page,
         'edges': edge_page,
