@@ -387,6 +387,8 @@ FIELD_SITES = {
     ],
     # Reviewed v3 lease-fenced projection/processing payloads; no test-time refresh.
     'database/conversations_v3_processing.py': [
+        # Exhaustion keeps durable notes ready. Attempt fields now come from summary_attempts.charge.
+        ('begin_processing.begin', 'status', "'completed'", ('status',)),
         (
             'begin_processing.begin',
             'status',
@@ -395,13 +397,13 @@ FIELD_SITES = {
                 'status',
                 'summary_retryable',
                 'tile_state',
-                'v3_process_attempts',
                 'v3_process_failed',
                 'v3_process_failure_reason',
-                'v3_process_fingerprint',
                 'v3_process_pending',
             ),
         ),
+        # A refused refresh preserves a previously saved note.
+        ('fail_processing.fail', 'status', "'completed'", ('status',)),
         (
             'failure_patch',
             'status',
@@ -417,6 +419,8 @@ FIELD_SITES = {
         ),
         # Only a discarded row whose text holds a deleted piece. `lifecycle.complete` leaves such a row alone.
         ('settle_processing.settle', 'status', "'completed'", ('status',)),
+        # Open settles processing only when no background work is owed.
+        ('store_summary.persist', 'status', "'completed'", ('status',)),
         (
             'store_summary.persist',
             'status',

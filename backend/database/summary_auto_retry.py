@@ -152,7 +152,7 @@ def claim_in_transaction(
         reason = 'skipped_byok'  # Background work has no BYOK credentials and never substitutes Omi keys.
     if reason:
         return settle(reason)
-    if attempt_key is None or expected_generation != attention.generation(row):
+    if attempt_key is None or expected_generation is None or expected_generation != attention.generation(row):
         # The input changed after the product read; look again after the settle delay.
         return settle('deferred_changed', now + settle_delay())
     previous = queue.get('attempted_key') or ''
