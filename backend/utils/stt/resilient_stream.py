@@ -49,6 +49,8 @@ class ResilientAudio:
         self._chunks: deque[tuple[int, bytes]] = deque()
         self._end_sample = 0
         self.finalized_sample = 0
+        # [start, end) capture the live tail shed: never sent, so never replayed.
+        self._shed: list[list[int]] = []
         self.on_cut: Callable[[int], None] | None = None
         self._recovery_enabled = recovery_enabled if recovery_enabled is not None else _env_recovery_enabled()
 
@@ -66,7 +68,8 @@ class ResilientAudio:
         if start_sample is None or not data:
             return 0
         first = self._chunks[0][0] if self._chunks else start_sample
-        return max(0, start_sample + len(data) // 2 - first)
+        end = start_sample + len(data) // 2
+        return max(0, end - first - sum(max(0, min(end, b) - max(first, a)) for a, b in self._shed))
 
     def would_overflow(self, data: bytes, start_sample: int | None) -> bool:
         return self.projected_span_samples(data, start_sample) > self.ring_seconds * self.sample_rate
@@ -74,9 +77,31 @@ class ResilientAudio:
     def append(self, data: bytes, start_sample: int | None) -> None:
         if start_sample is None or not data:
             return
-        self._chunks.append((start_sample, data))
+        self._chunks.extend(self._without_shed(start_sample, data))
         self._end_sample = max(self._end_sample, start_sample + len(data) // 2)
         self._trim()
+
+    def _without_shed(self, start: int, data: bytes) -> list[tuple[int, bytes]]:
+        end, kept = start + len(data) // 2, []
+        position = start
+        for a, b in self._shed:
+            if position < a < end:
+                kept.append((position, data[(position - start) * 2 : (a - start) * 2]))
+            if a < end:
+                position = max(position, b)
+        if position < end:
+            kept.append((position, data[(position - start) * 2 :]))
+        return kept
+
+    def discard(self, start: int, end: int) -> None:
+        """Take one shed interval out of the ring. Both sides stay, but one replay
+        still carries only the newest audio that fits its budget."""
+        if self._shed and self._shed[-1][1] == start:
+            self._shed[-1][1] = end
+        else:
+            self._shed.append([start, end])
+        if self._end_sample > start:
+            self._chunks = deque(kept for chunk in self._chunks for kept in self._without_shed(*chunk))
 
     def append_bounded(self, data: bytes, start_sample: int | None, *, max_entries: int = 8192) -> int:
         """Append under the byte/entry caps; returns dropped PCM bytes to meter.
@@ -94,9 +119,9 @@ class ResilientAudio:
             dropped += cut
             data = data[cut:]
             start_sample += cut // 2
-        before = self.buffered_bytes
+        before = self.buffered_bytes + sum(len(kept) for _, kept in self._without_shed(start_sample, data))
         self.append(data, start_sample)
-        dropped += max(0, before + len(data) - self.buffered_bytes)
+        dropped += max(0, before - self.buffered_bytes)
         retained_bytes = self.buffered_bytes
         while self._chunks and (retained_bytes > cap or len(self._chunks) > max_entries):
             _, evicted = self._chunks.popleft()
@@ -126,6 +151,8 @@ class ResilientAudio:
         if not self.strict_replay:
             first = max(first, self._end_sample - self.ring_seconds * self.sample_rate)
         cut = False
+        while self._shed and self._shed[0][1] <= first:
+            self._shed.pop(0)
         while self._chunks and self._chunks[0][0] + len(self._chunks[0][1]) // 2 <= first:
             self._chunks.popleft()
             cut = True

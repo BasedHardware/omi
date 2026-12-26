@@ -148,6 +148,7 @@ def test_ask_omi_excludes_hidden_words_and_citations(store, monkeypatch):
 
 
 def test_mcp_projects_visibility_on_search_and_detail(store, monkeypatch):
+    monkeypatch.setattr(mcp.media_disclosure, 'has_markers', lambda *a, **kw: False)
     page = mcp.get_conversations(UID, {'limit': 10})
     assert [item['id'] for item in page['conversations']] == ['visible']
     monkeypatch.setattr(mcp, 'resolve_mcp_conversation_search_ids', lambda *a, **kw: IDS)
