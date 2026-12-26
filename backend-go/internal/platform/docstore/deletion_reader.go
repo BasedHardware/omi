@@ -197,7 +197,7 @@ func (r *DeletionReader) bindingFields() []string {
 		"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans", "send_blocked_spans", "claims",
 	}
 	if r.Time == DeletedTimeOn {
-		fields = append(fields, deletedTimeFields()...)
+		fields = append(fields, "version", "spans")
 	}
 	return fields
 }

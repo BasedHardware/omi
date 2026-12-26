@@ -67,8 +67,6 @@ func (r *DeletionReader) timePath(uid string) (string, error) {
 	return r.database + "/documents/" + ref.path, err
 }
 
-func deletedTimeFields() []string { return []string{"version", "spans"} }
-
 // TimeSet reports whether this owner deleted a period or everything. A failed read says yes, and so does an
 // answer that leaves the document out, so that the caller leaves the decision to Python's upload door.
 // It reads nothing unless the time is acted on.
@@ -81,7 +79,7 @@ func (r *DeletionReader) TimeSet(ctx context.Context, live Live) bool {
 		return true
 	}
 	docs := map[string]*pb.Document{}
-	if err = r.read(ctx, []string{path}, docs, deletedTimeFields()...); err != nil {
+	if err = r.read(ctx, []string{path}, docs, r.bindingFields()...); err != nil {
 		return true
 	}
 	doc, answered := docs[path]
