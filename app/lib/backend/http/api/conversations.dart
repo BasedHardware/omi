@@ -640,15 +640,10 @@ Duration conversationDeleteRetryDelay(http.Response response, DateTime Function(
   return delay;
 }
 
-/// The server may already have applied DELETE. Check the row before restoring it.
-class ConversationDeleteUncertain implements Exception {
-  const ConversationDeleteUncertain();
-}
-
 /// Deletes a conversation with everything derived from it; true only on 204. A 409 is retried
 /// after its Retry-After within [conversationDeleteRetryBudget]; any other answer fails at once.
 /// [send], [wait] and [now] are test seams.
-/// The server can commit before returning a 5xx or losing the reply.
+/// Only a busy 409 is safe to retry. A lost reply or 5xx can follow a committed delete.
 Future<bool> deleteConversationServer(
   String conversationId, {
   bool Function()? canSend,
@@ -674,10 +669,7 @@ Future<bool> deleteConversationServer(
           execution: execution,
           body: '',
         ));
-    if (response == null || response.statusCode >= 500) {
-      if (!current()) return false;
-      throw const ConversationDeleteUncertain();
-    }
+    if (response == null) return false;
     Logger.debug('deleteConversation: ${response.statusCode}');
     if (response.statusCode != 409) return response.statusCode == 204;
     final delay = conversationDeleteRetryDelay(response, clock);
@@ -788,13 +780,11 @@ Future<List<CalendarEventLink>?> listGoogleCalendarEvents({
 typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible});
 
 Future<ConversationByIdResult> getConversationDetailReadResult(String conversationId,
-    {bool userInitiated = false, bool Function()? canSend, void Function()? onNotFound}) async {
+    {bool userInitiated = false}) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId',
     headers: conversationDetailHeaders(userOpen: userInitiated),
     method: 'GET',
-    canSend: canSend,
-    shareGet: canSend == null,
     body: '',
   );
   if (response == null) return (item: null, ok: false, inaccessible: false);
@@ -812,7 +802,6 @@ Future<ConversationByIdResult> getConversationDetailReadResult(String conversati
     Logger.debug('Conversation is locked/redacted: $conversationId');
     return (item: null, ok: true, inaccessible: true);
   } else if (response.statusCode == 404) {
-    onNotFound?.call();
     return (item: null, ok: true, inaccessible: true);
   }
   return (item: null, ok: false, inaccessible: response.statusCode == 401 || response.statusCode == 403);

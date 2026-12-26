@@ -234,15 +234,13 @@ void main() {
     Env.overrideApiBaseUrl('http://pool-http-fake.invalid/');
     addTearDown(Env.clearApiBaseUrlOverride);
     fakeAsync((clock) {
-      Object? failure;
-      deleteConversationServer('row').then<void>((_) {}, onError: (Object error) {
-        failure = error;
-      });
+      bool? deleted;
+      deleteConversationServer('row').then((value) => deleted = value);
       clock.flushMicrotasks();
       client.opens.single.complete(_FakeRequest(_FakeResponse(503, '{}')));
       clock.elapse(const Duration(seconds: 2));
       expect(client.openCount, 1);
-      expect(failure, isA<ConversationDeleteUncertain>());
+      expect(deleted, isFalse);
     });
   });
 

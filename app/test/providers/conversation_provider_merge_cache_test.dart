@@ -212,12 +212,7 @@ void main() {
     final snapshot = [sourceA, sourceB, target, keep];
     final prefs = SharedPreferencesUtil();
     await prefs.cacheConversations(snapshot);
-    final sent = Completer<void>();
-    final day = ConversationProvider(isSignedIn: () => true)
-      ..conversationDeleteFetcherOverride = (_) async {
-        sent.complete();
-        return true;
-      };
+    final day = ConversationProvider(isSignedIn: () => true)..conversationDeleteFetcherOverride = (_) async => true;
     addTearDown(day.dispose);
     final readStarted = Completer<void>();
     final read = Completer<List<ServerConversation>>();
@@ -233,13 +228,9 @@ void main() {
     await readStarted.future;
 
     await day.deleteConversationLocally(target);
-    final deletion = day.deleteConversationOnServer(target.id);
-    // Wait for preflight I/O, then check confirmation while eviction is still queued.
-    await sent.future;
-    await Future<void>.delayed(Duration.zero);
-    expect(prefs.isConversationDeleteConfirmed(target.id), isTrue);
+    await day.deleteConversationOnServer(target.id);
     read.complete(snapshot);
-    await Future.wait([completion, deletion]);
+    await completion;
 
     expect(home.conversations, [keep]);
     expect((await prefs.loadCachedConversations()).map((c) => c.id), ['keep']);

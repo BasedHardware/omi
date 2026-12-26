@@ -13,13 +13,10 @@ typedef _HomePage = ({
 
 /// Home fetch projection keeps its held replacements and storage cursor in one boundary.
 extension _ConversationHomeFetch on ConversationProvider {
-  int _recordServerPageIds(List<ServerConversation> rows, int storageCount, int pageRevision) {
+  int _recordServerPageIds(List<ServerConversation> rows, int storageCount) {
     final prefs = SharedPreferencesUtil();
-    prefs.reconcileConversationDeletes(rows);
-    unawaited(_checkInterruptedDelete());
     var retained = storageCount;
     for (final row in rows) {
-      if (_isHomeListRow(row)) _HiddenConversation.update(row, page: pageRevision);
       if (prefs.isConversationDeleteConfirmed(row.id)) {
         // This response still counted a row that is gone from the next page's storage cursor.
         retained--;

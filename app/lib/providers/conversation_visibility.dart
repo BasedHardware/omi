@@ -1,56 +1,5 @@
 part of 'conversation_provider.dart';
 
-/// Home and Day can hide the same row at different times. Keep a single
-/// restore value only while a swipe or its request is outstanding.
-class _HiddenConversation {
-  static final _rows = <(int, String), _HiddenConversation>{};
-  // Swipe order says nothing about the age of a view's copy. Remember when
-  // each object was fetched or edited without retaining the list in memory.
-  static final _versions = Expando<int>();
-  static int _revision = 0;
-  static int beginPage() => ++_revision;
-  static bool held(int session, String id) => _rows.containsKey((session, id));
-
-  final (int, String) key;
-  ServerConversation row;
-  int revision = ++_revision;
-  int _references = 0;
-  int undos = 0;
-
-  _HiddenConversation(this.key, this.row);
-
-  static _HiddenConversation hold(int session, ServerConversation row) {
-    final key = (session, row.id);
-    final value = _rows[key] ??= _HiddenConversation(key, row);
-    if ((_versions[row] ?? 0) > (_versions[value.row] ?? 0)) {
-      value._replace(row, _versions[row]!);
-    }
-    value._references++;
-    return value;
-  }
-
-  static void update(ServerConversation row, {int? page}) {
-    final version = page ?? ++_revision;
-    if (version < (_versions[row] ?? 0)) return;
-    _versions[row] = version;
-    final hidden = _rows[(SharedPreferencesUtil().conversationCacheSession, row.id)];
-    if (hidden == null || row.deleted || row.isMergedDonor) return;
-    // An older response can arrive after a swipe, an edit or a newer page.
-    if (page != null && page < hidden.revision) return;
-    hidden.revision = version;
-    hidden._replace(row, version);
-  }
-
-  void _replace(ServerConversation newer, int version) {
-    row = newer.keepingTranscriptOf(row);
-    _versions[row] = version;
-  }
-
-  void release() {
-    if (--_references == 0) _rows.remove(key);
-  }
-}
-
 /// Visibility is reconciled across canonical, search and grouped projections.
 extension _ConversationVisibility on ConversationProvider {
   bool _matchesActiveConversationFilters(ServerConversation conversation) {
@@ -150,136 +99,17 @@ extension _ConversationVisibility on ConversationProvider {
     _publishConversationChange();
   }
 
-  void _cancelDeleteChecks() {
-    for (final timer in _deleteChecks.values) {
-      timer?.cancel();
-    }
-    _deleteChecks.clear();
-    _resumeDeleteChecks.clear();
-  }
-
-  // An ambiguous answer never reverses a swipe. Retry only the detail read,
-  // with one in-flight read or backoff timer per attempt.
-  void _retryDeleteCheck(String attempt, int seconds) {
-    if (_disposedSessionGeneration != null) return;
-    _ensurePollLifecycle();
-    _deleteChecks[attempt] = Timer(Duration(seconds: seconds), () {
-      _deleteChecks.remove(attempt);
-      if (_foregroundPollsAllowed) {
-        unawaited(_checkInterruptedDelete(attempt: attempt, delay: (seconds * 2).clamp(2, 60)));
-      } else {
-        _resumeDeleteChecks.add(attempt);
-      }
-    });
-  }
-
-  Future<void> _checkInterruptedDelete({String? attempt, int delay = 2}) async {
-    final prefs = SharedPreferencesUtil();
-    final owner = prefs.uid;
-    final session = prefs.conversationCacheSession;
-    final generation = _sessionGeneration;
-    for (final entry in prefs.unresolvedConversationDeletes.entries) {
-      if (attempt != null && attempt != entry.value) continue;
-      if (_deleteChecks.containsKey(entry.value) ||
-          _isHiddenByDelete(entry.key) ||
-          _HiddenConversation.held(session, entry.key)) {
-        continue;
-      }
-      bool ownsCache() => owner == prefs.uid && session == prefs.conversationCacheSession && _isSignedIn();
-      bool current() => generation == _sessionGeneration && ownsCache();
-      bool wanted() =>
-          current() &&
-          !_HiddenConversation.held(session, entry.key) &&
-          !_isHiddenByDelete(entry.key) &&
-          prefs.unresolvedConversationDeletes[entry.key] == entry.value;
-      _deleteChecks[entry.value] = null;
-      var missing = false;
-      final row = await _readAfterDelete(entry.key, wanted, onMissing: () => missing = true);
-      _deleteChecks.remove(entry.value);
-      if (!wanted()) return;
-      if (missing) {
-        await _confirmConversationDelete(
-            entry.key, _conversationServerLoadedIds.contains(entry.key), ownsCache, current);
-      } else if (row != null) {
-        await prefs.finishConversationDelete(owner, entry.key, refused: true);
-        if (current() && !_isHiddenByDelete(entry.key) && !_HiddenConversation.held(session, entry.key)) {
-          await _restoreDeletedConversation(row, updateLists: _matchesActiveConversationFilters(row));
-        }
-      } else {
-        _retryDeleteCheck(entry.value, delay);
-      }
-      break;
-    }
-  }
-
-  // Never reuse a detail GET started before the DELETE. A read for another
-  // sign-in, an inaccessible row or a network error cannot confirm a rollback.
-  Future<ServerConversation?> _readAfterDelete(String id, bool Function() current,
-      {required VoidCallback onMissing}) async {
-    if (!current()) return null;
-    try {
-      final read = conversationDetailsFetcherOverride;
-      if (read == null && (conversationDeleteFetcherOverride != null || _conversationListFetcher != null)) return null;
-      final row = read == null
-          ? (await getConversationDetailReadResult(id, canSend: current, onNotFound: onMissing)).item
-          : await read(id);
-      if (!current() || row == null || row.id != id || row.deleted || row.isMergedDonor) return null;
-      return row;
-    } catch (error) {
-      Logger.debug('Conversation delete check unavailable: ${error.runtimeType}');
-      return null;
-    }
-  }
-
-  /// Undo and refused deletes also repair a refresh that saved the list while this row was hidden.
-  Future<void> _restoreDeletedConversation(ServerConversation conversation, {required bool updateLists}) async {
-    final prefs = SharedPreferencesUtil();
-    final owner = prefs.uid;
-    final session = prefs.conversationCacheSession;
+  /// Puts a row hidden by [deleteConversationLocally] back in the list and in Siri: on Undo, and when
+  /// the server refuses or fails the DELETE, since the conversation then still exists.
+  Future<void> _restoreDeletedConversation(ServerConversation conversation) async {
+    conversation = _retainingHomeStep(conversation);
     memoriesToDelete.remove(conversation.id);
-    if (updateLists) {
-      conversation = _retainingHomeStep(conversation);
-      if (!conversations.any((e) => e.id == conversation.id)) {
-        conversations.add(conversation);
-        conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
-      }
-      groupConversationsByDate();
+    if (!conversations.any((e) => e.id == conversation.id)) {
+      conversations.add(conversation);
+      conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
     }
+    groupConversationsByDate();
     await _restoreSiriAfterOptimisticDelete(conversation);
-    if (!_isHomeListRow(conversation) || conversation.id.startsWith('ondevice-')) return;
-
-    bool current() =>
-        session == prefs.conversationCacheSession &&
-        prefs.uid == owner &&
-        _isSignedIn() &&
-        owner.isNotEmpty &&
-        prefs.cachedConversationsOwner == owner;
-    // A bulk Undo starts all restores together. Merge them into the newest saved list once.
-    (_cacheRestores[session] ??= []).add(conversation);
-    try {
-      await _queueConversationPersistence(() async {
-        final batch = _cacheRestores.remove(session);
-        if (batch == null || !current()) return;
-        final cached = await prefs.loadCachedConversations(expectedOwnerUid: owner, forRepair: true);
-        // A confirmed deletion can leave a valid, stamped empty list. A failed
-        // decode of a nonempty snapshot must never replace the remaining rows.
-        if (!current() || (cached.isEmpty && prefs.getStringList('cachedConversations').isNotEmpty)) return;
-        final ids = cached.map((row) => row.id).toSet();
-        final missing = <ServerConversation>[];
-        final count = cached.length;
-        for (final row in batch) {
-          if (_isHiddenByDelete(row.id) || _mergedAwayConversationIds.contains(row.id) || !ids.add(row.id)) continue;
-          missing.add(row);
-          final date = row.startedAt ?? row.createdAt;
-          final index = cached.indexWhere((other) => (other.startedAt ?? other.createdAt).isBefore(date));
-          cached.insert(index < 0 ? cached.length : index, row);
-        }
-        if (cached.length == count && !prefs.hasStagedConversationRestores) return;
-        if (missing.isNotEmpty) await prefs.stageRestoredConversations(missing);
-        if (!current()) return;
-        await prefs.cacheConversations(cached);
-      });
-    } catch (_) {} // omi-ux-allow: silent-catch -- Home restored the row and the caller reports the refused delete
   }
 
   void _replaceBridgedProjections(String donorId, ServerConversation survivor) {
