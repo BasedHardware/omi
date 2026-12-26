@@ -22,6 +22,12 @@ import {
 import { captureError } from '../sentry'
 import { startedBeforeWipe, wipeUserDataOn } from './dbWipe'
 import {
+  KEPT_RECORDING_SCHEMA,
+  keepUnsentRecordingsOn,
+  restoreKeptRecordingsOn,
+  type KeptRecordingsDb
+} from './keptRecordings'
+import {
   deleteRewindRowsOn,
   heldImagePathsOn,
   holdRewindRowsOn,
@@ -705,6 +711,7 @@ function get(): Database.Database {
   // and the query-plan test run the same statement. Runs after the base table +
   // additive columns exist; created_at is a base column in every install.
   db.exec(LOCAL_CONVERSATION_SCHEMA)
+  db.exec(KEPT_RECORDING_SCHEMA)
   // (rewind_embeddings is migrated by migrateRewindEmbeddingSchema, BEFORE the
   // exec above — an ensureColumn here would run far too late to save it.)
   // Versioned migrations (PRAGMA user_version) — everything beyond the additive
@@ -1011,11 +1018,20 @@ export function setAppMeta(key: string, value: string): void {
   cachedStmt(get(), 'INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)').run(key, value)
 }
 
+function keptDb(): KeptRecordingsDb {
+  return get() as unknown as KeptRecordingsDb
+}
+
+export function restoreKeptRecordings(owner: string): void {
+  restoreKeptRecordingsOn(keptDb(), owner)
+}
+
 // Clear every user-scoped table on sign-out (see dbWipe.ts for scope + rationale).
 // wipeUserDataOn lives in the better-sqlite3-free dbWipe.ts so it is unit-testable
 // under plain-node vitest, which can't load this module's Electron-ABI native dep.
-export async function wipeUserData(): Promise<void> {
-  wipeUserDataOn(get())
+// `keepFor` is the account that did not sign out itself: its unsent recordings are kept.
+export async function wipeUserData(keepFor?: string): Promise<void> {
+  wipeUserDataOn(get(), keepFor ? () => keepUnsentRecordingsOn(keptDb(), keepFor) : undefined)
   // BYOK provider keys live in a separate encrypted file (not SQLite), but they
   // are user-scoped too: drop them on an account wipe so a different account on
   // this install never inherits — or transmits — the prior user's provider keys.

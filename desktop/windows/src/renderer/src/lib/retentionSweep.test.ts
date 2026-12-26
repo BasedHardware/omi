@@ -179,6 +179,18 @@ describe('automatic cleanup boundaries', () => {
     }
   )
 
+  it('stops when deleting is turned off during a pass', async () => {
+    let retentionMode = 'live'
+    h.getPreferences.mockImplementation(() => ({ retentionMode }))
+    listLocalConversations.mockResolvedValue([done, { ...done, id: 'next' }])
+    const pass = runRetentionSweep('scheduled')
+    await vi.advanceTimersByTimeAsync(50)
+    retentionMode = 'dry-run'
+    await vi.advanceTimersByTimeAsync(1_000)
+    await pass
+    expect(pruneSyncedRecording).toHaveBeenCalledExactlyOnceWith('short', 'cloud', 2, 'hello')
+  })
+
   it('previews the same candidates without reading the cloud or deleting anything', async () => {
     h.getPreferences.mockReturnValue({ retentionMode: 'dry-run' })
     await runRetentionSweep('manual')

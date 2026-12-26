@@ -16,10 +16,7 @@ export function findSyncedMatches(
   for (const c of locals) {
     if (!c.syncState || !MATCHABLE.has(c.syncState)) continue
     if (!c.segments || c.segments.length === 0) continue
-    const match = findCloudMatch(
-      { ...c, syncState: c.syncState, segmentCount: c.segments.length },
-      cloud
-    )
+    const match = findCloudMatch({ ...c, syncState: c.syncState, segments: c.segments }, cloud)
     if (match) out.push({ id: c.id, cloudId: match })
   }
   return out

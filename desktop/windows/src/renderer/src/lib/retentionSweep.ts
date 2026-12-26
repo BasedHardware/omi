@@ -43,6 +43,8 @@ async function loadLocalConvos(): Promise<Candidate[]> {
 async function deleteLocalConvosPaced(candidates: Candidate[]): Promise<number> {
   let n = 0
   for (const { id, cloudId, endedAt, text } of candidates) {
+    // Turned off, or another account signed in, while this pass was running.
+    if (getPreferences().retentionMode !== 'live') break
     if (!isCompletedUpload(id, cloudId, text)) continue
     try {
       if (await window.omi.pruneSyncedRecording(id, cloudId, endedAt, text)) n++

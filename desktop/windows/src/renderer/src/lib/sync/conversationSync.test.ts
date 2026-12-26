@@ -159,7 +159,7 @@ describe('syncLocalConversation — stale-snapshot safety (C1)', () => {
   it('a crash-orphaned posting row is recovered to unconfirmed (dedupe runs before any re-post)', async () => {
     store.set('local-1', row({ syncState: 'posting' }))
     listRecent.mockResolvedValueOnce({
-      data: [{ id: 'cloud-twin', started_at: '2026-07-10T12:00:00.000Z', finished_at: '2026-07-10T12:05:00.000Z' }]
+      data: [{ id: 'cloud-twin', started_at: '2026-07-10T12:00:00.000Z', finished_at: '2026-07-10T12:05:00.000Z', transcript_segments: SEGS }]
     })
     const out = await syncLocalConversation(row({ syncState: 'posting' }))
     expect(out).toMatchObject({ status: 'done', cloudId: 'cloud-twin', deduped: true })
