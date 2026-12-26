@@ -297,8 +297,10 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
     class Conflict(Exception):
         pass
 
-    def retract(*args, deleted_by_person):
-        assert deleted_by_person
+    store.rows['users/u/conversations/c']['sync_merged_from'] = ['donor']
+
+    def retract(*args, cascade_sources):
+        assert cascade_sources == {'c', 'donor'}
         assert tombstones.is_deleted('u', 'c')
         if failure == 'retraction':
             raise Conflict()

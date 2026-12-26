@@ -680,11 +680,6 @@ class HistoricalMemoryRecord:
     hydrated: bool = True
 
 
-def _is_inactive(memory: MemoryDB) -> bool:
-    """Rejected by its owner, or no longer true."""
-    return memory.user_review is False or memory.invalid_at is not None
-
-
 def _memory_word_matcher(query: str) -> Optional[Callable[[str], bool]]:
     words = {token.lower() for token in (query or "").replace(".", " ").replace(",", " ").split()}
     tokens = {word for word in words if len(word) > 2} or words
@@ -4650,7 +4645,7 @@ class MemoryService:
             memory = record.memory
             if (
                 not (memory.edited or memory.manually_added)
-                or _is_inactive(memory)
+                or memory_source_index.inactive(record)
                 or not memory_source_index.names(record, conversation_id)
                 # Once the new storage knows the id, this row is only a leftover copy.
                 or self._canonical_status(uid, memory.id) is not None
@@ -4680,22 +4675,24 @@ class MemoryService:
         return current
 
     def _inactive_rows_to_leave(
-        self, uid: str, conversation_id: str, records: List[HistoricalMemoryRecord], *, deleted_by_person: bool
+        self, uid: str, conversation_id: str, records: List[HistoricalMemoryRecord], *, cascade_sources: frozenset[str]
     ) -> set[str]:
         """Rejected and ended rows go only when their owner deletes the last conversation behind them."""
         protected: set[str] = set()
         others: dict[str, set[str]] = {}
         for record in records:
             memory = record.memory
-            if not _is_inactive(memory) or not memory_source_index.names(record, conversation_id):
+            if not memory_source_index.inactive(record) or not memory_source_index.in_retraction(
+                record, conversation_id, cascade_sources
+            ):
                 continue
-            if not deleted_by_person or memory.edited or memory.manually_added:
+            if not cascade_sources or memory.edited or memory.manually_added:
                 protected.add(memory.id)
                 continue
             others[memory.id] = {
                 source
                 for source in memory_source_index.conversation_sources(record)
-                if source != conversation_id and names_a_document(source)
+                if source not in cascade_sources and names_a_document(source)
             }
         if not others:
             return protected
@@ -4713,7 +4710,7 @@ class MemoryService:
         *,
         on_authoritative_commit: Optional[Callable[[], None]] = None,
         claim_destructive_gate: bool = True,
-        deleted_by_person: bool = False,
+        cascade_sources: frozenset[str] = frozenset(),
     ) -> Optional[Dict[str, Any]]:
         coalesce = firestore_read_levers.lever_enabled('ledger_purge_coalesce', uid)
         deferred_ids: List[str] = []
@@ -4749,7 +4746,7 @@ class MemoryService:
                 self.history.all_live(uid, include_inactive=True),
             )
             left_alone.update(
-                self._inactive_rows_to_leave(uid, conversation_id, records, deleted_by_person=deleted_by_person)
+                self._inactive_rows_to_leave(uid, conversation_id, records, cascade_sources=cascade_sources)
             )
             return records
 
@@ -4758,6 +4755,7 @@ class MemoryService:
             uid,
             conversation_id,
             scan=scan,
+            cascade_sources=cascade_sources,
             fresh_pages=memories_db.historical_scan_memo_suspended,
             firestore_client=self.db_client,
         )
@@ -4815,7 +4813,7 @@ class MemoryService:
                     reason="conversation_memory_retraction",
                     preserve_source_replacement_receipts=True,
                 )
-        if historical_ids and deleted_by_person:
+        if historical_ids and cascade_sources:
             self._invalidate_prompt_cache(uid)
         for memory_id in historical_ids:
             HistoricalMemoryAdapter.cleanup(uid, memory_id, db_client=self.db_client, required=True)

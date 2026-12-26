@@ -2863,13 +2863,21 @@ def delete_conversation_endpoint(
                     wait_seconds=20.0,
                     peer_kinds=frozenset({'audio_conversation_deletion'}),
                 ):
-                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
+                    cascade_sources = conversation_tombstones.record_deletion(
+                        uid, conversation_id, expected_exists=True, memory_cascade=True
+                    )
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                     if not retraction_can_be_skipped(
-                        uid, conversation_id, memory_service=memory_service, db_client=db_client, deleted_by_person=True
+                        uid,
+                        conversation_id,
+                        memory_service=memory_service,
+                        db_client=db_client,
+                        cascade_sources=cascade_sources,
                     ):
                         try:
-                            memory_service.retract_conversation_memories(uid, conversation_id, deleted_by_person=True)
+                            memory_service.retract_conversation_memories(
+                                uid, conversation_id, cascade_sources=cascade_sources
+                            )
                         except ConversationReplacementConflictError as error:
                             logger.exception('event=conversation_delete outcome=retraction_conflict')
                             raise HTTPException(

@@ -194,6 +194,17 @@ def names(record: Any, conversation_id: str) -> bool:
     )
 
 
+def inactive(record: Any) -> bool:
+    return record.memory.user_review is False or record.memory.invalid_at is not None
+
+
+def in_retraction(record: Any, conversation_id: str, cascade_sources: frozenset[str]) -> bool:
+    """Joined sources lose inactive history together. Live rows still follow their own retraction."""
+    return names(record, conversation_id) or (
+        bool(cascade_sources) and inactive(record) and not cascade_sources.isdisjoint(conversation_sources(record))
+    )
+
+
 def retraction_historical_ids(
     uid: str,
     conversation_id: str,
@@ -201,8 +212,9 @@ def retraction_historical_ids(
     scan: Callable[[], Sequence[Any]],
     fresh_pages: Callable[[], ContextManager[Any]],
     firestore_client: Any = None,
+    cascade_sources: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """Historical row ids that name ``conversation_id``.
+    """Historical rows in the requested retraction.
 
     ``scan`` is the full historical scan, which may replay the task memo.
     A scan that rebuilds the index runs inside ``fresh_pages`` so it describes
@@ -216,7 +228,11 @@ def retraction_historical_ids(
         except Exception:
             logger.warning('historical source index read failed uid=%s', uid, exc_info=True)
             outcome = 'scanned_read_failed'
-    if observed is not None and observed.excludes(conversation_id):
+    if (
+        observed is not None
+        and observed.excludes(conversation_id)
+        and all(observed.excludes(key) for key in cascade_sources)
+    ):
         EVENTS.labels(event='retraction_scan', outcome='skipped').inc()
         logger.info('event=memory_retraction_historical_scan outcome=skipped uid=%s', uid)
         return []
@@ -234,4 +250,4 @@ def retraction_historical_ids(
         )
     EVENTS.labels(event='retraction_scan', outcome=outcome).inc()
     logger.info('event=memory_retraction_historical_scan outcome=%s uid=%s rows=%d', outcome, uid, len(records))
-    return [record.memory.id for record in records if names(record, conversation_id)]
+    return [record.memory.id for record in records if in_retraction(record, conversation_id, cascade_sources)]

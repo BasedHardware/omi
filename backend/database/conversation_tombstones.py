@@ -454,9 +454,14 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
 
 @cache_writer('tombstone_negative_cache')
 def record_deletion(
-    uid: str, conversation_id: str, *, expected_exists: bool = False, kept_by_merge: bool = False
-) -> None:
-    """Tombstone the row and owe its erasures. ``kept_by_merge`` is a merge that removes a source, not its owner."""
+    uid: str,
+    conversation_id: str,
+    *,
+    expected_exists: bool = False,
+    kept_by_merge: bool = False,
+    memory_cascade: bool = False,
+) -> frozenset[str]:
+    """Tombstone the row and return the source ids from the snapshot that committed the deletion."""
     from config.go_batch import workerd_url
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
@@ -479,9 +484,10 @@ def record_deletion(
 
     uncut = None
     row = {} if expected_exists or deferred is not None else conversation_ref.get().to_dict() or {}
-    if expected_exists or deferred is not None or _is_card(row):
+    if expected_exists or deferred is not None or memory_cascade or _is_card(row):
 
         def body(transaction, write_recordings):
+            nonlocal row
             row_snapshot = conversation_ref.get(transaction=transaction)
             row = row_snapshot.to_dict() or {}
             if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
@@ -498,7 +504,12 @@ def record_deletion(
             held = _is_card(row) and _held(transaction, db, uid)
             recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge))
+                marker = _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge)
+                if memory_cascade:
+                    marker['memory_cascade'] = True
+                transaction.create(tombstone_ref, marker)
+            elif memory_cascade and not (tombstone.to_dict() or {}).get('memory_cascade'):
+                transaction.set(tombstone_ref, {'memory_cascade': True}, merge=True)
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
             for reference, fields in obligations:
@@ -536,10 +547,12 @@ def record_deletion(
     purge_chunks(uid, conversation_id, firestore_client=db)
     if uncut is not None:
         raise RecordingCutOwed(conversation_id) from uncut
-    if deferred is not None:
-        return
-    # Intent remains durable if storage cleanup fails, and retry runs the purge
-    # again even when the original tombstone already exists.
-    from database.batch_pipeline_purge import purge_batch_owner
+    if deferred is None:
+        # Retrying a committed intent also retries its storage cleanup.
+        from database.batch_pipeline_purge import purge_batch_owner
 
-    purge_batch_owner(uid, conversation_id=conversation_id)
+        purge_batch_owner(uid, conversation_id=conversation_id)
+    donors = row.get('sync_merged_from') or []
+    if not isinstance(donors, list) or not all(isinstance(key, str) and key for key in donors):
+        raise ConversationDeleteTargetChanged(conversation_id)
+    return frozenset({conversation_id, *donors})

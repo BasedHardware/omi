@@ -275,15 +275,61 @@ def test_an_inactive_row_is_erased_with_the_last_conversation_behind_it(world, e
         _record('unrelated', 'conv-other', **state),
     ]
 
-    world.service.retract_conversation_memories(UID, 'conv-old', claim_destructive_gate=False, deleted_by_person=True)
+    world.service.retract_conversation_memories(
+        UID, 'conv-old', claim_destructive_gate=False, cascade_sources=frozenset({'conv-old'})
+    )
     assert erased.ids == ['only-here', 'only-in-evidence']
     world.service._invalidate_prompt_cache.assert_called_once_with(UID)
 
     # Its owner deletes the other conversation too, so nothing holds the shared row any more.
     world.history.records = world.history.records[2:]
     deleted_conversations.add('conv-other')
-    world.service.retract_conversation_memories(UID, 'conv-other', claim_destructive_gate=False, deleted_by_person=True)
+    world.service.retract_conversation_memories(
+        UID, 'conv-other', claim_destructive_gate=False, cascade_sources=frozenset({'conv-other'})
+    )
     assert erased.ids[2:] == ['also-elsewhere', 'unrelated']
+
+
+@INACTIVE
+def test_cascade_covers_the_whole_recording_but_preserves_other_sources(world, erased, state):
+    world.history.records = [
+        _record('only-fragment', 'fragment', **state),
+        _record('both', 'whole', [('conversation', 'fragment')], **state),
+        _record('fragments', 'fragment', [('conversation', 'second')], **state),
+        _record('shared', 'fragment', [('conversation', 'elsewhere')], **state),
+        _record('own', 'fragment', edited=True, **state),
+        _record('live', 'fragment'),
+    ]
+    world.db.docs[('users', UID, 'conversations', 'elsewhere')] = {'deleted': False}
+    world.service.retract_conversation_memories(
+        UID, 'whole', claim_destructive_gate=False, cascade_sources=frozenset({'whole', 'fragment', 'second'})
+    )
+    assert erased.ids == ['only-fragment', 'both', 'fragments']
+
+
+@INACTIVE
+def test_only_a_fragment_is_indexed_and_non_cascading_cleanup_preserves_it(world, erased, state):
+    world.history.records = [_record('from-fragment', None, [('conversation', 'fragment')], **state)]
+    world.service.retract_conversation_memories(UID, 'fragment', claim_destructive_gate=False)
+    assert erased.ids == []
+    assert msi.read(UID, firestore_client=world.db).excludes('whole')
+    world.service.retract_conversation_memories(
+        UID, 'whole', claim_destructive_gate=False, cascade_sources=frozenset({'whole', 'fragment'})
+    )
+    assert erased.ids == ['from-fragment']
+
+
+@INACTIVE
+def test_developer_cascades_can_overlap_before_audio_removes_the_first_row(world, erased, state):
+    world.history.records = [_record('shared', 'first', [('conversation', 'second')], **state)]
+    for key in ('first', 'second'):
+        world.db.docs[('users', UID, 'conversations', key)] = {'deleted': False}
+    for key in ('first', 'second'):
+        world.db.docs[('users', UID, 'deleted_conversations', key)] = {'memory_cascade': True}
+        world.service.retract_conversation_memories(
+            UID, key, claim_destructive_gate=False, cascade_sources=frozenset({key})
+        )
+        assert erased.ids == ([] if key == 'first' else ['shared'])
 
 
 def test_a_deletion_counts_only_once_it_is_carried_out(world):
@@ -293,6 +339,7 @@ def test_a_deletion_counts_only_once_it_is_carried_out(world):
         'on-hold': {'legal_hold_deferred': True},
         'merge-donor': {'kept_by_merge': True},
         'still-live': {},
+        'held-cascade': {'legal_hold_deferred': True, 'memory_cascade': True},
         'marked-deleted': {},
     }
     for key, record in records.items():
@@ -331,7 +378,9 @@ def test_the_persons_own_words_stay_on_an_inactive_row(world, erased, deleted_co
     world.history.records = [_record('legacy-1', 'conv-old', **{own: True}, **state)]
     detach = MagicMock(side_effect=AssertionError('detached'))
     monkeypatch.setattr(memories, 'detach_conversation', detach)
-    world.service.retract_conversation_memories(UID, 'conv-old', claim_destructive_gate=False, deleted_by_person=True)
+    world.service.retract_conversation_memories(
+        UID, 'conv-old', claim_destructive_gate=False, cascade_sources=frozenset({'conv-old'})
+    )
     detach.assert_not_called()
     assert erased.ids == erased.overrides == []
     assert world.db.docs[path] == original
@@ -348,7 +397,10 @@ def test_only_a_persons_delete_includes_inactive_rows_when_deciding_to_skip(monk
     monkeypatch.setattr(scope, 'canonical_commit_epoch', lambda *a, **kw: ('stable',))
     monkeypatch.setattr(scope, 'fetch_authoritative_product_memory_items_for_source', lambda *a, **kw: [])
     assert not scope.retraction_can_be_skipped(
-        UID, 'conv-old', memory_service=service, db_client=None, deleted_by_person=True
+        UID, 'conv-old', memory_service=service, db_client=None, cascade_sources=frozenset({'conv-old'})
+    )
+    assert not scope.retraction_can_be_skipped(
+        UID, 'whole', memory_service=service, db_client=None, cascade_sources=frozenset({'whole', 'conv-old'})
     )
     assert scope.retraction_can_be_skipped(UID, 'conv-old', memory_service=service, db_client=None)
 
@@ -359,11 +411,11 @@ def test_no_inactive_row_is_erased_while_its_other_sources_are_unknown(world, er
         raise ConversationMarkersUnavailable('Conversation visibility unavailable')
 
     monkeypatch.setattr(service_mod, 'deletions_carried_out', unavailable)
-    world.history.records = [_record('inactive', 'conv-old', **state)]
+    world.history.records = [_record('inactive', 'conv-old', [('conversation', 'other')], **state)]
 
     with pytest.raises(service_mod.MemoryBackingStoreUnavailable):
         world.service.retract_conversation_memories(
-            UID, 'conv-old', claim_destructive_gate=False, deleted_by_person=True
+            UID, 'conv-old', claim_destructive_gate=False, cascade_sources=frozenset({'conv-old'})
         )
     assert erased.ids == erased.overrides == []
 
@@ -374,7 +426,7 @@ def test_a_legal_hold_keeps_inactive_rows(world, erased, deleted_conversations, 
     world.history.records = [_record('inactive', 'conv-old', **state)]
 
     with pytest.raises(LegalHoldActive):
-        world.service.retract_conversation_memories(UID, 'conv-old', deleted_by_person=True)
+        world.service.retract_conversation_memories(UID, 'conv-old', cascade_sources=frozenset({'conv-old'}))
     assert erased.ids == erased.overrides == []
 
 

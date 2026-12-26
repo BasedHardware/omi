@@ -649,7 +649,7 @@ def test_dev_delete_cascade_hold_between_gates_and_retry_after_release(monkeypat
 
     assert first.status_code == 409
     assert first.json()['detail'] == 'account_gate_busy'
-    assert f'users/{UID}/deleted_conversations/conv-a' in db.docs
+    assert db.docs[f'users/{UID}/deleted_conversations/conv-a']['memory_cascade'] is True
     assert stored_active_facts() == [FACT_B]
     assert f'users/{UID}/conversations/conv-a' in db.docs
     mock_audio.assert_not_called()
@@ -690,7 +690,7 @@ def test_dev_delete_cascade_conflict_returns_503_before_media_or_doc_delete(monk
         }
     )
     mock_retract = MagicMock(side_effect=ConversationReplacementConflictError('cas conflict'))
-    mock_record = MagicMock()
+    mock_record = MagicMock(return_value=frozenset({'conv-1', 'joined'}))
     mock_audio = MagicMock()
     mock_frames = MagicMock()
     mock_evidence = MagicMock()
@@ -717,8 +717,8 @@ def test_dev_delete_cascade_conflict_returns_503_before_media_or_doc_delete(monk
 
     assert resp.status_code == 503
     assert resp.json()['detail'] == 'Conversation memory retraction is busy, please retry'
-    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True)
-    mock_retract.assert_called_once_with(UID, 'conv-1', deleted_by_person=True)
+    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True, memory_cascade=True)
+    mock_retract.assert_called_once_with(UID, 'conv-1', cascade_sources=frozenset({'conv-1', 'joined'}))
     mock_audio.assert_not_called()
     mock_frames.assert_not_called()
     mock_evidence.assert_not_called()
@@ -812,6 +812,6 @@ def test_dev_delete_cascade_skips_retraction_when_scope_empty(monkeypatch):
 
     assert resp.status_code == 200
     assert resp.json() == {'success': True}
-    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True)
+    mock_record.assert_called_once_with(UID, 'conv-1', expected_exists=True, memory_cascade=True)
     mock_retract.assert_not_called()
     mock_evidence.assert_called_once_with(UID, 'conv-1')

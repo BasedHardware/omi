@@ -99,16 +99,24 @@ def deletions_carried_out(uid: str, ids: set[str], *, client=None) -> set[str]:
         for start in range(0, len(keys), 100):
             markers = client.get_all(
                 [user.collection('deleted_conversations').document(key) for key in keys[start : start + 100]],
-                field_paths=['sync_merged_into', 'kept_by_merge', 'legal_hold_deferred'],
+                field_paths=['sync_merged_into', 'kept_by_merge', 'legal_hold_deferred', 'memory_cascade'],
                 timeout=BATCH_READ_SECONDS,
                 retry=FIRESTORE_NO_RETRY,
             )
-            candidates = [
-                user.collection('conversations').document(doc.id)
-                for doc in markers
-                if doc.exists and not any((doc.to_dict() or {}).values())
-            ]
-            # Intent is written before cleanup. A live row still backs the memory even with a marker.
+            candidates = []
+            for doc in markers:
+                if not doc.exists:
+                    continue
+                marker = doc.to_dict() or {}
+                if any(marker.get(key) for key in ('sync_merged_into', 'kept_by_merge', 'legal_hold_deferred')):
+                    continue
+                # A developer cascade hides its source under the memory gate. The audio phase
+                # removes the raw row later, possibly after a second cascade has taken the gate.
+                if marker.get('memory_cascade') is True:
+                    deleted.add(doc.id)
+                else:
+                    candidates.append(user.collection('conversations').document(doc.id))
+            # For older or unqualified markers, require confirmation from the row itself.
             if candidates:
                 for row in client.get_all(
                     candidates, field_paths=['deleted'], timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY
