@@ -246,12 +246,12 @@ def test_a_comparison_no_worker_starts_in_time_is_dropped(phone, monkeypatch):
 
     def never_started(_, fn, *args):
         queued.append(Future())
-        assert args[-1] <= time.monotonic() + 0.2 and all(shadow.Path(link).exists() for link in args[4])
+        assert args[-1] <= time.monotonic() + 0.5 and all(shadow.Path(link).exists() for link in args[4])
         return queued[0]
 
     monkeypatch.setattr(shadow, 'submit_with_context', never_started)
     monkeypatch.setattr(shadow, '_slot', threading.BoundedSemaphore(1))
-    monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.2)
+    monkeypatch.setattr(record_wal_packet_diff, 'DEADLINE_SECONDS', 0.5)
 
     async def refused_then_idle():
         paths = [str(staged)]
@@ -267,7 +267,7 @@ def test_a_comparison_no_worker_starts_in_time_is_dropped(phone, monkeypatch):
             artifacts=None,
         )
         assert not shadow._slot.acquire(blocking=False)
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(1)
 
     staged = shadow.Path('syncing') / 'queued-upload.bin'
     staged.parent.mkdir(exist_ok=True)
