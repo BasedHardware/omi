@@ -10,7 +10,8 @@
   2. The coordinator has an unbroken series of hourly checks showing minutes left. The first check resolves the allowance.
      Usage only grows within the month, so later checks compare the effective plan, status, period end, support credit
      and usage month. A change requires a fresh allowance check. Changing only `cancel_at_period_end` leaves the proof intact.
-     Billing checks the current allowance and the coordinator again. A unit ever held for minutes disqualifies the page.
+     Billing checks the current allowance and the coordinator again. An unreadable allowance at billing incurs the
+     ordinary charge, as does a unit ever held for minutes.
 - `partial_run.minutes` tracks the start (`since`), the last successful proof (`proven_at`) and the last attempt
   (`checked_at`). Claiming a poll leaves only the attempt in storage until the claimant publishes a successful result.
   A failed owner read, failed inventory listing or lost claim therefore breaks continuity immediately.

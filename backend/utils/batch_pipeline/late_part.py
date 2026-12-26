@@ -1,13 +1,4 @@
-"""Proof that a page of a partial recording waited for us, not for its owner.
-
-Two facts must hold for more than 72 h up to the moment of the charge: this very sound was stored here, and the owner
-had minutes left. Nothing else records the second one, so the coordinator keeps a mark of when it was first seen.
-``generation`` names the plan, the support credit and the usage month. Usage only grows within a month, so the same
-generation with minutes left now supports continuity between successful polls. A plan that lapsed and came
-back looks the same, so the coordinator's own mark must have lasted too, and no unit may have been held for minutes. A plan
-change, a new month or a missing fact starts the proof again, and an unproven page is charged as ever. ``verdict`` says why,
-so that what the missing proof costs people can be counted.
-"""
+"""Proof that a page of a partial recording waited for us, not for its owner."""
 
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -19,7 +10,7 @@ from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD
 from database.batch_pipeline_legacy_period import LATE_SECONDS
 from utils.batch_pipeline.allowance_hold import generation
 from utils.stt_cap_dispatch import funded_allowance
-from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS as TRANSIENT
 
 logger = logging.getLogger(__name__)
 
@@ -41,17 +32,6 @@ def owner_generation(client, uid: str, now: float) -> str:
     return generation(owner, now)
 
 
-def minutes_left(client, uid: str, now: float) -> str | None:
-    """The owner's current generation while minutes of the plan are left, else None."""
-    # Allowance first: a plan bought between the two reads then counts from its own generation, never for the old one.
-    reason = funded_allowance(uid, lane='batch').reason
-    if reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
-        raise RuntimeError('allowance unavailable')
-    if reason not in WITHIN_PLAN:
-        return None
-    return owner_generation(client, uid, now)
-
-
 def mark_due(mark: dict | None, now: float) -> bool:
     return now - (mark or {}).get('checked_at', 0) >= INVENTORY_POLL_SECONDS
 
@@ -62,12 +42,13 @@ def renew_mark(client, uid: str, mark: dict | None, now: float) -> dict:
     try:
         if minutes_unbroken(mark, now) and owner_generation(client, uid, now) == mark['generation']:
             return {**mark, 'checked_at': now, 'proven_at': now}
-        current = minutes_left(client, uid, now)
+        reason = funded_allowance(uid, lane='batch').reason
+        if reason not in WITHIN_PLAN:
+            return {'checked_at': now} if reason in TRANSIENT else {'checked_at': now, 'generation': None}
+        return {'generation': owner_generation(client, uid, now), 'since': now, 'checked_at': now, 'proven_at': now}
     except Exception as error:
         logger.warning('event=batch_late_part_mark outcome=unavailable exception_type=%s', type(error).__name__)
         return {'checked_at': now}
-    result = {'generation': current, 'checked_at': now}
-    return {**result, 'since': now, 'proven_at': now} if current else result
 
 
 def received_times(chunks: list[dict]) -> dict:
@@ -122,9 +103,10 @@ def verdict(client, uid: str, intake: dict, jobs: list[dict], parent: Callable[[
         return 'no_minutes'
     if wait.get('generation') and now - wait['minutes_since'] <= LATE_SECONDS:
         return 'unproven'
-    current = minutes_left(client, uid, now)
+    check = renew_mark(client, uid, None, now)
+    current = check.get('generation')
     if current is None:
-        return 'used_up'
+        return 'used_up' if 'generation' in check else 'unproven'
     # A plan can lapse and come back as the very same generation. The coordinator saw that and began a new mark.
     mark = (parent().get('partial_run') or {}).get('minutes') or {}
     if not minutes_unbroken(mark, now) or now - mark['since'] <= LATE_SECONDS or mark['generation'] != current:

@@ -325,6 +325,17 @@ def test_admission_and_parent_must_each_match_the_current_plan(page):
     assert page.store.prepare_accounting(page.binding, NOW)['billing_delta'] == 60
 
 
+@pytest.mark.parametrize('failure', ['owner', 'allowance_unavailable', 'usage_invalid'])
+def test_failed_read_at_billing_is_an_ordinary_charge(page, minutes, failure):
+    if failure == 'owner':
+        del page.rows['users', 'owner']
+    else:
+        minutes.answer = allowance(failure)
+    accounting = page.store.prepare_accounting(page.binding, NOW)
+    assert accounting['late_part_charged'] == ('unproven', 'plan')
+    assert commit(page, accounting, 'completed') == 60
+
+
 def test_promotional_minutes_expiring_restart_proof(page):
     owner = page.rows['users', 'owner']
     owner['subscription'] = {'plan': 'basic', 'status': 'active'}
