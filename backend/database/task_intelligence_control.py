@@ -34,11 +34,6 @@ def get_task_workflow_control(
     return parse_snapshot_or_none(TaskWorkflowControl, snapshot) or TaskWorkflowControl()
 
 
-def set_task_workflow_control(uid: str, control: TaskWorkflowControl) -> None:
-    ref = _control_ref(uid)
-    ref.set(control.persisted_payload())
-
-
 def ensure_development_smoke_fixture(uid: str, *, stage: str | None = None) -> bool:
     """Create the dev fixture control once, without replacing any existing state."""
 
@@ -67,5 +62,4 @@ __all__ = [
     'DevelopmentSmokeFixtureConflictError',
     'ensure_development_smoke_fixture',
     'get_task_workflow_control',
-    'set_task_workflow_control',
 ]

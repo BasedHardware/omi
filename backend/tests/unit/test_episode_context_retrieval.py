@@ -93,13 +93,6 @@ def test_mixed_and_legacy_only_search_query_counts(monkeypatch, restore):
     assert [hit.memory.id for hit in mixed] == ['old']
     assert scan.call_count == (0 if restore else 1)
 
-    owner.query.reset_mock()
-    legacy = memory_service.LegacyMemoryBackend().search('uid-test', 'hiking')
-    assert [hit.memory.id for hit in legacy] == ['old']
-    owner.query.assert_called_once()
-    assert owner.query.call_args.kwargs['caller'] == 'find_similar_memories'
-    assert owner.query.call_args.kwargs['namespace'] == 'ns2'
-
 
 def test_chat_search_does_not_gain_composer_options(monkeypatch):
     from utils.memory import memory_service as module

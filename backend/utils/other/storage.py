@@ -1281,12 +1281,14 @@ def list_audio_chunks(
     listing_memo: ReadMemo | None = None,
     strict_raw: bool = False,
     skipped: list[dict[str, Any]] | None = None,
+    raw_gaps: list[dict[str, Any]] | None = None,
 ) -> List[Dict[str, Any]]:
     """
     List conversation chunks; ``include_archive=False`` selects encoded inventory only.
     ``require_archive``: a failed raw-archive listing raises.
     ``strict_raw``: a raw pack without a unique custody manifest raises instead of being skipped
     (admission only: a skipped middle pack would otherwise leave a silent hole in the units).
+    ``raw_gaps`` (with ``strict_raw``) receives the pack instead when its frames cannot be placed.
     ``skipped`` (with ``require_archive``): receives every stored object the listing left out, for a
     caller that deletes the originals next. It also lists raw packs while archive reads are off.
 
@@ -1315,6 +1317,7 @@ def list_audio_chunks(
         list_raw=list_packs,
         strict_raw=strict_raw,
         skipped=skipped,
+        raw_gaps=raw_gaps,
     )
 
 

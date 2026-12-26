@@ -44,7 +44,7 @@ spec:
               mkdir -p /app/testing/quality_corpus /app/scripts/parity /receipts
               touch /app/scripts/__init__.py
               cp /scripts/*.py /scripts/*.json /app/testing/quality_corpus/ 2>/dev/null || true
-              for f in __init__ report_schema rows scorers fleet_sample parity_gate soak_check; do
+              for f in __init__ report_schema rows scorers fleet_sample parity_gate; do
                 cp /scripts/$f.py /app/scripts/parity/ 2>/dev/null || true
               done
               gate=0  # the paired gate's exit status; the Job exits with it after the copy window

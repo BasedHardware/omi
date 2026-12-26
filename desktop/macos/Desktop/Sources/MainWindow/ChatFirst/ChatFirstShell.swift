@@ -193,6 +193,8 @@ struct ChatFirstShell: View {
       DailyRecapPage(ref: ref, navigation: navigation)
         .accessibilityIdentifier("chat-first-route-daily-recap")
         .onAppear { navigation.markRouteVisible(navigation.route) }
+        // Every day shares one route name, so the page needs the day in its identity.
+        .id(ref)
     }
   }
 

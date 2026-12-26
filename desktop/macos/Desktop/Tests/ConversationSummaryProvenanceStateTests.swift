@@ -79,11 +79,21 @@ final class ConversationSummaryProvenanceStateTests: XCTestCase {
   // MARK: - Empty state
 
   func testTranscriptionWaitDoesNotClaimTranscriptIsAlreadySaved() {
-    let state = State.empty(deferred: false, localSummaryRuntime: nil, isProcessing: false, isTranscribing: true)
-    XCTAssertEqual(state, .pendingTranscription)
+    let state = State.empty(
+      deferred: false, localSummaryRuntime: nil, isProcessing: false, transcriptionWait: .transcribing)
+    XCTAssertEqual(state, .pendingTranscription(.transcribing))
     XCTAssertEqual(state.title, "Transcribing…")
     XCTAssertFalse(state.message.contains("already saved"))
     XCTAssertTrue(state.message.contains("being transcribed"))
+  }
+
+  func testLateAndHeldTranscriptsNeverClaimASavedTranscript() {
+    for wait in [ConversationTranscriptionWait.delayed, .held] {
+      let state = State.empty(
+        deferred: false, localSummaryRuntime: nil, isProcessing: false, transcriptionWait: wait)
+      XCTAssertEqual(state.title, wait.label)
+      XCTAssertFalse(state.message.contains("full transcript is saved"))
+    }
   }
 
   func testProcessingWithALocalProjectionIsPendingOnDevice() {

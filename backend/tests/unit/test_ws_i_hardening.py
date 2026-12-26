@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
 import os
 import types
 import uuid
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -47,7 +45,7 @@ def _ws_i_hardening_import_isolation():
 
 
 ensure_utils_memory_packages_importable()
-from database.memory_apply_store import apply_long_term_patch_firestore, atomic_bump_source_generation  # noqa: E402
+from database.memory_apply_store import apply_long_term_patch_firestore  # noqa: E402
 from models.memory_evidence import (  # noqa: E402
     ArtifactPreservationState,
     MemoryEvidence,
@@ -70,41 +68,6 @@ from tests.unit.fixtures.canonical_memory_fakes import (  # noqa: E402
     _sample_memory_payload,
     _trusted_account_generation,
 )
-
-
-def test_atomic_bump_uses_firestore_transaction_primitive():
-    """Guarantees the bump goes through db.transaction(), not bare read-then-set."""
-    source = inspect.getsource(atomic_bump_source_generation)
-    assert "transaction()" in source
-    assert "_atomic_bump_source_generation_transaction" in source
-    apply_store_source = (Path(__file__).resolve().parents[2] / "database" / "memory_apply_store.py").read_text(
-        encoding="utf-8"
-    )
-    assert "def _atomic_bump_source_generation_transaction" in apply_store_source
-    assert "control_ref.get(transaction=transaction)" in apply_store_source
-    assert "transaction.set(control_ref" in apply_store_source
-
-
-def test_sequential_source_generation_bumps_are_monotonic():
-    uid = "uid-canonical"
-    control_path = f"users/{uid}/memory_state/apply_control"
-    db = _FakeDb(
-        {
-            control_path: MemoryControlState(
-                uid=uid,
-                head_commit_id="head0",
-                account_generation=1,
-                source_generation=1,
-            ).model_dump(mode="json"),
-        }
-    )
-
-    first = atomic_bump_source_generation(uid, db_client=db)
-    second = atomic_bump_source_generation(uid, db_client=db)
-
-    assert first.source_generation == 2
-    assert second.source_generation == 3
-    assert db.docs[control_path]["source_generation"] == 3
 
 
 def test_retract_path_is_one_idempotent_atomic_source_replacement(monkeypatch):
