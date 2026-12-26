@@ -213,13 +213,7 @@ def test_outline_title_read_is_owner_scoped_bounded_and_hides_capture_rows(monke
         )
     db.queue_results(docs)
     monkeypatch.setattr(sources.conversations, 'prepare_conversation_for_read', lambda row, *a, **k: row)
-    asked = []
-
-    def deleted_ids(uid, ids, *, client, budget):
-        asked.append((uid, ids))
-        return {'erasing'}
-
-    monkeypatch.setattr(sources, 'deleted_ids', deleted_ids)
+    db.queue_results([db.snapshot('users/u/deleted_conversations/erasing', {'id': 'erasing'})])
     rows = sources.earlier_titles(
         'u',
         AT - timedelta(hours=1),
@@ -227,9 +221,11 @@ def test_outline_title_read_is_owner_scoped_bounded_and_hides_capture_rows(monke
         ListReadBudget(deadline_monotonic=10**30, max_documents=context.MAX_DOCUMENTS),
         firestore_client=db,
     )
-    assert rows == [{'started_at': AT, 'title': 'keep'}] and asked == [('u', ['keep', 'erasing'])]
-    shape = db.shapes[-1]
-    assert shape.collection_path == 'users/u/conversations'
+    assert rows == [{'started_at': AT, 'title': 'keep'}]
+    assert [shape.collection_path for shape in db.shapes] == ['users/u/conversations', 'users/u/deleted_conversations']
+    (marker_filter,) = db.shapes[-1].filters
+    assert (marker_filter.field, marker_filter.operator) == ('__name__', 'in')
+    assert {ref.id for ref in marker_filter.value} == {'keep', 'erasing'}
 
 
 @pytest.mark.asyncio

@@ -1854,6 +1854,39 @@ def test_owner_ticks_a_task_and_renames_the_conversation_during_summary(strict, 
     assert saved['overview'] == 'New notes'
 
 
+def test_summary_refresh_keeps_a_task_accepted_during_generation(strict, monkeypatch):
+    from database.summary_task_links import read_summary_task_row
+    from models.candidate import SummaryTaskReference
+
+    card = R[:-1] + ('card',)
+    before = {
+        'id': 'card',
+        'status': 'processing',
+        'v3_derived': True,
+        'user_title': '  ',
+        'structured': {'action_items': [{'description': 'Check', 'completed': False}]},
+    }
+    strict.rows[card] = deepcopy(before)
+    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
+    token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    selected = SummaryTaskReference(conversation_id='card', action_item_index=0, expected_description='Check')
+    tx = strict.transaction()
+    accepted = read_summary_task_row('synthetic', selected, transaction=tx, firestore_client=strict)
+    tx.update(accepted.reference, accepted.linked_patch('task-1'))
+    writers.store_summary(
+        'synthetic',
+        'card',
+        token,
+        'earlier',
+        {**before['structured'], 'title': 'New title'},
+        AT,
+        summary_input=before,
+        firestore_client=strict,
+    )
+    assert strict.rows[card]['structured']['title'] == 'New title'
+    assert read_summary_task_row('synthetic', selected, firestore_client=strict).item.target_task_id == 'task-1'
+
+
 @pytest.mark.parametrize('wipe_status', ['cancelled', 'billing_failed', 'pending'])
 def test_summary_commit_respects_account_deletion_marker(strict, wipe_status):
     card = R[:-1] + ('card',)

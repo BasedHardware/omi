@@ -51,7 +51,7 @@ def earlier_titles(uid, start, end, budget, *, firestore_client=None):
         if row and (row.get('structured') or {}).get('title'):
             rows.append(row)
     # A deleted conversation keeps its row until its erasure ends. Not being able to tell drops every title.
-    gone = deleted_ids(uid, [row['id'] for row in rows], client=client, budget=budget)
+    gone = deleted_ids(uid, [row['id'] for row in rows], client=client, budget=budget, group_small_batches=True)
     found = [
         {'started_at': row['started_at'], 'title': row['structured']['title']} for row in rows if row['id'] not in gone
     ]

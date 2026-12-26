@@ -1807,6 +1807,7 @@ _add(
         neutrals={
             'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
             'read_deadline': (None, 'bounds transcript RPCs only'),
+            'group_small_batches': (False, 'uses the same document ID query for fewer keys'),
             'batch_get': (False, 'point reads need no query index'),
             'budget': (None, 'timeout and accounting only'),
             'client': (None, 'defaults to the shared Firestore client'),
