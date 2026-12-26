@@ -498,7 +498,7 @@ def test_a_finished_t7_check_is_recorded_and_leaves_the_due_query(monkeypatch, r
     monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: [_due_row(uid=UID)])
     monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN | result)
     # A sign-in that exists again keeps leftovers as a recorded result; the re-run is tested below.
-    monkeypatch.setattr(recheck, '_sign_in_exists', lambda _uid: True)
+    monkeypatch.setattr(recheck, 'sign_in_exists', lambda _uid: True)
 
     assert recheck.run_due_t7_checks(firestore_client=db, now=NOW)[status] == 1
     row = db.rows[('account_deletions', UID)]

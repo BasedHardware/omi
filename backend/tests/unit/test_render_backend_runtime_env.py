@@ -1064,6 +1064,8 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             recovery_dsn,
             ('RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
             ('RECORD_WAL_ROLLOVER_S1_OWNER_KEY', 'RECORD_WAL_ROLLOVER_S1_OWNER_KEY', '2'),
+            # Erases deleted accounts from PostHog; only the service that runs the wipe holds it.
+            ('POSTHOG_PERSON_ERASE_API_KEY', 'POSTHOG_PERSON_ERASE_API_KEY', '1'),
         }
         | batch_step0,
         ('services', 'backend-sync-backfill'): {settle_older, locked_owners, recovery_dsn} | batch_step0,

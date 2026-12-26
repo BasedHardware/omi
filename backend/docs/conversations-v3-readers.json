@@ -867,6 +867,10 @@
     "policy": "both",
     "reason": "Explicit recording-layer pipeline/finalization/recovery exception. Reads persisted ownership; recording processing exits before model calls."
   },
+  "backend/utils/conversations/merge_conversations_job.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Merge cleanup retry: checks a source's job binding, scoped to the owner, before deleting it. The transcript may already be gone. Never returned on product reads."
+  },
   "backend/utils/conversations/process_conversation.py:get_conversation": {
     "policy": "both",
     "reason": "Mixed boundary: capture/finalize/audio opt in; product operations reject recordings. The processor has a no-model recording guard."
@@ -1225,7 +1229,7 @@
   },
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
-    "reason": "Merge custody: reads only the Go session binding, scoped to the owner, to decide whether a merged source keeps its redirect. Never returned on product reads."
+    "reason": "Merge custody, scoped to the owner: the Go session binding decides whether a merged source keeps its redirect, and a merged source's donors and folder are read without its transcript. Never returned on product reads."
   },
   "backend/database/conversation_sources.py:collection": {
     "policy": "both",

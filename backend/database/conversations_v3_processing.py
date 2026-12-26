@@ -392,6 +392,8 @@ def settle_processing(
     a row that does not carry it yet; nothing but measurement reads it. None writes nothing.
     ``end_tapped_at`` is the tap instant that request carried, stamped only together with it.
 
+    A skipped pass that names its ``content_hash`` settles only that content.
+
     ``memory_hash`` is set when this pass left memory extraction out for its own stage
     (utils/conversations/v3/handoff.py): the settle then arms ``v3_memory_pending`` for the content the
     pass read, in the same transaction that marks the summary done. None (always, unless the account's
@@ -447,7 +449,7 @@ def settle_processing(
         if not skipped and not row.get('deleted') and not permits_native_source(tx, client, uid, row, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         absorbed_landing = False
-        if not skipped and not row.get('deleted') and row.get('sync_content_revision') != revision:
+        if (not skipped or content_hash) and not row.get('deleted') and row.get('sync_content_revision') != revision:
             decoded = store.decode_row(uid, snapshot)
             if not content_hash or processing_hash(decoded) != content_hash:
                 if tail_words is None or not tail_absorbed(row, revision):
@@ -501,6 +503,8 @@ def settle_processing(
                 'v3_process_attempts': 0,
                 **({'v3_process_retry_after': None} if row.get('v3_process_retry_after') else {}),
                 'tile_state': 'done',
+                # Nothing else completes a discarded row whose pass was skipped.
+                **({'status': 'completed'} if skipped and content_hash and row.get('discarded') else {}),
                 'v3_process_failed': False,
                 'v3_process_failure_reason': None,
                 'summary_retryable': False,
