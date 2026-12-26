@@ -16,8 +16,6 @@ the GPU language barrier and fenced recovery path. Ledger custody and duplicate
 fences are unchanged. Live vendor retirement still requires its separate
 language-quality and durable capture eligibility checks.
 
-Prepare draining/dark env sets with `scripts.rollout.legacy_env`, which forces
-`BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED=false` on each Cloud Run entry.
 Serve the cohort-aware implementation everywhere before setting a partial
 mode/percent; rollback remains a single `legacy_sync=on` write. Operational
 preconditions and the C9 holds are in [the legacy-dark runbook](../runbooks/legacy-dark.md).

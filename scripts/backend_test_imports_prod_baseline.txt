@@ -112,7 +112,7 @@ test_diarizer_embedding.py
 test_diarizer_embedding_decoder_bypass.py
 test_diarizer_live_hpa.py
 test_diarizer_request_metrics.py
-test_edge_storm_preparation.py
+test_diarizer_shadow_canary.py
 test_ensure_dev_parity_pack_bucket.py
 test_evaluate_conversation_flex.py
 test_export_openapi_hint.py
@@ -326,7 +326,6 @@ test_pipeline_sim_projection_drain.py
 test_pipeline_sim_revision.py
 test_pipeline_sim_scenarios.py
 test_pipeline_sim_stt_contract.py
-test_plan_prices_dry_run.py
 test_preflight_cloud_run_deploy.py
 test_prewarm_tiktoken_cache.py
 test_private_sync_call_metric_is_scraped.py
@@ -386,13 +385,11 @@ test_restore_soniox_alert.py
 test_retire_dead_queue_backlog.py
 test_retire_paused_loki_alerts.py
 test_retrieval_result_bounds.py
-test_route_error_preparation.py
 test_runtime_env_sources.py
 test_runtime_image_contracts.py
 test_runtime_image_source_closures_half_a.py
 test_runtime_image_source_closures_half_b.py
 test_scan_async_blockers.py
-test_scan_wake_word_variants.py
 test_screen_activity_search_utc.py
 test_screen_activity_tool_result_bound.py
 test_screen_activity_tools_sanitization.py
@@ -411,7 +408,6 @@ test_storage_lifecycle_workflow.py
 test_storage_upload_audio_chunk_data_protection.py
 test_store_fixture_cleanup.py
 test_store_fixtures_iam.py
-test_streaming_gpu_teardown.py
 test_strict_firestore_transaction.py
 test_stripe_webhook_none_guard.py
 test_stt_wer_eval.py

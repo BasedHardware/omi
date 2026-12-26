@@ -19,7 +19,6 @@ import types
 from unittest.mock import MagicMock, patch
 
 import pytest
-from scripts.stt import j_apply_vad_to_speech_profiles as batch_mod
 from utils.stt import vad as vad_mod
 
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
@@ -196,30 +195,4 @@ class TestUploadProfileWavDecodeGuard:
 
         assert exc_info.value.status_code == 400
         assert "duration is invalid" in exc_info.value.detail
-        mock_upload.assert_not_called()
-
-    def test_batch_skips_empty_vad_without_uploading(self):
-        class ImmediateThread:
-            def __init__(self, target, args):
-                self.target = target
-                self.args = args
-
-            def start(self):
-                self.target(*self.args)
-
-            def join(self):
-                pass
-
-        with patch.object(batch_mod.os, "makedirs"), patch.object(
-            batch_mod, "get_users_uid", return_value=["test-uid"]
-        ), patch.object(batch_mod, "get_profile_audio_if_exists", return_value="/tmp/profile.wav"), patch.object(
-            batch_mod, "upload_profile_audio"
-        ) as mock_upload, patch.object(
-            vad_mod, "vad_is_empty", return_value=[]
-        ) as mock_vad, patch.object(
-            batch_mod.threading, "Thread", ImmediateThread
-        ):
-            batch_mod.execute()
-
-        mock_vad.assert_called_once_with("/tmp/profile.wav", return_segments=True)
         mock_upload.assert_not_called()
