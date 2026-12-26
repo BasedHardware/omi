@@ -19,6 +19,13 @@ mixin RingCustodyProgress {
   void addLiveListener(void Function(String) listener) => _liveListeners.add(listener);
   void removeLiveListener(void Function(String) listener) => _liveListeners.remove(listener);
   void notifyLiveChanged(String deviceId) => _notify(_liveListeners, deviceId);
+
+  // The last moment at which a frame of this connection can still be proven.
+  final List<void Function(String)> _endingListeners = [];
+
+  void addEndingListener(void Function(String) listener) => _endingListeners.add(listener);
+  void removeEndingListener(void Function(String) listener) => _endingListeners.remove(listener);
+  void notifyConnectionEnding(String deviceId) => _notify(_endingListeners, deviceId);
   void notifyCustodyProgress(String deviceId) => _notify(_progressListeners, deviceId);
 
   void _notify(List<void Function(String)> listeners, String deviceId) {

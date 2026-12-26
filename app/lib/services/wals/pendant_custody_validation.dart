@@ -19,11 +19,22 @@ Future<Iterable<CustodyIndexRow>> _recoveryRows() async {
   return WalFileManager.loadIndexedWals();
 }
 
+/// The packets of the offline recording that took journal frames over, while it is still a copy that counts.
+Future<List<List<int>>?> _adoptedPackets(String owner, String name) async {
+  final row = (await WalFileManager.loadCustodyIndex()).index.first(name);
+  if (row == null || row.ownerUid != owner || row.storage != WalStorage.disk || row.status == WalStatus.corrupted) {
+    return null;
+  }
+  final path = await Wal.getFilePath(name);
+  return path == null ? null : readLengthPrefixedFrames(File(path).openRead()).toList();
+}
+
 /// The pendant journal's rows prove a live range as a file does: same account, count and bytes, read again now.
 Future<bool> _validateJournaled(CustodyWalRef ref) async {
   final owner = ref.ownerUid;
   if (owner == null || owner.isEmpty || SharedPreferencesUtil().uid != owner) return false;
-  final held = await PendantJournal.instance.evidenceNamed(owner, ref.fileName, ref.frames);
+  final held = await PendantJournal.instance
+      .evidenceNamed(owner, ref.fileName, ref.frames, (file) => _adoptedPackets(owner, file));
   return held != null &&
       held.bytes == ref.bytes &&
       held.digest == ref.fileSha256 &&

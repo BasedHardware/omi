@@ -61,6 +61,12 @@ extension PendantJournalFrames on LocalWalSyncImpl {
     return first;
   }
 
+  /// [device] leaves: without this, the frames of a proof that waited for more would be read from its ring again.
+  void _proveJournalOf(String device) {
+    if (device == _deviceId) unawaited(_proveJournaledFrames());
+  }
+
+  /// Records the proof before it first waits, so that the end of a connection does not overtake it.
   Future<void> _proveJournaledFrames() async {
     final run = _journalEvidence;
     final device = _deviceId;
@@ -69,7 +75,7 @@ extension PendantJournalFrames on LocalWalSyncImpl {
     final (:first, :count) = run;
     final owner = _currentWalOwnerUid();
     try {
-      final evidence = await PendantJournal.instance
+      final evidence = PendantJournal.instance
           .evidence(owner, first.captureRoot!, first.sourceClockEpoch!, first.sourceFramePosition!, count);
       if (evidence == null) return;
       await _custody.recordDurableLiveFrames(
@@ -109,8 +115,8 @@ extension PendantJournalFrames on LocalWalSyncImpl {
         position: run.first,
       );
 
-  /// Takes [run] as an offline recording of its own. True once its file and index row are durable.
-  Future<bool> adoptJournalRun(JournalRun run, {required int sessionGeneration}) {
+  /// Takes [run] as an offline recording of its own. Its file name once the file and its index row are durable.
+  Future<String?> adoptJournalRun(JournalRun run, {required int sessionGeneration}) {
     final source = run.source;
     bool current() => _isCurrent(sessionGeneration) && source.owner == _currentWalOwnerUid();
     bool sameAudio(Wal wal) =>
@@ -119,7 +125,7 @@ extension PendantJournalFrames on LocalWalSyncImpl {
         wal.sourceClockEpoch == source.clockEpoch &&
         wal.sourceFrameStart == run.first;
     return _enqueueBuffer(() async {
-      if (!current()) return false;
+      if (!current()) return null;
       // A flush that failed, or a stop before the journal let go, left the row from last time.
       var wal = _wals.where(sameAudio).firstOrNull;
       if (wal == null) {
@@ -145,9 +151,9 @@ extension PendantJournalFrames on LocalWalSyncImpl {
         _wals.add(wal);
       }
       await _flush(sessionGeneration);
-      if (!current() || !await hasDurableWal(wal, admittedGeneration: sessionGeneration)) return false;
+      if (!current() || !await hasDurableWal(wal, admittedGeneration: sessionGeneration)) return null;
       _notifyUpdated(sessionGeneration);
-      return true;
+      return wal.custodyPath.split('/').last;
     });
   }
 }

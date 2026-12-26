@@ -372,8 +372,10 @@ class PendantJournal {
     if (phone == null) return;
     for (var i = 0; i < _roundPieces && current(); i++) {
       final run = store.nextOffline(owner);
-      if (run == null || !await phone.adoptJournalRun(run, sessionGeneration: phone.sessionGeneration)) return;
-      store.release(run);
+      if (run == null) return;
+      final file = await phone.adoptJournalRun(run, sessionGeneration: phone.sessionGeneration);
+      if (file == null) return;
+      store.release(run, file);
     }
   }
 
@@ -434,18 +436,28 @@ class PendantJournal {
 
   static bool isEvidence(String name) => name.startsWith(_evidencePrefix);
 
-  Future<({int bytes, String digest})?> evidence(
-      String owner, String captureRoot, int clockEpoch, int first, int count) async {
-    if (owner.isEmpty || !await _exists()) return null;
-    return (await _open()).evidence(owner, captureRoot, clockEpoch, first, count);
-  }
+  /// The bytes of frames this process journaled. At once: a pendant that leaves takes the chance to prove them along.
+  ({int bytes, String digest})? evidence(String owner, String captureRoot, int clockEpoch, int first, int count) =>
+      _store?.evidence(owner, captureRoot, clockEpoch, first, count);
 
-  /// The bytes behind [name], read again from the journal.
-  Future<({int bytes, String digest})?> evidenceNamed(String owner, String name, int count) async {
+  /// The bytes behind [name], read again from the journal and, through [recording], from the offline recordings
+  /// that took frames over.
+  Future<({int bytes, String digest})?> evidenceNamed(
+      String owner, String name, int count, Future<List<List<int>>?> Function(String file) recording) async {
     final parts = name.substring(_evidencePrefix.length).split(':');
     if (parts.length != 3) return null;
     final epoch = int.tryParse(parts[1]), first = int.tryParse(parts[2]);
-    return epoch == null || first == null ? null : evidence(owner, parts.first, epoch, first, count);
+    if (owner.isEmpty || epoch == null || first == null || !await _exists()) return null;
+    final held = (await _open()).held(owner, parts.first, epoch, first, count);
+    if (held == null) return null;
+    for (final run in held.adopted) {
+      final packets = await recording(run.file);
+      if (packets == null || packets.length != run.end - run.first) return null;
+      for (final (i, packet) in packets.indexed) {
+        held.packets[run.first + i] = packet;
+      }
+    }
+    return PendantJournalStore.proof(held.packets, first, count);
   }
 
   // ---- Account --------------------------------------------------------------------------------------

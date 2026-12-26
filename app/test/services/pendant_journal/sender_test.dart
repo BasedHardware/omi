@@ -193,8 +193,7 @@ void main() {
           // Frame 550 was named with other bytes, so it counts as missing.
           expect(asked, [(50, 0, 1000), (50, 0, 50), (200, 0, 300), (550, 0, 1), (600, 0, 450)]);
           expect(neighbours, hasLength(1), reason: 'the server derives the time of every piece from the same receipt');
-          expect(await journal.evidence('owner-a', journalRoot, 0, 0, 1100), isNotNull,
-              reason: 'nothing left the phone');
+          expect(journal.evidence('owner-a', journalRoot, 0, 0, 1100), isNotNull, reason: 'nothing left the phone');
           expect(await journal.hasReplayWork('owner-a'), isFalse);
         });
   });
@@ -258,7 +257,7 @@ void main() {
             host.clock += 61000;
             await journal.drain();
             expect(attempts, List.filled(offers, 0));
-            final kept = await journal.evidence('owner-a', journalRoot, 0, 50, 1000);
+            final kept = journal.evidence('owner-a', journalRoot, 0, 50, 1000);
             expect(kept, isNotNull);
             // A receipt that proves them later still counts, so none was marked before.
             final attempted = attempts.length;
@@ -266,7 +265,7 @@ void main() {
             host.clock += 3600000;
             await journal.drain();
             expect(attempts, hasLength(attempted));
-            expect(await journal.evidence('owner-a', journalRoot, 0, 50, 1000), kept);
+            expect(journal.evidence('owner-a', journalRoot, 0, 50, 1000), kept);
           });
     });
   }
@@ -344,10 +343,10 @@ void main() {
             expect(sentFrames(), journalAudio(50, 6050));
 
             // The journal let go of exactly those. The receipted seconds around them never left it.
-            expect(await journal.evidence('owner-a', journalRoot, 0, 50, 1), isNull);
-            expect(await journal.evidence('owner-a', journalRoot, 0, 6049, 1), isNull);
-            expect(await journal.evidence('owner-a', journalRoot, 0, 0, 50), isNotNull);
-            expect(await journal.evidence('owner-a', journalRoot, 0, 6050, 50), isNotNull);
+            expect(journal.evidence('owner-a', journalRoot, 0, 50, 1), isNull);
+            expect(journal.evidence('owner-a', journalRoot, 0, 6049, 1), isNull);
+            expect(journal.evidence('owner-a', journalRoot, 0, 0, 50), isNotNull);
+            expect(journal.evidence('owner-a', journalRoot, 0, 6050, 50), isNotNull);
           });
     });
 
@@ -364,7 +363,7 @@ void main() {
             await phone.syncAll();
             expect(attempts, [0, 0], reason: 'each piece is offered once');
             expect(uploaded, isEmpty);
-            expect(await journal.evidence('owner-a', journalRoot, 0, 0, 6100), isNotNull);
+            expect(journal.evidence('owner-a', journalRoot, 0, 0, 6100), isNotNull);
 
             journal.disconnect(controller, keepSending: true);
             await settleRounds();
@@ -406,7 +405,7 @@ void main() {
       await settleRounds();
       expect(offline().map((wal) => (wal.recordingSessionId, wal.sourceFrameStart, wal.totalFrames)),
           [('recording', 0, 50)]);
-      expect(await journal.evidence('owner-a', journalRoot, 0, 50, 150), isNotNull,
+      expect(journal.evidence('owner-a', journalRoot, 0, 50, 150), isNotNull,
           reason: 'one proof may span both recordings');
     });
 
@@ -457,7 +456,7 @@ void main() {
           await journal.recover('owner-a', () => true);
           expect(sent, hasLength(1));
           expect(await journal.hasReplayWork('owner-b'), isFalse);
-          expect(await journal.evidence('owner-b', journalRoot, 0, 0, 10), isNull);
+          expect(journal.evidence('owner-b', journalRoot, 0, 0, 10), isNull);
 
           await journal.erase('owner-b', accountDeleted: false, authorized: () => true);
           expect(await journal.hasReplayWork('owner-a'), isTrue);

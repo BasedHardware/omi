@@ -231,7 +231,7 @@ void main() {
         final taken = <(int, int)>[];
         for (var run = store.nextOffline(_owner); run != null; run = store.nextOffline(_owner)) {
           taken.add((run.first, run.packets.length));
-          store.release(run);
+          store.release(run, 'offline.bin');
         }
         expect(taken, [(100, 3000), (3100, 100), (3300, 1)], reason: 'one frame is enough');
         expect(store.pendingFrames(_owner), 0);
@@ -251,7 +251,7 @@ void main() {
     expect(store.unsettled(_owner), hasLength(41));
     store.decide(_owner, 10000000);
     expect(store.unsettled(_owner), [(id: live - 33, ended: true), (id: live, ended: false)]);
-    store.release(store.nextOffline(_owner)!);
+    store.release(store.nextOffline(_owner)!, 'offline.bin');
     store.decide(_owner, 10000000);
     expect(store.unsettled(_owner), [(id: live, ended: false)]);
   });
@@ -290,7 +290,7 @@ void main() {
       store.closeSource(again);
       store.decide(_owner, 10000000);
       expect(readable(), isTrue);
-      store.release(store.nextOffline(_owner)!);
+      store.release(store.nextOffline(_owner)!, 'offline.bin');
       expect(readable(), isFalse);
     });
   });

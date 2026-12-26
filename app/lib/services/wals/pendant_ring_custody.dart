@@ -20,6 +20,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/ring_metadata.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/audio/wal_wav_worker.dart' show readLengthPrefixedFrames;
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
@@ -750,6 +751,7 @@ class PendantRingCustody with RingCustodyProgress {
     final state = _state(deviceId, epoch);
     if (state == null) return;
     if (sessionToken != null && !identical(state.sessionToken, sessionToken)) return;
+    notifyConnectionEnding(deviceId);
     state.connected = false;
     _devices.remove(deviceId);
     notifyLiveChanged(deviceId);

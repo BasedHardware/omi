@@ -23,6 +23,9 @@ typedef JournalSource = ({
 /// Consecutive frames without a pause between them.
 typedef JournalRun = ({JournalSource source, int sourceId, int first, int startMs, List<Uint8List> packets});
 
+/// The frames [first] to [end], which the offline recording [file] holds now.
+typedef JournalAdoption = ({int first, int end, String file});
+
 /// Only the released, single-frame, mono 20 ms Opus profile is journaled.
 bool isPendantPacket(List<int> packet) {
   if (packet.isEmpty || packet.length > 1275 || packet.first & 7 != 0) return false;
@@ -79,6 +82,10 @@ class PendantJournalStore {
       _db.execute('PRAGMA foreign_keys=ON');
       _db.execute('PRAGMA max_page_count=$maxPages');
       if (_db.select('PRAGMA user_version').single['user_version'] != 2) _create();
+      // The offline recording that holds frames after [release], so that it proves them to the pendant instead.
+      _db.execute('''CREATE TABLE IF NOT EXISTS adopted(
+          source INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE, first_frame INTEGER NOT NULL,
+          end_frame INTEGER NOT NULL, file TEXT NOT NULL, PRIMARY KEY(source,first_frame)) WITHOUT ROWID''');
       // A new process cannot continue a dead producer's clock.
       _db.execute('UPDATE sources SET closed=$_ended WHERE closed=$_open');
     } catch (_) {
@@ -170,8 +177,9 @@ class PendantJournalStore {
           (SELECT source,frame FROM frames WHERE stored=1 AND state<>$_cut ORDER BY source,frame LIMIT $_evictFrames)''')
             .execute();
         final count = _db.updatedRows;
-        _sql('DELETE FROM sources WHERE closed<>$_open AND NOT EXISTS(SELECT 1 FROM frames WHERE source=sources.id)')
-            .execute();
+        // A newer recording without frames still says which offline recordings hold them.
+        _sql('''DELETE FROM sources WHERE closed<>$_open AND id<(SELECT min(source) FROM frames)
+            AND NOT EXISTS(SELECT 1 FROM frames WHERE source=sources.id)''').execute();
         return count;
       });
       if (evicted == 0) return false;
@@ -220,17 +228,40 @@ class PendantJournalStore {
 
   void closeSource(int source) => _sql('UPDATE sources SET closed=$_ended WHERE id=?').execute([source]);
 
-  /// The byte count and digest of [count] frames from [first], or null when this journal does not hold them all.
-  /// The pendant deletes its own copy on this proof, so the frames are on the disk before they are read.
-  ({int bytes, String digest})? evidence(String owner, String captureRoot, int clockEpoch, int first, int count) {
+  /// The packets this journal holds of [count] frames from [first], by position, and the offline recordings that
+  /// took the others over. The pendant deletes its own copy on this proof, so all of it is on the disk first.
+  ({Map<int, List<int>> packets, List<JournalAdoption> adopted})? held(
+      String owner, String captureRoot, int clockEpoch, int first, int count) {
     if (!_checkpoint('FULL')) return null;
-    final rows = _sql('''SELECT packet FROM sources s JOIN frames f ON f.source=s.id
-        WHERE s.owner=? AND s.capture_root=? AND s.clock_epoch=? AND f.frame>=? AND f.frame<? ORDER BY f.frame''')
-        .select([owner, captureRoot, clockEpoch, first, first + count]);
-    if (rows.length != count) return null;
+    final range = [owner, captureRoot, clockEpoch, first, first + count];
+    return (
+      packets: {
+        for (final row in _sql('''SELECT f.frame,f.packet FROM sources s JOIN frames f ON f.source=s.id
+            WHERE s.owner=? AND s.capture_root=? AND s.clock_epoch=? AND f.frame>=? AND f.frame<?''').select(range))
+          row['frame'] as int: row['packet'] as Uint8List
+      },
+      adopted: [
+        for (final row in _sql('''SELECT a.* FROM sources s JOIN adopted a ON a.source=s.id
+            WHERE s.owner=? AND s.capture_root=? AND s.clock_epoch=? AND a.end_frame>? AND a.first_frame<?''')
+            .select(range))
+          (first: row['first_frame'], end: row['end_frame'], file: row['file'])
+      ],
+    );
+  }
+
+  /// The proof of [count] frames from [first], or null when this journal does not hold them all.
+  ({int bytes, String digest})? evidence(String owner, String captureRoot, int clockEpoch, int first, int count) {
+    final packets = held(owner, captureRoot, clockEpoch, first, count)?.packets;
+    return packets == null ? null : proof(packets, first, count);
+  }
+
+  /// The byte count and digest of [count] frames from [first], or null when [packets] does not have them all.
+  static ({int bytes, String digest})? proof(Map<int, List<int>> packets, int first, int count) {
     final bytes = BytesBuilder(copy: false);
-    for (final row in rows) {
-      bytes.add(row['packet'] as Uint8List);
+    for (var frame = first; frame < first + count; frame++) {
+      final packet = packets[frame];
+      if (packet == null) return null;
+      bytes.add(packet);
     }
     return (bytes: bytes.length, digest: sha256.convert(bytes.takeBytes()).toString());
   }
@@ -510,10 +541,14 @@ class PendantJournalStore {
     return _runs(_source(source), source, rows.toList()).first;
   }
 
-  /// The offline queue holds [run] durably now, so this copy goes.
-  void release(JournalRun run) {
-    _sql('DELETE FROM frames WHERE source=? AND frame>=? AND frame<?')
-        .execute([run.sourceId, run.first, run.first + run.packets.length]);
+  /// The offline queue holds [run] durably in [file] now, so this copy goes.
+  void release(JournalRun run, String file) {
+    final end = run.first + run.packets.length;
+    _transaction(() {
+      _sql('INSERT OR REPLACE INTO adopted(source,first_frame,end_frame,file) VALUES(?,?,?,?)')
+          .execute([run.sourceId, run.first, end, file]);
+      _sql('DELETE FROM frames WHERE source=? AND frame>=? AND frame<?').execute([run.sourceId, run.first, end]);
+    });
     _forget();
   }
 

@@ -239,6 +239,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   DateTime? _protectedSince;
   late final void Function() _tailFlagListener = _syncTailSchedule;
   late final void Function(String) _tailCustodyListener = _tailCustodyChanged;
+  late final void Function(String) _journalEndingListener = _proveJournalOf;
 
   /// The pendant/phone-mic drain timer's period.
   static const pendantDrainInterval = Duration(seconds: 10);
@@ -1191,6 +1192,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       },
     );
     _custody.addLiveListener(_tailCustodyListener);
+    _custody.addEndingListener(_journalEndingListener);
     AnalyticsManager().featureFlagRefreshes.addListener(_tailFlagListener);
     _syncTailSchedule();
     try {
@@ -1529,6 +1531,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _orphanReclaimDue = null;
     _flushingTimer?.cancel();
     _custody.removeLiveListener(_tailCustodyListener);
+    _custody.removeEndingListener(_journalEndingListener);
     AnalyticsManager().featureFlagRefreshes.removeListener(_tailFlagListener);
     _pendantTimer?.cancel();
     _pendantTimer = null;

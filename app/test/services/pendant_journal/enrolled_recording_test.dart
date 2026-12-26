@@ -6,11 +6,13 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/pendant_journal/store.dart';
+import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/wal.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
 import '../../support/pendant_journal/journal_fixture.dart';
+import '../../support/pendant_journal/ring_pendant.dart';
 
 /// A live pendant recording through the real controller, socket service and local recordings.
 void main() {
@@ -24,10 +26,11 @@ void main() {
   Future<void> boot(
       {BleAudioCodec codec = BleAudioCodec.opusFS320,
       Map<String, Object> prefs = const {},
-      bool connect = true}) async {
+      bool connect = true,
+      ScriptedDeviceConnection? pendantLink}) async {
     world = await CaptureReplayWorld.boot(
         tempDir: dir, pendantCodec: codec, initialPrefs: {'uid': 'owner-a', ...prefs}, initiallyConnected: connect);
-    link = world.deviceConnection = ScriptedDeviceConnection();
+    link = world.deviceConnection = pendantLink ?? ScriptedDeviceConnection();
     await PendantJournal.instance.prepare();
     await world.controller.streamDeviceRecording(device: pendant);
     await world.settle();
@@ -81,7 +84,7 @@ void main() {
     expect([for (final at in sent) at['source_frame']], List.generate(200, (frame) => frame));
     final root = sent.first['capture_root'] as String, epoch = sent.first['clock_epoch'] as int;
     expect(sent.every((at) => at['capture_root'] == root && at['clock_epoch'] == epoch), isTrue);
-    expect(await PendantJournal.instance.evidence('owner-a', root, epoch, 0, 200), isNotNull);
+    expect(PendantJournal.instance.evidence('owner-a', root, epoch, 0, 200), isNotNull);
     expect(await recordings(), isEmpty);
     expect(await saved(), 200);
   });
@@ -189,6 +192,120 @@ void main() {
     expect(await PendantJournal.instance.hasReplayWork('owner-a'), isFalse);
   });
 
+  group('a pendant that leaves before it hears that its ring may go', () {
+    const lost = 960, end = 2976; // 19 s on the socket, then 40 s without it.
+    late RingPendant ring;
+    late List<List<int>> uploaded, live;
+
+    /// Records, loses the socket and then the pendant. The rest of the recording is an offline one afterwards.
+    Future<void> leaveWithTail() async {
+      ring = RingPendant(pendant.id, PendantRingCustody.shared);
+      uploaded = [];
+      await boot(pendantLink: ring);
+      await ring.arrive();
+      host.wal = world.wal.syncs.phone;
+      world.uploads.onUploadFiles =
+          (files) async => uploaded.addAll([for (final file in files) file.readAsBytesSync()]);
+      ring.hears = false;
+      void say(int first, int end) {
+        for (var frame = first; frame < end; frame++) {
+          ring.say(frame);
+          host.clock += 20;
+        }
+      }
+
+      say(0, lost);
+      await world.settle();
+      live = world.socket!.sentBinary;
+      final at = positions().first, service = world.socketService!;
+      final source = journalSource(root: at['capture_root'], epoch: at['clock_epoch']);
+      world.controller.onCustodyReceipt(service, journalEvent([(0, lost)], source: source),
+          owner: 'owner-a', recordingSessionId: service.clientConversationId);
+      world.setConnected(false);
+      world.socket!.emitClose(1006);
+      await world.settle();
+      say(lost, end);
+      await world.settle();
+
+      ring.leave();
+      PendantJournal.instance.disconnect(world.controller, keepSending: true);
+      await world.wal.syncs.phone.finalizeCurrentSession();
+      for (var i = 0; i < 3; i++) {
+        host.clock += 61000;
+        await PendantJournal.instance.drain();
+      }
+      await world.settle();
+      expect(await saved(), 0, reason: 'the offline queue has the tail');
+      expect(ring.unread, end ~/ RingPendant.framesPerRecord, reason: 'the pendant still has all of it');
+    }
+
+    Future<List<Wal>> handedOver() async =>
+        (await world.wal.syncs.phone.getAllWals()).where((wal) => !wal.playbackCopy).toList();
+
+    Future<void> comeBackAndDrain() async {
+      await ring.arrive();
+      final row = Wal(
+          timerStart: 1000,
+          seconds: 60,
+          codec: BleAudioCodec.opusFS320,
+          storage: WalStorage.sdcard,
+          device: pendant.id,
+          storageTotalBytes: 1);
+      final reader = world.wal.syncs.ring
+        ..testConnection = ring
+        ..setDevice(pendant)
+        ..testWals = [row];
+      await reader.syncWal(wal: row);
+      await world.settle();
+    }
+
+    tearDown(() async {
+      ring.leave();
+      await PendantRingCustody.shared.flush();
+    });
+
+    for (final (moment, before) in <(String, Future<void> Function())>[
+      ('before the upload', () async {}),
+      ('after the upload', () async => world.wal.syncs.phone.syncAll()),
+      ('to an app that was started again', () async => PendantJournal.instance = PendantJournal(host: host)),
+    ]) {
+      test('and comes back $moment sends no frame a second time', () async {
+        await leaveWithTail();
+        world.setConnected(true);
+        await world.settle();
+        await before();
+        await comeBackAndDrain();
+        await world.wal.syncs.phone.syncAll();
+
+        expect(ring.unread, 0, reason: 'the pendant may let go');
+        expect(framesReceived(uploaded, live), journalAudio(0, end));
+      });
+    }
+
+    for (final (what, lose) in <(String, Future<void> Function())>[
+      ('the offline recording is deleted', () async => world.wal.syncs.phone.deleteWal((await handedOver()).single)),
+      (
+        'its file changed',
+        () async {
+          final file = File('${dir.path}/${(await handedOver()).single.filePath}');
+          file.writeAsBytesSync(file.readAsBytesSync().sublist(1));
+        }
+      ),
+      (
+        'the account erased its audio',
+        () async => PendantJournal.instance.erase('owner-a', accountDeleted: false, authorized: () => true)
+      ),
+      ('another account is signed in', () async => SharedPreferencesUtil().saveString('uid', 'owner-b')),
+    ]) {
+      test('keeps its copy when $what', () async {
+        await leaveWithTail();
+        await lose();
+        await ring.arrive();
+        expect(ring.unread, end ~/ RingPendant.framesPerRecord);
+      });
+    }
+  });
+
   test('a frame the journal cannot take moves the rest to the ordinary copy without a gap or a repeat', () async {
     await boot();
     speak(0, 100);
@@ -202,7 +319,7 @@ void main() {
     expect((copies.single.sourceFrameStart, copies.single.totalFrames), (99, 101), reason: 'both parts in one copy');
     expect(await saved(), 99);
     final at = positions().first;
-    expect(await PendantJournal.instance.evidence('owner-a', at['capture_root'], at['clock_epoch'], 0, 99), isNotNull);
+    expect(PendantJournal.instance.evidence('owner-a', at['capture_root'], at['clock_epoch'], 0, 99), isNotNull);
   });
 
   test('a lone second part leaves the whole packet before it in the journal', () async {
@@ -237,6 +354,6 @@ void main() {
     speak(50, 100);
     await world.settle();
     expect(await saved(), 50);
-    expect(await PendantJournal.instance.evidence('owner-b', journalRoot, 0, 0, 1), isNull);
+    expect(PendantJournal.instance.evidence('owner-b', journalRoot, 0, 0, 1), isNull);
   });
 }
