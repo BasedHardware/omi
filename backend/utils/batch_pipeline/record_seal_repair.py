@@ -16,6 +16,7 @@ from config.record_seal_rules import overlap_trim_enabled, upload_failed_repair_
 from config import record_seal_repair as repair_config
 
 from database import record_pause_custody as custody
+from database import record_repair_hold as repair_hold
 from database._client import run_transactional
 from database.record_audio import observe_record_sealed
 from database.record_producer_marker import pushd_marker_patch
@@ -371,6 +372,8 @@ def apply_seals(store, plan, approved_digest, *, check_budget=lambda: None, outc
             if refusal:
                 observation.update(job=current_job, row=row, refusal=refusal)
                 return refusal
+            if repair_hold.is_held(uid, cid):
+                return 'repair_hold'
             assert_batch_write_allowed(
                 store.client, tx, uid, conversation_ids=(cid,), expected_generation=job['privacy_generation']
             )

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Τι θα θέλατε να θυμάστε;",
     "category": "Κατηγορία",
     "public": "Δημόσιο",
+    "transcriptEditLimitReached": "Αυτή η μεταγραφή έφτασε το όριο επεξεργασιών. Η αλλαγή σας δεν αποθηκεύτηκε.",
     "failedToSaveCheckConnection": "Αποτυχία αποθήκευσης. Ελέγξτε τη σύνδεσή σας.",
     "createMemory": "Δημιουργία μνήμης",
     "deleteMemoryConfirmation": "Διαγραφή αυτής της ανάμνησης; Αυτή η ενέργεια δεν μπορεί να αναιρεθεί.",
@@ -5440,5 +5441,6 @@
     "freshKickerAlmostThere": "Σχεδόν έτοιμοι",
     "freshUseOnMac": "Χρησιμοποιήστε το Omi στο Mac σας",
     "freshWhileYouWait": "Όσο περιμένετε",
-    "freshTrialReminder": "Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος."
+    "freshTrialReminder": "Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος.",
+    "doubleTapAskOmi": "Ρώτησε το Omi (το μονό πάτημα είναι απενεργοποιημένο)"
 }

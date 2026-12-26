@@ -3248,6 +3248,10 @@ class AppLocalizationsMk extends AppLocalizations {
   String get public => 'Јавно';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Овој препис го достигна ограничувањето за измени. Вашата промена не е зачувана.';
+
+  @override
   String get failedToSaveCheckConnection => 'Неуспешно зачување. Молиме провери твоја врска.';
 
   @override
@@ -18310,4 +18314,7 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Ќе ве потсетиме пред да заврши пробниот период.';
+
+  @override
+  String get doubleTapAskOmi => 'Прашај Omi (еден допир исклучен)';
 }

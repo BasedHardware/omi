@@ -187,9 +187,6 @@ extension AppState {
         // Initialize audio mixer for combining mic and system audio
         audioMixer = AudioMixer()
 
-        // VAD gate not used for Python backend streaming (backend handles its own VAD)
-        vadGateService = nil
-
         // Initialize system audio capture if supported (macOS 14.4+). The user's one Audio
         // Recording mode controls intent + meeting gating; a hidden developer override may suppress
         // only the system tap without creating another user-facing policy.
@@ -1537,9 +1534,6 @@ extension AppState {
     // Stop audio mixer
     audioMixer?.stop()
     audioMixer = nil
-
-    // Clear VAD gate
-    vadGateService = nil
 
     // Stop transcription service
     let unsent = transcriptionService?.stop() ?? Data()

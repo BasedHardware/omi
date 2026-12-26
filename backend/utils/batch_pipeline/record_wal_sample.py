@@ -492,13 +492,35 @@ def _regional_packs(uid, cid, regional, receipts, media, manifests):
     return packs
 
 
+def pack_span(media) -> tuple[int, int] | None:
+    """When a listed pack was captured, in ticks of the server clock; None if its metadata does not say."""
+    listed = media.metadata or {}
+    try:
+        start, end = tick(float(listed['capture_start'])), tick(float(listed['capture_end']))
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (start, end) if start < end else None
+
+
 def read_opus_manifest_inventory(
-    uid, cid, budget, *, versions=None, max_listed=MAX_PACKS, max_packs=MAX_PACKS, max_workers=4, strict_s1=False
+    uid,
+    cid,
+    budget,
+    *,
+    versions=None,
+    max_listed=MAX_PACKS,
+    max_packs=MAX_PACKS,
+    max_workers=4,
+    strict_s1=False,
+    first: tuple[Callable[[int, int], bool], Callable[[], bool]] | None = None,
 ):
     """Read only canonical Opus packs and their manifests, skipping derived pcm16le/flac objects.
 
     Same sources and order as ``raw_audio_read.list_packs``: the shared archive, then committed regional packs.
     Both share ``budget`` and the object caps, and a failed read of either raises.
+
+    With ``first``, (whether a pack of this time comes first, whether those are enough), the others are read only if they
+    are not. A pack of an unknown time could belong to them, so then all are read at once.
     """
     bucket = get_private_cloud_sync_bucket()
 
@@ -542,14 +564,24 @@ def read_opus_manifest_inventory(
         return _manifest(source, uid, cid, item, manifest, budget, strict_s1=strict_s1, receipt=receipt)
 
     runs = []
-    for (item, manifest, _), run in zip(packs, run_all([functools.partial(read, *pack) for pack in packs])):
-        if not run:
-            continue
-        runs.append(run)
-        if versions is not None:
-            versions.append((item, manifest, run))
-    if not runs:
-        return [], False
+
+    def read_manifests(chosen):
+        for (item, manifest, _), run in zip(chosen, run_all([functools.partial(read, *pack) for pack in chosen])):
+            if not run:
+                continue
+            runs.append(run)
+            if versions is not None:
+                versions.append((item, manifest, run))
+
+    spans = [span for item, _, _ in packs if (span := pack_span(item))]
+    if first is None or len(spans) < len(packs):
+        read_manifests(packs)
+    else:
+        comes_first, enough = first
+        chosen = [comes_first(*span) for span in spans]
+        read_manifests([pack for pack, now in zip(packs, chosen) if now])
+        if not enough():
+            read_manifests([pack for pack, now in zip(packs, chosen) if not now])
     return sorted(runs, key=lambda run: run[0].start), False
 
 

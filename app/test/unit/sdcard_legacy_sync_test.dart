@@ -52,10 +52,19 @@ class _FakeLocalSync implements LocalWalSync {
 }
 
 class _FakeSdCard implements DeviceConnection {
+  /// The number each packet carries.
+  List<int> numbers = [for (var i = 0; i < _packets; i++) 60000 + i];
+
+  @override
+  int get connectionEpoch => 0;
+
   final writes = <List<int>>[];
   void Function(List<int>)? _onBytes;
 
   bool get cleared => writes.any((write) => write[1] == 1);
+
+  @override
+  Future<List<int>> getStorageList() async => [_packets * 80, 0];
 
   @override
   Future<StreamSubscription?> getBleStorageBytesListener({
@@ -70,11 +79,16 @@ class _FakeSdCard implements DeviceConnection {
     writes.add([numFile, command, offset]);
     if (command == 0) {
       scheduleMicrotask(() {
-        for (var i = 0; i < _packets; i++) {
-          _onBytes!(List<int>.filled(83, 0)..[3] = 10);
+        for (final number in numbers) {
+          _onBytes!(List<int>.filled(83, 0)
+            ..[0] = number & 0xff
+            ..[1] = number >> 8 & 0xff
+            ..[3] = 10);
         }
         _onBytes!([100]);
       });
+    } else {
+      scheduleMicrotask(() => _onBytes!([200]));
     }
     return true;
   }
@@ -172,5 +186,16 @@ void main() {
     expect(local.added, hasLength(3));
     expect(card.cleared, isTrue);
     expect(wal.status, WalStatus.synced);
+  });
+
+  test('a numbered packet that is missing keeps the SD card, also when another came twice', () async {
+    card.numbers = [...card.numbers]..[500] = card.numbers[499];
+    final local = _FakeLocalSync();
+
+    await expectLater(syncWith(local).syncWal(wal: wal), throwsA(anything));
+
+    expect(local.added.fold(0, (total, chunk) => total + chunk.totalFrames), _packets, reason: 'what came is saved');
+    expect(card.cleared, isFalse);
+    expect(wal.status, isNot(WalStatus.synced));
   });
 }

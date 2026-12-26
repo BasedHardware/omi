@@ -3240,6 +3240,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get public => 'Publiska';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Šī transkripcija ir sasniegusi labojumu limitu. Jūsu izmaiņas netika saglabātas.';
+
+  @override
   String get failedToSaveCheckConnection => 'Neizdevās saglabāt. Lūdzu, pārbaudiet savienojumu.';
 
   @override
@@ -18267,4 +18271,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Mēs atgādināsim, pirms beigsies izmēģinājuma periods.';
+
+  @override
+  String get doubleTapAskOmi => 'Jautāt Omi (viens pieskāriens izslēgts)';
 }

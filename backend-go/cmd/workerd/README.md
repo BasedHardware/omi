@@ -54,7 +54,8 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `RECONCILE_MAX_ATTEMPTS` | 20 | 1–1000000 attempts |
 | `GO_BATCH_SESSION_BYOK` | `on` | `on` or `off`. Kill switch for session admissions whose signed owner proof claims BYOK funding; `off` refuses them with 403 |
 | `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
-| `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `on` or `off`. A published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
+| `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for pull. |
+| `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull` leases up to 64 owed sessions at a time to the saver, and sends a task only for those it hands back. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
@@ -459,7 +460,7 @@ is `{"version":1,"pieces":[{"key","state","conversation_id","capture_start","cap
 plus `result` when `results` is true. It only reads. An erased owner answers `{"version":1,"gone":true}`.
 
 `ready`: its words are in the conversation and its staged audio is still there. `refused`: the owner, the session
-or the conversation was deleted or is being purged, or cloud sync was off. `expired`: the audio was deleted, or its
+or the conversation was deleted or is being purged, or cloud sync is or was off. `expired`: the audio was deleted, or its
 deletion is scheduled. The last two answer with nothing but the key and the state. A piece that is unknown, belongs
 to someone else, was withheld or is not written yet is left out. Results stop at 4 MiB but always include the first
 one, so the caller asks again for the rest. Python checks privacy, deletion and cloud sync in Firestore as well.

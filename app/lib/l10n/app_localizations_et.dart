@@ -3232,6 +3232,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get public => 'Avalik';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Selle transkriptsiooni muudatuste piirarv on täis. Sinu muudatust ei salvestatud.';
+
+  @override
   String get failedToSaveCheckConnection => 'Salvestamine ebaõnnestus. Kontrolli ühendust.';
 
   @override
@@ -18230,4 +18234,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Tuletame sulle meelde enne prooviperioodi lõppu.';
+
+  @override
+  String get doubleTapAskOmi => 'Küsi Omilt (üksikkoputus väljas)';
 }

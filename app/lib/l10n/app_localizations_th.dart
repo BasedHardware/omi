@@ -3214,6 +3214,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get public => 'สาธารณะ';
 
   @override
+  String get transcriptEditLimitReached =>
+      'บันทึกคำพูดนี้ถึงขีดจำกัดการแก้ไขแล้ว การเปลี่ยนแปลงของคุณไม่ได้รับการบันทึก';
+
+  @override
   String get failedToSaveCheckConnection => 'บันทึกไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อของคุณ';
 
   @override
@@ -18142,4 +18146,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'เราจะเตือนคุณก่อนช่วงทดลองใช้จะสิ้นสุด';
+
+  @override
+  String get doubleTapAskOmi => 'ถาม Omi (ปิดการแตะครั้งเดียว)';
 }

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "คุณต้องการจดจำอะไร?",
     "category": "หมวดหมู่",
     "public": "สาธารณะ",
+    "transcriptEditLimitReached": "บันทึกคำพูดนี้ถึงขีดจำกัดการแก้ไขแล้ว การเปลี่ยนแปลงของคุณไม่ได้รับการบันทึก",
     "failedToSaveCheckConnection": "บันทึกไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อของคุณ",
     "createMemory": "สร้างความทรงจำ",
     "deleteMemoryConfirmation": "ลบความทรงจำนี้ไหม? การดำเนินการนี้ไม่สามารถยกเลิกได้",
@@ -5440,5 +5441,6 @@
     "freshKickerAlmostThere": "ใกล้เสร็จแล้ว",
     "freshUseOnMac": "ใช้ Omi บน Mac ของคุณ",
     "freshWhileYouWait": "ระหว่างรอ",
-    "freshTrialReminder": "เราจะเตือนคุณก่อนช่วงทดลองใช้จะสิ้นสุด"
+    "freshTrialReminder": "เราจะเตือนคุณก่อนช่วงทดลองใช้จะสิ้นสุด",
+    "doubleTapAskOmi": "ถาม Omi (ปิดการแตะครั้งเดียว)"
 }

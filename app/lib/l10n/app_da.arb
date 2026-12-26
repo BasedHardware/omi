@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Hvad vil du huske?",
     "category": "Kategori",
     "public": "Offentlig",
+    "transcriptEditLimitReached": "Denne transskription har nået grænsen for redigeringer. Din ændring blev ikke gemt.",
     "failedToSaveCheckConnection": "Kunne ikke gemme. Tjek din forbindelse.",
     "createMemory": "Opret hukommelse",
     "deleteMemoryConfirmation": "Slet dette minde? Dette kan ikke fortrydes.",
@@ -5482,5 +5483,6 @@
     "freshKickerAlmostThere": "Næsten færdig",
     "freshUseOnMac": "Brug Omi på din Mac",
     "freshWhileYouWait": "Mens du venter",
-    "freshTrialReminder": "Vi minder dig om det, før din prøveperiode slutter."
+    "freshTrialReminder": "Vi minder dig om det, før din prøveperiode slutter.",
+    "doubleTapAskOmi": "Spørg Omi (enkelttryk slået fra)"
 }
