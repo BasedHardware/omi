@@ -14,7 +14,7 @@ from database.legal_holds import DestructiveOperationInProgress
 from models.agent_tools import VerificationBatch
 from models.review import AgentProposalItem
 from tests.unit.test_dream_cleanup_edits import store, records, edit, UID
-from tests.unit.test_agent_transcript_overlay import setup, correction
+from tests.unit.test_agent_transcript_overlay import setup, correction, gain_earlier_speech
 from tests.unit.test_dream_session import session, call, turn
 from utils.agent_capabilities import transcripts, tools
 from utils.agent_capabilities.cleanup_edits import validate_cleanup, require_duplicate_capture
@@ -214,6 +214,120 @@ def test_merge_moves_anchors_and_undo_receipt_to_the_new_capture(store, monkeypa
     review_changes.set_undone(UID, journal['change_id'], True)
     projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
     assert projected['transcript_segments'][0]['text'].startswith('Qorby')
+
+
+def test_merge_finds_a_corrected_line_that_moved_before_the_merge(store, monkeypatch):
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    seen, _ = setup(store, monkeypatch)
+    tools.apply_edit(UID, correction(), {'conversations/one': seen()}, authority='dream')
+    gain_earlier_speech(store)
+    merged = deepcopy(store.rows[('users', UID, 'conversations', 'one')])
+    merged.update(id='merged', has_transcript_corrections=False)
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    transfer(UID, ['one'], 'merged', firestore_client=store)
+    projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
+    first, second = (line['text'] for line in projected['transcript_segments'])
+    assert first == 'Qorby is here first.' and second.startswith('Qorbi plans')
+
+
+def test_merge_leaves_out_a_correction_whose_line_is_gone(store, monkeypatch):
+    """No reader showed it any more. On its old place it would change what another line says."""
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    seen, _ = setup(store, monkeypatch)
+    tools.apply_edit(UID, correction(), {'conversations/one': seen()}, authority='dream')
+    lines = [
+        {'id': 'other', 'start': 0.0, 'end': 5.0, 'text': 'Qorby is another person here.'},
+        {'id': 'kept', 'start': 5.0, 'end': 9.0, 'text': 'Qorby again.'},
+    ]
+    source = store.rows[('users', UID, 'conversations', 'one')]
+    source.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+    merged = deepcopy(source)
+    merged.update(id='merged', has_transcript_corrections=False)
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    assert transfer(UID, ['one'], 'merged', firestore_client=store)
+    projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
+    assert [line['text'] for line in projected['transcript_segments']] == [line['text'] for line in lines]
+    assert store.rows[('users', UID, 'conversations', 'one')]['transcript_corrections_moved_to'] == 'merged'
+
+
+@pytest.mark.parametrize('how', ['two-lines-one-id', 'no-id', 'no-id-by-agent'])
+def test_merge_refuses_a_correction_whose_line_may_still_be_here(store, monkeypatch, how):
+    """The merge deletes the source, so leaving the correction out would lose the only copy."""
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    setup(store, monkeypatch)
+    source = store.rows[('users', UID, 'conversations', 'one')]
+    twins = how == 'two-lines-one-id'
+    line = {'start': 0.0, 'end': 5.0, 'text': 'Qorby plans.', **({'id': 'twin'} if twins else {})}
+
+    def keep(lines):
+        source.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+
+    keep([line])
+    if how == 'no-id-by-agent':
+        now = conversations.prepare_conversation_for_read(source, UID)
+        monkeypatch.setattr(tools, 'proposal_record', lambda uid, ref, snapshot: now)
+        tools.apply_edit(UID, correction('conversations/one'), {'conversations/one': now}, authority='user')
+    else:
+        name = 'twin' if twins else transcripts.legacy_conversation_segment_id('one', 0)
+        edited = conversations.update_conversation_segment_text(
+            UID, 'one', name, 'Corby plans.', firestore_client=store
+        )
+        assert edited == 'ok'
+    named = {'id': 'named', 'segment_id': 'named'} if how == 'no-id-by-agent' else {}  # Its line got an id since.
+    moved = {**line, 'start': 7.0, 'end': 12.0, **named}
+    earlier = {'id': 'earlier', 'segment_id': 'earlier', 'start': 1.0, 'end': 2.0, 'text': 'Hello.'}
+    keep([earlier, moved, *([moved] if twins else [])])
+    merged = {**deepcopy(source), 'id': 'merged', 'has_transcript_corrections': False}
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    with pytest.raises(review_store.ReviewConflict, match='anchor changed'):
+        transfer(UID, ['one'], 'merged', firestore_client=store)
+    assert 'transcript_corrections_moved_to' not in source
+
+
+def test_an_undone_correction_does_not_stop_a_merge(store, monkeypatch):
+    """Nothing shows it, so a line that cannot be told from its neighbours is no reason to refuse for good."""
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    setup(store, monkeypatch)
+    source = store.rows[('users', UID, 'conversations', 'one')]
+
+    def keep(lines):
+        source.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+
+    keep([{'start': 1.0, 'end': 5.0, 'text': 'Qorby plans.'}])
+    name = transcripts.legacy_conversation_segment_id('one', 0)
+    assert 'ok' == conversations.update_conversation_segment_text(
+        UID, 'one', name, 'Corby plans.', firestore_client=store
+    )
+    (change,) = [
+        review_store.decode_doc(UID, row)['change']['change_id']
+        for path, row in store.rows.items()
+        if path[2:3] == ('review_changes',)
+    ]
+    review_changes.set_undone(UID, change, True)
+    lines = [{'start': 0.0, 'end': 2.0, 'text': 'Hello.'}, {'start': 8.0, 'end': 12.0, 'text': 'Qorby plans.'}]
+    keep(lines)
+    merged = {**deepcopy(source), 'id': 'merged', 'has_transcript_corrections': False}
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    assert transfer(UID, ['one'], 'merged', firestore_client=store)
+    projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
+    assert [line['text'] for line in projected['transcript_segments']] == ['Hello.', 'Qorby plans.']
+    assert source['transcript_corrections_moved_to'] == 'merged'
 
 
 def test_dynamic_kill_short_cache_and_outage_preserve_an_observed_stop(monkeypatch):
