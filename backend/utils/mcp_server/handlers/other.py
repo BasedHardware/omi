@@ -166,14 +166,24 @@ def get_chat_messages(
         raise ToolExecutionError(str(e), code=-32602)
     filters: Dict[str, Any] = {}
     offset = resolve_offset_cursor(arguments, kind="get_chat_messages", uid=uid, filters=filters, offset=offset)
-    # The backend counts offset in visible (non-reported) rows, so a limit+1
-    # lookahead answers has_more exactly.
-    fetched = chat_db.get_messages(uid, limit=limit + 1, offset=offset, caller_checks_sources=True)
+    # The backend scans visible offsets, which can exceed the default document allowance.
+    budget = ListReadBudget(
+        deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS,
+        max_documents=offset + LIST_READ_DEFAULT_MAX_DOCUMENTS,
+    )
+    try:
+        fetched = chat_db.get_messages(uid, limit=limit + 1, offset=offset, caller_checks_sources=True, budget=budget)
+        # Same check as chat: an answer that cites a deleted conversation is left out.
+        kept = reusable_messages(uid, fetched, client=chat_db.db, budget=budget)
+        budget.check()
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        raise ToolExecutionError(
+            'Chat messages temporarily unavailable. Retry shortly.', code=-32009, http_status=503
+        ) from exc
+    # ``consumed`` also counts an answer left out, so the next page starts at the right row.
     page, consumed, has_more = offset_page(fetched, limit)
-    # Same check as chat: an answer that cites a deleted conversation is left out.
-    # ``consumed`` still counts it, so the next page starts at the right row.
-    page = reusable_messages(uid, page, client=db)
-    result: Dict[str, Any] = {"messages": [clean_chat_message(m) for m in page]}
+    shown = {id(m) for m in kept}
+    result: Dict[str, Any] = {"messages": [clean_chat_message(m) for m in page if id(m) in shown]}
     if has_more:
         result["next_cursor"] = encode_cursor(
             kind="get_chat_messages",

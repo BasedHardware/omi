@@ -401,7 +401,7 @@ actor GeminiClient {
   /// Get Firebase auth header for proxy requests
   private func authHeader(authorization: RuntimeOwnerAuthorizationSnapshot? = nil) async throws -> String {
     let authService = await MainActor.run { AuthService.shared }
-    if let authorization {
+    if let authorization = authorization ?? RecordingOwnerScope.authorization {
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) else { throw CancellationError() }
       let header = try await authService.getAuthHeader(expectedUserId: authorization.ownerID)
       guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) else { throw CancellationError() }
@@ -493,13 +493,19 @@ actor GeminiClient {
   /// An ephemeral per-request session costs one TLS handshake per evaluation. These are
   /// dwell-gated and capped by a daily budget, so that is a trade worth making to remove
   /// an entire class of stale-pool failure rather than manage it.
-  static func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+  ///
+  /// An answer is returned only to the session that asked for it.
+  static func send(
+    _ request: URLRequest, for authorization: RuntimeOwnerAuthorizationSnapshot? = nil
+  ) async throws -> (Data, URLResponse) {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = 60
     configuration.timeoutIntervalForResource = 100
     let session = URLSession(configuration: configuration)
     defer { session.finishTasksAndInvalidate() }
-    return try await session.data(for: request)
+    let answer = try await session.data(for: request)
+    if let authorization, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) { throw CancellationError() }
+    return answer
   }
 
   static func shouldAutoRetry(_ error: Error) -> Bool {
@@ -636,6 +642,8 @@ actor GeminiClient {
     try await Self.enforceManagedProactivity()
     let maxRetries = 2
     var lastError: Error?
+    // Every attempt belongs to the session that asked, including those after a backoff.
+    let authorization = RecordingOwnerScope.authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot()
 
     for attempt in 0...maxRetries {
       do {
@@ -673,12 +681,12 @@ actor GeminiClient {
         urlRequest.applyGeminiProxyHeaders(
           lane: lane,
           workload: workload,
-          authorization: try await authHeader()
+          authorization: try await authHeader(authorization: authorization)
         )
         urlRequest.timeoutInterval = 100
         urlRequest.httpBody = requestBody
 
-        let (data, urlResponse) = try await Self.send(urlRequest)
+        let (data, urlResponse) = try await Self.send(urlRequest, for: authorization)
         try checkHTTPStatus(urlResponse, data: data)
 
         let response = try JSONDecoder().decode(GeminiResponse.self, from: data)
@@ -726,6 +734,8 @@ actor GeminiClient {
   ) async throws -> String {
     try await Self.enforceManagedProactivity()
     var lastError: Error?
+    // Every attempt belongs to the session that asked, including those after a backoff.
+    let authorization = RecordingOwnerScope.authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot()
 
     for attempt in 0...maxRetries {
       do {
@@ -753,12 +763,12 @@ actor GeminiClient {
         urlRequest.applyGeminiProxyHeaders(
           lane: lane,
           workload: workload,
-          authorization: try await authHeader()
+          authorization: try await authHeader(authorization: authorization)
         )
         urlRequest.timeoutInterval = timeout
         urlRequest.httpBody = try JSONEncoder().encode(request)
 
-        let (data, urlResponse) = try await Self.send(urlRequest)
+        let (data, urlResponse) = try await Self.send(urlRequest, for: authorization)
         try checkHTTPStatus(urlResponse, data: data)
 
         let response = try JSONDecoder().decode(GeminiResponse.self, from: data)
@@ -803,6 +813,8 @@ actor GeminiClient {
     try await Self.enforceManagedProactivity()
     let maxRetries = 2
     var lastError: Error?
+    // Every attempt belongs to the session that asked, including those after a backoff.
+    let authorization = RecordingOwnerScope.authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot()
 
     for attempt in 0...maxRetries {
       do {
@@ -830,12 +842,12 @@ actor GeminiClient {
         urlRequest.applyGeminiProxyHeaders(
           lane: lane,
           workload: workload,
-          authorization: try await authHeader()
+          authorization: try await authHeader(authorization: authorization)
         )
         urlRequest.timeoutInterval = 100
         urlRequest.httpBody = try JSONEncoder().encode(request)
 
-        let (data, urlResponse) = try await Self.send(urlRequest)
+        let (data, urlResponse) = try await Self.send(urlRequest, for: authorization)
         try checkHTTPStatus(urlResponse, data: data)
 
         let response = try JSONDecoder().decode(GeminiResponse.self, from: data)

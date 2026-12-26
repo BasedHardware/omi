@@ -423,5 +423,6 @@ func (token sonioxToken) utterance(text string, previous float64) (Utterance, er
 		return Utterance{}, failure(CauseInvalidReply)
 	}
 	return Utterance{Text: text, Start: *token.Start / 1000, End: *token.End / 1000,
-		Speaker: fmt.Sprintf("SPEAKER_%02d", max(speaker-1, 0)), SpeakerFallback: speaker == 0}, nil
+		Speaker: fmt.Sprintf("SPEAKER_%02d", max(speaker-1, 0)), SpeakerFallback: speaker == 0,
+		Language: token.Language}, nil
 }

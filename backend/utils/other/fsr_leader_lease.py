@@ -493,6 +493,7 @@ _LOOPS = (
     'reconcile_abandoned_byok_finalization_jobs',
     'reconcile_conversation_batch_purges',
     'reconcile_go_paid_releases',
+    'reconcile_account_analytics_erases',
     'publish_all_queue_oldest_ready_ages',
 )
 

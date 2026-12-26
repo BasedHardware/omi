@@ -5,7 +5,9 @@ from database import action_item_versions
 
 from copy import deepcopy
 from datetime import datetime, timezone
+from itertools import repeat
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import socket
@@ -13,9 +15,10 @@ from google.api_core.exceptions import Aborted
 
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from database import action_item_refresh as db
-from database.action_item_refresh_policy import RECEIPT, key
+from database.action_item_refresh_policy import RECEIPT, carry, current_receipt, kept_wordings, key, rewordings
+from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
-from utils.conversations import action_item_refresh as flow
+from utils.conversations import action_item_refresh as flow, export_marker
 from utils.conversations import process_conversation as pc, smart_merge
 from utils.conversations.processing_trigger import ProcessingTrigger as Trigger
 
@@ -148,6 +151,32 @@ def world(monkeypatch):
     return SimpleNamespace(store=store, write=write, effects=effects, queue=queue, external=external, drain=drain)
 
 
+@pytest.mark.parametrize(
+    ('marker', 'sent'),
+    [(set(), True), ({'survivor'}, False), (ConversationMarkersUnavailable('down'), False)],
+    ids=['live', 'deleted', 'unreadable'],
+)
+def test_a_delivery_that_waited_in_the_pool_reads_the_marker_first(world, monkeypatch, marker, sent):
+    """The rows were claimed while the conversation was live; the reminder must not go out before that look."""
+    world.write(['Send report', 'Book room'])
+    new = next(p for p in world.store.rows if p[-2] == 'action_items' and p != task_path('original'))
+    world.store.rows[new]['due_at'] = NOW
+    monkeypatch.setattr(export_marker.time, 'sleep', lambda _seconds: None)
+    monkeypatch.setattr(export_marker, 'deleted_ids', MagicMock(side_effect=repeat(marker)))
+    world.drain()
+    assert [e[1]['action_item_id'] for e in world.effects if e[0] == 'reminder'] == ([new[-1]] if sent else [])
+    assert world.external == ([new[-1]] if sent else [])
+
+
+def test_a_refresh_adds_nothing_to_a_conversation_marked_deleted(world):
+    """The delete can stop after its marker, so the conversation row still looks live."""
+    world.store.rows[('users', UID, 'deleted_conversations', 'survivor')] = {'conversation_id': 'survivor'}
+    before = deepcopy(world.store.rows)
+    with pytest.raises(db.RefreshConversationUnavailable):
+        world.write(['Send report', 'Book room'])
+    assert world.store.rows == before and not world.queue
+
+
 @pytest.mark.parametrize('trigger', [Trigger.SMART_MERGE, Trigger.SYNC_UPDATE])
 def test_repeated_refresh_preserves_all_state_and_adds_once(world, trigger):
     row = world.store.rows[task_path('original')]
@@ -168,6 +197,192 @@ def test_repeated_refresh_preserves_all_state_and_adds_once(world, trigger):
     assert world.store.rows[task_path('original')] == original
     assert len(world.external) == 1
     assert len([p for p in world.store.rows if p[-2] == 'action_items']) == 2
+
+
+def test_a_manual_merge_repeats_none_of_the_tasks_it_brought_whatever_the_switch_says(world, monkeypatch):
+    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'false')
+    world.store.rows[conv_path('survivor')]['sync_content_revision'] = 2  # Late words have joined since.
+    world.write(['Send report', '', 'Book room'], Trigger.MERGE)
+    texts = [row['description'] for path, row in world.store.rows.items() if path[-2] == 'action_items']
+    assert sorted(texts) == ['Book room', 'Send report']
+    world.store.rows[conv_path('survivor')]['deleted'] = True
+    before = deepcopy(world.store.rows)
+    world.write(['Call Ann'], Trigger.MERGE)
+    assert world.store.rows == before
+
+
+def test_a_merged_desktop_conversation_suggests_only_what_no_task_says(world, monkeypatch):
+    proposed = []
+    monkeypatch.setattr(pc, 'exclude_from_derived', lambda *a, **k: False)
+    monkeypatch.setattr(
+        pc, '_propose_action_items', lambda uid, conversation, people, **k: proposed.append(conversation.structured)
+    )
+    notes = SimpleNamespace(action_items=[SimpleNamespace(description=text) for text in ('Send report', 'Book room')])
+    merged = SimpleNamespace(id='survivor', source=pc.ConversationSource.desktop, structured=notes)
+    pc._save_action_items(UID, merged, trigger=Trigger.MERGE)
+    assert [[task.description for task in structured.action_items] for structured in proposed] == [['Book room']]
+    notes.action_items = [SimpleNamespace(description=text) for text in ('Send report', '')]
+    monkeypatch.setattr(db, 'get_firestore_client', MagicMock(side_effect=RuntimeError('store unavailable')))
+    pc._save_action_items(UID, merged, trigger=Trigger.MERGE)
+    assert [task.description for task in proposed[-1].action_items] == ['Send report', '']  # Rather twice than never.
+
+
+A, B, C, D = (key(text) for text in ('Send the draft', 'Water the plants', 'Pay the rent', 'Send Ann the contract'))
+
+
+@pytest.mark.parametrize(
+    'rows, kept, listed, receipt, wordings',
+    [
+        (
+            {'a': 'Send the draft', 'b': 'Water the plants'},
+            ['a'],
+            ['Send the draft', 'Water the plants'],
+            {},
+            {A: ['a']},
+        ),
+        # Reworded in the task list: its first wording is left in the notes only.
+        (
+            {'a': 'Send Ann the contract', 'b': 'Water the plants'},
+            ['a'],
+            ['Send the draft', 'Water the plants'],
+            {},
+            {A: ['a'], D: ['a']},
+        ),
+        # Nothing is known of a wording without a task, unless a task was reworded.
+        ({'a': 'Water the plants'}, ['a'], ['Send the draft', 'Water the plants'], {}, {B: ['a']}),
+        ({}, [], ['Send the draft'], {}, {}),
+        # The notes lack an untouched task's wording too: they were written anew, and tell nothing of the other.
+        ({'a': 'Pay the rent', 'b': 'Water the plants'}, ['a'], ['Send the draft'], {}, {C: ['a']}),
+        # The receipt knows whose the other wording is.
+        ({'a': 'Pay the rent', 'b': 'Send the draft'}, ['a'], ['Send the draft'], {A: ['b'], C: ['a']}, {C: ['a']}),
+        # The same with a second wording of an untouched task.
+        (
+            {'a': 'Pay the rent', 'b': 'Water the plants'},
+            ['a'],
+            ['Send the draft', 'Water the plants'],
+            {A: ['b'], B: ['b'], C: ['a']},
+            {C: ['a']},
+        ),
+        # One that lacks a task the notes wrote is from before a reprocess: nobody removed what it misses.
+        (
+            {'a': 'Send the draft', 'b': 'Water the plants'},
+            ['a'],
+            ['Send the draft', 'Water the plants'],
+            {A: ['old'], C: ['gone']},
+            {A: ['a']},
+        ),
+        # A receipt remembers older wordings, and tasks removed since. The untouched task's own go with it.
+        (
+            {'a': 'Send the draft', 'b': 'Water the plants'},
+            ['a'],
+            ['Send the draft', 'Water the plants'],
+            {A: ['a'], D: ['a'], B: ['b'], C: ['gone']},
+            {A: ['a'], D: ['a'], C: ['gone']},
+        ),
+    ],
+)
+def test_the_wordings_a_merge_must_not_repeat(rows, kept, listed, receipt, wordings):
+    rows = {task_id: {'description': text, 'source': 'conversation'} for task_id, text in rows.items()}
+    current = current_receipt(rows, {'keys': receipt})
+    assert kept_wordings(rows, {i: rows[i] for i in kept}, listed, current) == wordings
+
+
+@pytest.mark.parametrize(
+    'kept, said, repeated',
+    [
+        (['Call the plumber'], ['Call the plumber about the leak'], [0]),
+        (['Call the plumber about the leak'], ['Call plumber'], [0]),
+        # Another person, another object, another number, or one common word: another task.
+        (['Call Ann'], ['Call Bob', 'Call Ann and Bob'], []),
+        (['Order 3 lamps'], ['Order lamps', 'Order 4 lamps'], []),
+        (['Call'], ['Call the plumber'], []),
+        # The first item is the task as it is, so the longer one is another.
+        (['Call the plumber'], ['Call the plumber', 'Call the plumber about the leak'], []),
+        # One task has one other wording at most.
+        (['Call the plumber'], ['Call the plumber about the leak', 'Call the plumber about the bill'], [0]),
+    ],
+)
+def test_a_merge_knows_a_kept_task_in_longer_or_shorter_words(kept, said, repeated):
+    heard = lambda text, line: {'description': text, 'provenance': [{'transcript_segment_ids': [line]}]}
+    rows = {f'k{index}': heard(text, 'line') for index, text in enumerate(kept)}
+    found = rewordings(rows, [heard(text, 'line') for text in said], {})
+    assert found == {key(said[index]): ['k0'] for index in repeated}
+    assert rewordings(rows, [heard(text, 'other') for text in said], {}) == {}
+    assert rewordings({i: {**row, 'deleted': True} for i, row in rows.items()}, [heard(said[0], 'line')], {}) == {}
+    # Another kept task was heard there, not this one.
+    apart = {'k0': heard(kept[0], 'other'), 'k1': heard('Book the room', 'line')}
+    assert rewordings(apart, [heard(text, 'line') for text in said], {}) == {}
+
+
+@pytest.mark.parametrize(
+    'source, kept, receipt, own, moving, copies',
+    [
+        # The merged notes put a kept task in other words, or in the words it had once.
+        ({'a': 'Call the plumber'}, ['a'], {}, 'Call the plumber about the leak', ['a'], ['new']),
+        ({'a': 'Ring Bob'}, ['a'], {A: ['a']}, 'Send the draft', ['a'], ['new']),
+        # Nobody touched b. No other task says it, and the merged notes will not: an equal one is done or removed.
+        ({'a!': 'Send Ann Lee the contract', 'b': 'Send Ann Lee the final contract'}, ['a'], {}, '', ['a', 'b'], []),
+        ({'a': 'Call the plumber', 'b': 'Call the plumber about the leak'}, ['a'], {}, '', ['a', 'b'], []),
+        # A hidden copy of a removed task comes back with nothing.
+        ({'a!': 'Send the draft', 'b!': 'Send the draft'}, ['a'], {}, '', ['a'], []),
+        # The merged notes' own copy goes, so it does not stand for b.
+        (
+            {'a!': 'Ring Bob', 'b': 'Send Ann Lee the final contract'},
+            ['a'],
+            {key('Send Ann Lee the contract'): ['a'], key('Send Ann Lee the final contract'): ['b']},
+            'Send Ann Lee the contract',
+            ['a', 'b'],
+            ['new'],
+        ),
+    ],
+)
+def test_which_tasks_of_a_source_go_on(source, kept, receipt, own, moving, copies):
+    said = lambda text, **more: {
+        'description': text,
+        'source': 'conversation',
+        'provenance': [{'transcript_segment_ids': ['line']}],
+        **more,
+    }
+    rows = {i.rstrip('!'): said(text, deleted=i.endswith('!')) for i, text in source.items()}
+    new = {'new': said(own)} if own else {}
+    listed = [row['description'] for row in rows.values()]
+    found = carry(rows, {i: rows[i] for i in kept}, listed, {'keys': receipt}, new, new, {}, lambda *_: '')
+    assert (sorted(found[1]), sorted(found[2])) == (moving, copies)
+
+
+@pytest.mark.parametrize('gone', [{'deleted': True, 'deleted_at': NOW}, {'status': 'cancelled'}])
+@pytest.mark.parametrize('noted, moving', [(False, ['b']), (True, [])])
+def test_a_task_its_owner_removed_takes_only_what_the_merged_notes_wrote_for_it(gone, noted, moving):
+    """The one of another source is another task, unless the notes wrote one for both and its owner removed that."""
+    said = lambda text, **more: {'description': text, 'source': 'conversation', **more}
+    removed = said('Send the final sales report to Ann', **gone)
+    rows = {'b': said('Send the sales report to Ann')}
+    ledger = {key(removed['description']): ['a']}
+    named = lambda _identity, _number: 'a' if noted else 'new'
+    found = carry(rows, {}, ['Send the sales report to Ann'], {}, {'a': removed}, {}, ledger, named)
+    assert list(found[1]) == moving
+
+
+@pytest.mark.parametrize('mine, its, moving', [(None, 3, 2), (3, None, 2), (2, 3, 2), (3, 3, 1), (None, None, 1)])
+def test_an_equal_task_on_another_day_goes_on_too(mine, its, moving):
+    due = lambda day: day and datetime(2027, 1, day, tzinfo=timezone.utc)
+    rows = {
+        i: {'description': 'Call mom', 'source': 'conversation', 'due_at': due(day)}
+        for i, day in (('touched', its), ('other', mine))
+    }
+    moved = carry(rows, {'touched': rows['touched']}, ['Call mom'], {}, {}, {}, {}, lambda *_: '')[1]
+    assert len(moved) == moving
+
+
+@pytest.mark.parametrize('others, moving', [([], []), ([None], ['old'])])
+def test_a_done_new_task_with_another_date_stands_for_the_old_one(others, moving):
+    """The merged notes can date a task anew. Only if they wrote one with the old date too is the done one another."""
+    said = lambda due_at, **more: {'description': 'Call mom', 'source': 'conversation', 'due_at': due_at, **more}
+    new = {'new0': said(datetime(2027, 1, 2, tzinfo=timezone.utc), completed=True)}
+    new.update({f'new{number}': said(due, deleted=True) for number, due in enumerate(others, 1)})
+    ledger = {key('Call mom'): [*new]}
+    found = carry({'old': said(None)}, {}, ['Call mom'], {}, new, {}, ledger, lambda _, number: f'new{number}')
+    assert list(found[1]) == moving
 
 
 def test_edits_and_hard_deletion_after_enrollment_are_not_recreated(world):
@@ -375,7 +590,8 @@ def test_donor_deleted_receipt_transfers_without_resurrection(world):
     assert not any(row.get('description') == 'User deleted' for row in world.store.rows.values())
 
 
-def test_overflow_is_atomic_and_does_not_fall_through_to_replace(world):
+def test_overflow_is_atomic_and_does_not_fall_through_to_replace(world, monkeypatch):
+    monkeypatch.setattr('database.action_item_refresh_policy.LIMIT', 200)
     before = deepcopy(world.store.rows)
     with pytest.raises(ValueError, match='budget'):
         world.write([f'Unique task {i}' for i in range(201)])

@@ -217,14 +217,14 @@ def test_the_mcp_chat_tool_leaves_out_answers_from_deleted_conversations(monkeyp
         {'id': 'd', 'sender': 'ai', 'text': 'answer d', 'memories_id': []},
     ]
 
-    def page(uid, *, limit, offset, caller_checks_sources):
+    def page(uid, *, limit, offset, caller_checks_sources, budget):
         assert caller_checks_sources
         return [dict(row) for row in rows[offset : offset + limit]]
 
     from database import conversation_sources
 
     monkeypatch.setattr(mcp_other.chat_db, 'get_messages', page)
-    monkeypatch.setattr(conversation_sources, 'deleted_ids', lambda uid, ids, client: set(ids) & {'gone'})
+    monkeypatch.setattr(conversation_sources, 'deleted_ids', lambda uid, ids, client, budget: set(ids) & {'gone'})
 
     def read(**arguments):
         result = mcp_other.get_chat_messages(UID, arguments)
@@ -238,11 +238,13 @@ def test_the_mcp_chat_tool_leaves_out_answers_from_deleted_conversations(monkeyp
         seen += ids
     assert seen == ['b', 'c', 'd']
 
-    def unreadable(uid, ids, client):
+    def unreadable(uid, ids, client, budget):
         raise conversation_sources.ConversationMarkersUnavailable
 
     monkeypatch.setattr(conversation_sources, 'deleted_ids', unreadable)
-    assert read() == (['b', 'd'], None)
+    with pytest.raises(mcp_other.ToolExecutionError) as error:  # The client can ask for the same page again.
+        read()
+    assert error.value.http_status == 503
 
 
 def test_an_answer_keeps_every_conversation_it_cites():
