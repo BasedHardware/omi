@@ -302,3 +302,5 @@ python scripts/support/ops.py --ticket T --actor A --reason R early-recordings u
 - `undo` closes everything that is open on the account. Neither command erases
   anything, sets an expiry date or prints an id. A card that is rebuilt while it is closed gets the usual expiry date.
 - A stopped `open` or `undo` can be run again; it goes on with what is left.
+
+How the servers treat these recordings: `backend/docs/listen_pusher_pipeline/changes/2026-12-26-recordings-before-pairing.md`.
