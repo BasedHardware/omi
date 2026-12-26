@@ -93,11 +93,15 @@ FIRST_ERASE_STEPS = (
 )
 
 
+@pytest.mark.parametrize('paused', [True, False])
 @pytest.mark.parametrize('order', ['old, new', 'new'])
-def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_moved_it_to(world, monkeypatch, order):
+def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_moved_it_to(
+    world, monkeypatch, order, paused
+):
     """x joins s. A merge of s and c into t moves x on, and stops for good before it removes s."""
     from routers.conversations import erase_accepted_conversation
 
+    monkeypatch.setenv('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED', str(paused).lower())
     monkeypatch.setattr(cloud_tasks, 'enqueue_listen_finalization_job', lambda *_args, **_kwargs: None)
     for name in FIRST_ERASE_STEPS:
         monkeypatch.setattr(name, lambda *_args: None)
@@ -139,5 +143,7 @@ def test_the_originals_of_a_source_go_with_the_conversation_a_stopped_merge_move
     if order == 'old, new':
         assert delete('s') == 'erased'
         assert uploads['raw-sync', 'of-x'].exists() and uploads['raw-mobile-batch', 'of-x'].exists()
+        assert all(uploads[path, 'both'].exists() == paused for path in ('raw-sync', 'raw-mobile-batch'))
     assert delete(t) == 'erased'
-    assert [name for name, blob in uploads.items() if blob.exists()] == []
+    expected = [('raw-sync', 'both'), ('raw-mobile-batch', 'both')] if paused else []
+    assert [name for name, blob in uploads.items() if blob.exists()] == expected
