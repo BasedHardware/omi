@@ -998,6 +998,7 @@
     "whatWouldYouLikeToRemember": "ما الذي تريد تذكره؟",
     "category": "الفئة",
     "public": "عام",
+    "transcriptEditLimitReached": "وصل هذا النسخ إلى الحد الأقصى للتعديلات. لم يتم حفظ تغييرك.",
     "failedToSaveCheckConnection": "فشل الحفظ. يرجى التحقق من الاتصال.",
     "createMemory": "إنشاء ذاكرة",
     "deleteMemoryConfirmation": "حذف هذه الذكرى؟ لا يمكن التراجع عن هذا الإجراء.",
