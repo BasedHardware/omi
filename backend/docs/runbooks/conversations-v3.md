@@ -849,14 +849,7 @@ a measured 30-second end-to-notes guarantee. The scoped live recap can run befor
 Finished Standard notes use the existing summary stream.
 The builder holds a Firestore token/expiry
 lease, revision-checks sources and targets, and writes conversation copies and
-recording claims together. A conflict retains pending work. The five-minute
-sweeper cursor-pages capture, processing and purge obligations. Purge errors
-retain pending state, attempts and a five-minute retry deadline per recording;
-one failed erase does not block other owners. A failed wake, unreadable row or failed
-scan does not stop later owners or phases; a wake phase ends early after three failed
-wakes in a row. The sweep then answers 500 once every phase has had its turn, and
-`omi_conversations_v3_sweep_steps_total{phase,outcome}` counts `finished`, `failed` and
-`stopped` ([change note](../listen_pusher_pipeline/changes/2026-12-23-v3-sweep-failures.md)). Declare indexes
+recording claims together. A conflict retains pending work. Declare indexes
 with `generate_firestore_indexes.py --write`; schema readiness is an operator
 gate before admission. Pending intake retains the oldest 32 obligations without a fixed 20-minute
 anchor; capture-time continuation uses a bounded lookahead of at most 33 rows
@@ -920,6 +913,32 @@ optional-predicate composite indexes. Rare filtered layer counts select at most
 10,001 metadata rows per layer, fail 503 above 10,000, and apply predicates locally; no
 transcript decoding. The generated manifest has 304 composite indexes.
 The daily gauge refuses a truncated scan rather than publishing a partial count.
+
+## Recovery sweep
+
+Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every five minutes with a 600 s
+attempt deadline. Client setup has 15 s, stale owners 240 s, owed summaries 90 s, audio
+purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This leaves
+45 s for request overhead. A phase timeout stops further dispatch from that phase.
+An in-flight executor call can still finish under its own RPC deadline.
+
+Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
+
+- `finished` counts a phase that returned. `deferred` also increments when stale work
+  reaches 210 s and saves a cursor. The next run resumes after that row, including
+  timestamp ties. A completed scan clears the cursor. If the cursor expires after an
+  hour or Redis cannot read it, discovery starts at the head. Check Redis and queue
+  latency if deferrals persist alongside increasing pending age.
+- `failed` counts a failed wake, unreadable row, scan, cursor write or phase timeout.
+  `stopped` records three consecutive failed wakes. Later phases still run and
+  `SweepIncomplete` produces HTTP 500. A clean deferral alone allows HTTP 200.
+  A failed purge retains its own pending marker, attempt count and five-minute retry.
+
+After rollout, check 24 hours of backend-sync request logs for HTTP 200 under 600 s,
+zero 504s and zero sweep 500s. Check for recurring `stale_owners` failures, especially
+`DeadlineExceeded`, and new events in Error Reporting group `CKTKn-H83678wQE`.
+See the [budget change](../listen_pusher_pipeline/changes/2026-12-25-v3-sweep-budget.md)
+and [failure handling](../listen_pusher_pipeline/changes/2026-12-23-v3-sweep-failures.md).
 
 ## Sync redirect custody repair
 
