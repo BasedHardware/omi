@@ -161,3 +161,46 @@ func TestEmulatorDeletionMarkerHoldsAdmissionAndWorker(t *testing.T) {
 	seed("account_deletions/u", map[string]any{"wipe_status": "pending"})
 	assertDeletionFence(t, src)
 }
+
+func TestEmulatorRejectsBrokenCommitLinks(t *testing.T) {
+	t.Parallel()
+	src, seed := emulatorSource(t)
+	a := queuetest.Admitting(t, "u")
+	for _, previous := range []any{nil, "", 123} {
+		seed(speechNamespace+"_results/seg", map[string]any{
+			"owner_id": "u", "segment_id": "seg", "previous_segment_id": previous, "log_sequence": 2,
+		})
+		if _, err := src.Results(t.Context(), a, []string{"seg"}); err == nil {
+			t.Errorf("accepted predecessor %v at sequence 2", previous)
+		}
+	}
+	seed(speechNamespace+"_results/seg", map[string]any{
+		"owner_id": "u", "segment_id": "seg", "previous_segment_id": nil, "log_sequence": 1,
+	})
+	if _, err := src.Results(t.Context(), a, []string{"seg"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEmulatorRejectsBrokenOwnerTail(t *testing.T) {
+	t.Parallel()
+	src, seed := emulatorSource(t)
+	a := queuetest.Admitting(t, "u")
+	const path = speechNamespace + "_owners/0bfe935e70c321c7ca3afc75ce0d0ca2f98b5422e008bb31c00c6d7f1f1c0ad6"
+	for _, fields := range []map[string]any{
+		{"log_sequence": 2},
+		{"log_sequence": 2, "log_tail": 42},
+		{"log_sequence": "2", "log_tail": "seg"},
+		{"log_tail": "seg"},
+		{"log_sequence": -1},
+	} {
+		seed(path, fields)
+		if _, _, err := src.OwnerTail(t.Context(), a, "u"); err == nil {
+			t.Errorf("accepted incomplete log head %v", fields)
+		}
+	}
+	seed(path, map[string]any{})
+	if tail, seq, err := src.OwnerTail(t.Context(), a, "u"); err != nil || tail != "" || seq != 0 {
+		t.Fatalf("new owner: %q, %d, %v", tail, seq, err)
+	}
+}
