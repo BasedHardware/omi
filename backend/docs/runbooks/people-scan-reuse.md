@@ -161,6 +161,15 @@ confirmed no People documents or generation writes changed; the recursive
 subtree walk and final `generation_ref(user_ref).delete()` order are unchanged.
 Only `purge_user_subtree` is re-pinned.
 
+## App subscription stop scope audit 2026-12-26
+
+#30621 adds one call to the creator-owned app loop of `purge_user_subtree`:
+`order_deleted` writes one document per paid app to `app_subscription_stops`, so
+its subscriptions end. Re-audit found no People document or generation write in
+that call, and it runs before the subtree walk. The walk, its generation-helper
+calls and the final `generation_ref(user_ref).delete()` are unchanged and in the
+same order. Only `purge_user_subtree` is re-pinned.
+
 ## Measure before enabling
 
 `people_scan_dedupe` remains **0**. The closed-label counter
