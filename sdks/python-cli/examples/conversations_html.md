@@ -6,7 +6,7 @@ metrics grid, one chronological section per calendar day, and a structured table
 duration, title, category tag, folder, source device, language, and conversation ID).
 
 The report is 100% self-contained: it makes no network requests, embeds all necessary responsive CSS styling, and
-contains no external scripts or images.
+contains no external scripts or images. Treat the file as private data.
 
 ---
 
@@ -136,6 +136,6 @@ Here is an illustrative snippet of the generated HTML report structure:
 
 - **Zero Third-Party Dependencies**: 100% Python standard library (`argparse`, `datetime`, `html`, `json`, `pathlib`).
 - **Complete XSS Sanitization**: Every textual field and identifier is sanitized using `html.escape`.
-- **Safe POSIX Permissions**: Creates output files with standard user permissions (`0644`).
+- **Safe POSIX Permissions**: Creates output files and then sets mode `0600`, because the file holds conversation titles.
 - **Atomic File Operations**: Uses temporary file replacement and `os.fsync` when `--overwrite` is specified.
 - **Piped Stream Hygiene**: Native `BrokenPipeError` signal handling for commands like `| head`.
