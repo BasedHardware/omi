@@ -147,6 +147,26 @@ void main() {
     directory.deleteSync(recursive: true);
   });
 
+  test('a pause kept for the next account is not sent to an Omi that records', () async {
+    await boot();
+    await world.controller.pauseCapture();
+    await world.settle();
+    expect(pendant.muted, isTrue);
+    await world.controller.clearUserData();
+    await SharedPreferencesUtil().clear(); // Use a Different Account.
+    world.killProcess();
+    await restart();
+    expect(world.controller.isPaused, isTrue, reason: 'the pause belongs to the phone');
+
+    SharedPreferencesUtil()
+      ..uid = 'someone-else'
+      ..btDevice = device;
+    pendant = _Pendant(hasMute: true);
+    await connect();
+    expect(pendant.writes, isEmpty);
+    expect(world.controller.isPaused, isFalse);
+  });
+
   group('Paused is said only on this link\'s own word', () {
     test('a pendant whose mute cannot be read is not called Paused', () async {
       await boot();
