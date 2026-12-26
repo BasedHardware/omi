@@ -15,6 +15,7 @@ from database import memory_ledger, review_store as store
 from database.legal_holds import DestructiveOperationInProgress
 from database.review_field_states import read_field_state, write_field_state
 from database.read_boundary import parse_payload_strict
+from database.review_journal_erasure import CONVERSATION_IDS
 from models.transcript_segment import legacy_conversation_segment_id
 from models.review import ReviewChange, ChangeRef
 from models.client_processing import PROJECTION_FAMILY_FIELDS
@@ -127,6 +128,7 @@ def record_change(
                 'change': change.model_dump(mode='python'),
                 'created_at': change.created_at,
                 'edit_key': edit_key,
+                CONVERSATION_IDS: [conversation_id],
                 'transcript_overlay': receipt,
             }
         )

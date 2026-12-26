@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 
+from google.cloud import firestore
 import pytest
 
 from database import batch_pipeline_purge, conversations, legal_holds, review_changes, review_store
@@ -49,6 +50,23 @@ def _edit(owner, cid, text='Changed line.'):
     assert review_transcript_changes.edit_user_segment(owner.uid, cid, 'line-' + cid, text) == 'ok'
 
 
+def _merge(owner):
+    lines = [
+        {'id': 'line-' + cid, 'start': start, 'end': start + 4, 'text': 'Invented line of ' + cid}
+        for cid, start in (('gone', 0), ('kept', 60))
+    ]
+    _conversation(owner, 'merged', lines)
+    assert transfer(owner.uid, ['gone', 'kept'], 'merged', firestore_client=owner.client)
+    for cid in ('gone', 'kept'):
+        conversations.delete_conversation(owner.uid, cid, merged_into='merged')
+
+
+def _without_ids(owner):
+    """Entries as they were stored before they named their conversation."""
+    for snapshot in _user(owner).collection('review_changes').stream():
+        snapshot.reference.update({'conversation_ids': firestore.DELETE_FIELD})
+
+
 def _retitle(owner, cid):
     change = ReviewChange(
         change_id='title-' + cid, kind='title_conversation', title='Title', created_at=datetime.now(timezone.utc)
@@ -90,6 +108,24 @@ def test_a_deleted_conversation_takes_its_entries_and_leaves_the_others(owner, r
     assert _line(owner, 'kept') == 'Invented line of kept'
 
 
+def test_a_line_edit_without_a_stored_id_goes_too(owner, route):
+    for cid in ('gone', 'kept'):
+        _edit(owner, cid)
+    _without_ids(owner)
+    assert _delete(route).status_code == 204
+    assert set(_journal(owner)[0]) == {'kept'}
+
+
+@pytest.mark.parametrize('stored_id', [True, False])
+def test_a_line_edit_moves_with_a_merge(owner, stored_id):
+    _edit(owner, 'gone')
+    if not stored_id:
+        _without_ids(owner)
+    _merge(owner)
+    rows = [row.to_dict() for row in _user(owner).collection('review_changes').stream()]
+    assert [row['conversation_ids'] for row in rows] == [['merged']]
+
+
 def test_an_undone_edit_goes_too(owner, route):
     _edit(owner, 'gone')
     review_changes.set_undone(owner.uid, _journal(owner)[0]['gone'], True)
@@ -114,14 +150,7 @@ def test_a_legal_hold_keeps_the_entries_until_its_release(owner, route, monkeypa
 def test_a_merge_moves_the_entries_and_undo_still_works(owner):
     _edit(owner, 'gone')
     _retitle(owner, 'gone')
-    lines = [
-        {'id': 'line-' + cid, 'start': start, 'end': start + 4, 'text': 'Invented line of ' + cid}
-        for cid, start in (('gone', 0), ('kept', 60))
-    ]
-    _conversation(owner, 'merged', lines)
-    assert transfer(owner.uid, ['gone', 'kept'], 'merged', firestore_client=owner.client)
-    for cid in ('gone', 'kept'):
-        conversations.delete_conversation(owner.uid, cid, merged_into='merged')
+    _merge(owner)
 
     entries, others = _journal(owner)
     assert set(entries) == {'merged'} and others == {'title-gone'}
@@ -156,6 +185,7 @@ def test_unreadable_corrections_do_not_stop_the_deletion(owner, route):
     corrections.set({'source': {'review_encrypted_v1': 'unreadable'}})
     assert _delete(route).status_code == 204
     assert not corrections.get().exists
+    assert _journal(owner) == ({}, set())
     assert not _user(owner).collection('conversations').document('gone').get().exists
 
 

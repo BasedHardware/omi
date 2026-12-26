@@ -9,12 +9,12 @@ from database import review_store as store
 
 logger = logging.getLogger(__name__)
 
-# The conversations an entry edits, by id. Transcript entries are found through the corrections document instead.
+# The conversations an entry edits, by id. Entries without it are found through the corrections document.
 CONVERSATION_IDS = 'conversation_ids'
 
 
 def _corrected_entries(uid: str, owner: Any, conversation_id: str) -> list[Any]:
-    """Entries of the transcript corrections. A merge has already given its entries to the merged conversation."""
+    """Entries named by the transcript corrections. A merge has already given its entries to the merged conversation."""
     corrections = owner.collection('transcript_corrections').document(conversation_id).get().to_dict()
     found = []
     try:

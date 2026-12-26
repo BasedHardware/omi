@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from google.cloud import firestore
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database import review_store as store
+from database.review_journal_erasure import CONVERSATION_IDS
 from utils.agent_capabilities.transcripts import apply_entries, corrected_line, line_places, original_fingerprint
 
 
@@ -167,6 +168,7 @@ def transfer(
                 if change_ref.get('type') == 'conversation' and change_ref.get('id') in source_ids:
                     change_ref['id'] = destination_id
             data['overlay_merged_from'] = receipt['conversation_id']
+            data[CONVERSATION_IDS] = [destination_id]
         encoded = store.encode_doc(uid, {'source': combined})
         tx.update(
             target,
