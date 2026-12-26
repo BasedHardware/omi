@@ -705,7 +705,10 @@ longer records counts too while an old recording waits. See the
 [change note](../listen_pusher_pipeline/changes/2026-12-25-v3-stopped-people-count.md). With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
 closure-budget or document-size park gets an early background attempt. A closure-budget park
 starts with eight seeds and can fall back to one. A document-size park starts with one seed.
-The final commit remembers a successful smaller page on the builder lease. Before loading
+The final commit remembers a successful smaller page on the builder lease (`v3_bounded_pending_limit`) and when
+(`v3_bounded_pending_at`). Thirty minutes later one pass tries the next larger size: 1, 8, then the full page. A size
+that does not load falls back in the same pass; one that cannot be saved parks the owner once, for the first backoff
+step. Either way the thirty minutes start again. Before loading
 the projection, the builder can clear discarded or deleted markers within the oldest 50
 pending rows under that lease. A pass loads owner-wide unlocked windows one page at a time and,
 while windows remain unvisited, wakes itself a minute later with a task named by its lease token.

@@ -63,6 +63,7 @@ from database.conversations_v3_row_codec import (
 )
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
+from database import conversations_v3_page as page_size
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
 from database.conversations_v3_home_owners import NeighbourUpdates, attach as attach_home_owners, validate_final_patches
 from database.conversations_v3_undo_removals import removal_ref
@@ -1195,8 +1196,8 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
     candidates = {doc.id: doc.update_time for doc in page if _is_discarded_or_deleted(doc.to_dict() or {})}
     complete = len(page) < TERMINAL_PENDING_SCAN_LIMIT
     if lease_row is not None and not candidates:
-        remembered = lease_row.get('v3_bounded_pending_limit')
-        return (remembered if remembered in (1, 8) and len(page) >= remembered else None), PendingPage(page, complete)
+        size = page_size.to_try(lease_row, len(page), datetime.now(timezone.utc))
+        return size, PendingPage(page, complete)
     cleared: set[str] = set()
     held = leases.lease_ref(client, uid, 'builder')
     deletion_ref = account_deletion_document(uid, firestore_client=client)
@@ -1229,10 +1230,8 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
         # Reset on every attempt: only the attempt that commits says which markers went.
         cleared.clear()
         cleared.update(ref.id for ref in matching)
-        remembered = lease.get('v3_bounded_pending_limit')
-        # When the smaller page would already include the whole backlog, try the full page.
-        # Only the final projection commit can clear the saved limit.
-        return remembered if remembered in (1, 8) and len(page) - len(matching) >= remembered else None
+        # Only the final projection commit changes the saved size.
+        return page_size.to_try(lease, len(page) - len(matching), datetime.now(timezone.utc))
 
     remembered = run_preloaded_transaction_with_contention_retry(client, clear)
     if lease_row is None:
@@ -3172,9 +3171,7 @@ def commit_projection(
             ),
         }
         if final and bounded_pending_limit is not None:
-            remembered_limit = bounded_pending_limit if bounded_pending_limit < 32 else None
-            if lease.get('v3_bounded_pending_limit') != remembered_limit:
-                lease_update['v3_bounded_pending_limit'] = remembered_limit
+            lease_update.update(page_size.saved(lease, bounded_pending_limit, datetime.now(timezone.utc)))
         lease_update.update(
             _unlocked_lease_update(lease, batch_rows, planned_unlocked, unlocked_page, key, clear_pending, final)
         )
