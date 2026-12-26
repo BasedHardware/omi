@@ -631,10 +631,16 @@ def test_a_piece_let_through_that_went_another_way_is_not_kept_twice(world):
     assert [name for _, name in unpaid._read(world.store, OWNER, world.now).waiting] == ['c']
 
 
-def test_what_asks_when_its_turn_comes_does_not_use_up_the_limits(asks, monkeypatch):
+@pytest.fixture
+def limit_to(monkeypatch):
+    """Lower one limit of the count, so that a few pieces reach it."""
+    return lambda name, value: monkeypatch.setattr(unpaid, name, value)
+
+
+def test_what_asks_when_its_turn_comes_does_not_use_up_the_limits(asks, limit_to):
     for index in range(5):
         asks.piece(f'w{index}', BEHIND + index * 3600, 1, upload=f'w{index}')
-    monkeypatch.setattr(unpaid, 'MAX_SIBLINGS', 4)
+    limit_to('MAX_SIBLINGS', 4)
     assert known(asks) == {}
 
 
@@ -650,15 +656,15 @@ def test_a_failed_read_is_not_repeated_within_the_minute(asks, monkeypatch):
 
 
 @pytest.mark.parametrize('limit', ['MAX_PENDING', 'MAX_UNSETTLED', 'MAX_SIBLINGS'])
-def test_an_owner_with_more_than_can_be_counted_is_held(asks, monkeypatch, limit):
+def test_an_owner_with_more_than_can_be_counted_is_held(asks, limit_to, limit):
     for index in range(5):
         piece(asks, f'g{index}', FRONT + index * 61, 1, upload=f'v{index}', fresh_capture=True)
         assert limit != 'MAX_UNSETTLED' or publish(asks)
     if limit != 'MAX_UNSETTLED':
         for index in range(5):
             asks.store.rows['jobs', f'g{index}']['capture_at'] += BEHIND - FRONT
-    monkeypatch.setattr(unpaid, limit, 4)
-    monkeypatch.setattr(unpaid, 'PAGE_ROWS', 2)
+    limit_to(limit, 4)
+    limit_to('PAGE_ROWS', 2)
     assert known(asks) is None and unpaid._answers[OWNER].uploads is None
     rows = asks.store.rows
     tx, owner = MemoryTransaction(rows), rows.get(('owners', KEY), {})
@@ -666,30 +672,30 @@ def test_an_owner_with_more_than_can_be_counted_is_held(asks, monkeypatch, limit
     assert asked == ('free_uncounted', None)
 
 
-def test_an_owner_with_just_as_many_as_can_be_counted_is_counted(asks, monkeypatch):
+def test_an_owner_with_just_as_many_as_can_be_counted_is_counted(asks, limit_to):
     for index in range(5):
         piece(asks, f'g{index}', BEHIND + index * 61, 1, upload=f'v{index}', fresh_capture=True)
-    monkeypatch.setattr(unpaid, 'MAX_SIBLINGS', 5)
+    limit_to('MAX_SIBLINGS', 5)
     assert known(asks) is not None
 
 
-def test_too_many_parked_pieces_hold_the_owner(asks, monkeypatch):
+def test_too_many_parked_pieces_hold_the_owner(asks, limit_to):
     for index in range(4):
         piece(
             asks, f'g{index}', FRONT + index * 61, 0.01, upload=f'v{index}', state='allowance_held', merge_pending=False
         )
-    monkeypatch.setattr(unpaid, 'PAGE_ROWS', 2)
+    limit_to('PAGE_ROWS', 2)
     assert len(owed(asks)) == 4
-    monkeypatch.setattr(unpaid, 'MAX_PENDING', 4)
+    limit_to('MAX_PENDING', 4)
     assert owed(asks) is None
 
 
-def test_pieces_whose_audio_is_gone_do_not_stop_the_account(asks, monkeypatch):
+def test_pieces_whose_audio_is_gone_do_not_stop_the_account(asks, limit_to, monkeypatch):
     for index in range(5):
         row = piece(asks, f'g{index}', FRONT + index * 61, 1, upload=f'v{index}', merge_pending=False)
         gone = {'refusal': {'reason': held_terminal.RETAINED_DIGEST_CHANGED}}
         row.update(state='quarantined', recovery_state='failed_held', recovery=gone)
-    monkeypatch.setattr(unpaid, 'MAX_UNSETTLED', 4)
+    limit_to('MAX_UNSETTLED', 4)
     assert owed(asks) == {}
     monkeypatch.setattr(held_terminal, 'MAX_HELD', 5)
     asks.open()

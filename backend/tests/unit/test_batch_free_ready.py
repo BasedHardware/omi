@@ -568,14 +568,14 @@ def test_a_recording_with_too_many_pieces_stays_held(world, monkeypatch):
 
 def test_an_upload_of_too_many_pieces_does_not_stop_the_account(world, monkeypatch):
     """None of its pieces goes, also not one that comes hours later. What was recorded after it does."""
-    monkeypatch.setattr(free_ready, 'MAX_SIBLINGS', 2)
     names = ['a', 'b', 'c']
     for index, name in enumerate(names):
         world.piece(name, DEC + index * 3600, 1, siblings=names)
     world.piece('next', DEC + 9 * 3600, 1, upload='u2')
-    assert world.drain() == ['next'] and world.passed() == ['free_unfinished'] * 3
-    monkeypatch.setattr(free_ready, 'MAX_SIBLINGS', 3)
-    assert world.drain() == names
+    for limit, goes in ((2, ['next']), (3, names)):
+        monkeypatch.setattr(free_ready, 'MAX_SIBLINGS', limit)
+        assert world.drain() == goes
+        assert limit == 3 or world.passed() == ['free_unfinished'] * 3
 
 
 def test_a_piece_without_a_length_is_not_asked_where_it_ends(world):
