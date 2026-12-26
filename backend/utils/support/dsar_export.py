@@ -222,13 +222,6 @@ def _resolve_customer_data_plane() -> tuple[dict[str, str], Any]:
     return targets, data_plane_client
 
 
-def assert_customer_data_plane() -> dict[str, str]:
-    """Refuse unless export clients target production Firestore and shared Redis."""
-
-    targets, _ = _resolve_customer_data_plane()
-    return targets
-
-
 # --- CLI ---------------------------------------------------------------------
 
 

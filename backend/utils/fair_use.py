@@ -294,11 +294,6 @@ def get_rolling_speech_ms(uid: str, sources: Optional[tuple[str, ...]] = None) -
         return result
 
 
-def get_rolling_backfill_speech_ms(uid: str) -> Dict[str, Any]:
-    """Return historical recovery usage without including it in live enforcement."""
-    return get_rolling_speech_ms(uid, sources=('sync_backfill',))
-
-
 # ---------------------------------------------------------------------------
 # Soft cap detection
 # ---------------------------------------------------------------------------

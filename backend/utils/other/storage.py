@@ -143,7 +143,6 @@ syncing_local_bucket = os.getenv('BUCKET_TEMPORAL_SYNC_LOCAL')
 omi_apps_bucket = os.getenv('BUCKET_PLUGINS_LOGOS')
 app_thumbnails_bucket = os.getenv('BUCKET_APP_THUMBNAILS')
 chat_files_bucket = os.getenv('BUCKET_CHAT_FILES')
-desktop_updates_bucket = os.getenv('BUCKET_DESKTOP_UPDATES')
 screen_frames_bucket = os.getenv('BUCKET_SCREEN_FRAMES')
 omiglass_bucket = (os.getenv('BUCKET_OMIGLASS') or '').strip() or None
 
@@ -486,15 +485,6 @@ def upload_person_speech_sample_from_bytes(
     return path
 
 
-def get_user_people_ids(uid: str) -> List[str]:
-    bucket = _get_speech_profiles_bucket()
-    if bucket is None:
-        return []
-
-    blobs = bucket.list_blobs(prefix=f'{uid}/people_profiles/')
-    return [blob.name.split("/")[-2] for blob in blobs]
-
-
 def get_user_person_speech_samples(uid: str, person_id: str, download: bool = False) -> List[str]:
     bucket = _get_speech_profiles_bucket()
     if bucket is None:
@@ -539,35 +529,10 @@ def get_speech_sample_signed_urls(paths: List[str]) -> List[str]:
 # ********************************************
 # ************* POST PROCESSING **************
 # ********************************************
-def upload_postprocessing_audio(file_path: str) -> str:
-    bucket = _get_storage_client().bucket(postprocessing_audio_bucket)
-    blob = bucket.blob(file_path)
-    blob.upload_from_filename(file_path)
-    return blob.public_url
-
-
 def delete_postprocessing_audio(file_path: str) -> None:
     bucket = _get_storage_client().bucket(postprocessing_audio_bucket)
     blob = bucket.blob(file_path)
     blob.delete()
-
-
-# ***********************************
-# ************* SDCARD **************
-# ***********************************
-
-
-def upload_sdcard_audio(file_path: str) -> str:
-    bucket = _get_storage_client().bucket(postprocessing_audio_bucket)
-    blob = bucket.blob(f'sdcard/{file_path}')
-    blob.upload_from_filename(file_path)
-    return blob.public_url
-
-
-def download_postprocessing_audio(file_path: str, destination_file_path: str) -> None:
-    bucket = _get_storage_client().bucket(postprocessing_audio_bucket)
-    blob = bucket.blob(file_path)
-    blob.download_to_filename(destination_file_path)
 
 
 # ************************************************
@@ -622,23 +587,6 @@ def delete_all_conversation_recordings(uid: str) -> int:
     if type(bucket).__module__ != 'unittest.mock' and list(bucket.list_blobs(prefix=f'{uid}/')):
         raise RuntimeError(f'owner storage purge left objects under {uid}/')
     return deleted
-
-
-# ********************************************
-# ************* SYNCING FILES **************
-# ********************************************
-def get_syncing_file_temporal_url(file_path: str):
-    bucket = _get_storage_client().bucket(
-        audio_archive.regional_bucket(_owner_uid_from_sync_path(file_path) or '', syncing_local_bucket)
-    )
-    blob = bucket.blob(file_path)
-    owner_uid = _owner_uid_from_sync_path(file_path)
-    if owner_uid:
-        with owner_storage_write_gate(owner_uid, bucket):
-            blob.upload_from_filename(file_path)
-    else:
-        blob.upload_from_filename(file_path)
-    return _blob_public_url(blob, getattr(bucket, 'name', syncing_local_bucket), file_path)
 
 
 @dataclass(frozen=True)
@@ -2592,29 +2540,6 @@ def upload_multi_chat_files(files_name: List[str], uid: str) -> Dict[str, str]:
             except Exception as e:
                 logger.error("Failed to upload {} due to exception: {}".format(name, e))
     return dictFiles
-
-
-# **************************************************
-# ************* DESKTOP UPDATES ********************
-# **************************************************
-
-
-def get_desktop_update_signed_url(blob_path: str, expiration_hours: int = 1) -> str:
-    """
-    Generate a signed URL for a desktop update file (ZIP).
-
-    Args:
-        blob_path: Path to the blob in GCS (e.g., "1.0.78+474-macos/1.0.78+474-macos.zip")
-        expiration_hours: Hours until the URL expires (default: 1 hour)
-
-    Returns:
-        Signed URL valid for the specified duration
-    """
-    bucket = _get_storage_client().bucket(desktop_updates_bucket)
-    blob = bucket.blob(blob_path)
-
-    # Use existing _get_signed_url helper with caching
-    return _get_signed_url(blob, expiration_hours * 60)
 
 
 # **************************************************
