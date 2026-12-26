@@ -212,7 +212,12 @@ class AuthenticationProvider extends BaseProvider {
 
   /// For the server's answer, at the start or later. Without one, nothing about the account's recordings changes.
   Future<void> _useDeletionAnswer(String uid, AccountDeletionStatus answer) async {
+    final wasDeleting = SharedPreferencesUtil().getStringList(_pendingDeletionUidsKey).contains(uid);
     await _rememberDeletion(uid, answer.pendingDeletion);
+    // No longer being deleted, so it was restored: an answer to an earlier request to delete it is out of date.
+    if (wasDeleting && !answer.pendingDeletion && answer.standing != AccountStanding.deleting) {
+      AuthService.instance.accountReturned(uid);
+    }
     await settleDeletedAccount(uid, answer.standing);
   }
 

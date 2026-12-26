@@ -18479,4 +18479,7 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Не можеше да се испрати тестот. Обидете се повторно.';
+
+  @override
+  String get updatePaymentMethod => 'Ажурирај начин на плаќање';
 }

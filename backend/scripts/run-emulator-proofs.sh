@@ -88,6 +88,7 @@ proof_weight() {
     "v3 locked-closure save stopped"*) echo 108 ;;
     "batch projection follow-up"*) echo 72 ;;
     "v3 outline_keep_stored"*) echo 71 ;;
+    "pushd Python recordings"*) echo 64 ;; # Local emulator run, excluding startup.
     "job-store conformance"*) echo 61 ;;
     "lifecycle properties"*) echo 59 ;;
     "record replay"*) echo 42 ;;
@@ -268,7 +269,7 @@ run_proof "summary task recovery, concurrency and expiry" \
   tests/integration/test_summary_task_promotion_emulator.py \
   tests/integration/test_candidate_accept_expiry_emulator.py -q
 run_proof "task rewrite (a person's changes, two workers, a stop at each commit)" \
-  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_task_rewrite_emulator.py
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_task_rewrite_emulator.py tests/integration/test_task_dates_emulator.py
 run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider \
   tests/integration/test_enrichment_unreadable_transcript_firestore.py
@@ -453,6 +454,9 @@ run_proof "claims and messages survive a lost commit reply" \
 run_proof "record dead-letter and retry conformance (PL-487/482)" \
   env OMI_REQUIRE_STORE_BACKENDS="${OMI_REQUIRE_STORE_BACKENDS:-sim,emulator}" OMI_ENV_STAGE=offline \
   "$PYTHON" -m pytest -q -p no:cacheprovider scripts/record_dead_letter_emulator_test.py
+
+run_proof "pushd Python recordings" \
+  "$PYTHON" scripts/pushd_recordings_emulator_test.py
 
 }
 

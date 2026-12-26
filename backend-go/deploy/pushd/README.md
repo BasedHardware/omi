@@ -27,8 +27,9 @@ after those readbacks are recorded.
   loopback (the image has no curl), so readiness fails before SIGTERM. On SIGTERM open
   sockets get `shutdownGraceSeconds`, are closed 1012, and their queues
   get `drainTimeoutSeconds`. `terminationGracePeriodSeconds`
-  is their sum plus 20 s (15 s binary margin and 5 s preStop timeout), plus the binary's
-  30 s custody drain for live custody. Defaults give 60 s in shadow and 90 s with live custody.
+  covers the 230 s hook timeout (20 s deregistration, 180 s jitter, 25 s acknowledgements
+  and 5 s slack), both configured durations, 30 s custody drain, 15 s binary margin and
+  10 s extra time. The minimum is 360 s in all modes.
 - **Resources**: requests 250m / 128 Mi, limit 512 Mi, from the measured 34 KiB heap per
   live socket (1000 sockets ≈ 34 MiB) plus the runtime; the limit covers audio-app users,
   whose optional audio may buffer up to 8 MiB per socket. The shadow load test confirms or

@@ -12957,5 +12957,6 @@
     "pendantButtonTestUrlRejected": "Webhook URL odbijen",
     "pendantButtonTestStatus": "Webhook je vratio kod {code}",
     "pendantButtonTestRateLimited": "Previše testova. Sačekajte minut i pokušajte ponovo.",
-    "pendantButtonTestFailed": "Slanje testa nije uspjelo. Pokušajte ponovo."
+    "pendantButtonTestFailed": "Slanje testa nije uspjelo. Pokušajte ponovo.",
+    "updatePaymentMethod": "Ažuriraj način plaćanja"
 }

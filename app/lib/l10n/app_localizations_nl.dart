@@ -18457,4 +18457,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Kon de test niet versturen. Probeer het opnieuw.';
+
+  @override
+  String get updatePaymentMethod => 'Betaalmethode bijwerken';
 }

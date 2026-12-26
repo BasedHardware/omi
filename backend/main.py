@@ -691,6 +691,7 @@ async def shutdown_event():
     # Keep the shutdown cleanup self-contained for isolated lifecycle callers.
     import logging
 
+    from utils.conversations import task_dates
     from utils.executors import db_executor, run_blocking
     from database.pinecone_partition_state import drain_mutations
     from database.pinecone_mutation_lifecycle import drain_on_shutdown
@@ -738,6 +739,8 @@ async def shutdown_event():
     await drain_writer_settlements()
     await close_all_clients()
     stop_metrics_sidecar_server()
+    # Date questions and exports use worker pools that stay open until interpreter exit.
+    await run_blocking(db_executor, task_dates.drain)
 
 
 paths = ['_temp', '_samples', '_segments', '_speech_profiles']

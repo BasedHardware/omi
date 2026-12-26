@@ -18,6 +18,7 @@ from utils.observability.reasons import PersonVoiceQualityReason, ReasonFamily, 
 MAX_CONTRIBUTIONS = 5
 POOL_KEY = 'person_voice_confirmations'
 BASE_KEY = 'person_voice_base'
+HELD_KEY = 'held_voice_samples'
 logger = logging.getLogger(__name__)
 QUALITY = Counter('omi_speaker_evidence_person_sample_total', 'Pooled person sample quality', ['outcome'])
 
@@ -162,6 +163,39 @@ def retract_profile(
         return {}, []
     update = _materialize({} if retract_base else base, kept)
     return update, [p for p in person.get('speech_samples') or [] if p not in update['speech_samples']]
+
+
+def held_samples(person: Mapping, update: Mapping) -> list[dict[str, Any]]:
+    """What ``update`` takes out of a person, whole, for a legal hold. No answer to the user carries HELD_KEY."""
+    if person.get(POOL_KEY) is None:
+        taken = [
+            {
+                'embedding': person.get('speaker_embedding'),
+                'samples': person.get('speech_samples') or [],
+                'transcripts': person.get('speech_sample_transcripts') or [],
+                'source': person.get('speech_sample_source'),
+            }
+        ]
+    else:
+        base = person.get(BASE_KEY) or {}
+        taken = [base] if base and not update[BASE_KEY] else []
+        taken += [
+            {
+                'embedding': entry['embedding'],
+                'samples': [entry['sample_path']],
+                'transcripts': [entry['transcript']],
+                'source': entry['source'],
+            }
+            for entry in person[POOL_KEY]
+            if entry not in update[POOL_KEY]
+        ]
+    model = person.get('speaker_embedding_model_version')
+    return [*(person.get(HELD_KEY) or []), *({**sample, 'speaker_embedding_model_version': model} for sample in taken)]
+
+
+def held_from(person: Mapping, conversation_id: str) -> list[dict[str, Any]]:
+    """The samples of this conversation that a legal hold kept."""
+    return [s for s in person.get(HELD_KEY) or [] if (s.get('source') or {}).get('conversation_id') == conversation_id]
 
 
 def remove_sample(person: Mapping, sample_path: str) -> dict:

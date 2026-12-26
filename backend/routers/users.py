@@ -471,8 +471,13 @@ async def run_conversation_batch_purge(
     if kind == 'erasure':
         # An accepted delete's cascade erasure; the eraser is the delete route's own cascade.
         from routers.conversations import erase_accepted_conversation
+        from utils.conversations.merge_conversations import hide_held_voice_samples
 
-        run = functools.partial(conversation_batch_purge_jobs.run_erasure_job, erase=erase_accepted_conversation)
+        run = functools.partial(
+            conversation_batch_purge_jobs.run_erasure_job,
+            erase=erase_accepted_conversation,
+            hide=hide_held_voice_samples,
+        )
     elif kind == 'partial_erasure':
         # A delete whose request did not finish and that keeps the tasks.
         from routers.conversations import erase_interrupted_delete

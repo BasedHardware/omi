@@ -119,6 +119,8 @@ type Request struct {
 	// Job resumes a Soniox job this chunk already paid for. ChunkKey and Reservation
 	// name the grant a new job is saved under, so that a lost worker's can be resumed.
 	Job, ChunkKey, Reservation string
+	// FinalTry forbids another create even after a rate limit.
+	FinalTry bool
 }
 
 // Transcript is the vendor-normalized result in memory.

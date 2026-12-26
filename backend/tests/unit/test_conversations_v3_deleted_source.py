@@ -145,7 +145,7 @@ def test_a_replacement_does_not_authorize_another_new_conversation(deleted, dire
 
 def test_a_redirect_on_the_source_is_not_owner_deletion(strict):
     strict.rows[R] = dict(RECORDING, sync_merged_into='other', deleted=True)
-    strict.rows[MARKER] = conversation_tombstones._tombstone_payload('r', strict.rows[R])
+    strict.rows[MARKER] = conversation_tombstones._tombstone_payload('r', strict.rows[R], None)
     assert 'sync_merged_into' not in strict.rows[MARKER]
     store._set_aside_deleted(strict, 'synthetic', ['r'])
     assert policy.OWNER_DELETED not in strict.rows[R] and not policy.builder_eligible(strict.rows[R])
