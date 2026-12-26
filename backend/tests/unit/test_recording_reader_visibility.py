@@ -52,6 +52,7 @@ class _ReaderStore(_Client):
         super().__init__(rows)
         self._conversations.document = self._document
         self.tombstones = set()
+        self.moved = {}  # the markers a merge wrote, with the conversation it moved the words to
 
     def get(self, **kwargs):
         return _Snapshot({'id': UID, 'time_zone': 'UTC'}, kwargs.get('field_paths'))
@@ -79,7 +80,8 @@ class _ReaderStore(_Client):
                     snapshot = SimpleNamespace(exists=False, to_dict=lambda: None)
             else:
                 exists = collection == 'deleted_conversations' and cid in self.tombstones
-                snapshot = SimpleNamespace(id=cid, exists=exists, to_dict=lambda: None)
+                marker = {'sync_merged_into': self.moved[cid]} if cid in self.moved else None
+                snapshot = SimpleNamespace(id=cid, exists=exists, to_dict=lambda: marker)
             snapshot.reference = ref
             return snapshot
 
@@ -155,6 +157,7 @@ def test_mcp_projects_visibility_on_search_and_detail(store, monkeypatch):
 def test_authorized_integration_only_receives_surviving_card(store, monkeypatch):
     app = {'id': 'app', 'external_integration': {'actions': [{'action': 'read_conversations'}]}}
     monkeypatch.setattr(integration.apps_utils, 'get_api_key_by_hash_db', lambda app_id, key: {'id': app_id})
+    monkeypatch.setattr(integration.apps_utils, 'get_app_by_id_db', lambda app_id: app)
     monkeypatch.setattr(integration.apps_db, 'get_app_by_id_db', lambda app_id: app)
     monkeypatch.setattr(integration, 'search_conversations', _index)
     result = integration.search_conversations_via_integration(

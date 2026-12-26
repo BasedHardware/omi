@@ -288,7 +288,7 @@ async def test_concurrent_restore_before_fanout_retries_and_retains_obligation(h
             return None
         if function is finalizer.conversations_db.get_conversation:
             return durable
-        if function is finalizer.extract_memories:
+        if function is finalizer._extract_memories_until_deleted:
             return None
         if function is finalizer.record_finalized_meeting_receipt:
             return None

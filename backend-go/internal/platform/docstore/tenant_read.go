@@ -2,7 +2,11 @@ package docstore
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 )
@@ -190,6 +194,104 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 		ordered[i] = batch[positions[id]]
 	}
 	return decodeSnapshots(ordered, len(ids))
+}
+
+const maxDeletedLookups = 5000
+
+// ErrDeletionsUnread marks a failed read of the deletion markers. A retry can succeed.
+var ErrDeletionsUnread = errors.New("docstore: deletion markers could not be read")
+
+// DeletedSet tells, for each conversation checked in one snapshot, whether it has a deletion
+// marker. An ID that Firestore cannot store is left out: it names no conversation.
+type DeletedSet map[string]bool
+
+// Names reports whether ids holds a conversation that was checked.
+func (d DeletedSet) Names(ids []string) bool {
+	return slices.ContainsFunc(ids, func(id string) bool { _, checked := d[id]; return checked })
+}
+
+// All reports whether ids holds a checked conversation and every one of them is deleted.
+func (d DeletedSet) All(ids []string) bool {
+	return d.Names(ids) && !slices.ContainsFunc(ids, func(id string) bool { gone, checked := d[id]; return checked && !gone })
+}
+
+// StorableID reports whether Firestore accepts id as a document ID.
+func StorableID(id string) bool {
+	reserved := len(id) >= 4 && strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__")
+	return validSegment(id) && !reserved && len(id) <= 1500 && utf8.ValidString(id)
+}
+
+// DeletedConversations reports which of these conversations have a deletion marker in the
+// fenced snapshot, at one read per distinct ID. A marker left by a merge counts too. More
+// than 5,000 conversations is an error, because a partial answer would show deleted content.
+func (t TenantReadTx) DeletedConversations(ids []string) (DeletedSet, error) {
+	ids = slices.DeleteFunc(slices.Sorted(slices.Values(ids)), func(id string) bool { return !StorableID(id) })
+	ids = slices.Compact(ids)
+	if len(ids) > maxDeletedLookups {
+		return nil, errors.New("docstore: too many conversations to check for deletion")
+	}
+	deleted := make(DeletedSet, len(ids))
+	for chunk := range slices.Chunk(ids, 100) {
+		markers, err := t.GetMany("deleted_conversations", chunk)
+		if err != nil {
+			return nil, errors.Join(ErrDeletionsUnread, err)
+		}
+		for i, marker := range markers {
+			deleted[chunk[i]] = marker.Exists
+		}
+	}
+	return deleted, nil
+}
+
+// NewestDeletion returns the deletion marker with the latest deleted_at in the fenced snapshot, or
+// no row, at one read. Every writer of a marker sets that field.
+func (t TenantReadTx) NewestDeletion() ([]ScanRow, error) {
+	// The path order must follow the field's, or the query needs an index of its own.
+	rows, err := t.ScanChildren(nil, GroupScan{
+		Collection: "deleted_conversations", Fields: []string{"deleted_at"}, Limit: 1,
+		Orders: []ScanOrder{{Field: "deleted_at", Descending: true}}, DocumentIDDescending: true,
+	})
+	if err != nil {
+		return nil, errors.Join(ErrDeletionsUnread, err)
+	}
+	return rows, nil
+}
+
+// maxMasked is the largest set of ids Firestore takes in one "in" filter.
+const maxMasked = 30
+
+// GetMasked is GetMany with a field mask, for rows whose other fields are large. The
+// batch lookup takes no mask in a transaction, so each 30 distinct ids are one query.
+func (t TenantReadTx) GetMasked(collection string, ids, fields []string) ([]Snapshot, error) {
+	if !validSegment(collection) || len(fields) == 0 {
+		return nil, ErrPath
+	}
+	client := t.tx.store.client
+	var refs []*firestore.DocumentRef
+	positions := make(map[string][]int, len(ids))
+	for i, id := range ids {
+		ref, err := Doc("users", t.tx.owner, collection, id)
+		if err != nil {
+			return nil, err
+		}
+		if positions[id] = append(positions[id], i); len(positions[id]) == 1 {
+			refs = append(refs, client.Doc(ref.path))
+		}
+	}
+	out := make([]Snapshot, len(ids))
+	for batch := range slices.Chunk(refs, maxMasked) {
+		query := batch[0].Parent.Select(fields...).Where(firestore.DocumentID, "in", batch)
+		err := t.tx.each(query, func(row ScanRow) (bool, error) {
+			for _, i := range positions[row.Path[strings.LastIndex(row.Path, "/")+1:]] {
+				out[i] = Snapshot{Exists: true, Fields: maps.Clone(row.Fields), UpdateTime: row.UpdateTime}
+			}
+			return false, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // BatchAdmission is the projection used to distinguish a plan hold from active work.

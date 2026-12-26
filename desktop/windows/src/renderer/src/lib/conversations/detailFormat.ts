@@ -44,3 +44,31 @@ export function displayCategory(c: Conversation): string | null {
   const cat = c.structured?.category
   return cat && cat !== 'other' ? cat : null
 }
+
+/** What the server puts in the title while a recording waits to be transcribed. */
+const TRANSCRIBING_TITLE = 'Transcribing…'
+
+/**
+ * List title for a recording the server has not finished or named: when it
+ * started and how long it is, so two unfinished rows never read alike. Same rule
+ * as the phone app. null when the conversation has a name of its own. Display
+ * only: never save it as the title.
+ */
+export function unfinishedRecordingTitle(c: Conversation, now = new Date()): string | null {
+  if (c.status !== 'processing') return null
+  const title = c.structured?.title?.trim()
+  if (title && title !== TRANSCRIBING_TITLE) return null
+  const startedAt = c.started_at ?? c.created_at
+  if (!startedAt) return null
+  const start = new Date(startedAt)
+  // Calendar days in UTC, so a clock change never makes yesterday read as today.
+  const day = (d: Date): number => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())
+  const daysAgo = (day(now) - day(start)) / 86_400_000
+  const when = start.toLocaleString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(daysAgo >= 7 ? { month: 'short', day: 'numeric' } : daysAgo > 0 ? { weekday: 'short' } : {})
+  })
+  const seconds = conversationDuration(c)
+  return seconds ? `${when} · ${formatDuration(seconds)}` : when
+}

@@ -1,4 +1,5 @@
 import importlib
+import logging
 import sys
 import types
 from pathlib import Path
@@ -23,3 +24,4 @@ def test_notifications_job_import_does_not_start_firebase_or_run_the_job(monkeyp
     importlib.import_module('job')
 
     assert initialized == []
+    assert logging.getLogger('httpx').level == logging.WARNING

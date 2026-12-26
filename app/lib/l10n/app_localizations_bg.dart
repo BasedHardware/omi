@@ -3240,6 +3240,10 @@ class AppLocalizationsBg extends AppLocalizations {
   String get public => 'Публичен';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Достигнат е лимитът за редакции на този транскрипт. Промяната ви не беше запазена.';
+
+  @override
   String get failedToSaveCheckConnection => 'Неуспешно запазване. Проверете връзката си.';
 
   @override
@@ -13162,7 +13166,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Имам Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13319,10 +13323,13 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Записвайте телефонните си разговори с Omi';
+
+  @override
   String get paywallTrialHeadline => 'Ето как работи вашият безплатен пробен период.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Неограничени резюмета, запазени завинаги';
+  String get paywallTrialSlideSummariesTitle => 'Неограничени резюмета, винаги отворени с Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13350,7 +13357,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Имена на говорители, открити автоматично';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Неограничени въпроси, във всеки разговор';
+  String get paywallTrialSlideAskTitle => '1000 въпроса на месец за всички разговори';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Напишете последващ имейл от тази среща.';
@@ -13395,7 +13402,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialProofLabel => 'Какво казват хората';
 
   @override
-  String get paywallTrialFeatureAsk => 'Неограничен Ask Omi';
+  String get paywallTrialFeatureAsk => '1000 въпроса към Omi на месец';
 
   @override
   String get paywallTrialBilledMonthly => 'Таксуване месечно';
@@ -13595,13 +13602,37 @@ class AppLocalizationsBg extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Докоснете Omi, за да се свържете.';
 
   @override
+  String get waitingRoomTitle => 'За начало ви трябва Omi';
+
+  @override
+  String get waitingRoomBody => 'Това е малка висулка, която носите. Тя превръща разговорите ви в резюмета и задачи.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Вашият Omi е на път';
+
+  @override
+  String get waitingRoomOrderedBody => 'Когато пристигне, върнете се тук и го свържете. Отнема около минута.';
+
+  @override
+  String get waitingRoomArrived => 'Моят Omi пристигна';
+
+  @override
+  String get waitingRoomStepOrdered => 'Поръчан';
+
+  @override
+  String get waitingRoomTrackOrder => 'Проследи поръчката';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Влезте с имейла, с който сте поръчали';
+
+  @override
   String get onboardingNoOmiYet => 'Все още нямате Omi?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Още не съм поръчал';
+  String get onboardingOmiNotOrdered => 'Още не е поръчан';
 
   @override
-  String get onboardingOmiOrdered => 'Поръчал съм го';
+  String get onboardingOmiOrdered => 'Вече е поръчан';
 
   @override
   String get onboardingPermissionTapToFix => 'Докоснете, за да поправите';
@@ -16130,6 +16161,40 @@ class AppLocalizationsBg extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'На сигурно място · обработката е на пауза';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count по-стари бележки',
+      one: '1 по-стара бележка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Над 30 дни · не е изтрито';
+
+  @override
+  String get olderNotesTitle => 'По-стари от 30 дни';
+
+  @override
+  String get olderNotesPlan =>
+      'Безплатният план показва бележките от последните 30 дни. Pro отново показва по-старите.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'За по-старите бележки ще е нужен Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'От $date безплатният план показва бележките от последните $days дни. По-старите бележки са скрити, а не изтрити. Pro отново показва всички. Можете да експортирате всичко по всяко време в Настройки, в раздел „$page“.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Нищо не е изтрито. Можете да експортирате всичко в Настройки, в раздел „$page“.';
+  }
+
+  @override
   String get homeTakingLonger => 'Отнема повече време от обичайното';
 
   @override
@@ -17924,16 +17989,8 @@ class AppLocalizationsBg extends AppLocalizations {
       'Надградете за транскрипти в облака в реално време и етикети на говорителите без чакане на зарядно.';
 
   @override
-  String get leadAgentTitle => 'Водещ агент';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Докоснете медальона си и говорете. $name получава това, което казвате, и отговаря в собствения си чат.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name все още няма настроен глас. Копирайте тази инструкция и я поставете в чата с $name. Всичко, което кажете преди това, ще чака.';
+    return '$name все още няма настроен глас. Копирайте тази подсказка и я поставете при $name, така че агентът да може да отговаря на бутона на медальона.';
   }
 
   @override
@@ -17967,63 +18024,337 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => 'Позволявате ли на персоната да използва частни данни?';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => 'Да направите ли персоната публична?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '„$name“ е публична. Хората, които разговарят с нея, могат да научат всичко, което тя използва.';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => 'В момента това може да включва частните ви спомени и скорошните ви разговори.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return 'След като „$name“ стане публична, хората, които разговарят с нея, ще могат да научат всичко, което тя използва. Изберете какво да бъде това.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => 'Използвай само публични данни';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+      'Само спомени, отметнати като публични, и вашите публикации в X. Omi пренаписва вашата персона и описанието ѝ, за да съответстват на това.';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => 'Разреши частни данни';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+      'Също и частните ви спомени и скорошните ви разговори. Други хора могат да разберат какво има в тях.';
 
   @override
   String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+      'Нищо не се променя, докато не изберете. Можете да отговорите или да промените това в Настройки, под Данни и поверителност.';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => 'Можете да промените това по-късно в Настройки, под Данни и поверителност.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => 'Запазено. Omi пренаписва вашата персона.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => 'Запазено. Вашата персона може да използва частни данни.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Публична персона';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => 'Какво могат да научат хората от вашата персона';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => 'Използва само публични спомени и публикации в X';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => 'Може да използва частни спомени и разговори';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => 'Още не е избрана. Може да използва скорошни разговори';
+
+  @override
+  String get freshNoOmiGetOne => 'Нямате Omi? Вземете си';
+
+  @override
+  String get freshKickerPrivacy => 'Поверителност';
+
+  @override
+  String get freshDataEncrypted => 'Криптирано';
+
+  @override
+  String get freshDataEncryptedDetail => 'При пренос и съхранение';
+
+  @override
+  String get freshDataOpenSource => 'Отворен код';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Всеки може да провери какво прави';
+
+  @override
+  String get freshDataDelete => 'Изтривайте по всяко време';
+
+  @override
+  String get freshDataDeleteDetail => 'Отделен разговор или всичките си данни';
+
+  @override
+  String get freshKickerImportant => 'Важно';
+
+  @override
+  String get freshPermissionsTitle => 'Включете известията и местоположението';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Вашият iPhone ще попита за всяко от тях.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Телефонът ви ще попита за всяко от тях.';
+
+  @override
+  String get freshSampleNotification => 'Разговор със Sam: 3 последващи задачи';
+
+  @override
+  String get freshSamplePlace => 'Кафе със Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Център · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Известията са изключени';
+
+  @override
+  String get freshNotificationsOffBody => 'Няма да разберете кога е готово резюме или задача.';
+
+  @override
+  String get freshLocationOffTitle => 'Местоположението е изключено';
+
+  @override
+  String get freshLocationOffBody => 'Разговорите ви няма да показват къде са се състояли.';
+
+  @override
+  String get freshTurnOnInSettings => 'Включване в Настройки';
+
+  @override
+  String get freshContinueWithout => 'Продължаване без това';
+
+  @override
+  String get freshMoreLanguages => 'Още езици';
+
+  @override
+  String get freshRedLightReady => 'Червената светлина означава, че е готово за свързване.';
+
+  @override
+  String get freshKickerTour => 'Обиколка';
+
+  @override
+  String get freshTourBody => 'Кратка практическа обиколка. Около 2 минути.';
+
+  @override
+  String get freshKickerAsk => 'Попитайте';
+
+  @override
+  String get freshAskTitle => 'Omi може да отговаря на въпросите ви';
+
+  @override
+  String get freshOneShortPress => 'Едно кратко натискане';
+
+  @override
+  String get freshAskOutLoud => 'Попитайте каквото и да е на глас';
+
+  @override
+  String get freshPressAgain => 'Натиснете бутона отново, когато приключите';
+
+  @override
+  String get freshVoiceOffDetail => 'Отговорите остават на екрана';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Дискретно, само в ушите ви';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Високоговорител на телефона, ако няма слушалки';
+
+  @override
+  String get freshKickerPower => 'Вкл. и изкл.';
+
+  @override
+  String get freshTurnOffTitle => 'Нека ви покажем как да изключите Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Светлината угасва и Omi се изключва';
+
+  @override
+  String get freshTurnOnTitle => 'Нека ви покажем как да включите Omi';
+
+  @override
+  String get freshTurnOnPress => 'Натиснете бутона веднъж';
+
+  @override
+  String get freshTurnOnDetail => 'Omi вибрира и отново започва да записва';
+
+  @override
+  String get freshLightBlue => 'Синя';
+
+  @override
+  String get freshLightRed => 'Червена';
+
+  @override
+  String get freshLightNone => 'Не свети';
+
+  @override
+  String get freshLightReady => 'Готово за свързване';
+
+  @override
+  String get freshDoubleTapTitle => 'Изберете какво прави двойното докосване';
+
+  @override
+  String get freshMuteDetail => 'Спрете записа на пауза, когато искате уединение';
+
+  @override
+  String get freshEndDetail => 'Запазете го и започнете нов';
+
+  @override
+  String get freshStarDetail => 'Отбележете го като важен';
+
+  @override
+  String get freshAskSummary => 'Натиснете, говорете, натиснете пак';
+
+  @override
+  String get freshVoiceAnswers => 'Гласови отговори';
+
+  @override
+  String get freshHoldButton => 'Задръжте бутона';
+
+  @override
+  String get freshReplay => 'Повторете обиколката по всяко време от Настройки.';
+
+  @override
+  String get freshKickerFirstRecording => 'Първи запис';
+
+  @override
+  String get freshWorkTitle => 'С какво се занимавате?';
+
+  @override
+  String get freshWorkFounder => 'Основател';
+
+  @override
+  String get freshWorkManager => 'Мениджър';
+
+  @override
+  String get freshWorkEngineer => 'Инженер';
+
+  @override
+  String get freshWhyTitle => 'Защо Omi?';
+
+  @override
+  String get freshChooseAny => 'Може да изберете няколко';
+
+  @override
+  String get freshWhyMeetings => 'Срещи';
+
+  @override
+  String get freshWhyStudying => 'Учене';
+
+  @override
+  String get freshKickerOneQuestion => 'Един въпрос';
+
+  @override
+  String get freshKickerAiTools => 'AI инструменти';
+
+  @override
+  String get freshAiToolsTitle => 'Нека вашият AI ви чува';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Свързване с $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Почти готово';
+
+  @override
+  String get freshUseOnMac => 'Използвайте Omi на своя Mac';
+
+  @override
+  String get freshWhileYouWait => 'Докато чакате';
+
+  @override
+  String get freshTrialReminder => 'Ще ви напомним, преди пробният ви период да изтече.';
+
+  @override
+  String get doubleTapAskOmi => 'Попитай Omi (единичното докосване е изключено)';
+
+  @override
+  String get pendantButtonTitle => 'Бутон на медальона';
+
+  @override
+  String get pendantButtonOmi => 'Omi (по подразбиране)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Отговаря при натискане на бутона на медальона';
+
+  @override
+  String get pendantButtonLiveWebhook => 'В реално време · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'В реално време · Слуша';
+
+  @override
+  String get pendantButtonQueuing => 'Готов · В опашка офлайн';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Нуждае се от настройка на гласа';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Настрой агент за глас…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Докоснете агент в този списък, за да го свържете или да копирате подсказката му за гласова настройка.';
+
+  @override
+  String get pendantButtonSendTest => 'Изпрати тест';
+
+  @override
+  String get pendantButtonTestDelivered => 'Доставено';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Доставено за $latencyMs мс';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Гласовата пощенска кутия още не е настроена';
+
+  @override
+  String get pendantButtonTestNotListening => 'Агентът не слуша в момента';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Услугата за събуждане не е достъпна — опитайте отново';
+
+  @override
+  String get pendantButtonTestTimeout => 'Изтече времето за изчакване на webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL е отхвърлен';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook върна код $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Твърде много тестове. Изчакайте минута и опитайте отново.';
+
+  @override
+  String get pendantButtonTestFailed => 'Тестът не беше изпратен. Опитайте отново.';
 }

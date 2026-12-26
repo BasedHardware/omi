@@ -1,5 +1,7 @@
 # Trial education sequence (`wear-trial-edu-v1`)
 
+**Closed 2026-12-25 by Nik: successful, goes to everyone.** The outcome is in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 Nik asked for this on 2026-12-17: every new trial owner gets a sequence of pushes and emails that
 teaches the product, always on. This file covers the push half. Omi Support owns the emails and
 uses the same arm rule, so the holdout gets neither channel.
@@ -11,7 +13,7 @@ the roster and the Omi rule are the same; the audience, the copy and the measure
 
 A Stripe trial owner on the published roster (`wear_experiments/wear-trial-morning-v1` in the flag
 database), from the trial's start to its end, for at most 31 days. A "trial" that runs for months
-(about 100 of the 652 roster members on 2026-12-17 had one of a year or more) is an ordinary
+(some last a year or more) is an ordinary
 account after that. The roster is rolling: every current renewing trial
 with a proven pendant recording, a time zone and a push token is admitted. The job refuses a roster
 that is missing or older than 90 minutes, logs `wear_morning roster_stale` or `roster_unavailable`

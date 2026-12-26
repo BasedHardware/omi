@@ -5,8 +5,10 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 
 from fastapi import HTTPException
+from google.api_core.exceptions import DeadlineExceeded
 
 from database._client import db
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.memories import MemoryDB, Memory, MemoryCategory, SubjectAttribution, compute_veracity
 from testing.parity_pack_v0.live_capture import capture_memory_write
 from utils.llm.memories import identify_category_for_memory
@@ -19,6 +21,7 @@ from utils.memory.product_authorization import (
     authorize_memory_external_default_memory_read,
     authorize_memory_external_default_memory_write,
 )
+from utils.memory_search_coverage import INCOMPLETE_RESULTS_NOTE, incomplete_empty_message, track_search_coverage
 from utils.mcp_dates import localize_timestamps, resolve_timezone
 from utils.mcp_memories import (
     filter_and_sort_memories,
@@ -51,7 +54,7 @@ from utils.mcp_server.errors import (
 from utils.mcp_server.helpers import is_backfill, list_fields
 from utils.mcp_server.payloads import admitted_row_count
 from utils.observability.fallback import record_fallback
-from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget
+from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget, ListReadBudgetExhausted
 from utils.other.endpoints import check_rate_limit_context, check_rate_limit_inline
 
 logger = logging.getLogger(__name__)
@@ -326,6 +329,7 @@ def get_memories(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS)
     fields = list_fields(arguments.get("fields"), MEMORY_FIELDS)
     raw_categories: object = arguments.get("categories", [])
     categories_list: List[Any] = cast(List[Any], raw_categories) if isinstance(raw_categories, list) else []
@@ -380,26 +384,38 @@ def get_memories(
         result = {**result, "memories": [_compact_memory(row, fields, include_evidence) for row in result["memories"]]}
         return localize_timestamps(result, zone) if zone is not None else result
 
-    return memories_page_core(
-        uid,
-        limit=limit,
-        offset=offset,
-        cursor_token=arguments.get("cursor"),
-        reviewed=reviewed,
-        manually_added=manually_added,
-        include_activity=include_activity,
-        include_sensitive=include_sensitive,
-        updated_after=updated_after,
-        sort=sort,
-        categories=valid_categories,
-        cursor_kind="get_memories",
-        budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
-        present=present,
-        fields=fields,
-        include_evidence=include_evidence,
-        exclude_backfill=exclude_backfill,
-        max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
-    )
+    try:
+        result = memories_page_core(
+            uid,
+            limit=limit,
+            offset=offset,
+            cursor_token=arguments.get("cursor"),
+            reviewed=reviewed,
+            manually_added=manually_added,
+            include_activity=include_activity,
+            include_sensitive=include_sensitive,
+            updated_after=updated_after,
+            sort=sort,
+            categories=valid_categories,
+            cursor_kind="get_memories",
+            budget=budget,
+            present=present,
+            fields=fields,
+            include_evidence=include_evidence,
+            exclude_backfill=exclude_backfill,
+            max_response_chars=MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS,
+        )
+        if not result['scanned_count']:
+            budget.check()
+            # At exactly zero documents check() passes, but the first linked
+            # row can still require a marker read and leave the window partial.
+            if budget.truncated:
+                raise ListReadBudgetExhausted('documents')
+        return result
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        raise ToolExecutionError(
+            'Memory list temporarily unavailable. Retry shortly.', code=-32009, http_status=503
+        ) from exc
 
 
 def read_filtered_mcp_memories(
@@ -1059,8 +1075,11 @@ def search_memories(
 
 def search_memories_core(uid: str, query: str, *, limit: int) -> Dict[str, Any]:
     """Shared authorized-by-caller search; eligibility remains in MemoryService."""
-    rows = MemoryService(db_client=db).search_mcp(uid, query, limit=limit, project_fields=_memory_search_fields)
+    with track_search_coverage() as coverage:
+        rows = MemoryService(db_client=db).search_mcp(uid, query, limit=limit, project_fields=_memory_search_fields)
     result = {"memories": rows, "effective_limit": min(limit, 20), "search_coverage": "eligible_indexed_memories"}
-    if not rows:
+    if not coverage.complete:
+        result["message"] = INCOMPLETE_RESULTS_NOTE.strip() if rows else incomplete_empty_message(query)
+    elif not rows:
         result["message"] = "No eligible indexed matches. This does not establish absence; use the memory list."
     return result

@@ -4,6 +4,7 @@ import pytest
 from tests.support.transcript_correction_store import install_store, target_updates, read
 
 import database.conversations as conversations_db
+from database.conversation_effect_fence import AccountUnavailable
 from models.conversation import Conversation, ConversationMutationResponse
 from models.conversation_photo import ConversationPhoto
 from models.structured import Structured
@@ -69,24 +70,32 @@ def _existing_write(ref):
 
 
 class _DocumentPath:
-    def __init__(self, ref):
+    def __init__(self, ref, account=True):
         self.ref = ref
+        self.account = account
         # The recurring-voice privacy fence reads user.id off the users/{uid}
         # reference during processing writes.
         self.id = 'user-1'
 
-    def collection(self, _name):
+    def collection(self, name):
+        if name == 'pipeline_ledger':
+            return _DocumentPath(_ConversationRef(_Snapshot(None, exists=False)), account=False)
         return self
 
     def document(self, document_id):
-        return self if document_id == 'user-1' else self.ref
+        return self if self.account and document_id == 'user-1' else self.ref
 
 
 class _Firestore:
-    def __init__(self, ref):
+    def __init__(self, ref, deletion=None):
         self.path = _DocumentPath(ref)
+        self.deletion = deletion
 
-    def collection(self, _name):
+    def collection(self, name):
+        if name == 'account_deletions':
+            return _DocumentPath(
+                _ConversationRef(_Snapshot(self.deletion, exists=self.deletion is not None)), account=False
+            )
         return self.path
 
     def transaction(self):
@@ -169,6 +178,20 @@ def test_existing_upsert_cannot_promote_or_overwrite_scope_creation_provenance(m
     written = _existing_write(ref)
     assert written['recording_speaker_scopes'] == []
     assert 'recording_speaker_scopes_at_creation' not in written
+
+
+@pytest.mark.parametrize(
+    'writer', ['upsert_conversation_with_lifecycle', 'create_conversation_if_absent_with_lifecycle']
+)
+def test_no_conversation_is_written_once_the_account_is_being_erased(monkeypatch, writer):
+    ref = _ConversationRef(_Snapshot(None, exists=False))
+    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref, deletion={'wipe_status': 'completed'}))
+    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
+    with pytest.raises(AccountUnavailable):
+        getattr(conversations_db, writer)(
+            'user-1', {'id': 'conversation-1', 'transcript_segments': [], 'data_protection_level': 'standard'}
+        )
+    assert not ref.create_calls and not ref.set_calls and not ref.update_calls
 
 
 def test_create_without_transcript_index_has_no_creation_proof(monkeypatch):

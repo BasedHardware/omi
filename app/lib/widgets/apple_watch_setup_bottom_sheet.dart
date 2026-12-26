@@ -119,15 +119,11 @@ class _AppleWatchSetupBottomSheetState extends State<AppleWatchSetupBottomSheet>
 
   Future<void> _launchWatchApp() async {
     try {
-      final url = Uri.parse("itms-watchs://");
-
-      if (await canLaunchUrl(url)) {
-        await launchUrl(url);
-
-        if (mounted) {
-          Navigator.of(context).pop();
-        }
-      }
+      // Not canLaunchUrl first: iOS answers no for a scheme missing from Info.plist, though it opens it.
+      final opened = await launchUrl(Uri.parse("itms-watchs://"));
+      if (!mounted) return;
+      if (!opened) OmiFeedback.error(context, context.l10n.unableToOpenWatchApp);
+      Navigator.of(context).pop();
     } catch (e) {
       if (mounted) {
         OmiFeedback.error(context, context.l10n.unableToOpenWatchApp);

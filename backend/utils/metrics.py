@@ -807,6 +807,7 @@ OMI_QUEUE_NAMES = (
     'vector_repair_outbox',
     'task_recurrence_inbox',
     'frame_deletion_outbox',
+    'conversation_search_index_jobs',
 )
 
 # Closed queue inventory bounds cardinality. Before the first tick, age absence
@@ -900,7 +901,6 @@ for _app_review_platform in ('ios', 'android'):
     for _app_review_reason in (
         AppReviewConfigReason.CREDENTIALS_UNAVAILABLE,
         AppReviewConfigReason.STORE_API_ERROR,
-        AppReviewConfigReason.RECONCILIATION_REPAIR,
         AppReviewConfigReason.LIVE_HIDE_CLEARED,
         AppReviewConfigReason.SUBMISSION_TOKEN_UNAVAILABLE,
         AppReviewConfigReason.SUBMISSION_TOKEN_REJECTED,
@@ -1526,7 +1526,8 @@ OMI_ENRICHMENT_EARLY_ABORT_TOTAL = Counter(
 )
 OMI_ACTION_ITEM_REFRESH_TOTAL = Counter(
     'omi_action_item_refresh_total',
-    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled',
+    'Automatic refresh task preservation: kept_existing|added_new|transferred_from_donor|skipped_duplicate|disabled'
+    '|late_unmatched (rebuilds, not tasks)',
     ['outcome'],
 )
 

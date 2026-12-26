@@ -1,6 +1,20 @@
 """Reviewed payload sites, including values/keys and duplicate sites. Never refresh in a test."""
 
 FIELD_SITES = {
+    'scripts/repair_live_archive.py': [
+        (
+            'Recording.repair',
+            'finalization_status',
+            "'completed'",
+            ('finalization_status', 'status', 'summary_retryable', 'v3_quiet_repair'),
+        ),
+        (
+            'Recording.repair',
+            'status',
+            "'completed'",
+            ('finalization_status', 'status', 'summary_retryable', 'v3_quiet_repair'),
+        ),
+    ],
     # These are ephemeral transport outcomes. No socket reply writes a conversation lifecycle.
     'utils/batch_pipeline/pendant_journal_routes.py': [
         ('routes.answer', 'status', "'conflict'", ('status', 'version')),
@@ -29,6 +43,8 @@ FIELD_SITES = {
     # A user's Retry clears a recording's failure once its words are saved and no live audio is owed.
     'utils/conversations/recording_retry.py': [
         ('_changes', 'finalization_status', "'completed'", ('finalization_status', 'summary_retryable')),
+        # A copy that asks what the recording would owe once closed. Nothing is stored.
+        ('_owes_audio', 'record_audio_closed', 'True', ('record_audio_closed',)),
     ],
     # Redis End receipt outcomes are independent of conversation and job status.
     'utils/conversations/end_checkpoint_receipt.py': [
@@ -384,6 +400,8 @@ FIELD_SITES = {
                 'v3_process_pending',
             ),
         ),
+        # Only a discarded row whose text holds a deleted piece. `lifecycle.complete` leaves such a row alone.
+        ('settle_processing.settle', 'status', "'completed'", ('status',)),
         (
             'store_summary.persist',
             'status',
@@ -836,6 +854,11 @@ FIELD_SITES = {
         ('run_transactional', 'status', "'exhausted'", ('status',)),
         ('run_transactional', 'status', "'retried_ok'", ('status',)),
     ],
+    # The account's deletion status in a refusal, not a conversation's lifecycle.
+    'database/account_deletion_policy.py': [
+        ('account_deletion_refusal', 'status', 'status', ('code', 'retryable', 'status'))
+    ],
+    'database/conversation_effect_fence.py': [('AccountUnavailable.__init__', 'status', 'status', ('status',))],
     'database/action_item_codec.py': [
         (
             'prepare_action_item_for_read',
@@ -2167,6 +2190,8 @@ FIELD_SITES = {
         ('restore_conversation_from_discarded._restore', 'summary_due_at', 'due', ('summary_due_at',)),
         ('restore_conversation_from_discarded._restore', 'summary_due_at', 'due', ('summary_due_at',)),
         ('transition_conversation_status', 'status', 'status', ('status',)),
+        # A summary the user wrote settles the first-summary debt, as a title edit does.
+        ('update_conversation_summary._update', 'summary_due_at', 'None', ('summary_due_at',)),
         ('update_conversation_title', 'summary_due_at', 'None', ('structured.title', 'summary_due_at', 'user_title')),
         (
             'upsert_conversation_with_lifecycle._write_processing_result',
@@ -3814,9 +3839,7 @@ FIELD_SITES = {
         ),
     ],
     'utils/conversations/finalizer.py': [
-        ('_load_admitted_conversation', 'status', 'ConversationStatus.processing', ('status',)),
-        # A copy that asks what the recording would owe once closed. Nothing is stored.
-        ('_registration_window', 'record_audio_closed', 'True', ('record_audio_closed',)),
+        ('_load_admitted_conversation', 'status', 'ConversationStatus.processing', ('status',))
     ],
     'utils/conversations/finalization_status.py': [
         ('project', 'status', "projection['status']", ('attempt_count', 'status', 'terminal_outcome')),
@@ -4209,6 +4232,7 @@ FIELD_SITES = {
             'ImportJobStatus.failed.value',
             ('completed_at', 'error', 'heartbeat_at', 'status'),
         ),
+        ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
         ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
         ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
         ('_run_limitless_job', 'status', "'cancelled'", ('status',)),
@@ -4718,9 +4742,6 @@ FIELD_SITES = {
     ],
     'utils/other/daily_recap.py': [
         ('finish_legacy_stub', 'status', "'generated'", ('generated_at', 'status')),
-    ],
-    'utils/other/endpoints.py': [
-        ('enforce_account_deletion_http_access', 'status', 'status', ('code', 'retryable', 'status'))
     ],
     'utils/processing_backlog.py': [
         ('allowance_increased.limit', 'status', "'active'", ('current_period_end', 'status'))

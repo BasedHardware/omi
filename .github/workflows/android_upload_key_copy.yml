@@ -1,0 +1,59 @@
+name: Copy the Android upload key
+# One-time run, removed by its own pull request afterwards. It proves the key against
+# the certificate Google Play expects and copies it into one new secure Codemagic
+# group. It never changes or deletes anything that already exists there.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: android-upload-key-copy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+
+jobs:
+  approve:
+    name: Approve like a production deploy
+    if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'
+    # The same required reviewers as a production deploy. This job uses no secret.
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Approved for $GITHUB_SHA"
+
+  copy:
+    name: Check and copy the key
+    needs: approve
+    if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check the key and copy it
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          CM_KEYSTORE_PASSWORD: ${{ secrets.CM_KEYSTORE_PASSWORD }}
+          CM_KEY_ALIAS: ${{ secrets.CM_KEY_ALIAS }}
+          CM_KEY_PASSWORD: ${{ secrets.CM_KEY_PASSWORD }}
+          # Play Console > App integrity > Upload key certificate. Public, not a secret.
+          PLAY_UPLOAD_CERT_SHA1: 'B7:A8:0E:1E:3F:15:7A:05:28:92:26:A2:44:5B:2D:AE:6D:E6:E9:5A'
+        # keytool and jarsigner come from the runner's own JDK.
+        run: PATH="$JAVA_HOME/bin:$PATH" python3 .github/scripts/copy_upload_key.py
+
+      # The script erases the key itself. This covers a cancelled or killed step.
+      - name: Erase the key file
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/upload-key.*

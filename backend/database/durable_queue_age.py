@@ -100,6 +100,13 @@ QUEUE_AGE_SAMPLERS: Dict[str, Dict[str, Any]] = {
         'created_at_field': 'created_at',
         'collection_group': True,
     },
+    'conversation_search_index_jobs': {
+        'collection': 'conversation_search_index_jobs',
+        'status_field': None,
+        'ready_statuses': (),
+        'created_at_field': 'requested_at',
+        'collection_group': True,
+    },
     'daily_summary_hour_groups': {'ephemeral': True},
     'conversation_finalization_jobs': {'summary': True},
 }

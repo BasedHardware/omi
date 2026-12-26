@@ -16,6 +16,9 @@ It also dispatches the audio-only erasures that deletes and Go playable-audio sa
 owe for audio that lands late (``session_audio_purge_jobs``), from their own
 allowance and after the other kinds, so that they never take an owner's delete's place.
 
+The delayed second pass of a delete goes last: few at once, one per owner, oldest delete first, and none while
+a user's delete waits or reads are slow (``delayed_purges``).
+
 All kinds run on the conversation-erasure queue, apart from account wipes. A
 generation whose task is still in a queue is left to run: redriving it would only
 add a duplicate behind it (prod 2026-11-14: a cleanup backlog waited past the
@@ -23,6 +26,8 @@ redrive delay and every waiting obligation was queued again).
 """
 
 import logging
+import statistics
+import time
 from contextlib import contextmanager
 from typing import Any, Iterator, TypedDict
 
@@ -32,6 +37,7 @@ from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones
 from database.conversation_batch_purge_jobs import SESSION_AUDIO_COLLECTION
 from utils.observability.fallback import record_fallback
+from utils.conversations import delayed_purges
 from utils.cloud_tasks import (
     conversation_batch_purge_consumer_ready,
     conversation_batch_purge_task_pending,
@@ -41,6 +47,7 @@ from utils.cloud_tasks import (
 )
 
 logger = logging.getLogger(__name__)
+_clock = time.monotonic
 
 ENQUEUE_RETRY_SECONDS = 60
 # Dispatches without progress (checkpoint hand-offs reset the count) log an error;
@@ -56,7 +63,7 @@ ERASURE_SCAN_FACTOR = 4
 # 2026-12-23, an upper bound), so when both runs of such hours meet, 3,282 are due in an hour: 55 a minute.
 # At one pass a minute this sends twice that, with a little over: 2 * 55 = 110.
 # It leaves the other kinds their share of the queue, which starts 5 tasks a second, 300 a minute. With every
-# kind at its limit a pass sends 224: 50 batch purges, 4 delayed ones, 50 erasures and these.
+# kind at its limit a pass sends 236: 50 batch purges, 50 erasures, these and at most 16 delayed ones.
 MAX_SESSION_AUDIO_PER_PASS = 120
 
 
@@ -95,15 +102,22 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     """Dispatch due obligations: new deletes, lost tasks, exhausted retries, released holds."""
     if not is_conversation_batch_purge_dispatch_configured():
         return {}
-    due = purge_jobs.due_jobs(limit=limit) + purge_jobs.due_jobs(limit=limit, post_window=True)
-    erasures = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
+    marks = [_clock()]
+    # This scan drives the overdue alert even if another queue cannot be read.
     audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
-    if not due and not erasures and not audio:
-        return {}
+    marks.append(_clock())
+    due = purge_jobs.due_jobs(limit=limit)
+    marks.append(_clock())
+    erasures = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
+    marks.append(_clock())
+    read_seconds = [end - start for start, end in zip(marks, marks[1:])]
+    delayed, delayed_counts = _choose_delayed(due, erasures, limit, read_seconds)
+    if not due and not erasures and not audio and not delayed:
+        return delayed_counts if delayed_counts.get('delayed_running') or delayed_counts.get('delayed_braked') else {}
     ready = conversation_batch_purge_consumer_ready()
     if ready is False:
         # Rollout or rollback: the serving consumer lacks the route. Obligations wait.
-        held = len(due) + len(erasures) + len(audio)
+        held = len(due) + len(erasures) + len(audio) + len(delayed)
         logger.warning('conversation batch purge consumer not serving the route; holding %d due', held)
         return {'due': held, 'held_for_consumer': held}
     if ready is None:
@@ -118,15 +132,7 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
             log=logger,
         )
     counts = {'due': len(due), 'dispatched': 0, 'queued': 0, 'skipped': 0, 'enqueue_failed': 0}
-    delayed_owners: set[str] = set()
     for snapshot in due:
-        row = snapshot.to_dict() or {}
-        if row.get('post_window') is True:
-            # One delayed run covers all of an owner's due jobs (conversation_batch_purge_jobs.owner_batch).
-            if str(row.get('uid')) in delayed_owners:
-                counts['skipped'] += 1
-                continue
-            delayed_owners.add(str(row.get('uid')))
         _dispatch(snapshot, purge_jobs.COLLECTION, counts)
     if erasures:
         counts.update({'erasures_due': len(erasures), 'erasures_dispatched': 0, 'erasures_spread': 0})
@@ -149,7 +155,31 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
                 counts['erasures_dispatched'] += 1
     for snapshot in audio:
         _dispatch(snapshot, SESSION_AUDIO_COLLECTION, counts)
+    counts.update(delayed_counts)
+    for snapshot in delayed:
+        counts['delayed_dispatched'] = counts.get('delayed_dispatched', 0) + _dispatch(
+            snapshot, purge_jobs.COLLECTION, counts
+        )
     return counts
+
+
+def _choose_delayed(
+    due: list[Any], erasures: list[Any], limit: int, read_seconds: list[float]
+) -> tuple[list[Any], dict[str, int]]:
+    now = purge_jobs._now()  # pyright: ignore[reportPrivateUsage]  # one clock with the jobs
+    try:
+        waiting = delayed_purges.deletes_are_waiting(due, erasures, page=limit, now=now)
+        slow = delayed_purges.reads_are_slow(read_seconds)
+        chosen, counts = delayed_purges.choose(now, braked=waiting or slow)
+        read_ms = round(1000 * statistics.median(read_seconds))
+        if counts['delayed_braked']:
+            cause = 'deletes_waiting' if waiting else 'slow_reads' if slow else 'slow_step'
+            logger.info('delayed erasure braked cause=%s read_ms=%d', cause, read_ms)
+        return chosen, {**counts, 'delayed_read_ms': read_ms}
+    except Exception as error:  # noqa: BLE001 - the delayed pass must never stop a user's delete
+        # Nothing is lost: its jobs stay due, and the alert on their age also fires when it is not measured.
+        logger.error('delayed erasure pass skipped error_type=%s', type(error).__name__)
+        return [], {}
 
 
 def _task_pending(job: str, generation: int, kind: TaskKind, counts: dict[str, int]) -> bool:
