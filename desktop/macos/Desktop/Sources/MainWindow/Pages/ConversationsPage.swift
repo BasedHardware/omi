@@ -674,7 +674,8 @@ struct ConversationsPage: View {
   }
 
   private var homeConversations: [ServerConversation] {
-    ConversationFailurePlacement.home(appState.conversations, confirmed: failurePlacement.enabled)
+    ConversationFailurePlacement.home(
+      appState.conversations, confirmed: failurePlacement.enabled, stillWorking: failurePlacement.stillWorking)
   }
 
   /// Match the list's search branch, including the states that replace old hits with a message.
@@ -710,7 +711,7 @@ struct ConversationsPage: View {
         date: appState.selectedDateFilter,
         folderId: appState.selectedFolderId,
         includeDiscarded: appState.showDiscardedConversations
-      ), confirmed: failurePlacement.enabled)
+      ), confirmed: failurePlacement.enabled, stillWorking: failurePlacement.stillWorking)
   }
 
   /// Entry point for the multi-select / merge feature. Without this the whole

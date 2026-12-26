@@ -1,0 +1,3 @@
+{
+  "change": "Quieter wording when a goal or a setting can't be loaded, and recordings no longer show their start time twice or a length of 0 seconds"
+}

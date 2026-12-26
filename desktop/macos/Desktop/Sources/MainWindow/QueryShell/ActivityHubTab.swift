@@ -75,7 +75,12 @@ struct ActivityHubTab: View {
                       appState.replaceConversation(updated)
                       failurePlacement.remember([updated], for: AuthState.shared.userId)
                     },
-                    refresh: refreshRefusedConversation
+                    refused: { conversation in
+                      appState.processingWatcher.reprocessStarted(conversation.id)
+                      await failurePlacement.retryRefused(conversation) {
+                        await refreshRefusedConversation(conversation)
+                      }
+                    }
                   )
                 }
               }.frame(maxHeight: 260)
