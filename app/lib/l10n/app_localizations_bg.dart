@@ -13357,7 +13357,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Имена на говорители, открити автоматично';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Неограничени въпроси, във всеки разговор';
+  String get paywallTrialSlideAskTitle => '1000 въпроса на месец за всички разговори';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Напишете последващ имейл от тази среща.';
@@ -13402,7 +13402,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get paywallTrialProofLabel => 'Какво казват хората';
 
   @override
-  String get paywallTrialFeatureAsk => 'Неограничен Ask Omi';
+  String get paywallTrialFeatureAsk => '1000 въпроса към Omi на месец';
 
   @override
   String get paywallTrialBilledMonthly => 'Таксуване месечно';
@@ -17980,16 +17980,8 @@ class AppLocalizationsBg extends AppLocalizations {
       'Надградете за транскрипти в облака в реално време и етикети на говорителите без чакане на зарядно.';
 
   @override
-  String get leadAgentTitle => 'Водещ агент';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Докоснете медальона си и говорете. $name получава това, което казвате, и отговаря в собствения си чат.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name все още няма настроен глас. Копирайте тази инструкция и я поставете в чата с $name. Всичко, което кажете преди това, ще чака.';
+    return '$name все още няма настроен глас. Копирайте тази подсказка и я поставете при $name, така че агентът да може да отговаря на бутона на медальона.';
   }
 
   @override
@@ -18023,56 +18015,56 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Да използва ли персоната ви частни данни?';
+  String get personaSourcesTitle => 'Позволявате ли на персоната да използва частни данни?';
 
   @override
-  String get personaSourcesPublishTitle => 'Да направите ли персоната ви публична?';
+  String get personaSourcesPublishTitle => 'Да направите ли персоната публична?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '„$name“ е публична. Хората, които разговарят с нея, могат да научат от всичко, което тя използва.';
+    return '„$name“ е публична. Хората, които разговарят с нея, могат да научат всичко, което тя използва.';
   }
 
   @override
-  String get personaSourcesNow => 'В момента това може да включва вашите частни спомени и скорошни разговори.';
+  String get personaSourcesNow => 'В момента това може да включва частните ви спомени и скорошните ви разговори.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'След като „$name“ стане публична, хората, които разговарят с нея, ще могат да научат от всичко, което тя използва. Изберете какво ще е това.';
+    return 'След като „$name“ стане публична, хората, които разговарят с нея, ще могат да научат всичко, което тя използва. Изберете какво да бъде това.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Използване само на публични данни';
+  String get personaSourcesPublicOnly => 'Използвай само публични данни';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Само спомените, маркирани като публични, и свързаните ви публикации в X. Omi пренаписва персоната ви и нейното описание, за да съответства на това.';
+      'Само спомени, отметнати като публични, и вашите публикации в X. Omi пренаписва вашата персона и описанието ѝ, за да съответстват на това.';
 
   @override
-  String get personaSourcesAllow => 'Разрешаване на частни данни';
+  String get personaSourcesAllow => 'Разреши частни данни';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Също и вашите частни спомени и скорошни разговори. Други хора могат да разберат какво има в тях.';
+      'Също и частните ви спомени и скорошните ви разговори. Други хора могат да разберат какво има в тях.';
 
   @override
   String get personaSourcesLater =>
-      'Докато не изберете, нищо не се променя. Можете да отговорите или да промените това в Настройки, под „Данни и поверителност“.';
+      'Нищо не се променя, докато не изберете. Можете да отговорите или да промените това в Настройки, под Данни и поверителност.';
 
   @override
-  String get personaSourcesChangeLater => 'Можете да промените това по-късно в Настройки, под „Данни и поверителност“.';
+  String get personaSourcesChangeLater => 'Можете да промените това по-късно в Настройки, под Данни и поверителност.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Запазено. Omi пренаписва персоната ви.';
+  String get personaSourcesSavedPublicOnly => 'Запазено. Omi пренаписва вашата персона.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Запазено. Персоната ви може да използва частни данни.';
+  String get personaSourcesSavedAllowed => 'Запазено. Вашата персона може да използва частни данни.';
 
   @override
   String get personaSourcesSetting => 'Публична персона';
 
   @override
-  String get personaSourcesSettingDetail => 'Какво могат да научат хората от персоната ви';
+  String get personaSourcesSettingDetail => 'Какво могат да научат хората от вашата персона';
 
   @override
   String get personaSourcesStatePublicOnly => 'Използва само публични спомени и публикации в X';
@@ -18081,7 +18073,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get personaSourcesStateAllowed => 'Може да използва частни спомени и разговори';
 
   @override
-  String get personaSourcesStateUnanswered => 'Все още не е избрано. Може да използва скорошни разговори';
+  String get personaSourcesStateUnanswered => 'Още не е избрана. Може да използва скорошни разговори';
 
   @override
   String get freshNoOmiGetOne => 'Нямате Omi? Вземете си';
@@ -18388,4 +18380,69 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Изчакване на звук';
+
+  @override
+  String get pendantButtonTitle => 'Бутон на медальона';
+
+  @override
+  String get pendantButtonOmi => 'Omi (по подразбиране)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Отговаря при натискане на бутона на медальона';
+
+  @override
+  String get pendantButtonLiveWebhook => 'В реално време · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'В реално време · Слуша';
+
+  @override
+  String get pendantButtonQueuing => 'Готов · В опашка офлайн';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Нуждае се от настройка на гласа';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Настрой агент за глас…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Докоснете агент в този списък, за да го свържете или да копирате подсказката му за гласова настройка.';
+
+  @override
+  String get pendantButtonSendTest => 'Изпрати тест';
+
+  @override
+  String get pendantButtonTestDelivered => 'Доставено';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Доставено за $latencyMs мс';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Гласовата пощенска кутия още не е настроена';
+
+  @override
+  String get pendantButtonTestNotListening => 'Агентът не слуша в момента';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Услугата за събуждане не е достъпна — опитайте отново';
+
+  @override
+  String get pendantButtonTestTimeout => 'Изтече времето за изчакване на webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL е отхвърлен';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook върна код $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Твърде много тестове. Изчакайте минута и опитайте отново.';
+
+  @override
+  String get pendantButtonTestFailed => 'Тестът не беше изпратен. Опитайте отново.';
 }

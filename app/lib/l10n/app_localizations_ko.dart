@@ -13123,7 +13123,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => '화자 이름, 자동 감지';
 
   @override
-  String get paywallTrialSlideAskTitle => '모든 대화에서 Unlimited 질문';
+  String get paywallTrialSlideAskTitle => '모든 대화에 대해 월 1,000개 질문';
 
   @override
   String get paywallTrialBubbleFollowUp => '이 회의 내용을 바탕으로 후속 이메일 초안 작성.';
@@ -13168,7 +13168,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get paywallTrialProofLabel => '사용자 후기';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'Omi에게 월 1,000개 질문';
 
   @override
   String get paywallTrialBilledMonthly => '월별 청구';
@@ -17652,16 +17652,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get phoneHelpProBody => '업그레이드하면 충전기를 기다릴 필요 없이 실시간 클라우드 녹취록과 화자 라벨을 이용할 수 있습니다.';
 
   @override
-  String get leadAgentTitle => '리드 에이전트';
-
-  @override
-  String leadAgentDescription(String name) {
-    return '펜던트를 탭하고 말해 보세요. $name이(가) 말씀하신 내용을 받아 자체 채팅으로 답장합니다.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name이(가) 아직 음성을 설정하지 않았습니다. 이 프롬프트를 복사하여 $name에게 붙여넣어 주세요. 그 전까지 말씀하신 내용은 대기됩니다.';
+    return '$name에서 아직 음성을 설정하지 않았습니다. 이 프롬프트를 복사하여 $name에 붙여넣으면 펜던트 버튼에 응답할 수 있습니다.';
   }
 
   @override
@@ -17695,62 +17687,62 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => '페르소나가 개인 데이터를 사용하도록 허용할까요?';
+  String get personaSourcesTitle => '페르소나가 비공개 데이터를 사용하도록 허용할까요?';
 
   @override
   String get personaSourcesPublishTitle => '페르소나를 공개할까요?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” 페르소나는 공개 상태입니다. 이 페르소나와 대화하는 사람은 페르소나가 사용하는 모든 것을 통해 배울 수 있습니다.';
+    return '‘$name’는 공개 상태입니다. 대화하는 사람은 이 페르소나가 사용하는 모든 것에서 배울 수 있습니다.';
   }
 
   @override
-  String get personaSourcesNow => '현재로서는 내 개인 기억과 최근 대화가 여기에 포함될 수 있습니다.';
+  String get personaSourcesNow => '현재 여기에는 비공개 기억과 최근 대화가 포함될 수 있습니다.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return '“$name” 페르소나가 공개되면, 이 페르소나와 대화하는 사람은 페르소나가 사용하는 모든 것을 통해 배울 수 있습니다. 어떤 것을 사용할지 선택하세요.';
+    return '‘$name’가 공개되면 대화하는 사람은 이 페르소나가 사용하는 모든 것에서 배울 수 있습니다. 무엇을 사용할지 선택하세요.';
   }
 
   @override
   String get personaSourcesPublicOnly => '공개 데이터만 사용';
 
   @override
-  String get personaSourcesPublicOnlyDetail => '공개로 설정된 기억과 연결된 X 게시물만 사용합니다. Omi가 이에 맞게 페르소나와 설명을 다시 작성합니다.';
+  String get personaSourcesPublicOnlyDetail => '공개로 설정된 기억과 연결된 X 게시물만 사용합니다. Omi가 페르소나와 설명을 이에 맞게 다시 작성합니다.';
 
   @override
-  String get personaSourcesAllow => '개인 데이터 허용';
+  String get personaSourcesAllow => '비공개 데이터 허용';
 
   @override
-  String get personaSourcesAllowDetail => '내 개인 기억과 최근 대화도 사용합니다. 다른 사람이 그 내용을 알 수 있습니다.';
+  String get personaSourcesAllowDetail => '비공개 기억과 최근 대화도 포함됩니다. 다른 사람이 그 내용을 알 수도 있습니다.';
 
   @override
-  String get personaSourcesLater => '선택하기 전까지는 아무것도 변경되지 않습니다. 설정의 데이터 및 개인정보 보호에서 답하거나 변경할 수 있습니다.';
+  String get personaSourcesLater => '선택하기 전까지는 아무것도 바뀌지 않습니다. 설정의 데이터 및 개인정보 보호에서 답하거나 변경할 수 있습니다.';
 
   @override
   String get personaSourcesChangeLater => '나중에 설정의 데이터 및 개인정보 보호에서 변경할 수 있습니다.';
 
   @override
-  String get personaSourcesSavedPublicOnly => '저장되었습니다. Omi가 페르소나를 다시 작성하고 있습니다.';
+  String get personaSourcesSavedPublicOnly => '저장됨. Omi가 페르소나를 다시 작성하고 있습니다.';
 
   @override
-  String get personaSourcesSavedAllowed => '저장되었습니다. 페르소나가 개인 데이터를 사용할 수 있습니다.';
+  String get personaSourcesSavedAllowed => '저장됨. 페르소나가 비공개 데이터를 사용할 수 있습니다.';
 
   @override
   String get personaSourcesSetting => '공개 페르소나';
 
   @override
-  String get personaSourcesSettingDetail => '사람들이 내 페르소나를 통해 배울 수 있는 것';
+  String get personaSourcesSettingDetail => '사람이 페르소나에서 배울 수 있는 것';
 
   @override
   String get personaSourcesStatePublicOnly => '공개 기억과 X 게시물만 사용';
 
   @override
-  String get personaSourcesStateAllowed => '개인 기억과 대화 사용 가능';
+  String get personaSourcesStateAllowed => '비공개 기억과 대화를 사용할 수 있음';
 
   @override
-  String get personaSourcesStateUnanswered => '아직 선택하지 않음. 최근 대화 사용 가능';
+  String get personaSourcesStateUnanswered => '아직 선택하지 않음. 최근 대화를 사용할 수 있음';
 
   @override
   String get freshNoOmiGetOne => 'Omi가 없으신가요? 구매하기';
@@ -18051,4 +18043,68 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get waitingForSound => '소리 대기 중';
+
+  @override
+  String get pendantButtonTitle => '펜던트 버튼';
+
+  @override
+  String get pendantButtonOmi => 'Omi(기본값)';
+
+  @override
+  String get pendantButtonOmiDetail => '펜던트 버튼에 응답합니다';
+
+  @override
+  String get pendantButtonLiveWebhook => '라이브 · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => '라이브 · 수신 중';
+
+  @override
+  String get pendantButtonQueuing => '준비됨 · 오프라인 대기 중';
+
+  @override
+  String get pendantButtonNeedsSetup => '음성 설정 필요';
+
+  @override
+  String get pendantButtonSetUpAgent => '음성용 에이전트 설정…';
+
+  @override
+  String get pendantButtonSetUpHint => '목록에서 에이전트를 탭하여 연결하거나 음성 설정 프롬프트를 복사하세요.';
+
+  @override
+  String get pendantButtonSendTest => '테스트 보내기';
+
+  @override
+  String get pendantButtonTestDelivered => '전달됨';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '${latencyMs}ms 만에 전달됨';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => '음성 수신함이 아직 설정되지 않았습니다';
+
+  @override
+  String get pendantButtonTestNotListening => '에이전트가 현재 수신 대기 중이 아닙니다';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Wake 서비스를 사용할 수 없음 — 다시 시도하세요';
+
+  @override
+  String get pendantButtonTestTimeout => 'Webhook 응답 시간 초과';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL이 거부되었습니다';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook이 $code을(를) 반환했습니다';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => '테스트가 너무 많습니다. 1분 후에 다시 시도하세요.';
+
+  @override
+  String get pendantButtonTestFailed => '테스트를 보낼 수 없습니다. 다시 시도하세요.';
 }

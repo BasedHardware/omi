@@ -232,6 +232,10 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   String? _conversationPagingKey;
   bool _conversationPagedDeeper = false;
 
+  /// Goes up when paging starts over, so that Home may ask for an offset it has already asked for.
+  int _conversationPagingRestarts = 0;
+  int get conversationPagingRestarts => _conversationPagingRestarts;
+
   /// The older-page request in flight, if any. A newest-page read under the same filters waits for
   /// it to settle instead of superseding it, so a refresh never throws a loaded page away. The wait
   /// outlasts the server's 30 s request cutoff, so it only ends early on a request that never returns.
@@ -438,13 +442,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     _cancelProcessingPlaceholderTimers();
     _syncProcessingReconcileTimer();
     _processingStateRevisionById.clear();
-    _conversationServerOffset = 0;
-    _conversationServerHasMore = false;
-    _conversationServerCursor = null;
-    _conversationServerMode = null;
-    _conversationServerLoadedIds.clear();
-    _conversationPagingKey = null;
-    _conversationPagedDeeper = false;
+    _forgetServerPosition();
     mergingConversationIds = {};
     selectedConversationIds = {};
     isSelectionModeActive = false;
@@ -879,7 +877,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     }
     // A recent-only read cannot replace a first page in progress.
     if (since != null && _isLoadingConversationList) return;
-    final interruptedFirstPage = _isLoadingConversationList && _conversationPagingKey == null;
+    final interruptedFirstPage = _readingFirstPage;
     if (restoreMergeWatches) _restoreMergeWatches();
     loadMoreFailed = false;
     final generation = _sessionGeneration;
@@ -1086,6 +1084,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final fetchRevision = ++_conversationFetchRevision;
     _conversationLoadingRevision = fetchRevision;
     final pagingKey = _homePagingKey();
+    // The place reached under other filters would skip the first rows of these.
+    if (_conversationPagingKey != pagingKey) _forgetServerPosition();
     final conversationsAtStart = <String, ServerConversation>{
       for (final conversation in conversations) conversation.id: conversation,
     };
@@ -1178,6 +1178,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
         _conversationServerMode = result.page.homeMode;
         _conversationPagingKey = pagingKey;
         _conversationPagedDeeper = false;
+        _conversationPagingRestarts++;
       }
 
       // The page replaces overlaps and covered rows; older cached pages remain
@@ -1998,7 +1999,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (wasLoadedFromServer && _conversationServerLoadedIds.remove(conversationId)) {
         if (_conversationServerOffset > 0) _conversationServerOffset--;
       }
-      final invalidatedRevision = _conversationFetchRevision++;
+      final invalidatedRevision = _dropListRead();
       if (_conversationLoadingRevision == invalidatedRevision) {
         setLoadingConversations(false);
       }
@@ -2668,7 +2669,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       if (!current() || _mergedAwayConversationIds.contains(target.id)) return;
       final cached = await _conversationCacheLoader();
       if (!current()) return;
-      _conversationFetchRevision++;
+      final invalidatedRevision = _dropListRead();
       _searchRequestGeneration++;
       _mergedAwayConversationIds.addAll(removed);
       mergingConversationIds.removeAll({...removed, mergedConversationId});
@@ -2696,8 +2697,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       conversations.sort((a, b) => b.createdAt.compareTo(a.createdAt));
       isFetchingConversations = false;
       _isLoadingConversationSearch = false;
-      _isLoadingConversationList = false;
-      setLoadingConversations(false);
+      setLoadingConversations(_isLoadingConversationList && _conversationLoadingRevision != invalidatedRevision);
       if (hasActiveSearch) {
         _groupSearchConvosByDateWithoutNotify();
       } else {

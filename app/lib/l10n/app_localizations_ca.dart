@@ -13379,7 +13379,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Noms dels ponents, detectats automàticament';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Preguntes Unlimited, en cada conversa';
+  String get paywallTrialSlideAskTitle => '1.000 preguntes al mes, sobre totes les converses';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Redacta un correu de seguiment d\'aquesta reunió.';
@@ -13424,7 +13424,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get paywallTrialProofLabel => 'Què en diu la gent';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 preguntes a Omi al mes';
 
   @override
   String get paywallTrialBilledMonthly => 'Facturat mensualment';
@@ -18021,16 +18021,8 @@ class AppLocalizationsCa extends AppLocalizations {
       'Actualitzeu per obtenir transcripcions al núvol en temps real i etiquetes d\'orador sense haver d\'esperar el carregador.';
 
   @override
-  String get leadAgentTitle => 'Agent principal';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Toqueu el penjoll i parleu. $name rep el que dieu i respon al seu propi xat.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name encara no ha configurat la veu. Copieu aquesta indicació i enganxeu-la a $name. Tot el que dieu abans queda a l\'espera.';
+    return '$name encara no ha configurat la veu. Copieu aquesta indicació i enganxeu-la a $name perquè pugui respondre quan premeu el botó del penjoll.';
   }
 
   @override
@@ -18064,14 +18056,14 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Voleu permetre que la vostra persona utilitzi dades privades?';
+  String get personaSourcesTitle => 'Voleu que la persona utilitzi dades privades?';
 
   @override
-  String get personaSourcesPublishTitle => 'Voleu fer pública la vostra persona?';
+  String get personaSourcesPublishTitle => 'Voleu fer pública la persona?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '«$name» és pública. Les persones que hi xategen poden aprendre de tot el que utilitza.';
+    return '«$name» és pública. Les persones que hi xategen poden aprendre de tot allò que utilitza.';
   }
 
   @override
@@ -18079,29 +18071,29 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Quan «$name» sigui pública, les persones que hi xateixin podran aprendre de tot el que utilitza. Trieu què utilitzarà.';
+    return 'Quan «$name» sigui pública, les persones que hi xategin podran aprendre de tot allò que utilitza. Trieu què serà.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Utilitza només dades públiques';
+  String get personaSourcesPublicOnly => 'Utilitzar només dades públiques';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Només els records establerts com a públics i les vostres publicacions de X connectades. Omi reescriu la vostra persona i la seva descripció per adaptar-les.';
+      'Només els records establerts com a públics i les vostres publicacions de X connectades. Omi reescriu la vostra persona i la seva descripció per adaptar-s\'hi.';
 
   @override
-  String get personaSourcesAllow => 'Permet dades privades';
+  String get personaSourcesAllow => 'Permetre dades privades';
 
   @override
   String get personaSourcesAllowDetail =>
-      'També els vostres records privats i les converses recents. Altres persones poden esbrinar què contenen.';
+      'També els vostres records privats i les converses recents. Altres persones poden esbrinar què hi ha dins.';
 
   @override
   String get personaSourcesLater =>
-      'No canvia res fins que trieu. Podeu respondre o canviar-ho a Configuració, a Dades i privadesa.';
+      'No canviarà res fins que trieu. Podeu respondre o canviar-ho a Configuració, dins Dades i privadesa.';
 
   @override
-  String get personaSourcesChangeLater => 'Ho podeu canviar més tard a Configuració, a Dades i privadesa.';
+  String get personaSourcesChangeLater => 'Podeu canviar-ho més tard a Configuració, dins Dades i privadesa.';
 
   @override
   String get personaSourcesSavedPublicOnly => 'Desat. Omi està reescrivint la vostra persona.';
@@ -18427,4 +18419,70 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Esperant el so';
+
+  @override
+  String get pendantButtonTitle => 'Botó del penjoll';
+
+  @override
+  String get pendantButtonOmi => 'Omi (per defecte)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Respon quan premeu el botó del penjoll';
+
+  @override
+  String get pendantButtonLiveWebhook => 'En directe · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'En directe · Escoltant';
+
+  @override
+  String get pendantButtonQueuing => 'A punt · En cua sense connexió';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Cal configurar la veu';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Configurar un agent per a la veu…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Toqueu un agent d\'aquesta llista per connectar-lo o copiar-ne la indicació de configuració de veu.';
+
+  @override
+  String get pendantButtonSendTest => 'Enviar prova';
+
+  @override
+  String get pendantButtonTestDelivered => 'Lliurat';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Lliurat en $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'La bústia de veu encara no està configurada';
+
+  @override
+  String get pendantButtonTestNotListening => 'L\'agent no escolta ara mateix';
+
+  @override
+  String get pendantButtonTestWakeUnavailable =>
+      'El servei per despertar l\'agent no està disponible — torneu-ho a provar';
+
+  @override
+  String get pendantButtonTestTimeout => 'S\'ha esgotat el temps d\'espera del webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'S\'ha rebutjat l\'URL del webhook';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'El webhook ha retornat $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Massa proves. Espereu un minut i torneu-ho a provar.';
+
+  @override
+  String get pendantButtonTestFailed => 'No s\'ha pogut enviar la prova. Torneu-ho a provar.';
 }

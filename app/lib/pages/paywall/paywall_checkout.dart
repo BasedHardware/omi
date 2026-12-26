@@ -149,8 +149,9 @@ abstract final class PaywallCheckout {
           provider: CheckoutOpenedProvider.stripe,
         ),
       );
-      final bool? completed =
-          await (superwallPaywall ? routeOverSuperwall(context, payment) : routeToPage(context, payment));
+      final bool? completed = await (superwallPaywall
+          ? routeOverSuperwall(context, payment)
+          : routeToPage(context, payment, fullWindow: true));
       if (completed != true) {
         PlatformManager.instance.analytics.upgradeCancelled();
         return PaywallCheckoutOutcome.cancelled;

@@ -218,7 +218,7 @@ async def test_a_delete_without_an_answer_is_neither_done_nor_not_done(google, m
 
     google.add('evt-a', 'Standup')
     _mutation_answers(google, monkeypatch, 'DELETE', *answers)
-    assert await _line('delete', event_id='evt-a') == 'Event may already be gone'
+    assert await _line('delete', event_id='evt-a') == "Couldn't confirm the event was deleted"
 
 
 @pytest.mark.asyncio
@@ -244,7 +244,7 @@ async def test_one_unanswered_delete_of_several_is_named_apart(google, monkeypat
     google.add('evt-a', 'Standup A')
     google.add('evt-b', 'Standup B')
     _mutation_answers(google, monkeypatch, 'DELETE', LOST)
-    assert await _line('delete', event_title='Standup') == 'Event may already be gone'
+    assert await _line('delete', event_title='Standup') == "Couldn't confirm the event was deleted"
 
 
 @pytest.mark.asyncio
@@ -260,7 +260,7 @@ async def test_a_change_without_an_answer_is_neither_done_nor_not_done(google, m
     assert google.events['evt-a']['summary'] == 'Daily'
 
     _mutation_answers(google, monkeypatch, 'PATCH', *answers)
-    assert await _line('update', event_id='evt-a', title='Daily') == 'Update not confirmed'
+    assert await _line('update', event_id='evt-a', title='Daily') == "Couldn't confirm the event change"
 
 
 @pytest.mark.asyncio
@@ -459,7 +459,7 @@ async def test_the_progress_line_matches_what_happened(google):
     assert await _line('delete', event_id='evt-a') == 'Event deleted successfully'
     google.fail.update(GET=[GoogleAPIError(500, 'down')], POST=[httpx.ReadTimeout('t')])
     assert await _line('get') == 'Could not read the calendar'
-    assert await _line('create', title='Design sync', **WHEN) == 'Event not confirmed'
+    assert await _line('create', title='Design sync', **WHEN) == "Couldn't confirm the new event"
 
 
 @pytest.mark.asyncio

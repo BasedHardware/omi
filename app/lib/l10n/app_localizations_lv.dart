@@ -13341,7 +13341,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Runātāju vārdi, noteikti automātiski';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited jautājumi, katrā sarunā';
+  String get paywallTrialSlideAskTitle => '1000 jautājumu mēnesī par visām sarunām';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Uzrakstiet pēcpārrunu e-pastu no šīs sanāksmes.';
@@ -13387,7 +13387,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialProofLabel => 'Ko saka cilvēki';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1000 jautājumu Omi mēnesī';
 
   @override
   String get paywallTrialBilledMonthly => 'Rēķins katru mēnesi';
@@ -17954,16 +17954,8 @@ class AppLocalizationsLv extends AppLocalizations {
       'Jauniniet, lai iegūtu reāllaika mākoņa transkripcijas un runātāju etiķetes, negaidot tālruņa uzlādi.';
 
   @override
-  String get leadAgentTitle => 'Vadošais aģents';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Pieskarieties savam kulonam un runājiet. $name saņem to, ko jūs sakat, un atbild savā čatā.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return 'Balss vēl nav iestatīta $name pusē. Nokopējiet šo uzvedni un ielīmējiet to $name čatā. Viss, ko sakat pirms tam, gaidīs savu rindu.';
+    return '$name vēl nav iestatīta balss. Nokopējiet šo uzvedni un ielīmējiet to $name, lai tas var atbildēt uz jūsu piekariņa pogu.';
   }
 
   @override
@@ -17997,14 +17989,14 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Vai ļaut savai personai izmantot privātos datus?';
+  String get personaSourcesTitle => 'Vai ļaut jūsu personai izmantot privātos datus?';
 
   @override
-  String get personaSourcesPublishTitle => 'Vai padarīt savu personu publisku?';
+  String get personaSourcesPublishTitle => 'Vai publicēt savu personu?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '„$name“ ir publiska. Cilvēki, kas ar to čato, var uzzināt visu, ko tā izmanto.';
+    return '„$name“ ir publiska. Cilvēki, kas ar to čato, var mācīties no visa, ko tā izmanto.';
   }
 
   @override
@@ -18012,7 +18004,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Kad „$name“ kļūs publiska, cilvēki, kas ar to čatos, varēs uzzināt visu, ko tā izmanto. Izvēlieties, ko tā izmantos.';
+    return 'Kad „$name“ būs publiska, cilvēki, kas ar to čato, varēs mācīties no visa, ko tā izmanto. Izvēlieties, ko tā izmantos.';
   }
 
   @override
@@ -18020,21 +18012,21 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Tikai atmiņas, kas atzīmētas kā publiskas, un jūsu piesaistītās X ziņas. Omi pārrakstīs jūsu personu un tās aprakstu, lai tas atbilstu.';
+      'Tikai atmiņas, kas atzīmētas kā publiskas, un jūsu savienotie X ieraksti. Omi attiecīgi pārraksta jūsu personu un tās aprakstu.';
 
   @override
   String get personaSourcesAllow => 'Atļaut privātos datus';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Tiek izmantotas arī jūsu privātās atmiņas un nesenās sarunas. Citi var uzzināt, kas tajās atrodas.';
+      'Tāpat jūsu privātās atmiņas un nesenās sarunas. Citi cilvēki var uzzināt, kas tajās ir.';
 
   @override
   String get personaSourcesLater =>
-      'Kamēr jūs neizvēlaties, nekas nemainās. Atbildēt vai mainīt to varat Iestatījumos, sadaļā „Dati un konfidencialitāte“.';
+      'Līdz brīdim, kamēr izvēlaties, nekas nemainās. Atbildēt vai to mainīt varat Iestatījumos, sadaļā Dati un privātums.';
 
   @override
-  String get personaSourcesChangeLater => 'To vēlāk varat mainīt Iestatījumos, sadaļā „Dati un konfidencialitāte“.';
+  String get personaSourcesChangeLater => 'To vēlāk varat mainīt Iestatījumos, sadaļā Dati un privātums.';
 
   @override
   String get personaSourcesSavedPublicOnly => 'Saglabāts. Omi pārraksta jūsu personu.';
@@ -18049,7 +18041,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get personaSourcesSettingDetail => 'Ko cilvēki var uzzināt no jūsu personas';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Izmanto tikai publiskās atmiņas un X ziņas';
+  String get personaSourcesStatePublicOnly => 'Izmanto tikai publiskās atmiņas un X ierakstus';
 
   @override
   String get personaSourcesStateAllowed => 'Var izmantot privātās atmiņas un sarunas';
@@ -18361,4 +18353,69 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Gaida skaņu';
+
+  @override
+  String get pendantButtonTitle => 'Piekariņa poga';
+
+  @override
+  String get pendantButtonOmi => 'Omi (noklusējums)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Atbild uz jūsu piekariņa pogu';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Tiešsaistē · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Tiešsaistē · Klausās';
+
+  @override
+  String get pendantButtonQueuing => 'Gatavs · Rinda bezsaistē';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Nepieciešama balss iestatīšana';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Iestatīt aģentu balss izmantošanai…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Pieskarieties aģentam šajā sarakstā, lai to savienotu vai nokopētu tā balss iestatīšanas uzvedni.';
+
+  @override
+  String get pendantButtonSendTest => 'Sūtīt testu';
+
+  @override
+  String get pendantButtonTestDelivered => 'Nogādāts';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Nogādāts $latencyMs ms laikā';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Balss iesūtne vēl nav konfigurēta';
+
+  @override
+  String get pendantButtonTestNotListening => 'Aģents pašlaik neklausa';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Wake pakalpojums nav pieejams — mēģiniet vēlreiz';
+
+  @override
+  String get pendantButtonTestTimeout => 'Taimauts, gaidot webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL noraidīts';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook atgrieza $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Pārāk daudz testu. Uzgaidiet minūti un mēģiniet vēlreiz.';
+
+  @override
+  String get pendantButtonTestFailed => 'Neizdevās nosūtīt testu. Mēģiniet vēlreiz.';
 }

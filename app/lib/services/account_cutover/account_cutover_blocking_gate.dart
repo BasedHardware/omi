@@ -13,6 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/services/account_cutover/account_cutover_gate.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/startup/launch_shell.dart';
+import 'package:omi/startup_auth.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class AccountCutoverBlockingGate extends StatefulWidget {
@@ -99,8 +100,11 @@ class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate>
         }
 
         if (runtime.blockingReason == AccountCutoverBlockingReason.checkingStatus) {
-          // Asks anew even while an earlier question is still out: the newest answer decides.
-          return LaunchWaiting(onRetry: () => unawaited(AccountCutoverRuntime.instance.refresh()));
+          // Asks anew even while an earlier question is still out: the newest answer decides. It replaces
+          // that question, so it needs the same limit.
+          return LaunchWaiting(
+            onRetry: () => unawaited(AccountCutoverRuntime.instance.refresh(waitAtMost: startupAuthTimeout)),
+          );
         }
 
         return AccountCutoverBlockingView(

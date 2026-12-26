@@ -13402,7 +13402,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'பேசுபவர்களின் பெயர்கள், தானாகவே கண்டறியப்படும்';
 
   @override
-  String get paywallTrialSlideAskTitle => 'வரம்பற்ற கேள்விகள், ஒவ்வொரு உரையாடலிலும்';
+  String get paywallTrialSlideAskTitle => 'மாதத்திற்கு 1,000 கேள்விகள், ஒவ்வொரு உரையாடலிலும்';
 
   @override
   String get paywallTrialBubbleFollowUp => 'இந்த சந்திப்பிலிருந்து ஒரு பின்தொடர் மின்னஞ்சலை உருவாக்கவும்.';
@@ -13447,7 +13447,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get paywallTrialProofLabel => 'மக்கள் என்ன சொல்கிறார்கள்';
 
   @override
-  String get paywallTrialFeatureAsk => 'வரம்பற்ற Ask Omi';
+  String get paywallTrialFeatureAsk => 'மாதத்திற்கு Omi-யிடம் 1,000 கேள்விகள்';
 
   @override
   String get paywallTrialBilledMonthly => 'மாதாந்திர கட்டணம்';
@@ -18071,16 +18071,8 @@ class AppLocalizationsTa extends AppLocalizations {
       'சார்ஜருக்காகக் காத்திருக்காமல், நிகழ்நேர கிளவுட் எழுத்துப்பெயர்ப்புகளுக்கும் பேச்சாளர் லேபிள்களுக்கும் மேம்படுத்தவும்.';
 
   @override
-  String get leadAgentTitle => 'முதன்மை ஏஜென்ட்';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'உங்கள் பதக்கத்தைத் தட்டி பேசுங்கள். நீங்கள் சொல்வதை $name பெற்று, அதன் சொந்த அரட்டையில் பதிலளிக்கும்.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name இன்னும் குரலை அமைத்துக்கொள்ளவில்லை. இந்த வழிமுறையை நகலெடுத்து $name க்கு ஒட்டவும். அதற்கு முன் நீங்கள் சொல்லும் அனைத்தும் காத்திருக்கும்.';
+    return '$name இன்னும் குரலை அமைக்கவில்லை. இந்தப் ப்ராம்ப்டை நகலெடுத்து $name-க்கு ஒட்டவும், அப்போது அது உங்கள் பெண்டண்ட் பொத்தானுக்குப் பதிலளிக்கும்.';
   }
 
   @override
@@ -18114,22 +18106,22 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'உங்கள் பெர்சோனா தனிப்பட்ட தரவுகளைப் பயன்படுத்த அனுமதிக்கவா?';
+  String get personaSourcesTitle => 'உங்கள் பேர்சனா தனிப்பட்ட தரவைப் பயன்படுத்த அனுமதிக்கவா?';
 
   @override
-  String get personaSourcesPublishTitle => 'உங்கள் பெர்சோனாவைப் பொதுவாக்கவா?';
+  String get personaSourcesPublishTitle => 'உங்கள் பேர்சனாவைப் பொதுவாக்கவா?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” பொதுவில் உள்ளது. அதனுடன் உரையாடுபவர்கள் அது பயன்படுத்தும் எதிலிருந்தும் கற்றுக்கொள்ளலாம்.';
+    return '“$name” பொதுவானது. இதனுடன் உரையாடும் மக்கள், இது பயன்படுத்தும் எதையும் அறிந்துகொள்ளலாம்.';
   }
 
   @override
-  String get personaSourcesNow => 'தற்போது அதில் உங்கள் தனிப்பட்ட நினைவுகள் மற்றும் சமீபத்திய உரையாடல்கள் அடங்கலாம்.';
+  String get personaSourcesNow => 'தற்போது அதில் உங்கள் தனிப்பட்ட நினைவுகள் மற்றும் சமீபத்திய உரையாடல்கள் அடங்கும்.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return '“$name” பொதுவில் வந்த பிறகு, அதனுடன் உரையாடுபவர்கள் அது பயன்படுத்தும் எதிலிருந்தும் கற்றுக்கொள்ளலாம். அது எதுவாக இருக்கும் என்பதைத் தேர்வுசெய்யவும்.';
+    return '“$name” பொதுவானதாக மாறியதும், இதனுடன் உரையாடும் மக்கள், இது பயன்படுத்தும் எதையும் அறிந்துகொள்ளலாம். அது என்ன என்பதைத் தேர்வுசெய்யவும்.';
   }
 
   @override
@@ -18137,33 +18129,33 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'பொதுவாக அமைக்கப்பட்ட நினைவுகள் மற்றும் உங்கள் இணைக்கப்பட்ட X இடுகைகள் மட்டுமே. அதற்கேற்ப Omi உங்கள் பெர்சோனாவையும் அதன் விவரத்தையும் மீண்டும் எழுதும்.';
+      'பொதுவாக அமைக்கப்பட்ட நினைவுகள் மற்றும் உங்கள் இணைக்கப்பட்ட X இடுகைகள் மட்டுமே. அதற்கேற்ப Omi உங்கள் பேர்சனாவையும் அதன் விளக்கத்தையும் மீண்டும் எழுதுகிறது.';
 
   @override
   String get personaSourcesAllow => 'தனிப்பட்ட தரவை அனுமதிக்கவும்';
 
   @override
   String get personaSourcesAllowDetail =>
-      'உங்கள் தனிப்பட்ட நினைவுகள் மற்றும் சமீபத்திய உரையாடல்களும் அடங்கும். அவற்றில் உள்ளதை மற்றவர்கள் அறிந்துகொள்ள வாய்ப்புண்டு.';
+      'உங்கள் தனிப்பட்ட நினைவுகள் மற்றும் சமீபத்திய உரையாடல்களும் அடங்கும். அவற்றில் உள்ளதை மற்றவர்கள் அறிந்துகொள்ள நேரிடும்.';
 
   @override
   String get personaSourcesLater =>
       'நீங்கள் தேர்வுசெய்யும் வரை எதுவும் மாறாது. அமைப்புகளில், தரவு மற்றும் தனியுரிமையின் கீழ் இதற்குப் பதிலளிக்கவோ மாற்றவோ முடியும்.';
 
   @override
-  String get personaSourcesChangeLater => 'இதைப் பின்னர் அமைப்புகளில், தரவு மற்றும் தனியுரிமையின் கீழ் மாற்றலாம்.';
+  String get personaSourcesChangeLater => 'அமைப்புகளில், தரவு மற்றும் தனியுரிமையின் கீழ் இதைப் பின்னர் மாற்றலாம்.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'சேமிக்கப்பட்டது. Omi உங்கள் பெர்சோனாவை மீண்டும் எழுதுகிறது.';
+  String get personaSourcesSavedPublicOnly => 'சேமிக்கப்பட்டது. Omi உங்கள் பேர்சனாவை மீண்டும் எழுதுகிறது.';
 
   @override
-  String get personaSourcesSavedAllowed => 'சேமிக்கப்பட்டது. உங்கள் பெர்சோனா தனிப்பட்ட தரவைப் பயன்படுத்தலாம்.';
+  String get personaSourcesSavedAllowed => 'சேமிக்கப்பட்டது. உங்கள் பேர்சனா தனிப்பட்ட தரவைப் பயன்படுத்தலாம்.';
 
   @override
-  String get personaSourcesSetting => 'பொது பெர்சோனா';
+  String get personaSourcesSetting => 'பொது பேர்சனா';
 
   @override
-  String get personaSourcesSettingDetail => 'மக்கள் உங்கள் பெர்சோனாவிலிருந்து என்ன கற்றுக்கொள்ளலாம்';
+  String get personaSourcesSettingDetail => 'மக்கள் உங்கள் பேர்சனாவிலிருந்து அறிந்துகொள்ளக்கூடியவை';
 
   @override
   String get personaSourcesStatePublicOnly => 'பொது நினைவுகள் மற்றும் X இடுகைகளை மட்டுமே பயன்படுத்துகிறது';
@@ -18479,4 +18471,69 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get waitingForSound => 'ஒலிக்காகக் காத்திருக்கிறது';
+
+  @override
+  String get pendantButtonTitle => 'பெண்டண்ட் பொத்தான்';
+
+  @override
+  String get pendantButtonOmi => 'Omi (இயல்புநிலை)';
+
+  @override
+  String get pendantButtonOmiDetail => 'உங்கள் பெண்டண்ட் பொத்தானுக்குப் பதிலளிக்கிறது';
+
+  @override
+  String get pendantButtonLiveWebhook => 'நேரலை · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'நேரலை · கேட்கிறது';
+
+  @override
+  String get pendantButtonQueuing => 'தயார் · ஆஃப்லைன் வரிசையில்';
+
+  @override
+  String get pendantButtonNeedsSetup => 'குரல் அமைவு தேவை';
+
+  @override
+  String get pendantButtonSetUpAgent => 'குரலுக்கு ஒரு ஏஜெண்டை அமைக்கவும்…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'இந்தப் பட்டியலில் உள்ள ஒரு ஏஜெண்டைத் தட்டி அதை இணைக்கவும் அல்லது அதன் குரல் அமைவு ப்ராம்ப்டை நகலெடுக்கவும்.';
+
+  @override
+  String get pendantButtonSendTest => 'தேர்வை அனுப்பவும்';
+
+  @override
+  String get pendantButtonTestDelivered => 'வந்தடைந்தது';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'வந்தடைந்தது $latencyMs ms இல்';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'குரல் இன்பாக்ஸ் இன்னும் அமைக்கப்படவில்லை';
+
+  @override
+  String get pendantButtonTestNotListening => 'ஏஜெண்ட் தற்போது கேட்கவில்லை';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'விழிப்பூட்டும் சேவை கிடைக்கவில்லை — மீண்டும் முயலுங்கள்';
+
+  @override
+  String get pendantButtonTestTimeout => 'webhook-க்காகக் காத்திருந்த நேரம் முடிந்தது';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL நிராகரிக்கப்பட்டது';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook $code ஐ திருப்பியது';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'மிக அதிகமான தேர்வுகள். ஒரு நிமிடம் காத்திருந்து மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get pendantButtonTestFailed => 'தேர்வை அனுப்ப முடியவில்லை. மீண்டும் முயலுங்கள்.';
 }

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Test-only: the diagnostics chart widget test reads the same clock as the widget. No app behavior changes."
+}

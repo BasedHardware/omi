@@ -13368,7 +13368,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Numele vorbitorilor, detectate automat';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Întrebări nelimitate, în fiecare conversație';
+  String get paywallTrialSlideAskTitle => '1.000 de întrebări pe lună, din toate conversațiile';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Redactează un e-mail de follow-up de la această întâlnire.';
@@ -13413,7 +13413,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get paywallTrialProofLabel => 'Ce spun oamenii';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 de întrebări către Omi pe lună';
 
   @override
   String get paywallTrialBilledMonthly => 'Facturat lunar';
@@ -17997,16 +17997,8 @@ class AppLocalizationsRo extends AppLocalizations {
       'Fă upgrade pentru transcrieri în cloud în timp real și etichete vorbitorilor, fără să aștepți încărcătorul.';
 
   @override
-  String get leadAgentTitle => 'Agent principal';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Atinge pandantivul și vorbește. $name primește ce spui și răspunde în chatul său.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name nu a configurat încă vocea. Copiază acest prompt și lipește-l în chatul cu $name. Orice spui până atunci așteaptă.';
+    return '$name nu are încă vocea configurată. Copiază acest prompt și lipește-l în conversația cu $name, ca agentul să poată răspunde la butonul pendantului.';
   }
 
   @override
@@ -18040,22 +18032,22 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Permiți ca persona ta să folosească date private?';
+  String get personaSourcesTitle => 'Permiți persoanei tale să folosească date private?';
 
   @override
-  String get personaSourcesPublishTitle => 'Vrei să faci persona ta publică?';
+  String get personaSourcesPublishTitle => 'Facem persoana ta publică?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '„$name” este publică. Persoanele care discută cu ea pot afla din tot ce folosește.';
+    return '„$name” este publică. Oricine conversează cu ea poate afla din tot ce folosește.';
   }
 
   @override
-  String get personaSourcesNow => 'Deocamdată, asta poate include amintirile tale private și conversațiile recente.';
+  String get personaSourcesNow => 'Momentan, aceasta poate include amintirile tale private și conversațiile recente.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'După ce „$name” devine publică, persoanele care discută cu ea pot afla din tot ce folosește. Alege ce va fi.';
+    return 'După ce „$name” devine publică, oricine conversează cu ea poate afla din tot ce folosește. Alege ce va fi asta.';
   }
 
   @override
@@ -18063,7 +18055,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Doar amintirile setate ca publice și postările tale conectate de pe X. Omi rescrie persona ta și descrierea acesteia în consecință.';
+      'Doar amintirile setate ca publice și postările tale conectate de pe X. Omi rescrie persoana ta și descrierea acesteia în consecință.';
 
   @override
   String get personaSourcesAllow => 'Permite date private';
@@ -18080,16 +18072,16 @@ class AppLocalizationsRo extends AppLocalizations {
   String get personaSourcesChangeLater => 'Poți schimba asta mai târziu în Setări, la Date și confidențialitate.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Salvat. Omi rescrie persona ta.';
+  String get personaSourcesSavedPublicOnly => 'Salvat. Omi rescrie persoana ta.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Salvat. Persona ta poate folosi date private.';
+  String get personaSourcesSavedAllowed => 'Salvat. Persoana ta poate folosi date private.';
 
   @override
   String get personaSourcesSetting => 'Persona publică';
 
   @override
-  String get personaSourcesSettingDetail => 'Ce pot afla ceilalți din persona ta';
+  String get personaSourcesSettingDetail => 'Ce pot afla oamenii din persoana ta';
 
   @override
   String get personaSourcesStatePublicOnly => 'Folosește doar amintiri publice și postări de pe X';
@@ -18098,7 +18090,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get personaSourcesStateAllowed => 'Poate folosi amintiri private și conversații';
 
   @override
-  String get personaSourcesStateUnanswered => 'Nicio alegere încă. Poate folosi conversații recente';
+  String get personaSourcesStateUnanswered => 'Niciun răspuns deocamdată. Poate folosi conversații recente';
 
   @override
   String get freshNoOmiGetOne => 'Nu ai un Omi? Ia-ți unul';
@@ -18404,4 +18396,69 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Se așteaptă sunet';
+
+  @override
+  String get pendantButtonTitle => 'Butonul pendantului';
+
+  @override
+  String get pendantButtonOmi => 'Omi (implicit)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Răspunde la butonul pendantului tău';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Ascultă';
+
+  @override
+  String get pendantButtonQueuing => 'Gata · Coadă offline';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Necesită configurare pentru voce';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Configurează un agent pentru voce…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Atinge un agent din această listă pentru a-l conecta sau a copia promptul de configurare vocală.';
+
+  @override
+  String get pendantButtonSendTest => 'Trimite test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Livrat';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Livrat în $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Căsuța vocală nu este încă configurată';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agentul nu ascultă acum';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Serviciul de trezire nu este disponibil — încearcă din nou';
+
+  @override
+  String get pendantButtonTestTimeout => 'S-a depășit timpul de așteptare pentru webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Adresa URL a webhook-ului a fost respinsă';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook-ul a returnat $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Prea multe teste. Așteaptă un minut și încearcă din nou.';
+
+  @override
+  String get pendantButtonTestFailed => 'Nu s-a putut trimite testul. Încearcă din nou.';
 }

@@ -13396,7 +13396,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Ονόματα ομιλητών, αυτόματη ανίχνευση';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited ερωτήσεις, σε κάθε συζήτηση';
+  String get paywallTrialSlideAskTitle => '1.000 ερωτήσεις τον μήνα, σε κάθε συζήτηση';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Συντάξτε ένα email παρακολούθησης από αυτή τη συνάντηση.';
@@ -13441,7 +13441,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get paywallTrialProofLabel => 'Τι λένε οι άλλοι';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 ερωτήσεις στο Omi τον μήνα';
 
   @override
   String get paywallTrialBilledMonthly => 'Χρέωση μηνιαία';
@@ -18058,16 +18058,8 @@ class AppLocalizationsEl extends AppLocalizations {
       'Κάντε αναβάθμιση για απομαγνητοφωνήσεις στο cloud σε πραγματικό χρόνο και ετικέτες ομιλητών χωρίς να περιμένετε τον φορτιστή.';
 
   @override
-  String get leadAgentTitle => 'Κύριος πράκτορας';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Πατήστε το περιδέραιό σας και μιλήστε. $name λαμβάνει όσα λέτε και απαντά στη δική του συνομιλία.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name δεν έχει ρυθμίσει ακόμη τη φωνή. Αντιγράψτε αυτή την εντολή και επικολλήστε τη σε $name. Ό,τι πείτε μέχρι τότε περιμένει.';
+    return 'Το $name δεν έχει ρυθμίσει ακόμη φωνή. Αντιγράψτε αυτή την προτροπή και επικολλήστε τη στο $name, ώστε να μπορεί να απαντά στο κουμπί του μενταγιόν σας.';
   }
 
   @override
@@ -18101,23 +18093,23 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Να χρησιμοποιεί το Persona σας ιδιωτικά δεδομένα;';
+  String get personaSourcesTitle => 'Να χρησιμοποιεί το persona σας ιδιωτικά δεδομένα;';
 
   @override
-  String get personaSourcesPublishTitle => 'Να γίνει το Persona σας δημόσιο;';
+  String get personaSourcesPublishTitle => 'Να γίνει το persona σας δημόσιο;';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return 'Το «$name» είναι δημόσιο. Τα άτομα που συνομιλούν μαζί του μπορούν να μάθουν από ό,τι χρησιμοποιεί.';
+    return 'Το «$name» είναι δημόσιο. Όσοι συνομιλούν μαζί του μπορούν να μαθαίνουν από ό,τι χρησιμοποιεί.';
   }
 
   @override
   String get personaSourcesNow =>
-      'Αυτή τη στιγμή αυτό μπορεί να περιλαμβάνει τις ιδιωτικές αναμνήσεις και τις πρόσφατες συνομιλίες σας.';
+      'Αυτή τη στιγμή αυτό μπορεί να περιλαμβάνει τις ιδιωτικές σας αναμνήσεις και τις πρόσφατες συνομιλίες σας.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Όταν το «$name» γίνει δημόσιο, τα άτομα που συνομιλούν μαζί του μπορούν να μάθουν από ό,τι χρησιμοποιεί. Επιλέξτε τι θα είναι αυτό.';
+    return 'Μόλις το «$name» γίνει δημόσιο, όσοι συνομιλούν μαζί του μπορούν να μαθαίνουν από ό,τι χρησιμοποιεί. Επιλέξτε τι θα είναι αυτό.';
   }
 
   @override
@@ -18125,14 +18117,14 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Μόνο οι αναμνήσεις που έχουν οριστεί ως δημόσιες και οι αναρτήσεις από τον συνδεδεμένο λογαριασμό σας στο X. Το Omi ξαναγράφει το Persona και την περιγραφή του για να ταιριάζουν.';
+      'Μόνο οι αναμνήσεις που είναι δημόσιες και οι δημοσιεύσεις σας στο συνδεδεμένο X. Το Omi ξαναγράφει το persona σας και την περιγραφή του αναλόγως.';
 
   @override
-  String get personaSourcesAllow => 'Να επιτρέπονται ιδιωτικά δεδομένα';
+  String get personaSourcesAllow => 'Χρήση και ιδιωτικών δεδομένων';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Επίσης οι ιδιωτικές αναμνήσεις και οι πρόσφατες συνομιλίες σας. Άλλα άτομα μπορεί να μάθουν τι περιέχουν.';
+      'Επίσης τις ιδιωτικές σας αναμνήσεις και τις πρόσφατες συνομιλίες σας. Άλλα άτομα μπορεί να μάθουν τι περιέχουν.';
 
   @override
   String get personaSourcesLater =>
@@ -18143,19 +18135,19 @@ class AppLocalizationsEl extends AppLocalizations {
       'Μπορείτε να το αλλάξετε αργότερα στις Ρυθμίσεις, στην ενότητα Δεδομένα & Απόρρητο.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Αποθηκεύτηκε. Το Omi ξαναγράφει το Persona σας.';
+  String get personaSourcesSavedPublicOnly => 'Αποθηκεύτηκε. Το Omi ξαναγράφει το persona σας.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Αποθηκεύτηκε. Το Persona σας μπορεί να χρησιμοποιεί ιδιωτικά δεδομένα.';
+  String get personaSourcesSavedAllowed => 'Αποθηκεύτηκε. Το persona σας μπορεί να χρησιμοποιεί ιδιωτικά δεδομένα.';
 
   @override
   String get personaSourcesSetting => 'Δημόσιο Persona';
 
   @override
-  String get personaSourcesSettingDetail => 'Τι μπορούν να μάθουν τα άτομα από το Persona σας';
+  String get personaSourcesSettingDetail => 'Τι μπορούν να μάθουν τα άτομα από το persona σας';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Χρησιμοποιεί μόνο δημόσιες αναμνήσεις και αναρτήσεις στο X';
+  String get personaSourcesStatePublicOnly => 'Χρησιμοποιεί μόνο δημόσιες αναμνήσεις και δημοσιεύσεις στο X';
 
   @override
   String get personaSourcesStateAllowed => 'Μπορεί να χρησιμοποιεί ιδιωτικές αναμνήσεις και συνομιλίες';
@@ -18467,4 +18459,69 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Αναμονή για ήχο';
+
+  @override
+  String get pendantButtonTitle => 'Κουμπί μενταγιόν';
+
+  @override
+  String get pendantButtonOmi => 'Omi (Προεπιλογή)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Απαντά στο κουμπί του μενταγιόν σας';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Ζωντανά · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Ζωντανά · Ακούει';
+
+  @override
+  String get pendantButtonQueuing => 'Έτοιμο · Σε ουρά εκτός σύνδεσης';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Χρειάζεται ρύθμιση φωνής';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Ρύθμιση πράκτορα για φωνή…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Πατήστε έναν πράκτορα σε αυτή τη λίστα για να τον συνδέσετε ή να αντιγράψετε την προτροπή ρύθμισης φωνής του.';
+
+  @override
+  String get pendantButtonSendTest => 'Αποστολή Δοκιμής';
+
+  @override
+  String get pendantButtonTestDelivered => 'Παραδόθηκε';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Παραδόθηκε σε $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Τα φωνητικά εισερχόμενα δεν έχουν ρυθμιστεί ακόμη';
+
+  @override
+  String get pendantButtonTestNotListening => 'Ο πράκτορας δεν ακούει αυτή τη στιγμή';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Η υπηρεσία αφύπνισης δεν είναι διαθέσιμη — δοκιμάστε ξανά';
+
+  @override
+  String get pendantButtonTestTimeout => 'Λήξη χρόνου αναμονής για το webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Το URL του webhook απορρίφθηκε';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Το webhook επέστρεψε $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Πάρα πολλές δοκιμές. Περιμένετε ένα λεπτό και δοκιμάστε ξανά.';
+
+  @override
+  String get pendantButtonTestFailed => 'Δεν ήταν δυνατή η αποστολή της δοκιμής. Δοκιμάστε ξανά.';
 }

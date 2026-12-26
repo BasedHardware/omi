@@ -13344,7 +13344,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Imena govornika, automatski prepoznata';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Neograničena pitanja, kroz svaki razgovor';
+  String get paywallTrialSlideAskTitle => '1.000 pitanja mjesečno, kroz sve razgovore';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Napišite follow-up e-mail s ovog sastanka.';
@@ -13389,7 +13389,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get paywallTrialProofLabel => 'Što ljudi kažu';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 pitanja za Omi mjesečno';
 
   @override
   String get paywallTrialBilledMonthly => 'Naplaćuje se mjesečno';
@@ -17967,16 +17967,8 @@ class AppLocalizationsHr extends AppLocalizations {
       'Nadogradi za transkripcije u oblaku u stvarnom vremenu i oznake govornika, bez čekanja punjača.';
 
   @override
-  String get leadAgentTitle => 'Glavni agent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Dodirni svoj privjesak i govori. $name prima ono što kažeš i odgovara u svom vlastitom razgovoru.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name još nije postavio glas. Kopiraj ovaj upit i zalijepi ga u razgovor s agentom $name. Sve što kažeš prije toga ostaje u čekanju.';
+    return '$name još nije postavio glas. Kopiraj ovaj upit i zalijepi ga agentu $name kako bi mogao odgovoriti na gumb tvog privjeska.';
   }
 
   @override
@@ -18010,14 +18002,14 @@ class AppLocalizationsHr extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Dopustiti tvojoj personi korištenje privatnih podataka?';
+  String get personaSourcesTitle => 'Dopustiti da tvoja persona koristi privatne podatke?';
 
   @override
   String get personaSourcesPublishTitle => 'Učiniti tvoju personu javnom?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '„$name” je javna. Osobe koje razgovaraju s njom mogu učiti iz svega što koristi.';
+    return '„$name“ je javna. Osobe koje razgovaraju s njom mogu učiti iz svega što koristi.';
   }
 
   @override
@@ -18025,7 +18017,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Kad „$name” postane javna, osobe koje razgovaraju s njom moći će učiti iz svega što koristi. Odaberi što će to biti.';
+    return 'Kad „$name“ postane javna, osobe koje razgovaraju s njom moći će učiti iz svega što koristi. Odaberi što će to biti.';
   }
 
   @override
@@ -18033,7 +18025,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Samo uspomene postavljene kao javne i tvoje povezane objave na X. Omi prepisuje tvoju personu i njezin opis kako bi odgovarali.';
+      'Samo uspomene postavljene kao javne i tvoje povezane objave na X. Omi prepisuje tvoju personu i njezin opis kako bi se prilagodili.';
 
   @override
   String get personaSourcesAllow => 'Dopusti privatne podatke';
@@ -18059,7 +18051,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get personaSourcesSetting => 'Javna persona';
 
   @override
-  String get personaSourcesSettingDetail => 'Što osobe mogu naučiti iz tvoje persone';
+  String get personaSourcesSettingDetail => 'Što drugi mogu naučiti iz tvoje persone';
 
   @override
   String get personaSourcesStatePublicOnly => 'Koristi samo javne uspomene i objave na X';
@@ -18375,4 +18367,69 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Čekanje na zvuk';
+
+  @override
+  String get pendantButtonTitle => 'Gumb privjeska';
+
+  @override
+  String get pendantButtonOmi => 'Omi (zadano)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Odgovara na gumb tvog privjeska';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Uživo · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Uživo · Sluša';
+
+  @override
+  String get pendantButtonQueuing => 'Spremno · Čeka u redu izvan mreže';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Potrebno postavljanje glasa';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Postavi agenta za glas…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Dodirni agenta na ovom popisu da ga povežeš ili kopiraš njegov upit za postavljanje glasa.';
+
+  @override
+  String get pendantButtonSendTest => 'Pošalji test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Isporučeno';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Isporučeno za $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Glasovni inbox još nije postavljen';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent trenutačno ne sluša';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Usluga buđenja nije dostupna — pokušaj ponovno';
+
+  @override
+  String get pendantButtonTestTimeout => 'Isteklo vrijeme čekanja webhooka';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL je odbijen';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook je vratio $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Previše testova. Pričekaj minutu i pokušaj ponovno.';
+
+  @override
+  String get pendantButtonTestFailed => 'Slanje testa nije uspjelo. Pokušaj ponovno.';
 }

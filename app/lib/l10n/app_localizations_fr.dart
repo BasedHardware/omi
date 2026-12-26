@@ -13419,7 +13419,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Noms des intervenants, détectés automatiquement';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Questions Unlimited, pour chaque conversation';
+  String get paywallTrialSlideAskTitle => '1 000 questions par mois, sur toutes vos conversations';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Rédigez un e-mail de suivi à partir de cette réunion.';
@@ -13464,7 +13464,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get paywallTrialProofLabel => 'Ce que disent les gens';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 questions à Omi par mois';
 
   @override
   String get paywallTrialBilledMonthly => 'Facturé(e) mensuellement';
@@ -18086,16 +18086,8 @@ class AppLocalizationsFr extends AppLocalizations {
       'Effectuez une mise à niveau pour des transcriptions cloud en temps réel et des étiquettes de locuteur, sans attendre de chargeur.';
 
   @override
-  String get leadAgentTitle => 'Agent principal';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Touchez votre pendentif et parlez. $name reçoit ce que vous dites et répond dans son propre chat.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name n\'a pas encore configuré la voix. Copiez ce prompt et collez-le dans le chat de $name. Tout ce que vous direz d\'ici là restera en attente.';
+    return '$name n\'a pas encore configuré la voix. Copiez ce prompt et collez-le à $name pour qu\'il puisse répondre au bouton de votre pendentif.';
   }
 
   @override
@@ -18141,7 +18133,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get personaSourcesNow =>
-      'Pour le moment, cela peut inclure vos souvenirs privés et vos conversations récentes.';
+      'Pour l\'instant, cela peut inclure vos souvenirs privés et vos conversations récentes.';
 
   @override
   String personaSourcesPublishBody(String name) {
@@ -18153,7 +18145,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Uniquement les souvenirs définis comme publics et vos publications X connectées. Omi réécrit votre persona et sa description pour les adapter.';
+      'Uniquement les souvenirs définis comme publics et vos publications X connectées. Omi réécrit votre persona et sa description en conséquence.';
 
   @override
   String get personaSourcesAllow => 'Autoriser les données privées';
@@ -18180,7 +18172,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get personaSourcesSetting => 'Persona public';
 
   @override
-  String get personaSourcesSettingDetail => 'Ce que les personnes peuvent apprendre de votre persona';
+  String get personaSourcesSettingDetail => 'Ce que les gens peuvent apprendre de votre persona';
 
   @override
   String get personaSourcesStatePublicOnly => 'Utilise uniquement des souvenirs publics et des publications X';
@@ -18496,4 +18488,69 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get waitingForSound => 'En attente du son';
+
+  @override
+  String get pendantButtonTitle => 'Bouton du pendentif';
+
+  @override
+  String get pendantButtonOmi => 'Omi (par défaut)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Répond au bouton de votre pendentif';
+
+  @override
+  String get pendantButtonLiveWebhook => 'En direct · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'En direct · À l\'écoute';
+
+  @override
+  String get pendantButtonQueuing => 'Prêt · En file d\'attente hors ligne';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Configuration vocale requise';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Configurer un agent pour la voix…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Touchez un agent dans cette liste pour le connecter ou copier son prompt de configuration vocale.';
+
+  @override
+  String get pendantButtonSendTest => 'Envoyer un test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Livré';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Livré en $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Boîte de réception vocale pas encore configurée';
+
+  @override
+  String get pendantButtonTestNotListening => 'L\'agent n\'écoute pas pour le moment';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Service de réveil indisponible — réessayez';
+
+  @override
+  String get pendantButtonTestTimeout => 'Délai d\'attente du webhook dépassé';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'URL du webhook rejetée';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Le webhook a renvoyé $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Trop de tests. Attendez une minute et réessayez.';
+
+  @override
+  String get pendantButtonTestFailed => 'Impossible d\'envoyer le test. Réessayez.';
 }

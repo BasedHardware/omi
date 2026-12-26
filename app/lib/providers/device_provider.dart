@@ -88,6 +88,14 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   RingStatus? get ringStatus => _ringStatus;
 
   BtDevice? connectedDevice;
+
+  /// The connected device whose sound the app streams now. [connectedDevice] is set before that, and a phone
+  /// recording or a call can hold the capture.
+  String? get capturedDeviceId => (captureProvider?.isStreamingDevice ?? false) ? _startedDeviceId : null;
+  String? _startedDeviceId;
+
+  /// The device between [tryDevice] and [endTry].
+  String? _triedDeviceId;
   BtDevice? pairedDevice;
 
   /// The last connection of this run and who was signed in for it.
@@ -537,6 +545,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     } else {
       _recordPendantLoss();
     }
+    if (isNewConnection || device == null) _startedDeviceId = null;
     connectedDevice = device;
     pairedDevice = device;
     if (device != null) _connectedFor = (id: device.id, uid: SharedPreferencesUtil().uid);
@@ -679,7 +688,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       }
       // BtDevice.getDeviceInfo(null) falls back to persisted metadata. Preserve
       // the discovery identity, but report the unread firmware as unknown.
-      if (forceRefresh && connection == null) {
+      if (connection == null && (forceRefresh || readingDevice.id == _triedDeviceId)) {
         pairedDevice = readingDevice.copyWith(firmwareRevision: 'Unknown');
         _persistPairedDevice();
         return;
@@ -728,7 +737,31 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       Logger.debug('Skipping paired-device persist: pairing moved on from $_readoptExpectedPair');
       return;
     }
+    if (_triedDeviceId == pairedDevice!.id && SharedPreferencesUtil().btDevice.id != _triedDeviceId) {
+      ServiceManager.instance().device.savedDeviceReleased = true;
+      return;
+    }
     SharedPreferencesUtil().btDevice = pairedDevice!;
+  }
+
+  /// Until [keepTriedDevice], the device [id] is not saved when it connects: the one saved before stays saved,
+  /// also when the app closes meanwhile. Ends with [endTry].
+  void tryDevice(String id) => _triedDeviceId = id;
+
+  /// Saves the tried device, which is connected, in place of the one saved before.
+  Future<void> keepTriedDevice() async {
+    final device = pairedDevice;
+    if (device == null || device.id != _triedDeviceId) throw StateError('The tried device is not connected');
+    await SharedPreferencesUtil().btDeviceSet(device);
+  }
+
+  /// The app looks for the saved device again, whichever that is now. A device that is not kept must no longer be
+  /// connected here, or a read that ends late saves it.
+  void endTry() {
+    _triedDeviceId = null;
+    ServiceManager.instance().device.savedDeviceReleased = false;
+    // Its link may have stayed up meanwhile, and then nothing else brings it back here.
+    unawaited(nativeLink.reconcile());
   }
 
   /// True when a readoption armed a pairing constraint for [deviceId] and the
@@ -1655,6 +1688,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     updateConnectingStatus(false);
     await captureProvider?.streamDeviceRecording(device: normalizedDevice);
     if (!_isCurrent(generation)) return;
+    if (_isCurrentBatterySession(generation, batterySession, device.id)) {
+      _startedDeviceId = device.id;
+      notifyListeners();
+    }
 
     await getDeviceInfo();
     if (!_isCurrent(generation)) return;
@@ -2079,12 +2116,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
             if (_isOmiGlassDevice) {
               navigator.push(
                 omiPageRoute(
+                  fullWindow: true,
                   builder: (context) =>
                       OmiGlassOtaUpdate(device: pairedDevice, latestFirmwareDetails: _latestOmiGlassFirmwareDetails),
                 ),
               );
             } else {
-              navigator.push(omiPageRoute(builder: (context) => FirmwareUpdate(device: pairedDevice)));
+              navigator.push(
+                omiPageRoute(fullWindow: true, builder: (context) => FirmwareUpdate(device: pairedDevice)),
+              );
             }
           },
           onCancel: () {
@@ -2185,6 +2225,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
           // Invalidate immediately, before disconnect UI/capture work is debounced.
           _resetBatteryState();
           _resetOfflineStorageCapability();
+          _startedDeviceId = null;
           notifyListeners();
           _disconnectDebouncer.run(() {
             if (!_isCurrent(generation)) return;

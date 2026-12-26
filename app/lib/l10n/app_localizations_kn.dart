@@ -13347,7 +13347,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'ಮಾತನಾಡುವವರ ಹೆಸರುಗಳು, ಸ್ವಯಂಚಾಲಿತವಾಗಿ ಪತ್ತೆಯಾಗುತ್ತವೆ';
 
   @override
-  String get paywallTrialSlideAskTitle => 'ಪ್ರತಿ ಸಂಭಾಷಣೆಯಲ್ಲಿ ಅನಿಯಮಿತ ಪ್ರಶ್ನೆಗಳು';
+  String get paywallTrialSlideAskTitle => 'ತಿಂಗಳಿಗೆ 1,000 ಪ್ರಶ್ನೆಗಳು, ಪ್ರತಿ ಸಂಭಾಷಣೆಯಲ್ಲಿ';
 
   @override
   String get paywallTrialBubbleFollowUp => 'ಈ ಸಭೆಯಿಂದ ಅನುಸರಣಾ ಇಮೇಲ್ ಅನ್ನು ರಚಿಸಿ.';
@@ -13392,7 +13392,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get paywallTrialProofLabel => 'ಜನರು ಏನು ಹೇಳುತ್ತಾರೆ';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'ತಿಂಗಳಿಗೆ Omi ಗೆ 1,000 ಪ್ರಶ್ನೆಗಳು';
 
   @override
   String get paywallTrialBilledMonthly => 'ಮಾಸಿಕ ಬಿಲ್ ಮಾಡಲಾಗುತ್ತದೆ';
@@ -17975,16 +17975,8 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಚಾರ್ಜರ್ ಕಾಯದೆ ನೈಜ ಸಮಯದ ಕ್ಲೌಡ್ ಪ್ರತಿಲಿಪಿ ಮತ್ತು ವಕ್ತಾರ ಲೇಬಲ್‌ಗಳನ್ನು ಪಡೆಯಲು ಅಪ್‌ಗ್ರೇಡ್ ಮಾಡಿ.';
 
   @override
-  String get leadAgentTitle => 'ಮುಖ್ಯ ಏಜೆಂಟ್';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಟ್ಯಾಪ್ ಮಾಡಿ ಮಾತನಾಡಿ. ನೀವು ಹೇಳುವುದನ್ನು $name ಪಡೆಯುತ್ತದೆ ಮತ್ತು ತನ್ನದೇ ಆದ ಚಾಟ್‌ನಲ್ಲಿ ಉತ್ತರಿಸುತ್ತದೆ.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name ಇನ್ನೂ ಧ್ವನಿಯನ್ನು ಹೊಂದಿಸಿಲ್ಲ. ಈ ನಿರ್ದೇಶನವನ್ನು ನಕಲಿಸಿ $nameಗೆ ಅಂಟಿಸಿ. ಅದರ ಮೊದಲು ನೀವು ಹೇಳುವ ಎಲ್ಲವೂ ಸರದಿಗಾಗಿ ಕಾಯುತ್ತದೆ.';
+    return '$name ಇನ್ನೂ ಧ್ವನಿ ಸೆಟಪ್ ಮಾಡಿಲ್ಲ. ಈ ನಿರ್ದೇಶನವನ್ನು ನಕಲಿಸಿ ಮತ್ತು $name ಗೆ ಅಂಟಿಸಿ, ಹೀಗಾಗಿ ಅದು ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೆ ಪ್ರತಿಕ್ರಿಯಿಸಬಹುದು.';
   }
 
   @override
@@ -18018,44 +18010,45 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'ನಿಮ್ಮ ಪರ್ಸೋನಾ ಖಾಸಗಿ ಡೇಟಾವನ್ನು ಬಳಸಲು ಅನುಮತಿಸಬೇಕಾ?';
+  String get personaSourcesTitle => 'ನಿಮ್ಮ ಪರ್ಸೋನಾ ಖಾಸಗಿ ಡೇಟಾವನ್ನು ಬಳಸಲು ಅನುಮತಿಸುವುದಾ?';
 
   @override
-  String get personaSourcesPublishTitle => 'ನಿಮ್ಮ ಪರ್ಸೋನಾವನ್ನು ಸಾರ್ವಜನಿಕವಾಗಿಸಬೇಕಾ?';
+  String get personaSourcesPublishTitle => 'ನಿಮ್ಮ ಪರ್ಸೋನಾವನ್ನು ಸಾರ್ವಜನಿಕಗೊಳಿಸುವುದಾ?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” ಪರ್ಸೋನಾ ಸಾರ್ವಜನಿಕವಾಗಿದೆ. ಅದರೊಂದಿಗೆ ಸಂವಾದ ನಡೆಸುವವರು ಅದು ಬಳಸುವ ಯಾವುದರಿಂದಲಾದರೂ ಕಲಿಯಬಹುದು.';
+    return '“$name” ಸಾರ್ವಜನಿಕವಾಗಿದೆ. ಅದರೊಂದಿಗೆ ಚಾಟ್ ಮಾಡುವ ಜನರು ಅದು ಬಳಸುವ ಎಲ್ಲದರಿಂದಲೂ ಕಲಿಯಬಹುದು.';
   }
 
   @override
-  String get personaSourcesNow => 'ಈಗ ಅದರಲ್ಲಿ ನಿಮ್ಮ ಖಾಸಗಿ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಇತ್ತೀಚಿನ ಸಂವಾದಗಳು ಸೇರಿರಬಹುದು.';
+  String get personaSourcesNow => 'ಪ್ರಸ್ತುತ ಇದು ನಿಮ್ಮ ಖಾಸಗಿ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಇತ್ತೀಚಿನ ಸಂಭಾಷಣೆಗಳನ್ನು ಒಳಗೊಂಡಿರಬಹುದು.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return '“$name” ಪರ್ಸೋನಾ ಸಾರ್ವಜನಿಕವಾದ ನಂತರ, ಅದರೊಂದಿಗೆ ಸಂವಾದ ನಡೆಸುವವರು ಅದು ಬಳಸುವ ಯಾವುದರಿಂದಲಾದರೂ ಕಲಿಯಬಹುದು. ಅದು ಯಾವುದನ್ನು ಬಳಸುತ್ತದೆ ಎಂಬುದನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.';
+    return '“$name” ಸಾರ್ವಜನಿಕವಾದ ನಂತರ, ಅದರೊಂದಿಗೆ ಚಾಟ್ ಮಾಡುವ ಜನರು ಅದು ಬಳಸುವ ಎಲ್ಲದರಿಂದಲೂ ಕಲಿಯಬಹುದು. ಅದು ಏನನ್ನು ಬಳಸುತ್ತದೆ ಎಂಬುದನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'ಕೇವಲ ಸಾರ್ವಜನಿಕ ಡೇಟಾವನ್ನು ಬಳಸಿ';
+  String get personaSourcesPublicOnly => 'ಸಾರ್ವಜನಿಕ ಡೇಟಾ ಮಾತ್ರ ಬಳಸಿ';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'ಸಾರ್ವಜನಿಕವೆಂದು ಹೊಂದಿಸಿರುವ ಸ್ಮೃತಿಗಳು ಮತ್ತು ನಿಮ್ಮ ಸಂಪರ್ಕಿತ X ಪೋಸ್ಟ್‌ಗಳು ಮಾತ್ರ. ಅದಕ್ಕೆ ತಕ್ಕಂತೆ Omi ನಿಮ್ಮ ಪರ್ಸೋನಾ ಮತ್ತು ಅದರ ವಿವರಣೆಯನ್ನು ಮರುಬರೆಯುತ್ತದೆ.';
+      'ಸಾರ್ವಜನಿಕವೆಂದು ಹೊಂದಿಸಿದ ಸ್ಮೃತಿಗಳು ಮತ್ತು ನಿಮ್ಮ ಸಂಪರ್ಕ ಹೊಂದಿದ X ಪೋಸ್ಟ್‌ಗಳು ಮಾತ್ರ. ಅದಕ್ಕೆ ತಕ್ಕಂತೆ Omi ನಿಮ್ಮ ಪರ್ಸೋನಾ ಮತ್ತು ಅದರ ವಿವರಣೆಯನ್ನು ಮರುಬರೆಯುತ್ತದೆ.';
 
   @override
-  String get personaSourcesAllow => 'ಖಾಸಗಿ ಡೇಟಾವನ್ನು ಅನುಮತಿಸಿ';
+  String get personaSourcesAllow => 'ಖಾಸಗಿ ಡೇಟಾ ಅನುಮತಿಸಿ';
 
   @override
   String get personaSourcesAllowDetail =>
-      'ನಿಮ್ಮ ಖಾಸಗಿ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಇತ್ತೀಚಿನ ಸಂವಾದಗಳೂ ಬಳಸಲ್ಪಡುತ್ತವೆ. ಅವುಗಳಲ್ಲಿ ಏನಿದೆ ಎಂಬುದನ್ನು ಇತರರು ತಿಳಿದುಕೊಳ್ಳಬಹುದು.';
+      'ನಿಮ್ಮ ಖಾಸಗಿ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಇತ್ತೀಚಿನ ಸಂಭಾಷಣೆಗಳೂ ಸೇರಿವೆ. ಅವುಗಳಲ್ಲಿರುವುದನ್ನು ಇತರರು ತಿಳಿಯಬಹುದು.';
 
   @override
   String get personaSourcesLater =>
-      'ನೀವು ಆಯ್ಕೆ ಮಾಡುವವರೆಗೆ ಏನೂ ಬದಲಾಗುವುದಿಲ್ಲ. ಸೆಟ್ಟಿಂಗ್‌ಗಳ ಡೇಟಾ ಮತ್ತು ಗೋಪ್ಯತೆ ವಿಭಾಗದಲ್ಲಿ ಇದಕ್ಕೆ ಉತ್ತರಿಸಬಹುದು ಅಥವಾ ಇದನ್ನು ಬದಲಾಯಿಸಬಹುದು.';
+      'ನೀವು ಆಯ್ಕೆ ಮಾಡುವವರೆಗೆ ಏನೂ ಬದಲಾಗುವುದಿಲ್ಲ. ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ, ಡೇಟಾ ಮತ್ತು ಗೋಪ್ಯತೆ ಅಡಿಯಲ್ಲಿ ನೀವು ಉತ್ತರಿಸಬಹುದು ಅಥವಾ ಇದನ್ನು ಬದಲಾಯಿಸಬಹುದು.';
 
   @override
-  String get personaSourcesChangeLater => 'ನಂತರ ನೀವು ಇದನ್ನು ಸೆಟ್ಟಿಂಗ್‌ಗಳ ಡೇಟಾ ಮತ್ತು ಗೋಪ್ಯತೆ ವಿಭಾಗದಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.';
+  String get personaSourcesChangeLater =>
+      'ನೀವು ಇದನ್ನು ನಂತರ ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ, ಡೇಟಾ ಮತ್ತು ಗೋಪ್ಯತೆ ಅಡಿಯಲ್ಲಿ ಬದಲಾಯಿಸಬಹುದು.';
 
   @override
   String get personaSourcesSavedPublicOnly => 'ಉಳಿಸಲಾಗಿದೆ. Omi ನಿಮ್ಮ ಪರ್ಸೋನಾವನ್ನು ಮರುಬರೆಯುತ್ತಿದೆ.';
@@ -18067,16 +18060,16 @@ class AppLocalizationsKn extends AppLocalizations {
   String get personaSourcesSetting => 'ಸಾರ್ವಜನಿಕ ಪರ್ಸೋನಾ';
 
   @override
-  String get personaSourcesSettingDetail => 'ಜನರು ನಿಮ್ಮ ಪರ್ಸೋನಾದಿಂದ ಏನನ್ನು ತಿಳಿದುಕೊಳ್ಳಬಹುದು';
+  String get personaSourcesSettingDetail => 'ಜನರು ನಿಮ್ಮ ಪರ್ಸೋನಾದಿಂದ ಏನನ್ನು ಕಲಿಯಬಹುದು';
 
   @override
   String get personaSourcesStatePublicOnly => 'ಸಾರ್ವಜನಿಕ ಸ್ಮೃತಿಗಳು ಮತ್ತು X ಪೋಸ್ಟ್‌ಗಳನ್ನು ಮಾತ್ರ ಬಳಸುತ್ತದೆ';
 
   @override
-  String get personaSourcesStateAllowed => 'ಖಾಸಗಿ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಸಂವಾದಗಳನ್ನು ಬಳಸಬಹುದು';
+  String get personaSourcesStateAllowed => 'ಖಾಸಗಿ ಸ್ಮೃತಿಗಳು ಮತ್ತು ಸಂಭಾಷಣೆಗಳನ್ನು ಬಳಸಬಹುದು';
 
   @override
-  String get personaSourcesStateUnanswered => 'ಇನ್ನೂ ಆಯ್ಕೆ ಮಾಡಿಲ್ಲ. ಇತ್ತೀಚಿನ ಸಂವಾದಗಳನ್ನು ಬಳಸಬಹುದು';
+  String get personaSourcesStateUnanswered => 'ಇನ್ನೂ ಆಯ್ಕೆ ಮಾಡಿಲ್ಲ. ಇತ್ತೀಚಿನ ಸಂಭಾಷಣೆಗಳನ್ನು ಬಳಸಬಹುದು';
 
   @override
   String get freshNoOmiGetOne => 'Omi ಇಲ್ಲವೇ? ಒಂದನ್ನು ಪಡೆಯಿರಿ';
@@ -18381,4 +18374,69 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get waitingForSound => 'ಧ್ವನಿಗಾಗಿ ಕಾಯುತ್ತಿದೆ';
+
+  @override
+  String get pendantButtonTitle => 'ಪೆಂಡೆಂಟ್ ಬಟನ್';
+
+  @override
+  String get pendantButtonOmi => 'Omi (ಡೀಫಾಲ್ಟ್)';
+
+  @override
+  String get pendantButtonOmiDetail => 'ನಿಮ್ಮ ಪೆಂಡೆಂಟ್ ಬಟನ್‌ಗೆ ಪ್ರತಿಕ್ರಿಯಿಸುತ್ತದೆ';
+
+  @override
+  String get pendantButtonLiveWebhook => 'ಲೈವ್ · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'ಲೈವ್ · ಕೇಳುತ್ತಿದೆ';
+
+  @override
+  String get pendantButtonQueuing => 'ಸಿದ್ಧ · ಆಫ್‌ಲೈನ್‌ನಲ್ಲಿ ಸರದಿಯಲ್ಲಿದೆ';
+
+  @override
+  String get pendantButtonNeedsSetup => 'ಧ್ವನಿ ಸೆಟಪ್ ಬೇಕು';
+
+  @override
+  String get pendantButtonSetUpAgent => 'ಧ್ವನಿಗಾಗಿ ಏಜೆಂಟ್ ಅನ್ನು ಸೆಟಪ್ ಮಾಡಿ…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'ಸಂಪರ್ಕಿಸಲು ಈ ಪಟ್ಟಿಯಲ್ಲಿನ ಏಜೆಂಟ್ ಅನ್ನು ಟ್ಯಾಪ್ ಮಾಡಿ ಅಥವಾ ಅದರ ಧ್ವನಿ ಸೆಟಪ್ ನಿರ್ದೇಶನವನ್ನು ನಕಲಿಸಿ.';
+
+  @override
+  String get pendantButtonSendTest => 'ಪರೀಕ್ಷೆ ಕಳುಹಿಸಿ';
+
+  @override
+  String get pendantButtonTestDelivered => 'ತಲುಪಿಸಲಾಗಿದೆ';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '$latencyMs ms ನಲ್ಲಿ ತಲುಪಿಸಲಾಗಿದೆ';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'ಧ್ವನಿ ಇನ್‌ಬಾಕ್ಸ್ ಇನ್ನೂ ಹೊಂದಿಸಲಾಗಿಲ್ಲ';
+
+  @override
+  String get pendantButtonTestNotListening => 'ಏಜೆಂಟ್ ಈಗ ಆಲಿಸುತ್ತಿಲ್ಲ';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'ವೇಕ್ ಸೇವೆ ಲಭ್ಯವಿಲ್ಲ — ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ';
+
+  @override
+  String get pendantButtonTestTimeout => 'Webhook ಕಾಯುವಾಗ ಸಮಯ ಮೀರಿದೆ';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL ತಿರಸ್ಕರಿಸಲಾಗಿದೆ';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook $code ಹಿಂತಿರುಗಿಸಿದೆ';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'ತುಂಬಾ ಪರೀಕ್ಷೆಗಳು. ಒಂದು ನಿಮಿಷ ಕಾಯಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get pendantButtonTestFailed => 'ಪರೀಕ್ಷೆ ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
 }

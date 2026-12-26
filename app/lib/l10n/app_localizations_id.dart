@@ -13320,7 +13320,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Nama pembicara, terdeteksi otomatis';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited pertanyaan, di setiap percakapan';
+  String get paywallTrialSlideAskTitle => '1.000 pertanyaan per bulan, di semua percakapan';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Buat draf email tindak lanjut dari rapat ini.';
@@ -13365,7 +13365,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get paywallTrialProofLabel => 'Kata mereka';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 pertanyaan ke Omi per bulan';
 
   @override
   String get paywallTrialBilledMonthly => 'Ditagih bulanan';
@@ -17942,16 +17942,8 @@ class AppLocalizationsId extends AppLocalizations {
       'Upgrade untuk transkrip cloud real-time dan label pembicara tanpa menunggu pengisi daya.';
 
   @override
-  String get leadAgentTitle => 'Agen Utama';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Ketuk Pendant Anda dan bicara. $name menerima apa yang Anda ucapkan dan membalas di chatnya sendiri.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name belum menyiapkan suara. Salin prompt ini dan tempelkan ke $name. Apa pun yang Anda ucapkan sebelum itu akan menunggunya.';
+    return '$name belum menyiapkan suara. Salin prompt ini dan tempelkan ke $name agar dapat menjawab tombol liontin Anda.';
   }
 
   @override
@@ -17985,7 +17977,7 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Izinkan persona Anda menggunakan data pribadi?';
+  String get personaSourcesTitle => 'Izinkan persona Anda memakai data pribadi?';
 
   @override
   String get personaSourcesPublishTitle => 'Jadikan persona Anda publik?';
@@ -17996,39 +17988,39 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesNow => 'Saat ini, itu bisa mencakup kenangan pribadi dan percakapan terbaru Anda.';
+  String get personaSourcesNow => 'Saat ini itu bisa mencakup kenangan pribadi dan percakapan terbaru Anda.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Setelah “$name” menjadi publik, orang yang mengobrol dengannya dapat belajar dari apa pun yang digunakannya. Pilih apa itu.';
+    return 'Setelah “$name” publik, orang yang mengobrol dengannya dapat belajar dari apa pun yang digunakannya. Pilih apa saja itu.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Gunakan Data Publik Saja';
+  String get personaSourcesPublicOnly => 'Gunakan Hanya Data Publik';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Hanya kenangan yang diatur publik dan post X Anda yang terhubung. Omi menulis ulang persona dan deskripsinya agar sesuai.';
+      'Hanya kenangan yang diatur publik dan postingan X Anda yang terhubung. Omi menulis ulang persona dan deskripsinya agar sesuai.';
 
   @override
   String get personaSourcesAllow => 'Izinkan Data Pribadi';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Juga kenangan pribadi dan percakapan terbaru Anda. Orang lain mungkin mengetahui isinya.';
+      'Juga kenangan pribadi dan percakapan terbaru Anda. Orang lain mungkin mengetahui apa isinya.';
 
   @override
   String get personaSourcesLater =>
-      'Tidak ada yang berubah sampai Anda memilih. Anda bisa menjawab atau mengubahnya di Setelan, di bagian Data & Privasi.';
+      'Tidak ada yang berubah sampai Anda memilih. Anda bisa menjawab atau mengubahnya di Pengaturan, di bagian Data & Privasi.';
 
   @override
-  String get personaSourcesChangeLater => 'Anda bisa mengubahnya nanti di Setelan, di bagian Data & Privasi.';
+  String get personaSourcesChangeLater => 'Anda bisa mengubahnya nanti di Pengaturan, di bagian Data & Privasi.';
 
   @override
   String get personaSourcesSavedPublicOnly => 'Tersimpan. Omi sedang menulis ulang persona Anda.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Tersimpan. Persona Anda dapat menggunakan data pribadi.';
+  String get personaSourcesSavedAllowed => 'Tersimpan. Persona Anda dapat memakai data pribadi.';
 
   @override
   String get personaSourcesSetting => 'Persona Publik';
@@ -18037,13 +18029,13 @@ class AppLocalizationsId extends AppLocalizations {
   String get personaSourcesSettingDetail => 'Apa yang bisa dipelajari orang dari persona Anda';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Hanya menggunakan kenangan publik dan post X';
+  String get personaSourcesStatePublicOnly => 'Memakai kenangan publik dan postingan X saja';
 
   @override
-  String get personaSourcesStateAllowed => 'Dapat menggunakan kenangan pribadi dan percakapan';
+  String get personaSourcesStateAllowed => 'Dapat memakai kenangan pribadi dan percakapan';
 
   @override
-  String get personaSourcesStateUnanswered => 'Belum dipilih. Dapat menggunakan percakapan terbaru';
+  String get personaSourcesStateUnanswered => 'Belum dipilih. Dapat memakai percakapan terbaru';
 
   @override
   String get freshNoOmiGetOne => 'Belum punya Omi? Dapatkan di sini';
@@ -18349,4 +18341,69 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Menunggu audio';
+
+  @override
+  String get pendantButtonTitle => 'Tombol Liontin';
+
+  @override
+  String get pendantButtonOmi => 'Omi (Bawaan)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Menjawab tombol liontin Anda';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Mendengarkan';
+
+  @override
+  String get pendantButtonQueuing => 'Siap · Mengantre offline';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Perlu penyiapan suara';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Siapkan agen untuk suara…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Ketuk agen di daftar ini untuk menghubungkannya atau menyalin prompt penyiapan suaranya.';
+
+  @override
+  String get pendantButtonSendTest => 'Kirim Uji';
+
+  @override
+  String get pendantButtonTestDelivered => 'Terkirim';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Terkirim dalam $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Kotak masuk suara belum dikonfigurasi';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agen sedang tidak mendengarkan saat ini';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Layanan pemicu tidak tersedia — coba lagi';
+
+  @override
+  String get pendantButtonTestTimeout => 'Waktu tunggu webhook habis';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'URL webhook ditolak';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook mengembalikan $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Terlalu banyak uji. Tunggu satu menit lalu coba lagi.';
+
+  @override
+  String get pendantButtonTestFailed => 'Tidak dapat mengirim uji. Coba lagi.';
 }

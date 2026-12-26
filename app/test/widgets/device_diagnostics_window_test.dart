@@ -119,7 +119,7 @@ void main() {
     return BleDeviceDiagnostics(
       disconnectHistory: history,
       reconnectionCount: reconnectionCount,
-      connectedAt: connectedAt ?? DateTime.now().millisecondsSinceEpoch - 60000,
+      connectedAt: connectedAt ?? clock.now().millisecondsSinceEpoch - 60000,
       failToConnectCount: failToConnectCount,
       nativeBackgroundBytesConsumed: 0,
       nativeBackgroundPacketsConsumed: 0,
@@ -202,7 +202,7 @@ void main() {
     );
     expect(placeholders, findsNWidgets(3));
     mockBleHostApi('getDeviceDiagnostics',
-        diagnostics([_event(DateTime.now().millisecondsSinceEpoch, eventType: 'fail_to_connect')]));
+        diagnostics([_event(clock.now().millisecondsSinceEpoch, eventType: 'fail_to_connect')]));
     device.connect(true);
     await tester.pumpAndSettle();
     expect(placeholders, findsNWidgets(2));
@@ -243,7 +243,7 @@ void main() {
   });
 
   testWidgets('Last 7 Days leads with the window counts and keeps lifetime in the footnote', (tester) async {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = clock.now().millisecondsSinceEpoch;
     final since = now - 3 * 24 * 3600 * 1000;
     mockBleHostApi(
       'getDeviceDiagnostics',
@@ -283,7 +283,7 @@ void main() {
     testWidgets('seven-day cards expire retained events without another native write ($hasRecentEvents)', (
       tester,
     ) async {
-      final now = DateTime.now().millisecondsSinceEpoch;
+      final now = clock.now().millisecondsSinceEpoch;
       const dayMs = 24 * 3600 * 1000;
       mockBleHostApi(
         'getDeviceDiagnostics',
@@ -315,7 +315,7 @@ void main() {
   testWidgets('missing anchor counts retained unrecovered drops and keeps lifetime reconnections separate',
       (tester) async {
     mockBleHostApi(
-        'getDeviceDiagnostics', diagnostics([_event(DateTime.now().millisecondsSinceEpoch - 1000)], connectedAt: 0));
+        'getDeviceDiagnostics', diagnostics([_event(clock.now().millisecondsSinceEpoch - 1000)], connectedAt: 0));
     // No counters_since: extended diagnostics came back empty.
     mockBleHostApi('getExtendedDeviceDiagnostics', jsonEncode({}));
 
@@ -331,7 +331,7 @@ void main() {
   });
 
   testWidgets('a failed connection in the last 24 hours turns the verdict', (tester) async {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = clock.now().millisecondsSinceEpoch;
     mockBleHostApi(
       'getDeviceDiagnostics',
       diagnostics([
@@ -350,7 +350,7 @@ void main() {
   });
 
   testWidgets('history dots: red only for a failed connection in the last 24 hours', (tester) async {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = clock.now().millisecondsSinceEpoch;
     const hour = 3600 * 1000;
     mockBleHostApi(
       'getDeviceDiagnostics',
@@ -378,7 +378,7 @@ void main() {
   });
 
   testWidgets("David's week renders healthy: 357 recovered drops, one long gap, no failures", (tester) async {
-    final now = DateTime.now().millisecondsSinceEpoch;
+    final now = clock.now().millisecondsSinceEpoch;
     const week = 7 * 24 * 3600 * 1000;
     mockBleHostApi(
       'getDeviceDiagnostics',

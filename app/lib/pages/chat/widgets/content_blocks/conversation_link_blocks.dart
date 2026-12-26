@@ -5,7 +5,6 @@ import 'package:omi/backend/http/api/conversation_open.dart';
 import 'package:omi/backend/schema/chat_content_block.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/pages/chat/widgets/ai_message.dart' show resolveChatCitationConversation;
-import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -57,7 +56,6 @@ Future<ChatBlockLookup> openChatBlockConversation(
     (_, date) = conversations.addConversationWithDateGrouped(conversation);
   }
 
-  context.read<ConversationDetailProvider>().updateConversation(conversation.id, date);
   await routeToPage(context, ConversationDetailPage(conversation: conversation));
   return ChatBlockLookup.found;
 }

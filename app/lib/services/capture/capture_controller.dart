@@ -2694,8 +2694,8 @@ class CaptureController extends ChangeNotifier
         }
 
         _metrics.addBleBytes(snapshot.length);
+        if (snapshot.length > BleDeviceSource.headerSize) _socket?.observeSourceAudio();
         _recordingTelemetry.observeAudio(snapshot.length);
-
         final source = _activeSource;
         final List<WalFrame> frames;
         final List<int>? blePayload;

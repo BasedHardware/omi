@@ -18,6 +18,7 @@ import 'package:omi/services/account_cutover/account_cutover_control_client.dart
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/startup/launch_shell.dart';
+import 'package:omi/startup_auth.dart';
 
 final _noAnswer = find.byKey(const Key('launch_no_answer'));
 
@@ -233,7 +234,7 @@ void main() {
       expect(find.text('Product'), findsOneWidget);
     });
 
-    testWidgets('Try Again asks again while the last question is still out', (tester) async {
+    testWidgets('Try Again asks again while the last question is still out, for ten seconds at most', (tester) async {
       var asked = 0;
       AccountCutoverRuntime.controlClientOverrideForTesting = AccountCutoverControlClient(fetch: () {
         asked++;
@@ -241,12 +242,14 @@ void main() {
       });
       unawaited(runtime.bindAuthenticatedOwner('a'));
       await tester.pumpWidget(_host(const AccountCutoverBlockingGate(child: Text('Product'))));
-      for (final expected in [2, 3]) {
-        await tester.pump(launchAnswerLimit);
-        await tester.tap(find.text('Try Again'));
-        await tester.pump();
-        expect(asked, expected);
-      }
+      await tester.pump(launchAnswerLimit);
+      await tester.tap(find.text('Try Again'));
+      await tester.pump();
+      expect(asked, 2);
+      expect(find.text('Product'), findsNothing);
+      await tester.pump(startupAuthTimeout);
+      await tester.pump();
+      expect(find.text('Product'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   });

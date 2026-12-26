@@ -13247,7 +13247,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'ชื่อผู้พูด ตรวจจับอัตโนมัติ';
 
   @override
-  String get paywallTrialSlideAskTitle => 'ถามได้ไม่จำกัด ในทุกการสนทนา';
+  String get paywallTrialSlideAskTitle => 'ถามได้ 1,000 คำถามต่อเดือน ในทุกการสนทนา';
 
   @override
   String get paywallTrialBubbleFollowUp => 'ร่างอีเมลติดตามผลจากการประชุมนี้';
@@ -13292,7 +13292,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get paywallTrialProofLabel => 'เสียงจากผู้ใช้';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'ถาม Omi ได้ 1,000 คำถามต่อเดือน';
 
   @override
   String get paywallTrialBilledMonthly => 'เรียกเก็บเงินรายเดือน';
@@ -17829,16 +17829,8 @@ class AppLocalizationsTh extends AppLocalizations {
   String get phoneHelpProBody => 'อัปเกรดเพื่อรับบทถอดความบนคลาวด์แบบเรียลไทม์และป้ายชื่อผู้พูดโดยไม่ต้องรอชาร์จ';
 
   @override
-  String get leadAgentTitle => 'เอเจนต์หลัก';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'แตะจี้แล้วพูดได้เลย $name จะรับสิ่งที่คุณพูดและตอบกลับในแชทของตัวเอง';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name ยังไม่ได้ตั้งค่าเสียง ให้คัดลอกคำสั่งนี้แล้ววางให้ $name สิ่งที่คุณพูดก่อนหน้านั้นจะรออยู่';
+    return '$name ยังไม่ได้ตั้งค่าเสียง คัดลอกพรอมป์ต์นี้แล้ววางให้ $name เพื่อให้ตอบปุ่มบนเพนดันต์ของคุณได้';
   }
 
   @override
@@ -17875,57 +17867,56 @@ class AppLocalizationsTh extends AppLocalizations {
   String get personaSourcesTitle => 'ให้เพอร์โซนาของคุณใช้ข้อมูลส่วนตัวไหม';
 
   @override
-  String get personaSourcesPublishTitle => 'ทำให้เพอร์โซนาของคุณเป็นสาธารณะไหม';
+  String get personaSourcesPublishTitle => 'ทำให้เพอร์โซนาของคุณเป็นแบบสาธารณะไหม';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” เป็นสาธารณะ ผู้ที่แชทกับมันจะได้เรียนรู้จากทุกอย่างที่มันใช้';
+    return '“$name” เป็นแบบสาธารณะ ผู้ที่แชทกับมันสามารถเรียนรู้จากทุกอย่างที่มันใช้';
   }
 
   @override
-  String get personaSourcesNow => 'ขณะนี้ สิ่งนั้นอาจรวมถึงความทรงจำส่วนตัวและบทสนทนาล่าสุดของคุณด้วย';
+  String get personaSourcesNow => 'ขณะนี้ข้อมูลดังกล่าวอาจรวมถึงความทรงจำส่วนตัวและบทสนทนาล่าสุดของคุณ';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'เมื่อ “$name” เป็นสาธารณะแล้ว ผู้ที่แชทกับมันจะได้เรียนรู้จากทุกอย่างที่มันใช้ โปรดเลือกว่าจะให้ใช้อะไร';
+    return 'เมื่อ “$name” เป็นแบบสาธารณะแล้ว ผู้ที่แชทกับมันจะเรียนรู้จากทุกอย่างที่มันใช้ได้ เลือกว่าจะให้เป็นอะไร';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'ใช้ข้อมูลสาธารณะเท่านั้น';
+  String get personaSourcesPublicOnly => 'ใช้เฉพาะข้อมูลสาธารณะ';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'มีเฉพาะความทรงจำที่ตั้งเป็นสาธารณะและโพสต์ X ที่เชื่อมต่อไว้ของคุณ Omi จะเขียนเพอร์โซนาและคำอธิบายของคุณใหม่ให้สอดคล้องกัน';
+      'เฉพาะความทรงจำที่ตั้งเป็นสาธารณะและโพสต์ X ที่เชื่อมต่อไว้ของคุณ Omi จะเขียนเพอร์โซนาและคำอธิบายของเพอร์โซนาใหม่ให้ตรงกัน';
 
   @override
   String get personaSourcesAllow => 'อนุญาตข้อมูลส่วนตัว';
 
   @override
   String get personaSourcesAllowDetail =>
-      'รวมถึงความทรงจำส่วนตัวและบทสนทนาล่าสุดของคุณด้วย ผู้อื่นอาจรู้ว่ามีอะไรอยู่ข้างใน';
+      'รวมถึงความทรงจำส่วนตัวและบทสนทนาล่าสุดของคุณด้วย ผู้อื่นอาจรู้ว่าในนั้นมีอะไร';
 
   @override
   String get personaSourcesLater =>
-      'จะไม่มีอะไรเปลี่ยนแปลงจนกว่าคุณจะเลือก คุณสามารถตอบหรือเปลี่ยนแปลงสิ่งนี้ได้ในการตั้งค่า ภายใต้ข้อมูลและความเป็นส่วนตัว';
+      'จะไม่มีอะไรเปลี่ยนแปลงจนกว่าคุณจะเลือก คุณสามารถตอบหรือเปลี่ยนแปลงได้ในการตั้งค่า ภายใต้ข้อมูลและความเป็นส่วนตัว';
 
   @override
-  String get personaSourcesChangeLater =>
-      'คุณสามารถเปลี่ยนแปลงสิ่งนี้ภายหลังได้ในการตั้งค่า ภายใต้ข้อมูลและความเป็นส่วนตัว';
+  String get personaSourcesChangeLater => 'คุณสามารถเปลี่ยนแปลงได้ภายหลังในการตั้งค่า ภายใต้ข้อมูลและความเป็นส่วนตัว';
 
   @override
   String get personaSourcesSavedPublicOnly => 'บันทึกแล้ว Omi กำลังเขียนเพอร์โซนาของคุณใหม่';
 
   @override
-  String get personaSourcesSavedAllowed => 'บันทึกแล้ว เพอร์โซนาของคุณใช้ข้อมูลส่วนตัวได้แล้ว';
+  String get personaSourcesSavedAllowed => 'บันทึกแล้ว เพอร์โซนาของคุณใช้ข้อมูลส่วนตัวได้';
 
   @override
   String get personaSourcesSetting => 'เพอร์โซนาสาธารณะ';
 
   @override
-  String get personaSourcesSettingDetail => 'สิ่งที่ผู้คนจะได้เรียนรู้จากเพอร์โซนาของคุณ';
+  String get personaSourcesSettingDetail => 'สิ่งที่ผู้อื่นเรียนรู้ได้จากเพอร์โซนาของคุณ';
 
   @override
-  String get personaSourcesStatePublicOnly => 'ใช้เฉพาะความทรงจำสาธารณะและโพสต์ X เท่านั้น';
+  String get personaSourcesStatePublicOnly => 'ใช้เฉพาะความทรงจำสาธารณะและโพสต์ X';
 
   @override
   String get personaSourcesStateAllowed => 'ใช้ความทรงจำส่วนตัวและบทสนทนาได้';
@@ -18236,4 +18227,68 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get waitingForSound => 'กำลังรอเสียง';
+
+  @override
+  String get pendantButtonTitle => 'ปุ่มเพนดันต์';
+
+  @override
+  String get pendantButtonOmi => 'Omi (ค่าเริ่มต้น)';
+
+  @override
+  String get pendantButtonOmiDetail => 'ตอบเมื่อคุณกดปุ่มบนเพนดันต์';
+
+  @override
+  String get pendantButtonLiveWebhook => 'สด · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'สด · กำลังฟัง';
+
+  @override
+  String get pendantButtonQueuing => 'พร้อม · จัดคิวออฟไลน์';
+
+  @override
+  String get pendantButtonNeedsSetup => 'ต้องตั้งค่าเสียง';
+
+  @override
+  String get pendantButtonSetUpAgent => 'ตั้งค่าเอเจนต์สำหรับเสียง…';
+
+  @override
+  String get pendantButtonSetUpHint => 'แตะเอเจนต์ในรายการนี้เพื่อเชื่อมต่อหรือคัดลอกพรอมป์ต์ตั้งค่าเสียงของเอเจนต์';
+
+  @override
+  String get pendantButtonSendTest => 'ส่งการทดสอบ';
+
+  @override
+  String get pendantButtonTestDelivered => 'ส่งถึงแล้ว';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'ส่งถึงแล้วใน $latencyMs มิลลิวินาที';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'ยังไม่ได้ตั้งค่ากล่องข้อความเสียง';
+
+  @override
+  String get pendantButtonTestNotListening => 'เอเจนต์ไม่ได้ฟังอยู่ในขณะนี้';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'บริการปลุกไม่พร้อมใช้งาน — ลองอีกครั้ง';
+
+  @override
+  String get pendantButtonTestTimeout => 'หมดเวลารอ Webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL ถูกปฏิเสธ';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook คืนค่า $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'ทดสอบบ่อยเกินไป รอหนึ่งนาทีแล้วลองอีกครั้ง';
+
+  @override
+  String get pendantButtonTestFailed => 'ส่งการทดสอบไม่สำเร็จ กรุณาลองอีกครั้ง';
 }

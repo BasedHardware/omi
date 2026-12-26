@@ -433,7 +433,10 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: Colors.white), child: _page(context));
+
+  Widget _page(BuildContext context) {
     final callbacks = SuperwallPaywallCallbacks(
       onPresent: _onPresent,
       onFinished: _onFinished,

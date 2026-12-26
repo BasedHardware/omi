@@ -13309,7 +13309,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Talernavn, automatisk gjenkjent';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Ubegrenset med spørsmål, på tvers av alle samtaler';
+  String get paywallTrialSlideAskTitle => '1 000 spørsmål i måneden, på tvers av alle samtaler';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Utkast til oppfølgings-e-post fra dette møtet.';
@@ -13354,7 +13354,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get paywallTrialProofLabel => 'Dette sier folk';
 
   @override
-  String get paywallTrialFeatureAsk => 'Ubegrenset Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 spørsmål til Omi i måneden';
 
   @override
   String get paywallTrialBilledMonthly => 'Faktureres månedlig';
@@ -17915,16 +17915,8 @@ class AppLocalizationsNo extends AppLocalizations {
   String get phoneHelpProBody => 'Oppgrader for sanntids skytranskripter og taleretiketter uten å vente på laderen.';
 
   @override
-  String get leadAgentTitle => 'Hovedagent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Trykk på anhenget ditt og snakk. $name mottar det du sier og svarer i sin egen chat.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name har ikke satt opp stemme ennå. Kopier denne prompten og lim den inn til $name. Alt du sier inntil da, settes på vent.';
+    return '$name har ikke satt opp stemme ennå. Kopier denne prompten og lim den inn til $name, slik at den kan svare på Pendant-knappen.';
   }
 
   @override
@@ -17958,37 +17950,37 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'La personaen din bruke private data?';
+  String get personaSourcesTitle => 'Vil du la personaen din bruke private data?';
 
   @override
-  String get personaSourcesPublishTitle => 'Gjør personaen din offentlig?';
+  String get personaSourcesPublishTitle => 'Vil du gjøre personaen din offentlig?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '«$name» er offentlig. Folk som chatter med den kan lære av alt den bruker.';
+    return '«$name» er offentlig. Personer som chatter med den kan lære av alt den bruker.';
   }
 
   @override
-  String get personaSourcesNow => 'Akkurat nå kan det inkludere dine private minner og nylige samtaler.';
+  String get personaSourcesNow => 'Akkurat nå kan det omfatte de private minnene dine og nylige samtaler.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Når «$name» er offentlig, kan folk som chatter med den lære av alt den bruker. Velg hva det skal være.';
+    return 'Når «$name» er offentlig, kan personer som chatter med den lære av alt den bruker. Velg hva det skal være.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Bruk kun offentlige data';
+  String get personaSourcesPublicOnly => 'Bruk bare offentlige data';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Kun minner som er satt til offentlig, og dine tilkoblede X-innlegg. Omi skriver om personaen din og beskrivelsen i tråd med dette.';
+      'Bare minner som er satt til offentlig og dine tilkoblede X-innlegg. Omi skriver om personaen din og beskrivelsen deretter.';
 
   @override
   String get personaSourcesAllow => 'Tillat private data';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Også dine private minner og nylige samtaler. Andre kan finne ut hva som ligger i dem.';
+      'Også de private minnene dine og nylige samtaler. Andre personer kan finne ut hva som er i dem.';
 
   @override
   String get personaSourcesLater =>
@@ -18007,10 +17999,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get personaSourcesSetting => 'Offentlig persona';
 
   @override
-  String get personaSourcesSettingDetail => 'Hva folk kan lære av personaen din';
+  String get personaSourcesSettingDetail => 'Hva personer kan lære av personaen din';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Bruker kun offentlige minner og X-innlegg';
+  String get personaSourcesStatePublicOnly => 'Bruker bare offentlige minner og X-innlegg';
 
   @override
   String get personaSourcesStateAllowed => 'Kan bruke private minner og samtaler';
@@ -18321,4 +18313,69 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Venter på lyd';
+
+  @override
+  String get pendantButtonTitle => 'Pendant-knappen';
+
+  @override
+  String get pendantButtonOmi => 'Omi (standard)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Svarer når du trykker på Pendant-knappen';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Lytter';
+
+  @override
+  String get pendantButtonQueuing => 'Klar · Setter i kø frakoblet';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Krever stemmeoppsett';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Sett opp en agent for stemme…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Trykk på en agent i denne listen for å koble den til, eller kopier prompten for stemmeoppsett.';
+
+  @override
+  String get pendantButtonSendTest => 'Send test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Levert';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Levert på $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Stemmeinnboksen er ikke satt opp ennå';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agenten lytter ikke akkurat nå';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Vekketjenesten er utilgjengelig — prøv igjen';
+
+  @override
+  String get pendantButtonTestTimeout => 'Tidsavbrudd ved venting på webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook-URL-en ble avvist';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook returnerte $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'For mange tester. Vent ett minutt og prøv igjen.';
+
+  @override
+  String get pendantButtonTestFailed => 'Kunne ikke sende testen. Prøv igjen.';
 }

@@ -32,6 +32,7 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/remote_copy/remote_copy_store.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
@@ -115,8 +116,6 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/auth_service.dart';
-import 'package:omi/ui/omi_theme.dart';
-import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/notifications/action_item_notification_handler.dart';
 import 'package:omi/services/notifications/chat_answer_notification_handler.dart';
@@ -142,6 +141,7 @@ import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
 import 'package:omi/services/billing/superwall_session.dart';
+import 'package:omi/services/experiments/adaptive_panes_gate.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 
 /// Firebase parameters for the current flavor, resolved identically in every engine.
@@ -344,6 +344,7 @@ Future _init() async {
   SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
   ExperimentalDesign.start();
+  AdaptivePanesGate.start();
   // The saved copy overrides now; the account's payload once the flag snapshot answers.
   if (!PhysicalQualification.enabled) RemoteCopyStore.start();
   // Persisted override must be live before auth resolution and product traffic.
@@ -431,6 +432,7 @@ Future _init() async {
     SharedPreferencesUtil().onboardingCompleted = true;
   }
 
+  final waiting = Stopwatch()..start();
   bool isAuth = await PhysicalQualification.startupStage(
     'resolve_auth',
     () => launch.run(() => resolveStartupAuth(() => AuthService.instance.getIdToken())),
@@ -454,7 +456,9 @@ Future _init() async {
     if (bootstrapUser != null && !bootstrapUser.isAnonymous) {
       await PhysicalQualification.startupStage(
         'bind_owner',
-        () => launch.run(() => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid)),
+        // The wait has its own screen; a slow answer must not hold the start all the same.
+        () => launch.run(() => AccountCutoverRuntime.instance
+            .bindAuthenticatedOwner(bootstrapUser.uid, waitAtMost: startupTimeLeft(waiting))),
       );
     }
   }
@@ -524,9 +528,7 @@ Future<void> _startOnce({required bool forceFull}) async {
       if (BootRecovery.safeModeActive) {
         await BootJournal.instance.record('safe_boot', 'begin');
         await BootJournal.instance.record('full_startup', 'paused');
-        try {
-          AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': recovery.failingStage});
-        } catch (_) {}
+        await recovery.recoveryEntered(recovery.failingStage);
         await BootJournal.instance.record('safe_boot', 'completed');
         await BootJournal.instance.record('boot', 'completed');
         runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
@@ -537,6 +539,9 @@ Future<void> _startOnce({required bool forceFull}) async {
     if (!PhysicalQualification.enabled) {
       await recovery!.fullBootSucceeded();
       await BootJournal.instance.record('boot', 'completed');
+      await recovery.reportRecovery(
+        (stage) => AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': stage}),
+      );
     }
   } catch (error, stack) {
     if (!PhysicalQualification.enabled) await BootJournal.instance.record('boot', 'interrupted');
@@ -564,9 +569,7 @@ Future<void> _startOnce({required bool forceFull}) async {
           BootRecovery.safeModeActive = true;
           await BootJournal.instance.record('safe_boot', 'begin');
           await BootJournal.instance.record('full_startup', 'paused');
-          try {
-            AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': stage});
-          } catch (_) {}
+          await recovery.recoveryEntered(stage);
           await BootJournal.instance.record('safe_boot', 'completed');
           await BootJournal.instance.record('boot', 'completed');
           runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
@@ -635,6 +638,12 @@ final _preparedUpdates = PatchUpdates.prepare(
   onError: (error) => Logger.warning('Patch check failed: ${error.runtimeType}'),
 );
 
+/// The account check when the app comes back on screen. It replaces one that is still running, so it needs the same
+/// limit: without it, coming back during a slow start keeps Home closed until the request gives up.
+@visibleForTesting
+Future<void> checkAccountOnReturn(String? uid) =>
+    AccountCutoverRuntime.instance.bindAuthenticatedOwner(uid, waitAtMost: startupAuthTimeout);
+
 class MyApp extends StatefulWidget {
   const MyApp({super.key});
 
@@ -675,6 +684,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
   final ScreenContextObserver _screenContext = ScreenContextObserver();
+  final OmiPanesController _panes = OmiPanesController();
 
   @override
   void initState() {
@@ -746,7 +756,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     // legacy/allow projection cannot admit one offline upload.
     final resumeUser = FirebaseAuth.instance.currentUser;
     final resumeOwner = (resumeUser != null && !resumeUser.isAnonymous) ? resumeUser.uid : null;
-    await AccountCutoverRuntime.instance.bindAuthenticatedOwner(resumeOwner);
+    await checkAccountOnReturn(resumeOwner);
     SyncReconciler.instance.onForeground();
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }
@@ -830,7 +840,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             debugShowCheckedModeBanner: F.env == Environment.dev,
             title: F.title,
             navigatorKey: MyApp.navigatorKey,
-            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
+            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext, _panes],
             locale: context.watch<LocaleProvider>().locale,
             localizationsDelegates: const [
               RemoteCopyLocalizationsDelegate(),
@@ -853,7 +863,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                     : appearance.fresh
                         ? OmiFresh.systemBars
                         : SystemUiOverlayStyle.dark,
-                child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
+                child: OmiPanes(
+                  controller: _panes,
+                  enabled: AdaptivePanesGate.enabled,
+                  child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
+                ),
               );
               final guidedContent = BluetoothGuidanceListener(child: content);
               return PrimaryLanguageSync(
@@ -866,11 +880,17 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 ),
               );
             },
-            home: TalkerWrapper(
-              talker: Logger.instance.talker,
-              options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
-              child: const AppShell(),
-            ),
+            // The first route is one of ours, not `home:`, so Home can stand beside another page.
+            onGenerateRoute: (settings) => settings.name == Navigator.defaultRouteName
+                ? omiPageRoute<void>(
+                    settings: settings,
+                    builder: (_) => TalkerWrapper(
+                      talker: Logger.instance.talker,
+                      options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
+                      child: const AppShell(),
+                    ),
+                  )
+                : null,
           ),
         );
       },

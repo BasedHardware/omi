@@ -13215,7 +13215,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'שמות דוברים, מזוהים אוטומטית';
 
   @override
-  String get paywallTrialSlideAskTitle => 'שאלות ללא הגבלה, בכל שיחה';
+  String get paywallTrialSlideAskTitle => '1,000 שאלות בחודש, על כל השיחות';
 
   @override
   String get paywallTrialBubbleFollowUp => 'נסח אימייל מעקב מהפגישה הזו.';
@@ -13260,7 +13260,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get paywallTrialProofLabel => 'מה אנשים אומרים';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1,000 שאלות ל-Omi בחודש';
 
   @override
   String get paywallTrialBilledMonthly => 'חיוב חודשי';
@@ -17774,16 +17774,8 @@ class AppLocalizationsHe extends AppLocalizations {
   String get phoneHelpProBody => 'שדרג לקבלת תמלולי ענן בזמן אמת ותוויות דובר, בלי לחכות למטען.';
 
   @override
-  String get leadAgentTitle => 'סוכן ראשי';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'הקש על התליון ודבר. $name מקבל את מה שאתה אומר ועונה בצ\'אט משלו.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name עדיין לא הגדיר קול. העתק את הפרומפט הזה והדבק אותו אל $name. כל מה שתגיד לפני כן ימתין לו.';
+    return '$name עדיין לא הגדיר קול. העתק את הפרומפט הזה והדבק אותו אל $name כדי שיוכל לענות לכפתור בתליון שלך.';
   }
 
   @override
@@ -17824,15 +17816,15 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '„$name“ ציבורית. אנשים שמשוחחים איתה יכולים ללמוד מכל מה שהיא עושה בו שימוש.';
+    return '“$name” ציבורית. אנשים שמשוחחים איתה יכולים ללמוד מכל דבר שבו היא משתמשת.';
   }
 
   @override
-  String get personaSourcesNow => 'כרגע זה עשוי לכלול את הזיכרונות הפרטיים והשיחות האחרונות שלך.';
+  String get personaSourcesNow => 'כרגע זה יכול לכלול את הזיכרונות הפרטיים והשיחות האחרונות שלך.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'לאחר ש„$name“ תהיה ציבורית, אנשים שמשוחחים איתה יוכלו ללמוד מכל מה שהיא עושה בו שימוש. בחר מה זה יהיה.';
+    return 'ברגע ש“$name” תהפוך לציבורית, אנשים שמשוחחים איתה יוכלו ללמוד מכל דבר שבו היא משתמשת. בחר מה זה יהיה.';
   }
 
   @override
@@ -17840,10 +17832,10 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'רק זיכרונות שהוגדרו כציבוריים והפוסטים המקושרים שלך ב-X. Omi כותב מחדש את הפרסונה שלך ואת התיאור שלה בהתאם.';
+      'רק זיכרונות שהוגדרו כציבוריים והפוסטים המחוברים שלך ב-X. Omi כותב מחדש את הפרסונה שלך ואת התיאור שלה כך שיתאימו.';
 
   @override
-  String get personaSourcesAllow => 'אישור נתונים פרטיים';
+  String get personaSourcesAllow => 'לאפשר נתונים פרטיים';
 
   @override
   String get personaSourcesAllowDetail =>
@@ -17868,13 +17860,13 @@ class AppLocalizationsHe extends AppLocalizations {
   String get personaSourcesSettingDetail => 'מה אנשים יכולים ללמוד מהפרסונה שלך';
 
   @override
-  String get personaSourcesStatePublicOnly => 'משתמשת רק בזיכרונות ציבוריים ובפוסטים ב-X';
+  String get personaSourcesStatePublicOnly => 'משתמשת רק בזיכרונות ציבוריים ופוסטים ב-X';
 
   @override
   String get personaSourcesStateAllowed => 'יכולה להשתמש בזיכרונות פרטיים ובשיחות';
 
   @override
-  String get personaSourcesStateUnanswered => 'הבחירה טרם נעשתה. יכולה להשתמש בשיחות אחרונות';
+  String get personaSourcesStateUnanswered => 'טרם נבחר. יכולה להשתמש בשיחות אחרונות';
 
   @override
   String get freshNoOmiGetOne => 'אין לכם Omi? השיגו אחד';
@@ -18178,4 +18170,68 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get waitingForSound => 'ממתין לצליל';
+
+  @override
+  String get pendantButtonTitle => 'כפתור התליון';
+
+  @override
+  String get pendantButtonOmi => 'Omi (ברירת מחדל)';
+
+  @override
+  String get pendantButtonOmiDetail => 'עונה לכפתור בתליון שלך';
+
+  @override
+  String get pendantButtonLiveWebhook => 'פעיל · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'חי · מקשיב';
+
+  @override
+  String get pendantButtonQueuing => 'מוכן · בתור במצב אופליין';
+
+  @override
+  String get pendantButtonNeedsSetup => 'נדרשת הגדרת קול';
+
+  @override
+  String get pendantButtonSetUpAgent => 'הגדר סוכן לקול…';
+
+  @override
+  String get pendantButtonSetUpHint => 'הקש על סוכן ברשימה הזאת כדי לחבר אותו או להעתיק את פרומפט הגדרת הקול שלו.';
+
+  @override
+  String get pendantButtonSendTest => 'שלח בדיקה';
+
+  @override
+  String get pendantButtonTestDelivered => 'נמסר';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'נמסר תוך $latencyMs מילישניות';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'תיבת הקול טרם הוגדרה';
+
+  @override
+  String get pendantButtonTestNotListening => 'הסוכן לא מקשיב כרגע';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'שירות ההפעלה לא זמין — נסה שוב';
+
+  @override
+  String get pendantButtonTestTimeout => 'פג הזמן שהוקצב להמתנה ל־Webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL נדחתה';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook החזיר $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'יותר מדי בדיקות. המתן דקה ונסה שוב.';
+
+  @override
+  String get pendantButtonTestFailed => 'לא ניתן היה לשלוח את הבדיקה. נסה שוב.';
 }

@@ -13307,7 +13307,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'نام سخنرانان، به صورت خودکار شناسایی می‌شوند';
 
   @override
-  String get paywallTrialSlideAskTitle => 'سوالات Unlimited، در هر مکالمه';
+  String get paywallTrialSlideAskTitle => '1,000 پرسش در ماه، درباره همه مکالمه‌ها';
 
   @override
   String get paywallTrialBubbleFollowUp => 'یک ایمیل پیگیری از این جلسه تهیه کنید.';
@@ -13352,7 +13352,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialProofLabel => 'مردم چه می‌گویند';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1,000 پرسش از Omi در ماه';
 
   @override
   String get paywallTrialBilledMonthly => 'صورت‌حساب ماهانه';
@@ -17909,16 +17909,8 @@ class AppLocalizationsFa extends AppLocalizations {
       'برای متن‌های مکالمه ابری بلادرنگ و برچسب‌های گوینده، بدون انتظار برای شارژر، ارتقا دهید.';
 
   @override
-  String get leadAgentTitle => 'ایجنت اصلی';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'آویز خود را لمس کنید و صحبت کنید. $name آنچه می‌گویید را دریافت می‌کند و در چت خودش پاسخ می‌دهد.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name هنوز صدا را راه‌اندازی نکرده است. این پرامپت را کپی کنید و برای $name پیست کنید. هرچه پیش از آن بگویید، در انتظار می‌ماند.';
+    return '$name هنوز صدا را راه‌اندازی نکرده است. این پرامپت را کپی کنید و به $name بچسبانید تا بتواند به دکمه آویز شما پاسخ دهد.';
   }
 
   @override
@@ -17952,56 +17944,56 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'به شخصیت خود اجازه استفاده از داده‌های خصوصی می‌دهید؟';
+  String get personaSourcesTitle => 'اجازه می‌دهید پرسونای شما از داده‌های خصوصی استفاده کند؟';
 
   @override
-  String get personaSourcesPublishTitle => 'شخصیت خود را عمومی می‌کنید؟';
+  String get personaSourcesPublishTitle => 'پرسونای خود را عمومی کنید؟';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '«$name» عمومی است. افرادی که با آن گفتگو می‌کنند می‌توانند از هر چیزی که استفاده می‌کند یاد بگیرند.';
+    return '«$name» عمومی است. هر کسی که با آن گفتگو می‌کند می‌تواند از هر چیزی که استفاده می‌کند بیاموزد.';
   }
 
   @override
-  String get personaSourcesNow => 'در حال حاضر، این می‌تواند شامل خاطرات خصوصی و گفتگوهای اخیر شما باشد.';
+  String get personaSourcesNow => 'در حال حاضر این می‌تواند شامل خاطرات خصوصی و گفتگوهای اخیر شما باشد.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'وقتی «$name» عمومی شود، افرادی که با آن گفتگو می‌کنند می‌توانند از هر چیزی که استفاده می‌کند یاد بگیرند. انتخاب کنید این چیست.';
+    return 'پس از آنکه «$name» عمومی شود، هر کسی که با آن گفتگو می‌کند می‌تواند از هر چیزی که استفاده می‌کند بیاموزد. انتخاب کنید که چه چیزی باشد.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'فقط از داده‌های عمومی استفاده شود';
+  String get personaSourcesPublicOnly => 'استفاده فقط از داده‌های عمومی';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'فقط خاطراتی که عمومی تنظیم شده‌اند و پست‌های X متصل شما. Omi شخصیت شما و توضیحات آن را متناسب با این انتخاب بازنویسی می‌کند.';
+      'فقط خاطراتی که عمومی تنظیم شده‌اند و پست‌های X متصل شما. Omi پرسونای شما و توضیح آن را مطابق با آن بازنویسی می‌کند.';
 
   @override
-  String get personaSourcesAllow => 'اجازه داده‌های خصوصی';
+  String get personaSourcesAllow => 'اجازه استفاده از داده‌های خصوصی';
 
   @override
   String get personaSourcesAllowDetail =>
-      'همچنین خاطرات خصوصی و گفتگوهای اخیر شما. دیگران ممکن است از محتوای آن‌ها باخبر شوند.';
+      'همچنین خاطرات خصوصی و گفتگوهای اخیر شما. افراد دیگر ممکن است متوجه محتوای آن‌ها شوند.';
 
   @override
   String get personaSourcesLater =>
-      'تا زمانی که انتخاب نکنید، چیزی تغییر نمی‌کند. می‌توانید پاسخ دهید یا آن را در تنظیمات، در بخش «داده‌ها و حریم خصوصی» تغییر دهید.';
+      'تا وقتی انتخاب نکنید چیزی تغییر نمی‌کند. می‌توانید در تنظیمات، زیر داده‌ها و حریم خصوصی، پاسخ دهید یا آن را تغییر دهید.';
 
   @override
-  String get personaSourcesChangeLater => 'می‌توانید بعداً آن را در تنظیمات، در بخش «داده‌ها و حریم خصوصی» تغییر دهید.';
+  String get personaSourcesChangeLater => 'می‌توانید بعداً آن را در تنظیمات، زیر داده‌ها و حریم خصوصی تغییر دهید.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'ذخیره شد. Omi در حال بازنویسی شخصیت شماست.';
+  String get personaSourcesSavedPublicOnly => 'ذخیره شد. Omi در حال بازنویسی پرسونای شماست.';
 
   @override
-  String get personaSourcesSavedAllowed => 'ذخیره شد. شخصیت شما می‌تواند از داده‌های خصوصی استفاده کند.';
+  String get personaSourcesSavedAllowed => 'ذخیره شد. پرسونای شما می‌تواند از داده‌های خصوصی استفاده کند.';
 
   @override
-  String get personaSourcesSetting => 'شخصیت عمومی';
+  String get personaSourcesSetting => 'پرسونای عمومی';
 
   @override
-  String get personaSourcesSettingDetail => 'افراد چه چیزهایی می‌توانند از شخصیت شما یاد بگیرند';
+  String get personaSourcesSettingDetail => 'افراد چه چیزی می‌توانند از پرسونای شما بیاموزند';
 
   @override
   String get personaSourcesStatePublicOnly => 'فقط از خاطرات عمومی و پست‌های X استفاده می‌کند';
@@ -18315,4 +18307,69 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get waitingForSound => 'در انتظار صدا';
+
+  @override
+  String get pendantButtonTitle => 'دکمه آویز';
+
+  @override
+  String get pendantButtonOmi => 'Omi (پیش‌فرض)';
+
+  @override
+  String get pendantButtonOmiDetail => 'به دکمه آویز شما پاسخ می‌دهد';
+
+  @override
+  String get pendantButtonLiveWebhook => 'زنده · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'زنده · در حال گوش دادن';
+
+  @override
+  String get pendantButtonQueuing => 'آماده · در صف آفلاین';
+
+  @override
+  String get pendantButtonNeedsSetup => 'نیاز به راه‌اندازی صدا دارد';
+
+  @override
+  String get pendantButtonSetUpAgent => 'راه‌اندازی یک ایجنت برای صدا…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'برای اتصال آن یا کپی پرامپت راه‌اندازی صدایش، روی یکی از ایجنت‌ها در این فهرست ضربه بزنید.';
+
+  @override
+  String get pendantButtonSendTest => 'ارسال تست';
+
+  @override
+  String get pendantButtonTestDelivered => 'تحویل داده شد';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'در $latencyMs میلی‌ثانیه تحویل شد';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'صندوق ورودی صدا هنوز پیکربندی نشده است';
+
+  @override
+  String get pendantButtonTestNotListening => 'ایجنت در حال حاضر گوش نمی‌دهد';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'سرویس بیدار کردن در دسترس نیست — دوباره تلاش کنید';
+
+  @override
+  String get pendantButtonTestTimeout => 'مهلت انتظار برای Webhook تمام شد';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL رد شد';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook کد $code را برگرداند';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'تست‌های زیادی ارسال شده است. یک دقیقه صبر کنید و دوباره تلاش کنید.';
+
+  @override
+  String get pendantButtonTestFailed => 'ارسال تست انجام نشد. دوباره تلاش کنید.';
 }

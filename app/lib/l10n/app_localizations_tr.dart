@@ -13324,7 +13324,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Konuşmacı adları, otomatik olarak algılanır';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Her konuşmada sınırsız soru';
+  String get paywallTrialSlideAskTitle => 'Tüm konuşmalarda ayda 1.000 soru';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Bu toplantıdan bir takip e-postası taslağı oluştur.';
@@ -13369,7 +13369,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialProofLabel => 'İnsanlar ne diyor';
 
   @override
-  String get paywallTrialFeatureAsk => 'Sınırsız Ask Omi';
+  String get paywallTrialFeatureAsk => 'Omi\'ye ayda 1.000 soru';
 
   @override
   String get paywallTrialBilledMonthly => 'Aylık faturalandırılır';
@@ -17933,16 +17933,8 @@ class AppLocalizationsTr extends AppLocalizations {
       'Şarj aletini beklemeden gerçek zamanlı bulut transkriptleri ve konuşmacı etiketleri için yükseltin.';
 
   @override
-  String get leadAgentTitle => 'Lider Ajan';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Kolyenize dokunun ve konuşun. $name söylediklerinizi alır ve kendi sohbetinde yanıtlar.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name henüz sesi kurmadı. Bu istemi kopyalayın ve şuraya yapıştırın: $name. O zamana kadar söyledikleriniz onu bekler.';
+    return '$name henüz ses kurulumu yapmadı. Bu istemi kopyalayıp $name adlı ajana yapıştırın; böylece kolye düğmenizi yanıtlayabilir.';
   }
 
   @override
@@ -17976,14 +17968,14 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Personanız özel verileri kullanabilsin mi?';
+  String get personaSourcesTitle => 'Personanız özel verileri kullansın mı?';
 
   @override
-  String get personaSourcesPublishTitle => 'Personanız herkese açık olsun mu?';
+  String get personaSourcesPublishTitle => 'Personanız herkese açık yapılsın mı?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” herkese açık. Onunla sohbet eden kişiler, onun kullandığı her şeyden öğrenebilir.';
+    return '“$name” herkese açık. Onunla sohbet eden kişiler, kullandığı her şeyden öğrenebilir.';
   }
 
   @override
@@ -17991,7 +17983,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String personaSourcesPublishBody(String name) {
-    return '“$name” herkese açık olduğunda, onunla sohbet eden kişiler onun kullandığı her şeyden öğrenebilir. Ne olacağını siz seçin.';
+    return '“$name” herkese açık olduğunda, onunla sohbet eden kişiler kullandığı her şeyden öğrenebilir. Bunun ne olacağını seçin.';
   }
 
   @override
@@ -17999,24 +17991,25 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Yalnızca herkese açık olarak ayarlanmış anılar ve bağlı X gönderileriniz. Omi, personanızı ve açıklamasını buna uyacak şekilde yeniden yazar.';
+      'Yalnızca herkese açık olarak ayarlanmış anılar ve bağlantılı X gönderileriniz. Omi, personanızı ve açıklamasını buna göre yeniden yazar.';
 
   @override
   String get personaSourcesAllow => 'Özel Verilere İzin Ver';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Ayrıca özel anılarınız ve son konuşmalarınız. Başkaları içindekileri öğrenebilir.';
+      'Ayrıca özel anılarınız ve son konuşmalarınız. Başkaları bunların içinde ne olduğunu öğrenebilir.';
 
   @override
   String get personaSourcesLater =>
-      'Siz seçene kadar hiçbir şey değişmez. Bunu Ayarlar\'da, Veri ve Gizlilik altında yanıtlayabilir veya değiştirebilirsiniz.';
+      'Siz seçene kadar hiçbir şey değişmez. Bunu Ayarlar\'da, Veri ve Gizlilik bölümünden yanıtlayabilir veya değiştirebilirsiniz.';
 
   @override
-  String get personaSourcesChangeLater => 'Bunu daha sonra Ayarlar\'da, Veri ve Gizlilik altında değiştirebilirsiniz.';
+  String get personaSourcesChangeLater =>
+      'Bunu daha sonra Ayarlar\'da, Veri ve Gizlilik bölümünden değiştirebilirsiniz.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Kaydedildi. Omi personanızı yeniden yazıyor.';
+  String get personaSourcesSavedPublicOnly => 'Kaydedildi. Omi Personanızı yeniden yazıyor.';
 
   @override
   String get personaSourcesSavedAllowed => 'Kaydedildi. Personanız özel verileri kullanabilir.';
@@ -18025,7 +18018,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get personaSourcesSetting => 'Herkese Açık Persona';
 
   @override
-  String get personaSourcesSettingDetail => 'Kişilerin personanızdan öğrenebilecekleri';
+  String get personaSourcesSettingDetail => 'İnsanlar Personanızdan ne öğrenebilir';
 
   @override
   String get personaSourcesStatePublicOnly => 'Yalnızca herkese açık anıları ve X gönderilerini kullanır';
@@ -18339,4 +18332,69 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Ses bekleniyor';
+
+  @override
+  String get pendantButtonTitle => 'Kolye Düğmesi';
+
+  @override
+  String get pendantButtonOmi => 'Omi (Varsayılan)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Kolye düğmenizi yanıtlar';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Canlı · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Canlı · Dinliyor';
+
+  @override
+  String get pendantButtonQueuing => 'Hazır · Çevrimdışı kuyrukta';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Ses kurulumu gerekiyor';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Ses için bir ajan kurun…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Bağlamak veya ses kurulum istemini kopyalamak için bu listede bir ajana dokunun.';
+
+  @override
+  String get pendantButtonSendTest => 'Test Gönder';
+
+  @override
+  String get pendantButtonTestDelivered => 'İletildi';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '$latencyMs ms içinde iletildi';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Ses gelen kutusu henüz ayarlanmadı';
+
+  @override
+  String get pendantButtonTestNotListening => 'Ajan şu anda dinlemiyor';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Uyandırma hizmeti kullanılamıyor — tekrar deneyin';
+
+  @override
+  String get pendantButtonTestTimeout => 'Webhook beklenirken zaman aşımı oluştu';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL\'si reddedildi';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook $code döndürdü';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Çok fazla test yapıldı. Bir dakika bekleyip tekrar deneyin.';
+
+  @override
+  String get pendantButtonTestFailed => 'Test gönderilemedi. Tekrar deneyin.';
 }

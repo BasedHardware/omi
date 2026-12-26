@@ -13354,7 +13354,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Имена говорящих, определяются автоматически';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Безлимитные вопросы в каждом разговоре';
+  String get paywallTrialSlideAskTitle => '1 000 вопросов в месяц по всем разговорам';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Напишите письмо с итогами этой встречи.';
@@ -13400,7 +13400,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get paywallTrialProofLabel => 'Что говорят люди';
 
   @override
-  String get paywallTrialFeatureAsk => 'Безлимитный Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 вопросов к Omi в месяц';
 
   @override
   String get paywallTrialBilledMonthly => 'Оплата ежемесячно';
@@ -17971,16 +17971,8 @@ class AppLocalizationsRu extends AppLocalizations {
       'Улучшите тариф для облачных расшифровок в реальном времени и меток спикеров — без ожидания зарядки.';
 
   @override
-  String get leadAgentTitle => 'Главный агент';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Коснитесь кулона и говорите. $name получает то, что вы говорите, и отвечает в собственном чате.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return 'Голос для $name ещё не настроен. Скопируйте этот запрос и вставьте его в чат с $name. Всё, что вы скажете до этого, будет ждать.';
+    return 'У $name ещё не настроен голос. Скопируйте этот промпт и отправьте его $name, чтобы агент мог отвечать на кнопку Pendant.';
   }
 
   @override
@@ -18017,19 +18009,19 @@ class AppLocalizationsRu extends AppLocalizations {
   String get personaSourcesTitle => 'Разрешить вашей персоне использовать приватные данные?';
 
   @override
-  String get personaSourcesPublishTitle => 'Сделать вашу персону общедоступной?';
+  String get personaSourcesPublishTitle => 'Сделать вашу персону публичной?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '«$name» общедоступна. Люди, которые с ней общаются, могут учиться на всём, что она использует.';
+    return '«$name» публична. Люди, которые общаются с ней, могут учиться на всём, что она использует.';
   }
 
   @override
-  String get personaSourcesNow => 'Сейчас сюда могут входить ваши приватные воспоминания и недавние разговоры.';
+  String get personaSourcesNow => 'Сейчас в это могут входить ваши приватные воспоминания и недавние разговоры.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Когда «$name» станет общедоступной, люди, которые с ней общаются, смогут учиться на всём, что она использует. Выберите, что это будет.';
+    return 'Когда «$name» станет публичной, люди, которые общаются с ней, смогут учиться на всём, что она использует. Выберите, что именно она будет использовать.';
   }
 
   @override
@@ -18037,7 +18029,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Только воспоминания, отмеченные как публичные, и ваши подключённые посты в X. Omi перепишет вашу персону и её описание в соответствии с этим.';
+      'Только воспоминания, отмеченные как публичные, и ваши подключённые посты в X. Omi соответствующим образом перепишет вашу персону и её описание.';
 
   @override
   String get personaSourcesAllow => 'Разрешить приватные данные';
@@ -18380,4 +18372,69 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Ожидание звука';
+
+  @override
+  String get pendantButtonTitle => 'Кнопка Pendant';
+
+  @override
+  String get pendantButtonOmi => 'Omi (по умолчанию)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Отвечает на кнопку Pendant';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Онлайн · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Онлайн · Слушает';
+
+  @override
+  String get pendantButtonQueuing => 'Готов · Очередь офлайн';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Нужна настройка голоса';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Настроить агента для голоса…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Нажмите на агента в этом списке, чтобы подключить его или скопировать его промпт настройки голоса.';
+
+  @override
+  String get pendantButtonSendTest => 'Отправить тест';
+
+  @override
+  String get pendantButtonTestDelivered => 'Доставлено';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Доставлено за $latencyMs мс';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Голосовой почтовый ящик ещё не настроен';
+
+  @override
+  String get pendantButtonTestNotListening => 'Агент сейчас не слушает';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Сервис пробуждения недоступен — попробуйте снова';
+
+  @override
+  String get pendantButtonTestTimeout => 'Истекло время ожидания webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL отклонён';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook вернул $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Слишком много тестов. Подождите минуту и попробуйте снова.';
+
+  @override
+  String get pendantButtonTestFailed => 'Не удалось отправить тест. Попробуйте снова.';
 }

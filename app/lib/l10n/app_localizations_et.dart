@@ -13306,7 +13306,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Kõnelejate nimed, tuvastatud automaatselt';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Piiramatult küsimusi, igas vestluses';
+  String get paywallTrialSlideAskTitle => '1000 küsimust kuus, kõigi vestluste kohta';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Koosta sellelt koosolekult järelmeil.';
@@ -13351,7 +13351,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialProofLabel => 'Mida inimesed ütlevad';
 
   @override
-  String get paywallTrialFeatureAsk => 'Piiramatu Ask Omi';
+  String get paywallTrialFeatureAsk => '1000 küsimust Omile kuus';
 
   @override
   String get paywallTrialBilledMonthly => 'Arveldatakse igakuiselt';
@@ -17917,16 +17917,8 @@ class AppLocalizationsEt extends AppLocalizations {
       'Täiendage, et saada reaalajas pilves transkriptsioone ja kõnelejate silte ilma laadija ootamiseta.';
 
   @override
-  String get leadAgentTitle => 'Peamine agent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Puudutage oma ripatsit ja rääkige. $name kuuleb, mida te ütlete, ja vastab oma vestluses.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name ei ole veel häält seadistanud. Kopeerige see käsk ja kleepige see agendile $name. Kõik, mida enne seda ütlete, jääb ootama.';
+    return '$name pole veel häält seadistanud. Kopeerige see käsk ja kleepige see $name juurde, et see saaks vastata teie ripatsi nupule.';
   }
 
   @override
@@ -17960,10 +17952,10 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Kas teie persona võib kasutada privaatseid andmeid?';
+  String get personaSourcesTitle => 'Kas lubada teie isiksusel kasutada privaatseid andmeid?';
 
   @override
-  String get personaSourcesPublishTitle => 'Kas muuta oma persona avalikuks?';
+  String get personaSourcesPublishTitle => 'Kas muuta teie isiksus avalikuks?';
 
   @override
   String personaSourcesPublicBody(String name) {
@@ -17983,42 +17975,42 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Ainult avalikuks määratud mälestused ja teie ühendatud X-postitused. Omi kirjutab teie persona ja selle kirjelduse vastavalt ümber.';
+      'Ainult avalikuks määratud mälestused ja teie ühendatud X-postitused. Omi kirjutab teie isiksuse ja selle kirjelduse vastavalt ümber.';
 
   @override
-  String get personaSourcesAllow => 'Luba privaatseid andmeid';
+  String get personaSourcesAllow => 'Luba privaatsed andmed';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Ka teie privaatmälestused ja hiljutised vestlused. Teised inimesed võivad teada saada, mis neis on.';
+      'Ka teie privaatsed mälestused ja hiljutised vestlused. Teised inimesed võivad teada saada, mis neis on.';
 
   @override
   String get personaSourcesLater =>
-      'Midagi ei muutu, enne kui te valite. Saate vastata või seda muuta seadetes, jaotises Andmed ja privaatsus.';
+      'Enne valimist ei muutu midagi. Võite vastata või seda muuta seadetes, jaotises Andmed ja privaatsus.';
 
   @override
   String get personaSourcesChangeLater => 'Saate seda hiljem muuta seadetes, jaotises Andmed ja privaatsus.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Salvestatud. Omi kirjutab teie persona ümber.';
+  String get personaSourcesSavedPublicOnly => 'Salvestatud. Omi kirjutab teie isiksuse ümber.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Salvestatud. Teie persona saab kasutada privaatseid andmeid.';
+  String get personaSourcesSavedAllowed => 'Salvestatud. Teie isiksus saab kasutada privaatseid andmeid.';
 
   @override
-  String get personaSourcesSetting => 'Avalik persona';
+  String get personaSourcesSetting => 'Avalik isiksus';
 
   @override
-  String get personaSourcesSettingDetail => 'Mida inimesed teie persona põhjal teada saavad';
+  String get personaSourcesSettingDetail => 'Mida inimesed saavad teie isiksusest õppida';
 
   @override
   String get personaSourcesStatePublicOnly => 'Kasutab ainult avalikke mälestusi ja X-postitusi';
 
   @override
-  String get personaSourcesStateAllowed => 'Saab kasutada privaatseid mälestusi ja vestlusi';
+  String get personaSourcesStateAllowed => 'Võib kasutada privaatseid mälestusi ja vestlusi';
 
   @override
-  String get personaSourcesStateUnanswered => 'Pole veel valitud. Saab kasutada hiljutisi vestlusi';
+  String get personaSourcesStateUnanswered => 'Pole veel valitud. Võib kasutada hiljutisi vestlusi';
 
   @override
   String get freshNoOmiGetOne => 'Pole veel Omit? Hangi endale';
@@ -18322,4 +18314,69 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Heli ootel';
+
+  @override
+  String get pendantButtonTitle => 'Ripatsi nupp';
+
+  @override
+  String get pendantButtonOmi => 'Omi (vaikimisi)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Vastab teie ripatsi nupule';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Otse · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Otse · Kuulab';
+
+  @override
+  String get pendantButtonQueuing => 'Valmis · Järjekorras võrguühenduseta';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Vajab häälseadistust';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Seadista agent hääle jaoks…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Puudutage selles loendis agenti, et see ühendada või kopeerida selle häälseadistuse käsk.';
+
+  @override
+  String get pendantButtonSendTest => 'Saada test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Toimetatud';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Toimetatud $latencyMs ms jooksul';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Häälepostkast pole veel seadistatud';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent ei kuula praegu';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Äratuseteenus pole saadaval — proovige uuesti';
+
+  @override
+  String get pendantButtonTestTimeout => 'Webhooki ootamine aegus';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhooki URL lükati tagasi';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook tagastas $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Liiga palju teste. Oodake minut ja proovige uuesti.';
+
+  @override
+  String get pendantButtonTestFailed => 'Testi ei õnnestunud saata. Proovige uuesti.';
 }

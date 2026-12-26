@@ -665,7 +665,7 @@ class _TranscriptionSettingsPageState extends State<TranscriptionSettingsPage> {
       }
 
       if (mounted) {
-        Navigator.of(context).pop();
+        omiPop(context);
       }
     } catch (e) {
       if (mounted) {

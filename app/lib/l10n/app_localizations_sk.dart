@@ -13307,7 +13307,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Mená rečníkov, detekované automaticky';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Neobmedzené otázky, naprieč každou konverzáciou';
+  String get paywallTrialSlideAskTitle => '1 000 otázok mesačne naprieč všetkými konverzáciami';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Navrhnite následný e-mail z tohto stretnutia.';
@@ -13352,7 +13352,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialProofLabel => 'Čo hovoria ľudia';
 
   @override
-  String get paywallTrialFeatureAsk => 'Neobmedzené Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 otázok pre Omi mesačne';
 
   @override
   String get paywallTrialBilledMonthly => 'Účtované mesačne';
@@ -17912,16 +17912,8 @@ class AppLocalizationsSk extends AppLocalizations {
       'Inovujte kvôli prepisom v cloude v reálnom čase a menovkám rečníkov bez čakania na nabíjačku.';
 
   @override
-  String get leadAgentTitle => 'Hlavný agent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Klepnite na prívesok a hovorte. $name prijíma to, čo hovoríte, a odpovedá vo vlastnom chate.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return 'Hlas pre $name ešte nie je nastavený. Skopírujte túto výzvu a prilepte ju do $name. Všetko, čo poviete dovtedy, počká.';
+    return '$name ešte nemá nastavený hlas. Skopírujte tento prompt a prilepte ho do konverzácie s $name, aby agent mohol odpovedať na tlačidlo pendantu.';
   }
 
   @override
@@ -17962,7 +17954,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '„$name“ je verejná. Ľudia, ktorí s ňou chatujú, sa môžu učiť zo všetkého, čo používa.';
+    return '„$name“ je verejná. Ľudia, ktorí si s ňou píšu, sa môžu učiť zo všetkého, čo používa.';
   }
 
   @override
@@ -17970,29 +17962,29 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Keď bude „$name“ verejná, ľudia, ktorí s ňou chatujú, sa budú môcť učiť zo všetkého, čo používa. Vyberte, čo to bude.';
+    return 'Keď bude „$name“ verejná, ľudia, ktorí si s ňou píšu, sa budú môcť učiť zo všetkého, čo používa. Vyberte, čo to bude.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Použiť iba verejné dáta';
+  String get personaSourcesPublicOnly => 'Použiť len verejné dáta';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Iba spomienky označené ako verejné a vaše pripojené príspevky na X. Omi prispôsobí vašu personu a jej popis.';
+      'Len spomienky nastavené ako verejné a vaše pripojené príspevky na X. Omi tomu prispôsobí vašu personu a jej popis.';
 
   @override
   String get personaSourcesAllow => 'Povoliť súkromné dáta';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Tiež vaše súkromné spomienky a nedávne konverzácie. Iní ľudia môžu zistiť, čo je v nich.';
+      'Tiež vaše súkromné spomienky a nedávne konverzácie. Iní ľudia môžu zistiť, čo obsahujú.';
 
   @override
   String get personaSourcesLater =>
-      'Kým si nevyberiete, nič sa nezmení. Odpovedať alebo to zmeniť môžete v Nastaveniach, v časti Dáta a súkromie.';
+      'Kým si nevyberiete, nič sa nezmení. Odpovedať alebo toto zmeniť môžete v Nastaveniach, v časti Dáta a súkromie.';
 
   @override
-  String get personaSourcesChangeLater => 'Neskôr to môžete zmeniť v Nastaveniach, v časti Dáta a súkromie.';
+  String get personaSourcesChangeLater => 'Toto môžete neskôr zmeniť v Nastaveniach, v časti Dáta a súkromie.';
 
   @override
   String get personaSourcesSavedPublicOnly => 'Uložené. Omi prepisuje vašu personu.';
@@ -18007,7 +17999,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get personaSourcesSettingDetail => 'Čo sa ľudia môžu naučiť z vašej persony';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Používa iba verejné spomienky a príspevky na X';
+  String get personaSourcesStatePublicOnly => 'Používa len verejné spomienky a príspevky na X';
 
   @override
   String get personaSourcesStateAllowed => 'Môže používať súkromné spomienky a konverzácie';
@@ -18319,4 +18311,69 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Čakanie na zvuk';
+
+  @override
+  String get pendantButtonTitle => 'Tlačidlo pendantu';
+
+  @override
+  String get pendantButtonOmi => 'Omi (predvolené)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Odpovedá na tlačidlo pendantu';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Naživo · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Naživo · Počúva';
+
+  @override
+  String get pendantButtonQueuing => 'Pripravený · Radí do fronty offline';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Vyžaduje nastavenie hlasu';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Nastaviť agenta pre hlas…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Klepnite na agenta v tomto zozname, aby ste ho pripojili, alebo skopírujte jeho prompt na nastavenie hlasu.';
+
+  @override
+  String get pendantButtonSendTest => 'Poslať test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Doručené';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Doručené za $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Hlasová schránka ešte nie je nastavená';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent teraz nepočúva';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Služba prebudenia nie je dostupná — skúste to znova';
+
+  @override
+  String get pendantButtonTestTimeout => 'Uplynul čas čakania na webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL bola odmietnutá';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook vrátil $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Priveľa testov. Počkajte minútu a skúste to znova.';
+
+  @override
+  String get pendantButtonTestFailed => 'Test sa nepodarilo odoslať. Skúste to znova.';
 }

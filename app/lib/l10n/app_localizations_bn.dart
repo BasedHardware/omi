@@ -13309,7 +13309,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'বক্তাদের নাম, স্বয়ংক্রিয়ভাবে শনাক্তকৃত';
 
   @override
-  String get paywallTrialSlideAskTitle => 'সীমাহীন প্রশ্ন, প্রতিটি কথোপকথনে';
+  String get paywallTrialSlideAskTitle => 'মাসে 1,000 প্রশ্ন, প্রতিটি কথোপকথনে';
 
   @override
   String get paywallTrialBubbleFollowUp => 'এই মিটিং থেকে একটি ফলো-আপ ইমেল তৈরি করুন।';
@@ -13354,7 +13354,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get paywallTrialProofLabel => 'লোকে কী বলছে';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'মাসে Omi-কে 1,000 প্রশ্ন';
 
   @override
   String get paywallTrialBilledMonthly => 'মাসিক বিল করা হয়';
@@ -17902,16 +17902,8 @@ class AppLocalizationsBn extends AppLocalizations {
       'চার্জারের জন্য অপেক্ষা ছাড়াই রিয়েল-টাইম ক্লাউড প্রতিলিপি এবং স্পিকার লেবেল পেতে আপগ্রেড করুন।';
 
   @override
-  String get leadAgentTitle => 'প্রধান এজেন্ট';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'আপনার পেন্ডেন্টে ট্যাপ করুন এবং কথা বলুন। $name আপনি যা বলেন তা পেয়ে যায় এবং তার নিজের চ্যাটে উত্তর দেয়।';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name এখনও ভয়েস সেটআপ করেনি। এই প্রম্পটটি কপি করে $name-কে পেস্ট করুন। তার আগে আপনি যা বলবেন, তা অপেক্ষা করবে।';
+    return '$name এখনও ভয়েস সেট আপ করেনি। এই প্রম্পটটি কপি করে $name-কে পাঠান, যাতে এটি আপনার পেন্ড্যান্ট বোতামের উত্তর দিতে পারে।';
   }
 
   @override
@@ -17945,23 +17937,22 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'আপনার পারসোনাকে প্রাইভেট ডেটা ব্যবহার করতে দেবেন?';
+  String get personaSourcesTitle => 'আপনার পারসোনা কি প্রাইভেট ডেটা ব্যবহার করতে পারবে?';
 
   @override
-  String get personaSourcesPublishTitle => 'আপনার পারসোনাকে পাবলিক করবেন?';
+  String get personaSourcesPublishTitle => 'পারসোনাকে পাবলিক করবেন?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” পাবলিক। এর সাথে চ্যাট করা মানুষ এটি যা কিছু ব্যবহার করে তা থেকে শিখতে পারে।';
+    return '“$name” পাবলিক। এর সাথে চ্যাট করা মানুষ এটি যা কিছু ব্যবহার করে, তা থেকে শিখতে পারে।';
   }
 
   @override
-  String get personaSourcesNow =>
-      'এই মুহূর্তে এতে আপনার প্রাইভেট স্মৃতি এবং সাম্প্রতিক কথোপকথন অন্তর্ভুক্ত থাকতে পারে।';
+  String get personaSourcesNow => 'এই মুহূর্তে এর মধ্যে আপনার প্রাইভেট স্মৃতি এবং সাম্প্রতিক কথোপকথন থাকতে পারে।';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return '“$name” পাবলিক হওয়ার পর, এর সাথে চ্যাট করা মানুষ এটি যা কিছু ব্যবহার করে তা থেকে শিখতে পারবে। সেটা কী হবে তা বেছে নিন।';
+    return '“$name” পাবলিক হওয়ার পর, এর সাথে চ্যাট করা মানুষ এটি যা কিছু ব্যবহার করে, তা থেকে শিখতে পারবে। সেটি কী হবে তা বেছে নিন।';
   }
 
   @override
@@ -17969,27 +17960,27 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'শুধু পাবলিক হিসেবে চিহ্নিত স্মৃতি এবং আপনার সংযুক্ত X পোস্ট। সেই অনুযায়ী Omi আপনার পারসোনা ও তার বিবরণ নতুন করে লিখে দেবে।';
+      'শুধু পাবলিক হিসেবে সেট করা স্মৃতি এবং আপনার সংযুক্ত X পোস্ট। সেটির সাথে মিল রাখতে Omi আপনার পারসোনা ও তার বিবরণ নতুন করে লেখে।';
 
   @override
   String get personaSourcesAllow => 'প্রাইভেট ডেটার অনুমতি দিন';
 
   @override
   String get personaSourcesAllowDetail =>
-      'এছাড়াও আপনার প্রাইভেট স্মৃতি এবং সাম্প্রতিক কথোপকথন। অন্য মানুষ তাতে কী আছে তা জেনে নিতে পারে।';
+      'এছাড়াও আপনার প্রাইভেট স্মৃতি এবং সাম্প্রতিক কথোপকথন। অন্য মানুষ তাতে কী আছে জানতে পারে।';
 
   @override
   String get personaSourcesLater =>
-      'আপনি না বেছে নেওয়া পর্যন্ত কিছুই বদলাবে না। সেটিংসের ডেটা ও গোপনীয়তার অধীনে আপনি এটির উত্তর দিতে বা বদলাতে পারবেন।';
+      'আপনি বেছে নেওয়ার আগে কিছুই বদলাবে না। সেটিংসে, ডেটা ও গোপনীয়তার অধীনে আপনি এর উত্তর দিতে বা এটি বদলাতে পারবেন।';
 
   @override
-  String get personaSourcesChangeLater => 'পরে সেটিংসের ডেটা ও গোপনীয়তার অধীনে আপনি এটি বদলাতে পারবেন।';
+  String get personaSourcesChangeLater => 'আপনি এটি পরে সেটিংসে, ডেটা ও গোপনীয়তার অধীনে বদলাতে পারবেন।';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'সেভ হয়েছে। Omi আপনার পারসোনা নতুন করে লিখছে।';
+  String get personaSourcesSavedPublicOnly => 'সংরক্ষিত। Omi আপনার পারসোনা নতুন করে লিখছে।';
 
   @override
-  String get personaSourcesSavedAllowed => 'সেভ হয়েছে। আপনার পারসোনা প্রাইভেট ডেটা ব্যবহার করতে পারবে।';
+  String get personaSourcesSavedAllowed => 'সংরক্ষিত। আপনার পারসোনা প্রাইভেট ডেটা ব্যবহার করতে পারবে।';
 
   @override
   String get personaSourcesSetting => 'পাবলিক পারসোনা';
@@ -18309,4 +18300,69 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get waitingForSound => 'শব্দের জন্য অপেক্ষা';
+
+  @override
+  String get pendantButtonTitle => 'পেন্ড্যান্ট বোতাম';
+
+  @override
+  String get pendantButtonOmi => 'Omi (ডিফল্ট)';
+
+  @override
+  String get pendantButtonOmiDetail => 'আপনার পেন্ড্যান্ট বোতামের উত্তর দেয়';
+
+  @override
+  String get pendantButtonLiveWebhook => 'লাইভ · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'লাইভ · শুনছে';
+
+  @override
+  String get pendantButtonQueuing => 'প্রস্তুত · অফলাইনে সারিবদ্ধ';
+
+  @override
+  String get pendantButtonNeedsSetup => 'ভয়েস সেটআপ প্রয়োজন';
+
+  @override
+  String get pendantButtonSetUpAgent => 'ভয়েসের জন্য একটি এজেন্ট সেট আপ করুন…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'এই তালিকার কোনো এজেন্টে ট্যাপ করে সংযোগ করুন বা তার ভয়েস সেটআপ প্রম্পট কপি করুন।';
+
+  @override
+  String get pendantButtonSendTest => 'টেস্ট পাঠান';
+
+  @override
+  String get pendantButtonTestDelivered => 'পৌঁছে দেওয়া হয়েছে';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '$latencyMs ms-এ পৌঁছে দেওয়া হয়েছে';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'ভয়েস ইনবক্স এখনও কনফিগার করা হয়নি';
+
+  @override
+  String get pendantButtonTestNotListening => 'এজেন্ট এখন শুনছে না';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'জাগিয়ে তোলার পরিষেবা উপলব্ধ নয় — আবার চেষ্টা করুন';
+
+  @override
+  String get pendantButtonTestTimeout => 'Webhook-এর জন্য অপেক্ষার সময় শেষ';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL প্রত্যাখ্যাত হয়েছে';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook $code কোড ফেরত দিয়েছে';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'অনেক বেশি টেস্ট। এক মিনিট অপেক্ষা করে আবার চেষ্টা করুন।';
+
+  @override
+  String get pendantButtonTestFailed => 'টেস্ট পাঠানো যায়নি। আবার চেষ্টা করুন।';
 }

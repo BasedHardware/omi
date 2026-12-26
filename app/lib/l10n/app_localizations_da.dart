@@ -13296,7 +13296,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Talernavne, automatisk registreret';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Ubegrænsede spørgsmål, på tværs af alle samtaler';
+  String get paywallTrialSlideAskTitle => '1.000 spørgsmål om måneden, på tværs af alle samtaler';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Udkast til en opfølgende e-mail fra dette møde.';
@@ -13341,7 +13341,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get paywallTrialProofLabel => 'Det siger folk';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 spørgsmål til Omi om måneden';
 
   @override
   String get paywallTrialBilledMonthly => 'Faktureres månedligt';
@@ -17912,16 +17912,8 @@ class AppLocalizationsDa extends AppLocalizations {
       'Opgrader for udskrifter i skyen i realtid og etiketter for talerne uden at vente på en oplader.';
 
   @override
-  String get leadAgentTitle => 'Primær agent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Tryk på dit vedhæng og tal. $name modtager, hvad du siger, og svarer i sin egen chat.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name har endnu ikke gennemført stemmeopsætning. Kopier denne prompt og indsæt den i chatten med $name. Alt, hvad du siger inden da, venter.';
+    return '$name har ikke sat stemme op endnu. Kopiér denne prompt og indsæt den hos $name, så den kan svare, når du trykker på vedhængsknappen.';
   }
 
   @override
@@ -17955,22 +17947,22 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Skal din persona bruge private data?';
+  String get personaSourcesTitle => 'Må din persona bruge private data?';
 
   @override
-  String get personaSourcesPublishTitle => 'Skal din persona gøres offentlig?';
+  String get personaSourcesPublishTitle => 'Gør din persona offentlig?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” er offentlig. Folk, som chatter med den, kan lære af alt, hvad den bruger.';
+    return '»$name« er offentlig. Folk, der chatter med den, kan lære af alt, hvad den bruger.';
   }
 
   @override
-  String get personaSourcesNow => 'Lige nu kan det omfatte dine private minder og seneste samtaler.';
+  String get personaSourcesNow => 'Lige nu kan det omfatte dine private minder og dine seneste samtaler.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Så snart “$name” er offentlig, kan folk, som chatter med den, lære af alt, hvad den bruger. Vælg, hvad det skal være.';
+    return 'Når »$name« er offentlig, kan folk, der chatter med den, lære af alt, hvad den bruger. Vælg, hvad det skal være.';
   }
 
   @override
@@ -17978,7 +17970,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Kun minder, der er markeret som offentlige, og dine tilkoblede opslag på X. Omi omskriver din persona og dens beskrivelse, så de passer til det.';
+      'Kun minder, der er sat til offentlige, og dine tilkoblede X-opslag. Omi skriver din persona og dens beskrivelse om, så de passer.';
 
   @override
   String get personaSourcesAllow => 'Tillad private data';
@@ -17989,13 +17981,13 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get personaSourcesLater =>
-      'Intet ændres, før du vælger. Du kan svare eller ændre det i Indstillinger under Data og privatliv.';
+      'Der ændres intet, før du vælger. Du kan svare eller ændre det i Indstillinger under Data & privatliv.';
 
   @override
-  String get personaSourcesChangeLater => 'Du kan ændre det senere i Indstillinger under Data og privatliv.';
+  String get personaSourcesChangeLater => 'Du kan ændre det senere i Indstillinger under Data & privatliv.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Gemt. Omi omskriver din persona.';
+  String get personaSourcesSavedPublicOnly => 'Gemt. Omi skriver din persona om.';
 
   @override
   String get personaSourcesSavedAllowed => 'Gemt. Din persona kan bruge private data.';
@@ -18007,7 +17999,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get personaSourcesSettingDetail => 'Hvad folk kan lære af din persona';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Bruger kun offentlige minder og opslag på X';
+  String get personaSourcesStatePublicOnly => 'Bruger kun offentlige minder og X-opslag';
 
   @override
   String get personaSourcesStateAllowed => 'Kan bruge private minder og samtaler';
@@ -18318,4 +18310,69 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Venter på lyd';
+
+  @override
+  String get pendantButtonTitle => 'Vedhængsknap';
+
+  @override
+  String get pendantButtonOmi => 'Omi (standard)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Svarer, når du trykker på vedhængsknappen';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Lytter';
+
+  @override
+  String get pendantButtonQueuing => 'Klar · I kø offline';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Kræver stemmeopsætning';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Opsæt en agent til stemme…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Tryk på en agent på denne liste for at tilslutte den eller kopiere dens prompt til stemmeopsætning.';
+
+  @override
+  String get pendantButtonSendTest => 'Send test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Leveret';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Leveret på $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Stemmeindbakken er endnu ikke sat op';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agenten lytter ikke lige nu';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Vækketjenesten er utilgængelig — prøv igen';
+
+  @override
+  String get pendantButtonTestTimeout => 'Ventetiden på webhook udløb';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook-URL afvist';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook returnerede $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'For mange test. Vent et minut, og prøv igen.';
+
+  @override
+  String get pendantButtonTestFailed => 'Testen kunne ikke sendes. Prøv igen.';
 }

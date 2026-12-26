@@ -13347,7 +13347,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Sprekersnamen, automatisch gedetecteerd';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited vragen, over elk gesprek';
+  String get paywallTrialSlideAskTitle => '1.000 vragen per maand, over al je gesprekken';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Stel een follow-up e-mail op van deze vergadering.';
@@ -13392,7 +13392,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallTrialProofLabel => 'Wat mensen zeggen';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => '1.000 vragen aan Omi per maand';
 
   @override
   String get paywallTrialBilledMonthly => 'Maandelijks gefactureerd';
@@ -17976,16 +17976,8 @@ class AppLocalizationsNl extends AppLocalizations {
       'Upgrade voor realtime cloudtranscripten en sprekerlabels, zonder te wachten tot je telefoon oplaadt.';
 
   @override
-  String get leadAgentTitle => 'Hoofdagent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Tik op je hanger en praat. $name ontvangt wat je zegt en antwoordt in een eigen chat.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name heeft spraak nog niet ingesteld. Kopieer deze prompt en plak die bij $name. Alles wat je tot die tijd zegt, blijft in de wachtrij.';
+    return '$name heeft de stem nog niet ingesteld. Kopieer deze prompt en plak die bij $name, zodat het je hangerknop kan beantwoorden.';
   }
 
   @override
@@ -18026,7 +18018,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '‘$name’ is openbaar. Mensen die ermee chatten kunnen leren van alles wat deze persona gebruikt.';
+    return '‘$name’ is openbaar. Mensen die ermee chatten kunnen leren van alles wat het gebruikt.';
   }
 
   @override
@@ -18034,7 +18026,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Zodra ‘$name’ openbaar is, kunnen mensen die ermee chatten leren van alles wat deze persona gebruikt. Kies wat dat is.';
+    return 'Zodra ‘$name’ openbaar is, kunnen mensen die ermee chatten leren van alles wat het gebruikt. Kies wat dat is.';
   }
 
   @override
@@ -18042,21 +18034,21 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Alleen herinneringen die als openbaar zijn ingesteld en je gekoppelde berichten op X. Omi herschrijft je persona en de beschrijving ervan om daarop aan te sluiten.';
+      'Alleen herinneringen die als openbaar zijn ingesteld en je gekoppelde X-posts. Omi herschrijft je persona en de beschrijving ervan om daarop aan te sluiten.';
 
   @override
   String get personaSourcesAllow => 'Privégegevens toestaan';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Ook je privéherinneringen en recente gesprekken. Anderen kunnen erachter komen wat erin zit.';
+      'Ook je privéherinneringen en recente gesprekken. Anderen kunnen erachter komen wat erin staat.';
 
   @override
   String get personaSourcesLater =>
-      'Er verandert niets totdat je kiest. Je kunt dit beantwoorden of wijzigen in Instellingen, onder Data & privacy.';
+      'Er verandert niets totdat je kiest. Je kunt dit beantwoorden of wijzigen in Instellingen, onder Data en privacy.';
 
   @override
-  String get personaSourcesChangeLater => 'Je kunt dit later wijzigen in Instellingen, onder Data & privacy.';
+  String get personaSourcesChangeLater => 'Je kunt dit later wijzigen in Instellingen, onder Data en privacy.';
 
   @override
   String get personaSourcesSavedPublicOnly => 'Opgeslagen. Omi herschrijft je persona.';
@@ -18071,7 +18063,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get personaSourcesSettingDetail => 'Wat mensen van je persona kunnen leren';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Gebruikt alleen openbare herinneringen en berichten op X';
+  String get personaSourcesStatePublicOnly => 'Gebruikt alleen openbare herinneringen en X-posts';
 
   @override
   String get personaSourcesStateAllowed => 'Kan privéherinneringen en gesprekken gebruiken';
@@ -18384,4 +18376,69 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Wachten op geluid';
+
+  @override
+  String get pendantButtonTitle => 'Hangerknop';
+
+  @override
+  String get pendantButtonOmi => 'Omi (standaard)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Antwoordt op je hangerknop';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Luistert';
+
+  @override
+  String get pendantButtonQueuing => 'Gereed · Offline in wachtrij';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Heeft stemconfiguratie nodig';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Stel een agent in voor stem…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Tik op een agent in deze lijst om die te koppelen of de prompt voor stemconfiguratie te kopiëren.';
+
+  @override
+  String get pendantButtonSendTest => 'Test versturen';
+
+  @override
+  String get pendantButtonTestDelivered => 'Afgeleverd';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Afgeleverd in $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Stem-inbox nog niet ingesteld';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agent luistert nu niet';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Wake-service onbeschikbaar — probeer het opnieuw';
+
+  @override
+  String get pendantButtonTestTimeout => 'Time-out bij wachten op webhook';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook-URL geweigerd';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook gaf $code terug';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Te veel tests. Wacht een minuut en probeer het opnieuw.';
+
+  @override
+  String get pendantButtonTestFailed => 'Kon de test niet versturen. Probeer het opnieuw.';
 }

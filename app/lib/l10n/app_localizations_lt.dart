@@ -13334,7 +13334,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Kalbėtojų vardai, nustatomi automatiškai';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Neriboti klausimai, kiekviename pokalbyje';
+  String get paywallTrialSlideAskTitle => '1 000 klausimų per mėnesį apie visus pokalbius';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Parašykite tolesnį el. laišką po šio susitikimo.';
@@ -13379,7 +13379,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get paywallTrialProofLabel => 'Ką sako žmonės';
 
   @override
-  String get paywallTrialFeatureAsk => 'Neribotas Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 klausimų Omi per mėnesį';
 
   @override
   String get paywallTrialBilledMonthly => 'Apmokestinama kas mėnesį';
@@ -17947,16 +17947,8 @@ class AppLocalizationsLt extends AppLocalizations {
       'Atnaujinkite, kad gautumėte debesines transkripcijas realiu laiku ir kalbėtojų etiketes, nelaukdami telefono įkrovimo.';
 
   @override
-  String get leadAgentTitle => 'Pagrindinis agentas';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Bakstelėkite pakabuką ir kalbėkite. $name gaus tai, ką sakote, ir atsakys atskirame pokalbyje.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name dar nenustatė balso. Nukopijuokite šią užklausą ir įklijuokite ją $name pokalbyje. Viskas, ką iki tol sakote, lauks savo eilės.';
+    return '$name dar nenustatė balso. Nukopijuokite šią užklausą ir įklijuokite ją $name, kad galėtų atsakyti į jūsų pakabuko mygtuką.';
   }
 
   @override
@@ -17990,23 +17982,22 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Leisti savo personai naudoti privačius duomenis?';
+  String get personaSourcesTitle => 'Leisti jūsų persona naudoti privačius duomenis?';
 
   @override
-  String get personaSourcesPublishTitle => 'Padaryti savo personą vieša?';
+  String get personaSourcesPublishTitle => 'Publikuoti jūsų persona?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '„$name“ yra vieša. Žmonės, kurie su ja kalbasi, gali sužinoti viską, kuo ji naudojasi.';
+    return '„$name“ yra vieša. Su ja bendraujantys žmonės gali mokytis iš visko, ką ji naudoja.';
   }
 
   @override
-  String get personaSourcesNow =>
-      'Šiuo metu tai gali apimti jūsų privačius prisiminimus ir neseniai vykusius pokalbius.';
+  String get personaSourcesNow => 'Šiuo metu tai gali apimti jūsų privačius prisiminimus ir naujausius pokalbius.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Kai „$name“ taps vieša, žmonės, kurie su ja kalbasi, galės sužinoti viską, kuo ji naudojasi. Pasirinkite, kuo ji naudosis.';
+    return 'Kai „$name“ taps vieša, su ja bendraujantys žmonės galės mokytis iš visko, ką ji naudoja. Pasirinkite, ką ji naudos.';
   }
 
   @override
@@ -18014,27 +18005,27 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Tai tik viešais pažymėti prisiminimai ir jūsų susieti X įrašai. Omi perrašys jūsų personą ir jos aprašymą, kad tai atitiktų.';
+      'Tik prisiminimai, nustatyti kaip vieši, ir jūsų susieti X įrašai. Omi perrašo jūsų personą ir jos aprašymą, kad jie atitiktų.';
 
   @override
   String get personaSourcesAllow => 'Leisti privačius duomenis';
 
   @override
   String get personaSourcesAllowDetail =>
-      'Naudojami ir jūsų privatūs prisiminimai bei neseniai vykę pokalbiai. Kiti žmonės gali sužinoti, kas juose yra.';
+      'Taip pat jūsų privačius prisiminimus ir naujausius pokalbius. Kiti žmonės gali sužinoti, kas juose yra.';
 
   @override
   String get personaSourcesLater =>
-      'Kol nepasirinksite, niekas nesikeis. Atsakyti arba pakeisti tai galite Nustatymuose, skyriuje „Duomenys ir privatumas“.';
+      'Kol nepasirinksite, niekas nesikeičia. Atsakyti arba pakeisti tai galite Nustatymuose, skiltyje Duomenys ir privatumas.';
 
   @override
-  String get personaSourcesChangeLater => 'Tai vėliau galite pakeisti Nustatymuose, skyriuje „Duomenys ir privatumas“.';
+  String get personaSourcesChangeLater => 'Tai vėliau galite pakeisti Nustatymuose, skiltyje Duomenys ir privatumas.';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Išsaugota. Omi perrašo jūsų personą.';
+  String get personaSourcesSavedPublicOnly => 'Įrašyta. Omi perrašo jūsų personą.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Išsaugota. Jūsų persona gali naudoti privačius duomenis.';
+  String get personaSourcesSavedAllowed => 'Įrašyta. Jūsų persona gali naudoti privačius duomenis.';
 
   @override
   String get personaSourcesSetting => 'Vieša persona';
@@ -18049,7 +18040,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get personaSourcesStateAllowed => 'Gali naudoti privačius prisiminimus ir pokalbius';
 
   @override
-  String get personaSourcesStateUnanswered => 'Dar nepasirinkta. Gali naudoti neseniai vykusius pokalbius';
+  String get personaSourcesStateUnanswered => 'Dar nepasirinkta. Gali naudoti naujausius pokalbius';
 
   @override
   String get freshNoOmiGetOne => 'Neturite Omi? Įsigykite';
@@ -18356,4 +18347,69 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Laukiama garso';
+
+  @override
+  String get pendantButtonTitle => 'Pakabuko mygtukas';
+
+  @override
+  String get pendantButtonOmi => 'Omi (numatytasis)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Atsako į jūsų pakabuko mygtuką';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Tiesiogiai · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Tiesiogiai · Klausosi';
+
+  @override
+  String get pendantButtonQueuing => 'Pasirengęs · Eilėje neprisijungus';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Reikia balso sąrankos';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Nustatyti agentą balsui…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Palieskite šio sąrašo agentą, kad jį prijungtumėte arba nukopijuotumėte jo balso sąrankos užklausą.';
+
+  @override
+  String get pendantButtonSendTest => 'Siųsti testą';
+
+  @override
+  String get pendantButtonTestDelivered => 'Pristatyta';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Pristatyta per $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Balso gautuvė dar nesukonfigūruota';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agentas šiuo metu neklauso';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Pažadinimo tarnyba neprieinama — bandykite dar kartą';
+
+  @override
+  String get pendantButtonTestTimeout => 'Baigėsi webhook laukimo laikas';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL atmestas';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook grąžino $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'Per daug testų. Palaukite minutę ir bandykite dar kartą.';
+
+  @override
+  String get pendantButtonTestFailed => 'Nepavyko išsiųsti testo. Bandykite dar kartą.';
 }

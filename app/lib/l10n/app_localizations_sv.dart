@@ -13320,7 +13320,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Talarnamn, identifieras automatiskt';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Obegränsade frågor, i varje konversation';
+  String get paywallTrialSlideAskTitle => '1 000 frågor per månad, i alla samtal';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Skapa ett uppföljningsmejl från det här mötet.';
@@ -13365,7 +13365,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get paywallTrialProofLabel => 'Det här säger folk';
 
   @override
-  String get paywallTrialFeatureAsk => 'Obegränsad Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 frågor till Omi per månad';
 
   @override
   String get paywallTrialBilledMonthly => 'Debiteras månadsvis';
@@ -17936,16 +17936,8 @@ class AppLocalizationsSv extends AppLocalizations {
       'Uppgradera för molntranskriptioner i realtid och talaretiketter utan att behöva vänta på en laddare.';
 
   @override
-  String get leadAgentTitle => 'Huvudagent';
-
-  @override
-  String leadAgentDescription(String name) {
-    return 'Tryck på ditt hängsmycke och prata. $name får det du säger och svarar i sin egen chatt.';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name har inte konfigurerat rösten än. Kopiera den här prompten och klistra in den till $name. Allt du säger innan dess väntar.';
+    return '$name har ännu inte konfigurerat röst. Kopiera den här prompten och klistra in den till $name så att den kan svara på Pendant-knappen.';
   }
 
   @override
@@ -17979,33 +17971,33 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Låt din persona använda privata data?';
+  String get personaSourcesTitle => 'Låta din persona använda privat data?';
 
   @override
-  String get personaSourcesPublishTitle => 'Gör din persona offentlig?';
+  String get personaSourcesPublishTitle => 'Göra din persona publik?';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '”$name” är offentlig. Personer som chattar med den kan lära sig av allt den använder.';
+    return '”$name” är publik. Personer som chattar med den kan lära sig av allt den använder.';
   }
 
   @override
-  String get personaSourcesNow => 'Just nu kan det omfatta dina privata minnen och senaste konversationer.';
+  String get personaSourcesNow => 'Just nu kan det innefatta dina privata minnen och senaste konversationer.';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'När ”$name” är offentlig kan personer som chattar med den lära sig av allt den använder. Välj vad det ska vara.';
+    return 'När ”$name” blir publik kan personer som chattar med den lära sig av allt den använder. Välj vad det ska vara.';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Använd endast offentliga data';
+  String get personaSourcesPublicOnly => 'Använd endast offentlig data';
 
   @override
   String get personaSourcesPublicOnlyDetail =>
-      'Endast minnen som är inställda som offentliga och dina anslutna X-inlägg. Omi skriver om din persona och dess beskrivning så att de stämmer.';
+      'Endast minnen som är inställda på offentliga och dina anslutna X-inlägg. Omi skriver om din persona och dess beskrivning utifrån det.';
 
   @override
-  String get personaSourcesAllow => 'Tillåt privata data';
+  String get personaSourcesAllow => 'Tillåt privat data';
 
   @override
   String get personaSourcesAllowDetail =>
@@ -18013,7 +18005,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get personaSourcesLater =>
-      'Ingenting ändras förrän du väljer. Du kan svara eller ändra detta i Inställningar, under Data och integritet.';
+      'Inget ändras förrän du väljer. Du kan svara eller ändra detta i Inställningar, under Data och integritet.';
 
   @override
   String get personaSourcesChangeLater => 'Du kan ändra detta senare i Inställningar, under Data och integritet.';
@@ -18022,10 +18014,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get personaSourcesSavedPublicOnly => 'Sparat. Omi skriver om din persona.';
 
   @override
-  String get personaSourcesSavedAllowed => 'Sparat. Din persona kan använda privata data.';
+  String get personaSourcesSavedAllowed => 'Sparat. Din persona kan använda privat data.';
 
   @override
-  String get personaSourcesSetting => 'Offentlig persona';
+  String get personaSourcesSetting => 'Publik persona';
 
   @override
   String get personaSourcesSettingDetail => 'Vad personer kan lära sig av din persona';
@@ -18037,7 +18029,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get personaSourcesStateAllowed => 'Kan använda privata minnen och konversationer';
 
   @override
-  String get personaSourcesStateUnanswered => 'Inget val gjort ännu. Kan använda senaste konversationer';
+  String get personaSourcesStateUnanswered => 'Inte valt ännu. Kan använda senaste konversationer';
 
   @override
   String get freshNoOmiGetOne => 'Har du ingen Omi? Skaffa en';
@@ -18344,4 +18336,69 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get waitingForSound => 'Väntar på ljud';
+
+  @override
+  String get pendantButtonTitle => 'Pendant-knappen';
+
+  @override
+  String get pendantButtonOmi => 'Omi (standard)';
+
+  @override
+  String get pendantButtonOmiDetail => 'Svarar på Pendant-knappen';
+
+  @override
+  String get pendantButtonLiveWebhook => 'Live · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => 'Live · Lyssnar';
+
+  @override
+  String get pendantButtonQueuing => 'Klar · Köar offline';
+
+  @override
+  String get pendantButtonNeedsSetup => 'Kräver röstkonfiguration';
+
+  @override
+  String get pendantButtonSetUpAgent => 'Konfigurera en agent för röst…';
+
+  @override
+  String get pendantButtonSetUpHint =>
+      'Tryck på en agent i den här listan för att ansluta den eller kopiera dess prompt för röstkonfiguration.';
+
+  @override
+  String get pendantButtonSendTest => 'Skicka test';
+
+  @override
+  String get pendantButtonTestDelivered => 'Levererat';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return 'Levererat på $latencyMs ms';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => 'Röstinkorgen är inte konfigurerad än';
+
+  @override
+  String get pendantButtonTestNotListening => 'Agenten lyssnar inte just nu';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => 'Väckningstjänsten är otillgänglig — försök igen';
+
+  @override
+  String get pendantButtonTestTimeout => 'Tidsgränsen för väntan på webhook överskreds';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook-URL:n avslogs';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook returnerade $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => 'För många tester. Vänta en minut och försök igen.';
+
+  @override
+  String get pendantButtonTestFailed => 'Det gick inte att skicka testet. Försök igen.';
 }

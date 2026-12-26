@@ -133,7 +133,7 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
     if (!mounted) return;
 
     if (success) {
-      routeToPage(context, const ActiveCallPage());
+      routeToPage(context, const ActiveCallPage(), fullWindow: true);
     } else {
       OmiFeedback.error(
         context,
