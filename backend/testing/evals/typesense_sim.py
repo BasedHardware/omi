@@ -4,7 +4,8 @@ It models the documented behaviour that decides these results: every query token
 match some searched field, the last one as a prefix; typos (length >= 4: one, >= 7: two)
 are tried only when no exact match exists; when nothing matches, tokens are dropped from
 the right, then from the left, until something does; hits sort by the requested ``sort_by``. ``_text_match`` is approximated by
-(tokens matched, fewer typos, best field weight), not Typesense's exact integer.
+(tokens matched, fewer typos, best field weight), not Typesense's exact integer. Filters take
+``&&``, ``||``, parentheses and ``field:[word, prefix*]``; ``_eval([(filter):1])`` sorts by one.
 
 It is a model, not the engine. ``mcp_chat_search_eval --typesense-url`` runs the same
 cases against a real server; the report quotes how far the two differ.
@@ -18,7 +19,8 @@ from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 _WORD = re.compile(r'\w+', re.UNICODE)
-_CLAUSE = re.compile(r'^\s*([\w.]+)\s*:\s*(>=|<=|=)?\s*(.+?)\s*$')
+_CLAUSE = re.compile(r'\s*([\w.]+)\s*:\s*(>=|<=|=)?\s*(\[[^]]*]|`[^`]*`|[^\s()&|]+)\s*')
+_EVAL = re.compile(r'_eval\(\[\((.*)\):1]\):desc,')
 
 
 def fold(text: str) -> str:
@@ -73,20 +75,61 @@ def _value(document: Dict[str, Any], path: str) -> Any:
     return value
 
 
+def _clause(document: Dict[str, Any], field: str, operator: Optional[str], raw: str) -> bool:
+    value = _value(document, field)
+    if operator in ('>=', '<='):
+        return value is not None and (value >= int(raw) if operator == '>=' else value <= int(raw))
+    if operator == '=':
+        return str(value).lower() == raw.strip('`').lower()
+    held = _tokens(str(value or ''))
+    wanted = [term.strip() for term in raw.strip('[]').split(',')]
+    exact = {fold(term) for term in wanted if not term.endswith('*')}
+    starts = tuple(fold(term[:-1]) for term in wanted if term.endswith('*'))
+    return any(word in exact or word.startswith(starts) for word in held)
+
+
+@lru_cache(maxsize=None)
+def _tokens(text: str) -> Tuple[str, ...]:
+    return tuple(tokenize(text))
+
+
 def _passes(document: Dict[str, Any], filter_by: str) -> bool:
-    for clause in filter_by.split('&&'):
-        parsed = _CLAUSE.match(clause)
+    """Evaluate a filter; ``&&`` binds tighter than ``||``."""
+
+    def either(at: int) -> Tuple[bool, int]:
+        result, at = both(at)
+        while filter_by.startswith('||', at):
+            other, at = both(at + 2)
+            result = result or other
+        return result, at
+
+    def both(at: int) -> Tuple[bool, int]:
+        result, at = one(at)
+        while filter_by.startswith('&&', at):
+            other, at = one(at + 2)
+            result = result and other
+        return result, at
+
+    def one(at: int) -> Tuple[bool, int]:
+        while filter_by.startswith(' ', at):
+            at += 1
+        if filter_by.startswith('(', at):
+            result, at = either(at + 1)
+            if not filter_by.startswith(')', at):
+                raise ValueError(f'unbalanced filter: {filter_by!r}')
+            at += 1
+            while filter_by.startswith(' ', at):
+                at += 1
+            return result, at
+        parsed = _CLAUSE.match(filter_by, at)
         if parsed is None:
-            raise ValueError(f'unsupported filter clause: {clause!r}')
-        field, operator, raw = parsed.groups()
-        wanted = raw.strip('`')
-        value = _value(document, field)
-        if operator in ('>=', '<='):
-            if value is None or (value < int(wanted) if operator == '>=' else value > int(wanted)):
-                return False
-        elif str(value).lower() != wanted.lower():
-            return False
-    return True
+            raise ValueError(f'unsupported filter clause: {filter_by[at:]!r}')
+        return _clause(document, *parsed.groups()), parsed.end()
+
+    result, end = either(0)
+    if end != len(filter_by):
+        raise ValueError(f'unsupported filter: {filter_by[end:]!r}')
+    return result
 
 
 class SimulatedTypesense:
@@ -127,13 +170,22 @@ class SimulatedTypesense:
     def _search(self, name: str, params: Dict[str, Any]) -> Dict[str, Any]:
         self.searches += 1
         pool = [d for d in self._documents[name] if _passes(d, params['filter_by'])]
+        if params['q'] == '*':
+            sort_by = str(params['sort_by'])
+            first = _EVAL.match(sort_by)
+            if sort_by[first.end() if first else 0 :] != 'created_at:desc':
+                raise ValueError(f'unsupported sort: {sort_by!r}')
+            pool.sort(key=lambda d: (bool(first and _passes(d, first[1])), d['created_at']), reverse=True)
+            size, page = int(params.get('per_page', 10)), int(params.get('page', 1))
+            hits = [{'document': dict(d)} for d in pool[(page - 1) * size : page * size]]
+            return {'found': len(pool), 'hits': hits}
         fields = [f.strip() for f in params['query_by'].split(',')]
         weights = [int(w) for w in str(params.get('query_by_weights') or '').split(',') if w.strip()]
         weights = weights or list(range(len(fields), 0, -1))
         max_typos = int(params.get('num_typos', 2))
         prefix = str(params.get('prefix', 'true')).lower() != 'false'
         drop_below = int(params.get('drop_tokens_threshold', 1))
-        tokens = tokenize(params['q']) if params['q'] != '*' else []
+        tokens = tokenize(params['q'])
         found: Dict[str, Tuple[Tuple[int, int, int], Dict[str, Any]]] = {}
         # Right-to-left first, then left-to-right: the order real Typesense 29 follows.
         attempts = [tokens] + [tokens[:n] for n in range(len(tokens) - 1, 0, -1)]

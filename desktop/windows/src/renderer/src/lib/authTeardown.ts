@@ -118,7 +118,7 @@ export async function teardownUserData(
 // Machine-scoped: the last uid we hydrated for, used by the account-switch guard
 // below. Deliberately NOT in USER_SCOPED_LOCALSTORAGE_KEYS — it must survive
 // teardown so the NEXT sign-in can still tell whether the account changed.
-const LAST_UID_KEY = 'omi.lastSignedInUid'
+export const LAST_UID_KEY = 'omi.lastSignedInUid'
 
 /**
  * Account-switch guard, called on every auth-state change with the resolved user

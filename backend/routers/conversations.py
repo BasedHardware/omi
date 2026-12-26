@@ -8,6 +8,7 @@ a second copy of those codecs here would bypass the at-rest protection.
 
 from utils.generated_compute import require_generated_compute, generated_compute_allowed, generated_compute_scope
 import asyncio
+import base64
 import contextvars
 import hashlib
 import json
@@ -32,6 +33,7 @@ import database.hidden_noise_counts as hidden_noise_counts_db
 import database._client as db_client_module
 import database.action_items as action_items_db
 import database.redis_db as redis_db
+from database import processing_attention as attention_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
@@ -141,7 +143,7 @@ from utils.conversations.process_conversation import (
     retrieve_in_progress_conversation,
 )
 from utils.conversations import lifecycle as lifecycle_service
-from utils.conversations.v3 import Conflict as V3Conflict
+from utils.conversations.v3 import Conflict as V3Conflict, models as v3_models
 from utils.conversations import share_email
 from utils.conversations.meeting_receipt import record_finalized_meeting_receipt
 from utils.integration_telemetry import emit_posthog_event
@@ -151,6 +153,7 @@ from utils.executors import (
     llm_executor,
     postprocess_executor,
     run_blocking,
+    start_background_task,
     submit_with_context,
 )
 from utils.memory.memory_service import MemoryService
@@ -171,7 +174,7 @@ from utils.conversations.search import (
     parse_exact_conversation_reference,
     search_conversations,
 )
-from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt
+from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt, stream_app_result
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
@@ -1256,6 +1259,98 @@ def reprocess_conversation(
         app runs. Omitted keeps the legacy meaning (Omi notes plus the user's preferred app).
     :return: The updated conversation after reprocessing.
     """
+    prepared = _prepare_reprocess(
+        conversation_id, language_code, app_id, source, uid, response, background_tasks, rate_limit_expiry
+    )
+    return prepared() if callable(prepared) else prepared
+
+
+@router.post(
+    '/v1/conversations/{conversation_id}/reprocess/stream',
+    response_model=Conversation,
+    responses={200: {'content': {'text/event-stream': {'schema': {'type': 'string'}}}}},
+    tags=['conversations'],
+)
+async def reprocess_conversation_stream(
+    conversation_id: str,
+    language_code: Optional[str] = None,
+    app_id: Optional[str] = None,
+    source: Optional[Literal['omi']] = None,
+    uid: str = Depends(auth.get_current_user_uid),
+    response: Response = None,  # type: ignore[assignment]
+    background_tasks: BackgroundTasks = None,
+    rate_limit_expiry: int | None = Depends(_reserve_reprocess_slot),
+):
+    """Validate and claim before SSE headers. A pending transcript can still return ordinary JSON."""
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+    def emit(kind, text):
+        loop.call_soon_threadsafe(queue.put_nowait, v3_summary.text_frame(kind, text))
+
+    def generate():
+        try:
+            prepared = _prepare_reprocess(
+                conversation_id, language_code, app_id, source, uid, response, background_tasks, rate_limit_expiry
+            )
+        except HTTPException as exc:
+            return exc
+        if not callable(prepared):
+            return prepared
+
+        emit('stage', 'reading')
+        try:
+            result = prepared(emit)
+            emit('stage', 'finalizing')
+            conversation = Conversation.model_validate(result).model_dump(mode='json', by_alias=True)
+            payload = json.dumps({'conversation': conversation}).encode()
+            return 'done: ' + base64.b64encode(payload).decode() + '\n\n'
+        except HTTPException as exc:
+            error = {'status_code': exc.status_code, 'detail': exc.detail}
+        except Exception as exc:
+            logger.warning('event=reprocess_stream_failed exception_type=%s', type(exc).__name__)
+            error = {'status_code': 500, 'detail': 'Internal Server Error'}
+        return 'error: ' + json.dumps(error) + '\n\n'
+
+    # Keep claim and execution in one request-pool worker. Even a disconnect during
+    # claim cannot strand a writer between two awaits. Only a claimed run emits reading.
+    worker = start_background_task(run_in_threadpool(generate), name='reprocess-stream')
+    worker.add_done_callback(lambda _: queue.put_nowait(None))
+    first = await queue.get()
+    if first is None:
+        early = await worker
+        if isinstance(early, HTTPException):
+            raise early
+        return early
+
+    async def frames():
+        try:
+            yield first
+            writing = False
+            while True:
+                try:
+                    frame = await asyncio.wait_for(queue.get(), timeout=1)
+                except asyncio.TimeoutError:
+                    yield ': heartbeat\n\n'
+                    continue
+                if frame is None:
+                    break
+                if not writing and not frame.startswith('stage:'):
+                    writing = True
+                    yield 'stage: writing\n\n'
+                yield frame
+            yield await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            await asyncio.shield(worker)
+            raise
+
+    return StreamingResponse(frames(), media_type='text/event-stream', headers={'Cache-Control': 'no-cache'})
+
+
+def _prepare_reprocess(
+    conversation_id, language_code, app_id, source, uid, response, background_tasks, rate_limit_expiry
+):
+    """Return the pending transcript projection or a single claimed run shared by both transports."""
     first_party_only = source == FIRST_PARTY_SUMMARY_SOURCE
     if first_party_only and app_id:
         raise HTTPException(status_code=400, detail='app_id and source=omi are mutually exclusive')
@@ -1305,6 +1400,11 @@ def reprocess_conversation(
     explicit_app = _validate_reprocess_app_selection(uid, app_id) if app_id else None
     historical_slots = historical_projection.admit_reprocess(uid, conversation_id, conversation)
     input_generation = attention_db.generation(conversation)
+    preserve_title = bool(
+        conversation.get('title_locked')
+        or conversation.get('user_title')
+        or (conversation.get('v3_unlocked') and (conversation.get('structured') or {}).get('title'))
+    )
     was_discarded = bool(conversation.get('discarded'))
     user_kept = was_discarded or bool(conversation.get('sync_relevance_user_kept'))
     # A hidden conversation's derived effects are not trusted to be current.
@@ -1329,50 +1429,69 @@ def reprocess_conversation(
         # summary; another writer still owns this conversation. Every released
         # client treats a non-200 reprocess answer as failure.
         raise HTTPException(status_code=409, detail=REPROCESS_IN_PROGRESS_ERROR_DETAIL)
-    # The mobile client abandons this request at 180 s (reprocessRequestTimeout in
-    # app/lib/backend/http/api/conversations.dart); bound the synchronous pipeline
-    # below that so the typed retryable answer reaches the caller instead of a
-    # closed socket. The notes loop and the step guards derive their own timeouts
-    # from this one absolute deadline.
-    started = time.monotonic()
-    deadline_token = set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
-    try:
-        result = execute_reprocess(
-            uid,
-            conversation_id,
-            conversation,
-            language_code,
-            app_id,
-            explicit_app,
-            was_discarded,
-            background_tasks,
-            response,
-            first_party_only=first_party_only,
-            user_kept=user_kept,
-            derived_effects_transcript_sha256=effects_transcript if isinstance(effects_transcript, str) else None,
-            before_persist=before_persist,
-        )
-    except lifecycle_service.RestoredRecordingRegistrationUnavailable as error:
-        attention_db.finish(uid, operation, 'failed')
-        raise _restore_retry_http_exception() from error
-    except Exception as error:
-        attention_db.finish(uid, operation, 'failed')
-        retry_response = error
-        if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
-            retry_response = reprocess_not_completed_http_exception(error)
-        elif isinstance(error, V3Conflict) and str(error) == 'account_deletion':
-            retry_response = HTTPException(status_code=403, detail='account_deletion_in_progress')
-        elif isinstance(error, RequestDeadlineExceeded):
-            retry_response = reprocess_request_budget_http_exception(elapsed_seconds=time.monotonic() - started)
-        if isinstance(rate_limit_expiry, int):
-            _release_retryable_reprocess_slot(uid, rate_limit_expiry, retry_response)
-        if retry_response is not error:
-            raise retry_response from error
-        raise
-    finally:
-        reset_request_deadline(deadline_token)
-    attention_db.finish(uid, operation, 'succeeded' if _reprocess_succeeded(result, app_id) else 'failed')
-    return result
+
+    def run(emit=None):
+        # The mobile client abandons this request at 180 s (reprocessRequestTimeout in
+        # app/lib/backend/http/api/conversations.dart); bound the synchronous pipeline
+        # below that so the typed retryable answer reaches the caller instead of a
+        # closed socket. The notes loop and the step guards derive their own timeouts
+        # from this one absolute deadline.
+        started = time.monotonic()
+        deadline_token = set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
+        try:
+            with ExitStack() as stack:
+                if emit:
+                    if app_id:
+                        stack.enter_context(stream_app_result(lambda text: emit('chunk', text)))
+                    else:
+                        stack.enter_context(
+                            v3_models.notes_mode(
+                                uid,
+                                foreground=True,
+                                emit=lambda text: emit('data', text),
+                                emit_title=None if preserve_title else lambda text: emit('title', text),
+                            )
+                        )
+                result = execute_reprocess(
+                    uid,
+                    conversation_id,
+                    conversation,
+                    language_code,
+                    app_id,
+                    explicit_app,
+                    was_discarded,
+                    background_tasks,
+                    response,
+                    first_party_only=first_party_only,
+                    user_kept=user_kept,
+                    derived_effects_transcript_sha256=(
+                        effects_transcript if isinstance(effects_transcript, str) else None
+                    ),
+                    before_persist=before_persist,
+                )
+        except lifecycle_service.RestoredRecordingRegistrationUnavailable as error:
+            attention_db.finish(uid, operation, 'failed')
+            raise _restore_retry_http_exception() from error
+        except Exception as error:
+            attention_db.finish(uid, operation, 'failed')
+            retry_response = error
+            if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
+                retry_response = reprocess_not_completed_http_exception(error)
+            elif isinstance(error, V3Conflict) and str(error) == 'account_deletion':
+                retry_response = HTTPException(status_code=403, detail='account_deletion_in_progress')
+            elif isinstance(error, RequestDeadlineExceeded):
+                retry_response = reprocess_request_budget_http_exception(elapsed_seconds=time.monotonic() - started)
+            if isinstance(rate_limit_expiry, int):
+                _release_retryable_reprocess_slot(uid, rate_limit_expiry, retry_response)
+            if retry_response is not error:
+                raise retry_response from error
+            raise
+        finally:
+            reset_request_deadline(deadline_token)
+        attention_db.finish(uid, operation, 'succeeded' if _reprocess_succeeded(result, app_id) else 'failed')
+        return result
+
+    return run
 
 
 REPROCESS_IN_PROGRESS_ERROR_DETAIL = {
@@ -4289,8 +4408,6 @@ async def conversation_summary_stream(
         retry_outline = promote_llm and not first_open_gating and v3_policy.outline_recovery_target(conversation)
         reconcile_pending = True
         try:
-            from utils.executors import start_background_task
-
             work = start_background_task(
                 _reconcile_detail_open(uid, conversation_id, promote_llm=promote_llm, retry_outline=retry_outline),
                 name='v3-reconcile-open',
