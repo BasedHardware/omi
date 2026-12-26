@@ -362,12 +362,18 @@ class Save:
         self.last_try = last_try
         self.client, self.uid, self.session, self.origin, self.target = client, uid, session, origin, target
         self.row, self.level, self.dry_run, self.deadline = row, level, dry_run, deadline
-        self.segments = _segments(uid, row)
+        self.segments = self.lines_of(row)
         self.artifacts = artifacts_for(FirestoreStore(f'batch_pipeline_{current_stage()}'))
         self.counts: Tally[str] = Tally()
         self.obligation: str | None = None
         self.states: dict[str, str] = {}  # What is still to be recorded.
         self.unchecked: list[tuple[str, Any]] = []  # Written since the owner's settings were last read.
+
+    def lines_of(self, row: dict) -> list[dict]:
+        return _segments(self.uid, row)
+
+    def target_now(self) -> tuple[str, str, dict | None]:
+        return _target(self.client, self.uid, self.session, self.origin)
 
     def fetch(self, item: _Piece) -> bytes:
         return fetch_session_audio(self.artifacts, item)
@@ -420,7 +426,7 @@ class Save:
         """Only a target that is still the same live conversation after a write may be recorded."""
         if self.obligation is None:
             return None
-        state, now, _ = _target(self.client, self.uid, self.session, self.origin)
+        state, now, _ = self.target_now()
         if (state, now) == ('live', self.target):
             return None
         return 'merging' if state == 'merging' else 'target_changed'

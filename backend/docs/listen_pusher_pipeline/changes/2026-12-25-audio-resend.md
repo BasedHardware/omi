@@ -15,12 +15,17 @@
   deleted (`deleted_spans`), even while its words are still in the recording. A piece that would overlap sound already
   stored in the conversation is left out (`conflict`), and so is one whose time another conversation of the account has
   sound for, but for two seconds at the edges. That compares times, not sound: a second device that recorded the same
-  minutes keeps a piece out as well.
+  minutes keeps a piece out as well. The other conversations are looked at once for each recording, so a second device
+  that uploads during those seconds can still give two conversations sound for the same time.
 - **Left alone:** accounts that ever switched cloud sync off since its version is counted, with any deletion marker or
   request, or with a legal hold. Read when the list is written (again before each page), for every list and report,
   twice for every upload and around every write. They get an empty list, and an upload is answered `later` with nothing
   stored. If cloud sync goes off, or off and on again, while pieces are written, what was just written is erased. A
-  piece can be stored in parts; the account is read before each of them.
+  piece can be stored in parts; the account and the recording are read before each of them.
+- **A recording that changes while it is saved:** deleted, cut, hidden, merged, its cloud sync off or a line gone:
+  nothing more is written and the answer is `later`. What was written since the last look is erased at once, those
+  objects only, by their generation (`Save.check_owner`). A deleted or merged recording and one under a hold are left
+  to the erasure that every save owes, because a merge may be copying the sound.
 - **Switched off:** new requests get 404 at once. An upload that is already being stored finishes the recording it is at
   and starts no other.
 - **How much a phone still has:** `POST /v2/sync-local-files/audio-resend/{page}/held` takes a number of stretches and
@@ -31,8 +36,9 @@
   on at most ten different days, server errors included; the day is written down before anything is decoded.
 - **Too much for one upload:** more than 80 files, 30 MB (Cloud Run itself takes 32 MiB) or a name over 200 bytes is a
   400, more than 200,000 frames or an hour of sound is `unproven`. Both cost the stretch a day and none of its three
-  tries. The app leaves such a stretch out: a request that Cloud Run refuses never reaches this code, so it could not be
-  counted. The frame size and rate in a file's name count only where they are ones a recorder writes.
+  tries, and so does an upload that breaks off on its way. The app leaves a stretch that is too much out: a request that
+  Cloud Run refuses never reaches this code, so it could not be counted. The frame size and rate in a file's name count
+  only where they are ones a recorder writes.
 - **The list:** `users/{uid}/audio_resend/{page}`, written by `scripts/load_audio_resend_windows.py`, erased with the
   account. `--record` first writes the times and line counts to a private file, so a save that settles a piece as
   `staged_missing` before the list is written changes nothing. It calls one address of workerd's that reads, one session

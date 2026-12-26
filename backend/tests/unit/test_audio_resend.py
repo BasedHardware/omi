@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import NotFound, ServiceUnavailable
 from google.cloud import firestore
 import pytest
+from starlette.requests import ClientDisconnect, Request
 
 from database import audio_resend
 from scripts import load_audio_resend_windows as loader
@@ -409,6 +410,22 @@ def test_sound_another_conversation_has_is_never_stored_a_second_time(phone, nea
     assert phone.listings == [{'require_archive': True, 'include_raw': True}] * (1 + len(nearby))
 
 
+@pytest.mark.parametrize('overlap, stored', [(2.0, True), (2.001, False)])
+@pytest.mark.parametrize('piece', [0, 1])
+def test_two_seconds_beside_another_conversation_are_the_limit(phone, piece, overlap, stored):
+    phone.nearby = {'a': [_heard(-60, 60 + overlap) if piece == 0 else _heard(26 - overlap, 60)]}
+    phone.send()
+    assert (f'{START + 15 * piece:.3f}' in phone.world.stored) is stored and len(phone.world.stored) == 1 + stored
+
+
+@pytest.mark.parametrize('overlap, stored', [(0.5, True), (0.501, False)])
+def test_half_of_a_short_line_is_the_limit(phone, overlap, stored):
+    phone.pages[0]['windows'][phone.window[2:]]['pieces'][0]['segments'] = 2  # One line of a second is left.
+    phone.nearby = {'a': [_heard(-60, 61 + overlap)]}
+    phone.send()
+    assert ('1790000001.000' in phone.world.stored) is stored
+
+
 def test_conversations_that_ended_a_whole_piece_earlier_are_looked_at_too(phone):
     phone.send()
     assert phone.looked_around == (-310, 26 + 310)  # Sound can go on that long after a conversation's last words.
@@ -550,6 +567,74 @@ def test_a_change_between_two_parts_of_one_piece_stores_nothing_more(phone, why,
     phone.world.bucket.after = change
     assert phone.send() == result and len(phone.world.stored) == left
     assert len(phone.world.bucket.metadata) == 1  # The second part was never written.
+
+
+def _merge(phone):
+    phone.world.client.rows[('users', UID, 'conversations', 'survivor')] = {**phone.world.row, 'id': 'survivor'}
+    phone.world.row.update(deleted=True, sync_merged_into='survivor')
+
+
+HIDDEN = {'pre_pairing_quarantined': True, 'home_hidden_reason': 'pre_account_untrusted_capture'}
+CHANGES = {  # What happens to the recording, and whether what was just written is taken back at once.
+    'card deleted': (lambda phone: phone.world.row.update(deleted_spans=_deleted(0, 26)), True),
+    'silent part deleted': (lambda phone: phone.world.row.update(deleted_spans=_deleted(9, 10)), True),
+    'deletion under way': (lambda phone: phone.world.row.update(recording=True, claims=[{}]), True),
+    'erasure under way': (lambda phone: phone.world.row.update(v3_audio_purge_pending=True), True),
+    'hidden': (lambda phone: phone.world.row.update(HIDDEN), True),
+    'cloud sync off': (lambda phone: phone.world.row.update(private_cloud_sync_enabled=False), True),
+    'words deleted': (lambda phone: phone.world.row.update(transcript_segments=[]), True),
+    'one line deleted': (lambda phone: phone.world.row['transcript_segments'].pop(), True),
+    'words unreadable': (lambda phone: phone.world.row.update(transcript_segments='x'), True),
+    # The erasure that every save owes decides: a merge may be copying this sound, and a hold may cover it.
+    'deleted': (lambda phone: phone.world.client.rows.pop(('users', UID, 'conversations', CID)), False),
+    'merging': (lambda phone: phone.world.row.update(status='merging'), False),
+    'merged': (_merge, False),
+    'hidden and held': (lambda phone: phone.world.row.update(HIDDEN, pre_pairing_quarantine_hold=True), False),
+}
+
+
+@pytest.mark.parametrize('written', ['a whole piece', 'the first of two lines', 'the last piece'])
+@pytest.mark.parametrize('why', CHANGES)
+def test_a_recording_that_changes_during_a_write_gets_nothing_more(phone, why, written):
+    change, taken_back = CHANGES[why]
+    writes, last = [], 2 if written == 'the last piece' else 1
+    if written == 'the first of two lines':
+        key = phone.pieces[0]['key']
+        phone.world.row['transcript_segments'][:1] = [_segment(key, 'a', 1.0, 2.0), _segment(key, 'b', 3.0, 4.0)]
+        phone.pages[0]['windows'][phone.window[2:]]['pieces'][0]['segments'] = 3
+
+    def after(*_args):
+        writes.append(1)
+        if len(writes) == last:
+            change(phone)
+
+    phone.world.bucket.after = after
+    assert phone.send() == 'later' and phone.asked == 1
+    # What was written and looked at before the change stays, as all sound the recording had before it does.
+    assert len(writes) == last and len(phone.world.stored) == last - taken_back
+    assert phone.world.projected == [] and set(phone.world.states.values()) == {'staged_missing'}
+    assert [path for path in phone.world.client.rows if path[0] == 'session_audio_purge_jobs']
+
+
+def test_only_what_this_upload_wrote_is_taken_back(phone):
+    phone.send(FILES[:2])
+    assert set(phone.world.stored) == {'1790000000.000'}  # Stored by an earlier upload.
+    phone.world.states = dict.fromkeys(phone.world.states, 'staged_missing')
+    phone.world.bucket.after = lambda *_args: CHANGES['card deleted'][0](phone)
+    assert phone.send() == 'later' and set(phone.world.stored) == {'1790000000.000'}
+    assert phone.send() == 'not_needed' and set(phone.world.stored) == {'1790000000.000'} and phone.asked == 0
+
+
+def test_a_new_line_or_a_new_name_for_a_speaker_stops_nothing(phone):
+    def after(*_args):
+        lines = phone.world.row['transcript_segments']
+        phone.world.row['transcript_segments'] = [
+            *({**line, 'speaker': 'SPEAKER_07', 'text': 'better'} for line in lines),
+            _segment(phone.pieces[1]['key'], 'new', 24.0, 25.0),
+        ]
+
+    phone.world.bucket.after = after
+    assert phone.send() == 'stored' and len(phone.world.stored) == 2
 
 
 def test_an_ended_hold_keeps_nobody_out(phone):
@@ -765,6 +850,22 @@ def test_an_upload_that_is_refused_unread_costs_a_day_too(http, phone, count, si
     assert http.get(PATH).json()['windows'] == []
     assert phone.pages[0]['sent']['d20261210'] == {'uploads': 1, 'bytes': 0}
     assert http.post(f'{PATH}/{window}', files=files).status_code == 400 and _sent(phone) == (0, day + 1)
+
+
+def test_an_upload_that_breaks_off_costs_a_day_too(http, phone, monkeypatch):
+    async def broken(_request):
+        yield b'--x\r\nContent-Disposition: form-data; name="files"; filename="audio_omi_1.bin"\r\n\r\nabc'
+        raise ClientDisconnect
+
+    monkeypatch.setattr(Request, 'stream', broken)
+    window, kind = phone.window, {'Content-Type': 'multipart/form-data; boundary=x'}
+    for day in range(resent_audio.MAX_DAYS):
+        phone.day = f'2026-12-{day + 10}'
+        for _ in range(2):  # Twice on one day is one day.
+            assert http.post(f'{PATH}/{window}', content=b'', headers=kind).status_code == 400
+        assert _sent(phone) == (0, day + 1)
+    phone.day = '2026-12-30'
+    assert http.get(PATH).json()['windows'] == [] and phone.world.stored == {}
 
 
 def test_a_refused_upload_of_an_account_that_is_left_alone_writes_nothing(http, phone):

@@ -24,12 +24,13 @@ from typing import Any, Callable, Literal, get_args
 from fastapi import HTTPException
 from prometheus_client import Counter
 
-from database import audio_resend
+from database import audio_resend, transcript_pointer
 from database.audio_timeline import chunk_span
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.conversation_disclosure import disclose
 from database.legal_holds import DestructiveOperationInProgress
 from database.missing_target_placement_reads import rows_touching
+from models.pre_pairing_quarantine import is_pre_pairing_quarantine_held
 from utils.batch_pipeline import go_session, go_session_audio, piece_audio
 from utils.batch_pipeline.audio import RATE, AudioUnit, audio_unit
 from utils.batch_pipeline.capture_decode import decode_units, validated_frame_count
@@ -65,6 +66,7 @@ SIDE_BY_SIDE = 2.0
 # A stored chunk without a known length is assumed to last this long, the longest piece there is.
 UNKNOWN_SECONDS = 310.0
 SAME_START = piece_audio.TOLERANCE
+GATE_WAITS = (1, 2, 4)  # Seconds between tries to erase while another deletion of the owner's is running.
 
 
 def wanted(uid: str, page: int) -> tuple[list[dict], int | None]:
@@ -216,6 +218,16 @@ def _undeleted(uid: str, row: dict, segments: list[dict]) -> list[dict]:
     return [segments[line['id']] for line in (shown.row or {}).get('transcript_segments', ())]
 
 
+def _lines(segments: list[dict]) -> set[tuple]:
+    return {(segment['unit'], segment['start'], segment['end']) for segment in segments}
+
+
+def _rules(row: dict) -> tuple:
+    """What the owner decided about the recording besides its words."""
+    off = row.get('private_cloud_sync_enabled') is False
+    return row.get('deleted_spans') or None, bool(row.get('v3_audio_purge_pending')), off
+
+
 class _ResentSave(go_session_audio.Save):
     """A save that takes a piece's sound from the phone and never puts it over sound the conversation has."""
 
@@ -227,6 +239,7 @@ class _ResentSave(go_session_audio.Save):
         self.segments = _undeleted(self.uid, self.row, self.segments)
         self.cut = len(self.segments) < whole
         self.wavs, self.consent = wavs, consent
+        self.lines, self.rules, self.changed = _lines(self.segments), _rules(self.row), False
         self._taken: list[tuple[float, float]] | None = None
         self._nearby: list[tuple[float, float]] = []
         self._around: tuple[float, float] = (0.0, 0.0)
@@ -236,10 +249,15 @@ class _ResentSave(go_session_audio.Save):
         if self.cut:
             # A line split after it was transcribed can hide that a part is gone: store line by line, never whole.
             pieces = [{**piece, 'segments': sys.maxsize} for piece in pieces]
-        return super().run(pieces)
+        done = super().run(pieces)
+        if self.changed:
+            raise BatchPrivacyBlocked('target_changed')  # Not final: what is left of the recording may still be stored.
+        return done
 
     def policy(self) -> tuple[str | None, str]:
-        """Cloud sync that went off and on again shows only in the version: to this list it is still off."""
+        """Asked before and after every write. ``sync_off`` has the save erase what it wrote since it asked last: those
+        objects only, by their generation. Cloud sync that went off and on again shows only in the version: to this list
+        it is still off."""
         refusal, level = super().policy()
         if refusal is None:
             version = audio_resend.consent(self.uid)
@@ -248,7 +266,38 @@ class _ResentSave(go_session_audio.Save):
                 raise BatchPrivacyBlocked('left_alone')
             if version != self.consent:
                 return 'sync_off', ''
+            if refusal := self._recording_changed():
+                self.changed = True
+                return refusal, ''
         return refusal, level
+
+    def check_owner(self) -> tuple[str | None, str]:
+        for wait in GATE_WAITS:
+            try:
+                return super().check_owner()
+            except DestructiveOperationInProgress:
+                time.sleep(wait)  # Nobody comes back for this sound if it can't be erased now.
+        return super().check_owner()
+
+    def _recording_changed(self) -> str | None:
+        """Whether the owner deleted, hid, merged or cut the recording since this save read it, and what then becomes of
+        the sound just written. ``gone`` leaves it to the erasure this save owes: a merge may be copying it, and a hold
+        may cover it."""
+        state, now, row = self.target_now()
+        if (state, now) != ('live', self.target) or row is None or is_pre_pairing_quarantine_held(row):
+            return 'gone'
+        if _rules(row) != self.rules:
+            return 'sync_off'
+        try:
+            left = _undeleted(self.uid, row, self.lines_of(row))
+        except (
+            BatchPrivacyBlocked,
+            ValueError,
+            transcript_pointer.TranscriptBlobAbsent,
+            transcript_pointer.TranscriptShredded,
+        ):
+            return 'sync_off'  # A deletion is under way, or the words are gone.
+        return None if self.lines <= _lines(left) else 'sync_off'
 
     def fetch(self, item) -> bytes:
         return self.wavs[item.segment_id]
@@ -269,9 +318,9 @@ class _ResentSave(go_session_audio.Save):
         doubled = sum(max(0.0, min(b, end) - max(a, start)) for a, b in self._nearby)
         if doubled > min(SIDE_BY_SIDE, (end - start) / 2):
             return 'conflict'
-        if audio_resend.consent(self.uid) != self.consent:
+        if self.policy()[0]:
             # One look covers a whole piece, and a piece can be many parts. ``run`` erases what may not stay.
-            raise BatchPrivacyBlocked('left_alone')
+            raise BatchPrivacyBlocked('target_changed')
         result = super().store(start, pcm, created)
         self._taken.append((start, end))
         return result

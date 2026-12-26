@@ -15,6 +15,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
 from starlette.datastructures import FormData, UploadFile
+from starlette.requests import ClientDisconnect
 
 from config.reliability_experiments import AUDIO_RESEND_FLAG_KEY, enabled
 from utils.executors import db_executor, run_blocking, sync_executor
@@ -95,7 +96,10 @@ async def _form(request: Request) -> FormData:
     """The files, read by hand and not by the route: after the account is known, so that a refusal counts for it too."""
     if not request.headers.get('content-type', '').lower().startswith('multipart/form-data'):
         raise HTTPException(status_code=415, detail='Upload the files as multipart/form-data.')
-    form = await parse_multipart_form(request, max_part_size=MAX_BODY, limits=LIMITS)
+    try:
+        form = await parse_multipart_form(request, max_part_size=MAX_BODY, limits=LIMITS)
+    except ClientDisconnect:  # Nobody reads the answer, but a phone on slow Wi-Fi would break off every day for good.
+        raise HTTPException(status_code=400, detail='The upload broke off.') from None
     names = [file.filename or '' for file in _files(form)]
     if not names or len(set(names)) != len(names) or not all(map(_valid_name, names)):
         await form.close()

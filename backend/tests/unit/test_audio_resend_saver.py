@@ -5,9 +5,9 @@ import hashlib
 import pytest
 
 from database.legal_holds import DestructiveOperationInProgress
-from tests.unit.test_audio_resend import SECOND, _sound, phone  # noqa: F401
+from tests.unit.test_audio_resend import SECOND, _deleted, _sound, phone  # noqa: F401
 from tests.unit.test_go_session_audio import CID, START, UID, world  # noqa: F401
-from utils.batch_pipeline import go_session_audio
+from utils.batch_pipeline import go_session_audio, resent_audio
 from utils.other import storage
 
 
@@ -39,6 +39,24 @@ def test_an_erasure_that_is_running_is_waited_for(phone, monkeypatch):
 
     monkeypatch.setattr(storage, 'owner_storage_write_gate', busy)
     assert phone.send() == 'later' and phone.asked == 1 and phone.world.stored == {}
+
+
+@pytest.mark.parametrize('busy, left', [(3, 0), (99, 1)])
+def test_sound_is_taken_back_once_another_deletion_is_done(phone, monkeypatch, busy, left):
+    gate, tries = storage.audio_purge_gate, []
+
+    def purge(uid):
+        tries.append(uid)
+        if len(tries) <= busy:
+            raise DestructiveOperationInProgress('peer')
+        return gate(uid)
+
+    monkeypatch.setattr(storage, 'audio_purge_gate', purge)
+    monkeypatch.setattr(resent_audio, 'GATE_WAITS', (0, 0, 0))
+    phone.world.bucket.after = lambda *_args: phone.world.row.update(deleted_spans=_deleted(0, 26))
+    assert phone.send() == 'later' and phone.asked == 1
+    assert len(phone.world.stored) == left  # A deletion that never ends leaves it to the erasure that this save owes.
+    assert phone.world.projected == []
 
 
 def _chunk(name, metadata):
