@@ -1446,6 +1446,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_go_session_audio_long_waits_total{cluster=\"__run__\"}[1h]) or increase(omi_go_session_audio_long_waits_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\"}[1h])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_session_audio_long_waits_total"
+      ],
+      "owner_title": "A Go Batch recording has waited 7 days for its save",
+      "owner_uid": "omi-go-session-audio-long-wait",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_go_session_audio_purge_passes_total{result=~\"overdue|error\"}[30m])) or vector(0)",
       "file": "alerts/go-batch.json",
       "issues": [],

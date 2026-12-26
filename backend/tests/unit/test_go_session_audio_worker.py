@@ -105,8 +105,11 @@ def test_full_batch_then_expired_claim(monkeypatch):
     monkeypatch.setattr(api, 'claim_audio', claim)
     monkeypatch.setattr(worker.go_session_audio, 'save', save)
     monkeypatch.setattr(stop, 'wait', lambda delay: stop.set())
+    count = lambda: [worker.SESSIONS.labels(state)._value.get() for state in ('claimed', 'begun')]
+    claimed, begun = count()
     worker.run(stop, PAID)
     assert events == ['claim', *map(str, range(64)), 'claim', 'slow']
+    assert count() == [claimed + 66, begun + 65]  # The trial compares the two.
 
 
 def test_full_batch_that_only_raises_waits(monkeypatch):

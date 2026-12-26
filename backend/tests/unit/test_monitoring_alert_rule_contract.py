@@ -2379,6 +2379,18 @@ def test_go_audio_conflict_needs_no_minimum_volume():
         assert nodes['C']['expression'] == '$A > 0'
 
 
+def test_go_audio_long_wait_fires_for_one_recording_but_not_for_one_failed_read():
+    for rules in _all_rule_exports().values():
+        rule = rules['omi-go-session-audio-long-wait']
+        nodes = {node['refId']: node['model'] for node in rule['data']}
+        assert nodes['A']['expr'] == (
+            'sum(increase(omi_go_session_audio_long_waits_total{cluster="__run__"}[1h]) '
+            'or increase(omi_go_session_audio_long_waits_total{namespace="prod-omi-backend",job="go-playback-saver"}[1h]))'
+            ' or vector(0)'
+        )
+        assert nodes['C']['expression'] == '$A > 0' and rule['for'] == '90m'
+
+
 def test_go_audio_age_does_not_need_a_task_and_share_covers_both_savers():
     for rules in _all_rule_exports().values():
         age = rules['omi-go-session-audio-overdue']['data']

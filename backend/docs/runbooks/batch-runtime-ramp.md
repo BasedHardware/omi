@@ -145,6 +145,20 @@ line). The label says why an off stayed:
 | `disabled` | `GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED` is false. That stops new corrections and undoes none |
 | `before_pairing` | The recording is hidden as from before pairing. No copy of its audio is kept, whatever its flag says. The alert on unsaved pieces does not count it |
 
+`unplaced` counts saves that wait because the v3 builder has not placed the text of an undated recording yet: until then
+it may still be hidden. The recording stays owed and is asked for again after 15 minutes. One that waits for over a day
+needs the builder looked at (`v3_pending`), before staging deletes its audio: waiting does not extend the bucket rule.
+After 7 days `omi-go-session-audio-long-wait` fires. It also keeps
+`omi-go-session-audio-overdue` firing. One that is hidden while its save runs loses what that save wrote; the staged
+copies stay. A copy that an earlier save stored is not touched.
+
+An undated recording can be hidden only in part: some of its cards are hidden and others are shown. Then only the times
+of words on a shown card are saved, as after a deletion, and a time that both hold counts as hidden. So do the 2 seconds before and after every hidden time
+(`BORDER_SECONDS`), because recognised words can begin or end a little off their sound. A piece without any
+such words counts as `before_pairing` in `omi_go_session_audio_chunks_total`, gets the state `row_sync_off` and is looked
+at again with the recording's next save. If the cards cannot be read, nothing is stored and the recording stays owed; the same alert covers it. If
+a card is hidden or shown while the save runs, the save drops what it wrote and starts again (`target_changed`).
+
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
 nothing is stored there.
 
@@ -161,7 +175,8 @@ The pods share the limit by `audioSaver.replicas`: change the chart value, never
 `sum(increase(omi_go_audio_saver_spent_usd_total[1d]))` is the estimate; compare it with billing after the first day.
 
 Three of four claimed sessions are ones owed for less than a day. The rest are the longest owed, so paused days are
-caught up while new recordings go first. At the limit, saves wait and stay owed.
+caught up while new recordings go first. A claim lists one of the longest owed after every three others, because a pod
+starts no save after ten minutes: what is left of a claim comes back after 15 minutes. At the limit, saves wait and stay owed.
 
 **Access of its service account, and nothing wider:**
 
@@ -194,6 +209,10 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    saver is a Job with one pod. It ends once it has spent $2, or when its pod stops for any other reason, and nothing
    starts it again. Then set `pull` back to `off`. Resuming a trial needs the Chief of Staff's go: delete the Job first,
    and lower `stopUsd` by what was spent. Report the measured price per piece next to the list price.
+   **Compare claims with saves:** `sum(omi_go_audio_saver_sessions_total{state="begun"}) /
+   sum(omi_go_audio_saver_sessions_total{state="claimed"})`. Below 1, the saver does not get through its claims in ten
+   minutes, apart from the last one of the trial. Report it before the full run: older recordings then get a quarter of
+   what is begun, not of what is claimed.
 4. Full run: clear `stopUsd`, which replaces the Job with the Deployment. Add replicas only if
    `omi_go_audio_saver_spent_usd_total` stays below the limit while sessions are owed.
 
