@@ -458,6 +458,9 @@ def test_account_wipe_erases_kept_person_memories_and_tombstones_even_without_ro
     from database._client import delete_collection_recursive
 
     tombstones.record_deletion('u', 'c')
+    store.rows['users/u/deleted_conversations/c']['open_at_delete'] = [
+        {'recording_id': 'r', 'end': None, 'reason': 'unreadable'}
+    ]
     monkeypatch.setattr(user_data_deletion, 'account_authority_writer_enabled', lambda: False)
     if root_exists:
         store.rows['users/u'] = {'id': 'u'}
