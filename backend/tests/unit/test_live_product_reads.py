@@ -199,6 +199,11 @@ def test_a_route_answers_404_for_a_deleted_one_and_503_if_nobody_knows(world, mo
     _refused(state, call)
 
 
+def test_the_picture_route_finds_a_living_conversation(world):
+    """Its check may not turn a programming error into an answer that nobody can explain."""
+    assert _frames()['id'] == 'c1'
+
+
 def test_a_deletion_during_a_summary_ends_it(world, monkeypatch):
     from utils.conversations import historical_summary as hs
 

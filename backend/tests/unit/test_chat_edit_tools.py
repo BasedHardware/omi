@@ -53,6 +53,7 @@ def test_conversation_correction_keeps_transcript_and_durable_note(monkeypatch, 
     assert 'The Substance' in context
 
 
+@pytest.mark.usefixtures('no_deletion_markers')
 def test_a_new_overview_drops_the_generated_sections(monkeypatch, receipts):
     sections = [{'heading': 'Generated', 'body_markdown': 'Generated text.'}]
     row = {'structured': {'title': 'Old', 'overview': 'Old overview', 'sections': sections}}

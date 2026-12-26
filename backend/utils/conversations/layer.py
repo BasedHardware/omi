@@ -35,6 +35,7 @@ def read_live_product(reader, uid, conversation_id, **kwargs):
     A deletion writes its marker before the row goes, so the row alone does not say whether the conversation exists.
     The marker counts under the document id and under the stored id, as in the list. A failed check raises
     ``ConversationMarkersUnavailable``, which the app answers with 503.
+    Rules: docs/listen_pusher_pipeline/changes/2026-12-26-live-conversation-reads.md
     """
     from database import conversation_markers
 
