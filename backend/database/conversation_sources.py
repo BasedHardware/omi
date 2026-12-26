@@ -5,7 +5,7 @@ import re
 from collections.abc import Mapping
 from typing import TypeVar
 
-from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
+from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, MarkerReads, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
 
 T = TypeVar('T')
@@ -194,14 +194,16 @@ def _summary_sources(row):
                 yield item.get('conversation_id')
 
 
-def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: bool = False) -> list[T]:
+def visible_records(
+    uid: str, rows: list[T], *, client, budget=None, summaries: bool = False, reads: MarkerReads | None = None
+) -> list[T]:
     """Keep unlinked rows. Suppress only records with a known removed source."""
     sources = _summary_sources if summaries else memory_conversation_ids
     refs = [{cid for cid in sources(row) if isinstance(cid, str) and cid} for row in rows]
     ids = set().union(*refs)
     if not ids:
         return rows
-    removed = deleted_ids(uid, ids, client=client, budget=budget)
+    removed = deleted_ids(uid, ids, client=client, budget=budget, **({"reads": reads} if reads is not None else {}))
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 

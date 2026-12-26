@@ -329,3 +329,46 @@ def test_canonical_search_returns_no_payload_on_unavailable_source_check():
     store.rows[0]['evidence'] = [_source('unknown')]
     with pytest.raises(ConversationMarkersUnavailable):
         _search(store, 'Seattle')
+
+
+def _visibility_counts():
+    from prometheus_client import REGISTRY
+
+    return {
+        key: REGISTRY.get_sample_value('omi_memory_search_visibility_events_total', {'measure': key}) or 0
+        for key in ('reads', 'checked', 'before', 'after', 'emptied', 'failed')
+    }
+
+
+def test_search_visibility_counts_rows_and_completed_reads_without_changing_results():
+    before = _visibility_counts()
+    store = _Sources(deleted=['removed'])
+    store.rows[0]['evidence'] = [_source('removed'), _source('live')]
+    assert _search(store, 'Seattle') == []
+    store.rows[0]['evidence'] = [_source('edit', source_type='explicit_user_correction')]
+    assert _search(store, '') == ['Synthetic Seattle example']
+    assert store.lookups == [{'removed', 'live'}]
+    failing = _Sources(unavailable=True)
+    failing.rows[0]['evidence'] = [_source('unknown')]
+    with pytest.raises(ConversationMarkersUnavailable):
+        _search(failing, 'Seattle')
+    assert {k: v - before[k] for k, v in _visibility_counts().items()} == {
+        'reads': 2,
+        'checked': 2,
+        'before': 2,
+        'after': 1,
+        'emptied': 1,
+        'failed': 1,
+    }
+
+
+def test_unavailable_counters_never_change_visibility(monkeypatch):
+    from utils.memory import search_visibility
+
+    monkeypatch.setattr(search_visibility, '_SECONDS', None)
+    store = _Sources(deleted=['removed'])
+    store.rows[0]['evidence'] = [_source('removed')]
+    assert _search(store, 'Seattle') == []
+    store.unavailable = True
+    with pytest.raises(ConversationMarkersUnavailable):
+        _search(store, 'Seattle')
