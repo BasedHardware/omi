@@ -704,10 +704,17 @@ def test_which_task_the_new_notes_say_again(items, rows, receipt, found):
     assert pair(items, rows, receipt) == found
 
 
+def test_a_sketch_recognizes_a_paraphrase_but_not_just_shared_filler_words():
+    def matches(left, right):
+        return sum(sketch_likeness(sketch(left, str(i)), sketch(right, str(i))) >= 0.5 for i in range(1000))
+
+    assert matches('Send the report to Ann', 'Mail the report to Ann') >= 990
+    assert matches('Water the plants', 'Call the plumber') <= 20
+
+
 def test_a_sketch_is_32_bytes_and_of_one_task_and_one_server_only(monkeypatch):
     text = 'Send the report to Ann'
     assert len(sketch(text, 'a')) == 32 and sketch(text, 'a') == sketch(text.upper(), 'a') and not sketch('', 'a')
-    assert sketch_likeness(sketch(text, 'a'), sketch('Mail the report to Ann', 'a')) > 0.5
     assert sketch_likeness(sketch(text, 'a'), sketch(text, 'b')) < 0.3
     stored = sketch(text, 'a')
     monkeypatch.setenv('ENCRYPTION_SECRET', 'another')
