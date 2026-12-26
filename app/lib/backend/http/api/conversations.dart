@@ -89,11 +89,9 @@ bool isRetryableConversationProcessingResponse(http.Response? response) {
   }
 }
 
-// Finish can return the whole transcript. Keep the isolate closure free of
-// the account guard, transport and controller captured by the retry.
-Future<CreateConversationResponse> _decodeFinish(String body) =>
-    offUiIsolate(() => CreateConversationResponse.fromGeneratedWireJson(jsonDecode(body) as Map<String, dynamic>),
-        size: body.length, threshold: conversationListBackgroundParseBytes, debugName: 'conversation_finish_parse');
+// Pass only the response text across the isolate boundary, never the account or transport.
+CreateConversationResponse _decodeFinish(String body) =>
+    CreateConversationResponse.fromGeneratedWireJson(jsonDecode(body) as Map<String, dynamic>);
 
 /// Sends the serialized Process Now request.
 typedef InProgressConversationRequestSender = Future<http.Response?> Function(ApiRequest request);
@@ -186,7 +184,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
     final response = await send(request);
     if (canSend?.call() == false) return null;
     decoded = response != null && response.statusCode == 200 && !endAcceptedWithNoConversationYet(response)
-        ? await _decodeFinish(response.body)
+        ? await ConversationApi.decodeOffUi(response.body, _decodeFinish)
         : null;
     return canSend?.call() == false ? null : response;
   }
