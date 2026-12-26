@@ -61,6 +61,7 @@ from utils.batch_pipeline import live_projection as _batch_live_projection  # no
 from utils.batch_pipeline import early_session_conflict as _early_session_conflict  # noqa: F401
 from utils.batch_pipeline import live_upload as _batch_live_upload  # noqa: F401
 from routers import batch_pipeline as _batch_router  # noqa: F401
+from routers import pendant_journal_gaps as _journal_gap_router  # noqa: F401
 from models import sync_job_status as _sync_job_status  # noqa: F401
 from fastapi.routing import APIRoute
 from fastapi import HTTPException
