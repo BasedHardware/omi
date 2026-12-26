@@ -91,6 +91,7 @@ or privacy filters apply.
 
 A [routine refresh](changes/2026-12-26-v3-summary-open-row-touched.md) preserves notes written on open when the
 transcript, content revision and deletion markers still match. A conflict leaves background work intact.
+Each [save attempt](changes/2026-12-26-open-title-retry.md) applies the current title to a fresh copy of the notes.
 
 `CONVERSATIONS_V3_BATCH_MANUAL_END` defaults to `on`. A user finish of an audio-only
 v3 recording (server-batch capture, no transcript yet) stores `v3_manual_end_requested` in the

@@ -227,7 +227,7 @@ def store_summary(
     client = firestore_client or store.get_firestore_client()
     ref, held = store.user_conversations(client, uid).document(cid), leases.lease_ref(client, uid, 'summary-' + cid)
     live_cache = None
-    patch = {}
+    prepared = {}
     if live_input is not None:
         if not present(structured):
             raise Conflict('summary_empty')
@@ -239,7 +239,7 @@ def store_summary(
             'ciphertext': encrypt(json.dumps(structured, default=str), uid),
         }
     else:
-        patch = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- reuse the authoritative encryption codec
+        prepared = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- reuse the authoritative encryption codec
             {'structured': structured}, uid, 'enhanced', allow_offload=False
         )
     settle_enabled = terminal_settled.serving(uid)
@@ -290,6 +290,8 @@ def store_summary(
             raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
+        # Start each attempt from the generated notes, without overrides from an aborted attempt.
+        patch = {**prepared, 'structured': dict(prepared['structured'])}
         # The owner can edit these lists while notes are being generated, including clearing the last item.
         stored = current.get('structured') or {}
         original = (summary_input or {}).get('structured') or {}
