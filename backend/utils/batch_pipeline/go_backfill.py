@@ -26,7 +26,8 @@ class Backfill:
     def __post_init__(self):
         # Without a usable time in seconds the file is released all the same, and its card is an ordinary one.
         at = self.accepted_at
-        if type(at) not in (int, float) or not 0 < at < 1e11:  # 1e11 is far ahead in seconds and 1973 in milliseconds.
+        # 1e11 is far ahead in seconds and 1973 in milliseconds.
+        if at is None or type(at) not in (int, float) or not 0 < at < 1e11:
             object.__setattr__(self, 'accepted_at', None)
 
     def enabled(self, uid):

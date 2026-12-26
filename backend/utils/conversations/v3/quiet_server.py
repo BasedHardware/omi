@@ -53,6 +53,10 @@ def _released_file_accepted_at(source):
     return _clock(source.get(HELD_ACCEPTED_FIELD))
 
 
+def is_held_file(job):
+    return bool((job or {}).get('held_accepted_at'))
+
+
 def upload_kept_since(job, binding, now):
     """Go's ``serverHadAudio``: since when the server had the upload behind this work, if the server is what kept it.
 
@@ -125,8 +129,8 @@ def _owes_notes(row):
 
 def _day_old(times, now):
     """Whether every time is known and over a day ago."""
-    clocks = [_clock(at) for at in times]
-    return all(clocks) and now - max(clocks) > AFTER
+    clocks = [clock for at in times if (clock := _clock(at))]
+    return len(clocks) == len(times) and now - max(clocks) > AFTER
 
 
 def _upload_landed_last(source):
