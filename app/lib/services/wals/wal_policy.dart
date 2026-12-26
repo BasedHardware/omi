@@ -51,7 +51,13 @@ final _freeDiskProbes = Expando<_FreeDiskProbe>();
 extension _FreeDiskBytes on LocalWalSyncImpl {
   Future<int?> _freeDiskBytes() {
     final probe = _freeDiskProbes[this] ??= _FreeDiskProbe();
-    return probe.inFlight ??= _queryFreeDiskBytes(probe).whenComplete(() => probe.inFlight = null);
+    final generation = _sessionGeneration;
+    return probe.inFlight ??= _queryFreeDiskBytes(probe).then((free) {
+      if (_isCurrent(generation) && free != null && free >= lowPhoneStorageWarningBytes) {
+        FullPhoneNotice.instance.onSpaceRecovered();
+      }
+      return free;
+    }).whenComplete(() => probe.inFlight = null);
   }
 
   Future<int?> _queryFreeDiskBytes(_FreeDiskProbe probe) async {
@@ -74,7 +80,8 @@ extension CaptureStorageNotice on LocalWalSyncImpl {
     final generation = _sessionGeneration;
     await _bufferQueue;
     await _retentionSweepInFlight;
-    if (!_isCurrent(generation) || _admissionReservations.isNotEmpty) return false;
+    // An unrelated transfer may hold a reservation for minutes. It is not a recording write.
+    if (!_isCurrent(generation)) return false;
     final free = await _freeDiskBytes();
     return _isCurrent(generation) && free != null && free < threshold;
   }
@@ -82,8 +89,16 @@ extension CaptureStorageNotice on LocalWalSyncImpl {
   bool get storageRefusedFrame =>
       !_lastFrameAccepted && !_stopIngressClosed && _retentionRisk?.reason == 'disk_reserve';
 
-  Future<bool> cannotSaveFrame(int bytes) async =>
-      await _belowAfterWrites(minFreeDiskReserveBytes + bytes) && _retentionRisk?.reason == 'disk_reserve';
+  Future<bool> cannotSaveFrame(int bytes) async {
+    // Admission refused the encoded chunk. One frame can fit while that write cannot.
+    final failed = _refusedRecordingWrite;
+    final row = failed?.row.target;
+    final pending = row != null && row.data.isNotEmpty && _isTrackedWal(row);
+    final requiredBytes = pending ? max(bytes, failed!.bytes) : bytes;
+    return await _belowAfterWrites(minFreeDiskReserveBytes + requiredBytes) &&
+        _retentionRisk?.reason == 'disk_reserve' &&
+        (!pending || identical(_refusedRecordingWrite?.row.target, row));
+  }
 
   void _recordingSaved() {
     FullPhoneNotice.instance.onRecordingSaved(

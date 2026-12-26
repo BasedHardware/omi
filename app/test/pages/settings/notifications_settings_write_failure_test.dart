@@ -34,12 +34,18 @@ class _WritesRefused extends NotificationSettingsApi {
   Future<bool> setMentorFrequency(int frequency) async => false;
 }
 
-Future<void> _pumpPage(WidgetTester tester) async {
+class _Offline extends _WritesRefused {
+  const _Offline();
+  @override
+  Future<DailySummarySettings?> dailySummary() async => null;
+}
+
+Future<void> _pumpPage(WidgetTester tester, {NotificationSettingsApi api = const _WritesRefused()}) async {
   await tester.pumpWidget(
-    const MaterialApp(
+    MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: NotificationsSettingsPage(api: _WritesRefused()),
+      home: NotificationsSettingsPage(api: api),
     ),
   );
   await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
@@ -53,6 +59,15 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     SharedPreferencesUtil().notificationFrequency = 2;
+  });
+
+  testWidgets('the local recording switch works even when notification settings cannot load', (tester) async {
+    await _pumpPage(tester, api: const _Offline());
+    expect(find.byKey(const Key('notification_settings_load_failed')), findsOneWidget);
+    final row = find.byKey(const Key('sync_health_alerts_toggle'));
+    await tester.tap(find.descendant(of: row, matching: find.byType(Switch)));
+    await tester.pump();
+    expect(SharedPreferencesUtil().syncAlertsEnabled, isFalse);
   });
 
   testWidgets('phone-only users can turn off recording alerts', (tester) async {

@@ -62,6 +62,13 @@ class FullPhoneNotice {
     if (_lastRefusal != null || _active == FullPhoneNoticeKind.recordingPaused) reset();
   }
 
+  // A fresh volume measurement takes precedence over the advisory's transfer reservations.
+  void onSpaceRecovered() {
+    if (_active != FullPhoneNoticeKind.almostFull) return;
+    _active = null;
+    _serialize(() => _clear(notificationId));
+  }
+
   void onRecordingSaved({required bool low, required Future<bool> Function() stillLow}) {
     onFrameAccepted();
     if (!low) {
@@ -85,7 +92,11 @@ class FullPhoneNotice {
     final since = _refusedSince ??= now;
     if (microphone || now.difference(since) >= pausedAfter) {
       _tell(FullPhoneNoticeKind.recordingPaused, () async {
-        if (!await stillBlocked()) return false;
+        if (!await stillBlocked()) {
+          // The microphone stops on refusal. A recovered probe must not mute the next interruption.
+          if (microphone && _capture == capture) _triedAt.remove(FullPhoneNoticeKind.recordingPaused);
+          return false;
+        }
         final last = _lastRefusal;
         return microphone || (last != null && _now().difference(last) <= _maxFrameGap);
       });
@@ -101,8 +112,12 @@ class FullPhoneNotice {
     final prefs = SharedPreferencesUtil();
     if (!_background || !prefs.syncAlertsEnabled || prefs.uid.isEmpty) return;
     final now = _now();
-    final sent = prefs.getInt(kind.shownAtKey);
-    if (sent > 0 && now.millisecondsSinceEpoch - sent < interval.inMilliseconds) return;
+    bool capped() {
+      final sent = prefs.getInt(kind.shownAtKey);
+      return sent > 0 && _now().millisecondsSinceEpoch - sent < interval.inMilliseconds;
+    }
+
+    if (capped()) return;
     final tried = _triedAt[kind];
     if (tried != null && now.difference(tried) < retryAfter) return;
     _triedAt[kind] = now;
@@ -110,7 +125,9 @@ class FullPhoneNotice {
     final revision = ++_revision;
     bool current() => revision == _revision && _background && prefs.uid == owner && prefs.syncAlertsEnabled;
     // Serialize the shared id so cancellation of a late post cannot remove its replacement.
-    _serialize(() => _send(kind, current, recheck));
+    _serialize(() async {
+      if (!capped()) await _send(kind, current, recheck);
+    });
   }
 
   void _serialize(Future<void> Function() operation) {
@@ -126,12 +143,13 @@ class FullPhoneNotice {
       final l10n = globalNavigatorKey.currentContext?.l10n ?? SpeakerNames.contextFreeL10n();
       final (title, body) = textFor(kind, l10n);
       if (!await _show(title, body, () async => current() && await recheck() && current())) return;
+      // Acceptance uses up this day's post even if recovery raced the platform response.
+      await SharedPreferencesUtil().saveInt(kind.shownAtKey, _now().millisecondsSinceEpoch);
       if (!current()) {
         await _clear(notificationId);
         return;
       }
       _active = kind;
-      await SharedPreferencesUtil().saveInt(kind.shownAtKey, _now().millisecondsSinceEpoch);
     } catch (e) {
       Logger.debug('FullPhoneNotice: ${kind.name} not shown: ${e.runtimeType}');
     }

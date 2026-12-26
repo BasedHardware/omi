@@ -44,9 +44,6 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'localRecordingJobs',
   'localRecordingJobsCorrupt',
   // Display and phone behaviour
-  'syncAlertsEnabled',
-  'fullPhoneNoticeAlmostFullAt',
-  'fullPhoneNoticePausedAt',
   fcmRegistrationOrderKey,
   SharedPreferencesUtil.appearanceDefaultMigrationKey,
   SharedPreferencesUtil.appearanceModeKey,

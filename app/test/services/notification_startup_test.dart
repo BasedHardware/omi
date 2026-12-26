@@ -109,6 +109,51 @@ void main() {
     expect(messaging.initialMessages, 1);
   });
 
+  testWidgets('an accepted post counts even when recovery cancels it before the plugin replies', (tester) async {
+    await SharedPreferencesUtil.init();
+    final prefs = SharedPreferencesUtil()..uid = 'owner';
+    final posted = Completer<bool>();
+    final posts = <Map>[];
+    final ids = <int>[];
+    var allowed = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getBadgeCount') return 0;
+      if (call.method.endsWith('TimeZoneIdentifier')) return 'UTC';
+      if (call.method == 'isNotificationAllowed') return allowed;
+      if (call.method == 'cancelNotification') ids.add(call.arguments as int);
+      if (call.method == 'createNewNotification') {
+        posts.add((call.arguments as Map)['content'] as Map);
+        return posts.length == 1 ? posted.future : true;
+      }
+      return true;
+    });
+    final service = NotificationService.instance;
+    addTearDown(() => WidgetsBinding.instance.removeObserver(service as WidgetsBindingObserver));
+    await service.initialize();
+    await tester.pump();
+    ids.clear();
+    var now = DateTime(2026, 12, 26);
+    final notice = FullPhoneNotice(now: () => now, lifecycle: () => AppLifecycleState.paused);
+    void warn() => notice.onSoundRefused(capture: 'mic', microphone: true, stillBlocked: () async => true);
+    warn();
+    await tester.pump();
+    expect(posts, isEmpty);
+    now = now.add(const Duration(minutes: 10));
+    allowed = true;
+    warn();
+    await tester.pump();
+    expect(posts, hasLength(1));
+    notice.onFrameAccepted();
+    posted.complete(true);
+    await tester.pump();
+    expect(ids, [15502]);
+    expect(prefs.getInt(FullPhoneNoticeKind.recordingPaused.shownAtKey), now.millisecondsSinceEpoch);
+    now = now.add(const Duration(minutes: 11));
+    warn();
+    await tester.pump();
+    expect(posts, hasLength(1));
+    expect(posts[0]['payload'], {'navigate_to': '/offline-sync'});
+  });
   testWidgets('a storage alert respects a delayed permission check, post result, payload and cancellation id',
       (tester) async {
     await SharedPreferencesUtil.init();

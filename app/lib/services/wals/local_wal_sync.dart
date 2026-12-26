@@ -536,6 +536,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Set<String> coldShadowKeysForTesting() => _coldShadowKeys(_coldBefore!);
 
   DateTime? _lowPhoneStorageSince;
+  ({WeakReference<Wal> row, int bytes})? _refusedRecordingWrite;
   DateTime? get lowPhoneStorageSince => _lowPhoneStorageSince;
   WalRetentionRisk? _retentionRisk;
 
@@ -666,6 +667,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     _captureEvidenceGeneration++;
     _nextSourceFramePosition = 0;
     _sourceClockEpoch = 0;
+    _refusedRecordingWrite = null;
     _admissionReservations.clear();
     _lowPhoneStorageSince = null;
     _retentionRisk = null;
@@ -1680,6 +1682,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   void setDeviceInfo(String? deviceId, String? deviceModel) {
     if (deviceId == 'phone-mic') sourceDeviceType = null;
     _bufferDeviceType = sourceDeviceType;
+    if (deviceId != _deviceId) _refusedRecordingWrite = null;
     _deviceId = deviceId;
     _deviceModel = deviceModel;
     _syncTailSchedule();
@@ -2209,12 +2212,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           admittedGeneration: generation,
           failClosedOnUnknownSpace: false,
         )) {
+          if (_isCurrent(generation) && wal.device == _deviceId && _retentionRisk?.reason == 'disk_reserve') {
+            _refusedRecordingWrite = (row: WeakReference(wal), bytes: data.length);
+          }
           if (_isPendantWal(wal)) {
             _pendantBlockedByStorage = true;
             _setPendantStorageBackpressure(true);
           }
           break;
         }
+        if (identical(_refusedRecordingWrite?.row.target, wal)) _refusedRecordingWrite = null;
         final file = File(filePath);
         if (writeId != null && !retryReceiptlessFile) _liveWalWrites.add(fileName);
         var receiptlessWrite = retryReceiptlessFile || writeId == null;

@@ -156,6 +156,12 @@ void main() {
     await clearPreferencesForSignOut();
     final prefs = SharedPreferencesUtil();
     expect(prefs.syncAlertsEnabled, isFalse);
+    prefs.uid = 'onboarding';
+    await prefs.clear();
+    expect(prefs.syncAlertsEnabled, isFalse);
+    for (final kind in FullPhoneNoticeKind.values) {
+      expect(prefs.getInt(kind.shownAtKey), now.millisecondsSinceEpoch);
+    }
     prefs.uid = 'new';
     prefs.syncAlertsEnabled = true;
     now = now.subtract(const Duration(seconds: 1));
@@ -197,6 +203,43 @@ void main() {
     posted.complete(true);
     await Future<void>.delayed(Duration.zero);
     expect(cleared, 1);
+    expect(SharedPreferencesUtil().getInt(FullPhoneNoticeKind.recordingPaused.shownAtKey), now.millisecondsSinceEpoch);
+    now = now.add(const Duration(minutes: 11));
+    notice = make();
+    refused(microphone: true);
+    expect(shown, isEmpty);
+  });
+
+  test('pending permission + switch off or UID swap suppresses post', () async {
+    for (final change in ['switch', 'uid']) {
+      final gate = Completer<void>();
+      notice = FullPhoneNotice(
+          now: () => now,
+          lifecycle: () => lifecycle,
+          show: (t, b, valid) async {
+            await gate.future;
+            if (!await valid()) return false;
+            shown.add(t);
+            return true;
+          });
+      final p = SharedPreferencesUtil();
+      p.syncAlertsEnabled = true;
+      notice.onRecordingSaved(low: true, stillLow: () async => true);
+      if (change == 'switch') {
+        p.syncAlertsEnabled = false;
+      } else {
+        p.uid = 'another';
+      }
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(shown, isEmpty);
+    }
+  });
+  test('a recovered microphone write does not mute the next real interruption', () {
+    run(() => notice.onSoundRefused(capture: 'mic', microphone: true, stillBlocked: () async => false));
+    now = now.add(const Duration(minutes: 1));
+    refused(microphone: true);
+    expect(shown, [_paused]);
   });
 
   test('every language has its own text', () {

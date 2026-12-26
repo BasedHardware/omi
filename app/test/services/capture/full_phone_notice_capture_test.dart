@@ -44,6 +44,7 @@ void main() {
   final link = ScriptedDeviceConnection();
   final pendant = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
   var sequence = 0;
+  int cancels = 0;
 
   LocalWalSyncImpl phone() => world.wal.syncs.phone;
   Future<bool> store() => phone().ensureStorageAdmission(bytes: 1024, admittedGeneration: phone().sessionGeneration);
@@ -59,6 +60,7 @@ void main() {
     );
     world.deviceConnection = link;
     shown = [];
+    cancels = 0;
     now = DateTime(2026, 12, 26, 12);
     FullPhoneNotice.instance = FullPhoneNotice(
       now: () => now,
@@ -68,7 +70,9 @@ void main() {
         shown.add(title);
         return true;
       },
-      clear: (_) async {},
+      clear: (_) async {
+        cancels++;
+      },
     );
     addTearDown(() async {
       FullPhoneNotice.instance = FullPhoneNotice();
@@ -89,6 +93,73 @@ void main() {
     phone().debugRefusePendantFrames = true;
   }
 
+  test('a refused mic chunk needs more than the remaining 1024 bytes', () async {
+    await boot(connected: false);
+    await world.controller.startPhoneMic();
+    world.freeDiskBytes = minFreeDiskReserveBytes + 1024;
+    for (var i = 0; i < 600; i++) {
+      input.frame(i);
+    }
+    await phone().finalizeCurrentSession();
+    await world.settle();
+    expect(await phone().cannotSaveFrame(1500), isTrue);
+    expect(await phone().cannotSaveFrame(2), isTrue);
+    var i = 600;
+    expect(() {
+      while (i < 5000) {
+        input.frame(i++);
+      }
+    }, throwsStateError);
+    expect(i, 2001);
+    await world.settle();
+    expect(shown, [_full]);
+  });
+  test('space recovery clears the low warning even with a pending transfer', () async {
+    await boot();
+    await world.controller.startPhoneMic();
+    world.freeDiskBytes = 800 << 20;
+    for (var i = 0; i < 600; i++) {
+      input.frame(i);
+    }
+    await phone().finalizeCurrentSession();
+    await world.settle();
+    expect(shown, [_almostFull]);
+    world.freeDiskBytes = 1025 << 20;
+    final release = await phone().reserveStorageSpool(2 << 20, admittedGeneration: phone().sessionGeneration);
+    expect(release, isNotNull);
+    for (var i = 600; i < 1200; i++) {
+      input.frame(i);
+    }
+    await phone().finalizeCurrentSession();
+    await world.settle();
+    expect(shown, [_almostFull]);
+    expect(cancels, 1);
+    release!();
+    await world.settle();
+    expect(cancels, 1);
+    for (var i = 1200; i < 1800; i++) {
+      input.frame(i);
+    }
+    await phone().finalizeCurrentSession();
+    await world.settle();
+    expect(cancels, 1);
+  });
+  test('a pending transfer cannot hide a mic refusal below the reserve', () async {
+    await boot(connected: false);
+    await world.controller.startPhoneMic();
+    world.freeDiskBytes = 800 << 20;
+    expect(await store(), isTrue);
+    world.freeDiskBytes = 500 << 20;
+    expect(await store(), isFalse);
+    var i = 0;
+    expect(() {
+      while (i < 5000) {
+        input.frame(i++);
+      }
+    }, throwsStateError);
+    await world.settle();
+    expect(shown, [_full]);
+  });
   test('transfer reservations are not recordings and do not predict live space', () async {
     await boot();
     const mib = 1024 * 1024;

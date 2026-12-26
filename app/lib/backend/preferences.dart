@@ -2137,6 +2137,10 @@ class SharedPreferencesUtil {
       deviceIdHashKey,
       deviceIdHashPinnedKey,
       _pendantReconnectNudgeLastShownKey,
+      // Alert consent and delivery limits belong to the phone, including during onboarding.
+      'syncAlertsEnabled',
+      'fullPhoneNoticeAlmostFullAt',
+      'fullPhoneNoticePausedAt',
       AnalyticsChoice.key,
     };
     for (final key in prefs.getKeys().difference(kept).difference(await recordingChoicesToKeep())) {

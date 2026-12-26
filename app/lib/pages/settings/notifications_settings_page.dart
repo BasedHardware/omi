@@ -276,6 +276,20 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
     if (picked != null && picked != _dailySummaryHour) await _updateDailySummaryHour(picked);
   }
 
+  Widget _recordingAlerts() => OmiSettingsGroup(children: [
+        OmiSettingsRow.toggle(
+          key: const Key('sync_health_alerts_toggle'),
+          leading: const FaIcon(FontAwesomeIcons.bell),
+          title: context.l10n.syncHealthAlerts,
+          subtitle: context.l10n.syncHealthAlertsDescription,
+          value: SharedPreferencesUtil().syncAlertsEnabled,
+          onChanged: (value) {
+            setState(() => SharedPreferencesUtil().syncAlertsEnabled = value);
+            if (!value) FullPhoneNotice.instance.reset();
+          },
+        ),
+      ]);
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -287,11 +301,14 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
             child: _isLoading
                 ? const NotificationsSettingsLoadingShimmer()
                 : _loadFailed
-                    ? OmiErrorState(
-                        key: const Key('notification_settings_load_failed'),
-                        message: context.l10n.couldNotLoadNotificationSettings,
-                        onRetry: _loadSettings,
-                      )
+                    ? ListView(padding: const EdgeInsets.all(OmiSpacing.md), children: [
+                        _recordingAlerts(),
+                        OmiErrorState(
+                          key: const Key('notification_settings_load_failed'),
+                          message: context.l10n.couldNotLoadNotificationSettings,
+                          onRetry: _loadSettings,
+                        )
+                      ])
                     : ListView(
                         padding: const EdgeInsets.all(OmiSpacing.md),
                         children: [
@@ -303,19 +320,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                           const SizedBox(height: OmiSpacing.xxl),
                           _buildDailySummaryGroup(),
                           const SizedBox(height: OmiSpacing.xxl),
-                          OmiSettingsGroup(children: [
-                            OmiSettingsRow.toggle(
-                              key: const Key('sync_health_alerts_toggle'),
-                              leading: const FaIcon(FontAwesomeIcons.bell),
-                              title: context.l10n.syncHealthAlerts,
-                              subtitle: context.l10n.syncHealthAlertsDescription,
-                              value: SharedPreferencesUtil().syncAlertsEnabled,
-                              onChanged: (value) {
-                                setState(() => SharedPreferencesUtil().syncAlertsEnabled = value);
-                                if (!value) FullPhoneNotice.instance.reset();
-                              },
-                            ),
-                          ]),
+                          _recordingAlerts(),
                         ],
                       ),
           ),
