@@ -79,8 +79,8 @@ RACES = Counter(
 # CONVERSATIONS_V3_WATCH_LIVE_MODE=shadow only (watch_live_count.py): nothing is counted while it is off.
 WATCH_LIVE_PAIRS = Counter(
     'omi_conversations_v3_watch_live_pairs_total',
-    'Placed iPhone sync recordings judged against the live Watch conversations of the same minutes; joins is '
-    'whether Go Batch would put the words into the live row itself',
+    'Placed iPhone sync recordings judged against the live Watch conversations of the same minutes, late '
+    'files apart; joins is whether Go Batch would put the words into the live row itself',
     ['outcome', 'joins'],
 )
 WATCH_LIVE_LINES = Counter(

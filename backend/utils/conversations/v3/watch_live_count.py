@@ -12,6 +12,12 @@ pass, never raises, and puts no text and no identifier in a metric or a log. ``s
 value but ``shadow`` is off.
 
 Reading the counters: a recording is judged again each time new words land in it, so read shares, not totals.
+``one_card`` is only a pair whose live conversation was still open when the file's words are placed. One that had
+closed is ``closed``, or ``closed_day`` past the day in which late speech may join a finished card
+(``planner._absorbing``): today's rules can give such a file its own card, so its ``repeats`` are lines a person may
+see twice and the rest of its ``lines`` are words only the file holds. Its other line counts say what planning the two
+together would do. ``placed_before`` is a recording that already has a card and gets more words after the close: which
+card it has cannot be told here.
 ``joins`` marks pairs Go Batch would put into the live row itself once that row is a source (``scanDevice`` in
 backend-go/internal/adapters/batchconv/session.go), replacing the live words of the same span; the line counts of
 such a pair describe the builder's answer only.
@@ -41,6 +47,8 @@ NEAR = timedelta(seconds=30)
 REPEAT_SHARE = 0.6
 # Shorter lines ("yes", "okay then") are said again too often to call a repeat (weights: ``sync_repeats``).
 MIN_LINE_WEIGHT = 6
+# How long after its end a finished card may still take late speech (``planner._absorbing``).
+LATE_JOIN = timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -98,6 +106,17 @@ def _place(line: Mapping[str, Any]) -> tuple:
     return line['start'], line['end'], line['segment'].get('id')
 
 
+def _in(group: Mapping[str, Any], lines: list[dict]) -> bool:
+    start, end = group['lines'][0]['start'] - NEAR, group['end'] + NEAR
+    return any(start < line['end'] and line['start'] < end for line in lines)
+
+
+def _recording(live: Mapping[str, Any], now: datetime, lock_delay: timedelta) -> bool:
+    """Still taking words. A live Watch recording whose connection dropped can stay ``in_progress`` for days."""
+    ended = outline.utc(live.get('finished_at'))
+    return live.get('status') == 'in_progress' and (ended is None or now - ended < lock_delay)
+
+
 def _would_join(live: Mapping[str, Any], copy: Mapping[str, Any]) -> bool:
     """Go Batch's ``scanDevice`` and ``liveOverlap``, had the live row been a source."""
     return (
@@ -125,12 +144,35 @@ def _repeats(line: Mapping[str, Any], others: list[dict]) -> bool:
     return sum(block.size for block in blocks) >= REPEAT_SHARE * len(tokens)
 
 
-def judge(copy: dict, lives: Optional[list[dict]], now: datetime, *, silence_gap=outline.SILENCE) -> Verdict:
+def _card(copy: dict, sources: list[dict], now: datetime, silence_gap: timedelta, lock_delay: timedelta) -> str:
+    """The outcome of a pair planned as one stretch: had the live recording's own card closed by now?"""
+    said = _recorded([copy])
+    first, last = min(line['start'] for line in said), max(line['end'] for line in said)
+    beside = [
+        group
+        for group in outline.stretches(sources, now, silence_gap=silence_gap, lock_delay=lock_delay)
+        if group['lines'][0]['start'] - silence_gap < last and first < group['end'] + silence_gap
+    ]
+    if not beside or not all(group['finished'] for group in beside):
+        return 'one_card'
+    if copy.get('claims'):
+        return 'placed_before'
+    return 'closed' if now - max(group['end'] for group in beside) <= LATE_JOIN else 'closed_day'
+
+
+def judge(
+    copy: dict,
+    lives: Optional[list[dict]],
+    now: datetime,
+    *,
+    silence_gap=outline.SILENCE,
+    lock_delay=outline.SILENCE,
+) -> Verdict:
     if lives is None:
         return Verdict('unknown')
     if not lives:
         return Verdict('no_live')
-    if any(live.get('status') == 'in_progress' for live in lives):
+    if any(_recording(live, now, lock_delay) for live in lives):
         return Verdict('live_open')
     joins = any(_would_join(live, copy) for live in lives)
     if not any(_words(live) for live in lives):
@@ -142,19 +184,18 @@ def judge(copy: dict, lives: Optional[list[dict]], now: datetime, *, silence_gap
         | {'recording': True}
         for live in lives
     ]
-    groups = outline.stretches([*sources, copy], now, silence_gap=silence_gap)
+    groups = outline.stretches([*sources, copy], now, silence_gap=silence_gap, lock_delay=lock_delay)
     mine = [line for group in groups for line in group['lines'] if line['conversation_id'] == copy['id']]
     live_lines = [line for group in groups for line in group['lines'] if line['conversation_id'] != copy['id']]
     recorded, said = _recorded([copy]), _recorded(sources)
     # Of two equal lines ``stretches`` keeps the one of the recording that sorts first and drops the other from every
-    # group. So a dropped copy line is ``gone`` like a hidden one, and a side with no line left is in the other's card.
+    # group. So a dropped copy line is ``gone`` like a hidden one, and which card a side is in is read from the clock of
+    # all its recorded lines (``_in``), dropped or not.
     shown = {_place(line): line for line in mine if not line.get(sync_repeats.HIDDEN)}
     gone = [line for line in recorded if _place(line) not in shown]
-    together = not mine or not live_lines or any(
-        {copy['id']} < {line['conversation_id'] for line in group['lines']} for group in groups
-    )  # fmt: skip
+    together = any(_in(group, recorded) and _in(group, said) for group in groups)
     return Verdict(
-        'one_card' if together else 'apart',
+        _card(copy, sources, now, silence_gap, lock_delay) if together else 'apart',
         joins,
         lines=len(recorded),
         repeats=sum(_repeats(line, said) for line in recorded),
@@ -172,30 +213,33 @@ def _count(verdict: Verdict) -> None:
             metrics.WATCH_LIVE_LINES.labels(kind, verdict.outcome).inc(amount)
 
 
-def _observed(uid: str, copy: dict, now: datetime, silence_gap: timedelta) -> Optional[Verdict]:
+def _observed(uid: str, copy: dict, now: datetime, **timing: timedelta) -> Optional[Verdict]:
     try:
         if not is_copy(copy):
             return None
         lives = store.meeting(uid, *_span(copy))
-        return judge(copy, lives, now, silence_gap=silence_gap)
+        return judge(copy, lives, now, **timing)
     except Exception as error:
         # The type only: a message can carry a document path.
         logger.warning('event=v3_watch_live_count outcome=error exception_type=%s', type(error).__name__)
         return Verdict('error')
 
 
-def observe(uid: str, eligible: list[dict], now: datetime, *, silence_gap=outline.SILENCE) -> None:
+def observe(uid: str, eligible: list[dict], now: datetime, **timing: timedelta) -> None:
     """Judge and count this pass's copies. Blocking (one query each): run it on the database executor."""
     judged = 0
     for row in eligible:
         if judged == MAX_COPIES:
             return
-        verdict = _observed(uid, row, now, silence_gap)
+        verdict = _observed(uid, row, now, **timing)
         if verdict is not None:
             judged += 1
             metrics.safe_metric(partial(_count, verdict))
 
 
-async def observe_pass(uid: str, eligible: list[dict], now: datetime, silence_seconds: float) -> None:
+async def observe_pass(
+    uid: str, eligible: list[dict], now: datetime, silence_seconds: float, lock_seconds: float
+) -> None:
     if enabled():
-        await run_blocking(db_executor, observe, uid, eligible, now, silence_gap=timedelta(seconds=silence_seconds))
+        timing = {'silence_gap': timedelta(seconds=silence_seconds), 'lock_delay': timedelta(seconds=lock_seconds)}
+        await run_blocking(db_executor, observe, uid, eligible, now, **timing)

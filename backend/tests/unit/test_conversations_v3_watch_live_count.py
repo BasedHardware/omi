@@ -16,7 +16,8 @@ from tests.unit.test_conversations_v3_live_passes import T0, put_recording, reco
 from utils.conversations.v3 import metrics, sync_repeats, watch_live_count
 from utils.conversations.v3.watch_live_count import Verdict, is_copy, judge, observe
 
-NOW = T0 + timedelta(hours=2)
+NOW = T0 + timedelta(minutes=3)  # the live conversation is still open
+LATER = T0 + timedelta(hours=2)
 DEVICE = 'ios_synthetic'
 MEETING = 'We should move the planning meeting to Thursday because the venue is booked on Wednesday.'
 CATERER = 'Can you call the caterer before lunch and ask about the vegetarian menu?'
@@ -114,8 +115,52 @@ def test_unspaced_scripts_are_compared_by_character(live_id):
 
 def test_recordings_further_apart_than_the_silence_stay_separate_cards():
     later = {'started': T0 + timedelta(minutes=20)}
-    verdict = judge(copy((0, 6, PLANS), **later), [live((0, 6, MEETING))], NOW)
+    verdict = judge(copy((0, 6, PLANS), **later), [live((0, 6, MEETING))], LATER)
     assert (verdict.outcome, verdict.repeats, verdict.twice) == ('apart', 0, 0)
+
+
+@ORDERS
+@pytest.mark.parametrize(
+    'after, outcome',
+    [
+        (timedelta(minutes=5, seconds=-1), 'one_card'),
+        (timedelta(minutes=5), 'closed'),
+        (timedelta(days=1), 'closed'),
+        (timedelta(days=1, seconds=1), 'closed_day'),
+    ],
+)
+def test_a_file_placed_after_the_live_conversation_closed_is_not_one_card(after, outcome, live_id):
+    # The live words end six seconds in. The file repeats them and holds one sentence only it heard.
+    pair = copy((0.4, 6.2, MEETING.lower()), (20, 26, PLANS)), [live((0, 6, MEETING), id=live_id)]
+    verdict = judge(*pair, T0 + timedelta(seconds=6) + after)
+    assert (verdict.outcome, verdict.lines, verdict.repeats) == (outcome, 2, 1)
+
+
+def test_the_close_follows_the_configured_lock_delay():
+    pair = copy((0.4, 6.2, MEETING)), [live((0, 6, MEETING))]
+    assert judge(*pair, LATER, lock_delay=timedelta(hours=3)).outcome == 'one_card'
+    assert judge(*pair, LATER, lock_delay=timedelta(minutes=10)).outcome == 'closed'
+
+
+@ORDERS
+def test_only_the_live_stretch_beside_the_file_decides(live_id):
+    # The live recording went on: its first conversation closed when the second one began.
+    lives = [live((0, 6, MEETING), (1200, 1206, CATERER), id=live_id)]
+    now = T0 + timedelta(minutes=21)
+    assert judge(copy((0.4, 6.2, MEETING)), lives, now).outcome == 'closed'
+    assert judge(copy((1200.4, 1206.2, CATERER)), lives, now).outcome == 'one_card'
+
+
+def test_a_live_recording_left_open_by_a_dropped_connection_is_judged():
+    lives = [live((0, 6, MEETING), status='in_progress')]
+    assert judge(copy((0.4, 6.2, MEETING)), lives, NOW).outcome == 'live_open'
+    assert judge(copy((0.4, 6.2, MEETING)), lives, LATER).outcome == 'closed'
+
+
+def test_more_words_for_a_file_that_has_a_card_are_kept_apart():
+    placed = copy((0.4, 6.2, MEETING), claims=[{'conversation_id': 'card', 'start': T0, 'end': T0}])
+    assert judge(placed, [live((0, 6, MEETING))], NOW).outcome == 'one_card'
+    assert judge(placed, [live((0, 6, MEETING))], LATER).outcome == 'placed_before'
 
 
 @pytest.mark.parametrize(
@@ -209,7 +254,7 @@ def test_the_read_returns_only_live_conversations_of_the_same_minutes(monkeypatc
     monkeypatch.setattr(store, 'decode_row', lambda uid, snapshot, data=None: data)
     said = (0, 6, MEETING)
     assert meeting(live(said), live(said, id='open', finished_at=None)) == ['live', 'open']
-    assert meeting(live(said, finished_at=T0 - timedelta(seconds=1)), live(said, started_at=NOW)) == []
+    assert meeting(live(said, finished_at=T0 - timedelta(seconds=1)), live(said, started_at=LATER)) == []
     for field in ('recording', 'v3_derived', 'deleted', 'discarded', 'sync_merged_into'):
         assert meeting(live(said, **{field: True})) == []
 
@@ -245,19 +290,20 @@ async def test_any_value_but_shadow_reads_nothing(strict, monkeypatch, value):  
 
 
 @pytest.mark.asyncio
-async def test_a_pass_counts_and_commits_the_same_rows(strict, monkeypatch, shadow):  # noqa: F811
+@pytest.mark.parametrize('now, outcome', [(NOW, 'one_card'), (LATER, 'closed')])
+async def test_a_pass_counts_and_commits_the_same_rows(strict, monkeypatch, shadow, now, outcome):  # noqa: F811
     put_pair(strict)
     initial = deepcopy(strict.rows)
     words = [(s['start'], s['end'], s['text']) for s in speech(4)]
     monkeypatch.setattr(store, 'meeting', lambda *args: [live(*words)])
     pairs, lines = total(metrics.WATCH_LIVE_PAIRS), total(metrics.WATCH_LIVE_LINES)
-    await reconcile_at(strict, monkeypatch, NOW)
+    await reconcile_at(strict, monkeypatch, now)
     counting = committed(strict)
-    assert counted(metrics.WATCH_LIVE_PAIRS, pairs) == {('one_card', 'yes'): 1}
-    assert counted(metrics.WATCH_LIVE_LINES, lines)[('lines', 'one_card')] == 4
+    assert counted(metrics.WATCH_LIVE_PAIRS, pairs) == {(outcome, 'yes'): 1}
+    assert counted(metrics.WATCH_LIVE_LINES, lines)[('lines', outcome)] == 4
 
     monkeypatch.setenv(watch_live_count.WATCH_LIVE_MODE_ENV, 'off')
     strict.rows.clear()
     strict.rows.update(initial)
-    await reconcile_at(strict, monkeypatch, NOW)
+    await reconcile_at(strict, monkeypatch, now)
     assert committed(strict) == counting
