@@ -3949,6 +3949,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'summaryFailedTitle',
     'summaryFromTheTranscript',
     'summaryGenerated',
+    'summaryGeneratingTitle',
     'summaryLimitBody',
     'summaryLimitTitle',
     'summaryNoTemplatesYet',
@@ -3960,7 +3961,11 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'summaryProviderQuota',
     'summaryProviderRateLimit',
     'summaryReadFullTranscript',
+    'summaryReadingTranscript',
+    'summarySafeToLeave',
     'summarySheetTitle',
+    'summaryStageTitleAndActionItems',
+    'summaryStageTranscriptReady',
     'summarySuggestedTemplates',
     'summaryTemplate',
     'summaryTemplateFailedBody',
@@ -21744,6 +21749,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.format('summaryGeneratedForDate', localeName, [date]) ?? super.summaryGeneratedForDate(date);
 
   @override
+  String get summaryGeneratingTitle =>
+      RemoteCopy.active?.text('summaryGeneratingTitle', localeName) ?? super.summaryGeneratingTitle;
+
+  @override
   String get summaryLimitBody => RemoteCopy.active?.text('summaryLimitBody', localeName) ?? super.summaryLimitBody;
 
   @override
@@ -21784,7 +21793,23 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('summaryReadFullTranscript', localeName) ?? super.summaryReadFullTranscript;
 
   @override
+  String get summaryReadingTranscript =>
+      RemoteCopy.active?.text('summaryReadingTranscript', localeName) ?? super.summaryReadingTranscript;
+
+  @override
+  String get summarySafeToLeave =>
+      RemoteCopy.active?.text('summarySafeToLeave', localeName) ?? super.summarySafeToLeave;
+
+  @override
   String get summarySheetTitle => RemoteCopy.active?.text('summarySheetTitle', localeName) ?? super.summarySheetTitle;
+
+  @override
+  String get summaryStageTitleAndActionItems =>
+      RemoteCopy.active?.text('summaryStageTitleAndActionItems', localeName) ?? super.summaryStageTitleAndActionItems;
+
+  @override
+  String get summaryStageTranscriptReady =>
+      RemoteCopy.active?.text('summaryStageTranscriptReady', localeName) ?? super.summaryStageTranscriptReady;
 
   @override
   String get summarySuggestedTemplates =>

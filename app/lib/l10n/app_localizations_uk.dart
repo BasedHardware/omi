@@ -17871,6 +17871,21 @@ class AppLocalizationsUk extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Відновлення не завершилося';
 
   @override
+  String get summaryReadingTranscript => 'Читання транскрипції…';
+
+  @override
+  String get summaryGeneratingTitle => 'Створення назви…';
+
+  @override
+  String get summarySafeToLeave => 'Працює у фоновому режимі · сторінку можна залишити';
+
+  @override
+  String get summaryStageTranscriptReady => 'Транскрипція готова';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Назва & завдання';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Ваш безкоштовний план виконує транскрипцію на вашому телефоні. Оновіть план, щоб виконувати транскрипцію в хмарі.';
 

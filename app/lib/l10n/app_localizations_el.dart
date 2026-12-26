@@ -17972,6 +17972,21 @@ class AppLocalizationsEl extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Η επαναφορά δεν ολοκληρώθηκε';
 
   @override
+  String get summaryReadingTranscript => 'Ανάγνωση απομαγνητοφώνησης…';
+
+  @override
+  String get summaryGeneratingTitle => 'Δημιουργία τίτλου…';
+
+  @override
+  String get summarySafeToLeave => 'Εκτελείται στο παρασκήνιο · μπορείτε να φύγετε με ασφάλεια';
+
+  @override
+  String get summaryStageTranscriptReady => 'Απομαγνητοφώνηση έτοιμη';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Τίτλος και εργασίες';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Το δωρεάν σας πλάνο κάνει απομαγνητοφώνηση στο τηλέφωνό σας. Κάντε αναβάθμιση για απομαγνητοφώνηση στο cloud.';
 

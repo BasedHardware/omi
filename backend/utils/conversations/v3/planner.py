@@ -5,6 +5,7 @@ from config.conversations_v3 import (
     SPEECH_LANDED_FIELD,
     absorb_late_speech_enabled,
     home_lists_short,
+    outline_tail_bleed_guard_enabled,
     quality_guards_enabled,
     stale_overview_reset_enabled,
     surgical_cohesion_enabled,
@@ -65,6 +66,8 @@ EVIDENCE_SHARE = 0.95
 SIZE_EXTENDED_FIELD = 'v3_size_extended'
 # Transient (``_v3_``): the stretch a window (and the row built from it) was planned in.
 STRETCH_FIELD = '_v3_stretch'
+# Transient: that stretch's outline entries as the outline wrote them, each anchored on its first line.
+TOPICS_FIELD = '_v3_topics'
 logger = logging.getLogger(__name__)
 
 
@@ -574,6 +577,9 @@ def windows(
     result = []
     sitdown = is_sitdown(silence_gap)
     size_cap = transcript_size_cap_enabled() if size_cap is None else size_cap
+    topics = {
+        stretch_key(group): section_clip.anchored(entries, group['lines']) for group, entries in zip(groups, outlines)
+    }
     pairs = (
         _cohesive_groups(groups, outlines, sitdown, ownership, size_cap=size_cap, budgets=budgets, cuts=cuts)
         if cohesion
@@ -601,6 +607,7 @@ def windows(
                 candidate = {
                     **entry,
                     STRETCH_FIELD: stretch_key(group),
+                    TOPICS_FIELD: topics.get(stretch_key(group), ()),
                     'lines': part,
                     'sections': section_clip.anchored(entry.get('sections'), group['lines']),
                     'manual_end': bool(
@@ -760,13 +767,13 @@ def ended_by_owner(row):
     return bool(row and row.get('manual_end') and isinstance(row.get(CUT_FIELD), datetime))
 
 
-def ending_cut(finished_at, cuts, silence_gap):
-    """The owner-level cut that ends a stretch whose last speech is ``finished_at``; None when none does.
+def ending_cut(lines, finished_at, cuts, silence_gap):
+    """The owner-level cut that ends the stretch of ``lines`` whose last speech is ``finished_at``; None when none does.
 
-    The same test ``outline.stretches`` applies: the first cut at or after the last speech, and only
-    while the stretch is still open at that cut (less than ``silence_gap`` after its last speech).
+    The test ``outline.stretches`` applies: the first cut after its last line starts (a line belongs to the side it
+    starts on, even if it crosses the cut), and only less than ``silence_gap`` after the stretch's last speech.
     """
-    cut = next((c for c in sorted(cuts or ()) if c >= finished_at), None)
+    cut = next((c for c in sorted(cuts or ()) if all(line['start'] < c for line in lines)), None)
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 
@@ -979,6 +986,15 @@ def build(
     keep_live_title = prior.get(policy.LIVE_TITLE_STATE) == 'published' and not window['finished'] and not title
     if keep_live_title:
         title = structured.get('title')
+    # An outline-only overview came with its title: a new outline title replaces both, never the title alone.
+    renamed = bool(
+        title
+        and title == window['title'] != structured.get('title')
+        and not prior.get('v3_notes_written')
+        and not prior.get('summary_covers_through')
+        and not user_curated(prior)
+        and outline_tail_bleed_guard_enabled()
+    )
     native_tail = window.get('_native_manual_tail') if window.get('native_manual_end') else None
     native_binding = policy.native_manual_binding(recordings[native_tail['conversation_id']]) if native_tail else None
     legacy_manual_end = (window.get('manual_end') and not window.get('native_manual_end')) or (
@@ -1138,7 +1154,7 @@ def build(
                     or prior.get('summary_covers_through')
                     and prior['summary_covers_through'] >= end
                 )
-                else (window['line'] if preview else structured.get('overview')) or window['line']
+                else (window['line'] if preview or renamed else structured.get('overview')) or window['line']
             ),
             'emoji': structured.get('emoji') if title_locked else window.get('emoji', '💬'),
         },
@@ -1449,6 +1465,19 @@ def _absorb_unowned(owners, now=None, lines=None, recordings=None):
     return absorb_unowned(owners, now, lines, recordings, absorbing=_absorbing)
 
 
+def _fragment(window, lines):
+    """``window`` cut down to the unowned ``lines`` around published cards. It keeps the window's name only when that
+    topic starts on its lines; else it takes its own first topic's, or stays unnamed until its notes."""
+    if len(lines) == len(window['lines']) or TOPICS_FIELD not in window or not outline_tail_bleed_guard_enabled():
+        return {**window, 'lines': lines}
+    topics = section_clip.own(window[TOPICS_FIELD], lines)
+    if any(topic.get('title') == window['title'] for topic in topics):
+        return {**window, 'lines': lines}
+    named = topics[0] if topics else {}
+    blank = {'title': '', 'line': '', 'people': [], 'emoji': '💬'}
+    return {**window, 'lines': lines, **{key: named.get(key) or value for key, value in blank.items()}}
+
+
 def preserve_finished_windows(
     planned,
     existing,
@@ -1522,9 +1551,8 @@ def preserve_finished_windows(
             nonlocal gaps
             fresh.append(
                 {
-                    **window,
+                    **_fragment(window, gaps),
                     **fresh_metadata,
-                    'lines': gaps,
                     'manual_end': False,
                     'native_manual_end': False,
                     'finished': True,
@@ -1614,9 +1642,8 @@ def preserve_finished_windows(
             reaches_end = gaps[-1] is window['lines'][-1]
             fresh.append(
                 {
-                    **window,
+                    **_fragment(window, gaps),
                     **fresh_metadata,
-                    'lines': gaps,
                     'manual_end': bool(window.get('manual_end') and reaches_end),
                     'native_manual_end': bool(window.get('native_manual_end') and reaches_end),
                     'finished': window['finished'] or not reaches_end,

@@ -17894,6 +17894,21 @@ class AppLocalizationsBg extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Възстановяването не завърши';
 
   @override
+  String get summaryReadingTranscript => 'Четене на транскрипта…';
+
+  @override
+  String get summaryGeneratingTitle => 'Генериране на заглавие…';
+
+  @override
+  String get summarySafeToLeave => 'Работи във фонов режим · може да напуснете безопасно';
+
+  @override
+  String get summaryStageTranscriptReady => 'Транскриптът е готов';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Заглавие и задачи';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Вашият безплатен план прави транскрипция на телефона ви. Надградете, за да правите транскрипция в облака.';
 

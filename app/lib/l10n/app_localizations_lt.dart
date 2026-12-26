@@ -17861,6 +17861,21 @@ class AppLocalizationsLt extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Atkūrimas nebuvo baigtas';
 
   @override
+  String get summaryReadingTranscript => 'Skaitoma transkripciją…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generuojamas pavadinimas…';
+
+  @override
+  String get summarySafeToLeave => 'Veikia fone · galima saugiai išeiti';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkripcija paruošta';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Pavadinimas ir užduotys';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Jūsų nemokamas planas transkribuoja jūsų telefone. Norėdami transkribuoti debesyje, atnaujinkite planą.';
 

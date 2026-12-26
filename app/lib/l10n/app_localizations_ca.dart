@@ -17935,6 +17935,21 @@ class AppLocalizationsCa extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'La restauració no s\'ha completat';
 
   @override
+  String get summaryReadingTranscript => 'Llegint la transcripció…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generant el títol…';
+
+  @override
+  String get summarySafeToLeave => 'S\'executa en segon pla · es pot marxar amb seguretat';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcripció llesta';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Títol i tasques';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'El vostre pla gratuït transcriu al vostre telèfon. Actualitzeu per transcriure al núvol.';
 

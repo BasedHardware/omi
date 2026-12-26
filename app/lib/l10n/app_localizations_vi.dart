@@ -17829,6 +17829,21 @@ class AppLocalizationsVi extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Khôi phục chưa hoàn tất';
 
   @override
+  String get summaryReadingTranscript => 'Đang đọc bản chép lời…';
+
+  @override
+  String get summaryGeneratingTitle => 'Đang tạo tiêu đề…';
+
+  @override
+  String get summarySafeToLeave => 'Chạy trong nền · có thể rời trang an toàn';
+
+  @override
+  String get summaryStageTranscriptReady => 'Bản chép lời đã sẵn sàng';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Tiêu đề & việc cần làm';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Gói miễn phí của bạn chép lời trên điện thoại. Nâng cấp để chép lời trên đám mây.';
 

@@ -17885,6 +17885,21 @@ class AppLocalizationsRu extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Восстановление не завершено';
 
   @override
+  String get summaryReadingTranscript => 'Чтение расшифровки…';
+
+  @override
+  String get summaryGeneratingTitle => 'Генерация названия…';
+
+  @override
+  String get summarySafeToLeave => 'Выполняется в фоновом режиме · можно уходить';
+
+  @override
+  String get summaryStageTranscriptReady => 'Расшифровка готова';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Название и задачи';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Ваш бесплатный тариф выполняет расшифровку на телефоне. Улучшите тариф, чтобы расшифровывать в облаке.';
 

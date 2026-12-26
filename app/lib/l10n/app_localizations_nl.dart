@@ -17890,6 +17890,21 @@ class AppLocalizationsNl extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Herstellen is niet voltooid';
 
   @override
+  String get summaryReadingTranscript => 'Transcript lezen…';
+
+  @override
+  String get summaryGeneratingTitle => 'Titel genereren…';
+
+  @override
+  String get summarySafeToLeave => 'Draait op de achtergrond · je kunt veilig weggaan';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transcript klaar';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Titel en actiepunten';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Je gratis abonnement transcribeert op je telefoon. Upgrade om in de cloud te transcriberen.';
 

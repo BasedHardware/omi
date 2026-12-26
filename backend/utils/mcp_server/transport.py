@@ -143,9 +143,6 @@ def require_tool_scope(auth_context: MCPAuthContext, tool_name: str) -> None:
         raise ToolExecutionError(f"Insufficient scope: {required_scope}", code=-32003)
 
 
-_require_tool_scope = require_tool_scope
-
-
 def _tool_call_analytics(
     auth_context: MCPAuthContext,
     request: McpRequestContext,

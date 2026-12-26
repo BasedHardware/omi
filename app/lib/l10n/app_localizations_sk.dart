@@ -17826,6 +17826,21 @@ class AppLocalizationsSk extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Obnovenie nebolo dokončené';
 
   @override
+  String get summaryReadingTranscript => 'Čítanie prepisu…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generovanie názvu…';
+
+  @override
+  String get summarySafeToLeave => 'Beží na pozadí · môžete pokojne odísť';
+
+  @override
+  String get summaryStageTranscriptReady => 'Prepis je pripravený';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Názov a úlohy';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Váš bezplatný plán prepisuje v telefóne. Inovujte, aby ste mali prepis v cloude.';
 

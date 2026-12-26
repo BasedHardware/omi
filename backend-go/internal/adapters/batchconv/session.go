@@ -3,6 +3,7 @@ package batchconv
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -196,7 +197,11 @@ func (s SessionWriter) findSessionLive(tx *docstore.Tx, user docstore.Ref, row s
 		return "", nil, nil
 	}
 	if id := row.Metadata.ConversationID; id != "" {
-		return s.namedSessionLive(tx, row, id)
+		live, fields, err := s.namedSessionLive(tx, row, id)
+		if errors.Is(err, errTargetMissing) && s.neverDeletedTarget(row) {
+			return "", nil, s.checkMissingTarget(tx, row, id)
+		}
+		return live, fields, err
 	}
 	// Without a target, time overlap alone cannot identify the recording device.
 	if row.Metadata.ClientDeviceID == "" {
@@ -238,6 +243,20 @@ func (s SessionWriter) scanDevice(tx *docstore.Tx, user docstore.Ref, row sessio
 	return id, fields, err
 }
 
+var errTargetMissing = fmt.Errorf("named conversation is missing: %w", session.ErrInitializeRefused)
+
+// neverDeletedTarget reports that a missing conversation is recent enough for its owner's
+// deletion to have left a tombstone, which is kept for 30 days. The server removes a live
+// conversation that stayed empty and leaves none. checkMissingTarget reads the records of
+// other deletions. The hour lets a slow live row still appear. A start later than the audio's
+// arrival comes from a wrong phone clock, which would hide the recording's age.
+func (s SessionWriter) neverDeletedTarget(row session.Session) bool {
+	kind, _ := row.Kind.Normalize()
+	now, start := s.Clock.Now(), partTime(row.CaptureStart)
+	return kind == session.ExternalUpload && !row.LastChunkAt.IsZero() && now.Sub(row.LastChunkAt) >= time.Hour &&
+		!start.After(row.LastChunkAt.Add(phoneClockLead)) && now.Sub(start) <= lostMatchAge
+}
+
 func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id string) (string, map[string]any, error) {
 	const path = "initialize"
 	ref, err := docstore.Doc("users", row.UID, "conversations", id)
@@ -255,7 +274,7 @@ func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id
 		}
 	}
 	if !found {
-		return "", nil, session.ErrInitializeRefused
+		return "", nil, errTargetMissing
 	}
 	if current["deleted"] == true {
 		if merged(current) {
@@ -312,7 +331,7 @@ func (s SessionWriter) readBoundSession(tx *docstore.Tx, ref docstore.Ref, row s
 	kind, _ := row.Kind.Normalize()
 	follows := merged(stored) && kind != session.NativeRecord
 	if !found || (truthy(stored["deleted"]) && !follows) || value[string](stored, sessionBinding) != row.ID {
-		return nil, session.ErrDeleted
+		return nil, lostSession(row, found, stored)
 	}
 	return stored, nil
 }
@@ -388,6 +407,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	case stored["recording"] != true:
 		completeFirstText(fields, row, stored, s.Clock.Now())
 		rules.RearmSummary(stored, fields, s.Clock.Now())
+		announceNewWords(fields, stored, value[[]any](logical, transcriptField), wireSegments)
 	case len(segments) > 0 || row.Live:
 		rules.PublishSessionV3(fields, stored, !row.Live, s.Clock.Now())
 	}
