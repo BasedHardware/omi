@@ -12,9 +12,7 @@ import { conversationDisplayTitle } from '@/lib/conversationTitle';
 import {
   isConversationProcessing,
   isFailedConversation,
-  isNotTranscribed,
-  NOT_TRANSCRIBED_BODY,
-  NOT_TRANSCRIBED_TITLE,
+  transcriptNotice,
 } from '@/lib/conversationHome';
 import type { Conversation } from '@/types/conversation';
 import { PostHogManager } from '@/lib/analytics/posthog';
@@ -78,6 +76,12 @@ export const ConversationTile = memo(function ConversationTile({
 
   const { excerpt, category, actionItemCount, speakerCount } =
     conversationSignals(conversation);
+
+  const displayTitle = conversationDisplayTitle(conversation);
+  const notice = transcriptNotice(conversation);
+  // "Couldn't transcribe" already says it all; a recording someone named still needs a line
+  const noticeBody =
+    notice && !(notice.gaveUp && displayTitle === notice.title) ? notice.body : null;
 
   const handleStarClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -158,7 +162,7 @@ export const ConversationTile = memo(function ConversationTile({
       )}
       tabIndex={0}
       role="button"
-      aria-label={`Conversation: ${conversationDisplayTitle(conversation)}`}
+      aria-label={`Conversation: ${displayTitle}`}
       aria-selected={isSelected || isChecked}
     >
       {/* Top row: Time + Star */}
@@ -218,19 +222,15 @@ export const ConversationTile = memo(function ConversationTile({
         </div>
 
         <h3 className="line-clamp-2 min-w-0 flex-1 text-sm font-medium leading-snug text-text-primary">
-          {isFailed
-            ? isNotTranscribed(conversation)
-              ? NOT_TRANSCRIBED_TITLE
-              : "Omi couldn't finish"
-            : conversationDisplayTitle(conversation) || 'Untitled conversation'}
+          {isFailed && !notice
+            ? "Omi couldn't finish"
+            : displayTitle || 'Untitled conversation'}
         </h3>
       </div>
 
-      {isFailed && isNotTranscribed(conversation) && (
-        <p className="mt-3 text-xs text-text-secondary">{NOT_TRANSCRIBED_BODY}</p>
-      )}
+      {noticeBody && <p className="mt-3 text-xs text-text-tertiary">{noticeBody}</p>}
 
-      {isFailed && !isNotTranscribed(conversation) && (
+      {isFailed && !notice && (
         <div
           className="mt-3 flex flex-wrap items-center gap-2"
           onClick={(event) => event.stopPropagation()}
