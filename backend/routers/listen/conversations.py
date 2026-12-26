@@ -162,11 +162,18 @@ class LiveConversationController:
     async def _switch_recording(self, cid: str, *, rotating: bool = False) -> None:
         previous = self.host.state.current_conversation_id
         self.host.state.current_conversation_id = cid
+        self._display_follows()
         # Explicit rotations already fence and seal the old recording in _rotate_recording.
         if previous and previous != cid and not rotating:
             archive = self._writer_archive()
             if archive is not None:
                 await archive.retire_writer(previous, cid)
+
+    def _display_follows(self, ended: str | None = None) -> None:
+        """The watched stream holds sound and lines of one recording: tell it at once when that one is over."""
+        watched = getattr(getattr(self.host, 'receiver', None), 'watched_stream', None)
+        if watched is not None:
+            watched.follow_recording(ended)
 
     async def _resume_writer(self, cid: str) -> bool:
         archive = self._writer_archive()
@@ -577,6 +584,7 @@ class LiveConversationController:
         state.conversation_capture_origins[conversation_id] = ConversationCaptureOrigin(timestamp, pinnable=False)
 
     def on_conversation_processing_started(self, conversation_id: str) -> None:
+        self._display_follows(conversation_id)
         self.host.spawn(
             self.emit_recording_lifecycle_event(conversation_id, 'processing'), name='recording_session_processing'
         )
@@ -1787,6 +1795,8 @@ class LiveConversationController:
         background_stt = getattr(getattr(self.host, 'receiver', None), 'background_stt', None)
         if background_stt is not None:
             background_stt.note_coverage(conversation_id, plan.row if plan.action is None else None)
+        if not plan.row or plan.row.get('deleted') or plan.row.get('status') != ConversationStatus.in_progress:
+            self._display_follows(conversation_id)
         if plan.action == 'close':
             self.host.state.active = False
             logger.warning('event=listen_batch_reconnect code=1013 reason=producer_fenced')

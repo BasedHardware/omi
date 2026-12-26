@@ -2147,6 +2147,13 @@ _add(
         body_digest=BODY_DIGEST['database.home_visibility_index._certify'],
     )
 )
+_add(
+    DriverEntry(
+        'database.live_words.live_words_uses_omi_recognizer',
+        base={'uid': UID},
+        setup=_seed(f'users/{UID}', {'transcription_preferences': {'uses_custom_stt': False}}),
+    )
+)
 _add(DriverEntry('database.conversations.get_in_progress_conversation', base={'uid': UID}))
 _add(DriverEntry('database.conversations.get_last_completed_conversation', base={'uid': UID}))
 _add(DriverEntry('database.conversations.get_processing_conversations', base={'uid': UID}))

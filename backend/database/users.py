@@ -3427,10 +3427,14 @@ def set_user_custom_stt_usage(uid: str, uses_custom_stt: bool) -> None:
     - `transcription_preferences.custom_stt_since`: when the current custom-STT
       streak began (set on the off->on transition; cleared when turned off).
 
-    Callers should only invoke this when the value actually changes, so the
-    `_since` timestamp is not overwritten on every session and writes stay rare.
+    Compare the stored mark directly. The cached startup preferences may
+    describe a previous connection and default a missing mark to False.
     """
     user_ref = db.collection('users').document(uid)
+    snapshot = user_ref.get(field_paths=['transcription_preferences.uses_custom_stt'], retry=None, timeout=3)
+    prefs = (snapshot.to_dict() or {}).get('transcription_preferences') or {}
+    if prefs.get('uses_custom_stt') is uses_custom_stt:
+        return
     update_data = {'transcription_preferences.uses_custom_stt': uses_custom_stt}
     update_data['transcription_preferences.custom_stt_since'] = datetime.now(timezone.utc) if uses_custom_stt else None
     user_ref.update(update_data)

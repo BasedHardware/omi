@@ -26,9 +26,12 @@ def test_batch_background_exposure_and_close_use_reported_state():
     telemetry.record_teardown(host, ended_at=27.0)
     assert seconds.get() - before_seconds == 18
     assert abnormal.get() - before_closes == 1
-    host.receiver = SimpleNamespace(watched_stream=object())
+    host.receiver = SimpleNamespace(watched_stream=SimpleNamespace(ever_opened=True))
     telemetry.record_teardown(host, ended_at=27.0)
     assert seconds.get() - before_seconds == 18
+    host.receiver = SimpleNamespace(watched_stream=SimpleNamespace(ever_opened=False))
+    telemetry.record_teardown(host, ended_at=27.0)
+    assert seconds.get() - before_seconds == 36
 
 
 def test_client_reports_are_bounded_and_paced(monkeypatch):

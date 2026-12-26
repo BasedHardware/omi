@@ -165,6 +165,8 @@ class LiveAdmission:
         self.reason = 'allowance_unavailable'
         self.managed = False
         self.ran_out = False  # The balance reached 0 since the last refresh.
+        self.reads = 0
+        self.answer = 0  # Which of the reads gave the balance held now.
         self.held = []
         self.omi_selected = False
         self.capture_observer: Callable[[bytes, int, int, bool], None] | None = None
@@ -175,7 +177,12 @@ class LiveAdmission:
         self.held_spans: list[list[float]] = []
 
     async def refresh(self, *, force=True, subscription=_UNRESOLVED):
+        self.reads += 1
+        read = self.reads
         allowance = await run_blocking(db_executor, funded_allowance, self.uid, self.source, lane='live')
+        if read < self.answer:
+            return  # A read that started later has answered already: this one is older news.
+        self.answer = read
         self.remaining, self.reason, self.managed = allowance.remaining_seconds, allowance.reason, allowance.managed
         self.ran_out = False
         if self.managed:

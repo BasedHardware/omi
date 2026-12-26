@@ -62,6 +62,7 @@ def make_host(**overrides):
         is_multi_channel=False,
         private_cloud_sync_enabled=True,
         client_device_context=SimpleNamespace(platform='ios'),
+        spawn=lambda work, *, name: work.close(),
     )
     values.update(overrides)
     return SimpleNamespace(**values)

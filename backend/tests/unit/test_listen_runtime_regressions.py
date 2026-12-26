@@ -465,7 +465,8 @@ async def test_periodic_fair_use_check_preserves_proactive_tracking_and_clears_s
 
 
 @pytest.mark.anyio
-async def test_bootstrap_forces_single_language_before_selecting_stt_for_onboarding(monkeypatch):
+@pytest.mark.parametrize('prior_mode', [None, True, False])
+async def test_bootstrap_forces_single_language_before_selecting_stt_for_onboarding(monkeypatch, prior_mode):
     import routers.listen.runtime as runtime_module
 
     request = ListenRequest(
@@ -480,7 +481,11 @@ async def test_bootstrap_forces_single_language_before_selecting_stt_for_onboard
     runtime.state = SimpleNamespace(speaker_id_enabled=False, audio_ring_buffer=None)
     runtime.task_supervisor = WebSocketTaskSupervisor(uid=request.uid, label='listen')
 
-    async def bootstrap_persistence_call(*_args, **_kwargs):
+    stamps = []
+
+    async def bootstrap_persistence_call(fn, *args, **_kwargs):
+        if fn is runtime_module.user_db.set_user_custom_stt_usage:
+            stamps.append(args)
         return False
 
     runtime.persistence = SimpleNamespace(call=bootstrap_persistence_call)
@@ -492,7 +497,7 @@ async def test_bootstrap_forces_single_language_before_selecting_stt_for_onboard
     base = ListenConnectBase(
         user_exists=True,
         user_has_credits=True,
-        transcription_prefs={'single_language_mode': False, 'uses_custom_stt': False},
+        transcription_prefs={'single_language_mode': False, 'uses_custom_stt': prior_mode},
         fair_use_init_stage=None,
         fair_use_track_dg_usage=False,
         fair_use_dg_budget_exhausted=False,
@@ -522,6 +527,7 @@ async def test_bootstrap_forces_single_language_before_selecting_stt_for_onboard
 
     assert await runtime._bootstrap() is True
     await runtime.task_supervisor.drain_all(timeout=1.0, cancel=False)
+    assert stamps == [(request.uid, False)]
     assert selected_multi_language_options == [('es', False, None, 'onboarding-user')]
 
 
@@ -1766,3 +1772,38 @@ async def test_connect_says_the_minutes_are_gone_only_when_the_balance_was_read(
     # Not known is still not funded: only the claim that nothing is left is withheld.
     assert runtime.user_has_credits is (usage == {'transcription_seconds': 0})
     assert runtime.state.freemium_threshold_sent is told
+
+
+@pytest.mark.parametrize('stored,current', [(None, False), (False, True), (True, False), (True, True), (False, False)])
+def test_stamp_compares_persisted_mode_not_cached_startup(monkeypatch, stored, current):
+    from database import users
+
+    user = MagicMock()
+    prefs = {} if stored is None else {'uses_custom_stt': stored}
+    user.get.return_value.to_dict.return_value = {'transcription_preferences': prefs}
+    db = MagicMock()
+    db.collection.return_value.document.return_value = user
+    monkeypatch.setattr(users, 'db', db)
+    monkeypatch.setattr(users, 'invalidate', MagicMock())
+    monkeypatch.setattr(users, 'get_or_fetch', MagicMock(side_effect=AssertionError('cached read')))
+    users.set_user_custom_stt_usage('fixture', current)
+    user.get.assert_called_once_with(field_paths=['transcription_preferences.uses_custom_stt'], retry=None, timeout=3)
+    if stored is current:
+        user.update.assert_not_called()
+    else:
+        data = user.update.call_args.args[0]
+        assert data['transcription_preferences.uses_custom_stt'] is current
+        assert (data['transcription_preferences.custom_stt_since'] is not None) is current
+
+
+@pytest.mark.parametrize('exists', [True, False])
+def test_public_preferences_keep_mobile_default(monkeypatch, exists):
+    from database import users
+
+    db = MagicMock()
+    snapshot = db.collection.return_value.document.return_value.get.return_value
+    snapshot.exists = exists
+    snapshot.to_dict.return_value = {}
+    monkeypatch.setattr(users, 'db', db)
+    monkeypatch.setattr(users, 'get_or_fetch', lambda policy, uid, fetch: fetch())
+    assert users.get_user_transcription_preferences('fixture')['uses_custom_stt'] is False

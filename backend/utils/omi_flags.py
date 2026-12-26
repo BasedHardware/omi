@@ -15,13 +15,14 @@ flag imported at the same percentage keeps the same users.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
 import time
 from dataclasses import dataclass, field, replace
 from threading import Lock
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from config.flag_evaluations import record as record_evaluation
 from config.reliability_experiments import RECEIPT_LONG_POLL_FLAG_KEY
@@ -51,6 +52,9 @@ class FlagRule:
     deny_uids: frozenset[str] = frozenset()
     surfaces: tuple[str, ...] = ()
     platforms: tuple[str, ...] = ()
+    # The stored document is not a rule as the writer makes them. Read leniently above for every other flag; a
+    # decision to spend money asks this first (``resolve_all``).
+    malformed: bool = False
 
     @classmethod
     def from_doc(cls, key: str, doc: Mapping[str, Any]) -> 'FlagRule':
@@ -68,7 +72,21 @@ class FlagRule:
             deny_uids=frozenset(str(u) for u in doc.get('deny_uids') or ()),
             surfaces=tuple(str(s) for s in doc.get('surfaces') or ()),
             platforms=platforms,
+            malformed=not _well_formed(doc),
         )
+
+
+def _well_formed(doc: Mapping[str, Any]) -> bool:
+    rollout = doc.get('rollout_percentage')
+    uid_lists = (doc.get('allow_uids'), doc.get('deny_uids'))
+    return (
+        isinstance(doc.get('active', False), bool)
+        and (rollout is None or (type(rollout) in (int, float) and 0 <= rollout <= 100))
+        and all(
+            uids is None or (isinstance(uids, (list, tuple)) and all(isinstance(uid, str) for uid in uids))
+            for uids in uid_lists
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -76,6 +94,7 @@ class Resolved:
     enabled: bool
     variant: str | None = None
     payload: str | None = None
+    malformed: bool = False  # Only from ``resolve_all``.
 
 
 @dataclass(frozen=True)
@@ -122,6 +141,14 @@ def admits_everyone(rule: FlagRule) -> bool:
     return rule.active and rule.rollout_percentage >= 100 and not rule.deny_uids and not rule.platforms
 
 
+def _on_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
 class _SnapshotCache:
     def __init__(self) -> None:
         self._lock = Lock()
@@ -129,23 +156,34 @@ class _SnapshotCache:
         self._redis_checked_at = float('-inf')
         self._store_checked_at = float('-inf')
         self._refreshed_ok_at = float('-inf')
+        self._store_read_at = float('-inf')
 
     def reset(self) -> None:
         with self._lock:
             self._snapshot = EMPTY
             self._redis_checked_at = self._store_checked_at = self._refreshed_ok_at = float('-inf')
+            self._store_read_at = float('-inf')
 
     def age_seconds(self) -> float:
         return time.monotonic() - self._refreshed_ok_at
 
+    def confirmed_seconds_ago(self) -> float:
+        return time.monotonic() - self._store_read_at
+
     def get(self) -> Snapshot:
         now = time.monotonic()
         if now - self._redis_checked_at < REDIS_CHECK_SECONDS and now - self._store_checked_at < STORE_POLL_SECONDS:
-            return self._snapshot
+            # The times are set before the first load is in, so a second thread must not take the empty snapshot for
+            # an answer: it waits for that load. An event loop never waits here.
+            if self._snapshot.loaded or not self._lock.locked() or _on_event_loop():
+                return self._snapshot
         # Once loaded, a refresh in another thread never blocks readers; they serve the current snapshot.
         if not self._lock.acquire(blocking=not self._snapshot.loaded):
             return self._snapshot
         try:
+            now = time.monotonic()
+            if now - self._redis_checked_at < REDIS_CHECK_SECONDS and now - self._store_checked_at < STORE_POLL_SECONDS:
+                return self._snapshot  # The thread this one waited for has just read it.
             self._refresh(now)
             return self._snapshot
         finally:
@@ -171,7 +209,7 @@ class _SnapshotCache:
                     version, docs = store.read_all(client)
                 if docs is not None:
                     self._snapshot = Snapshot(version, {key: _rule_from_store(key, doc) for key, doc in docs.items()})
-                self._refreshed_ok_at = now
+                self._refreshed_ok_at = self._store_read_at = now
         except Exception as exc:
             self._refreshed_ok_at = float('-inf')
             record_fallback(
@@ -198,7 +236,7 @@ def _rule_from_store(key: str, doc: Mapping[str, Any]) -> FlagRule:
             log=logger,
             failure_subtype='invalid_rule_platforms',
         )
-        return FlagRule.from_doc(key, {'surfaces': doc.get('surfaces')})
+        return replace(FlagRule.from_doc(key, {'surfaces': doc.get('surfaces')}), malformed=True)
 
 
 _cache = _SnapshotCache()
@@ -215,12 +253,28 @@ def snapshot_age_seconds() -> float:
     return _cache.age_seconds()
 
 
+def confirmed_seconds_ago() -> float:
+    """Seconds since the flag store was last read successfully; inf if never. Unlike ``snapshot_age_seconds`` one
+    failed read does not end it, so a caller can ride out a short outage and still set a limit to a long one."""
+    return _cache.confirmed_seconds_ago()
+
+
 def resolve(key: str, uid: str) -> Resolved | None:
     """The flag for ``uid``, or None when the store is unconfigured, unreadable, or has no rule for ``key``."""
     if key == LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY:
         key = RECEIPT_LONG_POLL_FLAG_KEY
     rule = snapshot().rules.get(key)
     return evaluate(rule, uid) if rule is not None else None
+
+
+def resolve_all(keys: Iterable[str], uid: str) -> dict[str, Resolved | None]:
+    """``resolve`` for several keys, all answered from one snapshot, saying which rules are malformed."""
+    rules = snapshot().rules
+    answers: dict[str, Resolved | None] = {}
+    for key in keys:
+        rule = rules.get(RECEIPT_LONG_POLL_FLAG_KEY if key == LEGACY_RECEIPT_FINISHED_NOTE_FLAG_KEY else key)
+        answers[key] = replace(evaluate(rule, uid), malformed=rule.malformed) if rule is not None else None
+    return answers
 
 
 def admits_shared_capture_receipts(uid: str) -> bool:

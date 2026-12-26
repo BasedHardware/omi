@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from config import reliability_experiments as experiments
-from utils import omi_flags, reliability_flags, rollout_cohorts
+from utils import executors, omi_flags, reliability_flags, rollout_cohorts
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -26,6 +26,8 @@ def clean(monkeypatch):
     monkeypatch.setattr(experiments, '_rule_warmer', None)
     monkeypatch.setattr(experiments, '_everyone', None)
     monkeypatch.setattr(experiments, '_everyone_payload', None)
+    monkeypatch.setattr(experiments, '_admitted_rules', None)
+    monkeypatch.setattr(experiments, '_everyone_warmer', None)
     reliability_flags.reset()
     yield
     reliability_flags.reset()
@@ -42,6 +44,8 @@ def rules(monkeypatch, admitted):
         return omi_flags.Resolved(uid in admitted[key])
 
     monkeypatch.setattr(omi_flags, 'resolve', resolve)
+    monkeypatch.setattr(omi_flags, 'resolve_all', lambda keys, uid: {key: resolve(key, uid) for key in keys})
+    monkeypatch.setattr(omi_flags, 'confirmed_seconds_ago', lambda: 0.0)
     return reads
 
 
@@ -156,6 +160,25 @@ async def test_warm_learns_the_account_before_the_first_check(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_warm_waits_for_the_lookup_a_check_already_sent(monkeypatch):
+    reads = rules(monkeypatch, {'fast_end_feedback': {'in'}})
+    release = threading.Event()
+    pool = executors.get_rollout_executor()
+    for _ in range(pool._max_workers):
+        pool.submit(release.wait, 5)  # The lookup stays queued, where a cancel would still take it back.
+    assert reliability_flags.admits('fast_end_feedback', 'in') is False  # Sends the lookup.
+    leaver, waiter = (asyncio.create_task(reliability_flags.warm('in')) for _ in range(2))
+    await asyncio.sleep(0.01)
+    leaver.cancel()
+    await asyncio.gather(leaver, return_exceptions=True)
+    release.set()
+    await asyncio.wait_for(waiter, 5)
+    assert reliability_flags.admits('fast_end_feedback', 'in') is True
+    assert len(reads) == len(experiments.EXPERIMENTS)  # One lookup, not one per waiter.
+    assert not reliability_flags._refreshing
+
+
+@pytest.mark.asyncio
 async def test_warming_a_single_rule_reuses_only_its_fresh_answer(monkeypatch):
     key = experiments.COMMIT_WAKE_FLAG_KEY
     admitted = {key: {'in'}}
@@ -214,6 +237,63 @@ def test_held_answers_are_bounded(monkeypatch):
     for index in range(10):
         reliability_flags.admits('commit_wake', f'u{index}')
     assert len(reliability_flags._answers) == 4
+
+
+# --- two rules that decide one thing together ------------------------------------------------------
+
+PAIR = ('instant_live_text', 'vendor_recognizer_on_opened_app')
+
+
+@pytest.mark.asyncio
+async def test_a_pair_is_unknown_until_one_read_has_answered_both(monkeypatch):
+    admitted = {PAIR[0]: {'in'}, PAIR[1]: {'in'}}
+    rules(monkeypatch, admitted)
+    reliability_flags.configure()
+    await reliability_flags.warm('in', PAIR[0])  # A single answer, as a worker thread elsewhere learns it.
+    assert experiments.enabled(PAIR[0], 'in') is True
+    assert experiments.enabled_together(PAIR, 'in') is None
+    await reliability_flags.warm('in')
+    assert experiments.enabled_together(PAIR, 'in') == (True, True)
+    admitted[PAIR[0]].clear()  # One of the two is learned again on its own: the pair stays the one that was read.
+    await asyncio.to_thread(reliability_flags.admits, PAIR[0], 'in')
+    assert experiments.enabled(PAIR[0], 'in') is False
+    assert experiments.enabled_together(PAIR, 'in') == (True, True)
+
+
+@pytest.mark.asyncio
+async def test_a_stale_pair_is_served_while_it_is_learned_again(monkeypatch):
+    admitted = {PAIR[0]: {'in'}}
+    rules(monkeypatch, admitted)
+    clock = [1000.0]
+    monkeypatch.setattr(reliability_flags, '_now', lambda: clock[0])
+    reliability_flags.configure()
+    await reliability_flags.warm('in')
+    admitted[PAIR[0]].clear()
+    clock[0] += reliability_flags.REFRESH_SECONDS
+    assert experiments.enabled_together(PAIR, 'in') == (True, False)
+    await reliability_flags.warm('in')
+    assert experiments.enabled_together(PAIR, 'in') == (False, False)
+
+
+def test_a_thread_reads_a_pair_directly_and_a_fault_reads_as_unknown(monkeypatch):
+    rules(monkeypatch, {PAIR[1]: {'in'}})
+    reliability_flags.configure()
+    assert experiments.enabled_together(PAIR, 'in') == (False, True)
+    assert experiments.enabled_together(PAIR, None) == (False, False)
+    monkeypatch.setattr(omi_flags, 'resolve_all', lambda keys, uid: 1 / 0)
+    assert experiments.enabled_together(PAIR, 'in') is None
+    monkeypatch.setenv(experiments.ENV, PAIR[0])
+    assert experiments.enabled_together(PAIR, 'in') == (True, False)
+    monkeypatch.setattr(experiments, '_admitted_rules', lambda uid, keys: 1 / 0)
+    assert experiments.enabled_together(PAIR, 'in') == (True, False)
+
+
+def test_held_passes_are_bounded(monkeypatch):
+    rules(monkeypatch, {})
+    monkeypatch.setattr(reliability_flags, 'MAX_ANSWERS', 4)
+    for index in range(10):
+        reliability_flags.admitted_rules(f'u{index}', PAIR)
+    assert len(reliability_flags._passes) == 4
 
 
 # --- a rule read once for every account (a choice a process cannot make per account) ---------------
@@ -299,6 +379,18 @@ async def test_an_event_loop_never_reads_the_rule_for_everyone_inline(monkeypatc
         await asyncio.sleep(0.01)
     assert reliability_flags.everyone('batch_scan_pace') is True
     assert readers and loop_thread not in readers
+
+
+@pytest.mark.asyncio
+async def test_warming_the_rule_for_everyone_answers_the_first_check(monkeypatch):
+    readers = store_rules(monkeypatch, batch_scan_pace={'active': True, 'rollout_percentage': 100})
+    reliability_flags.configure()
+    await experiments.warm_everyone('batch_scan_pace')
+    assert experiments.enabled_for_everyone('batch_scan_pace') is True
+    await experiments.warm_everyone('batch_scan_pace')  # Fresh: no second read.
+    assert len(readers) == 1 and readers[0] != threading.current_thread().name
+    monkeypatch.setattr(experiments, '_everyone_warmer', lambda name: 1 / 0)
+    await experiments.warm_everyone('batch_scan_pace')  # A failed warm never fails the caller.
 
 
 @pytest.mark.asyncio

@@ -13,11 +13,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fakeredis import FakeAsyncRedis
 
 from fastapi import WebSocketException
 
 from config import reliability_experiments
 from routers import transcribe
+from routers.listen import live_words
 from routers.listen import receiver as receiver_module
 from routers.listen import watched_stream as module
 from routers.listen.receiver import ListenReceiver
@@ -64,6 +66,10 @@ class Session:
         self.messages: asyncio.Queue = asyncio.Queue()
         host.request.websocket.receive = self.messages.get
         host.request.websocket.send_json = AsyncMock()
+        host.request.websocket.headers = {'x-app-platform': 'ios', 'x-device-id-hash': 'phone'}
+        host.private_cloud_sync_enabled = True
+        monkeypatch.setattr(live_words, 'get_async_redis_client', AsyncMock(return_value=FakeAsyncRedis()))
+        monkeypatch.setattr(module, 'live_words_uses_omi_recognizer', lambda uid: True)
         host.server_batch_only = True
         host.batch_record_capture = {'record_lane_owner': 'batch_live_v1', 'server_batch_only': True}
         host.local_preview_batch = False
@@ -186,6 +192,7 @@ async def test_a_session_that_ends_while_the_stream_is_closing_still_closes_the_
 
 
 async def test_streams_are_closed_one_at_a_time_and_an_interrupted_one_again(monkeypatch):
+    monkeypatch.setattr(module, 'WatchedSlot', Mock())
     watched = module.WatchedStream(Mock())
     entered, calls = asyncio.Event(), []
 
