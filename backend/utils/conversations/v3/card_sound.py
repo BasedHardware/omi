@@ -256,7 +256,10 @@ class _Sound:
     """One audio file on the wall clock. ``saved`` is where it has sound; the rest of its length is filled silence."""
 
     def __init__(self, af, recording):
-        self.origin = playback_origin(af, recording).timestamp()
+        origin = playback_origin(af, recording)
+        if origin is None:
+            raise ValueError('a file without a start')
+        self.origin = origin.timestamp()
         self.length = float(af.get('duration') or 0)
         bounds = [chunk_span_bounds(span) for span in af.get('chunk_spans') or ()]
         spans = [span for span in bounds if span is not None]
