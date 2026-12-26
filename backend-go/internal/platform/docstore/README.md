@@ -33,3 +33,10 @@ keeps the server's message.
 | --- | --- |
 | A document size rejection keeps only a digest of the path it names. | `TestNamedSizeRejectionPreservesOnlyBoundedIdentity` |
 | A field size rejection is rejected, matches `ErrFieldSize` and keeps no message text. Other invalid arguments do not match. | `TestFieldSizeRejectionStaysRejectedAndIsMarked` |
+
+# Global child scans
+
+`ScanGlobalChildren` shares the child query builder for offsets, inclusive starts
+and document ID tie breaks. Global child pages still require a projection and
+allow at most 500 rows. See `TestGlobalChildrenHonorPageOptions` and
+`TestScanGlobalChildrenPagesACollectionUnderANonTenantDocument`.
