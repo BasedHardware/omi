@@ -1174,6 +1174,9 @@ class ConversationDetailProvider extends ChangeNotifier
     notifyListeners();
   }
 
+  /// False when [reprocessConversation] would leave without asking the server.
+  bool get canReprocess => !conversation.id.startsWith('ondevice-') && !loadingReprocessConversation && !_savingSpeaker;
+
   /// Regenerates the open conversation's summary, with [appId]'s template or Omi's own. Resolves
   /// false without doing anything while another reprocess or a speaker save is in flight.
   ///
@@ -1185,7 +1188,7 @@ class ConversationDetailProvider extends ChangeNotifier
   /// [forceOmi] (with a null [appId]) asks for Omi's own notes only: the server runs neither the
   /// preferred template nor a suggestion. Without it a null [appId] keeps the legacy meaning.
   Future<bool> reprocessConversation({String? appId, bool forceOmi = false}) async {
-    if (conversation.id.startsWith('ondevice-') || loadingReprocessConversation || _savingSpeaker) return false;
+    if (!canReprocess) return false;
     _speakerSummaryRefreshTimer?.cancel();
     _speakerSummaryRefreshTimer = null;
     final target = conversation;
