@@ -36,6 +36,10 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    with the usual source pin and `OMI_ANDROID_BUILD_ONLY=true`. It retains
    the AAB without uploading or issuing a distribution receipt. Verify its
    public certificate fingerprint before restoring the previous variable state.
+   Both Codemagic store lanes run `app/scripts/setup_android_upload_key.sh` before
+   they compile and stop unless the key signs with the certificate Google Play
+   expects. Update the fingerprint there together with the upload key.
+   `android-prod-patch` keeps its own keystore: Play never sees a patch.
    For the key stored in GitHub, set `ANDROID_INTERNAL_BUILD_DIRECT_GHA=true` and
    dispatch `android_internal_build.yml` with `build_only=true`. It keeps no AAB,
    the fingerprint is in the run summary. While paused it refuses any other run.
