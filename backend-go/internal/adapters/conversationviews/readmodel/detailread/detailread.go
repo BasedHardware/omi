@@ -124,8 +124,8 @@ func lockAnswer(src readmodel.Source, fields map[string]any, now time.Time) erro
 }
 
 // follow is resolve_snapshot: every hop must be the owner's, carry its own id, and have no
-// tombstone; the first row that is not deleted is the survivor. The first hop reuses the read
-// the caller already made, where Python reads it again.
+// tombstone; the first row that is not deleted is the survivor, and only its quarantine counts.
+// The first hop reuses the read the caller already made, where Python reads it again.
 func follow(src readmodel.Source, owner, id string, first readmodel.Stored) (readmodel.Stored, bool, error) {
 	seen := map[string]bool{}
 	row := first
@@ -135,12 +135,12 @@ func follow(src readmodel.Source, owner, id string, first readmodel.Stored) (rea
 		}
 		seen[id] = true
 		found, err := hopRow(src, id, hop, &row)
-		if err != nil || !found || readmodel.Quarantined(row.Fields) || !ownHop(row.Fields, owner, id) {
+		if err != nil || !found || !ownHop(row.Fields, owner, id) {
 			return readmodel.Stored{}, false, err
 		}
 		if !truthy(row.Fields["deleted"]) {
 			row.ID = id
-			return row, true, nil
+			return row, !readmodel.Quarantined(row.Fields), nil
 		}
 		if id = asString(row.Fields["sync_merged_into"]); id == "" {
 			return readmodel.Stored{}, false, nil

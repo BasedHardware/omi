@@ -183,9 +183,16 @@ def redacted_cause(error):
     return ' '.join(filter(None, (f'{type(cause).__name__} limit={kind} bytes={sizes}', detail)))
 
 
+def _count_blocked(reason, since, on_open):
+    # An open skips the backoff: left out, or one person who opens the app often would count as several.
+    counts = since and not on_open and reason != 'account_deletion'
+    day = counts and datetime.now(timezone.utc) - since >= timedelta(days=1)
+    metrics.safe_metric(lambda: metrics.BLOCKED.labels(reason, 'over_a_day' if day else 'under_a_day').inc())
+
+
 def _record_account_deletion_blocked(report):
     metrics.safe_metric(lambda: metrics.RECONCILES.labels('blocked').inc())
-    metrics.safe_metric(lambda: metrics.BLOCKED.labels('account_deletion').inc())
+    metrics.safe_metric(lambda: metrics.BLOCKED.labels('account_deletion', 'under_a_day').inc())
     report['blocked_reason'] = 'account_deletion'
     return 'blocked'
 
@@ -1499,7 +1506,7 @@ async def _plan_projection(
                 # Experiment end_open_conversation: remember the End that closed this conversation, so
                 # speech recorded before it that lands later still belongs here (planner.Ownership).
                 # Off there are no owner cuts and the field is never written.
-                closed_by = planner.ending_cut(row['finished_at'], owner_cuts, silence_gap)
+                closed_by = planner.ending_cut(window['lines'], row['finished_at'], owner_cuts, silence_gap)
                 if closed_by is not None:
                     row[planner.CUT_FIELD] = closed_by
             if row.get('tile_state') == 'live' and reliability_experiments.any_enabled(
@@ -2439,16 +2446,16 @@ async def reconcile(
             # A deterministic conflict fails identically on every retry: answer the task (no Cloud Tasks
             # retry storm through the shared queue) and back this owner off; v3_pending stays owed.
             metrics.safe_metric(lambda: metrics.RECONCILES.labels('blocked').inc())
-            metrics.safe_metric(lambda: metrics.BLOCKED.labels(reason).inc())
             metrics.safe_metric(
                 lambda: logger.warning(
                     'v3 reconcile blocked reason=%s owner=%s cause=%s', reason, owner_tag(uid), redacted_cause(error)
                 )
             )
             report['blocked_reason'] = reason
+            since = None
             if not derive:
                 # A backfill conflict must not park the owner's live builder.
-                await run_blocking(
+                since = await run_blocking(
                     db_executor,
                     store.record_blocked,
                     uid,
@@ -2459,6 +2466,7 @@ async def reconcile(
                         db_executor, _quarantine_park, error, bounded_pending_limit, unlocked_page, uid=uid
                     ),
                 )
+            _count_blocked(reason, since, on_open)
             blocked = reason
             primary_failed = False
     except BaseException as error:

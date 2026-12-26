@@ -46,6 +46,7 @@ def list_chunk_inventory(
     list_raw,
     strict_raw=False,
     skipped=None,
+    raw_gaps=None,
 ) -> list[dict[str, Any]]:
     bucket = client.bucket(primary_bucket)
     prefix = f'chunks/{uid}/{conversation_id}/'
@@ -137,6 +138,7 @@ def list_chunk_inventory(
             on_archive_error=archive_failed,
             strict_raw=strict_raw,
             skipped=skipped,
+            raw_gaps=raw_gaps,
         )
 
     collect(blobs if probe_primary else chain(blobs, derived_blobs))
