@@ -4872,14 +4872,15 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         final uploadAbort = Completer<void>();
         _activeUploadAbortSignals.add(uploadAbort);
         late final UploadFilesResult result;
+        var marked = false; // The gate asks sessionCurrent once more between onDispatch and the first byte.
         try {
           result = await _uploadGate.upload(
             files,
-            sessionCurrent: () =>
-                current() &&
-                batchWals.every(_walAdmittedAtLoad) &&
-                !files.any((file) => WaitingAudioFile.waits(file.path)),
-            onDispatch: () => _observePendantWals(batchWals),
+            sessionCurrent: () => current() && !marked && batchWals.every(_walAdmittedAtLoad),
+            onDispatch: () {
+              marked = files.any((file) => WaitingAudioFile.waits(file.path));
+              _observePendantWals(batchWals);
+            },
             conversationId: batchWals.first.conversationId,
             captureEvidence: captureEvidenceUploadHeader(batchWals, files),
             recordingSessionId: batchWals.first.recordingSessionId,
@@ -5329,14 +5330,19 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         returned: walToSync.recoveredOrphan ? 1 : 0,
       );
       clearEndTagForUncommittedPrefix(walToSync, _wals);
+      final path = walFile.path;
+      var marked = false; // The gate asks sessionCurrent once more between onDispatch and the first byte.
       final result = await _uploadGate.upload(
         [walFile],
         sessionCurrent: () =>
             _isCurrent(generation) &&
             session == SharedPreferencesUtil().accountSession &&
-            _walAdmittedAtLoad(walToSync) &&
-            !WaitingAudioFile.waits(walFile!.path),
-        onDispatch: () => _observePendantWals([walToSync]),
+            !marked &&
+            _walAdmittedAtLoad(walToSync),
+        onDispatch: () {
+          marked = WaitingAudioFile.waits(path);
+          _observePendantWals([walToSync]);
+        },
         conversationId: walToSync.conversationId,
         captureEvidence: captureEvidenceUploadHeader([walToSync], [walFile]),
         recordingSessionId: walToSync.recordingSessionId,
