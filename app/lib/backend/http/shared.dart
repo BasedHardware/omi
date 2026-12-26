@@ -510,6 +510,9 @@ Future<http.Response> _materializeErrorResponse(http.StreamedResponse response) 
 /// sign-in instead of being walked into dead-end prompts (the forced
 /// language sheet whose save then fails).
 const String accountDeletionInProgressCode = 'account_deletion_in_progress';
+
+/// Both codes of that fence. The first is a deletion that can still be undone.
+const Set<String> accountDeletionCodes = {'account_pending_deletion', accountDeletionInProgressCode};
 const int accountDeletionWebSocketCloseCode = 4005;
 
 /// The wipe status carried by a deleted-account 403 body, or null when
@@ -1180,12 +1183,16 @@ ChatStreamException _classifyStreamError(Object e) {
   return classifyChatStreamFailure(e);
 }
 
-Stream<String> _streamErrorOrThrow(http.StreamedResponse response) async* {
+Stream<String> _streamErrorOrThrow(
+  http.StreamedResponse response, {
+  void Function(http.Response response)? onErrorResponse,
+}) async* {
   try {
     // Materialize error responses so clock-skew detection sees the JSON body;
     // streamed responses previously bypassed _checkClockSkewResponse().
     final errorResponse = await _materializeErrorResponse(response).timeout(ApiClient.streamSetupTimeout);
     _checkClockSkewResponse(errorResponse);
+    onErrorResponse?.call(errorResponse);
     Logger.error('Streaming request failed: ${errorResponse.statusCode}');
     if (errorResponse.statusCode == 401) {
       throw const ChatStreamException(ChatStreamFailureClass.notSignedIn, statusCode: 401);
@@ -1223,6 +1230,9 @@ Stream<String> makeStreamingApiCall({
   ApiStreamingSeams? seams,
   Future<void>? cancelSignal,
   bool Function()? canDispatch,
+  // The whole refusal (status, headers, body) before it becomes a ChatStreamException, for a caller
+  // that reads typed error details.
+  void Function(http.Response response)? onErrorResponse,
 }) async* {
   // Setup-deadline abort (same rationale as the multipart variant): the POST
   // must die with the wait, or a retry can submit the chat turn twice. Armed
@@ -1294,7 +1304,7 @@ Stream<String> makeStreamingApiCall({
 
     if (streamedResponse.statusCode != 200) {
       setupAbortTimer.cancel();
-      yield* _streamErrorOrThrow(streamedResponse);
+      yield* _streamErrorOrThrow(streamedResponse, onErrorResponse: onErrorResponse);
       return;
     }
 

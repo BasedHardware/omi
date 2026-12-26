@@ -137,6 +137,9 @@ final class APIClientConversationCountTests: XCTestCase {
   }
 
   func testConversationMutationsInvalidateCountCache() async throws {
+    let account = await RuntimeOwnerAuthorityTestFixture()
+    addTeardownBlock { await account.restore() }
+    await account.establish(authOwnerID: "count-cache-owner")
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [ConversationCountURLStub.self]
     let client = APIClient(session: URLSession(configuration: configuration))

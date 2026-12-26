@@ -126,9 +126,12 @@ PINNED: dict[str, dict[str, str]] = {
         # without changing what any account sends, so notes-18 checkpoints stay reusable.
         # SCA-6637 re-pins notes-18 in place: notes_agent_tools.py keeps the agent's memory and task lookups to the
         # newest rows, as they were. The prompt and output schema are unchanged, so checkpoints stay reusable.
-        'notes-18': 'a1ef92131c13508bbb3a4b960e357d98df17e394e53d306645e804244f6afa07',
+        # Re-pinned in place (#29915) on the merge with main: get_app_result in utils/llm/conversation_processing.py
+        # adds an optional request-scoped streaming callback; notes prompt text, inputs, and output are unchanged,
+        # so notes-18 checkpoints stay reusable.
+        'notes-18': '4a02112a81ce738e9a526a4e555086b6a324ddf5e42394bef6793b278044c4cc',
         # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED).
-        'notes-19': 'a34661f7ec2a74f5accd65adad73b2483134017aeb89ae849449596ef7292743',
+        'notes-19': '4d5ee19f10145b7e743725ac10d6897a7045556f2d71c343648a659be60a0abd',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

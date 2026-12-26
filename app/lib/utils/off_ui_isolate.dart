@@ -28,6 +28,9 @@ int offUiIsolateWorkerCompletions = 0;
 /// [work] must be pure: it may run twice (once on a background isolate and
 /// once inline) when its captured values cannot cross isolates, and it must
 /// not touch plugins, platform channels or global mutable state.
+/// Build it in a static or top-level function that takes only its input: all
+/// closures of one method share one context, so next to a closure that uses
+/// `this` it carries the whole object, with its streams and their listeners.
 /// If [work] itself throws an [ArgumentError] it is retried once inline, which
 /// rethrows the same error. `.github/scripts/check_mobile_ui_isolate.py`
 /// ratchets the raw alternatives.
