@@ -74,34 +74,60 @@ CREATE_UNCONFIRMED = (
     "Error: Google Calendar did not confirm the new event, so it may or may not be on the calendar. Do not say it "
     "was created or that it failed; check the calendar at that time before creating it again."
 )
+UPDATE_UNCONFIRMED = (
+    "Error: Google Calendar did not confirm the change, so it may or may not have been made. Do not say the event was "
+    "updated or that it failed; check the event before changing it again."
+)
+DELETE_UNCONFIRMED = (
+    "Error: Google Calendar did not confirm the deletion, so the event may already be gone. Do not say it was deleted "
+    "or that it failed; check the calendar before deleting it again."
+)
 
 
 def _is_gone(error: BaseException) -> bool:
     return isinstance(error, GoogleAPIError) and error.status_code in (404, 410)
 
 
-def _delete_failed_text(error: BaseException) -> str:
-    return "already gone from the calendar" if _is_gone(error) else "could not delete this event"
-
-
 def _earlier_attempt_lost(error: BaseException) -> bool:
-    """The transport repeats a timed-out request; a refusal of the repeat says nothing about the first one."""
-    return isinstance(error.__cause__, httpx.TimeoutException)
+    """The transport repeats an unanswered request; a refusal of the repeat says nothing about the first one."""
+    return isinstance(error, GoogleAPIError) and error.__cause__ is not None
+
+
+def _may_have_happened(error: BaseException) -> bool:
+    """Only a refusal or no connection proves the calendar is unchanged; a lost answer or a server error does not."""
+    if isinstance(error, GoogleAPIError):
+        return error.status_code >= 500 or _earlier_attempt_lost(error)
+    return isinstance(error, httpx.HTTPError) and not isinstance(error, httpx.ConnectError)
+
+
+def _unconfirmed(text: str) -> str:
+    report_outcome('unconfirmed')
+    return text
 
 
 def _create_failed_text(error: BaseException) -> str:
-    """Only a refusal or no connection proves nothing was created; a lost answer or a server error does not."""
     if isinstance(error, httpx.ConnectError):
         return "Unable to reach Google Calendar right now. Please try again in a moment."
-    if isinstance(error, GoogleAPIError) and error.status_code < 500 and not _earlier_attempt_lost(error):
+    if isinstance(error, GoogleAPIError) and not _may_have_happened(error):
         return f"Error creating calendar event (Google Calendar status {error.status_code}). Please try again."
-    report_outcome('unconfirmed')
-    return CREATE_UNCONFIRMED
+    return _unconfirmed(CREATE_UNCONFIRMED)
+
+
+def _note_delete_failure(result: CalendarMutationResult, title: str, error: BaseException) -> None:
+    if _may_have_happened(error):
+        result.unconfirmed.append(title)
+    else:
+        reason = "already gone from the calendar" if _is_gone(error) else "could not delete this event"
+        result.failed.append((title, reason))
 
 
 def _deleted_text(result: CalendarMutationResult) -> str:
-    if result.succeeded:
-        report_outcome('partly_done' if result.failed else 'done')
+    if result.succeeded and result.failed:
+        report_outcome('partly_done')
+    elif result.unconfirmed:
+        report_outcome('unconfirmed')
+    elif result.succeeded:
+        report_outcome('done')
     return format_deleted_calendar_events(result)
 
 
@@ -1311,6 +1337,9 @@ async def delete_calendar_event_tool(
             except GoogleAPIError as e:
                 _log_failure("Google API error deleting event by ID", e)
 
+                lost = _may_have_happened(e)
+                if lost and not e.is_auth_error:
+                    return _unconfirmed(DELETE_UNCONFIRMED)
                 if _is_gone(e):
                     return EVENT_GONE
                 if e.is_auth_error:
@@ -1323,17 +1352,23 @@ async def delete_calendar_event_tool(
                             return f"✅ Successfully deleted calendar event (ID: {event_id})"
                         except Exception as retry_error:
                             _log_failure("Error after token refresh deleting event", retry_error)
+                            if lost or _may_have_happened(retry_error):
+                                return _unconfirmed(DELETE_UNCONFIRMED)
                             if _is_gone(retry_error):
                                 return EVENT_GONE
                             return "Error deleting calendar event. Please try again."
+                    elif lost:
+                        return _unconfirmed(DELETE_UNCONFIRMED)
                     else:
                         return sign_in_failed(SIGN_IN_EXPIRED, must_reconnect=bool(integration.get('reauth_required')))
                 elif e.is_permission_error:
                     return "Google Calendar write access is not available. Please reconnect your Google Calendar from settings with proper permissions."
                 else:
                     return f"Error deleting calendar event (Google Calendar status {e.status_code}). Please try again."
-            except (httpx.TimeoutException, httpx.ConnectError) as e:
+            except httpx.HTTPError as e:
                 _log_failure("Network error deleting event by ID", e)
+                if _may_have_happened(e):
+                    return _unconfirmed(DELETE_UNCONFIRMED)
                 return "Unable to reach Google Calendar right now. Please try again in a moment."
             except Exception as e:
                 _log_failure("Unexpected error deleting event by ID", e)
@@ -1415,7 +1450,7 @@ async def delete_calendar_event_tool(
                     mutation_result.succeeded.append(event)
                 except Exception as e:
                     logger.error("Failed to delete calendar event: %s", sanitize_provider_error(e))
-                    mutation_result.failed.append((event_title_found, _delete_failed_text(e)))
+                    _note_delete_failure(mutation_result, event_title_found, e)
 
             return _deleted_text(mutation_result)
 
@@ -1461,9 +1496,7 @@ async def delete_calendar_event_tool(
                                         "Failed to delete calendar event after token refresh: %s",
                                         sanitize_provider_error(delete_error),
                                     )
-                                    mutation_result.failed.append(
-                                        (event_title_found, _delete_failed_text(delete_error))
-                                    )
+                                    _note_delete_failure(mutation_result, event_title_found, delete_error)
 
                         return _deleted_text(mutation_result)
                     except Exception as retry_error:
@@ -1803,6 +1836,9 @@ async def update_calendar_event_tool(
         except GoogleAPIError as e:
             _log_failure("Google API error updating calendar event", e)
 
+            lost = _may_have_happened(e)
+            if lost and not e.is_auth_error:
+                return _unconfirmed(UPDATE_UNCONFIRMED)
             if _is_gone(e):
                 return EVENT_GONE
             if e.is_auth_error:
@@ -1816,15 +1852,21 @@ async def update_calendar_event_tool(
                         return _format_updated(updated_event)
                     except Exception as retry_error:
                         _log_failure("Error after token refresh updating event", retry_error)
+                        if lost or _may_have_happened(retry_error):
+                            return _unconfirmed(UPDATE_UNCONFIRMED)
                         return "Error updating calendar event. Please try again."
+                elif lost:
+                    return _unconfirmed(UPDATE_UNCONFIRMED)
                 else:
                     return sign_in_failed(SIGN_IN_EXPIRED, must_reconnect=bool(integration.get('reauth_required')))
             elif e.is_permission_error:
                 return "Google Calendar write access is not available. Please reconnect your Google Calendar from settings with proper permissions."
             else:
                 return f"Error updating calendar event (Google Calendar status {e.status_code}). Please try again."
-        except (httpx.TimeoutException, httpx.ConnectError) as e:
+        except httpx.HTTPError as e:
             _log_failure("Network error updating calendar event", e)
+            if _may_have_happened(e):
+                return _unconfirmed(UPDATE_UNCONFIRMED)
             return "Unable to reach Google Calendar right now. Please try again in a moment."
 
     except Exception as e:

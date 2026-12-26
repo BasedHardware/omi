@@ -171,6 +171,114 @@ async def test_a_refused_repeat_does_not_prove_that_nothing_was_created(google, 
     assert len(saved) == 1
 
 
+def _mutation_answers(google, monkeypatch, method, *answers):
+    """The real transport; the first change or delete is carried out, then the scripted answer is given."""
+    script = list(answers)
+
+    async def request(method, url, headers, json=None, params=None):
+        answer = script.pop(0) if method == wanted and script else None
+        if isinstance(answer, httpx.ConnectError):
+            raise answer
+        if answer in (401, 403):
+            return httpx.Response(answer, json={})
+        try:
+            body = await google(method, url, headers['Authorization'], params=params, body=json)
+        except GoogleAPIError as error:
+            return httpx.Response(error.status_code, json={})
+        if isinstance(answer, Exception):
+            raise answer
+        if answer:
+            return httpx.Response(answer, json={})
+        return httpx.Response(204) if body is None else httpx.Response(200, json=body)
+
+    wanted = method
+    monkeypatch.setattr(ct, 'google_api_request', transport.google_api_request)
+    monkeypatch.setattr(transport, 'get_auth_client', lambda: MagicMock(request=request))
+    monkeypatch.setattr(transport.asyncio, 'sleep', AsyncMock())
+
+
+DOWN = httpx.ConnectError('down')
+CUT = httpx.RemoteProtocolError('cut')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'answers',
+    [[LOST], [504], [LOST, LOST, LOST], [LOST, DOWN, DOWN], [CUT], [LOST, 403], [LOST, 401]],
+    ids=['then-gone', 'server-error-then-gone', 'lost', 'then-unreachable', 'cut', 'then-refused', 'then-new-token'],
+)
+async def test_a_delete_without_an_answer_is_neither_done_nor_not_done(google, monkeypatch, answers):
+    google.add('evt-a', 'Standup')
+    _mutation_answers(google, monkeypatch, 'DELETE', *answers)
+    assert await _delete(event_id='evt-a') == ct.DELETE_UNCONFIRMED
+    assert 'evt-a' not in google.events
+
+    google.add('evt-a', 'Standup')
+    _mutation_answers(google, monkeypatch, 'DELETE', *answers)
+    assert await _line('delete', event_id='evt-a') == 'Event may already be gone'
+
+
+@pytest.mark.asyncio
+async def test_a_lost_answer_keeps_a_delete_unknown_when_the_sign_in_cannot_be_renewed(google, monkeypatch):
+    google.add('evt-a', 'Standup')
+    _mutation_answers(google, monkeypatch, 'DELETE', LOST, 401)
+    monkeypatch.setattr(ct, 'refresh_google_token', AsyncMock(return_value=None))
+
+    assert await _delete(event_id='evt-a') == ct.DELETE_UNCONFIRMED
+
+
+@pytest.mark.asyncio
+async def test_one_unanswered_delete_of_several_is_named_apart(google, monkeypatch):
+    google.add('evt-a', 'Standup A')
+    google.add('evt-b', 'Standup B')
+    _mutation_answers(google, monkeypatch, 'DELETE', LOST)
+
+    text = await _delete(event_title='Standup')
+
+    assert 'Successfully deleted 1 calendar event(s)' in text and 'Failed' not in text
+    assert 'may already be gone: Standup A.' in text
+
+    google.add('evt-a', 'Standup A')
+    google.add('evt-b', 'Standup B')
+    _mutation_answers(google, monkeypatch, 'DELETE', LOST)
+    assert await _line('delete', event_title='Standup') == 'Event may already be gone'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'answers',
+    [[LOST, LOST, LOST], [504, 504, 504], [LOST, DOWN, DOWN], [CUT], [LOST, 403]],
+    ids=['lost', 'server-error', 'then-unreachable', 'cut', 'then-refused'],
+)
+async def test_a_change_without_an_answer_is_neither_done_nor_not_done(google, monkeypatch, answers):
+    google.add('evt-a', 'Standup')
+    _mutation_answers(google, monkeypatch, 'PATCH', *answers)
+    assert await _update(event_id='evt-a', title='Daily') == ct.UPDATE_UNCONFIRMED
+    assert google.events['evt-a']['summary'] == 'Daily'
+
+    _mutation_answers(google, monkeypatch, 'PATCH', *answers)
+    assert await _line('update', event_id='evt-a', title='Daily') == 'Update not confirmed'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('answers', [[DOWN, DOWN, DOWN], [403]], ids=['unreachable', 'refused'])
+async def test_a_change_or_delete_that_certainly_did_not_happen_says_so(google, monkeypatch, answers):
+    google.add('evt-a', 'Standup')
+    _mutation_answers(google, monkeypatch, 'DELETE', *answers)
+    assert await _line('delete', event_id='evt-a') == 'No event deleted'
+    _mutation_answers(google, monkeypatch, 'PATCH', *answers)
+    assert await _line('update', event_id='evt-a', title='Daily') == 'No event updated'
+    assert google.events['evt-a']['summary'] == 'Standup'
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_change_that_is_answered_is_done(google, monkeypatch):
+    google.add('evt-a', 'Standup')
+    _mutation_answers(google, monkeypatch, 'PATCH', LOST)
+
+    assert await _line('update', event_id='evt-a', title='Daily') == 'Event updated successfully'
+
+
 @pytest.mark.asyncio
 async def test_several_matches_can_be_told_apart_and_picked(google):
     google.add('evt-a', 'Standup', days=1, location='Room 1')

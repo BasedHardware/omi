@@ -9,6 +9,7 @@ CalendarEvent = dict[str, object]
 class CalendarMutationResult:
     succeeded: list[CalendarEvent] = field(default_factory=list)
     failed: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+    unconfirmed: list[str] = field(default_factory=list[str])
 
 
 def event_title(event: CalendarEvent) -> str:
@@ -19,6 +20,17 @@ def event_title(event: CalendarEvent) -> str:
 
 
 def format_deleted_calendar_events(result: CalendarMutationResult) -> str:
+    text = _format_known_outcomes(result)
+    if not result.unconfirmed:
+        return text
+    note = (
+        "Google Calendar did not confirm these deletions, so the events may already be gone: "
+        f"{'; '.join(result.unconfirmed)}. Do not say they were deleted or that it failed."
+    )
+    return f"{text}\n\n{note}" if result.succeeded or result.failed else note
+
+
+def _format_known_outcomes(result: CalendarMutationResult) -> str:
     if result.succeeded:
         message = f"✅ Successfully deleted {len(result.succeeded)} calendar event(s):\n"
         for event in result.succeeded:

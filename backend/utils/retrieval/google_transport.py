@@ -102,7 +102,8 @@ async def google_api_request(
 
     client = get_auth_client()
     last_error = None
-    timed_out: Optional[httpx.TimeoutException] = None
+    # An earlier attempt that Google may have carried out although no usable answer came back.
+    unanswered: Optional[Exception] = None
 
     for attempt in range(_MAX_RETRIES):
         try:
@@ -115,7 +116,7 @@ async def google_api_request(
             )
         except httpx.TimeoutException:
             logger.warning(f"🌐 Timeout on attempt {attempt + 1}/{_MAX_RETRIES} for {method.upper()} {safe_url}")
-            timed_out = last_error = httpx.TimeoutException(f"Timeout calling {safe_url}")
+            unanswered = last_error = httpx.TimeoutException(f"Timeout calling {safe_url}")
             if attempt < _MAX_RETRIES - 1:
                 await asyncio.sleep(2**attempt)
             continue
@@ -123,8 +124,8 @@ async def google_api_request(
             logger.warning(
                 f"🌐 Network error on attempt {attempt + 1}/{_MAX_RETRIES} for {method.upper()} {safe_url}: {e}"
             )
-            # After a timeout an earlier attempt may have gone through; this must not hide that.
-            last_error = timed_out or e
+            # This must not hide that an earlier attempt may have gone through.
+            last_error = unanswered or e
             if attempt < _MAX_RETRIES - 1:
                 await asyncio.sleep(2**attempt)
             continue
@@ -149,6 +150,7 @@ async def google_api_request(
                     delay = max(delay, int(retry_after))
                 logger.warning(f"🌐 Rate limited (429), retrying in {delay}s (attempt {attempt + 1}/{_MAX_RETRIES})")
             else:
+                unanswered = GoogleAPIError(r.status_code, snippet)
                 logger.warning(
                     f"🌐 Server error {r.status_code}, retrying in {delay}s (attempt {attempt + 1}/{_MAX_RETRIES})"
                 )
@@ -156,7 +158,7 @@ async def google_api_request(
             continue
 
         # Non-retryable error — raise immediately
-        raise GoogleAPIError(r.status_code, snippet) from timed_out
+        raise GoogleAPIError(r.status_code, snippet) from unanswered
 
     # All retries exhausted
     if last_error:

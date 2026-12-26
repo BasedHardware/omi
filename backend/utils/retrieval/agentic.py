@@ -700,10 +700,15 @@ _CALENDAR_LINES: dict[str, dict[Optional[str], str]] = {
         'unconfirmed': 'Event not confirmed',
         None: 'Failed to create event',
     },
-    'update_calendar_event_tool': {'done': 'Event updated successfully', None: 'No event updated'},
+    'update_calendar_event_tool': {
+        'done': 'Event updated successfully',
+        'unconfirmed': 'Update not confirmed',
+        None: 'No event updated',
+    },
     'delete_calendar_event_tool': {
         'done': 'Event deleted successfully',
         'partly_done': 'Some events could not be deleted',
+        'unconfirmed': 'Event may already be gone',
         None: 'No event deleted',
     },
 }
