@@ -1499,8 +1499,7 @@ class Scheduler:
     ) -> RedriveResult | None:
         """CAS requeue without deleting audio, results, intent or attempt history.
 
-        RecoveryStore owns content/ledger/privacy checks, as the missing-input
-        store does for restore_audio_in_transaction. The commit fence still runs.
+        RecoveryStore checks content, ledger and privacy before the commit fence.
         """
         if not Scheduler.held_requeue_eligible(tx, job, now):
             return None
@@ -1516,6 +1515,7 @@ class Scheduler:
             job.pop('quarantine_parked_at', None)
             job.pop('recovery_state', None)
         job.update(state='ready', available_at=now, merge_pending=True, token='', lease_until=0.0, held_requeued_at=now)
+        job['service_recovery'] = True
         spent = account_held_redrive(job, now) if account else False
         _append(tx, control, job)
         tx.put('owners', job['owner_key'], owner)

@@ -102,7 +102,7 @@ const recoverSQL = `WITH due AS (
  AND ` + addsNothingNew + ` AND c.object_generation=$3 AND c.object_uri=$4 FOR UPDATE OF c SKIP LOCKED
  ), reopened AS (
  UPDATE session_chunks c SET state='pending',route=d.next,reservation=NULL,reserved_at=NULL,lease_until=NULL,
- authorized_at=NULL,settled_at=NULL,paid=false,ready_at=statement_timestamp(),attempts=0,
+ service_recovery=` + recoveryDecision + `,authorized_at=NULL,settled_at=NULL,paid=false,ready_at=statement_timestamp(),attempts=0,
  metadata=CASE WHEN c.route='gpu' THEN (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
  jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s))) ELSE COALESCE(c.metadata,'{}'::jsonb) END
  ||'` + recoveredMark + `'::jsonb||'{"phone_retry":true}'::jsonb

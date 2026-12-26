@@ -92,6 +92,7 @@ def test_parked_language_unit_without_an_attempt_goes_to_recovery(parked, monkey
     job = row(parked.client)
     assert (job['state'], job['recovery_state']) == ('quarantined', 'held')
     assert job['language_unparked_at'] == NOW and 'quarantine_parked_at' not in job
+    assert job['service_recovery'] is True
     # A full window before the held dead letter can take it, and the audio stays where it was.
     assert job['held_deadline_at'] == NOW + 7 * DAY and job['audio_uri'] == STAGED
     parked.recovery.dispatch.assert_called_once_with('bad', parked.owner)

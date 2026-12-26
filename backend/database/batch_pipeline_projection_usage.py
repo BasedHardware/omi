@@ -102,6 +102,108 @@ def billing_parts(stamp, intake_period, idle, nonidle, previous_idle, previous_n
     return result
 
 
+def service_recovery(job: dict, entry: dict) -> bool:
+    """Only durable server decisions count. Age and ordinary backfill alone never qualify."""
+    if any(
+        job.get(k) is not None
+        for k in ('allowance_held_at', 'idle_backlog', 'release', 'held_accepted_at', 'journal_generation')
+    ):
+        return False
+    if (job.get('last_policy_hold') or {}).get('reason') == 'allowance_exhausted':
+        return False
+    # Still-open recoveries may predate the stamp. recovery_version also covers ordinary vendor work.
+    return (
+        job.get('service_recovery') is True
+        or entry.get('service_recovery') is True
+        or job.get('recovery_state') == 'recovered'
+        or entry.get('aged_gpu_release') is True
+        or entry.get('backlog_release') is True
+        or any(
+            type(job.get(k)) in (int, float)
+            for k in ('held_requeued_at', 'language_unparked_at', 'empty_asr_unparked_at')
+        )
+        or type(entry.get('projection_redriven_at')) in (int, float)
+    )
+
+
+def allowance_parts(stamp, ledger, units, idle, previous_idle, previous_nonidle, charged):
+    """Round ordinary speech independently of gross speech. Freeze each partial's decisions."""
+    from database.batch_pipeline_legacy_period import bill_late
+    from database.batch_pipeline_projection_protocol import ProjectionBlocked
+
+    prior = ledger.get('usage_allowance_basis') or {}
+    paid = set(prior.get('included', ()))
+    free = set(prior.get('exempt', ()))
+    before = prior.get('seconds', charged)
+    periods = prior.get('periods', previous_nonidle)
+    previously_charged = set()
+    if charged and not prior and any(unit[4] for unit in units):
+        # A receipt can be rewritten. Trust clocks only if the complete prior set reconciles.
+        at = ledger.get('usage_committed_at')
+        if not isinstance(at, datetime):
+            raise ProjectionBlocked('missing prior recovery charge boundary')
+        old = {
+            sid: value for sid, value, _, _, _, written in units if written is not None and written <= at.timestamp()
+        }
+        if not math.isclose(sum(old.values()), charged, abs_tol=1e-8):
+            raise ProjectionBlocked('ambiguous prior recovery charge boundary')
+        previously_charged = set(old)
+    late, regular = {}, {}
+    included, exempt = [], []
+    seconds = 0.0
+    for sid, value, period, delayed, waive, written in units:
+        if sid in paid or sid in free:
+            waive = sid in free
+        elif charged and not prior and waive:
+            if written is None:
+                raise ProjectionBlocked('missing prior recovery charge boundary')
+            waive = sid not in previously_charged
+        if waive:
+            exempt.append(sid)
+            continue
+        included.append(sid)
+        seconds += value
+        if period is not None:  # Idle speech already has its own approved months.
+            target = late if delayed else regular
+            target[period] = target.get(period, 0.0) + value
+    for period, value in bill_late(late, (periods or {}).get('intake', 0.0)).items():
+        regular[period] = regular.get(period, 0.0) + value
+    if seconds < before - 1e-8:
+        raise ProjectionBlocked('allowance basis regressed')
+    parts = billing_parts(stamp, None, idle, regular, previous_idle, periods, seconds, before)
+    return parts, {'included': included, 'exempt': exempt, 'seconds': seconds, 'periods': regular}
+
+
+def hourly_charges(client, owner_id, ledger, deltas, billable):
+    """Coalesce the independent processing and transcription increments in one hourly write."""
+    if ledger.get('status') == 'completed':
+        return {}, 0, {}
+    by_hour = {}
+    billing_delta = 0
+    idle_billed = {}
+    if deltas or billable:
+        from database.llm_usage import resolve_usage_plan_id
+        from database.hourly_usage_updates import prepare_hourly_usage_updates
+
+        plan = resolve_usage_plan_id(owner_id, firestore_client=client)
+        for hour in dict.fromkeys([*deltas, *billable]):
+            delta, idle_delta = billable.get(hour, (0, 0))
+            gross = deltas.get(hour, (0, 0))[0]
+            key = hour.strftime('%Y-%m-%d-%H')
+            updates = prepare_hourly_usage_updates(
+                hour,
+                {'transcription_seconds': delta, 'speech_seconds': gross},
+                plan,
+                usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
+            )
+            if updates:
+                by_hour[key] = updates
+                billing_delta += delta
+                if idle_delta:
+                    idle_billed[key[:7]] = idle_delta
+    return by_hour, billing_delta, idle_billed
+
+
 def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, seconds, now, queue_increment) -> None:
     """Charge projected speech once; a partial's later completion charges only the rest."""
     from database.sync_ledger import BATCH_PARTIAL_STATUS
@@ -115,6 +217,8 @@ def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, s
         return
     if (ledger.get('usage_committed_seconds_idle') or {}) != (accounting.get('previous_idle') or {}):
         raise ProjectionBlocked('usage period accounting changed during completion')
+    if ledger.get('usage_allowance_basis') != accounting.get('previous_basis'):
+        raise ProjectionBlocked('allowance basis changed during completion')
     hours = accounting.get('billing_hours')
     if hours is None:
         hours = {accounting['hour']: accounting['updates']} if accounting['updates'] else {}
@@ -140,6 +244,7 @@ def commit_usage(client, transaction, ledger_ref, ledger, binding, accounting, s
         {
             'usage_committed_at': datetime.fromtimestamp(now, timezone.utc),
             'usage_committed_seconds': seconds,
+            **({'usage_allowance_basis': accounting['basis']} if 'basis' in accounting else {}),
             **({'usage_committed_seconds_idle': accounting['idle_seconds']} if accounting.get('idle_seconds') else {}),
             **(
                 {'usage_committed_nonidle_periods': accounting['nonidle_periods']}

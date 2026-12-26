@@ -195,7 +195,7 @@ func TestParkedRetention(t *testing.T) {
 	check := func(want bool) {
 		t.Helper()
 		patch, ok := redrive(m, "requeue-quarantined", now)
-		if ok != want || ok && (patch["quarantine_parked_at"] != docstore.DeleteField || patch["recovery_state"] != docstore.DeleteField) {
+		if ok != want || ok && (patch["service_recovery"] != true || patch["quarantine_parked_at"] != docstore.DeleteField || patch["recovery_state"] != docstore.DeleteField) {
 			t.Fatal(m, patch, ok)
 		}
 	}

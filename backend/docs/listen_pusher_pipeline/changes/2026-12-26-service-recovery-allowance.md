@@ -1,0 +1,9 @@
+# Allowance after a service interruption
+
+A server recovery can finish a sync piece without spending transcription minutes. Ordinary backfill, journal imports and releases funded after an allowance hold retain their existing rules. Capture age alone does not establish a service interruption.
+
+Python stamps the job at quarantine recovery, or its receipt at assignment repair or service backlog release. Ordered merge carries only the affected piece's decision. A recovery wake can advance ordinary siblings without waiving them. The partial ledger freezes each decision and the sum of billable speech by period. Only the difference between whole cumulative billable seconds is debited. Accepted speech still counts toward processing. A pre-upgrade partial with contradictory timing stops for reconciliation. No earlier posting is refunded.
+
+Go stores its decision in a nullable session chunk column outside input metadata. Lost authorized workers, reopened failed GPU work, interrupted vendor resends and operator recovery set it. A normal pending vendor poll keeps the prior decision. A waived settlement returns unused reservations once, avoids both direct and deferred speech receipts, and retains cost evidence. The publisher follows the existing cumulative receipts. A Firestore requeue through Go uses the same job stamp as Python. Engine handoff preserves the original ledger for admitted content.
+
+Apply the additive migration before the new workers. Drain old settlement workers before enabling recovery, including during rollback. An older binary cannot enforce the exemption. No backfill of completed bills. Verify the affected upload's gross speech, billable seconds and reservation before resuming work. Tests cover mixed months, replay, previous partials, forged metadata and worker loss in test_batch_service_recovery.py, service_recovery_test.go and session_recover_test.go.

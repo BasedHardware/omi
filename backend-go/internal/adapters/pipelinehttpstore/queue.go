@@ -85,6 +85,7 @@ func redrive(m row, action string, now float64) (row, bool) {
 			patch["quarantine_parked_at"], patch["recovery_state"] = docstore.DeleteField, docstore.DeleteField
 		}
 		patch["held_requeued_at"] = now
+		patch["service_recovery"] = true
 		patch["merge_pending"] = true
 		return patch, held(m, now)
 	}

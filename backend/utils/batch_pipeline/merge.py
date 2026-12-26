@@ -28,6 +28,7 @@ from database import batch_pipeline_allowance_hold as allowance_hold
 from database.batch_engine_pin import read_pin
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_outbox import arm as arm_projection
+from database.batch_pipeline_projection_usage import service_recovery
 from database.batch_pipeline_store import Store
 from database.batch_pipeline_queue_flow import result_queue
 from utils.observability.queue_flow import record_queue_rows
@@ -1177,16 +1178,12 @@ class OrderedMerge:
             markers = merge_markers(job)
             if markers is None:
                 return None
-            existing = tx.get('results', job['segment_id'])
-            if existing:
+            if tx.get('results', job['segment_id']):
                 raise RuntimeError('result log exists for pending job; reconciliation required')
             watermark = owner.get('watermark')
             position = {'capture_at': job['capture_at'], 'segment_id': job['segment_id']}
-            late = bool(
-                watermark
-                and (position['capture_at'], position['segment_id'])
-                <= (watermark['capture_at'], watermark['segment_id'])
-            )
+            order = (position['capture_at'], position['segment_id'])
+            late = bool(watermark and order <= (watermark['capture_at'], watermark['segment_id']))
             tail = owner.get('log_tail', watermark['segment_id'] if watermark else None)
             entry = {
                 **position,
@@ -1222,6 +1219,8 @@ class OrderedMerge:
                 entry['backlog_release'] = True  # Whatever its age or clock: a released piece is transcript-only.
             if aged_gpu_release:
                 entry['aged_gpu_release'] = True
+            if service_recovery(job, entry):
+                entry['service_recovery'] = True
             tx.put('results', job['segment_id'], entry)
             job.update(state='committed', merge_pending=False)
             tx.put('jobs', job['segment_id'], job)

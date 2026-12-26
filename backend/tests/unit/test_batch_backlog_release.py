@@ -135,6 +135,7 @@ def test_rate_fresh_is_free_and_rollover(monkeypatch):
     for name in ('a', 'b'):
         assert merge(store)['segment_id'] == name
         assert store.rows['results', name]['backlog_release'] is True
+        assert store.rows['results', name]['service_recovery'] is True
     refused = Mock()
     monkeypatch.setattr(gate, 'REFUSED', refused)
     assert merge(store) is None and tokens(store) == 2

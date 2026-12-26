@@ -123,12 +123,16 @@ const (
 	fundedSeconds = 1e12
 )
 
+// Only a server retry of interrupted ordinary sync can waive a debit. A previously
+// funded hold or a prior exemption keeps its decision across subsequent attempts.
+const recoveryDecision = "COALESCE(c.service_recovery, c.kind='external_upload' AND NOT COALESCE(c.metadata ?| " + serverHeldKeys + ",false))"
+
 // settleReservedSQL gives back what a settled chunk reserved above what it used:
-// a complete chunk keeps its speech seconds, a failed one nothing. It runs once
+// only a billable completion keeps speech seconds. It runs once
 // per chunk under the tenant lock, whichever path settled it.
 const settleReservedSQL = `WITH done AS (
  SELECT chunk_key, (metadata->>'free_reserved')::float8 AS reserved,
-  CASE WHEN state='complete' THEN LEAST((metadata->>'free_reserved')::float8, speech_seconds) ELSE 0 END AS kept
+  CASE WHEN state='complete' AND service_recovery IS NOT TRUE THEN LEAST((metadata->>'free_reserved')::float8, speech_seconds) ELSE 0 END AS kept
  FROM session_chunks WHERE uid=$1 AND metadata->>'free_period'=$2 AND state IN ('complete','failed')
  AND NOT COALESCE(metadata ? 'free_settled',false) FOR UPDATE
  ), marked AS (
@@ -139,10 +143,10 @@ const settleReservedSQL = `WITH done AS (
 
 // retakeSQL finds what a failed chunk gave back, and lets settling correct it again.
 const retakeSQL = `UPDATE session_chunks SET metadata=metadata-'free_settled'
- WHERE uid=$1 AND chunk_key=$2 AND metadata ? 'free_settled' AND metadata ? 'free_reserved'
+ WHERE uid=$1 AND chunk_key=$2 AND service_recovery IS NOT TRUE AND metadata ? 'free_settled' AND metadata ? 'free_reserved'
  RETURNING metadata->>'free_period',(metadata->>'free_reserved')::float8`
 
-// retake reserves a failed chunk's seconds again when it gets another try, under the tenant lock.
+// retake reserves a billable failed chunk's seconds again when it gets another try, under the tenant lock.
 // Without them other audio takes its place, and its speech is published but never taken off.
 func retake(ctx context.Context, tx pgx.Tx, uid, key string) error {
 	var period string
@@ -356,7 +360,7 @@ const releaseHeldSQL = `WITH held AS (
  AND ($7::text[] IS NULL OR c.chunk_key=ANY($7))
  ), chosen AS (
  UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
- allowance_deadline=NULL,
+ allowance_deadline=NULL,service_recovery=COALESCE(c.service_recovery,false),
  metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')||
  CASE WHEN $2::boolean THEN jsonb_build_object('paid_until',$4::bigint)
  ELSE jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END

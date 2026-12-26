@@ -78,6 +78,9 @@ from utils.sync import capture_end, processing_hold
 from database import batch_pipeline_native_finish as native_finish
 from database import native_finish_transcript
 from database.batch_pipeline_projection_usage import (
+    allowance_parts,
+    hourly_charges,
+    service_recovery,
     charge_chain,
     commit_usage,
     extend_chain,
@@ -785,6 +788,8 @@ class ProjectionStore:
         idle_execution_seconds = 0.0
         late_seconds: dict[str, float] = {}
         units: list[tuple[str, dict, float, bool]] = []
+        waived = set()
+        allowance_units = []
         written: dict[str, float | None] = {}
         for sid in binding.segment_ids:
             entry = (
@@ -812,6 +817,8 @@ class ProjectionStore:
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
             units.append((sid, job, value, entry.get('backlog_release') is True))
+            if service_recovery(job, entry):
+                waived.add(sid)
             written[sid] = text_written_at(entry)
             if len(binding.segment_ids) > 1:
                 sibling_jobs.append(job)
@@ -838,6 +845,7 @@ class ProjectionStore:
                 if usage_stamp(datetime.fromtimestamp(now, timezone.utc), period).timestamp() >= now:
                     raise ProjectionBlocked('idle billing requires a closed capture month')
                 idle_seconds[period] = idle_seconds.get(period, 0.0) + value
+                allowance_units.append((sid, value, None, False, False, written[sid]))
             else:
                 # Older unmarked admissions may predate legacy stamps. The empty key uses intake attribution.
                 period = period or legacy_period(job)
@@ -846,6 +854,7 @@ class ProjectionStore:
                 months = nonidle_seconds if period else late_seconds
                 period = period or late or 'intake'
                 months[period] = months.get(period, 0.0) + value
+                allowance_units.append((sid, value, period, months is late_seconds, sid in waived, written[sid]))
         if held and not batch_projection_ledger_owner_matches(
             ledger, binding.job_id, binding.run_token, binding.run_epoch
         ):
@@ -902,27 +911,15 @@ class ProjectionStore:
             seconds,
             charged,
         )
-        by_hour = {}
-        billing_delta = 0
-        idle_billed = {}
-        if ledger.get('status') != 'completed' and deltas:
-            from database.llm_usage import resolve_usage_plan_id
-            from database.hourly_usage_updates import prepare_hourly_usage_updates
-
-            plan = resolve_usage_plan_id(binding.owner_id, firestore_client=self.client)
-            for hour, (delta, idle_delta) in deltas.items():
-                key = hour.strftime('%Y-%m-%d-%H')
-                updates = prepare_hourly_usage_updates(
-                    hour,
-                    {'transcription_seconds': delta, 'speech_seconds': delta},
-                    plan,
-                    usage_metadata={'funding': 'omi', 'provider': 'parakeet', 'source': 'sync_v2'},
-                )
-                if updates:
-                    by_hour[key] = updates
-                    billing_delta += delta
-                    if idle_delta:
-                        idle_billed[key[:7]] = idle_delta
+        billable = deltas
+        basis = {}
+        needs_basis = waived or held or ledger.get('usage_allowance_basis')
+        if needs_basis and not intake.get('usage_period') and ledger.get('status') != 'completed':
+            billable, current = allowance_parts(
+                stamp, ledger, allowance_units, idle_seconds, previous_idle, previous_nonidle, charged
+            )
+            basis = {'basis': current, 'previous_basis': ledger.get('usage_allowance_basis')}
+        by_hour, billing_delta, idle_billed = hourly_charges(self.client, binding.owner_id, ledger, deltas, billable)
         hour_key = next(iter(by_hour), stamp.strftime('%Y-%m-%d-%H'))
         return {
             'seconds': seconds,
@@ -932,6 +929,7 @@ class ProjectionStore:
             'hour': hour_key,
             'billing_hours': by_hour,
             'billing_delta': billing_delta,
+            **basis,
             'idle_billed': idle_billed,
             'idle_seconds': idle_seconds,
             'previous_idle': previous_idle,

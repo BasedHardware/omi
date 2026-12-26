@@ -87,7 +87,7 @@ func (s *Store) CloseCopyGone(ctx context.Context, a queue.Admitting, held Lease
 // attempt gets its full time.
 const reopenExpiredSQL = `WITH reopened AS (
 	UPDATE session_chunks c SET state='pending',route=$3,object_uri=$4,object_generation=$5,attempts=0,
-		settled_at=NULL,allowance_deadline=NULL,ready_at=statement_timestamp(),
+		settled_at=NULL,allowance_deadline=NULL,service_recovery=COALESCE(c.service_recovery,false),ready_at=statement_timestamp(),
 		metadata=(COALESCE($6::jsonb,'{}'::jsonb)-` + bindingKeys + `)||COALESCE((SELECT jsonb_object_agg(key,value)
 			FROM jsonb_each(c.metadata) WHERE key=ANY(` + bindingKeys + `)),'{}'::jsonb)
 			||CASE WHEN $7::boolean THEN '{"held_copy":true}'::jsonb ELSE '{}'::jsonb END

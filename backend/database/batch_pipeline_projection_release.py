@@ -369,6 +369,7 @@ class ProjectionReleaseStore:
                 'projection_state': 'pending',
                 **projection_finish_state_fields('pending', now),
                 'projection_redriven_at': now,
+                'service_recovery': True,
                 'projection_release_attempts': attempts + 1,
                 'projection': {},
                 'projection_blocked_since': None,

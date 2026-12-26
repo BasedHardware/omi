@@ -375,6 +375,7 @@ class RecoveryStore(RecoveryFence):
                 state='quarantined',
                 recovery_state='held',
                 empty_asr_unparked_at=now,
+                service_recovery=True,
                 held_deadline_at=now + HELD_DEAD_LETTER_SECONDS,
             )
             tx.put('jobs', segment_id, job)
@@ -383,11 +384,7 @@ class RecoveryStore(RecoveryFence):
         return self._run(commit)
 
     def unpark_language(self, segment_id, owner_id, now):
-        """Return a parked, never-attempted language hold to quarantined/held for ordinary recovery (#28410).
-
-        The content/privacy CAS and dormant-hold checks of requeue_quarantined, without the GPU ring that
-        refuses this audio. A fresh held deadline keeps the dead-letter tick off it while recovery prepares.
-        """
+        """Unpark an unattempted language hold with a fresh deadline, outside the GPU ring (#28410)."""
 
         def commit(tx):
             job, binding = self.checked(tx, segment_id)
@@ -404,6 +401,7 @@ class RecoveryStore(RecoveryFence):
                 state='quarantined',
                 recovery_state='held',
                 language_unparked_at=now,
+                service_recovery=True,
                 held_deadline_at=now + HELD_DEAD_LETTER_SECONDS,
             )
             tx.put('jobs', segment_id, job)
@@ -514,6 +512,7 @@ class RecoveryStore(RecoveryFence):
                     'prepared_at': now,
                 }
                 job['recovery_state'] = 'prepared'
+                job['service_recovery'] = True
                 tx.put('jobs', segment_id, job)
             return job if job.get('recovery_state') in {'prepared', 'running'} else None
 

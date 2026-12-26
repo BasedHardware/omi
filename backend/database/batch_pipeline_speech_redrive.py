@@ -366,6 +366,7 @@ class SpeechRedriveStore:
                     ready_at=now,
                     merge_pending=True,
                     recovery_state='recovered',
+                    service_recovery=True,
                     result=WorkResult(segment_id, result_uri, outcome).to_dict(),
                 )
                 tx.put('owners', owner_key(job['owner_id']), owner)

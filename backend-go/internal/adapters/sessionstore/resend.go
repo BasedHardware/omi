@@ -50,7 +50,7 @@ const otherVendor = "CASE c.route WHEN 'modulate' THEN 'soniox' ELSE 'modulate' 
 
 const gpuBackoff = "LEAST(600, 5 * (1 << LEAST(GREATEST(c.attempts-1,0),7))) * interval '1 second'"
 
-const resendSQL = `UPDATE session_chunks c SET state='pending',route=` + otherVendor + `,attempts=0,reservation=NULL,reserved_at=NULL,
+const resendSQL = `UPDATE session_chunks c SET state='pending',route=` + otherVendor + `,service_recovery=` + recoveryDecision + `,attempts=0,reservation=NULL,reserved_at=NULL,
 			lease_until=NULL,authorized_at=NULL,ready_at=statement_timestamp(),
 			metadata=(COALESCE(c.metadata,'{}'::jsonb)-'vendor_job')||jsonb_build_object('vendor_resend',$4::text)
 		FROM sessions s
@@ -138,7 +138,7 @@ const expireAuthorizedSQL = `WITH due AS (
 		RETURNING d.route,d.next,c.capture_end_s-c.capture_start_s AS seconds
 	), retried AS (
 		UPDATE session_chunks c SET state='pending',route=d.next,lease_until=NULL,reservation=NULL,reserved_at=NULL,authorized_at=NULL,
-			attempts=CASE WHEN d.next=d.route THEN c.attempts ELSE 0 END,
+			service_recovery=` + recoveryDecision + `,attempts=CASE WHEN d.next=d.route THEN c.attempts ELSE 0 END,
 			ready_at=statement_timestamp()+CASE WHEN d.next=d.route THEN ` + gpuBackoff + ` ELSE interval '0' END,
 			metadata=CASE WHEN d.next=d.route THEN c.metadata
 				WHEN d.route='gpu' THEN (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',

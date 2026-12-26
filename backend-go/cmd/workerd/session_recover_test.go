@@ -136,6 +136,10 @@ func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
 			f.vendor(session.Soniox, &countingVendor{words: heardWords()})
 			f.want(session.Complete, session.Soniox)
 			f.wantPaidCalls(1)
+			var debits int
+			if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM session_audio_reservations WHERE request_key LIKE 'speech:%'").Scan(&debits); err != nil || debits != 0 {
+				t.Fatalf("recovery debits = %d, %v", debits, err)
+			}
 			var seconds float64
 			if err := f.pool.QueryRow(t.Context(), "SELECT speech_seconds FROM owner_usage").Scan(&seconds); err != nil || seconds <= 0 {
 				t.Fatalf("speech seconds = %v, %v", seconds, err)
@@ -144,8 +148,8 @@ func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
 	}
 }
 
-// A piece that failed gave its reserved seconds back. A rescue takes them again, or they would be used twice.
-func TestRecoveredChunkReservesItsSecondsAgain(t *testing.T) {
+// A service recovery leaves a previous refund alone, including when other audio spent the balance.
+func TestRecoveredChunkKeepsItsRefund(t *testing.T) {
 	f := newHandoverFixture(t)
 	f.failAsOldWorker(session.Modulate)
 	f.exec(`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"free_period":"2026-12","free_reserved":7,"free_settled":true}'`)
@@ -154,8 +158,8 @@ func TestRecoveredChunkReservesItsSecondsAgain(t *testing.T) {
 	var seconds float64
 	var settled bool
 	if err := f.pool.QueryRow(t.Context(), `SELECT r.seconds,c.metadata ? 'free_settled' FROM session_audio_reservations r,session_chunks c
- WHERE r.request_key='monthly:2026-12'`).Scan(&seconds, &settled); err != nil || seconds != 12 || settled {
-		t.Fatalf("reserved %v, settled %t: %v; want 12 and false", seconds, settled, err)
+ WHERE r.request_key='monthly:2026-12'`).Scan(&seconds, &settled); err != nil || seconds != 5 || !settled {
+		t.Fatalf("reserved %v, settled %t: %v; want 5 and true", seconds, settled, err)
 	}
 }
 
