@@ -66,6 +66,7 @@ NO_LONGER_COPIED = (
     'omi_held_content_cohort_source',
     'omi_held_content_deferred_seconds_total',
     'omi_held_content_erasure_total',
+    'omi_held_content_intake_waiting_oldest_age_seconds',
     'omi_held_content_live_storage_quota_refusals_total',
     'omi_held_content_oldest_age_seconds',
     'omi_held_content_paid_observed_at_seconds',
