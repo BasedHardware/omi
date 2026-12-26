@@ -23,6 +23,7 @@ outside the default list with a shrinking failed-status write when the mandatory
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import zlib
 from datetime import datetime, timezone
@@ -40,12 +41,15 @@ from database.recording_text_replay import RecordingTextRefused, RecordingTextUn
 from utils.conversations import terminal_settled
 from utils.conversations.deterministic_minimum import deterministic_minimum_title
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
+from utils.log_sanitizer import hash_log_identifier
 from utils.conversations.recovery import structured_has_protected_content
 from utils.conversations.relevance_rules import RULES_VERSION
 from utils.conversations.terminal_relevance import terminal_decision, valid_decision, stamp_terminal_decision
 from utils.conversations.terminal_calendar import calendar_retains
 from utils.metrics import record_conversation_relevance
 from utils.observability.fallback import record_fallback
+
+logger = logging.getLogger(__name__)
 
 # Kept-visible terminal paths that close rows through fit_document_limit;
 # 'other' buckets any future path until it joins the closed set.
@@ -378,6 +382,7 @@ def with_terminal_relevance(
         except (RecordingTextRefused, RecordingTextUnclear):
             # This write would be the first to show the upload, words its owner removed included.
             terminal.update({'deleted': True, TAKEN_BACK: True})
+            logger.warning('from_segments_text_taken_back upload=%s', hash_log_identifier(conversation_ref.id))
     return terminal
 
 

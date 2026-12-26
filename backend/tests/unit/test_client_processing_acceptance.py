@@ -299,7 +299,7 @@ def _add_developer_fakes(fakes: dict[str, ModuleType]) -> None:
     search.ConversationSearchUnavailableError = type('ConversationSearchUnavailableError', (Exception,), {})
     add('utils.conversations.mcp_transcript_search', AutoMockModule('utils.conversations.mcp_transcript_search'))
     deleted_upload = add('utils.conversations.deleted_upload', AutoMockModule('utils.conversations.deleted_upload'))
-    deleted_upload.deleted_or_merged = lambda *_: None
+    deleted_upload.deleted_or_merged = lambda *_, **__: None
     deleted_upload.store_text = lambda create, uid, payload, **options: create(uid, payload, **options)
     add('utils.conversations.meeting_receipt', AutoMockModule('utils.conversations.meeting_receipt'))
     add('utils.conversations.render', AutoMockModule('utils.conversations.render'))

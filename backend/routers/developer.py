@@ -2200,8 +2200,10 @@ def _prepare_conversation_from_segments(
     raise HTTPException(status_code=409, detail='Continuation uploads are not enabled')
 
 
-def _answer_if_gone(uid: str, conversation_id: str, recording_id: str) -> Optional[ConversationResponse]:
-    fate = deleted_or_merged(uid, conversation_id, recording_id)
+def _answer_if_gone(
+    uid: str, conversation_id: str, recording_id: str, was_stored: bool = False
+) -> Optional[ConversationResponse]:
+    fate = deleted_or_merged(uid, conversation_id, recording_id, was_stored=was_stored)
     if fate is None:
         return None
     # An upload that a merge absorbed was saved, and its words live on in the other conversation.
@@ -2564,7 +2566,7 @@ def _process_from_segments_inline(
         # and a hit also purges the processing/processing-completed row this
         # call may have created or completed, so the retired identity is not
         # published by our own response path.
-        gone = _answer_if_gone(uid, conversation.id, request.client_session_id)
+        gone = _answer_if_gone(uid, conversation.id, request.client_session_id, True)
         if gone is not None:
             logger.info('from_segments_tombstoned_suppress')
             if gone.status == 'deleted':
@@ -2673,7 +2675,9 @@ async def _await_from_segments(
         expired = time.monotonic() >= deadline
         if conversation is None or conversation.get('deleted') or finished or expired:
             # A delete can be committed while the row is still there, under either identity.
-            gone = await run_blocking(db_executor, _answer_if_gone, uid, conversation_id, request.client_session_id)
+            gone = await run_blocking(
+                db_executor, _answer_if_gone, uid, conversation_id, request.client_session_id, True
+            )
             if gone is not None:
                 return gone
             if conversation and conversation.get('deleted') and not conversation.get('sync_merged_into'):

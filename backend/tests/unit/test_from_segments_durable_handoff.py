@@ -449,6 +449,13 @@ def test_text_of_a_recording_that_lost_nothing_is_stored(store, client, rows, ma
         ({'session-1': _merged(0, 60)}, {}, 'merged_into'),
         ({'session-1': {**_merged(0, 60), 'deleted': False}, 'whole': _whole()}, {}, 'merged_into'),
         ({'session-1': _merged(0, 60, v3_claims_transferred_to='other'), 'whole': _whole()}, {}, 'merged_into'),
+        ({'session-1': _recording(v3_claims_transferred_to='other')}, {}, 'merged_into'),
+        (
+            {'session-1': _recording(deleted=True, v3_rederive_live_undone='run', v3_claims_transferred_to='other')},
+            {},
+            'merged_into',
+        ),
+        ({'session-1': _recording(claims=[_claim(f'c{n}', n, n + 1) for n in range(501)])}, {}, 'marks'),
         (
             {'session-1': _merged(0, 60, sync_merged_from=['other']), 'whole': _whole(deleted_spans=REMOVED)},
             {},
@@ -482,6 +489,20 @@ def test_a_doubt_keeps_the_text_with_the_client_and_never_calls_it_saved(store, 
 
     assert (store.rows, store.jobs) == (rows, [])
     assert _checks('unclear', reason) == before + 1
+
+
+@pytest.mark.parametrize('read', ['is_deleted', 'read_mark'])
+def test_a_marker_that_cannot_be_read_asks_for_a_retry(store, client, monkeypatch, read):
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda *_: True)
+    monkeypatch.setattr(conversation_tombstones, read, MagicMock(side_effect=ServiceUnavailable('down')))
+    before = _checks('unclear', 'unreadable')
+
+    answer = client.post(PATH, json=_body())
+
+    assert answer.status_code == 503
+    assert answer.headers['Retry-After']
+    assert store.rows == {}
+    assert _checks('unclear', 'unreadable') == before + 1
 
 
 def test_marks_that_cannot_be_read_ask_for_a_retry(store, client):
@@ -538,6 +559,33 @@ def test_every_other_answer_uses_up_an_upload(store, client, used):
     assert client.post(PATH, json=_body(client_session_id='gone')).json()['status'] == 'deleted'
     assert client.post(PATH, json=_body()).status_code == 503
     assert used['conversations:from-segments'] == 2
+    assert used['conversations:from-segments-refused'] == 0
+
+
+@pytest.mark.parametrize('marked', [False, True], ids=['erased', 'legal_hold'])
+@pytest.mark.parametrize('inline', [True, False], ids=['inline', 'durable'])
+def test_a_text_taken_back_after_its_notes_were_asked_for_uses_up_an_upload(
+    store, client, request, used, inline, marked
+):
+    """Otherwise deleting a part each time would give notes without an end."""
+
+    def cut(upload):
+        store.rows['session-1'] = copy.deepcopy(CUT)
+        store.rows[upload].update(deleted=True, taken_back=True)
+        if marked:
+            store.tombstones[upload] = {'taken_back': True}
+
+    def process(_uid, _language, conversation, **_kwargs):
+        cut(conversation.id)
+        return conversation
+
+    if inline:
+        request.getfixturevalue('byok')
+        developer.process_conversation.side_effect = process
+    store.after_admit = cut
+
+    assert _refused(client.post(PATH, json=_body()))
+    assert used['conversations:from-segments'] == 1
     assert used['conversations:from-segments-refused'] == 0
 
 
@@ -678,7 +726,7 @@ def test_notes_that_could_not_be_saved_are_never_answered_completed(store, clien
         ({'status': 'processing'}, None, False),
     ],
 )
-async def test_the_worker_takes_back_a_text_only_before_it_was_shown(store, state, recording, taken_back):
+async def test_the_worker_takes_back_a_text_only_before_it_was_shown(store, caplog, state, recording, taken_back):
     upload = {'id': 'c1', **state, 'external_data': {'from_segments_client_session_id': 'session-1'}}
     store.rows = {'c1': upload, **({'session-1': recording} if recording else {})}
     # The worker read the row before all this. Only what the row says now decides.
@@ -686,6 +734,7 @@ async def test_the_worker_takes_back_a_text_only_before_it_was_shown(store, stat
 
     assert await finalizer._upload_was_deleted('uid1', 'c1', read_earlier) is taken_back
     assert ('c1' not in store.rows) is taken_back
+    assert caplog.text.count('from_segments_text_taken_back') == taken_back
 
 
 @pytest.mark.asyncio
@@ -708,7 +757,7 @@ async def test_an_upload_whose_save_was_refused_keeps_its_job_while_it_is_unfini
 
 @pytest.mark.parametrize('path', ['dead_letter', 'orphan_terminal'])
 @pytest.mark.parametrize(('recording', 'hidden'), [(CUT, True), (_recording(claims='x'), True), (_recording(), False)])
-def test_a_worker_that_gives_up_never_shows_a_text_that_lost_words(store, path, recording, hidden):
+def test_a_worker_that_gives_up_never_shows_a_text_that_lost_words(store, caplog, path, recording, hidden):
     """It closes the row as kept, so that write would be the first to show it."""
     store.rows = {'session-1': recording}
     row = {
@@ -728,6 +777,7 @@ def test_a_worker_that_gives_up_never_shows_a_text_that_lost_words(store, path, 
 
     assert closed['status'] == 'completed'
     assert {closed.get('deleted', False), closed.get('taken_back', False)} == {hidden}
+    assert caplog.text.count('from_segments_text_taken_back') == hidden
 
 
 @pytest.mark.asyncio

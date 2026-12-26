@@ -47,6 +47,7 @@ _FIELDS = [
 _UPLOAD_FIELDS = ['status', 'deferred', 'external_data', TAKEN_BACK]
 _READ_AT_ONCE = 100
 _MOST_MERGES = 16
+_MOST_CARDS = 500
 
 
 class RecordingTextRefused(Exception):
@@ -170,12 +171,16 @@ def require_storable(client: Any, uid: str, recording_id: str, transaction: Any 
         erased = row.get('v3_audio_erased') or row.get('v3_audio_purge_pending')
         if hidden or erased or is_pre_pairing_quarantined(row):
             raise RecordingTextRefused
-        if target and (not row.get('deleted') or row.get('v3_claims_transferred_to', target) != target):
+        moved_to = row.get('v3_claims_transferred_to') or target
+        if moved_to != target or (target and not row.get('deleted')):
             _unclear(RecordingTextReason.MERGED_INTO)
 
         whole = {'start': row.get('started_at') or row.get('recorded_start'), 'end': row.get('finished_at')}
         claims = _rows(row.get('claims'))
-        cards = read({_document_id(claim.get('conversation_id')) for claim in claims}) if claims else {}
+        named = {_document_id(claim.get('conversation_id')) for claim in claims}
+        if len(named) > _MOST_CARDS:
+            _unclear(RecordingTextReason.MARKS)
+        cards = read(named) if named else {}
         # A delete can be on record before its interval is.
         removed = [*_rows(row.get('deleted_spans')), *_rows(row.get(SEND_BLOCKED))]
         removed += [claim for claim in claims if deleted_by_owner(cards[claim['conversation_id']][1])]

@@ -28,12 +28,13 @@ def _give_back(uid: str) -> None:
 
 
 async def get_uploader_uid(uid: str = Depends(with_rate_limit(get_current_user_uid, UPLOADS))) -> AsyncIterator[str]:
-    """A refused text stores nothing, so it doesn't use up an upload.
+    """A text refused before it was stored doesn't use up an upload.
 
     Apps ask again for each one every hour. Thirty of them would keep every new recording waiting.
     """
     try:
         yield uid
-    except RecordingTextNotStored:
-        await run_blocking(critical_executor, _give_back, uid)
+    except RecordingTextNotStored as refusal:
+        if not refusal.was_stored:
+            await run_blocking(critical_executor, _give_back, uid)
         raise
