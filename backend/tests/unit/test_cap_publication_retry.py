@@ -1689,6 +1689,40 @@ def test_seal_commits_and_sweep_retries_protected_fragments(store, monkeypatch, 
     assert store.docs[identity]['staging_cleanup'] is False
 
 
+def test_cleanup_keeps_fragment_replaced_between_reload_and_delete(store, monkeypatch):
+    client = StrictFirestore(require_begun=True)
+    monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda **kwargs: client)
+    monkeypatch.setattr(live_cap_staging, 'uses_real_gcs_bucket', lambda _: True)
+    monkeypatch.setattr(_Bucket, 'name', 'synthetic', raising=False)
+    monkeypatch.setattr(_Blob, 'metageneration', 2, raising=False)
+    monkeypatch.setattr(_Blob, 'temporary_hold', False, raising=False)
+    identity, fragment = Publication(UID).identity, Publication(UID).identity
+    source = _plant_fragment_row(store, identity, fragment)
+    store.docs[identity] |= {'state': 'held', 'claimed_fragment_ids': [fragment], 'staging_cleanup': True}
+    store.docs[f'users/{UID}/stt_cap_fragment_claims/{fragment}'] = {'hold_id': identity}
+    ref = _Doc(store, identity)
+    delete = _Blob.delete
+    attempts = []
+
+    def replace_then_delete(blob, *, if_metageneration_match, **kwargs):
+        attempts.append((blob.generation, kwargs.get('if_generation_match'), if_metageneration_match))
+        store.bucket.put(source, b'replacement', generation=2)
+        return delete(blob, **kwargs)
+
+    with monkeypatch.context() as race:
+        race.setattr(_Blob, 'delete', replace_then_delete)
+        live_cap_staging.cleanup(UID, ref)
+    assert attempts == [(1, 1, 2)]
+    assert store.bucket.objects[source].alive
+    assert store.docs[identity]['staging_cleanup'] is True
+
+    # The retry sees generation 2 on reload and must not even try to erase it.
+    live_cap_staging.cleanup(UID, ref)
+    assert store.deletes == [source]
+    assert store.bucket.objects[source].alive and store.bucket.objects[source].generation == 2
+    assert store.docs[identity]['staging_cleanup'] is False
+
+
 async def test_one_slow_cleanup_row_ends_on_time_and_the_rest_are_reached(store, monkeypatch):
     """Four lost fragments mean 15 names. Storage answers this row in 9 seconds each time, just under its limit."""
     now = [1000.0]
