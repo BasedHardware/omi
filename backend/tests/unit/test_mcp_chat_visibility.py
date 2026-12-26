@@ -17,8 +17,15 @@ from utils.mcp_server.payloads import tool_response_serialized_chars
 from utils.other.list_budget import ListReadBudget
 
 
-def _message(key, *sources, reported=False):
-    row = {'id': key, 'text': key, 'sender': 'ai', 'type': 'text', 'memories_id': list(sources), 'reported': reported}
+def _message(key, *sources, reported=False, text=None):
+    row = {
+        'id': key,
+        'text': text or key,
+        'sender': 'ai',
+        'type': 'text',
+        'memories_id': list(sources),
+        'reported': reported,
+    }
     return SimpleNamespace(to_dict=lambda: row)
 
 
@@ -100,8 +107,8 @@ def test_pages_cut_to_size_skip_an_answer_from_a_deleted_source_and_lose_no_mess
     stream, markers = reads
     rows = [
         _message('gone', 'deleted'),
-        _message('a' * 900),
-        _message('b' * 3000),
+        _message('a', text='a' * 900),
+        _message('b', text='b' * 3000),
         _message('gone2', 'deleted'),
         _message('c'),
     ]
