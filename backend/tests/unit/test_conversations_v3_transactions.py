@@ -1603,10 +1603,12 @@ def opened(strict, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('when', ['new', 'before', 'during', 'missing_before', 'missing_during', 'unchanged'])
+@pytest.mark.parametrize(
+    'when', ['new', 'before', 'during', 'missing_before', 'missing_during', 'valid_edit', 'unchanged']
+)
 @pytest.mark.parametrize('inline', [True, False])
 async def test_open_requires_current_corrections_before_generation_and_at_save(
-    opened, strict, monkeypatch, when, inline
+    opened, strict, monkeypatch, when, inline, caplog
 ):
     from database import conversations_v3_row_codec, review_store
 
@@ -1636,13 +1638,26 @@ async def test_open_requires_current_corrections_before_generation_and_at_save(
     initial = deepcopy(strict.rows[path])
 
     def change(row):
+        if when == 'valid_edit':
+            target = row['transcript_correction_overlay'] if inline else strict.rows[edits]
+            target['source'][0]['after'] = 'updated'
         if when in ('new', 'during', 'missing_during'):
             apply(row, None if when == 'missing_during' else 'stale anchor')
         if not inline and when in ('during', 'missing_during'):
             assert row == initial  # The edit document alone changed.
 
     generate = Mock(side_effect=change)
+    count = Mock()
+    monkeypatch.setattr(summary.metrics.OPEN_EDIT_REFUSALS, 'inc', count)
     frame, row = await opened(generate)
+    lines = [r.message for r in caplog.records if 'event=v3_summary_open_edit_refused' in r.message]
+    if when in ('new', 'during', 'missing_during', 'valid_edit'):
+        count.assert_called_once_with()
+        reason = 'summary_edit_changed' if when == 'valid_edit' else 'summary_edit_unavailable'
+        assert lines == [f'event=v3_summary_open_edit_refused reason={reason}']
+    else:
+        count.assert_not_called()
+        assert not lines
     if when == 'unchanged':
         assert frame.startswith('done: ')
         assert row['structured']['overview'] == 'Full notes.'

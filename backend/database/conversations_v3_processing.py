@@ -222,21 +222,30 @@ def require_summary_projection(row):
 
 def _check_summary_edits(uid, cid, current, before, tx, client):
     if not current.get('has_transcript_corrections'):
+        if before and before.get('has_transcript_corrections'):
+            raise Conflict('summary_edit_changed')
         return
-    if not before or not before.get('has_transcript_corrections'):
+    if not before:
         raise Conflict('summary_source_changed')
     require_summary_projection(before)
-    if current.get('transcript_correction_overlay') is None:
-        # A legacy edit can change without touching the conversation's update time.
-        from utils.agent_capabilities.transcripts import apply_entries, load_entries, originals
 
-        segments = before['transcript_segments']
-        try:
-            edits = load_entries(uid, cid, firestore_client=client, transaction=tx)
-            if apply_entries(originals(segments), edits) != segments:
-                raise Conflict('summary_source_changed')
-        except (KeyError, TypeError, ValueError) as error:
-            raise Conflict('summary_source_changed') from error
+    from database import review_store
+    from utils.agent_capabilities.transcripts import apply_entries, load_entries, originals
+
+    segments = before.get('transcript_segments') or []
+    overlay = current.get('transcript_correction_overlay')
+    try:
+        # A legacy edit can change without touching the conversation's update time.
+        edits = (
+            load_entries(uid, cid, firestore_client=client, transaction=tx)
+            if overlay is None
+            else review_store.require_doc(uid, overlay)['source']
+        )
+        projected = apply_entries(originals(segments), edits)
+    except (KeyError, TypeError, ValueError) as error:
+        raise Conflict('summary_edit_unavailable') from error
+    if projected != segments:
+        raise Conflict('summary_edit_changed')
 
 
 def _same_summary_input(before: dict, current: dict) -> bool:
