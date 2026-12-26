@@ -203,8 +203,10 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    ```
 
    The saver is a Job with one pod. It ends once it has spent $2, after four hours, or when its pod stops for any other
-   reason, and nothing starts it again. `create` refuses a second Job of that name. Then delete what `saver.yaml` made
-   and set `pull` back to `off`. Resuming a trial needs the Chief of Staff's go: delete the Job first,
+   reason, and nothing starts it again. `create` refuses a second Job of that name. To end it, or once it has ended:
+   `kubectl -n prod-omi-backend delete -f saver.yaml`, then set `pull` back to `off`. The live worker must not have
+   changed: `kubectl -n prod-omi-backend get deploy prod-omi-batch-pipeline-worker -o jsonpath='{.spec.template}' | shasum -a 256`
+   gives the same hash before and after. Resuming a trial needs the Chief of Staff's go: delete the Job first,
    and lower `stopUsd` by what was spent. Report the measured price per piece next to the list price.
 4. Full run: clear `stopUsd`, which replaces the Job with the Deployment. Add replicas only if
    `omi_go_audio_saver_spent_usd_total` stays below the limit while sessions are owed.
