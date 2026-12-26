@@ -74,7 +74,7 @@ func registeredUnits() registry {
 		readUnit(desktop.Declaration(), (*batch).desktop),
 		readUnit(adminopstail.PromptsDeclaration(), (*batch).desktopPrompts),
 		full((*batch).developerCards),
-		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags"),
+		readUnit(edge.Unit(edge.Ports{}), (*batch).edge, "/v1/static-map", "/v1/flags", "/v1/trends"),
 		reads((*batch).entitlements),
 		mixed((*batch).folders),
 		mixed((*batch).goals),

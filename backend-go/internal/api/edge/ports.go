@@ -44,10 +44,9 @@ type FlagStore interface {
 
 // TrendStore reads the trends collection, which belongs to no account.
 type TrendStore interface {
-	// Categories returns every trends document.
-	Categories(ctx context.Context, call apix.Call) ([]rules.TrendCategory, error)
-	// Topics returns the topics stored under one category, in stored order.
-	Topics(ctx context.Context, call apix.Call, categoryID string) ([]rules.TrendTopic, error)
+	// Trends returns the known categories with their shaped topics, from a copy at most 60 s
+	// old that every caller shares (backend/routers/trends.py:16).
+	Trends(ctx context.Context, call apix.Call) ([]rules.Trend, error)
 }
 
 // LockState is the outcome of asking for a render lock. The set is closed.

@@ -175,20 +175,16 @@ func readJSON(t *testing.T, path string, into any) {
 	}
 }
 
-func TestTrendsListsKnownCategoriesWithTheirTopicsMostMentionedFirst(t *testing.T) {
+func TestTrendsIsWrittenAsAClosedShape(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	r.ports.Trends = trendStore{
-		categories: []rules.TrendCategory{
-			{ID: "cat-1", Category: "ceo", Type: "best", CreatedAt: "2024-05-01T12:00:00+00:00"},
-			{ID: "cat-2", Category: "sports", Type: "best"},
-			{Category: "company", Type: "worst"},
-			{ID: "cat-4", Category: "company"},
+	r.ports.Trends = trendStore{trends: []rules.Trend{
+		{
+			Category: rules.TrendCategory{ID: "cat-1", Category: "ceo", Type: "best", CreatedAt: "2024-05-01T12:00:00+00:00"},
+			Topics:   []rules.TrendTopic{{ID: "t2", Topic: "Sam Altman", Memories: 3}, {ID: "t1", Topic: "Tim Cook", Memories: 1}},
 		},
-		topics: map[string][]rules.TrendTopic{
-			"cat-1": {{ID: "t1", Topic: "Tim Cook", Memories: 1}, {ID: "t2", Topic: "Sam Altman", Memories: 3}, {ID: "t3", Topic: "nobody", Memories: 9}},
-		},
-	}
+		{Category: rules.TrendCategory{ID: "cat-4", Category: "company"}},
+	}}
 	want := `[{"id":"cat-1","category":"ceo","type":"best","created_at":"2024-05-01T12:00:00+00:00","topics":[` +
 		`{"id":"t2","topic":"Sam Altman","memories_count":3},{"id":"t1","topic":"Tim Cook","memories_count":1}]},` +
 		`{"id":"cat-4","category":"company","topics":[]}]`
@@ -202,13 +198,11 @@ func TestTrendsListsKnownCategoriesWithTheirTopicsMostMentionedFirst(t *testing.
 
 func TestTrendsStoreFailureIs500NotAShorterList(t *testing.T) {
 	t.Parallel()
-	for _, failOn := range []string{"categories", "cat-1"} {
-		r := newRig(t)
-		r.ports.Trends = trendStore{categories: []rules.TrendCategory{{ID: "cat-1", Category: "ceo"}}, failOn: failOn}
-		res := r.do("GET", "/v1/trends", request{})
-		if res.status != 500 || res.reason != ReasonTrendsUnreadable || res.body != `{"detail":"Internal Server Error"}` {
-			t.Errorf("failure on %s = %d %s %s", failOn, res.status, res.reason, res.body)
-		}
+	r := newRig(t)
+	r.ports.Trends = trendStore{err: errStore}
+	res := r.do("GET", "/v1/trends", request{})
+	if res.status != 500 || res.reason != ReasonTrendsUnreadable || res.body != `{"detail":"Internal Server Error"}` {
+		t.Errorf("failure = %d %s %s", res.status, res.reason, res.body)
 	}
 }
 

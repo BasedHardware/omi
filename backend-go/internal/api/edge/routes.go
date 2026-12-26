@@ -89,7 +89,7 @@ func routes(h handlers) []apix.Route {
 		},
 		// routers/trends.py:10.
 		{
-			Method: "GET", Pattern: "/v1/trends", Policy: public(apix.SurfaceSharedPublic, apix.DomainMemories),
+			Method: "GET", Pattern: "/v1/trends", Policy: trendsPolicy(),
 			Handle: apix.Typed(decodeNothing, h.trends, encodeTrends),
 		},
 	}
@@ -122,6 +122,13 @@ func public(surface apix.Surface, domain apix.DataDomain) apix.Policy {
 func metricsPolicy() apix.Policy {
 	policy := public(apix.SurfaceMonitoring, apix.DomainMetrics)
 	policy.Auth = []apix.AuthClass{apix.AuthSignedToken}
+	return policy
+}
+
+func trendsPolicy() apix.Policy {
+	policy := public(apix.SurfaceSharedPublic, apix.DomainMemories)
+	// The store refreshes the process's shared copy on the request path.
+	policy.Effect = apix.EffectReadWithCache
 	return policy
 }
 

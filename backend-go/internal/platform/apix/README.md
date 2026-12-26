@@ -57,6 +57,11 @@ func Unit(p Ports) apix.Unit {
 }
 ```
 
+Go deliberately skips the own-key check (`Policy.BYOK`, `internal/adapters/authfences`) on
+routes that start no AI work. Any Go route that does must have the check or refuse own-key
+users. `/v1/users/processing-backlog/process` needs one of the two before it goes on any
+rollout list.
+
 - `decode func(apix.Input) (Req, *apix.Error)` is the only place the request is validated.
   Return `apix.Invalid(apix.Issue{...})` for FastAPI's 422 list, `apix.BadJSON(offset)` for a
   body that is not JSON.

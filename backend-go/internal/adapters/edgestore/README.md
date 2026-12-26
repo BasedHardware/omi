@@ -21,6 +21,9 @@ imports it but the mount file, `cmd/apid/mount_edge.go`.
 - **The flags snapshot is refreshed on the request path.** No goroutine: the request that
   finds a check due does it, bounded at 3 s for the store and 250 ms for Redis; every other
   request is served what is held. One refresh runs at a time.
+- **The trends copy is refreshed by one shared read** (`singleflight`) that belongs to no
+  request: it runs on a detached context with a 15 s deadline, and a request that ends only
+  stops its own wait.
 - **A cache or lock failure is never an error.** `MapCache` reports a miss or
   `LockUnavailable` and logs one line with a closed `op`; the unit decides what that costs.
 - **The pin sprites are embedded PNGs** (`pin_dark.png`, `pin_light.png`), drawn once by
@@ -43,6 +46,9 @@ imports it but the mount file, `cmd/apid/mount_edge.go`.
 | A changed Redis hint reloads before the poll is due | `TestTheRedisHintReloadsBeforeTheStorePollIsDue` | Firestore emulator, Redis |
 | Concurrent requests on a cold process load the store once | `TestConcurrentRequestsOnAColdProcessLoadTheStoreOnce` | Firestore emulator |
 | Categories are every `trends` document with Python's fields and time format | `TestCategoriesReadsEveryTrendsDocumentWithPythonsFields` | Firestore emulator |
+| Only known categories are returned, with shaped topics; a failure reading any of them fails the read | `TestTrendsReturnsKnownCategoriesWithShapedTopics`, `TestAFailedTrendsReadIsSharedAndNotKept` | no store |
+| One copy serves every caller for 60 s; concurrent callers share one read | `TestTrendsServesOneCopyForSixtySeconds`, `TestConcurrentTrendsCallersShareOneRead` | no store |
+| The shared read outlives the request that started it and ends at its own deadline | `TestTheSharedTrendsReadOutlivesTheRequestThatStartedIt`, `TestTheSharedTrendsReadHasItsOwnDeadline` | no store |
 | Topics fail when the child reader is absent | `TestTopicsFailsWithoutAChildScanner` | no store |
 | Topics are scoped to the requested category | `TestTopicsReadsTheRequestedCategoryChildren` | Firestore emulator |
 | Mentions are counted as Python's `len` counts them | `TestMentionsCountsAsPythonLenDoes` | no store |

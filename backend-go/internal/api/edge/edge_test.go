@@ -27,24 +27,11 @@ type flagStore struct{ snap rules.FlagSnapshot }
 func (f flagStore) Snapshot(context.Context, apix.Call) rules.FlagSnapshot { return f.snap }
 
 type trendStore struct {
-	categories []rules.TrendCategory
-	topics     map[string][]rules.TrendTopic
-	failOn     string
+	trends []rules.Trend
+	err    error
 }
 
-func (s trendStore) Categories(context.Context, apix.Call) ([]rules.TrendCategory, error) {
-	if s.failOn == "categories" {
-		return nil, errStore
-	}
-	return s.categories, nil
-}
-
-func (s trendStore) Topics(_ context.Context, _ apix.Call, id string) ([]rules.TrendTopic, error) {
-	if s.failOn == id {
-		return nil, errStore
-	}
-	return s.topics[id], nil
-}
+func (s trendStore) Trends(context.Context, apix.Call) ([]rules.Trend, error) { return s.trends, s.err }
 
 // mapCache is a cache whose lock answers as scripted. arriveAfter makes a render appear on
 // the nth read, as another request's render would.
