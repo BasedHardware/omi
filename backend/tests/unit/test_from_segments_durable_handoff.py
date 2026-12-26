@@ -467,6 +467,8 @@ def _exercise_shaped_notes(store, client, monkeypatch, stage):
     from utils.llm import conversation_processing as notes
     from utils.llm.conversation_prompt_context import ConversationPromptPrefix
 
+    from utils.other.request_deadline import take_unused_upload_attempt
+
     monkeypatch.setenv('OMI_SHAPED_AGENT_MODE', 'on')
     if stage != 'success':
         monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 1.0)
@@ -484,6 +486,7 @@ def _exercise_shaped_notes(store, client, monkeypatch, stage):
 
     async def pending(request):
         assert request.headers['x-api-key'] == 'synthetic'
+        assert not take_unused_upload_attempt(), 'model transport ran without consuming its permit'
         calls.append(1)
         if stage == 'success':
             return httpx.Response(
@@ -856,10 +859,27 @@ def _recent(**overrides):
 
 
 @pytest.mark.parametrize('inline', [False, True], ids=['durable', 'inline'])
-def test_an_on_device_mac_recording_reaches_the_realtime_webhook_and_apps_once(store, client, sinks, request, inline):
+def test_an_on_device_mac_recording_reaches_the_realtime_webhook_and_apps_once(
+    store, client, sinks, request, inline, monkeypatch
+):
     if inline:
+        from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
         request.getfixturevalue('byok')
-    developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation
+        db = StrictFirestore({('users', 'uid1'): {}}, require_begun=True)
+        monkeypatch.setattr(conversations_db, 'db', db)
+
+        def persist(uid, data, **kwargs):
+            db.rows[('users', uid, 'conversations', data['id'])] = copy.deepcopy(data)
+            return True
+
+        monkeypatch.setattr(conversations_db, 'persist_processing_result_with_lifecycle', persist)
+
+    def success(_uid, _language, conversation, **_kwargs):
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+    developer.process_conversation.side_effect = success
     body = _recent(client_session_id=ON_DEVICE)
 
     for _ in range(3):  # the app resends the same upload until it reads the finished conversation
@@ -934,3 +954,155 @@ def test_own_key_recognizes_only_an_exact_cloud_id(store, client, byok, state):
     assert developer.process_conversation.call_count == int(state == 'not_alias')
     assert len(store.rows) == 1 + int(state == 'not_alias')
     assert not store.jobs
+
+
+@pytest.mark.parametrize('cloud', [False, True])
+@pytest.mark.parametrize('incoming', ['hello world extended', 'other words', 'hello'])
+def test_completed_upload_preserves_each_version_and_replays_the_receipt(
+    store, client, byok, monkeypatch, cloud, incoming
+):
+    from database import helpers
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
+
+    original = 'session-1' if cloud else developer._from_segments_conversation_id('uid1', 'session-1')
+    now = datetime.now(timezone.utc)
+    row = {
+        'id': original,
+        'status': 'completed',
+        'started_at': now,
+        'created_at': now,
+        'updated_at': now,
+        'external_data': {} if cloud else {'from_segments_client_session_id': 'session-1'},
+        'transcript_segments': [{'text': 'hello world', 'start': 0, 'end': 1.5}],
+    }
+    store.rows[original] = copy.deepcopy(row)
+    path = ('users', 'uid1', 'conversations')
+    db = StrictFirestore({(*path, original): copy.deepcopy(row), ('users', 'uid1'): {}}, require_begun=True)
+    monkeypatch.setattr(conversations_db, 'db', db)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', now, raising=False)
+    monkeypatch.setattr(helpers.redis_db, 'get_user_data_protection_level', lambda uid: 'standard')
+    body = _body(transcript_segments=[{'text': incoming, 'start': 0, 'end': 1.5}])
+    first = client.post(PATH, json=body, headers=MAC)
+    assert first.status_code == 200
+    receipt = first.json()
+    assert receipt['id'] != original
+    assert receipt['recovered_from_session_id'] == 'session-1'
+    assert not receipt['meeting_treatment_eligible']
+    saved = db.rows[(*path, receipt['id'])]
+    decoded = conversations_db.decode_transcript_segments_verified(
+        'uid1', saved['transcript_segments'], bool(saved.get('transcript_segments_compressed'))
+    )
+    assert [part['text'] for part in decoded] == [incoming]
+    before = copy.deepcopy(db.rows)
+    assert client.post(PATH, json=body, headers=MAC).json() == receipt
+    assert db.rows == before and db.rows[(*path, original)] == row
+    # Retiring this copy also prevents a new content ID from reviving it.
+    db.rows[('users', 'uid1', 'deleted_conversations', receipt['id'])] = {'client_session_id': 'session-1'}
+    body['transcript_segments'][0]['text'] += ' again'
+    assert client.post(PATH, json=body, headers=MAC).status_code == 503
+    assert len(db.rows) == len(before) + 1
+    developer.process_conversation.assert_not_called()
+    assert not store.jobs
+
+
+@pytest.mark.parametrize('edit', ['revision', 'append', 'replace', 'shorten'])
+def test_stale_attempt_never_settles_new_input(store, client, byok, claims, monkeypatch, edit):
+    developer.process_conversation.side_effect = httpx.ReadTimeout('lost')
+    with monkeypatch.context() as mp:
+        mp.setattr(conversations_db, 'claim_conversation_status', lambda *a, **kw: False)
+        assert client.post(PATH, json=_body()).status_code == 503
+    [row] = store.rows.values()
+    row['processing_admitted_at'] -= timedelta(hours=1)
+    if edit == 'revision':
+        row['sync_content_revision'] = 2
+    text = {'revision': 'hello world', 'append': 'hello world extra', 'replace': 'new words', 'shorten': 'hello'}[edit]
+    row['transcript_segments'][0]['text'] = text
+    before = copy.deepcopy(row)
+    assert (
+        client.post(PATH, json=_body(transcript_segments=[{'text': text, 'start': 0, 'end': 1.5}])).status_code == 503
+    )
+    assert row == before
+    developer.process_conversation.assert_called_once()
+
+
+def test_old_unmarked_attempt_is_not_rebought_during_cutover(store, client, byok, claims, monkeypatch):
+    developer.process_conversation.side_effect = httpx.ReadError('lost gateway 200')
+    with monkeypatch.context() as mp:
+        mp.setattr(conversations_db, 'claim_conversation_status', lambda *a, **kw: False)
+        assert client.post(PATH, json=_body()).status_code == 503
+    [row] = store.rows.values()
+    row['processing_admitted_at'] -= timedelta(hours=1)
+    row['external_data'] = {'from_segments_client_session_id': 'session-1'}
+    client.post(PATH, json=_body())
+    developer.process_conversation.assert_called_once()
+
+
+@pytest.mark.parametrize('stale', [False, True])
+@pytest.mark.parametrize('change', ['none', 'deleted', 'locked', 'session', 'owner', 'account', 'revision', 'words'])
+def test_timeout_delivers_saved_words_once(store, client, byok, claims, sinks, monkeypatch, change, stale):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    body = _recent(client_session_id=ON_DEVICE)
+    queued = []
+    monkeypatch.setattr(realtime_webhooks._dispatcher, 'submit', lambda make: queued.append(make) or True)
+    developer.process_conversation.side_effect = httpx.ReadTimeout('lost')
+    with monkeypatch.context() as mp:
+        if stale:
+            mp.setattr(conversations_db, 'claim_conversation_status', lambda *a, **kw: False)
+        assert client.post(PATH, json=body, headers=MAC).status_code == 503
+    [row] = store.rows.values()
+    if stale:
+        row['processing_admitted_at'] -= timedelta(hours=1)
+    assert [client.post(PATH, json=body, headers=MAC).status_code for _ in range(2)] == [200, 200]
+    assert len(queued) == 1
+    user = ('users', 'uid1')
+    original = (*user, 'conversations', row['id'])
+    db = StrictFirestore({user: {}, original: copy.deepcopy(row)}, require_begun=True)
+    monkeypatch.setattr(conversations_db, 'db', db)
+    if change == 'account':
+        db.rows[('account_deletions', 'uid1')] = {'wipe_status': 'pending_deletion'}
+    if change == 'owner':
+        del db.rows[user]
+    if change == 'session':
+        db.rows[(*user, 'deleted_conversations', ON_DEVICE)] = {}
+    if change == 'revision':
+        db.rows[original]['sync_content_revision'] = 2
+    if change == 'words':
+        db.rows[original]['transcript_segments'][0]['text'] = 'new words'
+    if change in ('deleted', 'locked'):
+        db.rows[original]['deleted' if change == 'deleted' else 'is_locked'] = True
+    for _ in range(2):
+        asyncio.run(queued[0]())
+    assert sinks.webhook == ([('uid1', ['hello world'])] if change == 'none' else [])
+    assert sinks.app == ([('uid1', ['hello world'], row['id'])] if change == 'none' else [])
+    developer.process_conversation.assert_called_once()
+
+
+def test_retry_of_accepted_input_respects_a_later_server_cut(store, client, byok):
+    original = developer._from_segments_conversation_id('uid1', 'session-1')
+    store.rows[original] = {
+        'id': original,
+        'status': 'completed',
+        'updated_at': datetime.now(timezone.utc),
+        'sync_content_revision': 1,
+        'external_data': {
+            'from_segments_client_session_id': 'session-1',
+            'from_segments_own_key_input': conversations_db.upload_word_digest(original, ('hello', 'world')),
+            'from_segments_own_key_revision': 0,
+        },
+        'transcript_segments': [{'text': 'hello', 'start': 0, 'end': 1.5}],
+    }
+    before = copy.deepcopy(store.rows)
+    response = client.post(PATH, json=_body(), headers=MAC)
+    assert response.status_code == 200
+    assert response.json()['id'] == original
+    assert store.rows == before
+    developer.process_conversation.assert_not_called()
+
+
+def test_connection_refusal_does_not_consume_the_delivery(store, client, byok, claims, sinks, monkeypatch):
+    queued = []
+    monkeypatch.setattr(realtime_webhooks._dispatcher, 'submit', lambda make: queued.append(make) or True)
+    developer.process_conversation.side_effect = _provider_down()
+    assert client.post(PATH, json=_recent(client_session_id=ON_DEVICE), headers=MAC).status_code == 503
+    assert not queued

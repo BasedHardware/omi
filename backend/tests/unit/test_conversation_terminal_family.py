@@ -546,9 +546,16 @@ def test_flag_off_with_masked_writes_uses_existing_row_update(store, monkeypatch
     assert store.rows[PATH]['title'] == 'masked' and store.rows[PATH]['status'] == 'processing'
 
 
-@pytest.mark.parametrize('changed', ['none', 'job', 'session', 'text', 'admission', 'locked'])
+@pytest.mark.parametrize(
+    'changed', ['none', 'job', 'session', 'text', 'admission', 'locked', 'account', 'raw', 'revision', 'input']
+)
 def test_upload_timeout_only_finishes_the_reserved_transcript(store, changed):
-    metadata = {'from_segments_client_session_id': 'session', 'from_segments_own_key_attempt': True}
+    metadata = {
+        'from_segments_client_session_id': 'session',
+        'from_segments_own_key_attempt': True,
+        'from_segments_own_key_revision': 0,
+        'from_segments_own_key_input': db.upload_word_digest('capture', ('original', 'words')),
+    }
     segments = [{'text': 'other words' if changed == 'text' else 'original words', 'start': 0, 'end': 10}]
     encoded = db._protect_json_value(segments, 'synthetic', 'standard')
     row = store.rows[PATH]
@@ -562,6 +569,14 @@ def test_upload_timeout_only_finishes_the_reserved_transcript(store, changed):
     )
     if changed == 'session':
         row['external_data']['from_segments_client_session_id'] = 'other'
+    if changed == 'account':
+        store.rows[('account_deletions', 'synthetic')] = {'wipe_status': 'pending_deletion'}
+    if changed == 'revision':
+        row['sync_content_revision'] = 2
+    if changed == 'input':
+        row['external_data']['from_segments_own_key_input'] = metadata['from_segments_own_key_input'] = 'different'
+    if changed == 'raw':
+        store.rows[('users', 'synthetic', 'deleted_conversations', 'session')] = {}
     before = copy.deepcopy(store.rows)
     assert lifecycle.settle_own_key_upload_failure(
         'synthetic',

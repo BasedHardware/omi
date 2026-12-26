@@ -42,7 +42,7 @@ import database.users as users_db
 import database.daily_summaries as daily_summaries_db
 from database._client import db
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
-from database import conversation_tombstones
+from database import conversation_tombstones, desktop_conflict
 from database.firestore_read_metrics import FirestoreReadSite
 
 from models.calendar_context import DevCalendarMeetingContext
@@ -122,7 +122,7 @@ from utils.observability.firestore_request_reads import ReadComponent, read_comp
 from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
-from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
+from utils.batch_pipeline.realtime_webhooks import ON_DEVICE_SESSION_PREFIX, dispatch_uploaded_transcript
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
@@ -1254,12 +1254,15 @@ class ConversationResponse(BaseModel):
     discarded: bool
     meeting_treatment_eligible: bool = False
     processing_deferred: bool = False
+    recovered_from_session_id: str | None = None
 
     @model_serializer(mode='wrap')
     def serialize_processing_deferred(self, handler):
         data = handler(self)
         if not self.processing_deferred:
             data.pop('processing_deferred', None)
+        if self.recovered_from_session_id is None:
+            data.pop('recovered_from_session_id', None)
         return data
 
 
@@ -1940,9 +1943,53 @@ def _check_saved_upload(
         or (row.get('id') if cloud_row else session) != request.client_session_id
         or any(row.get(field) for field in ('deleted', 'is_locked', 'sync_merged_into', 'recording'))
         or (row.get('discarded') and row.get('status') != ConversationStatus.completed)
-        or words(row.get('transcript_segments') or [])[: len(sent)] != sent
+        or words(row.get('transcript_segments') or []) != sent
     ):
         raise retryable_processing_response('from_segments_processing_in_flight')
+
+
+def _completed_upload_receipt(uid, row, request, *, cloud_row=False) -> ConversationResponse | None:
+    """Exact repeats can use the original. A prefix is also a possible user edit."""
+    if row.get('status') != ConversationStatus.completed:
+        return None
+    sent = conversations_db.upload_transcript_words(request.transcript_segments)
+    saved = conversations_db.upload_transcript_words(row.get('transcript_segments') or [])
+    if sent == saved:
+        return None
+    session = request.client_session_id
+    metadata = row.get('external_data') or {}
+    original_id = row['id']
+    if (
+        not sent
+        or not session
+        or not isinstance(row.get('updated_at'), datetime)
+        or (original_id if cloud_row else metadata.get('from_segments_client_session_id')) != session
+        or not conversations_db.is_visible_conversation(row, hide_home=True)
+        or row.get('is_locked')
+        or row.get('sync_merged_into')
+    ):
+        raise retryable_processing_response('from_segments_processing_in_flight')
+    # A later edit on the server supersedes a proven retry of the original upload.
+    if metadata.get('from_segments_own_key_input') == conversations_db.upload_word_digest(original_id, sent) and (
+        row.get('sync_content_revision') or 0
+    ) > metadata.get('from_segments_own_key_revision', 0):
+        return _conversation_response_from_data(row)
+    parts = [stored_transcript_segment(segment) for segment in request.transcript_segments]
+    target = desktop_conflict.copy_id(_from_segments_conversation_id(uid, session), sent)
+    payload = {
+        'id': target,
+        'status': 'completed',
+        'discarded': False,
+        'source': request.source or ConversationSource.desktop,
+        'language': row.get('language') or 'en',
+        'structured': Structured().model_dump(),
+        'transcript_segments': [part.model_dump() for part in parts if part is not None],
+    }
+    if len(payload['transcript_segments']) != len(parts) or not desktop_conflict.save(
+        uid, original_id, session, row['updated_at'], saved, payload, sent
+    ):
+        raise retryable_processing_response('from_segments_processing_in_flight')
+    return ConversationResponse(id=target, status='completed', discarded=False, recovered_from_session_id=session)
 
 
 def _conversation_response_from_data(conversation: dict) -> ConversationResponse:
@@ -2218,6 +2265,7 @@ def _ingest_conversation_from_segments(
     client_platform: Optional[str] = None,
     resumable: bool = False,
     durable: bool = False,
+    upload_client_kind: str = 'unknown',
 ) -> PreparedFromSegments:
     """Shared impl: validate already-transcribed segments, build a CreateConversation, run the full
     processing pipeline (title, memories, action items, sync), and return the result. Used by both
@@ -2319,6 +2367,8 @@ def _ingest_conversation_from_segments(
                 read_site=FirestoreReadSite.DEVELOPER_FROM_SEGMENTS_IDEMPOTENCY,
             )
             if cloud:
+                if recovered := _completed_upload_receipt(uid, cloud, request, cloud_row=True):
+                    return recovered
                 _check_saved_upload(cloud, request, cloud_row=True)
                 if cloud.get('status') != ConversationStatus.completed or cloud.get('home_hidden'):
                     raise retryable_processing_response('from_segments_processing_in_flight')
@@ -2330,6 +2380,8 @@ def _ingest_conversation_from_segments(
                 or metadata.get('from_segments_own_key_attempt')
                 or metadata.get('from_segments_transcript_only')
             ):
+                if recovered := _completed_upload_receipt(uid, existing_conversation, request):
+                    return recovered
                 _check_saved_upload(existing_conversation, request)
                 if existing_conversation.get('status') == ConversationStatus.in_progress and metadata.get(
                     'from_segments_own_key_attempt'
@@ -2344,9 +2396,17 @@ def _ingest_conversation_from_segments(
                     'processing_admitted_at': existing_conversation.get('processing_admitted_at'),
                     'external_data': metadata,
                 }
+                if own_key_upload_active() and 'from_segments_own_key_attempt' not in metadata:
+                    # A pre-cutover worker may already have dispatched without recording an attempt.
+                    raise retryable_processing_response('from_segments_processing_in_flight')
                 if metadata.get('from_segments_own_key_attempt'):
                     # The provider may have received this request even if the response
                     # or the settlement write was lost. Never buy the same attempt again.
+                    reserved_words = conversations_db.upload_transcript_words(request.transcript_segments)
+                    if not conversations_db.matches_upload_input(
+                        existing_conversation, conversation_id, reserved_words
+                    ):
+                        raise retryable_processing_response('from_segments_processing_in_flight')
                     revision = existing_conversation.get('updated_at')
                     admitted = existing_conversation.get('processing_admitted_at')
                     if (
@@ -2358,14 +2418,14 @@ def _ingest_conversation_from_segments(
                             None,
                             admitted_at=admitted,
                             expected_metadata=metadata,
-                            words=conversations_db.upload_transcript_words(
-                                existing_conversation.get('transcript_segments') or []
-                            ),
+                            words=reserved_words,
                             expected_updated_at=revision,
                         )
                     ):
                         raise retryable_processing_response('from_segments_processing_in_flight')
-                    return _conversation_response_from_data({**existing_conversation, 'status': 'completed'})
+                    saved = {**existing_conversation, 'status': 'completed'}
+                    _send_reserved_transcript(uid, saved, request, upload_client_kind)
+                    return _conversation_response_from_data(saved)
             if (
                 existing_conversation.get('status') == ConversationStatus.in_progress
                 and metadata.get('from_segments_client_session_id') == request.client_session_id
@@ -2511,6 +2571,8 @@ def _replay_from_segments(
         or metadata.get('from_segments_transcript_only')
     )
     if verify:
+        if recovered := _completed_upload_receipt(uid, existing_conversation, request):
+            return recovered
         _check_saved_upload(existing_conversation, request)
         if existing_conversation.get('status') != ConversationStatus.completed:
             raise retryable_processing_response('from_segments_processing_in_flight')
@@ -2549,6 +2611,7 @@ def _process_from_segments_inline(
         original_words = conversations_db.upload_transcript_words(create_conversation_obj.transcript_segments)
         attempt = {
             'from_segments_own_key_attempt': True,
+            'from_segments_own_key_input': conversations_db.upload_word_digest(conversation_id, original_words),
             'from_segments_own_key_revision': create_conversation_obj.sync_content_revision or 0,
         }
         metadata = {**(create_conversation_obj.external_data or {}), **attempt}
@@ -2649,6 +2712,9 @@ def _process_from_segments_inline(
                             started=started,
                             expected_metadata=metadata,
                             words=original_words,
+                            on_terminal=partial(
+                                _send_reserved_transcript, uid, create_conversation_obj, request, client_kind
+                            ),
                         )
                         if not settled and (
                             conversation_tombstones.is_deleted(uid, conversation_id)
@@ -2696,7 +2762,8 @@ def _process_from_segments_inline(
         payload = omit_null_processing_state(strip_client_processing(conversation.model_dump()))
         if personal:
             _check_saved_upload(payload, request)
-        lifecycle_service.persist_processed_conversation(uid, payload)
+        if lifecycle_service.persist_processed_conversation(uid, payload) is False:
+            raise retryable_processing_response('from_segments_processing_in_flight')
 
     if request.folder_id is not None:
         # A preset folder skips AI folder assignment, and with it the count refresh that assignment does.
@@ -2761,6 +2828,26 @@ def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kin
         raise retryable_processing_response('from_segments_dispatch_unavailable') from error
     if finalization.get('created'):
         record_product_event("conversation_created", client_kind=client_kind, app_build=app_build, uid=uid)
+
+
+def _send_reserved_transcript(uid, conversation, request, client_kind):
+    session = request.client_session_id
+    if not session or not session.startswith(ON_DEVICE_SESSION_PREFIX):
+        return
+    if isinstance(conversation, dict):
+        try:
+            conversation = OmiConversation.model_validate(strip_client_processing(conversation))
+        except ValueError:
+            logger.warning('upload delivery skipped invalid saved conversation')
+            return
+    words = conversations_db.upload_transcript_words(conversation.transcript_segments)
+    dispatch_uploaded_transcript(
+        uid,
+        conversation,
+        session,
+        client_kind,
+        source_check=partial(conversations_db.upload_delivery_current, uid, conversation.id, session, words),
+    )
 
 
 def _send_uploaded_transcript(uid: str, upload: _FromSegmentsUpload, client_kind: str) -> None:
@@ -2847,12 +2934,16 @@ async def create_conversation_from_segments_user(
         client_platform=device_ctx.platform,
         resumable=True,
         durable=durable,
+        upload_client_kind=client_kind,
     )
 
     def process_and_send(upload: _FromSegmentsUpload) -> ConversationResponse:
         answer = _process_from_segments_inline(uid, upload, client_kind=client_kind, app_build=app_build)
-        if answer.status != 'deleted':
-            _send_uploaded_transcript(uid, upload, client_kind)
+        if answer.status != 'deleted' and not answer.recovered_from_session_id:
+            if own_key_upload_active() and upload.conversation is not None:
+                _send_reserved_transcript(uid, upload.conversation, upload.request, client_kind)
+            else:
+                _send_uploaded_transcript(uid, upload, client_kind)
         return answer
 
     if has_own_llm_key():

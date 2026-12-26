@@ -22,7 +22,7 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 from contextlib import contextmanager
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.batch_pipeline_store import FirestoreStore
@@ -578,6 +578,7 @@ def settle_own_key_upload_failure(
     expected_metadata: dict,
     words: tuple[str, ...],
     expected_updated_at: datetime | None = None,
+    on_terminal: Callable[[], None] | None = None,
 ) -> bool:
     """Only the upload that owns this admission may stop or release it."""
     failures = int(expected_metadata.get('own_key_notes_failures') or 0) + int(started)
@@ -589,7 +590,7 @@ def settle_own_key_upload_failure(
         and take_unused_upload_attempt()
     )
     stop = started and not retry_connect
-    return conversations_db.claim_conversation_status(
+    settled = conversations_db.claim_conversation_status(
         uid,
         conversation_id,
         ConversationStatus.processing,
@@ -611,6 +612,9 @@ def settle_own_key_upload_failure(
             **({'external_data.from_segments_transcript_only': True} if stop else {}),
         },
     )
+    if settled and stop and on_terminal is not None:
+        on_terminal()
+    return settled
 
 
 def rollback_processing_admission(uid: str, conversation_id: str) -> bool:

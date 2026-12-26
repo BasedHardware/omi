@@ -563,7 +563,9 @@ For a repeatable signed-in upload with a personal language model key, the
 The upload reserves its notes attempt on the stored transcript before dispatch.
 A timeout or uncertain provider outcome ends automatic notes for that upload.
 A matching repeat can acknowledge the saved transcript without another request.
-Different or additional words stay retryable. The gateway cancels the upstream
+If the words differ, a completed, unchanged source can yield a separate
+transcript-only copy. Its receipt names the requesting session. A repeat of
+the same input gets the same copy. The gateway cancels the upstream
 call at the upload deadline or on disconnect. A screenshot pass cannot restart
 notes for the attempted personal-key revision. Managed notes and later
 transcript revisions keep the usual one-time evidence refresh.

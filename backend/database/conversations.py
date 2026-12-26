@@ -5026,10 +5026,26 @@ def upload_transcript_words(segments) -> tuple[str, ...]:
     return tuple(' '.join(text or '' for text in texts).split())
 
 
+def upload_word_digest(conversation_id: str, words: tuple[str, ...]) -> str:
+    """Bind the ordered input to one conversation, independent of segment compaction."""
+    return hashlib.sha256(json.dumps([conversation_id, words], separators=(',', ':')).encode()).hexdigest()
+
+
+def matches_upload_input(row: dict, conversation_id: str, words: tuple[str, ...]) -> bool:
+    metadata = row.get('external_data') or {}
+    return metadata.get('from_segments_own_key_revision') == (row.get('sync_content_revision') or 0) and metadata.get(
+        'from_segments_own_key_input'
+    ) == upload_word_digest(conversation_id, words)
+
+
 def _matches_reserved_upload(transaction, uid, conversation_id, current, upload_words):
     """Check the source in the status transaction without writing its transcript."""
     session = (current.get('external_data') or {}).get('from_segments_client_session_id')
-    if not session or current.get('sync_merged_into'):
+    if (
+        not session
+        or current.get('sync_merged_into')
+        or not matches_upload_input(current, conversation_id, upload_words)
+    ):
         return False
     try:
         require_active_account(transaction, db, uid)
@@ -5041,6 +5057,39 @@ def _matches_reserved_upload(transaction, uid, conversation_id, current, upload_
         uid, current.get('transcript_segments'), bool(current.get('transcript_segments_compressed'))
     )
     return bool(upload_words) and upload_words == upload_transcript_words(segments)
+
+
+def upload_delivery_current(uid, conversation_id, session_id, words) -> bool:
+    """Revalidate an admitted upload after the dispatcher wait, before handing it to either sink."""
+
+    @firestore.transactional
+    def check(transaction):
+        owner = db.collection('users').document(uid)
+        account = owner.get(transaction=transaction, field_paths=['deleted'])
+        if not account.exists or (account.to_dict() or {}).get('deleted'):
+            return False
+        snapshot = owner.collection(conversations_collection).document(conversation_id).get(transaction=transaction)
+        row = snapshot.to_dict() or {}
+        return (
+            row.get('id') == conversation_id
+            and row.get('status') == 'completed'
+            and (row.get('external_data') or {}).get('from_segments_client_session_id') == session_id
+            and is_visible_conversation(row, hide_home=True)
+            and not any(
+                row.get(key)
+                for key in (
+                    'is_locked',
+                    'has_transcript_corrections',
+                    'deleted_spans',
+                    'v3_audio_erased',
+                    'v3_audio_purge_pending',
+                )
+            )
+            and not (row.get('sync_processing_hold') or {}).get('held')
+            and _matches_reserved_upload(transaction, uid, conversation_id, row, words)
+        )
+
+    return transcript_pointer.run_preloaded_transactional(db, check)
 
 
 def claim_conversation_status(

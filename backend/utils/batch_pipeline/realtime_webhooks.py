@@ -104,6 +104,7 @@ async def _deliver(
     client_kind: ClientKind,
     has_dev_webhook: bool,
     has_enabled_apps: bool,
+    source_check: Callable[[], bool] | None = None,
 ) -> str:
     has_realtime_app = False
     if has_enabled_apps:
@@ -115,6 +116,13 @@ async def _deliver(
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_NO_CONSUMER)
     if not await run_blocking(db_executor, try_claim_batch_realtime_webhook_delivery, segment_id, part_index):
         return _record(BatchRealtimeWebhookOutcome.SKIPPED_DEDUPE)
+    if source_check is not None:
+        try:
+            if not await run_blocking(db_executor, source_check):
+                return _record(BatchRealtimeWebhookOutcome.SKIPPED_STALE)
+        except Exception as exc:
+            logger.warning('Upload source check failed type=%s', type(exc).__name__)
+            return _record(BatchRealtimeWebhookOutcome.ERROR)
     _record(BatchRealtimeWebhookOutcome.DISPATCHED)
 
     async def run(sink: str, call: Awaitable[Any]) -> None:
@@ -254,6 +262,7 @@ def _queue(
     source: str | None,
     client_kind: ClientKind,
     submit_fn: Callable[[Callable[[], Awaitable[Any]]], bool] | None,
+    source_check: Callable[[], bool] | None = None,
 ) -> str:
     """Submit one delivery when the owner has a consumer."""
     has_dev_webhook = bool(user_webhook_status_db(uid, WebhookType.realtime_transcript)) and bool(
@@ -280,6 +289,7 @@ def _queue(
             client_kind=client_kind,
             has_dev_webhook=has_dev_webhook,
             has_enabled_apps=has_enabled_apps,
+            source_check=source_check,
         )
 
     if not (submit_fn or _dispatcher.submit)(make):
@@ -346,6 +356,7 @@ def dispatch_uploaded_transcript(
     client_kind: str,
     *,
     now: datetime | None = None,
+    source_check: Callable[[], bool] | None = None,
     submit_fn: Callable[[Callable[[], Awaitable[Any]]], bool] | None = None,
 ) -> str:
     """Queue one delivery of a stored on-device Mac upload's segments; never raises into the upload.
@@ -372,6 +383,7 @@ def dispatch_uploaded_transcript(
             source=conversation.source.value if conversation.source else None,
             client_kind=cast(ClientKind, client_kind),
             submit_fn=submit_fn,
+            source_check=source_check,
         )
     except Exception as exc:  # noqa: BLE001 - the stored transcript always wins
         logger.warning('uploaded transcript webhook dispatch skipped on error type=%s', type(exc).__name__)

@@ -8,6 +8,7 @@ from utils.observability.queue_flow_transaction import stage_queue_rows, track_q
 from typing import Any, Iterator, List, Optional, Tuple
 from uuid import uuid4
 
+from google.cloud.firestore_v1.base_query import FieldFilter
 from google.api_core.exceptions import Aborted, AlreadyExists, FailedPrecondition, InvalidArgument, NotFound
 
 from config.parked_conversations import parked_terminal_status_enabled
@@ -49,6 +50,17 @@ class RecordingCutOwed(RuntimeError):
 _DEFERRED_BATCH_PURGES: ContextVar[Optional[Tuple[str, List[str]]]] = ContextVar(
     'deferred_conversation_batch_purges', default=None
 )
+
+
+def upload_session_retired(owner, transaction, session_id: str) -> bool:
+    """A retired copy covers later word changes even when they produce a different content ID."""
+    retired = (
+        owner.collection(COLLECTION)
+        .where(filter=FieldFilter('client_session_id', '==', session_id))
+        .select(())
+        .limit(1)
+    )
+    return next(iter(retired.stream(transaction=transaction)), None) is not None
 
 
 def is_deleted(uid: str, conversation_id: str) -> bool:
