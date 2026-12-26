@@ -4501,6 +4501,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get appSubscriptions => 'ಆ್ಯಪ್ ಚಂದಾದಾರಿಕೆಗಳು';
 
   @override
+  String get appCancellationUnconfirmed => 'ಇದನ್ನು ದೃಢೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return '$appName ನ ಎಲ್ಲಾ ಚಂದಾದಾರಿಕೆಗಳನ್ನು ರದ್ದುಗೊಳಿಸುವುದೇ?';
   }

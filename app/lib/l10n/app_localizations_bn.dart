@@ -4489,6 +4489,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get appSubscriptions => 'অ্যাপ সাবস্ক্রিপশন';
 
   @override
+  String get appCancellationUnconfirmed => 'আমরা এটি নিশ্চিত করতে পারিনি। আবার চেষ্টা করুন।';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return '$appName-এর সব সাবস্ক্রিপশন বাতিল করবেন?';
   }

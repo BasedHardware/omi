@@ -4490,6 +4490,9 @@ class AppLocalizationsBs extends AppLocalizations {
   String get appSubscriptions => 'Pretplate na aplikacije';
 
   @override
+  String get appCancellationUnconfirmed => 'Nismo mogli ovo potvrditi. Pokušajte ponovo.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'Otkazati sve pretplate za $appName?';
   }

@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Pārvaldīt maksājuma veidu",
     "cancelSubscription": "Atcelt abonementu",
     "appSubscriptions": "Lietotņu abonementi",
+    "appCancellationUnconfirmed": "Neizdevās to apstiprināt. Lūdzu, mēģiniet vēlreiz.",
     "cancelAllAppSubscriptions": "Vai atcelt visus lietotnes {appName} abonementus?",
     "couldNotLoadAppSubscriptions": "Neizdevās ielādēt lietotņu abonementus.",
     "endsOnDate": "Beidzas {date}",

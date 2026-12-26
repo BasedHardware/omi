@@ -4459,6 +4459,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get appSubscriptions => 'ऐप सदस्यताएँ';
 
   @override
+  String get appCancellationUnconfirmed => 'हम इसकी पुष्टि नहीं कर सके। कृपया फिर से कोशिश करें।';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'क्या $appName की सभी सदस्यताएँ रद्द करें?';
   }

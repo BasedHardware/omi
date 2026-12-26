@@ -8553,6 +8553,12 @@ abstract class AppLocalizations {
   /// **'App Subscriptions'**
   String get appSubscriptions;
 
+  /// No description provided for @appCancellationUnconfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn\'t confirm this. Please try again.'**
+  String get appCancellationUnconfirmed;
+
   /// Confirmation before cancelling all paid subscriptions for one marketplace app.
   ///
   /// In en, this message translates to:

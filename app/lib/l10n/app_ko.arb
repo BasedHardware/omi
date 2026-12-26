@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "결제 수단 관리",
     "cancelSubscription": "구독 취소",
     "appSubscriptions": "앱 구독",
+    "appCancellationUnconfirmed": "확인할 수 없습니다. 다시 시도해 주세요.",
     "cancelAllAppSubscriptions": "{appName}의 모든 구독을 취소할까요?",
     "couldNotLoadAppSubscriptions": "앱 구독을 불러오지 못했습니다.",
     "endsOnDate": "{date}에 종료",

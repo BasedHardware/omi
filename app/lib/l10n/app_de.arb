@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Zahlungsmethode verwalten",
     "cancelSubscription": "Abonnement kündigen",
     "appSubscriptions": "App-Abonnements",
+    "appCancellationUnconfirmed": "Wir konnten das nicht bestätigen. Bitte versuche es erneut.",
     "cancelAllAppSubscriptions": "Alle Abos für {appName} kündigen?",
     "couldNotLoadAppSubscriptions": "Deine App-Abonnements konnten nicht geladen werden.",
     "endsOnDate": "Endet am {date}",

@@ -4481,6 +4481,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get appSubscriptions => 'Rakenduste tellimused';
 
   @override
+  String get appCancellationUnconfirmed => 'Me ei saanud seda kinnitada. Proovi uuesti.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'Kas tühistada kõik rakenduse $appName tellimused?';
   }

@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Gestionar método de pago",
     "cancelSubscription": "Cancelar suscripción",
     "appSubscriptions": "Suscripciones de apps",
+    "appCancellationUnconfirmed": "No pudimos confirmarlo. Inténtalo de nuevo.",
     "cancelAllAppSubscriptions": "¿Cancelar todas las suscripciones a {appName}?",
     "couldNotLoadAppSubscriptions": "No se pudieron cargar tus suscripciones de apps.",
     "endsOnDate": "Termina el {date}",

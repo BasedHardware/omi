@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "भुगतान विधि प्रबंधित करें",
     "cancelSubscription": "सदस्यता रद्द करें",
     "appSubscriptions": "ऐप सदस्यताएँ",
+    "appCancellationUnconfirmed": "हम इसकी पुष्टि नहीं कर सके। कृपया फिर से कोशिश करें।",
     "cancelAllAppSubscriptions": "क्या {appName} की सभी सदस्यताएँ रद्द करें?",
     "couldNotLoadAppSubscriptions": "ऐप सदस्यताएँ लोड नहीं हो सकीं।",
     "endsOnDate": "{date} को समाप्त होता है",

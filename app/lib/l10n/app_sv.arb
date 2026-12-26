@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Hantera betalningsmetod",
     "cancelSubscription": "Avsluta prenumeration",
     "appSubscriptions": "Appabonnemang",
+    "appCancellationUnconfirmed": "Vi kunde inte bekräfta detta. Försök igen.",
     "cancelAllAppSubscriptions": "Vill du säga upp alla prenumerationer på {appName}?",
     "couldNotLoadAppSubscriptions": "Det gick inte att läsa in dina appabonnemang.",
     "endsOnDate": "Slutar {date}",

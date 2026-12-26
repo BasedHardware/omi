@@ -1371,6 +1371,7 @@
     "managePaymentMethod": "管理支付方式",
     "cancelSubscription": "取消订阅",
     "appSubscriptions": "应用订阅",
+    "appCancellationUnconfirmed": "我们无法确认。请重试。",
     "cancelAllAppSubscriptions": "要取消 {appName} 的所有订阅吗？",
     "couldNotLoadAppSubscriptions": "无法加载应用订阅。",
     "endsOnDate": "于{date}结束",

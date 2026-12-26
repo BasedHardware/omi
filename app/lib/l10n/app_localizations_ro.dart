@@ -4507,6 +4507,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get appSubscriptions => 'Abonamente la aplicații';
 
   @override
+  String get appCancellationUnconfirmed => 'Nu am putut confirma acest lucru. Încearcă din nou.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'Anulezi toate abonamentele pentru $appName?';
   }

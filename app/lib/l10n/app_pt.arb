@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Gerenciar método de pagamento",
     "cancelSubscription": "Cancelar assinatura",
     "appSubscriptions": "Assinaturas de apps",
+    "appCancellationUnconfirmed": "Não foi possível confirmar. Tente novamente.",
     "cancelAllAppSubscriptions": "Cancelar todas as assinaturas de {appName}?",
     "couldNotLoadAppSubscriptions": "Não foi possível carregar suas assinaturas de apps.",
     "endsOnDate": "Termina em {date}",

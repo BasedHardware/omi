@@ -4484,6 +4484,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get appSubscriptions => 'Suscripciones de apps';
 
   @override
+  String get appCancellationUnconfirmed => 'No pudimos confirmarlo. Inténtalo de nuevo.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return '¿Cancelar todas las suscripciones a $appName?';
   }

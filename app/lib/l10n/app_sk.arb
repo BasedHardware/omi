@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Spravovať spôsob platby",
     "cancelSubscription": "Zrušiť predplatné",
     "appSubscriptions": "Predplatné aplikácií",
+    "appCancellationUnconfirmed": "Nepodarilo sa nám to potvrdiť. Skúste to znova.",
     "cancelAllAppSubscriptions": "Zrušiť všetky predplatné aplikácie {appName}?",
     "couldNotLoadAppSubscriptions": "Predplatné aplikácií sa nepodarilo načítať.",
     "endsOnDate": "Končí {date}",

@@ -4509,6 +4509,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get appSubscriptions => 'Alkalmazás-előfizetések';
 
   @override
+  String get appCancellationUnconfirmed => 'Ezt nem sikerült megerősíteni. Próbáld újra.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'Lemondod az összes előfizetést erre az alkalmazásra ($appName)?';
   }

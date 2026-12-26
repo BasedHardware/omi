@@ -4474,6 +4474,9 @@ class AppLocalizationsDa extends AppLocalizations {
   String get appSubscriptions => 'Appabonnementer';
 
   @override
+  String get appCancellationUnconfirmed => 'Vi kunne ikke bekræfte det. Prøv igen.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'Vil du opsige alle abonnementer på $appName?';
   }

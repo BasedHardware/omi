@@ -4504,6 +4504,9 @@ class AppLocalizationsMk extends AppLocalizations {
   String get appSubscriptions => 'Претплати на апликации';
 
   @override
+  String get appCancellationUnconfirmed => 'Не можевме да го потврдиме ова. Обидете се повторно.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'Да се откажат сите претплати за $appName?';
   }

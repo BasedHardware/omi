@@ -4486,6 +4486,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get appSubscriptions => 'Sovellustilaukset';
 
   @override
+  String get appCancellationUnconfirmed => 'Emme voineet vahvistaa tätä. Yritä uudelleen.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'Perutaanko kaikki sovelluksen $appName tilaukset?';
   }

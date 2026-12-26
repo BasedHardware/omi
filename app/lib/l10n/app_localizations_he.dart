@@ -4451,6 +4451,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get appSubscriptions => 'מינויים לאפליקציות';
 
   @override
+  String get appCancellationUnconfirmed => 'לא הצלחנו לאשר זאת. נא לנסות שוב.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'לבטל את כל המינויים ל־$appName?';
   }

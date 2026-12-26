@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Управление на метод на плащане",
     "cancelSubscription": "Отмени абонамента",
     "appSubscriptions": "Абонаменти за приложения",
+    "appCancellationUnconfirmed": "Не успяхме да потвърдим това. Опитайте отново.",
     "cancelAllAppSubscriptions": "Да се отменят ли всички абонаменти за {appName}?",
     "couldNotLoadAppSubscriptions": "Абонаментите за приложения не можаха да се заредят.",
     "endsOnDate": "Изтича на {date}",

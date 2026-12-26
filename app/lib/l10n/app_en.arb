@@ -5272,6 +5272,7 @@
     "@appSubscriptions": {
         "description": "Heading above the monthly subscriptions to third-party apps from the Omi app store that this person pays for. Not the Omi plan itself."
     },
+    "appCancellationUnconfirmed": "We couldn't confirm this. Please try again.",
     "cancelAllAppSubscriptions": "Cancel all subscriptions for {appName}?",
     "@cancelAllAppSubscriptions": {
         "description": "Confirmation before cancelling all paid subscriptions for one marketplace app.",

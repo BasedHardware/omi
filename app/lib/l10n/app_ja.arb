@@ -1369,6 +1369,7 @@
     "managePaymentMethod": "支払い方法を管理",
     "cancelSubscription": "サブスクリプションをキャンセル",
     "appSubscriptions": "アプリのサブスクリプション",
+    "appCancellationUnconfirmed": "確認できませんでした。もう一度お試しください。",
     "cancelAllAppSubscriptions": "{appName} のすべてのサブスクリプションを解約しますか？",
     "couldNotLoadAppSubscriptions": "アプリのサブスクリプションを読み込めませんでした。",
     "endsOnDate": "{date}に終了",

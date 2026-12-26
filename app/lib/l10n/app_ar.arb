@@ -1379,6 +1379,7 @@
     "managePaymentMethod": "إدارة طريقة الدفع",
     "cancelSubscription": "إلغاء الاشتراك",
     "appSubscriptions": "اشتراكات التطبيقات",
+    "appCancellationUnconfirmed": "تعذّر علينا تأكيد ذلك. يُرجى المحاولة مرة أخرى.",
     "cancelAllAppSubscriptions": "هل تريد إلغاء جميع اشتراكات {appName}؟",
     "couldNotLoadAppSubscriptions": "تعذّر تحميل اشتراكات التطبيقات.",
     "endsOnDate": "ينتهي في {date}",

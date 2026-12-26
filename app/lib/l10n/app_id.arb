@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Kelola Metode Pembayaran",
     "cancelSubscription": "Batalkan Langganan",
     "appSubscriptions": "Langganan aplikasi",
+    "appCancellationUnconfirmed": "Kami tidak dapat mengonfirmasi hal ini. Silakan coba lagi.",
     "cancelAllAppSubscriptions": "Batalkan semua langganan {appName}?",
     "couldNotLoadAppSubscriptions": "Langganan aplikasi tidak dapat dimuat.",
     "endsOnDate": "Berakhir pada {date}",

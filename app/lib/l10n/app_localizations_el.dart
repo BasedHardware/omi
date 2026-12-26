@@ -4521,6 +4521,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get appSubscriptions => 'Συνδρομές εφαρμογών';
 
   @override
+  String get appCancellationUnconfirmed => 'Δεν μπορέσαμε να το επιβεβαιώσουμε. Δοκιμάστε ξανά.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'Ακύρωση όλων των συνδρομών για το $appName;';
   }

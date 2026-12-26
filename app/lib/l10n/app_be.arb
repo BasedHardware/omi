@@ -5121,6 +5121,7 @@
         "description": "Button text to cancel a subscription"
     },
     "appSubscriptions": "Падпіскі на праграмы",
+    "appCancellationUnconfirmed": "Не ўдалося пацвердзіць гэта. Паўтарыце спробу.",
     "cancelAllAppSubscriptions": "Скасаваць усе падпіскі на {appName}?",
     "couldNotLoadAppSubscriptions": "Не ўдалося загрузіць падпіскі на праграмы.",
     "endsOnDate": "Скончыцца {date}",

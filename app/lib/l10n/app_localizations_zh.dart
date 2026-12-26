@@ -4407,6 +4407,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appSubscriptions => '应用订阅';
 
   @override
+  String get appCancellationUnconfirmed => '我们无法确认。请重试。';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return '要取消 $appName 的所有订阅吗？';
   }

@@ -4488,6 +4488,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get appSubscriptions => 'Підписки на застосунки';
 
   @override
+  String get appCancellationUnconfirmed => 'Не вдалося підтвердити. Спробуйте ще раз.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'Скасувати всі підписки на $appName?';
   }

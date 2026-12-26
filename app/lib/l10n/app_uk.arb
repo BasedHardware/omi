@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Керування способом оплати",
     "cancelSubscription": "Скасувати підписку",
     "appSubscriptions": "Підписки на застосунки",
+    "appCancellationUnconfirmed": "Не вдалося підтвердити. Спробуйте ще раз.",
     "cancelAllAppSubscriptions": "Скасувати всі підписки на {appName}?",
     "couldNotLoadAppSubscriptions": "Не вдалося завантажити підписки на застосунки.",
     "endsOnDate": "Закінчується {date}",

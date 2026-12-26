@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Gestionează metoda de plată",
     "cancelSubscription": "Anulează abonamentul",
     "appSubscriptions": "Abonamente la aplicații",
+    "appCancellationUnconfirmed": "Nu am putut confirma acest lucru. Încearcă din nou.",
     "cancelAllAppSubscriptions": "Anulezi toate abonamentele pentru {appName}?",
     "couldNotLoadAppSubscriptions": "Abonamentele la aplicații nu au putut fi încărcate.",
     "endsOnDate": "Se termină pe {date}",

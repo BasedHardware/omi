@@ -4449,6 +4449,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get appSubscriptions => 'اشتراكات التطبيقات';
 
   @override
+  String get appCancellationUnconfirmed => 'تعذّر علينا تأكيد ذلك. يُرجى المحاولة مرة أخرى.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'هل تريد إلغاء جميع اشتراكات $appName؟';
   }

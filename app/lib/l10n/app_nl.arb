@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Betalingsmethode beheren",
     "cancelSubscription": "Abonnement opzeggen",
     "appSubscriptions": "App-abonnementen",
+    "appCancellationUnconfirmed": "We konden dit niet bevestigen. Probeer het opnieuw.",
     "cancelAllAppSubscriptions": "Alle abonnementen op {appName} opzeggen?",
     "couldNotLoadAppSubscriptions": "Je app-abonnementen konden niet worden geladen.",
     "endsOnDate": "Eindigt op {date}",

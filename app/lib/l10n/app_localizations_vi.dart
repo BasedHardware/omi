@@ -4493,6 +4493,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get appSubscriptions => 'Gói đăng ký ứng dụng';
 
   @override
+  String get appCancellationUnconfirmed => 'Chúng tôi không thể xác nhận việc này. Vui lòng thử lại.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return 'Hủy tất cả gói đăng ký của $appName?';
   }

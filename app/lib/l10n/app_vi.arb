@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Quản lý phương thức thanh toán",
     "cancelSubscription": "Hủy Đăng ký",
     "appSubscriptions": "Gói đăng ký ứng dụng",
+    "appCancellationUnconfirmed": "Chúng tôi không thể xác nhận việc này. Vui lòng thử lại.",
     "cancelAllAppSubscriptions": "Hủy tất cả gói đăng ký của {appName}?",
     "couldNotLoadAppSubscriptions": "Không thể tải các gói đăng ký ứng dụng.",
     "endsOnDate": "Kết thúc vào {date}",

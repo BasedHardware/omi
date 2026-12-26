@@ -36,7 +36,7 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
     _load();
   }
 
-  Future<bool> _load() async {
+  Future<bool> _load({String? confirming, int count = 0}) async {
     final generation = ++_generation;
     final ApiResult<List<GeneratedPaidAppSubscription>> result;
     try {
@@ -46,6 +46,10 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
       return false;
     }
     if (!mounted || generation != _generation) return false;
+    if (confirming != null && result is ApiSuccess<List<GeneratedPaidAppSubscription>>) {
+      final matches = result.data.where((item) => item.appId == confirming);
+      if (matches.length != count || !matches.every((item) => item.ends)) return false;
+    }
     setState(() {
       switch (result) {
         case ApiSuccess(:final data):
@@ -78,6 +82,7 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
       destructive: true,
     );
     if (!confirmed || !mounted) return;
+    _generation++;
     setState(() => _cancelling = row.appId);
     try {
       final result = await widget.cancel(row.appId);
@@ -86,9 +91,9 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
       if (result?['status'] != 'success' || scheduled is! bool) {
         throw const FormatException('Unconfirmed app cancellation');
       }
-      // Ignore reads started before confirmation. DELETE has one date for the whole app and
-      // can include an unpaid renewal, so keep only dates confirmed by the purchase list.
+      // DELETE has one date for the entire app. Only use it for a single paid purchase.
       _generation++;
+      final end = result?['current_period_end'];
       final updated = [
         for (final other in _rows)
           if (other.appId != row.appId)
@@ -97,18 +102,27 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
             GeneratedPaidAppSubscription.fromJson({
               ...other.toJson(),
               'ends': true,
+              'current_period_end':
+                  purchases.length == 1 && other.currentPeriodEnd != null && end is int && end > 0 ? end : null,
             }),
       ];
-      setState(() => _rows = updated);
+      setState(() {
+        _rows = updated;
+        _unread = false;
+      });
+      if (scheduled && purchases.length > 1) {
+        await _load(confirming: row.appId, count: purchases.length);
+        if (!mounted) return;
+      }
       OmiFeedback.confirm(context, l10n.cancelled);
     } on Exception {
       if (!mounted) return;
-      final refreshed = await _load();
+      final refreshed = await _load(confirming: row.appId, count: purchases.length);
       if (!mounted) return;
-      if (refreshed && !_rows.any((other) => other.appId == row.appId && !other.ends)) {
+      if (refreshed) {
         OmiFeedback.confirm(context, l10n.cancelled);
       } else {
-        OmiFeedback.error(context, l10n.failedToCancelSubscription);
+        OmiFeedback.error(context, l10n.appCancellationUnconfirmed);
       }
     } finally {
       if (mounted) setState(() => _cancelling = null);

@@ -4493,6 +4493,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get appSubscriptions => 'Uygulama abonelikleri';
 
   @override
+  String get appCancellationUnconfirmed => 'Bunu doğrulayamadık. Lütfen tekrar deneyin.';
+
+  @override
   String cancelAllAppSubscriptions(String appName) {
     return '$appName için tüm abonelikler iptal edilsin mi?';
   }
