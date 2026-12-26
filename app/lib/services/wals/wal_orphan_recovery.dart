@@ -285,7 +285,9 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       final snapshot = census;
       final recoverable = snapshot.orphans.where((f) => f.classification == 'recoverable');
       counts['outsideDocuments'] = recoverable.where((f) => !snapshot.isDocumentsFile(f)).length;
-      final candidates = recoverable.where(snapshot.isDocumentsFile).toList()
+      final candidates = recoverable
+          .where((f) => snapshot.isDocumentsFile(f) && !audioWaits(path.basename(f.filePath)))
+          .toList()
         ..sort((a, b) => a.info!.timerStart.compareTo(b.info!.timerStart));
       await _enqueueBuffer(() async {
         result = fence() ?? 'completed';
@@ -468,6 +470,8 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         published = true;
         heldRevision.value++;
         _notifyUpdated(generation);
+        _noteWaitingAudio(admitted);
+        await _saveWaitingAudio();
       });
       result = published ? 'completed' : fence() ?? result;
     } on RecordingCensusCancelled {

@@ -102,7 +102,8 @@ enum WalSqliteOp {
   batchJournals,
   coldSummary,
   coldReferences,
-  fileKnown;
+  fileKnown,
+  unprovenFiles;
 
   bool get readOnly => index >= coldRows.index;
 }
@@ -178,12 +179,18 @@ Object? walSqliteWorkerHandle(Object? message) {
       // The one function argument: a top-level summary (no captured context),
       // because its grouping rules live in the app layer, not here.
       final summarize = m[8] as Object? Function(List<Wal>);
-      return summarize([for (final (_, wal) in _coldRows(path, m).rows) wal]);
+      final skip = _strings(m[9]).toSet(), fold = m[10] as bool;
+      return summarize([
+        for (final (_, wal) in _coldRows(path, m).rows)
+          if (!skip.contains(walStoredFileKey(wal.fileBasename, foldCase: fold))) wal,
+      ]);
     case WalSqliteOp.coldReferences:
       return withWalSqliteStore(
           path,
           (store) => store.coldFileReferences(m[2] as int, _strings(m[3]).toSet(),
               exclude: _strings(m[4]), foldCase: m[5] as bool));
+    case WalSqliteOp.unprovenFiles:
+      return withWalSqliteStore(path, (store) => store.coldFilesWithoutProvenOwner(m[2] as int));
     case WalSqliteOp.fileKnown:
       return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.namesFile(name)));
   }

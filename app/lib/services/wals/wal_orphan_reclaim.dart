@@ -16,7 +16,7 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
   /// every commit fence. This is the same wake, not a retry.
   bool _orphanReclaimHasDeletable(RecordingOrphanCensus snapshot) {
     for (final file in snapshot.orphans) {
-      if (!snapshot.isDocumentsFile(file)) continue;
+      if (!snapshot.isDocumentsFile(file) || audioWaits(path.basename(file.filePath))) continue;
       if (file.reclaimSkipReason(_now()) == null) return true;
     }
     return false;
@@ -175,7 +175,11 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
             return;
           }
         }
-        final reason = !snapshot.isDocumentsFile(file) ? 'outside_documents' : file.reclaimSkipReason(at);
+        final reason = !snapshot.isDocumentsFile(file)
+            ? 'outside_documents'
+            : audioWaits(path.basename(file.filePath))
+                ? 'referenced'
+                : file.reclaimSkipReason(at);
         if (reason != null) {
           skip(reason);
         } else {
@@ -235,7 +239,8 @@ extension LocalOrphanReclaim on LocalWalSyncImpl {
               }
               // Legacy pending paths can use a container/directory alias. Reserve
               // their basenames conservatively even when census path strings differ.
-              if (legacyReferenceNames.contains(path.basename(file.filePath).toLowerCase())) {
+              if (audioWaits(path.basename(file.filePath)) ||
+                  legacyReferenceNames.contains(path.basename(file.filePath).toLowerCase())) {
                 return 'referenced';
               }
               if (_retentionRevision != revision) return 'sources_changed';

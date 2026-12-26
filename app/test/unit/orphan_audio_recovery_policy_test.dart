@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -71,8 +72,9 @@ void main() {
   Map<String, OmiFlag> answer(Map<String, bool> flags) =>
       flags.map((key, enabled) => MapEntry(key, (enabled: enabled, variant: null, payloadJson: null)));
 
+  late _Flags adapter;
   Future<void> signIn(Future<Map<String, OmiFlag>?> Function() fetch) async {
-    AnalyticsManager.configure(_Flags(fetch));
+    AnalyticsManager.configure(adapter = _Flags(fetch));
     await AnalyticsManager.init();
     AnalyticsManager().bindIdentity('owner-a');
     await pumpEventQueue();
@@ -148,6 +150,97 @@ void main() {
       expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
     });
   }
+
+  group('while a refresh is open', () {
+    late List<Completer<Map<String, OmiFlag>?>> fetches;
+    setUp(() async {
+      fetches = [];
+      var first = true;
+      await signIn(() {
+        if (first) {
+          first = false;
+          return Future.value(answer({on: true}));
+        }
+        return (fetches..add(Completer())).last.future;
+      });
+      await AnalyticsManager().reloadFeatureFlags();
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isFalse);
+    });
+
+    test('its answer in time counts', () async {
+      final reload = AnalyticsManager().reloadFeatureFlags();
+      final off = OrphanAudioRecoveryPolicy.isOff();
+      fetches.single.complete(answer({on: true}));
+      expect(await off, isFalse);
+      expect(await reload, isTrue);
+    });
+
+    test('no answer in time is a no, and so is a yes after that', () async {
+      final reload = AnalyticsManager().reloadFeatureFlags();
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+      expect(await reload, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      fetches.single.complete(answer({on: true}));
+      await pumpEventQueue();
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+    });
+
+    for (final (name, newest) in <(String, Map<String, OmiFlag>?)>[
+      ('a veto', answer({on: true, off: true})),
+      ('no answer', null),
+    ]) {
+      test('$name to the newest one stands, whatever an older one says later', () async {
+        final older = AnalyticsManager().reloadFeatureFlags(), newer = AnalyticsManager().reloadFeatureFlags();
+        fetches.last.complete(newest);
+        await newer;
+        expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+        fetches.first.complete(answer({on: true}));
+        await older;
+        expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+      });
+    }
+
+    test('the newest answer stays when an older one comes later', () async {
+      final older = AnalyticsManager().reloadFeatureFlags(), newer = AnalyticsManager().reloadFeatureFlags();
+      fetches.last.complete(answer({on: true}));
+      await newer;
+      fetches.first.complete(answer({}));
+      await older;
+      expect(await AnalyticsManager().isFeatureEnabled(on), isTrue);
+      expect(await OrphanAudioRecoveryPolicy.isOff(), isFalse);
+    });
+
+    test('an older yes does not count before the newest one has answered', () async {
+      final older = AnalyticsManager().reloadFeatureFlags(), newer = AnalyticsManager().reloadFeatureFlags();
+      fetches.first.complete(answer({on: true}));
+      expect(await older, isTrue);
+      final off = OrphanAudioRecoveryPolicy.isOff();
+      fetches.last.complete(answer({}));
+      expect(await newer, isTrue);
+      expect(await off, isTrue);
+    });
+
+    for (final (name, change) in [
+      ('another account', () => AnalyticsManager().bindIdentity('owner-b')),
+      ('analytics switched off', () => adapter.disable()),
+    ]) {
+      test('$name ends its say', () async {
+        final reload = AnalyticsManager().reloadFeatureFlags();
+        change();
+        await pumpEventQueue();
+        fetches.single.complete(answer({on: true}));
+        await reload;
+        expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+      });
+    }
+  });
+
+  test('switching analytics off ends a yes', () async {
+    await signIn(() async => answer({on: true}));
+    await AnalyticsManager().reloadFeatureFlags();
+    adapter.disable();
+    expect(await OrphanAudioRecoveryPolicy.isOff(), isTrue);
+  });
 
   test('an error while the switches are read is off', () async {
     AnalyticsManager.configure(_BrokenFlags(() async => answer({on: true})));

@@ -9,6 +9,7 @@ extension _LiveWalReceiptReplay on LocalWalSyncImpl {
             if (wal.filePath case final name? when LiveWalReceipt.isManagedBasename(path.basename(name)))
               path.basename(name).toLowerCase(),
         for (final name in _liveWalWrites) name.toLowerCase(),
+        for (final name in _waitingAudio) name.toLowerCase(),
       };
 
   static const _scanCursorKey = 'liveWalReceiptScanCursor';

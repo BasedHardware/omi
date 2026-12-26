@@ -830,11 +830,16 @@ including legacy pending-file/job preferences and ownerless ring refs) are no
 evidence either way and do not block adoption (David, 2026-12-09, SCA-7373).
 A phone whose earlier account left only ownerless traces therefore adopts that
 audio into the signed-in account; this risk is accepted.
-A `recovered_orphan` row without `owner_proven` (`Wal.ownerUnproven`) belongs to no session until it is `synced`; an
-earlier upload proves nothing. `_walAdmittedAtLoad` parks it with the foreign rows, also the moment recovery adds it,
-and `_parkUnproven` does so when a row falls back while the app runs. It waits on the phone and is not listed, played
-or uploaded, and an `uploaded` one is no longer polled. `_maySend` checks again right before every upload. Deleting
-the account drops the row and keeps the file. Guard: `test/services/wals/recovered_rows_wait_test.dart`.
+A `recovered_orphan` row without `owner_proven` (`Wal.ownerUnproven`) belongs to no session, whatever its status: an
+upload, also a confirmed one, proves nothing. Its file waits on the phone, by name and for every account: no row that
+names it is listed, played, exported, polled or uploaded, and nothing erases the file, also not after its row went with
+a deleted account. The names are in `Documents/waiting_audio.txt` (`WalWaitingAudio`), without an account, only ever
+appended (`WaitingAudioFile`), so it outlives the index and the settings. A name is on disk before its row may go, also
+in `WalFileManager.clearAll`; if it cannot be written the row stays. While the list cannot
+be read every file waits and the index does not load: nothing is sent or erased. `_walAdmittedAtLoad` asks the list at load, when recovery adds a row
+and again right before every upload; retention, orphan reclaim, export and the account purge ask it before they touch
+a file. Merging rows of one file in SQLite keeps the unproven one, which also stays resident instead of cold. An older
+app version ignores the list. Guard: `test/services/wals/recovered_rows_wait_test.dart`.
 A capture journal's owner hash must match the current UID. No inference from
 filenames or the currently signed-in account overrides historical ownership.
 

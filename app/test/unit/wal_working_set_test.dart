@@ -385,10 +385,11 @@ void main() {
     test('native intake never takes a file another account holds in cold history (F1)', () async {
       const name = 'audio_omibatchphone_opus_16000_1_fs320_$_t0.bin';
       await seed([_row(0, file: name), for (var i = 1; i < 30; i++) _row(i)]);
-      File('${dir.path}/$name').writeAsBytesSync([1, 0, 0, 0, 5]);
       SharedPreferencesUtil().uid = 'owner-b';
       final sync = await startLedger();
       expect(sync.nativeWalForFileName(name), isNull, reason: 'cold at boot');
+      // Only now: the launch scans too and would read the row in.
+      File('${dir.path}/$name').writeAsBytesSync([1, 0, 0, 0, 5]);
 
       await NativeRecordingIntake(sync).scan();
       expect(store((s) => s.byFilePath(name)).map((r) => r['owner_uid']), [_owner], reason: 'never a B row');
@@ -807,7 +808,9 @@ void main() {
 
     test('a recovered orphan in history is deleted by its stored row, though its id is not its wal_id (F11)', () async {
       final rows = [for (var i = 0; i < 30; i++) _row(i)];
-      final orphan = Wal.fromJson(rows.first.toJson()..['recovered_orphan'] = true);
+      final orphan = Wal.fromJson(rows.first.toJson()
+        ..['recovered_orphan'] = true
+        ..['owner_proven'] = true);
       expect(orphan.id, startsWith('orphan_'));
       await seed([orphan, ...rows.skip(1)], files: true);
       final sync = await startLedger();

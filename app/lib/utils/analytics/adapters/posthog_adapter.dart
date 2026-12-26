@@ -71,8 +71,12 @@ class PostHogAnalyticsAdapter
   final Future<Map<String, OmiFlag>?> Function()? omiFlags;
   Map<String, OmiFlag> _omi = const {};
 
-  /// Whether [_omi] is what the last fetch returned, not an older answer a failed fetch left in place.
+  /// Whether [_omi] answers the newest fetch, and did so while its caller still waited.
   bool _omiCurrent = false;
+  int _omiFetches = 0, _omiAnswered = 0;
+
+  /// The newest fetch, for a reader that needs its answer ([currentAnswerAllows]). Never throws.
+  Future<bool>? newestFetch;
 
   /// Flag keys whose answer rides on every event as `$feature/<key>`, the property PostHog attaches
   /// for its own flags. Omi's store answers these flags, so PostHog never learns who has one on;
@@ -275,7 +279,7 @@ class PostHogAnalyticsAdapter
 
   Map<String, Object> _captureProperties(Map<String, Object>? properties) => {...?properties};
 
-  /// One look at one answer: the last fetch worked, and it has [allow] on and [veto] not on.
+  /// One look at one answer: the newest fetch has [allow] on and [veto] not on.
   bool currentAnswerAllows(String allow, {required String veto}) =>
       _omiCurrent && _omi[allow]?.enabled == true && _omi[veto]?.enabled != true;
 
@@ -312,23 +316,25 @@ class PostHogAnalyticsAdapter
 
   /// Refreshes only Omi's store. Analytics capture and identity stay in PostHog.
   @override
-  Future<bool> reloadFeatureFlags() => _reloadOmiFlags();
+  Future<bool> reloadFeatureFlags() => newestFetch = _reloadOmiFlags();
 
-  /// A failed or superseded fetch keeps the previous Omi answer for this identity.
+  /// A failed or superseded fetch keeps the previous Omi answer for this identity. From its start until its own answer
+  /// in time, nothing is allowed ([currentAnswerAllows]).
   Future<bool> _reloadOmiFlags() async {
     final fetch = omiFlags;
     if (fetch == null) return false;
-    final generation = _identityGeneration;
+    final generation = _identityGeneration, number = ++_omiFetches, open = Stopwatch()..start();
+    _omiCurrent = false;
     try {
       final flags = await fetch();
-      if (generation != _identityGeneration) return false;
-      _omiCurrent = flags != null;
-      if (flags == null) return false;
+      if (generation != _identityGeneration || flags == null) return false;
+      if (number < _omiAnswered) return true; // A later fetch has answered.
+      _omiAnswered = number;
+      _omiCurrent = number == _omiFetches && open.elapsed < flagReadDeadline;
       _omi = Map.unmodifiable(flags);
       _stampExposure(_omi);
       return true;
     } catch (_) {
-      if (generation == _identityGeneration) _omiCurrent = false;
       return false;
     }
   }
@@ -445,6 +451,8 @@ class PostHogAnalyticsAdapter
 
   @override
   void disable() {
+    _omiFetches++; // A fetch that is still open allows nothing either.
+    _omiCurrent = false;
     _lastIdentifiedUserId = null;
     if (!_initialized) return;
     _background(() => Posthog().disable());

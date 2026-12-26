@@ -382,7 +382,6 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
                 _keepForTranscriptRepair(wal);
               }
             }
-            _parkUnproven();
           }
           rethrow;
         }

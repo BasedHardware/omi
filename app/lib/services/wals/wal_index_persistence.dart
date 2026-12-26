@@ -7,7 +7,6 @@ extension _WalIndexPersistence on LocalWalSyncImpl {
     void Function(bool saved)? finish,
   }) async {
     if (!_isCurrent(generation)) return false;
-    _parkUnproven();
     if (_initialIndexAdmissionPending) {
       await _initializeWals();
       if (_initialIndexAdmissionPending) return false;

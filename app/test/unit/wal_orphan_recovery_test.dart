@@ -560,6 +560,7 @@ void main() {
       for (final wal in parked) Wal.fromJson({...wal.toJson(), 'owner_proven': true}),
     ];
     sync.testForeignWals.removeWhere(parked.contains);
+    sync.waitingAudioForTesting.clear();
   }
 
   Future<LocalWalSyncImpl> ledger({

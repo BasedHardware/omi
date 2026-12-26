@@ -57,6 +57,9 @@ abstract interface class AnalyticsIdentityAdapter {
   Future<String> settleIdentity(String? identity, {required bool reset});
 }
 
+/// How long a flag reader waits. An answer after that reaches nobody who asked.
+const flagReadDeadline = Duration(seconds: 2);
+
 abstract interface class AnalyticsFeatureFlagAdapter {
   Future<bool> isFeatureEnabled(String key);
   Future<Object?> getFeatureFlagPayload(String key);

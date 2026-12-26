@@ -9,23 +9,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/orphan_audio_export.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import '../../support/custody_test_helpers.dart';
+import '../../support/wal_audio_proof.dart';
 
 /// Rows as earlier versions stored them, read by this one after an update.
 void main() {
   late Directory dir;
   late int start;
   var online = false;
-  final sent = <String>[];
+
+  /// [later]: 90 days on, with the app open and orphan reclaim allowed. [recovery]: open, with recovery allowed.
+  var later = false, recovery = false;
+  var retentionV2Off = false, existingRetention = false, workerOff = false;
+  final sent = <String>[], passes = <Object?>[];
+  final frames = List.generate(50, (_) => [1, 0, 0, 0, 7]).expand((bytes) => bytes).toList();
+  DateTime now() => later ? DateTime.now().add(const Duration(days: 90)) : DateTime.now();
 
   String name(int second) => 'audio_pendant_opus_fs320_16000_1_fs320_${start + second}.bin';
   Map<String, Object?> row(int second, [Map<String, Object?> more = const {}]) => {
@@ -81,9 +92,8 @@ void main() {
       };
 
   Future<void> seed(List<Map<String, Object?>> rows, bool sqlite) async {
-    final frames = List.generate(50, (_) => [1, 0, 0, 0, 7]).expand((bytes) => bytes).toList();
     for (final row in rows) {
-      await File('${dir.path}/${row['file_path']}').writeAsBytes(frames);
+      await File('${dir.path}/${'${row['file_path']}'.split('/').last}').writeAsBytes(frames);
     }
     await File('${dir.path}/wals.json').writeAsString(jsonEncode({'wals': rows}));
     walSqliteStoreOverride = sqlite;
@@ -91,10 +101,17 @@ void main() {
     await WalFileManager.init();
   }
 
+  File audio(int second) => File('${dir.path}/${name(second)}');
+  File waitingList() => File('${dir.path}/waiting_audio.txt');
+  Set<String> waitingNames() => waitingList().readAsLinesSync().where((line) => line.isNotEmpty).toSet();
+  Future<Set<String>> exported(LocalWalSyncImpl phone) async =>
+      {for (final file in await ownerUnknownAudioForExport(phone, now: now)) file.path.split('/').last};
+
   Set<String> files(List<Wal> rows) => rows.map((wal) => wal.fileBasename).toSet();
 
   /// A new process with the app in the foreground.
-  Future<LocalWalSyncImpl> launch([LocalWalSyncImpl? previous, Future<void> Function(List<Wal>)? persist]) async {
+  /// [loads] is false when the index cannot be taken in, which the app tries again later.
+  Future<LocalWalSyncImpl> launch([LocalWalSyncImpl? previous, bool loads = true]) async {
     if (previous != null) {
       await previous.stop();
       (await previous.indexWorkerForTesting)?.close();
@@ -105,8 +122,14 @@ void main() {
     final phone = LocalWalSyncImpl(
       CustodyListener(),
       freeDiskBytes: () async => 4 * 1024 * 1024 * 1024,
-      orphanForeground: () => false,
-      persistWals: persist,
+      now: now,
+      orphanTelemetry: (pass) => passes.add(pass['result']),
+      orphanForeground: () => later || recovery,
+      orphanRecoveryOff: () async => !recovery,
+      orphanReclaimOff: () async => !later,
+      retentionV2Off: () => retentionV2Off,
+      existingRetentionOff: () async => !existingRetention,
+      workerMutationsOff: () => workerOff,
       jobStatusFetcher: (id) async =>
           SyncJobFetch(SyncJobFetchOutcome.ok, SyncJobStatusResponse(jobId: id, status: 'failed', error: 'temporary')),
       uploadGate: SyncUploadGate(
@@ -131,6 +154,11 @@ void main() {
       (await phone.indexWorkerForTesting)?.close();
     });
     phone.start();
+    if (!loads) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(phone.fleetInventoryReady, isFalse);
+      return phone;
+    }
     await phone.walReady;
     // The start also scans for recordings and then sorts all rows. No test may mistake that for its own result.
     await phone.intakeNativeRecordings();
@@ -148,8 +176,9 @@ void main() {
   setUp(() async {
     dir = await custodyDirectory();
     start = DateTime.now().millisecondsSinceEpoch ~/ 1000 - 86400;
-    online = false;
+    online = later = recovery = retentionV2Off = existingRetention = workerOff = false;
     sent.clear();
+    passes.clear();
     LiveWalReceipt.syncDirectoryForTesting = (_) async {};
     WidgetsBinding.instance.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
@@ -169,7 +198,7 @@ void main() {
     }
   });
 
-  test('only the server confirming the upload or a proven owner ends the wait', () {
+  test('only a proven owner ends the wait', () {
     for (final status in WalStatus.values) {
       for (final stamps in [0, 1]) {
         for (final (recovered, proven) in [(true, false), (true, true), (false, false)]) {
@@ -180,7 +209,7 @@ void main() {
             'recovered_orphan': recovered,
             'owner_proven': proven,
           }));
-          expect(wal.ownerUnproven, recovered && !proven && status != WalStatus.synced, reason: '$status $stamps');
+          expect(wal.ownerUnproven, recovered && !proven, reason: '$status $stamps');
         }
       }
     }
@@ -233,13 +262,13 @@ void main() {
         {'status': 'uploadRejected', 'synced_at': start + 99},
         {'status': 'uploaded'},
         {'status': 'uploaded', 'uploaded_at': start + 99, 'job_id': 'job'},
+        {'status': 'synced', 'synced_at': start + 99, 'conversation_id': 'conversation'},
       ];
       await seed([
         for (final (i, state) in tried.indexed) ...[
           row(i * 1000, {'recovered_orphan': true, ...state}),
           row(i * 1000 + 100000, state),
         ],
-        row(200000, {'recovered_orphan': true, 'status': 'synced', 'synced_at': start + 99}),
       ], sqlite);
       final waiting = {for (var i = 0; i < tried.length; i++) name(i * 1000)};
 
@@ -248,7 +277,7 @@ void main() {
       for (var i = 0; i < 2; i++) {
         phone = await launch(phone);
         expect(files(phone.testForeignWals), waiting);
-        expect(files(phone.testWals), contains(name(200000)), reason: 'the server has confirmed this one');
+        expect(files(await phone.getAllWals()), {for (var i = 0; i < tried.length; i++) name(i * 1000 + 100000)});
         await phone.reconcileUploadedWals();
         await syncAll(phone);
       }
@@ -258,58 +287,6 @@ void main() {
       for (final file in waiting) {
         expect(await File('${dir.path}/$file').exists(), isTrue, reason: file);
       }
-    });
-
-    test('$store: a job that fails while the app runs parks the recording at once', () async {
-      await seed([
-        row(0, {'recovered_orphan': true, 'status': 'uploaded', 'uploaded_at': start + 99, 'job_id': 'job'}),
-        row(1000),
-      ], sqlite);
-      var phone = await launch();
-      final wal = phone.testForeignWals.single;
-      phone.testWals = [...phone.testWals, wal];
-      phone.testForeignWals.clear();
-      final revision = phone.heldRevision.value;
-
-      await phone.reconcileUploadedWals();
-      expect(wal.status, WalStatus.miss);
-      expect(phone.testForeignWals, [wal]);
-      expect(files(phone.testWals), {name(1000)});
-      expect(phone.heldRevision.value, greaterThan(revision), reason: 'an open list drops it');
-
-      online = true;
-      phone = await launch(phone);
-      await syncAll(phone);
-      expect(sent, [name(1000)]);
-    });
-
-    const confirmed = {'recovered_orphan': true, 'status': 'synced', 'conversation_id': 'conversation'};
-    test('$store: a confirmed recording waits again when its transcript has to be repaired', () async {
-      await seed([row(0, confirmed)], sqlite);
-      final phone = await launch();
-      final wal = phone.testWals.single;
-      await phone.confirmSessionTranscription(start, 'conversation');
-      expect(wal.status, WalStatus.miss);
-      expect(phone.testForeignWals, [wal]);
-      expect(phone.testWals, isEmpty);
-    });
-
-    test('$store: a confirmed recording waits again when the phone cannot write its transcript down', () async {
-      await seed([row(0, confirmed)], sqlite);
-      var full = false;
-      final phone = await launch(null, (rows) async {
-        if (full) throw const FileSystemException('disk full');
-        await WalFileManager.saveWals(rows);
-      });
-      final wal = phone.testWals.single;
-      full = true;
-      await expectLater(
-          phone.confirmSessionTranscription(start, 'conversation', transcriptSpans: [(start - 1, start + 2)]),
-          throwsA(isA<FileSystemException>()));
-      full = false;
-      expect(wal.status, WalStatus.miss);
-      expect(phone.testForeignWals, [wal]);
-      expect(phone.testWals, isEmpty);
     });
 
     test('$store: the upload itself refuses a recording without a proven owner', () async {
@@ -330,21 +307,265 @@ void main() {
       }
     });
 
-    test('$store: a second row for the same file does not send it', () async {
+    for (final other in [false, true]) {
+      test('$store: a second row for the file, of ${other ? 'another' : 'the same'} account, changes nothing',
+          () async {
+        final uid = other ? 'next' : 'owner';
+        await seed([
+          row(0, {'recovered_orphan': true, 'status': 'uploaded', 'uploaded_at': start + 99, 'job_id': 'job'}),
+          row(5, {'file_path': name(0), 'owner_uid': uid}),
+          row(6, {'owner_uid': uid}),
+          row(7, {'file_path': '/old/Documents/${name(0)}', 'owner_uid': uid, 'hold_for_user': true}),
+        ], sqlite);
+        SharedPreferencesUtil().uid = uid;
+        online = true;
+        LocalWalSyncImpl? phone;
+        for (var i = 0; i < 2; i++) {
+          phone = await launch(phone);
+          expect(files(await phone.getAllWals()), {name(6)});
+          final view = LocalRecordingsProvider(ledger: phone, initialize: false);
+          await view.refresh();
+          expect(view.recordings.map((recording) => recording.id), isNot(contains(name(0))));
+          view.dispose();
+          for (final wal in [...phone.testForeignWals]) {
+            try {
+              await phone.syncWal(wal: wal);
+            } catch (_) {}
+          }
+          await syncAll(phone);
+        }
+        expect(sent, [name(6)], reason: 'the recording beside it still goes');
+        expect(await audio(0).exists(), isTrue);
+      });
+    }
+
+    test('$store: no row and no account gets the file after its row went', () async {
       await seed([
         row(0, {'recovered_orphan': true}),
         row(500, {'file_path': name(0)}),
+        row(600, {'file_path': name(0), 'owner_uid': 'next'}),
+        row(1000),
+        row(1100, {'owner_uid': 'next'}),
+      ], sqlite);
+      var phone = await launch();
+      await phone.purgeAccountWals('owner');
+      expect(files(await WalFileManager.loadIndexedWals()), {name(0), name(1100)});
+      expect(await audio(1000).exists(), isFalse);
+      expect(waitingNames(), {name(0)});
+
+      online = true;
+      SharedPreferencesUtil().uid = 'next';
+      phone = await launch(phone);
+      expect(files(await phone.getAllWals()), {name(1100)});
+      await phone.syncParkedBurst(burstBudget: const Duration(seconds: 5));
+      await syncAll(phone);
+      expect(sent, [name(1100)]);
+      await phone.purgeAccountWals('next');
+      expect(await WalFileManager.loadIndexedWals(), isEmpty);
+      expect(await audio(0).exists(), isTrue);
+
+      // Every copy of the index that named the file is gone now.
+      SharedPreferencesUtil().uid = 'third';
+      for (var i = 0; i < 4; i++) {
+        await WalFileManager.saveWals([
+          Wal.fromJson(row(2000 + i, {'owner_uid': 'third'}))
+        ]);
+      }
+      if (sqlite) {
+        for (final json in dir.listSync().where((file) => file.path.split('/').last.startsWith('wals'))) {
+          json.deleteSync(); // The index before SQLite, which stays as a copy.
+        }
+      }
+      await audio(4000).writeAsBytes(frames);
+      phone = await launch(phone);
+      recovery = true;
+      await phone.recoverOrphanAudio();
+      expect(files(phone.testForeignWals), {name(4000)}, reason: 'took only the other file: $passes');
+      await audio(5000).writeAsBytes(frames);
+      recovery = false;
+      later = true;
+      expect(await exported(phone), {name(5000)}, reason: 'Save All offers only the file nothing is known about');
+      await phone.reclaimOrphanAudio();
+      expect(await audio(0).exists(), isTrue);
+      expect(await audio(5000).exists(), isFalse, reason: 'the clean-up ran');
+    });
+
+    for (final (policy, set) in [
+      ('recent', () => SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent),
+      (
+        'recent, old rule',
+        () {
+          SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+          retentionV2Off = true;
+        }
+      ),
+      ('auto-remove', () => SharedPreferencesUtil().autoRemoveSyncedCopies = true),
+      ('existing', () => existingRetention = true),
+    ]) {
+      for (final worker in [true, false]) {
+        test('$store: retention ($policy, worker $worker) leaves the file alone', () async {
+          // Older than the dates whose recordings always stay.
+          start = DateTime.utc(2026, 6).millisecondsSinceEpoch ~/ 1000;
+          final synced = {
+            'status': 'synced',
+            'synced_at': start + 9000,
+            'conversation_id': 'conversation',
+            'audio_evidence': WalAudioEvidence.serverAudio.wireName,
+            'custody_sha256': confirmedDigest(frames),
+          };
+          await seed([
+            row(0, {'recovered_orphan': true, ...synced}),
+            row(500, {'file_path': name(0), ...synced}),
+            row(1000, synced),
+          ], sqlite);
+          SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
+          workerOff = !worker;
+          final phone = await launch();
+          SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
+          set();
+          later = true;
+          await phone.applySyncedCopyRetention();
+          expect(await audio(1000).exists(), isFalse, reason: 'the clean-up ran');
+          expect(await audio(0).exists(), isTrue);
+        });
+      }
+    }
+
+    test('$store: a row stays while the phone cannot keep its name', () async {
+      await seed([
+        row(0, {'recovered_orphan': true}),
         row(1000),
       ], sqlite);
+      final broken = await Link(waitingList().path).create('${dir.path}/missing/list');
+      var phone = await launch();
+      await phone.purgeAccountWals('owner');
+      expect(files(await WalFileManager.loadIndexedWals()), {name(0)});
+      expect(await audio(0).exists(), isTrue);
+      expect(await audio(1000).exists(), isFalse);
+
+      await broken.delete();
+      await saveDeletedAccountUids(['owner']);
+      SharedPreferencesUtil().uid = 'next';
+      phone = await launch(phone);
+      expect(await WalFileManager.loadIndexedWals(), isEmpty);
+      expect(waitingNames(), {name(0)});
+      expect(await audio(0).exists(), isTrue);
+    });
+
+    test('$store: a finished account deletion, index and settings cleared, still hides and keeps the file', () async {
+      await seed([
+        row(0, {'recovered_orphan': true, 'status': 'uploaded', 'uploaded_at': start + 99, 'job_id': 'job'}),
+        row(500, {'recovered_orphan': true, 'owner_uid': 'next'}),
+      ], sqlite);
+      var phone = await launch();
+      final broken = await Link('${waitingList().path}.broken').create('${dir.path}/missing/list');
+      final list = await waitingList().rename('${waitingList().path}.kept');
+      await broken.rename(waitingList().path);
+      await expectLater(WalFileManager.clearAll(), throwsA(isA<FileSystemException>()));
+      expect(files(await WalFileManager.loadIndexedWals()), {name(0), name(500)},
+          reason: 'no name kept, no row cleared');
+      await Link(waitingList().path).delete();
+      await list.delete();
+
+      // As clearFinishedDeletion does it, with the purge of the audio cut short.
+      await saveDeletedAccountUids(['owner']);
+      await phone.stop();
+      await WalFileManager.clearAll();
+      await SharedPreferencesUtil().clear();
+      await saveDeletedAccountUids(['owner']);
+      expect(await WalFileManager.loadIndexedWals(), isEmpty);
+      expect(waitingNames(), {name(0), name(500)});
+
+      SharedPreferencesUtil().uid = 'next';
+      phone = await launch(phone);
+      later = true;
+      expect(await exported(phone), isEmpty);
+      final view = LocalRecordingsProvider(ledger: phone, initialize: false);
+      await view.refreshExportAvailability();
+      expect(view.hasOwnerUnknownAudio, isFalse);
+      view.dispose();
+      await phone.reclaimOrphanAudio();
+      expect(await audio(0).exists() && await audio(500).exists(), isTrue);
+    });
+
+    test('$store: nothing but the stored word true is a proof, also for the background worker', () async {
+      await seed([
+        for (final (i, proof) in <Object?>['true', 1, null].indexed)
+          row(i, {'recovered_orphan': true, 'owner_proven': proof}),
+        row(5, {'file_path': name(0), 'owner_uid': null}),
+        row(6),
+      ], sqlite);
+      final phone = LocalWalSyncImpl(CustodyListener());
+      addTearDown(() async {
+        await phone.stop();
+        (await phone.indexWorkerForTesting)?.close();
+      });
+      await phone.loadForOnDeviceWorker();
+      expect(files(await phone.getAllWals()), {name(6)});
+    });
+
+    test('$store: a list that cannot be read stops everything until it can', () async {
+      await seed([
+        row(0, {'file_path': name(0)}),
+        row(1000),
+        row(2000, {'owner_uid': 'next'}),
+      ], sqlite);
+      final wall = await Directory(waitingList().path).create();
+      await audio(5000).writeAsBytes(frames);
       online = true;
-      final phone = await launch();
-      for (final wal in [...phone.testWals]) {
-        try {
-          await phone.syncWal(wal: wal);
-        } catch (_) {}
+      var phone = await launch(null, false);
+      expect(await phone.getAllWals(), isEmpty);
+      await phone.syncAll();
+      later = true;
+      await phone.applySyncedCopyRetention();
+      await phone.reclaimOrphanAudio();
+      expect(await exported(phone), isEmpty);
+      await phone.purgeAccountWals('owner');
+      expect(phone.audioWaits(name(5000)), isTrue, reason: 'it could be on the list');
+      expect(sent, isEmpty);
+      for (final second in [0, 1000, 2000, 5000]) {
+        expect(await audio(second).exists(), isTrue);
       }
+      expect(files(await WalFileManager.loadIndexedWals()), {name(0), name(1000), name(2000)});
+
+      later = false;
+      await wall.delete();
+      await waitingList().writeAsString('\n${name(0)}\n');
+      await saveDeletedAccountUids(['owner']);
+      SharedPreferencesUtil().uid = 'next';
+      phone = await launch(phone);
       await syncAll(phone);
-      expect(sent, [name(1000)]);
+      expect(sent, [name(2000)]);
+      expect(await audio(0).exists(), isTrue);
+      expect(await audio(1000).exists(), isFalse, reason: 'the deletion is finished now');
+    });
+
+    test('$store: a cut-off or damaged line spoils no other name', () async {
+      await seed([
+        row(0),
+        row(1000, {'recovered_orphan': true}),
+        row(2000),
+      ], sqlite);
+      await waitingList().writeAsBytes([0xff, 0xfe, 10, ...utf8.encode('${name(0)}\n${name(2000).substring(0, 20)}')]);
+      online = true;
+      var phone = await launch();
+      await syncAll(phone);
+      await phone.purgeAccountWals('owner');
+      expect(sent, [name(2000)]);
+      phone = await launch(phone);
+      expect(phone.waitingAudioForTesting, containsAll([name(0), name(1000)]));
+      expect(await audio(0).exists() && await audio(1000).exists(), isTrue);
+    });
+
+    test('$store: what this version recovers is on the list at once', () async {
+      await seed([row(1000)], sqlite);
+      await audio(0).writeAsBytes(frames);
+      final phone = await launch();
+      expect(waitingList().existsSync(), isFalse);
+      recovery = true;
+      await phone.recoverOrphanAudio();
+      expect(files(phone.testForeignWals), {name(0)});
+      expect(waitingNames(), {name(0)});
     });
 
     test('$store: deleting the account keeps the sound of recordings without a proven owner', () async {
@@ -354,6 +575,7 @@ void main() {
         row(2000, {'recovered_orphan': true, 'uploaded_at': start + 99}),
         row(3000),
         row(4000, {'recovered_orphan': true, 'owner_proven': true}),
+        row(5000, {'recovered_orphan': true, 'status': 'synced', 'synced_at': start + 5099}),
       ];
       await seed(rows, sqlite);
       final phone = await launch();
@@ -366,8 +588,11 @@ void main() {
       ], [
         name(0),
         name(1000),
-        name(2000)
+        name(2000),
+        name(5000),
       ]);
+      // Names only: nothing in the list says whose the recordings were.
+      expect(waitingNames(), {name(0), name(1000), name(2000), name(5000)});
     });
 
     test('$store: a deletion finished at the next start keeps that sound too', () async {
@@ -391,4 +616,38 @@ void main() {
       expect((await WalFileManager.loadIndexedWals()).single.ownerProven, isTrue);
     });
   }
+
+  test('history that stays in SQLite hides the file too', () async {
+    addTearDown(() => WalFileManager.warmTerminalRows = walWarmTerminalRows);
+    WalFileManager.warmTerminalRows = 1;
+    Map<String, Object?> synced(int second, [Map<String, Object?> more = const {}]) =>
+        row(second, {'status': 'synced', 'synced_at': start + second + 60, 'conversation_id': 'conversation', ...more});
+    await seed([
+      synced(0, {'recovered_orphan': true}),
+      synced(5, {'file_path': name(0)}),
+      synced(20),
+      synced(400),
+      synced(500),
+    ], true);
+    // As 1.0.621 stored it: a finished recovered row is history like any other.
+    final db = sqlite3.open('${dir.path}/wal_index.sqlite');
+    db.execute('UPDATE wals SET resident = 0');
+    db.dispose();
+    var phone = await launch();
+    expect(phone.testForeignWals, isEmpty, reason: 'its row is not in memory');
+    expect(waitingNames(), {name(0)});
+    expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
+    expect(await phone.coldHistorySummary((rows) => rows.length), 2);
+    expect(
+        files(
+            await phone.coldPlaybackCandidates('conversation', 'owner', startSeconds: start, endSeconds: start + 500)),
+        {name(20), name(400)});
+
+    await phone.purgeAccountWals('owner');
+    expect(await WalFileManager.loadIndexedWals(), isEmpty);
+    expect(await audio(0).exists(), isTrue);
+    expect(await audio(20).exists(), isFalse);
+    phone = await launch(phone);
+    expect(phone.waitingAudioForTesting, {name(0)});
+  });
 }

@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/waiting_audio_file.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_index.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
@@ -759,17 +760,30 @@ class WalFileManager {
 
   /// Runs [summarize] on the reader worker over every cold row matching [query].
   /// [summarize] must be a top-level or static function: it is sent, and a
-  /// closure would copy everything it captures.
+  /// closure would copy everything it captures. Rows naming one of [skipFiles] are left out.
   static Future<T?> summarizeColdRows<T>(
     WalColdQuery query,
     T Function(List<Wal> rows) summarize, {
     Set<String> exclude = const {},
+    Set<String> skipFiles = const {},
   }) async {
     await _ownerStamp;
     coldReadsForTesting++;
     final path = _sqlitePath, before = _coldBefore;
     if (path == null || before == null) return null;
-    return _sqliteIsolate<T>(WalSqliteOp.coldSummary, path, [..._coldArguments(before, query, exclude), summarize]);
+    return _sqliteIsolate<T>(WalSqliteOp.coldSummary, path, [
+      ..._coldArguments(before, query, exclude),
+      summarize,
+      skipFiles.toList(),
+      walStorageFoldsCase,
+    ]);
+  }
+
+  /// Files of cold rows that wait for a proven owner. The load that set the boundary did not return those rows.
+  static Future<List<String>> coldFilesWithoutProvenOwner() async {
+    final path = _sqlitePath, before = _coldBefore;
+    if (path == null || before == null) return const [];
+    return _sqliteIsolate<List<String>>(WalSqliteOp.unprovenFiles, path, [before]);
   }
 
   static List<Wal> _identity(List<Wal> rows) => rows;
@@ -1419,7 +1433,13 @@ class WalFileManager {
     return success;
   }
 
+  /// Clears the index of every account. The names of audio without a proven owner are kept first ([WaitingAudioFile]);
+  /// when that fails nothing is cleared.
   static Future<void> clearAll() => _withIndex(() async {
+        await WaitingAudioFile.append({
+          for (final wal in await _loadIndexedWals())
+            if (wal.ownerUnproven && (wal.filePath?.isNotEmpty ?? false)) wal.fileBasename,
+        });
         await _markMutation();
         _invalidateIndex();
         final sqlite = _sqlitePath;

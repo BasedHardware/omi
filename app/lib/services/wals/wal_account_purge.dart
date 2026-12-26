@@ -42,6 +42,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
             _isCurrent(generation) &&
             revision == _retentionRevision &&
             !_liveWalWrites.contains(name) &&
+            !audioWaits(name) &&
             !reserved.contains(walStoredFileKey(name)));
   }
 
@@ -169,10 +170,13 @@ extension _WalAccountPurge on LocalWalSyncImpl {
   Future<Set<Wal>> _purgeRows(List<Wal> doomed, int generation, bool Function(Wal) owned,
       {bool accountPurge = false, LiveWalPurgeSnapshot? snapshot}) async {
     if (doomed.isEmpty) return const {};
-    // Nobody can say that such a file is the account's own: only its row goes.
-    final gone = HashSet<Wal>.identity()..addAll(doomed.where((wal) => wal.ownerUnproven));
+    // Nobody can say that such a file is the account's own: only its row goes, once the name is kept without it.
+    final gone = HashSet<Wal>.identity()..addAll(doomed.where(_waits));
     if (gone.isNotEmpty) {
       doomed = doomed.where((wal) => !gone.contains(wal)).toList();
+      final kept = await _saveWaitingAudio();
+      if (!_isCurrent(generation)) return const {};
+      if (!kept) gone.clear();
       for (final wals in [_wals, _retiredWals, _foreignWals]) {
         wals.removeWhere(gone.contains);
       }
@@ -239,6 +243,7 @@ extension _WalAccountPurge on LocalWalSyncImpl {
       mayDelete: (name) =>
           _isCurrent(generation) &&
           revision == _referenceRevision &&
+          !audioWaits(name) &&
           !_liveWalWrites.any((writer) => writer.toLowerCase() == name.toLowerCase()),
       initialReferenceSnapshot: initialReferenceSnapshot,
       initialReferenceScanComplete: initialReferenceScanComplete,
@@ -331,22 +336,6 @@ extension _WalAccountPurge on LocalWalSyncImpl {
     }
     return changed;
   }
-
-  /// A row can become unproven again while the app runs: a transcript that has to be repaired, for example.
-  void _parkUnproven() {
-    final unproven = _wals.where((wal) => wal.ownerUnproven).toList();
-    if (unproven.isEmpty) return;
-    _foreignWals.addAll(unproven);
-    _wals = _wals.where((wal) => !wal.ownerUnproven).toList();
-    heldRevision.value++;
-    _coldChanged();
-  }
-
-  /// The last check before audio leaves the phone. A file that a parked row names waits as well.
-  bool _maySend(Wal wal) =>
-      !wal.ownerUnproven &&
-      ![_wals, _foreignWals, _retiredWals]
-          .any((rows) => rows.any((row) => row.ownerUnproven && sameStoredFile(row.fileBasename, wal.fileBasename)));
 
   Future<void> _reconcileAndPersistCurrentOwner() async {
     final generation = _sessionGeneration;

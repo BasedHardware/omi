@@ -35,7 +35,8 @@ class OrphanAudioExportFile {
 /// last can match the signed-in account: no record names an owner for the others, and audio file
 /// names carry none. Empty when no one is signed in, when the census is incomplete (an incomplete
 /// census cannot tell owner_unknown from audio still being written), or when it fails: the export
-/// then saves the attributed recordings alone.
+/// then saves the attributed recordings alone. A file that waits for a proven owner
+/// ([WalWaitingAudio]) is never listed: a confirmation says nothing about whose it is.
 Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
   LocalWalSyncImpl phone, {
   Future<RecordingOrphanCensus> Function()? censusOverride,
@@ -44,6 +45,7 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
   final uid = SharedPreferencesUtil().uid;
   if (uid.isEmpty) return const [];
   try {
+    await phone.loadWaitingAudio();
     final RecordingOrphanCensus census;
     if (censusOverride != null) {
       census = await censusOverride();
@@ -67,6 +69,7 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     if (!census.complete || census.summary['memory_snapshot_available'] != true) return const [];
     final files = <OrphanAudioExportFile>[];
     for (final file in census.orphans) {
+      if (phone.audioWaits(p.basename(file.filePath))) continue;
       if ((file.classification == 'owner_unknown' || file.classification == 'expired') && file.info != null) {
         files.add(OrphanAudioExportFile(path: file.filePath, info: file.info!, bytes: file.bytes));
         continue;
@@ -83,7 +86,7 @@ Future<List<OrphanAudioExportFile>> ownerUnknownAudioForExport(
     // No recording row shows these: the index that listed them was set aside as damaged. Only
     // finished files whose name says how to decode them; never another account's.
     for (final file in census.quarantinedIndexAudio) {
-      if (file.namesAnotherAccount) continue;
+      if (file.namesAnotherAccount || phone.audioWaits(p.basename(file.filePath))) continue;
       final info = BatchRecordingInfo.fromFileName(p.basename(file.filePath));
       if (info != null) {
         files.add(OrphanAudioExportFile(

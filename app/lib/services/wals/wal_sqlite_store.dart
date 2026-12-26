@@ -197,7 +197,11 @@ class WalSqliteStore {
       row['playback_copy'] == true ||
       row['mobile_batch_hold_state'] != null ||
       row['batch_live_session'] != null ||
+      ownerUnproven(row) ||
       (row['synced_at'] ?? 0) == 0;
+
+  /// [Wal.ownerUnproven] of a stored row.
+  static bool ownerUnproven(Map<String, dynamic> row) => row['recovered_orphan'] == true && row['owner_proven'] != true;
 
   /// Runs [apply] in one IMMEDIATE transaction; any throw rolls it all back.
   T transaction<T>(T Function() apply) {
@@ -428,10 +432,8 @@ class WalSqliteStore {
     if (authoritative) return false;
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     // Two rows can name one file; the last wins. One that waits for a proven owner must not lose that here.
-    bool waits(Map<String, dynamic> row) =>
-        row['recovered_orphan'] == true && row['owner_proven'] != true && row['status'] != 'synced';
-    final waiting = {for (final row in rows.where(waits)) rowKey(row)};
-    if (waiting.isNotEmpty) rows = rows.where((row) => waits(row) || !waiting.contains(rowKey(row))).toList();
+    final waiting = {for (final row in rows.where(ownerUnproven)) rowKey(row)};
+    if (waiting.isNotEmpty) rows = rows.where((row) => ownerUnproven(row) || !waiting.contains(rowKey(row))).toList();
     final expected = {for (final row in rows) rowKey(row)}.length;
     transaction(() {
       if (authoritative) return;
@@ -621,6 +623,15 @@ class WalSqliteStore {
         .select('SELECT file_path FROM wals WHERE file_path IS NOT NULL$where', args)
         .map((row) => row['file_path'] as String);
   }
+
+  /// The files of cold rows that wait for a proven owner ([Wal.ownerUnproven]).
+  List<String> coldFilesWithoutProvenOwner(int coldBefore) => [
+        for (final row in _db.select(
+            'SELECT file_path FROM wals WHERE resident=0 AND timer_start < ? AND file_path IS NOT NULL '
+            "AND instr(payload_json, '\"recovered_orphan\":true') > 0 AND instr(payload_json, '\"owner_proven\":true') = 0",
+            [coldBefore]))
+          (row['file_path'] as String).split('/').last,
+      ];
 
   /// Cold rows naming each of [basenames] (keyed by [walStoredFileKey] with [foldCase]), counted per name.
   /// [exclude] row keys (rows the caller already holds) do not count.
