@@ -720,7 +720,12 @@ one version (`deploy/runtime_env/prod.overlay.yaml`). Version 1 is `none` and ad
 the first measured owner (#27655); version 3 is version 2 plus one watch-high parked owner (David 2026-12-15,
 SCA-9095); version 4 is version 3 plus Support's parked account (Chief of Staff 2026-12-15 after #28497 24h
 clean check; paired with `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'40'` on all four loaders). Rollback from
-version 4 / `'40'`: pin `version: '3'` and `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'20'`. Owner tags never go in Git (this repository is public), so the list reaches
+version 4 / `'40'`: pin `version: '3'` and `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'20'`.
+Version 5 is version 4 plus the first account of the stopped-builder catch-up (Chief of Staff 2026-12-25). Pin it only
+when two changes are live on all four loaders: the quiet cards of #30368, or old recordings go out as new, and the
+replaced-text rule of #30499, or finished cards show words twice. Rollback from version 5: pin `version: '4'` and deploy
+all four loaders again; nothing changes before that, and cards already made stay. If #30368 is ever reverted, pin
+version 4 first. Owner tags never go in Git (this repository is public), so the list reaches
 the loaders only through Secret Manager. Rollback: pin version 1 and roll the four loaders.
 
 **Before the first owner (done 2026-12-10, #27910; kept for a rebuild).** This step needs an operator with Secret Manager and
@@ -819,7 +824,11 @@ than six batches can be saved. The figures above are the code default's, 6 batch
   on the first owner (now drained to 0 pending);
 - lake GETs: about 7k per attempt and 0.28M per day at 40 attempts (0.14M at 20), still zero while rows are inline.
 
-Version 4 lists 3 owners (first already drained, SCA-9095, and Support's parked account), approved by Chief of Staff 2026-12-15 under the existing stop gates; further expansion needs the Firestore cost owner (SCA-2173).
+Version 4 lists 3 owners (first already drained, SCA-9095, and Support's parked account), approved by Chief of Staff 2026-12-15 under the existing stop gates.
+Version 5 adds a fourth. Chief of Staff approved its cost on 2026-12-25, for a catch-up of at most seven days with a
+daily spending limit for all listed owners together: owners are added one at a time, each leaves the list when it has
+caught up, and the catch-up stops when the first hour shows that the day would pass the limit. Any step expected to
+exceed 10M reads a day still needs the Firestore cost owner (SCA-2173), as above.
 
 A 16-batch save is 16 transactions. It can stop between two of them (instance gone, lease lost). What is stored by then
 is whole conversations with their claims, and every recording stays owed until the last batch, so the next pass finishes
