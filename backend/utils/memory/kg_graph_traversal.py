@@ -281,6 +281,8 @@ def traverse_knowledge_graph(
 
 
 def _attach_citations(result: TraversalResult, nodes: List[GraphNode], visible: Dict[str, MemoryItem]) -> None:
+    if not result.triples:
+        result.seed_node_ids = []
     used = {node for t in result.triples for node in (t.source_id, t.target_id)}
     result.nodes = sorted((node for node in nodes if node.get("id") in used), key=lambda node: node["id"])
     for mid in dict.fromkeys(mid for t in result.triples for mid in t.memory_ids):

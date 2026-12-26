@@ -467,6 +467,7 @@ def test_graph_hides_old_generation_even_after_detach():
     with patch.object(kg_chat_access, "_HIDDEN") as hidden:
         result, db = _traverse([_with_sources("stale")], generation=1)
     assert not result.triples and not result.nodes and not result.memory_citations
+    assert not result.seed_node_ids
     assert len(db.get_all.call_args.args[0]) == 1
     hidden.labels.assert_called_once_with("generation")
 
@@ -492,6 +493,9 @@ def test_deleted_bridge_also_disconnects_second_hop():
     )
     result = traverse_knowledge_graph(CANONICAL_UID, "Alice", hops=2, graph=graph, db_client=db)
     assert not result.triples and not result.memory_citations and not result.nodes
+    assert not result.seed_node_ids
+    absent = traverse_knowledge_graph(CANONICAL_UID, "Alice", hops=2, graph={"nodes": [], "edges": []}, db_client=db)
+    assert format_traversal_result(result) == format_traversal_result(absent)
 
 
 def test_no_graph_or_private_log_on_access_failure(caplog):
