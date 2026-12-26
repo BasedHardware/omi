@@ -1658,19 +1658,28 @@ class SharedPreferencesUtil {
   /// Retry without rows deleted during the save. A newer list or session supersedes this one.
   Future<bool> cacheConversations(
     List<ServerConversation> value, {
-    List<ServerConversation> undoableRows = const [],
+    List<ServerConversation> hiddenRows = const [],
+    Iterable<ServerConversation> Function(List<ServerConversation>)? olderRows,
   }) async {
     final rows = List<ServerConversation>.of(value);
     final save = ++_cachedConversationsSave;
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
     bool wanted() => save == _cachedConversationsSave && session == _conversationCacheReadSession && uid == ownerUid;
+    // Capture the accepted snapshot before even the first write can replace it.
+    final previous = olderRows != null && hasCachedConversationsFor(ownerUid)
+        ? getStringList('cachedConversations')
+        : const <String>[];
     for (var attempt = 0; wanted(); attempt++) {
-      // Only the retry replaces a save interrupted by a confirmed delete.
-      // Recover rows hidden for Undo once, then filter all confirmations on every pass.
-      if (attempt == 1 && undoableRows.isNotEmpty) {
+      if (attempt == 1 && (hiddenRows.isNotEmpty || previous.isNotEmpty)) {
+        if (olderRows != null && previous.isNotEmpty) {
+          final saved =
+              await decodeConversationCacheOffUi(previous, threshold: cachedConversationsBackgroundDecodeThreshold);
+          if (!wanted()) return false;
+          rows.addAll(olderRows(saved.conversations));
+        }
         rows
-          ..addAll(undoableRows)
+          ..addAll(hiddenRows)
           ..sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
       }
       final generation = ++_cachedConversationsGeneration;

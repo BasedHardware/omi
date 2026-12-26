@@ -9,20 +9,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
-import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
-import 'package:omi/env/env.dart';
 import 'package:omi/providers/conversation_provider.dart';
-import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/utils/conversation_cache_encode.dart';
-
-class _AuthStub implements AuthService {
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
 
 const _rows = 'flutter.cachedConversations';
 const _owner = 'flutter.cachedConversationsOwner';
@@ -82,69 +74,58 @@ void main() {
     ..conversations = [old, keep]
     ..groupConversationsByDate();
 
-  test('Undo keeps the server row when another delete interrupts the background save', () async {
-    final entered = Completer<void>(), reply = Completer<bool>();
-    final others = [for (var i = 0; i < 30; i++) _row('item$i')];
-    final server = _row('old', 23);
-    final page = [server, keep, ...others, _row('fresh')];
-    await prefs.cacheConversations([old, keep, ...others]);
-    final sends = <String>[];
-    final home = ConversationProvider(
-      isSignedIn: () => true,
-      conversationListFetcher: () async => (items: page, ok: true),
-      dailySummariesChecker: () async => false,
-    )
-      ..conversations = [old, keep, ...others]
-      ..conversationDeleteFetcherOverride = (id) {
-        sends.add(id);
-        entered.complete();
-        return reply.future;
-      };
-    addTearDown(home.dispose);
-    await home.deleteConversationLocally(keep);
-    final deleting = home.deleteConversationOnServer(keep.id);
-    await entered.future;
-    await home.deleteConversationLocally(old);
-    final revision = prefs.cachedConversationsRevision;
-    expect(await home.fetchConversations(), isTrue);
-    for (var i = 0; i < 30 && revision == prefs.cachedConversationsRevision; i++) {
-      await Future<void>.value();
-    }
-    expect(prefs.cachedConversationsRevision, isNot(revision));
-    expect(home.conversations.map((r) => r.id), isNot(contains(old.id)));
-    reply.complete(true);
-    await deleting;
-    await home.undoDeletedConversation(old);
-    expect(sends, [keep.id]);
-    expect(prefs.cachedConversations.first.createdAt.toUtc(), server.createdAt);
-    final saved = await disk.getAll();
-    for (var boot = 0; boot < 2; boot++) {
-      expect(await _restart(saved), unorderedEquals(['old', 'fresh', ...others.map((r) => r.id)]));
-    }
-  });
-
-  for (final detail in [404, 402, 200, 503]) {
-    test('a lost DELETE reply uses one fresh detail read before restart (GET $detail)', () async {
-      Env.overrideApiBaseUrl('https://example.test/');
-      addTearDown(Env.clearApiBaseUrlOverride);
-      final calls = <String>[];
-      final home = provider()
-        ..conversationDeleteFetcherOverride = (id) => deleteConversationServer(id,
-            execution: ApiExecutionSeams(
-                auth: _AuthStub(),
-                headers: (req) async => req.headers,
-                transport: (req) async {
-                  calls.add('${req.method} ${Uri.parse(req.url).path}');
-                  if (req.method == 'DELETE') throw TimeoutException('reply lost');
-                  return http.Response('{}', detail);
-                }));
-      await home.deleteConversationLocally(old);
-      await home.deleteConversationOnServer(old.id);
-      expect(calls, ['DELETE /v1/conversations/old', 'GET /v1/conversations/old']);
-      final expected = unorderedEquals([if (detail != 404) 'old', 'keep']);
-      expect(home.conversations.map((r) => r.id), expected);
-      home.dispose();
-      expect(await _restart(await disk.getAll()), expected);
+  for (final outcome in ['Undo', 'older Undo', 'queued refusal', 'queued success']) {
+    test('interrupted save keeps unconfirmed rows across two restarts ($outcome)', () async {
+      final older = outcome == 'older Undo';
+      final queued = outcome.startsWith('queued');
+      final confirmed = outcome == 'queued success';
+      final reply = Completer<bool>();
+      final others = [for (var i = 0; i < 48; i++) _row('item$i')];
+      final accepted = _row('old', 2);
+      final server = _row('old', 23);
+      final page = [if (!older) server, keep, ...others, _row('fresh')];
+      await prefs.cacheConversations([accepted, keep, ...others]);
+      final sends = <String>[];
+      final home = ConversationProvider(
+        isSignedIn: () => true,
+        conversationListFetcher: () async => (items: page, ok: true),
+        dailySummariesChecker: () async => false,
+      )
+        ..conversations = [_row('old', 3), keep, ...others]
+        ..conversationDeleteFetcherOverride = (id) async {
+          sends.add(id);
+          return id == keep.id ? await reply.future : confirmed;
+        };
+      addTearDown(home.dispose);
+      await home.deleteConversationLocally(keep);
+      final deleting = home.deleteConversationOnServer(keep.id);
+      final swiped = home.conversations.first;
+      await home.deleteConversationLocally(swiped);
+      final next = queued ? home.deleteConversationOnServer(swiped.id) : null;
+      final revision = prefs.cachedConversationsRevision;
+      expect(await home.fetchConversations(), isTrue);
+      for (var i = 0; i < 30 && revision == prefs.cachedConversationsRevision; i++) {
+        await Future<void>.value();
+      }
+      expect(prefs.cachedConversationsRevision, isNot(revision));
+      expect(sends, [keep.id]);
+      expect(home.conversations.map((r) => r.id), isNot(contains(swiped.id)));
+      reply.complete(true);
+      await deleting;
+      if (next != null) {
+        await next;
+      } else {
+        await home.undoDeletedConversation(swiped);
+      }
+      expect(sends, [keep.id, if (queued) swiped.id]);
+      if (!confirmed) {
+        final saved = prefs.cachedConversations.singleWhere((row) => row.id == swiped.id);
+        expect(saved.createdAt.toUtc(), older ? accepted.createdAt : server.createdAt);
+      }
+      final saved = await disk.getAll();
+      for (var boot = 0; boot < 2; boot++) {
+        expect(await _restart(saved), unorderedEquals([if (!confirmed) 'old', 'fresh', ...others.map((r) => r.id)]));
+      }
     });
   }
 

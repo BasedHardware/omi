@@ -640,8 +640,8 @@ Duration conversationDeleteRetryDelay(http.Response response, DateTime Function(
   return delay;
 }
 
-/// Only a busy 409 can retry within [conversationDeleteRetryBudget]. A 204 or a
-/// fresh detail 404 after an ambiguous response confirms the conversation is gone.
+/// Only a 204 confirms deletion. The transport handles transient failures.
+/// A busy 409 waits for Retry-After within [conversationDeleteRetryBudget].
 Future<bool> deleteConversationServer(
   String conversationId, {
   bool Function()? canSend,
@@ -662,27 +662,11 @@ Future<bool> deleteConversationServer(
           url: '${Env.apiBaseUrl}v1/conversations/$conversationId?cascade=true',
           headers: {},
           method: 'DELETE',
-          retries: 0,
           canSend: current,
           execution: execution,
           body: '',
         ));
-    if (response == null || response.statusCode >= 500) {
-      // A DELETE-only test transport has no read peer. Never fall through to live HTTP.
-      if (send != null || !current()) return false;
-      // Do not share a read started before the delete. A locked detail (402) still exists.
-      final detail = await makeApiCall(
-        url: '${Env.apiBaseUrl}v1/conversations/$conversationId',
-        headers: conversationDetailHeaders(userOpen: false),
-        method: 'GET',
-        body: '',
-        shareGet: false,
-        retries: 0,
-        canSend: current,
-        execution: execution,
-      );
-      return current() && detail?.statusCode == 404;
-    }
+    if (response == null) return false;
     Logger.debug('deleteConversation: ${response.statusCode}');
     if (response.statusCode != 409) return response.statusCode == 204;
     final delay = conversationDeleteRetryDelay(response, clock);

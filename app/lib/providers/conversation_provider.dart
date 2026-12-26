@@ -1190,7 +1190,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           .map((conversation) => conversation.id)
           .toSet();
       final completedById = <String, ServerConversation>{
-        for (final conversation in _cachedRowsBeforePage(fetchedConversations, conversations))
+        for (final conversation in _cachedRowsBeforePage(fetchedConversations, _filterPendingDeletes(conversations)))
           if (!currentlyProcessingIds.contains(conversation.id)) conversation.id: conversation,
         for (final conversation in fetchedConversations)
           if (_isHomeListRow(conversation) && !currentlyProcessingIds.contains(conversation.id))
@@ -1239,18 +1239,17 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
       } else if (!hasActiveHomeFilter) {
         // The cache stands for the whole list: never save a folder, starred or one-day view as it.
         final cacheRows = List<ServerConversation>.of(conversations);
-        // A retry can outlive another swipe's Undo window. Keep the page's version
-        // separate from the display copy, and never include a delete already sent.
-        final undoable = <String, ServerConversation>{
-          if (_pendingDeletes.isNotEmpty)
-            for (final row in result.items)
-              if (isDeletePending(row.id) &&
-                  !row.deleted &&
-                  !row.isMergedDonor &&
-                  _isHomeListRow(row) &&
-                  !currentlyProcessingIds.contains(row.id))
-                row.id: _withHomeProcessingProjection(row),
-        };
+        // A committed swipe leaves the Undo map before its queued DELETE gets a turn.
+        // Keep server rows separate from the display copies until confirmation.
+        final hidden = memoriesToDelete.keys.toSet()..removeAll(currentlyProcessingIds);
+        final hiddenRows = <ServerConversation>[];
+        if (hidden.isNotEmpty) {
+          for (final row in result.items) {
+            if (hidden.remove(row.id) && !row.deleted && !row.isMergedDonor && _isHomeListRow(row)) {
+              hiddenRows.add(_withHomeProcessingProjection(row));
+            }
+          }
+        }
         final owner = SharedPreferencesUtil().uid;
         unawaited(_queueConversationPersistence(() async {
           if (generation != _sessionGeneration ||
@@ -1262,7 +1261,13 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           bool retained(ServerConversation row) => !_mergedAwayConversationIds.contains(row.id);
           await SharedPreferencesUtil().cacheConversations(
             cacheRows.where(retained).toList(),
-            undoableRows: undoable.values.where(retained).toList(),
+            hiddenRows: hiddenRows.where(retained).toList(),
+            olderRows: hidden.isEmpty
+                ? null
+                : (previous) => _cachedRowsBeforePage(
+                      fetchedConversations,
+                      previous.where((row) => hidden.contains(row.id) && retained(row)),
+                    ),
           );
         }).catchError((Object e) {
           Logger.debug('ConversationProvider: caching conversations failed: $e');
