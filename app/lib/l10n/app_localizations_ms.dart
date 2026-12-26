@@ -17887,6 +17887,21 @@ class AppLocalizationsMs extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Pemulihan tidak selesai';
 
   @override
+  String get summaryReadingTranscript => 'Membaca transkrip…';
+
+  @override
+  String get summaryGeneratingTitle => 'Menjana tajuk…';
+
+  @override
+  String get summarySafeToLeave => 'Berjalan di latar belakang · selamat untuk ditinggal';
+
+  @override
+  String get summaryStageTranscriptReady => 'Transkrip sedia';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Tajuk dan item tindakan';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Pelan percuma anda membuat transkripsi pada telefon anda. Naik taraf untuk mentranskrip dalam awan.';
 

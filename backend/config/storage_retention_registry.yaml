@@ -19,6 +19,7 @@
 schema_version: 1
 
 firestore_collections:
+  marketplace_drafts: {"retention_class": "user_data", "owner": "code", "notes": "Creator submissions retained until promotion, reversion, app deletion or account erasure (creator app holdbacks apply)"}
   users: {"retention_class": "user_data", "notes": "Canonical user accounts", "owner": "code"}
   conversations: {"retention_class": "user_data", "notes": "User conversations"}
   people: {"retention_class": "user_data", "notes": "User-defined speaker profiles"}
@@ -31,7 +32,7 @@ firestore_collections:
   photos: {"retention_class": "user_data", "notes": "User conversation photos"}
   files: {"retention_class": "user_data", "notes": "User attached files"}
   fcm_tokens: {"retention_class": "user_data", "notes": "User push notification tokens"}
-  deleted_conversations: {"retention_class": "internal_ttl:30d", "notes": "Soft-deleted conversation tombstones"}
+  deleted_conversations: {"retention_class": "user_data", "notes": "Soft-deleted conversation tombstones. Never expire: late uploads read them"}
   account_deletions: {"retention_class": "internal_ttl:90d", "notes": "Account deletion orchestration receipts", "owner": "code"}
   account_deletion_plugin_holdbacks: {"retention_class": "user_data", "notes": "Global fail-closed holdback list of preserved plugins_data document IDs (manifest + sha256-prefix shards); holds document IDs only, no user content or account ids", "owner": "none"}
   go_session_erase_gates: {"retention_class": "internal_ttl:1d", "notes": "Go session erase gate: deleted on release; expires after 20 s and the next cleanup of the owner replaces and deletes a leftover", "owner": "code"}

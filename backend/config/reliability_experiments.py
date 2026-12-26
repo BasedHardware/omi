@@ -51,6 +51,7 @@ STAGE_QUEUES_FLAG_KEY = 'stage_queues'
 FRESH_CLASS_FOR_NEW_AUDIO_FLAG_KEY = 'fresh_class_for_new_audio'
 DECLARED_UNSUPPORTED_LANGUAGE_ROUTE_FLAG_KEY = 'declared_unsupported_language_route'
 OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
+LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
 LEAN_BUILDER_PASS_FLAG_KEY = 'lean_builder_pass'
 OUTLINE_CONTEXT_ON_DEMAND_FLAG_KEY = 'outline_context_on_demand'
 TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY = 'tombstone_check_written_rows'
@@ -347,6 +348,11 @@ EXPERIMENTS = {
         'timing preview), newest first, within 128 rows and 256 KiB. The cache key is unchanged, so a stretch '
         'whose lines, prompt or context changed is outlined again as before. Off, a pass that is not partial '
         'writes only the outlines of the stretches it visited, as on main.'
+    ),
+    LATE_ROLLOVER_UPLOAD_FLAG_KEY: (
+        'Accept audio over an hour old that the phone still sends under the first session of a recording that silence '
+        'has split (utils/batch_pipeline/late_rollover.py), for accounts in Go custody. Only what no conversation holds '
+        'is transcribed, into a conversation of its own. Off, the upload is refused as before, with no added read.'
     ),
     LEAN_BUILDER_PASS_FLAG_KEY: (
         'The live builder pass (utils/conversations/v3/service.py reconcile, not on-open, not backfill) reads and '

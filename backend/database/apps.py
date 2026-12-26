@@ -1,25 +1,21 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, cast
 
-from google.api_core.exceptions import FailedPrecondition, NotFound
-from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud.firestore_v1.base_query import BaseCompositeFilter, FieldFilter
 from google.cloud.firestore_v1.field_path import FieldPath
 from google.cloud import firestore
 from google.cloud.firestore import ArrayUnion, ArrayRemove, transactional
 
-
-from pydantic import TypeAdapter, ValidationError
-
 from models.app import (
     App,
-    ChatTool,
     UsageHistoryType,
-    has_mcp_integration,
     is_persona,
     redact_app_credentials,
     sent_app_fields,
 )
+from . import marketplace_drafts
+from .account_deletion_marker import account_deletion_collection, account_deletion_firestore_client
+from .account_deletion_policy import account_deletion_marker_blocks_access
 from .cache import get_memory_cache, get_pubsub_manager
 from .apps_catalog_cache import (
     delete_public_approved_apps_cache,
@@ -35,11 +31,9 @@ from .redis_db import (
 from database.account_deletion_marker import (
     ACCOUNT_DELETION_COLLECTION,
     account_deletion_blocks_user_work,
-    account_deletion_firestore_client,
 )
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from ._client import data_plane_db, db, get_data_plane_firestore_client, get_firestore_client
-import json
 import logging
 import math
 import time
@@ -150,6 +144,36 @@ def get_app_by_id_db(app_id: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def active_creator_ids(owners: set[str]) -> set[str]:
+    """Batch fresh marker reads on the deletion data plane. Missing replies never grant access."""
+    client = account_deletion_firestore_client()
+    collection = account_deletion_collection(firestore_client=client)
+    ids = [uid for uid in owners if uid.strip()]
+    allowed: set[str] = set()
+    for start in range(0, len(ids), 100):
+        refs = [collection.document(uid) for uid in ids[start : start + 100]]
+        for doc in client.get_all(refs, field_paths=['wipe_status']):
+            if not account_deletion_marker_blocks_access(
+                marker_exists=doc.exists, raw_status=_typed_doc(doc).get('wipe_status')
+            ):
+                allowed.add(doc.id)
+    return allowed
+
+
+def current_app_records(app_ids: list[str]) -> list[dict[str, Any]]:
+    """Read current parents in discovery order. Firestore batch reads are unordered."""
+    if not app_ids:
+        return []
+    collection = db.collection(apps_collection)
+    records: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(app_ids), 100):
+        refs = [collection.document(key) for key in app_ids[start : start + 100]]
+        for doc in db.get_all(refs):
+            if doc.exists and (record := _typed_doc(doc)).get('id') == doc.id:
+                records[doc.id] = record
+    return [records[key] for key in app_ids if key in records]
+
+
 def get_audio_apps_count(app_ids: List[str]) -> int:
     if not app_ids or len(app_ids) == 0:
         return 0
@@ -168,16 +192,12 @@ def get_private_apps_db(uid: str) -> List[Dict[str, Any]]:
 def get_unapproved_public_apps_db(*, review_versions: bool = False) -> List[Dict[str, Any]]:
     filters = [FieldFilter('approved', '==', False), FieldFilter('private', '==', False)]
     public_apps = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters)).stream()
-    if review_versions:
-        return [
-            {
-                **_typed_doc(doc),
-                'id': doc.id,
-                'review_version': doc.update_time.rfc3339() if doc.update_time else None,
-            }
-            for doc in public_apps
-        ]
-    return [_typed_doc(doc) for doc in public_apps]
+    return marketplace_drafts.queue(get_firestore_client(), public_apps, review_versions)
+
+
+def resolve_marketplace_app(app: dict[str, Any], preview: bool) -> dict[str, Any] | None:
+    client = get_firestore_client() if preview and app.get('has_draft') else None
+    return marketplace_drafts.resolve(client, app, preview=preview)
 
 
 def get_public_approved_apps_db() -> List[Dict[str, Any]]:
@@ -282,8 +302,7 @@ def search_apps_db(
     enabled_app_ids: List[str] | None = None,
 ) -> List[Dict[str, Any]]:
     """
-    Optimized search function that applies filters at database level.
-    Uses smart filter ordering to minimize data fetched from Firestore.
+    Return fresh personal results or public discovery candidates for page selection.
 
     Note: Rating filter is NOT applied here as rating_avg is calculated from Redis,
     not stored in Firestore. Apply rating filter after fetching from DB.
@@ -300,82 +319,31 @@ def search_apps_db(
         List of app dictionaries matching the filters
     """
     filters: List[FieldFilter] = []
-    # Whether the primary read is the whole approved+public app set. That set is 3k+ documents and
-    # streaming it per request is what made `?q=` search a p50-13s / p90-30s endpoint in prod; the
-    # marketplace list path already serves the same documents from Redis, so read through it here too.
-    reads_public_set = False
-
-    # 1. Apply most restrictive filter first
     if my_apps:
         filters.append(FieldFilter('uid', '==', uid))
-
-    elif installed_apps:
-        if not enabled_app_ids or len(enabled_app_ids) == 0:
-            # User has no enabled apps
-            return []
-
-        if len(enabled_app_ids) > 30:
-            # Firestore 'in' limited to 30 items
-            # Query public approved apps first, then add user's own apps
-            reads_public_set = True
-        else:
-            # Query by specific IDs
-            filters.append(FieldFilter('id', 'in', enabled_app_ids))
-
-    else:
-        # Default: Public approved apps
-        reads_public_set = True
-
-    # 2. Add category filter
-    if category and not my_apps:  # Don't add if already filtering by my_apps
-        filters.append(FieldFilter('category', '==', category))
-
-    # 3. Add capability filter
-    if capability and not my_apps:
-        filters.append(FieldFilter('capabilities', 'array_contains', capability))
-
-    # Execute query with all filters
-    apps: List[Dict[str, Any]] = []
-    if reads_public_set:
-        # Shallow copies: callers annotate these records per user, and the cached set is shared.
-        apps = [dict(app) for app in get_public_approved_apps_cached_db()]
-    elif filters:
         query = db.collection(apps_collection).where(filter=BaseCompositeFilter(_AND_OP, filters))
         apps = [_typed_doc(doc) for doc in query.stream()]
+    elif installed_apps:
+        apps = current_app_records(enabled_app_ids or [])
+    else:
+        # Discovery only. The router authorizes and rebuilds matching records from current parents.
+        apps = [dict(app) for app in get_public_approved_apps_cached_db()]
 
-    # For installed_apps with > 30 enabled apps, we need to also fetch user's own apps
-    # because the main query only returns approved+public apps
-    if installed_apps and enabled_app_ids and len(enabled_app_ids) > 30:
-        enabled_set = set(enabled_app_ids)
-        # Filter to only enabled apps from the public approved set
-        apps = [app for app in apps if app.get('id') in enabled_set]
+    if installed_apps or my_apps:
+        apps = viewer_projections(apps, uid)
 
-        # Also fetch user's own enabled apps (which may be private or unapproved)
-        user_apps_filter = FieldFilter('uid', '==', uid)
-        user_apps_query = db.collection(apps_collection).where(filter=user_apps_filter)
-        user_apps = [_typed_doc(doc) for doc in user_apps_query.stream()]
-
-        # Add user's own enabled apps that aren't already in the list
-        existing_ids = {app.get('id') for app in apps}
-        for user_app in user_apps:
-            if user_app.get('id') in enabled_set and user_app.get('id') not in existing_ids:
-                apps.append(user_app)
-
-    # Post-filter category/capability whenever the primary read did not push them to Firestore
-    # (cached public-set reads, >30 installed_apps user_apps merge, and my_apps).
-    if reads_public_set or my_apps:
-        if category:
-            apps = [app for app in apps if app.get('category') == category]
-        if capability:
-            apps = [app for app in apps if capability in (app.get('capabilities') or [])]
-
-    if installed_apps and not my_apps:
-        apps = [
-            app
-            for app in apps
-            if app.get('uid') == uid or not has_mcp_integration(app) or (app.get('approved') and not app.get('private'))
-        ]
+    if category:
+        apps = [app for app in apps if app.get('category') == category]
+    if capability:
+        apps = [app for app in apps if capability in (app.get('capabilities') or [])]
     return apps
+
+
+def viewer_projections(apps: list[dict[str, Any]], uid: str) -> list[dict[str, Any]]:
+    preview_all = any(
+        a.get('uid') != uid and (a.get('has_draft') or a.get('private') or not a.get('approved')) for a in apps
+    ) and is_tester_db(uid)
+    return [view for app in apps if (view := resolve_marketplace_app(app, preview_all or app.get('uid') == uid))]
 
 
 # This returns public unapproved apps for a user
@@ -403,12 +371,16 @@ def get_apps_for_tester_db(uid: str) -> List[Dict[str, Any]]:
     return results
 
 
+def add_persona_to_db(data: Dict[str, Any]) -> None:
+    # Persona profiles have their own readers and publication lifecycle.
+    get_firestore_client().collection(apps_collection).document(data['id']).create(data)
+
+
 def add_app_to_db(app_data: Dict[str, Any]) -> None:
     app_id = app_data.get('id')
     if not app_id:
         raise ValueError("app_data must include 'id'")
-    app_ref = db.collection(apps_collection)
-    app_ref.add(app_data, app_id)
+    marketplace_drafts.save(get_firestore_client(), {'private': False, **app_data, 'approved': False}, creating=True)
 
 
 def upsert_app_to_db(app_data: Dict[str, Any]) -> None:
@@ -481,34 +453,6 @@ def set_mcp_code_verifier(app_id: str, code_verifier: str, *, firestore_client: 
     return _set_verifier(client.transaction())
 
 
-_CHAT_TOOL_LIST = TypeAdapter(List[ChatTool])
-
-
-def _tool_list_key(chat_tools: Any) -> str:
-    try:
-        normalized = _CHAT_TOOL_LIST.dump_python(_CHAT_TOOL_LIST.validate_python(chat_tools or []), mode='json')
-    except ValidationError:
-        normalized = chat_tools
-    return json.dumps(normalized, sort_keys=True, default=str)
-
-
-def _oauth_completion_status(current: Dict[str, Any], chat_tools: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Status fields an OAuth completion writes alongside the discovered tools."""
-    is_public = not current.get('private')
-    if (
-        is_public
-        and current.get('approved')
-        and _tool_list_key(current.get('chat_tools')) != _tool_list_key(chat_tools)
-    ):
-        # A reconnect replaced the reviewed tool surface of a public app.
-        return {'approved': False, 'status': 'under-review'}
-    if current.get('status') == 'pending_mcp_auth':
-        # Released clients use this status to detect that a private connection is ready.
-        # Marketplace approval is tracked separately by the approved flag.
-        return {'status': 'under-review' if is_public and not current.get('approved') else 'approved'}
-    return {}
-
-
 def complete_mcp_oauth_authorization(
     app_id: str,
     uid: str,
@@ -540,20 +484,14 @@ def complete_mcp_oauth_authorization(
             return False
         if is_creator_deletion_blocked_for_write(current.get('uid'), client=client, transaction=transaction):
             return False
-        updates: Dict[str, Any] = {
-            'external_integration': {
-                **integration,
-                'mcp_server_url': server_url,
-                'mcp_oauth_tokens': oauth_tokens,
-                'mcp_sign_in_required': False,
-            },
-            'chat_tools': chat_tools,
-        }
-        updates.update(_oauth_completion_status(current, chat_tools))
-        transaction.update(app_ref, updates)
-        return True
+        return marketplace_drafts.stage_connection(
+            transaction, client, app_ref, current, server_url, oauth_tokens, chat_tools
+        )
 
-    return _complete(client.transaction())
+    committed = _complete(client.transaction())
+    if committed:
+        marketplace_drafts.invalidate_owner(uid)
+    return committed
 
 
 def _positive_finite_number(value: Any) -> Optional[float]:
@@ -641,22 +579,19 @@ def update_app_in_db(app_data: Dict[str, Any]) -> None:
     app_id = app_data.get('id')
     if not app_id:
         raise ValueError("app_data must include 'id'")
-    app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.update(sent_app_fields(app_data))
+    marketplace_drafts.save(get_firestore_client(), sent_app_fields(app_data))
 
 
 def delete_app_from_db(app_id: str) -> None:
-    app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.delete()
+    client = get_firestore_client()
+    batch = client.batch()
+    batch.delete(client.collection(apps_collection).document(app_id))
+    batch.delete(client.collection('marketplace_drafts').document(app_id))
+    batch.commit()
 
 
 def update_app_visibility_in_db(app_id: str, private: bool) -> None:
-    app_ref = db.collection(apps_collection).document(app_id)
-    # Update in place: re-minting the document id orphans everything keyed on the
-    # old id — reviews, api_keys, usage history, per-user installed entries, and
-    # the Redis reviews mirror — because Firestore does not cascade. The
-    # '-private' suffix staying in a now-public app's id is cosmetic.
-    app_ref.update({'private': private})
+    update_app_in_db({'id': app_id, 'private': private})
 
 
 def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str, Any]]:
@@ -669,7 +604,7 @@ def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str
         if not snapshot.exists:
             return None
         app = _typed_doc(snapshot)
-        if is_creator_deletion_blocked_for_write(app.get('uid'), client=client, transaction=tx):
+        if app.get('has_draft') or is_creator_deletion_blocked_for_write(app.get('uid'), client=client, transaction=tx):
             return None
         tx.update(ref, {'approved': approved, 'status': 'approved' if approved else 'rejected'})
         return app
@@ -679,34 +614,7 @@ def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str
 
 def apply_versioned_app_review(app_id: str, uid: str, approved: bool, review_version: str) -> Optional[str]:
     """Update the exact public submission reviewed and return its name for notification."""
-    try:
-        version = DatetimeWithNanoseconds.from_rfc3339(review_version)
-    except ValueError:
-        return None
-    client = get_firestore_client()
-    ref = client.collection(apps_collection).document(app_id)
-    snapshot = ref.get()
-    app = _typed_doc(snapshot)
-    if (
-        snapshot.update_time is None
-        or snapshot.update_time.rfc3339() != review_version
-        or app.get('status') != 'under-review'
-        or app.get('approved') is not False
-        or app.get('private') is not False
-        or app.get('uid') != uid
-        or not isinstance(app.get('name'), str)
-    ):
-        return None
-    if is_creator_deletion_blocked_for_write(uid, client=client):
-        return None
-    try:
-        ref.update(
-            {'approved': approved, 'status': 'approved' if approved else 'rejected'},
-            option=client.write_option(last_update_time=version),
-        )
-    except (FailedPrecondition, NotFound):
-        return None
-    return app['name']
+    return marketplace_drafts.moderate(get_firestore_client(), app_id, uid, approved, review_version)
 
 
 def get_app_usage_history_db(app_id: str) -> List[Dict[str, Any]]:
