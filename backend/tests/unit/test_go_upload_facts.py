@@ -3,6 +3,7 @@
 import asyncio
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 import time
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ import pytest
 from config.enrichment import max_age_hours
 from database import conversation_terminal_title
 from utils.batch_pipeline import go_session
-from utils.conversations import home_step, summary_delivery
+from utils.conversations import historical_batch, historical_projection, home_step, summary_delivery
 
 UID = 'synthetic-owner'
 # session.go summaryRepairWindow
@@ -66,6 +67,26 @@ def test_home_keeps_a_completed_go_upload_that_waits_for_its_summary():
     assert home_step.classify(_first_text(now, summary_due_at=None)) == home_step.NOISE
     written = _first_text(now, summary_completed_at=datetime.now(timezone.utc), summary_output_present=True)
     assert home_step.classify(written) == home_step.READY
+
+
+def test_an_old_go_upload_keeps_its_speech_on_home_and_offers_the_summary():
+    """batchconv session_placeholder_test.go checks that workerd stores this row."""
+    now = time.time()
+    captured = datetime.fromtimestamp(now - GO_DUE_SECONDS - 60, timezone.utc)
+    clocks = {'created_at': captured, 'started_at': captured, 'finished_at': captured}
+    owed = _first_text(now, **clocks)
+    # The age gate counts from the capture, so a debt on an old upload is dead on arrival.
+    assert summary_delivery.repair_window_closed(owed, now=now) and home_step.classify(owed) == home_step.NOISE
+
+    stamps = json.loads((Path(__file__).parents[1] / 'fixtures/go_old_upload_row.json').read_text())
+    python_row = _first_text(now, **clocks)
+    python_row['structured'] = {**python_row['structured'], 'title': ''}
+    historical_batch.stamp_batch(python_row)
+    stored = {**python_row, 'title_provenance': python_row['structured']['title_provenance']}
+    assert {field: stored.get(field) for field in stamps} == stamps
+    assert python_row['structured']['title'] == 'We agreed to ship the report on Friday morning.'
+    assert home_step.classify(python_row) == home_step.READY
+    assert historical_projection.summary_on_open(python_row)
 
 
 def test_the_repair_never_reaches_a_go_upload_still_waiting():

@@ -18,9 +18,6 @@ const (
 	ClientClaim
 )
 
-// ClientTexts lists every ClientText.
-func ClientTexts() []ClientText { return []ClientText{ClientBarrier, ClientClaim} }
-
 // ClassifyClientText follows receiver.py:_handle_text: a JSON object whose "type" is the
 // string "capture_evidence_frame" is a claim on the next frame. A claim too long for its
 // LEP1 field is a barrier instead, and Python pairs it as it does today. So is text that
