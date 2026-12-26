@@ -468,6 +468,17 @@ def test_a_page_of_untrusted_times_reads_the_account_once(store, monkeypatch, de
     assert len(media_disclosure.visible_cards(UID, rows, owner=True)) == 20 and len(reads) == 1
 
 
+def test_a_page_compares_each_card_with_the_pairing_of_its_own_device(store, monkeypatch):
+    paired = dict(early=AT, late=_at(10**6))
+    monkeypatch.setattr(
+        media_disclosure.pairing, 'resolve_pairing_anchor', lambda uid, *, device_key, **kwargs: paired[device_key]
+    )
+    times = dict(started_at=AT, finished_at=_at(10), capture_time_trust='untrusted', v3_derived=True)
+    rows = [dict(times, id=f'{device}{i}', client_device_id=device) for i in range(2) for device in paired]
+    shown = media_disclosure.visible_cards(UID, rows, owner=True)
+    assert [card['id'] for card in shown] == ['early0', 'early1']
+
+
 @every
 def test_card_with_no_words_left_is_absent(store, read, name):
     """The list needs the lines of a card that a deletion touches to learn this."""
