@@ -999,7 +999,9 @@ extension SiriIntentServiceTests {
     SiriDonations.donate { await donations.delete("held back") }
     await donations.waitForRequest()
     let system = IndexDeletions()
-    let first = Task { await SiriDonations.wipe { await system.delete("\($0)") } }
+    let first = Task {
+      await SiriDonations.wipe(waitingForDonation: .seconds(3600)) { await system.delete("\($0)") }
+    }
     let end = ContinuousClock.now + .seconds(60)
     while SiriDonations.eligible("task"), ContinuousClock.now < end { await Task.yield() }
     let early = await system.requested
