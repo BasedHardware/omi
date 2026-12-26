@@ -112,7 +112,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	ambientText := newAmbientText(registry)
-	writer := batchconv.SessionWriter{Docs: docs, CheckJournal: sessionstore.CheckJournal, Codec: codec, Clock: clock.System{},
+	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
 		PartsEnabled:       s.parts.admits,
@@ -134,9 +134,6 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
-	if s.namespace == "batch_pipeline_prod" {
-		edge.journalBucket = s.bucket
-	}
 	edge.mount(mux)
 	mux.Handle(batchComputePath, compute.routes())
 	privacyAuth := batchComputeEndpoint{

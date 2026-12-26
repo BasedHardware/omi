@@ -467,12 +467,10 @@ NOT_UNDER_USERS = frozenset(
     {
         'assignments',  # experiments
         'attempts',  # processing attention
-        'batch_inputs',  # pendant journal
         'chat_agent_turns',  # usage rows
         'cost_events',  # LLM gateway accounting
         'delivery_chats',
         'dirty',  # dream scheduler
-        'epochs',  # pendant journal
         'history',  # rollout cohorts
         'inbound',
         'inbound_chat_heads',
@@ -487,8 +485,6 @@ NOT_UNDER_USERS = frozenset(
         'operational_hold_releases',
         'operations',
         'pages',
-        'pendant_journal_prior_attempts',
-        'pendant_journal_work',
         'quota',
         'receipts',
         'record_custody_recoveries',

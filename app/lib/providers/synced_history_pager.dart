@@ -6,52 +6,16 @@
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/pages/conversations/offline_recordings.dart';
-import 'package:omi/services/wals/storage_clear.dart';
+import 'package:omi/services/wals/wal_history_summary.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 
 import 'package:omi/utils/logger.dart';
 
-/// Rows the single-file Offline Sync page lists as synced or failed (its derived views' rules).
-bool walListedSynced(Wal w) =>
-    w.status == WalStatus.synced || (w.status == WalStatus.uploaded && w.serverHeld && !w.isSyncing);
-bool walListedFailed(Wal w) =>
-    w.status == WalStatus.corrupted ||
-    w.status == WalStatus.outsideRecoveryWindow ||
-    w.status == WalStatus.unsupportedAudio;
+export 'package:omi/services/wals/wal_history_summary.dart';
 
 /// Rows the multi-file Offline Sync page lists under Synced.
 bool walDisplaySynced(Wal w) => w.syncDisplayState == WalSyncDisplayState.synced;
-
-/// Totals of every cold row, computed off the UI isolate.
-class ColdHistorySummary {
-  const ColdHistorySummary({
-    required this.rows,
-    required this.syncedRows,
-    required this.syncedGroups,
-    required this.failedGroups,
-    required this.amounts,
-  });
-  final int rows;
-  final int syncedRows;
-  final int syncedGroups;
-  final int failedGroups;
-  final StorageAmounts amounts;
-}
-
-/// Runs in a background isolate over every cold row of the session.
-ColdHistorySummary summarizeColdHistory(List<Wal> rows) {
-  final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-  final newest = List.of(rows)..sort((a, b) => b.timerStart.compareTo(a.timerStart));
-  final synced = newest.where(walListedSynced).toList();
-  return ColdHistorySummary(
-    rows: rows.length,
-    syncedRows: synced.length,
-    syncedGroups: groupOfflineRecordings(synced, nowSeconds: now).length,
-    failedGroups: groupOfflineRecordings(newest.where(walListedFailed).toList(), nowSeconds: now).length,
-    amounts: StorageAmounts.of(rows),
-  );
-}
 
 class SyncedHistoryPager {
   SyncedHistoryPager(this._onChanged);
@@ -129,7 +93,7 @@ class SyncedHistoryPager {
     if (source == null) return;
     _summaryGeneration = generation;
     try {
-      final summary = await source.coldHistorySummary(summarizeColdHistory);
+      final summary = await source.coldHistorySummary();
       if (generation != _generation) return;
       _summary = summary;
       revision++;

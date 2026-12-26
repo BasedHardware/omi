@@ -354,6 +354,18 @@ class OmiGlassConnection extends DeviceConnection {
     }
   }
 
+  /// The firmware version the glasses report now, or null when it could not be read.
+  Future<String?> readFirmwareRevision() async {
+    try {
+      final data = await transport.readCharacteristic(deviceInformationServiceUuid, firmwareRevisionCharacteristicUuid);
+      final version = String.fromCharCodes(data).trim();
+      return version.isEmpty ? null : version;
+    } catch (e) {
+      Logger.debug('OmiGlassConnection: Error reading the firmware version: $e');
+      return null;
+    }
+  }
+
   /// Get current OTA status
   Future<OmiGlassOtaStatus?> getOtaStatus() async {
     try {
@@ -378,6 +390,7 @@ class OmiGlassConnection extends DeviceConnection {
     void Function(dynamic error)? onStreamError,
   }) async {
     try {
+      await _otaStatusSubscription?.cancel();
       final stream = transport.getCharacteristicStream(omiGlassOtaServiceUuid, omiGlassOtaDataCharacteristicUuid);
 
       _otaStatusSubscription = stream.listen(

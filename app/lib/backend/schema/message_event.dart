@@ -87,7 +87,6 @@ class MessageServiceStatusEvent extends MessageEvent {
   final String? provider;
   final bool? retryable;
   final String? reason;
-  final Object? pendantJournal;
   final bool mobileStandardBatch;
 
   /// Mobile local-preview lane: the phone renders its own on-device preview and
@@ -107,7 +106,6 @@ class MessageServiceStatusEvent extends MessageEvent {
     this.provider,
     this.retryable,
     this.reason,
-    this.pendantJournal,
     this.mobileStandardBatch = false,
     this.liveWordsFallback = false,
     this.localPreview = false,
@@ -122,7 +120,6 @@ class MessageServiceStatusEvent extends MessageEvent {
       provider: json['provider'] as String?,
       retryable: json['retryable'] as bool?,
       reason: json['reason'] as String?,
-      pendantJournal: json['pendant_journal'],
       mobileStandardBatch: json['mobile_standard_batch'] == true,
       liveWordsFallback: json['live_words_fallback'] == true,
       localPreview: json['mobile_standard_batch'] == true && json['local_preview'] == true,

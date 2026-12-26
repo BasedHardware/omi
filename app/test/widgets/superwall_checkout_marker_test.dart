@@ -1,6 +1,8 @@
 // `superwall_paywall` on POST /v1/payments/checkout-session: true only for a checkout a Superwall
 // paywall started (its purchase controller on iOS, its custom buy actions on Android), false from
 // every other opener. The Checkout session that purchase opened goes with its transaction id.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -31,12 +33,13 @@ const _offer = PaywallOffer(
 /// Records what each checkout request said and answers with a Stripe Checkout session.
 class _Usage extends UsageProvider {
   final markers = <bool>[];
+  bool catalogLoads = true;
 
   @override
   Future<void> fetchSubscription({bool fresh = false}) async {}
 
   @override
-  Future<void> loadAvailablePlans() async {}
+  Future<void> loadAvailablePlans() => catalogLoads ? Future.value() : Completer<void>().future;
 
   @override
   Future<Map<String, dynamic>?> createUserCheckoutSession({
@@ -239,6 +242,41 @@ void main() {
         expect(paywall, findsOneWidget);
       }
       expect(usage.markers, [true, true]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'iOS keeps the first paywall onstage under the decline paywall the reader closes',
+    (tester) async {
+      final placements = <String>[];
+      SuperwallService.wouldPresentForTesting = (placement) {
+        placements.add(placement);
+        return true;
+      };
+      addTearDown(() => SuperwallService.wouldPresentForTesting = null);
+      // The decline page stays on its spinner: its own Superwall view is native.
+      final usage = _usage()..catalogLoads = false;
+      await _pumpSuperwallPage(tester, usage);
+      final paywall = find.text('superwall paywall');
+      final first = tester.element(paywall);
+      final purchase = SuperwallPurchases.purchase(SuperwallPurchases.yearlyProduct);
+      await _settle(tester);
+      await finishCheckout(tester, 'cancel');
+      expect(await purchase, isA<sw.PurchaseResultCancelled>());
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(placements, [SuperwallService.checkoutAbandonedPlacement]);
+      final pages = find.byType(SuperwallPaywallPage);
+      // Offstage would drop the first page from this finder, and Superwall would load it again.
+      expect(pages, findsNWidgets(2));
+      expect(ModalRoute.of(tester.element(pages.last))!.opaque, isFalse);
+      expect(paywall.hitTestable(), findsNothing);
+
+      Navigator.of(tester.element(pages.last)).pop(false);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 9));
+      expect(tester.element(paywall), same(first));
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );

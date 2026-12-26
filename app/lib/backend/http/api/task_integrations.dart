@@ -98,7 +98,8 @@ Future<bool> deleteTaskIntegration(String appKey) async {
 
   if (response == null) return false;
 
-  if (response.statusCode == 204 || response.statusCode == 200) {
+  // 404: it is already gone.
+  if (const {200, 204, 404}.contains(response.statusCode)) {
     return true;
   } else {
     Logger.debug('deleteTaskIntegration error ${response.statusCode}');

@@ -99,6 +99,17 @@ class _QuietCapture extends CaptureProvider {
   bool get pendantReconnectInFlight => false;
 }
 
+/// A phone-mic recording with nothing transcribed yet.
+class _PhoneCapture extends _QuietCapture {
+  bool paused = true;
+  @override
+  String? get liveCaptureSource => 'phone';
+  @override
+  bool get pendantCaptureVerified => true;
+  @override
+  bool get isPaused => paused;
+}
+
 CaptureProvider _hermeticCapture() {
   return CaptureProvider(
     walService: _WalService(),
@@ -380,5 +391,22 @@ void main() {
 
     expect(find.textContaining('a transcript will appear here'), findsOneWidget);
     expect(find.textContaining('recording continues on device'), findsNothing);
+  });
+
+  testWidgets('a paused recording with no lines says it is paused, then listens again on Resume', (tester) async {
+    final capture = _PhoneCapture();
+    addTearDown(capture.dispose);
+    capture.updateRecordingState(RecordingState.pause);
+
+    await _pumpCapturingPage(tester, capture: capture, connectivity: _StubConnectivityProvider(true));
+    expect(find.text('Recording paused'), findsOneWidget);
+    expect(find.textContaining('a transcript will appear here'), findsNothing);
+
+    capture.paused = false;
+    capture.updateRecordingState(RecordingState.record);
+    await tester.pump();
+    expect(find.text('Recording paused'), findsNothing);
+    expect(find.textContaining('a transcript will appear here'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }
