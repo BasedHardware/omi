@@ -1497,8 +1497,8 @@ class SharedPreferencesUtil {
   /// never lands over a newer write or a sign-out clear.
   static int _cachedConversationsGeneration = 0;
 
-  /// Bumped only by a save of the whole list. A save whose generation passed without a newer save
-  /// met a confirmed delete.
+  /// A whole-list save or display clear supersedes an older save. A confirmed deletion only
+  /// changes the generation, so the running save retries without that row.
   static int _cachedConversationsSave = 0;
   // Clear/init invalidate reads even while their asynchronous cleanup is still
   // running. Ordinary cache refreshes may instead retry the latest snapshot.
@@ -1642,13 +1642,9 @@ class SharedPreferencesUtil {
         threshold: cachedConversationsBackgroundEncodeThreshold,
       );
       if (!current()) continue;
-      // Remove the old account's stamp before replacing the shared rows. If the app stops after
-      // this point, the rows are unowned and cannot be painted by either account.
-      if (cachedConversationsOwner.isNotEmpty) {
-        if (!await remove(_cachedConversationsOwnerKey) || cachedConversationsOwner.isNotEmpty) {
-          return;
-        }
-      }
+      // A refused clear can leave the old stamp on disk even when the plugin's map is empty.
+      // Only replace rows after storage acknowledges removing the stamp.
+      if (!await remove(_cachedConversationsOwnerKey) || cachedConversationsOwner.isNotEmpty) return;
       if (!current()) continue;
       final saved = await saveStringList('cachedConversations', encoded);
       if (!current()) continue;
@@ -1933,7 +1929,11 @@ class SharedPreferencesUtil {
   void clearAccountDisplayData(String ownerUid) {
     _scopeLegacyUserData(ownerUid);
     _conversationCacheReadSession++;
-    cachedConversations = <ServerConversation>[];
+    _cachedConversationsGeneration++;
+    _cachedConversationsSave++;
+    // The incoming uid may already be installed. Never stamp a clear, even if the rows fail to clear.
+    unawaited(remove(_cachedConversationsOwnerKey));
+    unawaited(saveStringList('cachedConversations', const []));
     cachedMessages = <ServerMessage>[];
     cachedPeople = <Person>[];
     cachedPeopleStatsTruncated = false;
@@ -1951,7 +1951,6 @@ class SharedPreferencesUtil {
     _preferences?.remove('cachedMemories');
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey('cachedMemories', ownerUid));
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey(_yourDaysCacheKey, ownerUid));
-    _preferences?.remove(_cachedConversationsOwnerKey);
   }
 
   static const String _yourDaysCacheKey = 'yourDaysCache';

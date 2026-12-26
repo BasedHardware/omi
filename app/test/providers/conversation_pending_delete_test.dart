@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -12,6 +13,26 @@ import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/ui/feedback/omi_feedback.dart';
 import 'package:omi/utils/conversation_cache_encode.dart';
+
+class _FailedRestoreStore extends InMemorySharedPreferencesStore {
+  _FailedRestoreStore()
+      : super.withData({
+          'flutter.uid': 'fixture-owner',
+          'flutter.cachedConversationsOwner': 'fixture-owner',
+          'flutter.cachedConversations': encodeConversationCacheSnapshot([_conversation('keep')]),
+        });
+
+  bool attempted = false;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    if (key == 'flutter.cachedConversations') {
+      attempted = true;
+      throw StateError('Storage unavailable');
+    }
+    return super.setValue(type, key, value);
+  }
+}
 
 class _SiriUndoHost extends SiriIndexApi {
   List<SiriConversation> restored = [];
@@ -159,6 +180,84 @@ void main() {
       expect(provider.memoriesToDelete, isEmpty);
     });
   }
+
+  for (final undo in [false, true]) {
+    test(
+        'a refresh during a pending delete keeps its new rows and restores the missing row after ${undo ? "Undo" : "refusal"}',
+        () async {
+      final prefs = SharedPreferencesUtil();
+      final a = _conversation('a');
+      final fresh = _conversation('fresh');
+      await prefs.cacheConversations([a, _conversation('stale')]);
+      final provider = makeProvider([a, fresh]);
+      final response = Completer<bool>();
+      provider.conversationDeleteFetcherOverride = (_) => response.future;
+      await provider.deleteConversationLocally(a);
+      final deletion = undo ? null : provider.deleteConversationOnServer(a.id);
+      await provider.fetchConversations();
+      expect(provider.conversations.map((row) => row.id), ['fresh']);
+      if (undo) {
+        await provider.undoDeletedConversation(a);
+      } else {
+        response.complete(false);
+        await deletion;
+      }
+
+      final disk = await SharedPreferencesStorePlatform.instance.getAll();
+      SharedPreferences.setMockInitialValues(disk);
+      await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+      final home = makeProvider([]);
+      expect(await home.showCachedConversations(), isTrue);
+      expect(home.conversations.map((row) => row.id), unorderedEquals(['a', 'fresh']));
+    });
+
+    test('a pending delete cannot restore into a new session after ${undo ? "Undo" : "refusal"}', () async {
+      final prefs = SharedPreferencesUtil();
+      final a = _conversation('a');
+      final provider = makeProvider([a]);
+      final response = Completer<bool>();
+      provider.conversationDeleteFetcherOverride = (_) => response.future;
+      await provider.deleteConversationLocally(a);
+      final deletion = undo ? null : provider.deleteConversationOnServer(a.id);
+      prefs.clearUserDisplayCache();
+      prefs.uid = 'fixture-owner';
+      await prefs.cacheConversations([_conversation('replacement')]);
+      if (undo) {
+        await provider.undoDeletedConversation(a);
+      } else {
+        response.complete(false);
+        await deletion;
+      }
+      expect(provider.conversations, isEmpty);
+      expect(prefs.cachedConversations.map((row) => row.id), ['replacement']);
+    });
+  }
+
+  test('a cache error does not hide the restored row or suppress delete failure feedback', () async {
+    final store = _FailedRestoreStore();
+    SharedPreferences.setMockInitialValues({});
+    SharedPreferencesStorePlatform.instance = store;
+    await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+    final a = _conversation('a');
+    final provider = makeProvider([a])..conversationDeleteFetcherOverride = (_) async => false;
+    var failures = 0;
+    await provider.deleteConversationLocally(a, onFailure: () => failures++);
+    await provider.deleteConversationOnServer(a.id);
+    expect(store.attempted, isTrue);
+    expect(provider.conversations.single.id, 'a');
+    expect(failures, 1);
+  });
+
+  test('Undo keeps a newer saved copy of the same conversation', () async {
+    final old = _conversation('a');
+    final provider = makeProvider([old]);
+    await provider.deleteConversationLocally(old);
+    final newer = _conversation('a')..structured.title = 'Edited';
+    final prefs = SharedPreferencesUtil();
+    await prefs.cacheConversations([newer, _conversation('other')]);
+    await provider.undoDeletedConversation(old);
+    expect(prefs.cachedConversations.map((row) => row.structured.title), ['Edited', 'Title other']);
+  });
 
   test('a failed server delete puts the row back in active search results', () async {
     final a = _conversation('a');

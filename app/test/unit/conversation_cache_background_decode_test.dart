@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 
 ServerConversation _conversation(String id, {int segments = 0}) => ServerConversation(
@@ -49,6 +50,40 @@ class _RejectingConversationCache extends InMemorySharedPreferencesStore {
     }
     return super.setValue(valueType, key, value);
   }
+}
+
+// Replay the persisted state after each operation, independent of the plugin's optimistic map.
+class _SwitchStore extends InMemorySharedPreferencesStore {
+  _SwitchStore(this.reject)
+      : super.withData({
+          'flutter.uid': 'A',
+          owner: 'A',
+          rows: [jsonEncode(_conversation('A-old').toJson())],
+        });
+
+  static const owner = 'flutter.cachedConversationsOwner';
+  static const rows = 'flutter.cachedConversations';
+  final Set<String> reject;
+  final states = <(String, Map<String, Object>)>[];
+  Future<void> tail = Future.value();
+
+  Future<bool> _write(String key, Future<bool> Function() write) {
+    final next = tail.then((_) async {
+      final saved = !reject.contains(key) && await write();
+      states.add((key, await getAll()));
+      return saved;
+    });
+    tail = next.then((_) {});
+    return next;
+  }
+
+  @override
+  Future<bool> remove(String key) => key == owner ? _write(key, () => super.remove(key)) : super.remove(key);
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) => key == owner || key == rows
+      ? _write(key, () => super.setValue(type, key, value))
+      : super.setValue(type, key, value);
 }
 
 class _DelayedConversationCache extends InMemorySharedPreferencesStore {
@@ -161,6 +196,67 @@ void main() {
     final pending = prefs.loadCachedConversations();
     prefs.cachedConversations = [_conversation('new')];
     expect((await pending).map((row) => row.id), ['new']);
+  });
+
+  for (final rejected in [
+    <String>{},
+    {_SwitchStore.owner},
+    {_SwitchStore.rows},
+    {_SwitchStore.owner, _SwitchStore.rows}
+  ]) {
+    test('switch never assigns the previous list to the new account, refused: $rejected', () async {
+      final store = _SwitchStore(rejected);
+      SharedPreferences.setMockInitialValues({});
+      SharedPreferencesStorePlatform.instance = store;
+      await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+      final prefs = SharedPreferencesUtil();
+      final saving = prefs.cacheConversations([_conversation('A-new')]);
+      prefs.uid = 'B';
+      prefs.clearAccountDisplayData('A');
+      await saving;
+      await store.tail;
+
+      expect(store.states.map((s) => s.$1), [_SwitchStore.owner, _SwitchStore.rows]);
+      for (final (_, disk) in store.states) {
+        expect(disk[_SwitchStore.owner], isNot('B'));
+        SharedPreferences.setMockInitialValues(disk);
+        await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+        expect(prefs.uid, 'B');
+        final home = ConversationProvider(isSignedIn: () => true);
+        addTearDown(home.dispose);
+        expect(await home.showCachedConversations(), isFalse);
+        expect(home.conversations, isEmpty);
+      }
+      final last = store.states.last.$2;
+      expect(last[_SwitchStore.owner], rejected.contains(_SwitchStore.owner) ? 'A' : null);
+      expect(last[_SwitchStore.rows], rejected.contains(_SwitchStore.rows) ? hasLength(1) : isEmpty);
+    });
+  }
+
+  test('a refused stamp removal still blocks the next account from writing under the old stamp', () async {
+    final store = _SwitchStore({_SwitchStore.owner});
+    SharedPreferences.setMockInitialValues({});
+    SharedPreferencesStorePlatform.instance = store;
+    await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+    final prefs = SharedPreferencesUtil()..uid = 'B';
+    prefs.clearAccountDisplayData('A');
+    await store.tail;
+    await prefs.cacheConversations([_conversation('B-new')]);
+    final disk = await store.getAll();
+    expect(disk[_SwitchStore.owner], 'A');
+    expect(disk[_SwitchStore.rows], isEmpty);
+  });
+
+  test('a rejected replacement cannot publish the incoming owner over old rows', () async {
+    final store = _SwitchStore({_SwitchStore.rows});
+    SharedPreferences.setMockInitialValues({});
+    SharedPreferencesStorePlatform.instance = store;
+    await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+    final prefs = SharedPreferencesUtil()..uid = 'B';
+    await prefs.cacheConversations([_conversation('B-new')]);
+    final disk = await store.getAll();
+    expect(disk[_SwitchStore.owner], isNull);
+    expect(jsonDecode((disk[_SwitchStore.rows] as List).single)['id'], 'A-old');
   });
 
   test('display clear invalidates an admitted decode', () async {
@@ -351,6 +447,16 @@ void main() {
       expect(await afterRestart(store), ['new', 'old']);
     });
 
+    test('a second asynchronous save wins during the first save ($step)', () async {
+      Future<void> replace(SharedPreferencesUtil prefs) =>
+          prefs.cacheConversations([_conversation('newest'), _conversation('deleted')]);
+      final (prefs, store) = await open(replace);
+      final first = prefs.cacheConversations(fetched);
+      if (step == 'encoding') await replace(prefs);
+      await first;
+      expect(await afterRestart(store), ['newest', 'deleted']);
+    });
+
     test('a newer save or a sign-out still ends a save that met a delete ($step)', () async {
       Future<void> replace(SharedPreferencesUtil prefs) async {
         unawaited(prefs.recordConfirmedConversationDelete('deleted'));
@@ -372,6 +478,9 @@ void main() {
       save = prefs.cacheConversations(fetched);
       if (step == 'encoding') await signOut(prefs);
       await save;
+      final disk = await store.getAll();
+      expect(disk['flutter.cachedConversations'], isEmpty);
+      expect(disk['flutter.cachedConversationsOwner'], isNull);
       expect(await afterRestart(store), isEmpty);
     });
   }

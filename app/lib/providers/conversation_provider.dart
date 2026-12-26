@@ -1880,7 +1880,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
   /// [pendingDeleteWindow] so Undo can restore them, then kept as tombstones through the in-flight
   /// request so a concurrent refresh cannot reinsert them.
   Map<String, ServerConversation> memoriesToDelete = {};
-  final Map<String, ({Timer timer, VoidCallback? onFailure})> _pendingDeletes = {};
+  final Map<String, ({Timer timer, VoidCallback? onFailure, int cacheSession})> _pendingDeletes = {};
   static final _confirmedDeletes = StreamController<String>.broadcast();
   late final StreamSubscription<String> _confirmedDeleteSubscription;
 
@@ -1915,6 +1915,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     SiriIntegration.current.queueDelete('conversation', conversation.id);
     _pendingDeletes.remove(conversation.id)?.timer.cancel();
     _pendingDeletes[conversation.id] = (
+      cacheSession: SharedPreferencesUtil().conversationCacheSession,
       timer: Timer(pendingDeleteWindow, () => commitPendingDelete(conversation.id)),
       onFailure: onFailure,
     );
@@ -1951,7 +1952,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final generation = _sessionGeneration;
     final prefs = SharedPreferencesUtil();
     final owner = prefs.uid;
-    final cacheSession = prefs.conversationCacheSession;
+    final cacheSession = pending?.cacheSession ?? prefs.conversationCacheSession;
+    if (cacheSession != prefs.conversationCacheSession) return;
     bool ownsCache() =>
         (generation == _sessionGeneration || generation == _disposedSessionGeneration) &&
         _isSignedIn() &&
@@ -1967,7 +1969,7 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
               Future.value(false))
           : _inServerDeleteTurn(() async {
               // A queued delete must not go out under a different account.
-              if (!_isSignedIn() || prefs.uid != owner) return false;
+              if (!ownsCache()) return false;
               return conversationDeleteFetcherOverride?.call(conversationId) ??
                   deleteConversationServer(conversationId);
             }));
@@ -1980,14 +1982,9 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (!succeeded) {
       final deleted = memoriesToDelete[conversationId];
       if (deleted != null) {
-        if (current()) {
-          await _restoreDeletedConversation(deleted);
-        } else {
-          await _restoreSiriAfterOptimisticDelete(deleted);
-        }
+        await _restoreDeletedConversation(deleted, updateLists: current());
       }
       if (!ownsCache()) return;
-      _clearDeleteTombstone(conversationId);
       if (current()) notifyListeners();
       pending?.onFailure?.call();
       return;
@@ -2077,7 +2074,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
     final pending = _pendingDeletes.remove(conversation.id);
     if (pending == null) return;
     pending.timer.cancel();
-    await _restoreDeletedConversation(conversation);
+    if (pending.cacheSession != SharedPreferencesUtil().conversationCacheSession) return;
+    await _restoreDeletedConversation(conversation, updateLists: true);
   }
 
   /// Foreground-only list maintenance. Null and `resumed` fetch; `inactive` is already

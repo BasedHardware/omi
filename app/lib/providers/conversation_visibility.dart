@@ -99,17 +99,42 @@ extension _ConversationVisibility on ConversationProvider {
     _publishConversationChange();
   }
 
-  /// Puts a row hidden by [deleteConversationLocally] back in the list and in Siri: on Undo, and when
-  /// the server refuses or fails the DELETE, since the conversation then still exists.
-  Future<void> _restoreDeletedConversation(ServerConversation conversation) async {
-    conversation = _retainingHomeStep(conversation);
+  /// Undo and refused deletes also repair a refresh that saved the list while this row was hidden.
+  Future<void> _restoreDeletedConversation(ServerConversation conversation, {required bool updateLists}) async {
+    final prefs = SharedPreferencesUtil();
+    final owner = prefs.uid;
+    final session = prefs.conversationCacheSession;
     memoriesToDelete.remove(conversation.id);
-    if (!conversations.any((e) => e.id == conversation.id)) {
-      conversations.add(conversation);
-      conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+    if (updateLists) {
+      conversation = _retainingHomeStep(conversation);
+      if (!conversations.any((e) => e.id == conversation.id)) {
+        conversations.add(conversation);
+        conversations.sort((a, b) => (b.startedAt ?? b.createdAt).compareTo(a.startedAt ?? a.createdAt));
+      }
+      groupConversationsByDate();
     }
-    groupConversationsByDate();
     await _restoreSiriAfterOptimisticDelete(conversation);
+    if (!_isHomeListRow(conversation) || conversation.id.startsWith('ondevice-')) return;
+
+    bool current() =>
+        session == prefs.conversationCacheSession &&
+        prefs.uid == owner &&
+        _isSignedIn() &&
+        prefs.hasCachedConversationsFor(owner) &&
+        !_isHiddenByDelete(conversation.id) &&
+        !_mergedAwayConversationIds.contains(conversation.id);
+    try {
+      // Read inside the queue so a pending page save finishes first. Keep any newer copy of this row.
+      await _queueConversationPersistence(() async {
+        if (!current()) return;
+        final cached = await prefs.loadCachedConversations(expectedOwnerUid: owner);
+        if (!current() || cached.isEmpty || cached.any((row) => row.id == conversation.id)) return;
+        final date = conversation.startedAt ?? conversation.createdAt;
+        final index = cached.indexWhere((row) => (row.startedAt ?? row.createdAt).isBefore(date));
+        cached.insert(index < 0 ? cached.length : index, conversation);
+        await prefs.cacheConversations(cached);
+      });
+    } catch (_) {} // omi-ux-allow: silent-catch -- Home restored the row and the caller reports the refused delete
   }
 
   void _replaceBridgedProjections(String donorId, ServerConversation survivor) {
