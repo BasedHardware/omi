@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from types import SimpleNamespace
+from unittest.mock import Mock
 from urllib.parse import urlparse
 import uuid
 
@@ -23,6 +24,7 @@ from models.structured import ActionItem, Structured
 from testing.hermetic_network import block_outbound_network
 from utils import task_sync
 from utils.conversations import action_item_refresh as refresh, process_conversation as writer, task_dates
+from utils.conversations import llm_input_dedupe as dedupe
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.llm import conversation_processing as notes
 
@@ -118,6 +120,47 @@ def test_a_new_task_gets_the_date_and_takes_it_to_the_reminder_and_the_task_app(
     assert row['created_at'] < row['updated_at']  # the notes' clock, and since then a write
     assert len(world.asked) == 1 and row['due_at'] == THE_DAY
     assert world.reminded == [THE_DAY.isoformat()] and world.exported == [('Call Ana', THE_DAY)]
+
+
+@pytest.mark.parametrize('added', [(), ('Pay rent',)])
+def test_rewording_a_dated_task_updates_each_reminder_once(world, monkeypatch, added):
+    world.user.update({'default_task_integration': None})
+    world.write()
+    [first] = world.rows()
+    messages = []
+    monkeypatch.setattr(writer, 'send_action_item_data_message', lambda **m: messages.append(m))
+    world.write('Call Ana today', *added, trigger=ProcessingTrigger.USER_REPROCESS)
+    assert len(world.asked) == 1 + len(added)
+    assert sorted(m['description'] for m in messages) == ['Call Ana today', *added]
+    assert {m['action_item_id'] for m in messages} == {r['id'] for r in world.rows()}
+    assert next(m for m in messages if m['action_item_id'] == first['id'])['due_at'] == THE_DAY.isoformat()
+
+
+def test_a_spoken_date_keeps_the_notes_checkpoint_reusable(world, monkeypatch):
+    world.user.update({'default_task_integration': None})
+    world.write()
+    ref = world.user.collection('conversations').document('c')
+    conversation = SimpleNamespace(id='c')
+    prefix = {'context': WORDS}
+    generate = Mock(
+        return_value=Structured(
+            title='Call', overview='A call.', action_items=[ActionItem(description='Call Ana today')]
+        )
+    )
+    hashes = {}
+    monkeypatch.setattr(dedupe, '_stored', lambda *_: ref.get().to_dict())
+    structured = dedupe.notes(world.uid, conversation, prefix, generate, hashes)
+    ref.update({'structured': structured.model_dump(), **hashes})
+    world.write('Call Ana today', trigger=ProcessingTrigger.USER_REPROCESS)
+    dedupe.notes(world.uid, conversation, prefix, generate, {})
+    assert generate.call_count == 1
+    assert 'user_action_items_revision' not in ref.get().to_dict()
+    assert world.rows()[0]['due_at'] == THE_DAY
+
+    # A date changed by the person still belongs in the notes.
+    tasks_db.update_action_item(world.uid, world.rows()[0]['id'], {'due_at': OTHER_DAY})
+    world.write('Call Ana today', trigger=ProcessingTrigger.USER_REPROCESS)
+    assert ref.get().to_dict()['structured']['action_items'][0]['due_at'] == OTHER_DAY
 
 
 def test_the_date_is_not_a_change_by_the_person(world):
@@ -223,7 +266,7 @@ def test_later_notes_are_asked_about_their_new_tasks_only_and_leave_the_old_date
         assert len(world.asked) == 1 and added in world.asked[0] and 'Ana' not in world.asked[0]
         kept = rows()[said]
         assert (kept['id'], kept['due_at'], kept['due_confidence']) == (first['id'], THE_DAY, 1.0)
-        assert rows()[added]['due_at'] == THE_DAY and world.reminded == [THE_DAY.isoformat()]
+        assert rows()[added]['due_at'] == THE_DAY and world.reminded == [THE_DAY.isoformat()] * 2
     # The date is no touch, so a reprocess took the task it left out away. What the person touches stays.
     assert 'Pay the rent' not in rows()  # D replaces untouched tasks for every rewrite trigger.
     tasks_db.update_action_item(world.uid, first['id'], {'completed': True})

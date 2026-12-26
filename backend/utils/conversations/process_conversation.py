@@ -2394,7 +2394,7 @@ def _deliver_written_action_items(
 
     new = [row for row in result.live if row['id'] in result.created] if ask else []
     asking = bool(task_dates.undated(conversation, new))
-    already_due = {row['id'] for row in result.live if asking and row.get('due_at') and not row.get('spoken_date_at')}
+    already_due = {row['id'] for row in result.live if asking and row.get('due_at')}
     try:
         if deleted_after_wait(uid, conversation.id):
             return
@@ -2425,8 +2425,7 @@ def _deliver_written_action_items(
             )
 
     for action_item in saved_items:
-        if not action_item.get('spoken_date_at'):
-            remind(action_item)
+        remind(action_item)
 
     @no_provider_call  # a task-integration export: never holds the summary permit's drain (SCA-3508)
     def _run_auto_sync(items=None, dated=()):

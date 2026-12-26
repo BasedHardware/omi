@@ -714,7 +714,6 @@ async def shutdown_event():
             pass
     if (serving_task := getattr(app.state, 'batch_pipeline_serving', None)) is not None:
         await stop_serving(serving_task)
-    await run_blocking(db_executor, task_dates.drain)
     # After the last projection producer stops; deliveries need db_executor, which interpreter exit closes.
     await drain_batch_realtime_webhooks()
     await batch_pressure.stop()
@@ -738,6 +737,8 @@ async def shutdown_event():
     await drain_writer_settlements()
     await close_all_clients()
     stop_metrics_sidecar_server()
+    # Date questions and exports use worker pools that stay open until interpreter exit.
+    await run_blocking(db_executor, task_dates.drain)
 
 
 paths = ['_temp', '_samples', '_segments', '_speech_profiles']

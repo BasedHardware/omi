@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -12,6 +13,7 @@ import pytest
 from database.action_item_refresh_policy import protected_donor
 from models.structured import ActionItem
 from utils import executors, task_sync
+from utils.observability import fallback
 from utils.conversations import action_item_refresh as refresh, process_conversation as writer, task_dates
 from utils.conversations.processing_trigger import ProcessingTrigger
 
@@ -347,11 +349,21 @@ def test_the_export_has_what_the_person_did_during_the_question(written, meanwhi
 
 
 def test_without_room_the_tasks_are_exported_at_once(written, monkeypatch):
+    counter = Mock()
+    monkeypatch.setattr(fallback, 'OMI_FALLBACK_TOTAL', counter)
     monkeypatch.setattr(task_dates, '_room', threading.BoundedSemaphore(1))
     written.write()
     with task_dates._room:
         written.run()
     assert written.asked == [] and written.log == [('export', None)]
+    counter.labels.assert_called_once_with(
+        component='conversation_notes',
+        from_mode='spoken_task_dates',
+        to_mode='undated_tasks',
+        reason='capacity_full',
+        outcome='degraded',
+    )
+    counter.labels.return_value.inc.assert_called_once_with()
     written.write()
     written.run()
     assert len(written.asked) == 1
@@ -395,7 +407,7 @@ def test_a_shutdown_during_the_question_loses_no_export(written, monkeypatch):
     written.write()
     assert asking.wait(10)
     threading.Timer(0.2, may_answer.set).start()
-    task_dates.drain()  # what both servers do before they close anything
+    task_dates.drain()  # before the worker pools close
     for pool in pools:
         pool.shutdown(wait=False, cancel_futures=True)
     assert sent == [THE_DAY]
@@ -406,7 +418,10 @@ def test_a_shutdown_during_the_question_loses_no_export(written, monkeypatch):
 def test_both_servers_wait_for_the_questions_before_they_close(server):
     source = (Path(__file__).parents[2] / server).read_text(encoding='utf-8')
     stop = source[source.index('async def shutdown_event') :]
-    assert 0 < stop.index('task_dates.drain') < stop.index('drain_background_tasks(')
+    if server == 'main.py':
+        assert stop.index('stop_metrics_sidecar_server()') < stop.index('task_dates.drain')
+    else:
+        assert 0 < stop.index('task_dates.drain') < stop.index('drain_background_tasks(')
 
 
 def test_a_failed_question_still_exports(written):

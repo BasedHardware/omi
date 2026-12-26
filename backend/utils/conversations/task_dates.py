@@ -27,6 +27,7 @@ from database.space_store import FirestoreSpaceStore
 from database.conversation_effect_fence import conversation_tombstoned
 from utils.llm.clients import get_llm
 from utils.llm.usage_tracker import Features, track_usage
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +147,16 @@ def ask_then(
     Without room for a question right now they are delivered at once.
     """
     new = tasks if new is None else new
-    if not undated(conversation, new) or not _room.acquire(blocking=False):
+    if not undated(conversation, new):
+        return deliver(tasks, set())
+    if not _room.acquire(blocking=False):
+        record_fallback(
+            component='conversation_notes',
+            from_mode='spoken_task_dates',
+            to_mode='undated_tasks',
+            reason='capacity_full',
+            outcome='degraded',
+        )
         return deliver(tasks, set())
     dated: set[str] = set()
     try:

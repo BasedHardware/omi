@@ -84,16 +84,16 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
     return True
 
 
-def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None, conversation: Any = None) -> None:
+def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at: Any, conversation: Any) -> None:
     """Only tasks that this processing added get here, so only those are asked about, whatever its trigger."""
     if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
         return
     rows = task_dates.undelivered(refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows]))
     send = partial(_send, uid, conversation_id, ended_at)
-    task_dates.ask_then(uid, conversation, rows, send) if conversation is not None else send(rows)
+    task_dates.ask_then(uid, conversation, rows, send)
 
 
-def _send(uid: str, conversation_id: str, ended_at: Any, rows: Any, _dated: Any = None) -> None:
+def _send(uid: str, conversation_id: str, ended_at: Any, rows: Any, _dated: set[str]) -> None:
     if not may_send_tasks(uid, conversation_id):  # Again: the question took its time.
         return
     for row in rows:

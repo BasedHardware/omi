@@ -195,7 +195,7 @@ def deliver(monkeypatch):
 def test_refresh_exports_only_conversations_that_ended_within_3_days(deliver, ended_at, exported):
     rows, exports = deliver
     before = skipped('refresh')
-    refresh._deliver('uid-1', 'conv-1', rows, ended_at)
+    refresh._deliver('uid-1', 'conv-1', rows, ended_at, conversation(finished_at=ended_at))
     assert exports == ([['n1']] if exported else [])
     assert skipped('refresh') == before + (0 if exported else 1)
 
@@ -205,7 +205,7 @@ def test_refresh_still_arms_reminders_when_the_export_is_skipped(deliver, monkey
     rows[0]['due_at'] = NOW + timedelta(days=1)
     reminders = MagicMock()
     monkeypatch.setattr(refresh, 'dispatch_action_item_reminder', reminders)
-    refresh._deliver('uid-1', 'conv-1', rows, OLD)
+    refresh._deliver('uid-1', 'conv-1', rows, OLD, conversation(finished_at=OLD))
     assert exports == []
     assert reminders.call_count == 1 and reminders.call_args.kwargs['action_item_id'] == 'n1'
 

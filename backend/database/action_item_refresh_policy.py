@@ -188,7 +188,10 @@ def follow_person(lines: list, ledger: dict[str, list[str]], rows: dict[str, dic
             patch['description'] = row['description']
         if bool(row.get('completed')) != bool(line.get('completed')):
             patch.update(completed=bool(row.get('completed')), completed_at=row.get('completed_at'))
-        if row.get('due_at') != line.get('due_at'):
+        # A date added after the notes were saved belongs to the task. Keep the notes checkpoint reusable
+        # until a later edit changes the task's stamp.
+        spoken = row.get('spoken_date_at') and row.get('notes_written_at') == row.get('updated_at')
+        if not spoken and row.get('due_at') != line.get('due_at'):
             patch.update(due_at=row.get('due_at'), due=row.get('due'))
         changed = changed or bool(patch)
         followed.append({**line, **patch, 'target_task_id': chosen[n]})

@@ -201,7 +201,7 @@ def test_refresh_reloads_current_lifecycle_and_preserves_undated_active_auto_syn
     world.refresh_db.pending_rows.return_value = rows
     enumerated = [task(row['id'], status='active') for row in rows]
 
-    world.refresh._deliver('synthetic-owner', 'conversation-1', enumerated)
+    world.refresh._deliver('synthetic-owner', 'conversation-1', enumerated, None, SimpleNamespace(id='conversation-1'))
 
     world.refresh_db.pending_rows.assert_called_once_with(
         'synthetic-owner', 'conversation-1', [row['id'] for row in rows]
@@ -217,7 +217,7 @@ def test_refresh_passes_saved_lifecycle_to_dispatcher(world, monkeypatch):
     calls = []
     monkeypatch.setattr(world.refresh, 'dispatch_action_item_reminder', lambda **kwargs: calls.append(kwargs))
 
-    world.refresh._deliver('synthetic-owner', 'conversation-1', [saved])
+    world.refresh._deliver('synthetic-owner', 'conversation-1', [saved], None, SimpleNamespace(id='conversation-1'))
 
     assert calls == [
         {
