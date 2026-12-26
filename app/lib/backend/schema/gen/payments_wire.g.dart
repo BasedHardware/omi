@@ -838,6 +838,70 @@ class GeneratedAppSubscriptionCancelResponse {
   }
 }
 
+class GeneratedPaidAppSubscription {
+  final int amount;
+  final String appId;
+  final String currency;
+  final int? currentPeriodEnd;
+  final bool ends;
+  final String? interval;
+  final String name;
+
+  const GeneratedPaidAppSubscription({
+    required this.amount,
+    required this.appId,
+    required this.currency,
+    this.currentPeriodEnd,
+    required this.ends,
+    this.interval,
+    required this.name,
+  });
+
+  factory GeneratedPaidAppSubscription.fromJson(Map<String, dynamic> json) {
+    return GeneratedPaidAppSubscription(
+      amount: _required(_readFieldValue<int>(_readField(json, const ["amount"]), "amount", _readInt, requiredField: true, nullable: false), "amount"),
+      appId: _required(_readFieldValue<String>(_readField(json, const ["app_id"]), "app_id", _readString, requiredField: true, nullable: false), "app_id"),
+      currency: _required(_readFieldValue<String>(_readField(json, const ["currency"]), "currency", _readString, requiredField: true, nullable: false), "currency"),
+      currentPeriodEnd: _readFieldValue<int>(_readField(json, const ["current_period_end"]), "current_period_end", _readInt, requiredField: false, nullable: true),
+      ends: _required(_readFieldValue<bool>(_readField(json, const ["ends"]), "ends", _readBool, requiredField: true, nullable: false), "ends"),
+      interval: _readFieldValue<String>(_readField(json, const ["interval"]), "interval", _readString, requiredField: false, nullable: true),
+      name: _required(_readFieldValue<String>(_readField(json, const ["name"]), "name", _readString, requiredField: true, nullable: false), "name"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'amount': amount,
+      'app_id': appId,
+      'currency': currency,
+      'current_period_end': currentPeriodEnd,
+      'ends': ends,
+      'interval': interval,
+      'name': name,
+    };
+  }
+}
+
+class GeneratedPaidAppSubscriptionsResponse {
+  final List<GeneratedPaidAppSubscription> subscriptions;
+
+  const GeneratedPaidAppSubscriptionsResponse({
+    required this.subscriptions,
+  });
+
+  factory GeneratedPaidAppSubscriptionsResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedPaidAppSubscriptionsResponse(
+      subscriptions: _required(_readFieldValue<List<GeneratedPaidAppSubscription>>(_readField(json, const ["subscriptions"]), "subscriptions", (value) => _readObjectList(value, GeneratedPaidAppSubscription.fromJson), requiredField: true, nullable: false), "subscriptions"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'subscriptions': subscriptions.map((value) => value.toJson()).toList(),
+    };
+  }
+}
+
 class _WireField {
   final bool present;
   final dynamic value;

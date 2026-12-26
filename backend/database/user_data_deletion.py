@@ -6,6 +6,7 @@ from itertools import islice
 
 from config.refactor_modes import default_on
 from config.selfheal_pilot import PILOT_ID
+from database.app_subscription_stops import order_deleted
 from database.speaker_evidence_verification import record_checked_sweep
 from database.action_item_fence import fenced_action_item_commit
 from database.home_feed_writer import suppress_during_account_erasure
@@ -268,6 +269,8 @@ def purge_user_subtree(
     for doc_id, app in creator_apps:
         if not doc_id:
             raise ValueError('creator-owned app missing id during account deletion')
+        # A kept record is hidden from its payers too, so both cases end what the app still charges.
+        order_deleted(doc_id, app, firestore_client=client)
         if app.get('is_popular'):
             deleted_popular = True
         if doc_id in preserved_ids:

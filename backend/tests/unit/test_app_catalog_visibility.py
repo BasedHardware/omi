@@ -123,3 +123,22 @@ def test_visibility_update_invalidates_popular_catalog_for_an_ordinary_app(examp
 
     store.assert_called_once_with('fixture', False)
     invalidate.assert_called_once_with()
+
+
+@pytest.mark.parametrize('private', [False, True])
+def test_showing_an_app_again_asks_for_its_subscriptions_back_after_the_change(example_app, private):
+    app = {**example_app, 'private': not private, 'payment_product_id': 'product'}
+    steps = []
+    with (
+        patch.object(apps, 'get_available_app_by_id', return_value=app),
+        patch.object(apps, 'update_app_in_db', lambda fields: steps.append('changed')),
+        patch.object(apps, 'update_app_visibility_in_db', lambda *args: steps.append('changed')),
+        patch.object(apps, 'order_unpublished', lambda *args: steps.append('stop')),
+        patch.object(apps, 'order_subscriptions_back', lambda *args: steps.append('back')),
+        patch.object(apps, 'invalidate_approved_apps_cache'),
+        patch.object(apps, 'invalidate_popular_apps_cache'),
+        patch.object(apps, 'delete_app_cache_by_id'),
+    ):
+        apps.change_app_visibility('fixture', private, 'owner')
+
+    assert steps == (['stop', 'changed'] if private else ['changed', 'back'])

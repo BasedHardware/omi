@@ -4366,6 +4366,20 @@ export interface PageContext {
   type: "conversation" | "task" | "memory" | "recap";
 }
 
+export interface PaidAppSubscription {
+  amount: number;
+  app_id: string;
+  currency: string;
+  current_period_end?: number | null;
+  ends: boolean;
+  interval?: string | null;
+  name: string;
+}
+
+export interface PaidAppSubscriptionsResponse {
+  subscriptions: Array<PaidAppSubscription>;
+}
+
 export interface Participant {
   alias?: string | null;
   email?: string | null;
@@ -7843,6 +7857,8 @@ export interface OmiApiSchemas {
   "OutcomeRecord": OutcomeRecord;
   "OverageInfoResponse": OverageInfoResponse;
   "PageContext": PageContext;
+  "PaidAppSubscription": PaidAppSubscription;
+  "PaidAppSubscriptionsResponse": PaidAppSubscriptionsResponse;
   "Participant": Participant;
   "PayPalPaymentDetailsResponse": PayPalPaymentDetailsResponse;
   "PaymentCheckoutSessionResponse": PaymentCheckoutSessionResponse;
@@ -8552,6 +8568,16 @@ export interface OmiApiPaths {
       responses: {
         "200": Array<AppSelectOption>;
         "401": void;
+      };
+    };
+  };
+  "/v1/app-subscriptions": {
+    get: {
+      operationId: "list_app_subscriptions_v1_app_subscriptions_get";
+      responses: {
+        "200": PaidAppSubscriptionsResponse;
+        "401": void;
+        "422": HTTPValidationError;
       };
     };
   };
@@ -14868,6 +14894,25 @@ export async function get_app_categories_v1_app_categories_get(init?: OmiApiClie
     headers: {
       ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
       ...init?.headers,
+    },
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
+export async function list_app_subscriptions_v1_app_subscriptions_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<PaidAppSubscriptionsResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/app-subscriptions`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "GET",
+    headers: {
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
     },
   });
   if (!_res.ok) throw new OmiApiError(_res.status, _res);

@@ -739,3 +739,32 @@ def test_mark_wipe_completed_preserves_plugin_holdback_field(monkeypatch):
     assert account_deletion_transitions.mark_wipe_completed.to_wrap(None, marker_ref, operation_id='op-1') is True
     assert store.docs[('account_deletions', UID)]['wipe_status'] == 'completed'
     assert store.docs[('account_deletions', UID)][PRESERVE_PLUGIN_APP_IDS_FIELD] == ['app-preserved']
+
+
+def test_deleting_a_creators_account_orders_the_end_of_every_app_subscription(monkeypatch):
+    """The apps that go and the ones whose record is kept: both are gone for their payers."""
+    store = _FakeFirestore()
+    _seed_empty_global_holdback(store)
+    store.docs[('account_deletions', UID)] = {'wipe_status': 'running', PRESERVE_PLUGIN_APP_IDS_FIELD: ['app-kept']}
+    for app_id, owner, product in (
+        ('app-gone', UID, 'product-1'),
+        ('app-kept', UID, 'product-2'),
+        ('app-free', UID, None),
+        ('app-other', OTHER_UID, 'product-3'),
+    ):
+        store.docs[('plugins_data', app_id)] = {'id': app_id, 'uid': owner, 'payment_product_id': product}
+    _patch_subtree(monkeypatch, store, batch_purge=MagicMock(), delete_app_cache_by_id=MagicMock())
+    for name in ('purge_plugin_user_state', 'erase_owner_records', 'delete_app_review_cache_for_uid'):
+        if hasattr(user_data_deletion, name):
+            monkeypatch.setattr(user_data_deletion, name, MagicMock())
+
+    user_data_deletion.purge_user_subtree(
+        UID, store, _delete_collection, preserved_plugin_app_ids=frozenset({'app-kept'})
+    )
+
+    orders = {path[1]: doc for path, doc in store.docs.items() if path[0] == 'app_subscription_stops'}
+    assert {app_id: (order['reason'], order['product_id']) for app_id, order in orders.items()} == {
+        'app-gone': ('deleted', 'product-1'),
+        'app-kept': ('deleted', 'product-2'),
+    }
+    assert ('plugins_data', 'app-kept') in store.docs and ('plugins_data', 'app-gone') not in store.docs

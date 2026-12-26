@@ -20,6 +20,15 @@ from models.app import (
     redact_app_credentials,
     sent_app_fields,
 )
+from .app_subscription_stops import (
+    DELETED,
+    REJECTED,
+    new_order,
+    offered_again,
+    order_offered_again,
+    sold_subscriptions,
+    stop_ref,
+)
 from .cache import get_memory_cache, get_pubsub_manager
 from .apps_catalog_cache import (
     delete_public_approved_apps_cache,
@@ -125,6 +134,7 @@ apps_collection = 'plugins_data'
 app_analytics_collection = 'plugins'
 testers_collection = 'testers'
 APP_SUBSCRIPTION_IDS_FIELD = 'paid_app_subscription_ids'
+APP_SUBSCRIPTION_ASKS_FIELD = 'app_subscription_asked_at'
 _FIRESTORE_IN_LIMIT = 30
 
 
@@ -139,6 +149,32 @@ def get_paid_app_subscription_ids(uid: str, app_id: str) -> list[str]:
     snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[field])
     app_ids = (_typed_doc(snapshot).get(APP_SUBSCRIPTION_IDS_FIELD) or {}).get(app_id) or []
     return [subscription_id for subscription_id in app_ids if isinstance(subscription_id, str) and subscription_id]
+
+
+def get_all_paid_app_subscription_ids(uid: str) -> dict[str, list[str]]:
+    """Every checkout receipt of this person, by app."""
+    snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[APP_SUBSCRIPTION_IDS_FIELD])
+    receipts = _typed_doc(snapshot).get(APP_SUBSCRIPTION_IDS_FIELD) or {}
+    return {app_id: [i for i in ids if isinstance(i, str) and i] for app_id, ids in receipts.items()}
+
+
+def record_app_subscription_ask(uid: str, app_id: str) -> None:
+    """Remember that this person looked for the app's billing: they may have wanted it to end."""
+    field = FieldPath(APP_SUBSCRIPTION_ASKS_FIELD, app_id).to_api_repr()
+    try:
+        get_firestore_client().collection('users').document(uid).update({field: datetime.now(timezone.utc)})
+    except NotFound:
+        logger.warning('app subscription ask not recorded: no user record')
+
+
+def asked_about_app_subscription(uid: str, app_id: str, since: datetime) -> bool:
+    """Whether they did since then. A missing record counts as yes: nobody can tell. A failed read raises."""
+    field = FieldPath(APP_SUBSCRIPTION_ASKS_FIELD, app_id).to_api_repr()
+    snapshot = get_firestore_client().collection('users').document(uid).get(field_paths=[field])
+    if not snapshot.exists:
+        return True
+    asked_at = (_typed_doc(snapshot).get(APP_SUBSCRIPTION_ASKS_FIELD) or {}).get(app_id)
+    return asked_at is not None and asked_at >= since
 
 
 def get_app_by_id_db(app_id: str) -> Optional[Dict[str, Any]]:
@@ -645,9 +681,28 @@ def update_app_in_db(app_data: Dict[str, Any]) -> None:
     app_ref.update(sent_app_fields(app_data))
 
 
-def delete_app_from_db(app_id: str) -> None:
-    app_ref = db.collection(apps_collection).document(app_id)
-    app_ref.delete()
+def delete_app_from_db(app_id: str, app: Dict[str, Any]) -> None:
+    client = get_firestore_client()
+    batch = client.batch()
+    if sold_subscriptions(app):
+        batch.set(stop_ref(app_id, firestore_client=client), new_order(app, DELETED))
+    batch.delete(client.collection(apps_collection).document(app_id))
+    batch.commit()
+
+
+def _follow_review_decision(writer: Any, stop: Any, stop_snapshot: Any, app: Dict[str, Any], approved: bool) -> None:
+    """Order the stop with a new rejection; open it again, to be taken back, with an approval."""
+    if not approved:
+        if app.get('status') != 'rejected':
+            writer.set(stop, new_order(app, REJECTED))
+    elif stop_snapshot.exists and not app.get('private'):
+        writer.update(stop, offered_again())
+
+
+def order_subscriptions_back(app_id: str, app: Dict[str, Any]) -> None:
+    """After an owner shows an app again: open its order if that change really put the app back."""
+    if sold_subscriptions(app):
+        order_offered_again(app_id, get_app_by_id_db(app_id))
 
 
 def update_app_visibility_in_db(app_id: str, private: bool) -> None:
@@ -671,7 +726,11 @@ def change_app_approval_status(app_id: str, approved: bool) -> Optional[Dict[str
         app = _typed_doc(snapshot)
         if is_creator_deletion_blocked_for_write(app.get('uid'), client=client, transaction=tx):
             return None
+        stop = stop_ref(app_id, firestore_client=client) if sold_subscriptions(app) else None
+        stop_snapshot = stop.get(transaction=tx) if stop is not None else None
         tx.update(ref, {'approved': approved, 'status': 'approved' if approved else 'rejected'})
+        if stop is not None:
+            _follow_review_decision(tx, stop, stop_snapshot, app, approved)
         return app
 
     return change(client.transaction())
@@ -699,11 +758,17 @@ def apply_versioned_app_review(app_id: str, uid: str, approved: bool, review_ver
         return None
     if is_creator_deletion_blocked_for_write(uid, client=client):
         return None
+    decision = {'approved': approved, 'status': 'approved' if approved else 'rejected'}
+    option = client.write_option(last_update_time=version)
     try:
-        ref.update(
-            {'approved': approved, 'status': 'approved' if approved else 'rejected'},
-            option=client.write_option(last_update_time=version),
-        )
+        if sold_subscriptions(app):
+            stop = stop_ref(app_id, firestore_client=client)
+            batch = client.batch()
+            batch.update(ref, decision, option=option)
+            _follow_review_decision(batch, stop, stop.get(), app, approved)
+            batch.commit()
+        else:
+            ref.update(decision, option=option)
     except (FailedPrecondition, NotFound):
         return None
     return app['name']
@@ -892,6 +957,8 @@ def delete_persona_if_active_db(persona_id: str, *, firestore_client: Any = None
         persona = _typed_doc(snapshot)
         if is_creator_deletion_blocked_for_write(persona.get('uid'), client=client, transaction=tx):
             return False
+        if sold_subscriptions(persona):
+            tx.set(stop_ref(persona_id, firestore_client=client), new_order(persona, DELETED))
         tx.delete(persona_ref)
         return True
 

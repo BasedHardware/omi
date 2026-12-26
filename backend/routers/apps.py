@@ -75,12 +75,14 @@ from utils.mcp_client import (
     generate_pkce_pair,
 )
 
+from database.app_subscription_stops import order_unpublished
 from database.apps import (
     apply_versioned_app_review,
     change_app_approval_status,
     commit_mcp_oauth_token_refresh,
     get_unapproved_public_apps_db,
     get_app_by_id_db,
+    order_subscriptions_back,
     add_app_to_db,
     update_app_in_db,
     set_mcp_code_verifier,
@@ -1282,6 +1284,8 @@ async def update_persona(
     if connects_omi:
         generated['persona_prompt'] = await generate_persona_prompt(uid, built_from)
 
+    if update_dict.get('private') is True:
+        await run_blocking(db_executor, order_unpublished, persona_id, persona)
     saved = await run_blocking(
         db_executor,
         partial(
@@ -1297,6 +1301,8 @@ async def update_persona(
     )
     if saved is None:
         raise HTTPException(status_code=404, detail='Persona not found')
+    if update_dict.get('private') is False:
+        await run_blocking(db_executor, order_subscriptions_back, persona_id, persona)
     _start_rebuild(saved, persona)
     if file:
         await run_blocking(storage_executor, _delete_replaced_logo, persona.get('image'), update_dict['image'])
@@ -1500,6 +1506,8 @@ def update_app(
 
     _prepare_catalog_tool_review(app, update_dict)
     _unlist_private_popular(app, update_dict)
+    if update_dict.get('private') is True:
+        order_unpublished(app_id, app)
     if is_persona(app):
         saved = _save_owner_edit(app_id, uid, update_dict, requested=requested_sources, asked_at=asked_at)
         if saved is None:
@@ -1509,6 +1517,8 @@ def update_app(
             invalidate_popular_apps_cache()
     else:
         update_app_in_db(update_dict)
+    if update_dict.get('private') is False:
+        order_subscriptions_back(app_id, app)
     if new_logo:
         _delete_replaced_logo(app.get('image'), new_logo)
     try:
@@ -1571,7 +1581,7 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
         raise HTTPException(status_code=404, detail='App not found')
     if app['uid'] != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    delete_app_from_db(app_id)
+    delete_app_from_db(app_id, app)
     if app['approved']:
         invalidate_approved_apps_cache()
     if app.get('is_popular'):
@@ -1851,6 +1861,8 @@ def change_app_visibility(
         raise HTTPException(status_code=404, detail='App not found')
     if app.uid != uid:
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
+    if app_data and private:
+        order_unpublished(app_id, app_data)
     if app_data and is_persona(app_data) and not private:
         auth.check_rate_limit_inline(uid, 'apps:persona_sources')  # publishing can start a rebuild
         review = _PUBLICATION_REVIEW if has_mcp_integration(app_data) and app.private else None
@@ -1867,6 +1879,8 @@ def change_app_visibility(
         update_app_in_db({'id': app_id, 'private': True, 'is_popular': False})
     else:
         update_app_visibility_in_db(app_id, private)
+    if app_data and not private:
+        order_subscriptions_back(app_id, app_data)
     # Toggling visibility of an approved app changes whether it appears in the public marketplace
     # list, so invalidate that cache too (mirrors approve/reject/delete). Otherwise a newly public
     # app does not show, and a newly private one keeps showing, until the list cache TTL expires

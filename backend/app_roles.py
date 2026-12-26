@@ -64,6 +64,7 @@ from routers import (
     batch_provider_stt,
     pipeline_ledger,
     enrichment,
+    app_subscriptions,
     apps,
     payment,
     retention_offer,
@@ -261,6 +262,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(enrichment, roles=API_WORKERS),  # Cloud Tasks /v2/enrichment/run (lane 9; contract (a) phase 1)
     Mount(batch_provider_stt, roles=API_WORKERS),  # Cloud Tasks /v2/batch-pipeline/provider-stt/run (lane 8)
     Mount(apps),
+    Mount(app_subscriptions),
     Mount(calendar_meetings),
     Mount(google_calendar),
     Mount(calendar_onboarding),
