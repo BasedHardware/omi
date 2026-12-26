@@ -254,8 +254,10 @@ def test_cloud_run_lock_and_closed_default():
     assert workflow['concurrency'] == {
         # Build-only takes a per-commit build group, not the deploy lock (David, 2026-12-01); the
         # immutable Go image publishes take a per-(artifact, commit) group (David, 2026-12-12).
-        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback') && 'deploy-gke-apid-prod' || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
+        'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-apid-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}",
         'cancel-in-progress': False,
+        # The shared apid/workerd release lock keeps every waiting run, so no dispatch cancels a waiting rollback.
+        'queue': "${{ github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'max' || 'single' }}",
     }
     assert ACTION['inputs']['cloud_run_service']['default'] == 'all'
     with pytest.raises(ValueError):
@@ -599,7 +601,7 @@ def test_real_sync_routing_step_composes_only_local_expectations(tmp_path):
 
 def test_apid_modes_publish_off_the_train_and_install_only_at_weight_zero():
     """SCA-9016: apid-image-only pushes an immutable image off the deploy locks; apid-install and
-    apid-rollback mutate GKE under apid's own lock and can never admit traffic."""
+    apid-rollback mutate GKE under the lock shared with workerd and can never admit traffic."""
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend.yml').read_text())
     inputs = workflow[True]['workflow_dispatch']['inputs']
     assert {'apid-image-only', 'apid-install', 'apid-rollback'} <= set(inputs['mode']['options'])
@@ -614,8 +616,11 @@ def test_apid_modes_publish_off_the_train_and_install_only_at_weight_zero():
     )
     assert any(
         c.endswith(
-            "(github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback')"
-            " && 'deploy-gke-apid-prod'"
+            " && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback'"
+            " || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback'"
+            " || github.event.inputs.mode == 'workerd-install-batchshadow'"
+            " || github.event.inputs.mode == 'workerd-rollback-batchshadow')"
+            " && 'deploy-gke-apid-workerd-prod'"
         )
         for c in clauses
     )

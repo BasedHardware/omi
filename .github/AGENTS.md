@@ -16,9 +16,15 @@ These rules apply to GitHub Actions workflows and custom actions under `.github/
   Cloud Run services, traffic repair, backend-listen, LLM gateway, and
   backend-secrets. Those paths share mutable releases, while unrelated services
   retain their own groups and may deploy in parallel.
-- GitHub concurrency is serialization, not a FIFO queue: only one pending run is
-  retained and ordering is not guaranteed. Deploy workflows must not assume
-  that every intermediate commit will run.
+- GitHub concurrency is serialization, not a FIFO queue: by default only one
+  pending run is retained and ordering is not guaranteed. Deploy workflows must
+  not assume that every intermediate commit will run.
+- Production apid and workerd installs and rollbacks share one lock, because both
+  hold connections to the same Postgres. That lock sets `queue: max`, so a newer
+  dispatch never cancels a waiting rollback. Before an urgent rollback, cancel
+  every apid or workerd run that is queued or waits for approval: it goes first.
+  Their run titles keep the former names (`lock=deploy-gke-apid-prod`,
+  `lock=deploy-gke-workerd-prod`), which tools outside this repository may read.
 - Use immutable image tags for deploys. Build and push the short SHA tag, then deploy that exact tag.
 - Development release probes sign in as the fixed synthetic `omi-release-probe` user via `--probe-password-secret FIREBASE_RELEASE_PROBE_PASSWORD_CREDENTIALS` in dev Secret Manager (no prod `signJwt` grant, no service-account keys in runners).
 - Do not deploy Cloud Run services from an untagged image path; use `image:...:${SHORT_SHA}` so revisions show the source commit.

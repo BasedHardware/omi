@@ -16,7 +16,8 @@
 #   workerd-install     Check claims, apply pending additive SQL, preflight and roll.
 #                       A separate first-attempt migration-only dispatch requires the same exact
 #                       workerd_identity plus release_version=migrate-only:<rendered_sha256>.
-#                       It never installs. Both paths retain protected prod admission and deploy-gke-workerd-prod.
+#                       It never installs. Both paths retain protected prod admission and
+#                       deploy-gke-apid-workerd-prod.
 #                       ledger-before:<rendered_sha256> or ledger-after:<rendered_sha256> compares the
 #                       runtime ledgers with the admitted release's migration files, without migration
 #                       or install. Before lists the pending files and needs at least one; after needs
@@ -26,6 +27,8 @@
 #                       execute has a listed content hash (workerd_ledger.py), then needs every ledger row
 #                       to match. A retry replays the privacy SQL, so a half-finished migration is completed.
 #                       Enabling Batch intake also requires enable-intake:<rendered_sha256>.
+#                       Before an urgent apid or workerd rollback, cancel every apid or workerd run that is
+#                       queued or waits for approval: they share one lock and go first.
 #   workerd-rollback    Restore prod workerd to workerd_helm_revision, keeping settings changed outside Helm.
 #   workerd-install-batchshadow / workerd-rollback-batchshadow
 #                       The same job for release prod-omi-batchshadow (chart backend-go/deploy/batchshadowd,
@@ -41,6 +44,7 @@
 #   apid-install        helm upgrade --install prod-omi-apid at apid_digest with the
 #                       update-policy canary enabled at weight 0: NEG endpoints only, no traffic.
 #   apid-rollback       helm rollback prod-omi-apid to apid_helm_revision (a weight-0 revision).
+#                       Urgent: see workerd-rollback about runs that go first.
 #   repair-traffic-only  Restore Cloud Run traffic to the serving revisions.
 #   recover-split       Restore the admitted inverse of a failed bound promotion.
 #   probe-app-icon      Check app-icon containment on the admitted Backend revision.
@@ -56,6 +60,7 @@ name: Deploy Backend to Cloud RUN
 
 # The immutable Select title records the dispatch input before jobs run. Deploy
 # and rollback use only the validated boundary outputs.
+# lock= in an apid or workerd title names the service, not the group: both share deploy-gke-apid-workerd-prod.
 run-name: >-
   ${{ inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'ledger-') && format('Read workerd ledgers only ({0} source={1}) by {2}', inputs.release_version, inputs.release_sha, inputs.requested_by) ||
       inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && format('Migrate workerd schema only (source={0} lock=deploy-gke-workerd-prod) by {1}', inputs.release_sha, inputs.requested_by) ||
@@ -246,11 +251,14 @@ on:
         type: boolean
 
 # Production rejects deploy_targets=all. Share the Cloud Run lock with config and cutover.
-# The apid and workerd Helm releases write no Cloud Run surface, so each takes its own lock.
+# The apid and workerd Helm releases write no Cloud Run surface, so they take their own lock. They
+# share one: both open connections to the same Postgres, and a rollout runs old and new pods together.
+# That lock queues every waiting run, so a newer dispatch never cancels a waiting rollback.
 # Immutable builds deduplicate per source SHA and, for Go images, per artifact.
 concurrency:
-  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback') && 'deploy-gke-apid-prod' || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
+  group: ${{ github.event.inputs.environment == 'prod' && github.event.inputs.mode == 'build-only' && format('build-backend-prod-{0}', github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'listend-image-only' || github.event.inputs.mode == 'workerd-image-only' || github.event.inputs.mode == 'apid-image-only') && format('build-{0}-prod-{1}', github.event.inputs.mode, github.event.inputs.release_sha) || github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'deploy-gke-apid-workerd-prod' || github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'deploy-backend-cloud-run-prod' || format('deploy-backend-stack-{0}', github.event.inputs.environment) }}
   cancel-in-progress: false
+  queue: ${{ github.event.inputs.environment == 'prod' && (github.event.inputs.mode == 'apid-install' || github.event.inputs.mode == 'apid-rollback' || github.event.inputs.mode == 'workerd-install' || github.event.inputs.mode == 'workerd-rollback' || github.event.inputs.mode == 'workerd-install-batchshadow' || github.event.inputs.mode == 'workerd-rollback-batchshadow') && 'max' || 'single' }}
 
 env:
   # Abort a git HTTP transfer that stays under 1 KB/s for 60 s, so actions/checkout
