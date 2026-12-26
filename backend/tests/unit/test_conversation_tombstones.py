@@ -6,6 +6,7 @@ collaborators rather than importing network clients or asserting source strings.
 
 import ast
 import asyncio
+from datetime import datetime, timezone
 from contextlib import ExitStack, nullcontext
 from itertools import islice
 import os
@@ -438,6 +439,7 @@ def test_account_wipe_enumerates_tombstones_even_without_root(store, monkeypatch
     tombstones.record_deletion('u', 'c')
     data_plane = Store()
     store.rows['users/u/conversations/c/pipeline_ledger/live_archive_repair'] = {'payload': b'private'}
+    store.rows['users/u/fcm_tokens/ios_device'] = {'token': 't', 'created_at': datetime.now(timezone.utc)}
     data_plane.rows['rollout_cohorts/u'] = {'cohorts': {'dev': {'batch-pipeline': True}}}
     monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: data_plane)

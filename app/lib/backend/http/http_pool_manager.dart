@@ -155,12 +155,13 @@ class HttpPoolManager {
     Duration timeout = const Duration(seconds: 30),
     int retries = 1,
     bool retryServerErrors = true,
+    bool shareGet = true,
   }) async {
     final sample = requestBuilder();
-    final isGet = sample.method == 'GET';
+    final isGet = shareGet && sample.method == 'GET';
     final read = (sample.headers['Authorization'], sample.url.toString());
 
-    // Deduplicate GET requests
+    // Deduplicate GET requests. A read that must see an earlier write opts out: a running one can predate it.
     if (isGet && _pendingGets.containsKey(read)) {
       return _pendingGets[read]!;
     }

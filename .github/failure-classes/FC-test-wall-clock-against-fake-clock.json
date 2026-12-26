@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "FC-test-wall-clock-against-fake-clock",
+  "family": "test-fidelity",
+  "violated_contract": "A widget test that drives product code reading package:clock must build fixture timestamps from the same clock. Widget tests run the body inside FakeAsync with clock frozen or advancing only on pump, while DateTime.now() reads real wall time, so a slow runner stamps fixture points after the widget's clock; the widget drops a future point and the assertion fails on an unchanged commit and passes on rerun.",
+  "canonical_prevention": "Build fixture timestamps from package:clock's clock.now() inside the test body, or wrap the body in withClock, so the fixture and the widget share one time base. Mock points anchored at capture time stay inside the widget's window regardless of host load.",
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/test/**"
+  ],
+  "status": "open"
+}

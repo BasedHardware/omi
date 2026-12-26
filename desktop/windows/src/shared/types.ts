@@ -774,8 +774,10 @@ export type OmiBridgeApi = {
   recordVoiceTurnFailure: (idempotencyKey: string, error: string) => Promise<void>
   /** Sign-out teardown: delete every user-scoped local table (conversations,
    *  captions, local KG, rewind frames, app usage, insights, indexed files) so a
-   *  different account on this machine starts clean. */
-  wipeUserData: () => Promise<void>
+   *  different account on this machine starts clean. `uid` is the account that is
+   *  leaving: 'sign-out' also erases its Rewind files, 'switch' keeps its Rewind
+   *  history for when it returns. */
+  wipeUserData: (uid: string | null, change: 'sign-out' | 'switch') => Promise<void>
   // The mic record chord (default Ctrl+Space, rebindable via setRecordHotkey)
   // fires on channel 'recorder:hotkey' from main; the callback receives the
   // capture mode to toggle ('mic'). Returns an unsubscribe function.

@@ -90,31 +90,41 @@ func (e expiring) Err() error {
 
 // The deadline passes between the card and its recordings, so the whole transcript is in hand and
 // nobody knows what was deleted from it: a counted refusal without a word of it. The shell answers
-// 504 for a deadline of the request's own; any other failed read is the 503 of wantUnread.
+// 504 for a deadline of the request's own; any other failed read is the 503 of wantUnread. The marker
+// comes in one batch with the card, in any order: a deadline that cuts the batch itself leaves no card
+// to refuse. That answer is right too but not counted, so the test asks again.
 func TestDetailCutUnread(t *testing.T) {
 	f := newListFixture(t, clock.Fixed{T: listNow}, nil)
 	f.cutCard()
-	ctx := expiring{t.Context(), make(chan struct{})}
+	var ctx expiring
 	f.store.docs = openStore(t, f.bench, func(collection, _, _ string, _ int) {
-		if collection == "users/deleted_conversations" && ctx.Err() == nil { // read with the card, in one batch
+		if collection == "users/deleted_conversations" && ctx.Err() == nil {
 			close(ctx.expire)
 			time.Sleep(50 * time.Millisecond)
 		}
 	})
-	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/conversations/card?"+poll, nil)
-	req.Header.Set("Authorization", apitest.Bearer(ownerID))
-	res := httptest.NewRecorder()
-	f.kit.Handler().ServeHTTP(res, req)
-	// The shell answers at the deadline, while the handler may still be on its way to the counter.
-	for wait := 0; wait < 250 && f.refusedDetail(reasonDeletionUnread) == 0; wait++ {
-		time.Sleep(20 * time.Millisecond)
+	for range 50 {
+		ctx = expiring{t.Context(), make(chan struct{})}
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/conversations/card?"+poll, nil)
+		req.Header.Set("Authorization", apitest.Bearer(ownerID))
+		res := httptest.NewRecorder()
+		f.kit.Handler().ServeHTTP(res, req)
+		if strings.Contains(res.Body.String(), "kept") || strings.Contains(res.Body.String(), "deleted middle") {
+			t.Fatalf("served %s", res.Body)
+		}
+		// The shell answers at the deadline, while the handler may still be on its way to the counter.
+		for wait := 0; wait < 50 && f.refusedDetail(reasonDeletionUnread) == 0; wait++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+		counted := f.refusedDetail(reasonDeletionUnread)
+		if res.Code != http.StatusGatewayTimeout || counted > 1 {
+			t.Fatalf("%d, counted %v", res.Code, counted)
+		}
+		if counted == 1 {
+			return
+		}
 	}
-	if counted := f.refusedDetail(reasonDeletionUnread); res.Code != http.StatusGatewayTimeout || counted != 1 {
-		t.Errorf("%d, counted %v", res.Code, counted)
-	}
-	if strings.Contains(res.Body.String(), "kept") || strings.Contains(res.Body.String(), "deleted middle") {
-		t.Errorf("served %s", res.Body)
-	}
+	t.Error("no deadline passed after the card was read")
 }
 
 // A failed deletion read is a retryable refusal. A client that left is not counted as one.
