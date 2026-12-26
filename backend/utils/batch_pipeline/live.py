@@ -6,6 +6,7 @@ Firestore reads are added to audio frames, provisional segments or pusher flush.
 """
 
 import asyncio
+import contextlib
 from collections.abc import Generator
 from contextvars import ContextVar
 from dataclasses import replace
@@ -57,6 +58,11 @@ from config.record_drain import (
     failure_backs_off,
     failure_retry_delay,
     inventory_limit_retry_delay,
+    inventory_released,
+    INVENTORY_ADMISSION_MAX_COUNT,
+    INVENTORY_RELEASE_CONCURRENCY,
+    INVENTORY_RELEASE_MAX_COUNT,
+    INVENTORY_LIMIT_MARK_FIELD,
     record_drain_barrier_backoff_enabled,
     record_drain_failure_backoff_enabled,
     record_tail_refusal_reuse_enabled,
@@ -859,6 +865,11 @@ async def _native_record_cohort_contains(uid: str, *, go_owns: bool = False) -> 
     return go_native_record.native_record_cohort_contains(uid, go_owns=go_owns)
 
 
+def admission_priority(pending):
+    """A released inventory-limit recording is old backlog: it never queues ahead of fresh audio."""
+    return Priority.BACKLOG if inventory_released(pending) else Priority.FRESH
+
+
 async def admit_recording(store, pending, *, now=None, provider_outbox_factory=None, python_admission=True):
     """``python_admission=False`` (serving off): only Go settles or takes the recording; the row stays pending."""
     from config.batch_pipeline import require_record_protocol_ready
@@ -935,9 +946,11 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     _admission_stage.set('discovery')
 
     # Keep the workload on the worker stack for HTTP read attribution.
+    limit = INVENTORY_RELEASE_MAX_COUNT if inventory_released(pending) else INVENTORY_ADMISSION_MAX_COUNT
+
     def list_admission_chunks():
         return list_audio_chunks(
-            uid, conversation_id, max_count=4096, require_archive=True, source_metadata=True, strict_raw=True
+            uid, conversation_id, max_count=limit, require_archive=True, source_metadata=True, strict_raw=True
         )
 
     chunks = await run_blocking(storage_executor, list_admission_chunks)
@@ -949,7 +962,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         0,
         'record:pending',
         1,
-        Priority.FRESH,
+        admission_priority(pending),
         conversation_id=conversation_id,
         privacy_generation=pending['privacy_generation'],
     )
@@ -1058,7 +1071,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
             start,
             'record:pending',
             duration,
-            Priority.FRESH,
+            admission_priority(pending),
             conversation_id=conversation_id,
             privacy_generation=pending['privacy_generation'],
             requires_compute_admission=True,
@@ -1204,6 +1217,8 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
     # the busy owner's other rows due for the next pass instead.
     busy_owners = set()
 
+    release_slots = asyncio.Semaphore(INVENTORY_RELEASE_CONCURRENCY)
+
     async def drain_one(segment):
         nonlocal privacy_blocked
         pending = await run_blocking(db_executor, store.run, lambda tx: tx.get('jobs', segment))
@@ -1291,12 +1306,14 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
         try:
             # Serving on keeps the call unchanged; only serving off adds the Python-admission refusal.
             refuse = {} if python_admission else {'python_admission': False}
-            if provider_outbox_factory is None:
-                result = await admit_recording(store, pending, **refuse)
-            else:
-                result = await admit_recording(
-                    store, pending, provider_outbox_factory=provider_outbox_factory, **refuse
-                )
+            # A released inventory holds up to 16k listed objects: two at a time per pass.
+            async with release_slots if inventory_released(pending) else contextlib.nullcontext():
+                if provider_outbox_factory is None:
+                    result = await admit_recording(store, pending, **refuse)
+                else:
+                    result = await admit_recording(
+                        store, pending, provider_outbox_factory=provider_outbox_factory, **refuse
+                    )
             if isinstance(result, dict) and result.get('record_handback_committed'):
                 # Atomic transfer consumed this lease. A later seal owns its own wake.
                 admitted += 1
@@ -1391,6 +1408,9 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                         record_dead_letter_at=now,
                     )
                     expired = True
+            if failed and inventory_limit:
+                # The operator release command finds its candidates by this field.
+                latest[INVENTORY_LIMIT_MARK_FIELD] = now
             # Count consecutive refusals of one unchanged tail; any other outcome resets.
             fingerprint = getattr(barrier_error, 'tail_fingerprint', None) if failed else None
             if fingerprint is not None and str(barrier_error) == TAIL_NOT_DURABLE:
