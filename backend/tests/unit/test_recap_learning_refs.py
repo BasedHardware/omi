@@ -9,7 +9,6 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from database.conversation_markers import ConversationMarkersUnavailable
 from models.daily_summary import DailySummaryResponse
 from models.memories import MemoryDB
 from routers import memories, users
@@ -210,8 +209,14 @@ def test_marker_failure_cannot_fall_back_to_learning_snapshot(store, monkeypatch
         return [] if '/deleted_conversations/' in refs[0]._path else get_all(refs, **kwargs)
 
     monkeypatch.setattr(store, 'get_all', incomplete)
-    with pytest.raises(ConversationMarkersUnavailable):
-        _refresh(store, 'old')
+    raw = _summary('old').model_dump()
+    monkeypatch.setattr(users.daily_summaries_db, 'get_daily_summary', lambda *_: raw)
+    summary = users.get_daily_summary('recap', uid=UID)
+    assert summary.id == 'recap'
+    assert summary.memories_learned == []
+    assert summary.stats.memories_learned_count == 0
+    assert 'old snapshot' not in summary.model_dump_json()
+    assert store.writes == []
 
 
 def test_unresolved_card_after_timeout_cannot_restore_marked_source(store, monkeypatch):

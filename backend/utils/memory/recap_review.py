@@ -320,14 +320,19 @@ def refresh_recap_learning_refs(
     if not any(summary.memories_learned for summary in summaries):
         return summaries
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    if os.getenv('DAILY_RECAP_LEARNING_REFS_ENABLED', 'true').lower() in {'false', '0', 'off'}:
-        if not has_markers(uid, client=client):
-            return summaries
-    deadline = time.monotonic() + MAX_RESPONSE_READ_SECONDS
     memory_ids = list(dict.fromkeys(ref.memory_id for summary in summaries for ref in summary.memories_learned))
-    results = _read_results(uid, memory_ids[:MAX_RESPONSE_REFERENCES], client, deadline)
-    # A timeout can interrupt a marker check. Stored cards carry no evidence of their own.
-    keep_unresolved = len(results) < len(memory_ids) and not has_markers(uid, client=client)
+    try:
+        if os.getenv('DAILY_RECAP_LEARNING_REFS_ENABLED', 'true').lower() in {'false', '0', 'off'}:
+            if not has_markers(uid, client=client):
+                return summaries
+        deadline = time.monotonic() + MAX_RESPONSE_READ_SECONDS
+        results = _read_results(uid, memory_ids[:MAX_RESPONSE_REFERENCES], client, deadline)
+        # A timeout can interrupt a marker check. Stored cards carry no evidence of their own.
+        keep_unresolved = len(results) < len(memory_ids) and not has_markers(uid, client=client)
+    except ConversationMarkersUnavailable:
+        # A recap can still be opened without any of its stored learning cards.
+        results = {}
+        keep_unresolved = False
     refreshed = []
     for summary in summaries:
         items: list[LearnedMemoryRef] = []
