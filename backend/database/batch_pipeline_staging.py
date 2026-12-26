@@ -26,6 +26,9 @@ ORPHAN_GRACE = timedelta(hours=2)
 # still reaps at most 100 rows on each serving tick, as before; two pages bound what stayed rows cost.
 REAP_SCAN = GuardedScan('staging_reaper', page_size=100, max_pages=2, deadline_seconds=60)
 
+# On an upload's row: the upload is finished, and the labels of its files name every conversation. A row from before this
+# field has none. Not next to the purge: the GPU image loads the module that writes this, and must not load the purge.
+INTAKE_ORIGINALS_LINKED = 'originals_linked'
 RESULT_RESERVATION_METADATA = 'omi-result-reservation'
 RESULT_RESERVATION_READS = Counter(
     'omi_batch_pipeline_result_reservation_reads_total', 'Point reads attempted for result reservations', ['stage']

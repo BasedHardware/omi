@@ -800,6 +800,7 @@ def run_erasure_job(
     generation: int,
     *,
     erase: Callable[[str, str, list[str]], None],
+    hide: Callable[[str, str], None] | None = None,
     firestore_client: Any = None,
 ) -> str:
     """Erase one accepted delete: the request's own cascade, serially under the account gate.
@@ -808,6 +809,9 @@ def run_erasure_job(
     acquisition re-checks the hold and refuses an account wipe's gate) and raises
     when it cannot. The cascade is idempotent, so a duplicate or superseded run
     only repeats finished steps behind the same gate. Raises on a retryable failure.
+
+    ``hide(uid, conversation_id)`` runs when a legal hold keeps the delete from erasing. The hold can be newer
+    than the accepted delete, or the request could not hide everything itself. It repeats at every check of the hold.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     claim, row, token = begin_run(job, generation, firestore_client=client, collection=ERASURE_COLLECTION)
@@ -849,8 +853,14 @@ def run_erasure_job(
             logger.info('conversation erasure waiting for the account gate job=%s', job)
             finish('busy')
             return 'busy'
-    except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked):
+    except (LegalHoldActive, CanonicalApplyAccountDeletionBlocked) as refusal:
         # Stays hidden (tombstone + deleted row) and retained; rechecked hourly.
+        if hide is not None and isinstance(refusal, LegalHoldActive):
+            try:
+                hide(uid, conversation_id)
+            except BaseException:
+                _finish_failed(finish)
+                raise
         finish('held')
         return 'held'
     except BaseException:

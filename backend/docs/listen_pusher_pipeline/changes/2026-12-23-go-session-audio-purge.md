@@ -45,7 +45,8 @@ conversation again, then erases under the account gate:
 | Another erasure holds the account gate | Retry in 30 seconds |
 | Account wipe running, or any error | Fail; the queue and the dispatcher retry |
 
-It erases audio chunks only. Memories, tasks, the row and original recordings belong to the delete path.
+It erases audio chunks and, for a conversation that a person deleted, the original uploads that no other one uses
+([why](2026-12-25-original-upload-labels.md)). Memories, tasks and the row belong to the delete path.
 `conversation_erasure_jobs` still belongs to accepted deletes and always runs their whole cascade.
 
 **Saves.** A playable-audio save of a Go Batch session writes the same kind of row for its target before its

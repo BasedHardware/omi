@@ -54,6 +54,7 @@ def bucket(world, monkeypatch):
     monkeypatch.setattr(conversations_router, 'delete_privacy_conversation_audio', held.purge)
     held.gate = Mock(side_effect=lambda uid: nullcontext())
     monkeypatch.setattr(storage, 'audio_purge_gate', held.gate)
+    monkeypatch.setattr(conversation_tombstones, 'db', world.client)
     return held
 
 
@@ -92,7 +93,7 @@ def _drain(world):
 
 def _remove(world, cid, sources=()):
     """What a delete commits, then the removal of the row."""
-    world.client.rows[_tombstone(cid)] = {'conversation_id': cid}
+    world.client.rows[_tombstone(cid)] = {'conversation_id': cid, 'client_session_id': None}
     transaction = world.client.transaction()
     covered = jobs.covered_by_delete(transaction, world.client, UID, cid)
     jobs.schedule(transaction, world.client, UID, sources, cid, covered)
@@ -477,7 +478,7 @@ def test_a_run_keeps_the_audio_of_a_redirect_even_with_a_tombstone(world, bucket
     """A merge can tombstone a source whose audio its survivor still plays."""
     save()
     _merge(world)
-    world.client.rows[_tombstone(CID)] = {'conversation_id': CID}
+    world.client.rows[_tombstone(CID)] = {'conversation_id': CID, 'client_session_id': None}
     assert _run(world, _seed(world)) == 'kept' and len(bucket.names) == 2
 
 
@@ -503,7 +504,7 @@ def test_every_pass_proves_again_who_owns_the_audio(world, bucket, age, case):
     _merge(world)
     rows, source, deleted = world.client.rows, world.row, world.client.rows[_conversation('S')]
     source['v3_audio_erased'] = deleted['deleted'] = deleted['v3_audio_erased'] = True
-    rows[_tombstone('S')] = {'conversation_id': 'S'}
+    rows[_tombstone('S')] = {'conversation_id': 'S', 'client_session_id': None}
     jobs.schedule(world.client.transaction(), world.client, UID, [CID], 'S', [])
     card = [{'conversation_id': 'card'}]
     if case == 'the source is not marked':
@@ -543,7 +544,7 @@ def test_a_pass_erases_the_sources_before_the_conversation_they_merged_into(worl
     assert row['conversation_ids'] == ['A', 'B', 'S']
     listed, real = [], bucket.list_blobs
     bucket.list_blobs = lambda prefix, **options: listed.append(prefix.split('/')[2]) or real(prefix, **options)
-    assert _run_all(world) == ['erased'] and list(dict.fromkeys(listed)) == ['A', 'B', 'S']
+    assert _run_all(world) == ['erased'] and [c for c in dict.fromkeys(listed) if c] == ['A', 'B', 'S']
     bucket.gate.assert_called_once_with(UID)
 
 
@@ -551,7 +552,7 @@ def test_a_run_erases_saved_chunks_and_nothing_else(world, bucket):
     save()
     others = {f'chunks/{UID}/other/1.000.opus', f'chunks/{UID}/{CID}x/1.000.opus', f'raw-sync/{UID}/{CID}/original'}
     bucket.names |= others
-    world.client.rows[_tombstone(CID)] = {'conversation_id': CID}
+    world.client.rows[_tombstone(CID)] = {'conversation_id': CID, 'client_session_id': None}
     before = {p: r for p, r in world.client.rows.items() if p[0] == 'users'}
     assert _run(world, _seed(world)) == 'erased'
     assert bucket.names == others

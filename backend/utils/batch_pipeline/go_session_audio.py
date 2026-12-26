@@ -29,6 +29,7 @@ from database import (
     transcript_pointer,
 )
 from database._client import get_firestore_client
+from database.account_deletion_operational_holds import StoragePrefixPurgeError
 from database.batch_account_authority_schema import account_recording_policy_denies
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from database.batch_pipeline_store import FirestoreStore
@@ -573,8 +574,12 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
 def erase_saved_audio(uid: str, conversation_ids: list[str]) -> None:
     """Erase the stored chunks of these conversations in this order, for the runner of ``session_audio_purge_jobs``.
 
-    Not the delete path's purge: that also covers original recordings, which a survivor may still need.
+    Original uploads go only with a conversation that a person deleted. A merge or a cleanup removes one too, and the
+    merged conversation, or an upload that is still to come, needs what it recorded.
     """
     with storage.audio_purge_gate(uid):
         for conversation_id in conversation_ids:
             storage.delete_conversation_chunks(uid, conversation_id)
+        deleted = [cid for cid in conversation_ids if conversation_tombstones.deleted_by_owner(uid, cid)]
+        if deleted and storage.delete_conversation_originals(uid, deleted):
+            raise StoragePrefixPurgeError('original uploads kept, not all of their links can be read')

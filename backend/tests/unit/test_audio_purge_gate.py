@@ -164,6 +164,8 @@ def test_live_sweep_renews_across_every_prefix(db, monkeypatch):
         pending.remove(path)
 
     bucket.list_blobs.side_effect = listing
+    monkeypatch.setattr(storage.conversation_merge_jobs, 'merge_target', lambda _uid, _cid: None)
+    monkeypatch.setattr('database.batch_pipeline_purge.upload_users', lambda *_args: set())
     monkeypatch.setattr(storage, 'uses_real_gcs_bucket', lambda _: True)
     db.gcs.bucket.return_value = bucket
     storage.delete_privacy_conversation_audio(UID, 'c')

@@ -234,7 +234,10 @@ class LocalBucket:
 
     def get_blob(self, name: str, *_args, **_kwargs) -> LocalBlob | None:
         blob = self.blob(name)
-        return blob if blob.exists() else None
+        if not blob.exists():
+            return None
+        blob.reload()  # As in Cloud Storage, the object comes with its metadata.
+        return blob
 
     def copy_blob(
         self,

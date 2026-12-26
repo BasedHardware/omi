@@ -39,6 +39,7 @@ from database.batch_pipeline_shadow_hook import mirror_refresh
 from database import guarded_scan
 from database.guarded_scan import MAX_ERROR_LINES_PER_PASS, GuardedScan, ScanPass, legacy
 from database.batch_pipeline_staging import (
+    INTAKE_ORIGINALS_LINKED,
     observe_reservation,
     RESULT_RESERVATION_OUTCOMES,
     RESULT_RESERVATION_READS,
@@ -471,7 +472,8 @@ def stage_completion_expiry(
     job_patch['expires_at'] = result_patch['expires_at'] = expires
     touched.extend([('jobs', segment_id), ('results', segment_id)])
     if intake_ref is not None and intake is not None and intake.exists:
-        transaction.update(intake_ref, {'expires_at': expires})
+        # The files of an upload are linked before its first unit gets here.
+        transaction.update(intake_ref, {'expires_at': expires, INTAKE_ORIGINALS_LINKED: True})
         touched.append(('intakes', str(intake_id)))
     touched.extend(('artifacts', artifact.id) for artifact in artifacts)
     for artifact in artifacts:

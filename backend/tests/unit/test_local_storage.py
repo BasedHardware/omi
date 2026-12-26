@@ -116,6 +116,9 @@ def test_local_storage_conditional_copy_matches_the_sync_bridge_contract(
     assert copied.download_as_bytes() == b'chunk'
     winner = bucket.get_blob('user/target/chunk.bin', retry=None)
     assert winner is not None and winner.crc32c == source.crc32c
+    winner.metadata = {'conversation_id': 'one'}
+    winner.patch()
+    assert bucket.get_blob('user/target/chunk.bin').metadata == {'conversation_id': 'one'}
 
     with pytest.raises(PreconditionFailed):
         bucket.copy_blob(source, bucket, 'user/target/chunk.bin', if_generation_match=0, retry=None)

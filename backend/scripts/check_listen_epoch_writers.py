@@ -319,6 +319,10 @@ INVENTORY: dict[str, Writer] = {
         BUMP,
         "Sets 'status':'processing' (:1106, tx.update :1112) or failure_patch status completed (:1096). Txn never checks current status (:1076), so an in_progress row is not excluded",
     ),
+    'backend/database/conversations_v3_processing.py::settle_processing': _writer(
+        NOT_LIVE,
+        "Sets 'status':'completed' only for a skipped pass that names its content, on a discarded row (settle_deleted_text). That row is a card that stands on recordings, never the socket's row",
+    ),
     'backend/database/conversations_v3_processing.py::store_summary': _writer(
         BUMP,
         "Open_lock sets 'status':'completed' (:276) when v3_unlocked (:273,:282). Non-live path allows status in_progress (:287 settled check). Live path writes only LIVE_SUMMARY_FIELD (:261)",

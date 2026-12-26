@@ -226,6 +226,8 @@ def test_deleted_earlier_multipart_output_never_deletes_later_input(lane, monkey
     assert prior.get().to_dict() == before
     entry = lane.projector.store.ref('results', batch.ids[0]).get().to_dict()
     assert entry['projection_parts']['0']['disposition'] == 'output_deleted'
+    deleted = 'synthetic-output-survivor' if deleted_output == 'redirect' else prior.id
+    assert entry['projection_parts']['0']['deleted_conversation_id'] == deleted
     assert entry['projection_parts']['0']['speech_seconds'] == 1
     assert entry['projection_parts']['1']['speech_seconds'] == 1
     assert entry['projection']['speech_seconds'] == 2

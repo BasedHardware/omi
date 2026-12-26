@@ -577,6 +577,7 @@ async def test_accept_upload_records_unit_frames_only_with_the_experiment(monkey
         'content_id',
         'conversation_id',
         'segment_ids',
+        'total_units',
         'total_files',
         'total_audio_seconds',
         'lane',

@@ -44,6 +44,32 @@ def _source(client: Any, uid: str, cid: str) -> Any:
     return client.collection('users').document(uid).collection('conversations').document(cid)
 
 
+def _merges(client: Any, uid: str, conversation_id: str) -> list[dict[str, Any]]:
+    """The merges of this source that passed the point of no return."""
+    jobs = client.collection(COLLECTION).where(
+        filter=firestore.FieldFilter('conversation_ids', 'array_contains', conversation_id)
+    )
+    return [
+        job
+        for job in (snapshot.to_dict() or {} for snapshot in jobs.limit(10).stream(timeout=10))
+        if job.get('kind') == KIND
+        and job.get('uid') == uid
+        and (job.get('status') == 'completed' or job.get('phase') == 'source_cleanup')
+    ]
+
+
+def merge_target(uid: str, conversation_id: str, *, firestore_client: Any = None) -> str | None:
+    """The conversation that holds this source's speech once its merge cannot be undone any more, or None."""
+    client = client_for(firestore_client)
+    source = _source(client, uid, conversation_id).get(field_paths=['merge_job_id'], timeout=10)
+    if not source.exists or (source.to_dict() or {}).get('merge_job_id'):
+        if merges := _merges(client, uid, conversation_id):
+            return merges[0].get('merge_target_id')
+    # A conversation joined to the source earlier is on no merge's list. Its marker names the target.
+    marker = client.collection('users').document(uid).collection('deleted_conversations').document(conversation_id)
+    return (marker.get(field_paths=['sync_merged_into'], timeout=10).to_dict() or {}).get('sync_merged_into')
+
+
 def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
     """Whether a merge, and not its owner, has deleted this source and its audio.
 
@@ -57,15 +83,7 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
         row = source.to_dict() or {}
         merged = bool(row.get('deleted') and row.get('merge_job_id'))
     else:
-        jobs = client.collection(COLLECTION).where(
-            filter=firestore.FieldFilter('conversation_ids', 'array_contains', conversation_id)
-        )
-        merged = any(
-            job.get('kind') == KIND
-            and job.get('uid') == uid
-            and (job.get('status') == 'completed' or job.get('phase') == 'source_cleanup')
-            for job in (snapshot.to_dict() or {} for snapshot in jobs.limit(10).stream(timeout=10))
-        )
+        merged = bool(_merges(client, uid, conversation_id))
     owner = client.collection('users').document(uid)
     tombstone = owner.collection('deleted_conversations').document(conversation_id)
     return merged and not tombstone.get(timeout=10).exists
@@ -102,6 +120,12 @@ def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_c
         ]
         if any(doc.exists for doc in tombstones):
             return None
+        # Until a merge has removed all its sources, it still hands their original uploads to its target.
+        targets = [((row.get('external_data') or {}).get('merge_metadata') or {}) for row in rows]
+        for cid in {cid for merge in targets for cid in merge.get('source_conversation_ids') or []}:
+            source = _source(client, uid, cid).get(transaction=transaction).to_dict() or {}
+            if source.get('status') == 'merging' and source.get('merge_job_id') and not source.get('deleted'):
+                return None
         retained = plan_retention(dict(zip(conversation_ids, rows)))
         now = _now()
         job: dict[str, Any] = dict(

@@ -759,8 +759,14 @@ class Projector:
                 # its claim. Recheck before dispatching the idempotent Redis step.
                 assert_delivery_claim(segment_id, lambda: self.store.ref('results', segment_id).get().to_dict() or {})
                 record_speech(binding, accounting, self.clock())
-        with projection_phase('completion', policy, unit_key=segment_id):
-            result = self.store.complete(segment_id, binding, self.clock(), accounting, policy=policy)
+        try:
+            with projection_phase('completion', policy, unit_key=segment_id):
+                result = self.store.complete(segment_id, binding, self.clock(), accounting, policy=policy)
+        except ProjectionBlocked:
+            from utils.batch_pipeline import upload_originals
+
+            upload_originals.link_refused(self.store, binding)
+            raise
         if result is not None:
             record_silent_completion_reads(outcome)
         return self.publish_completion(
@@ -774,8 +780,15 @@ class Projector:
             if result.get('reason_code') != 'source_deleted':
                 with projection_phase('publication', policy, unit_key=segment_id):
                     self.publish(binding, result)
+            from utils.batch_pipeline import upload_originals
             from utils.batch_pipeline.retention import expire_completed_segment
 
+            try:
+                upload_originals.link_finished(self.store, binding, result)
+            except Exception as error:
+                # Its rows have not retired, so the next attempt finds the same result and files.
+                logger.warning('event=batch_projection action=link_originals exception_type=%s', error_type(error))
+                raise ProjectionBlocked('original uploads are not linked yet') from None
             for sibling in binding.segment_ids:
                 retained = self.store.ref('results', sibling).get().to_dict() or {}
                 if retained.get('projection_state') == 'erased':

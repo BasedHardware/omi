@@ -1,6 +1,6 @@
 """Bounded, retryable erasure of top-level batch state and referenced objects."""
 
-from collections.abc import Callable, Iterable, Set as AbstractSet
+from collections.abc import Callable, Collection, Iterable, Set as AbstractSet
 from datetime import datetime, timedelta, timezone
 import json
 import math
@@ -10,6 +10,7 @@ from typing import Any
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
+from google.cloud.firestore_v1 import FieldFilter
 
 from database.batch_engine_pin import pin_fields
 from database._client import get_data_plane_firestore_client
@@ -24,7 +25,7 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
 )
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
-from database.batch_pipeline_staging import artifact_id
+from database.batch_pipeline_staging import INTAKE_ORIGINALS_LINKED, artifact_id
 from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD
 from database.batch_pipeline_detach import detach_job as _detach_job
 
@@ -64,6 +65,80 @@ def _belongs(data: dict, conversation_id: str | None) -> bool:
     return conversation_id in identities
 
 
+def placed_in(result: dict) -> set[str]:
+    """The conversations that one unit's parts went to, deleted ones included."""
+    receipts = list((result.get('projection_parts') or {}).values()) or [result.get('projection') or {}]
+    outputs = [output for receipt in receipts for output in (receipt.get('size_rollover_outputs') or [receipt])]
+    found = {row.get(key) for row in outputs for key in ('conversation_id', 'deleted_conversation_id')}
+    return {cid for cid in found if cid}
+
+
+def noted_users(upload: dict, units: Collection[str]) -> set[str] | None:
+    """The conversations that purged units of this upload went to.
+
+    ``units``: all that it came with, as far as its jobs tell. Needed for a row from before ``total_units``.
+    None: a unit that is off the row could not say, or a version without this note purged it.
+    """
+    left = {*(upload.get('segment_ids') or ())}
+    noted = upload.get(INTAKE_ORIGINALS_USED_BY, {'units': 0, 'conversations': ()})
+    # A purge deletes a row that has no units left, so an empty one came with none.
+    if noted is None or (left and len(left) + noted['units'] != upload.get('total_units', len({*units}))):
+        return None
+    return set(noted['conversations'])
+
+
+def units_of_upload(job: dict) -> frozenset[str]:
+    """All the units that the upload of this one came with, also those that a purge took off its row."""
+    return frozenset((job.get('projection_binding') or {}).get('segment_ids') or ())
+
+
+def _users_of(client: Any, namespace: str, upload: dict) -> set[str] | None:
+    if upload.get(INTAKE_ORIGINALS_LINKED):
+        return set()
+    jobs = (
+        client.collection(f'{namespace}_jobs').document(unit).get().to_dict() or {}
+        for unit in upload.get('segment_ids') or ()
+        if 'total_units' not in upload
+    )
+    noted = noted_users(upload, next(filter(None, map(units_of_upload, jobs)), ()))
+    if noted is None:
+        return None
+    results = [
+        result_document(client, namespace, unit).get().to_dict() or {} for unit in upload.get('segment_ids') or ()
+    ]
+    states = {result.get('projection_state') for result in results}
+    # The unit of a file sent twice goes on by itself while its upload lasts, if what it repeats is deleted.
+    repeats = any((result.get('projection') or {}).get('disposition') == 'source_alias' for result in results)
+    unplaced = (states - {'ready'} or repeats) and not (upload.get('expires_at') or 'completed' in states)
+    if 'erased' in states or unplaced:
+        return None
+    return noted.union(*map(placed_in, results))
+
+
+def upload_users(path: str, seen: dict | None = None) -> set[str] | None:
+    """The conversations that hold speech of the uploads that list this stored file, unless its label names them.
+
+    None: one of these uploads has speech left to place, or a unit that a purge erased before it could say where the
+    speech had gone, so nobody can name them all.
+    ``seen`` keeps what one purge has read of an upload, because an upload lists many files.
+    """
+    client = get_data_plane_firestore_client()
+    seen = {} if seen is None else seen
+    users: set[str] = set()
+    for namespace in NAMESPACES:
+        listed = client.collection(f'{namespace}_intakes').where(
+            filter=FieldFilter('raw_capture_paths', 'array_contains', path)
+        )
+        for upload in listed.stream():
+            key = namespace, upload.id
+            if key not in seen:
+                seen[key] = _users_of(client, namespace, upload.to_dict() or {})
+            if seen[key] is None:
+                return None
+            users |= seen[key]
+    return users
+
+
 def _references(data: dict) -> set[str]:
     result = data.get('result') or {}
     return {uri for uri in (data.get('audio_uri'), result.get('result_uri'), data.get('uri')) if uri}
@@ -81,6 +156,9 @@ INTAKE_SEGMENT_MAPS = (
 )
 INTAKE_SEGMENT_JSON_MAP = 'frame_outcome_runs_v1'  # JSON {segment_id: runs} (frame_outcomes.RUNS_FIELD)
 INTAKE_SEGMENT_ALIGNED = 'record_ranges'  # [{start, end}] in segment_ids order (record/live intakes)
+# {'units': n, 'conversations': [...]}: how many units purges took off an upload with files, and where their speech went.
+# Null if one of them could not say (utils.batch_pipeline.upload_originals).
+INTAKE_ORIGINALS_USED_BY = 'originals_also_used_by'
 INTAKE_RECORD_WAL_KINDS = frozenset({'record_wal_file', 'record_wal_reservation'})
 
 
@@ -149,6 +227,7 @@ def erase_intake_segments(
     reference: Any,
     segments: AbstractSet[str],
     *,
+    also_used_by: AbstractSet[str] | None = frozenset(),
     fence: Callable[[Any], None] | None = None,
     in_transaction: Callable[[Callable[[Any], Any]], Any] | None = None,
 ) -> str | None:
@@ -157,10 +236,13 @@ def erase_intake_segments(
     Deletes the row when no unit survives, otherwise rewrites it with
     ``trimmed_intake``. ``fence`` re-proves the caller's deletion authority
     inside the same transaction; ``in_transaction`` is the caller's transaction
-    runner (default: a new Firestore transaction on ``client``). The row and the
-    surviving jobs are read before the one write. Returns ``'deleted'``,
-    ``'trimmed'`` or None when the row is gone or holds none of ``segments``
-    (an idempotent replay).
+    runner (default: a new Firestore transaction on ``client``). ``also_used_by``
+    are the conversations for ``INTAKE_ORIGINALS_USED_BY``, None if nobody can
+    say. The row and the surviving jobs are read before the one write. Returns
+    ``'deleted'``, ``'trimmed'`` or None when the row is gone or holds none of
+    ``segments`` (an idempotent replay). ``'unlinked'`` writes nothing: another
+    purge took every other unit since the caller read the row, so the caller
+    purges the whole row, and links its files first.
     """
 
     def trim(transaction):
@@ -172,13 +254,26 @@ def erase_intake_segments(
             return None
         keep = list(dict.fromkeys(segment for segment in ids if segment not in segments))
         if not keep:
+            if intake.get('raw_capture_paths') and not intake.get(INTAKE_ORIGINALS_LINKED):
+                return 'unlinked'
             transaction.delete(reference)
             return 'deleted'
         durations = {}
         for segment in keep:
             job = client.collection(f'{namespace}_jobs').document(segment).get(transaction=transaction)
             durations[segment] = _positive_seconds((job.to_dict() or {}).get('duration_seconds'))
-        transaction.set(reference, trimmed_intake(intake, segments, durations))
+        trimmed = trimmed_intake(intake, segments, durations)
+        if intake.get('raw_capture_paths') and not intake.get(INTAKE_ORIGINALS_LINKED):
+            noted = intake.get(INTAKE_ORIGINALS_USED_BY, {'units': 0, 'conversations': ()})
+            trimmed[INTAKE_ORIGINALS_USED_BY] = (
+                None
+                if noted is None or also_used_by is None
+                else {
+                    'units': noted['units'] + len(segments & set(ids)),
+                    'conversations': sorted({*noted['conversations'], *also_used_by}),
+                }
+            )
+        transaction.set(reference, trimmed)
         return 'trimmed'
 
     if in_transaction is None:
@@ -200,8 +295,10 @@ def _delete_job(
     *,
     retain_ordering: bool,
     fence: Callable[[Any], None] | None = None,
-) -> None:
+) -> tuple[dict, dict] | None:
     """Unlink one job while contending on scheduler control/queue fences.
+
+    Returns the job and its result as they were then, or None if the job was gone.
 
     ``fence`` re-proves the caller's deletion authority inside this same
     transaction, so the erase cannot commit after that authority is lost.
@@ -215,10 +312,11 @@ def _delete_job(
             fence(transaction)
         job = snapshot.reference.get(transaction=transaction).to_dict() or {}
         if not job:
-            return
+            return None
         key = job['owner_key']
         result_ref = result_document(client, namespace, snapshot.id)
         result = result_ref.get(transaction=transaction).to_dict() or {}
+        last = job, result
         flow.stage_job(transaction, job, {})
         flow.stage_projection(transaction, result, 'erased')
         if retain_ordering and not result:
@@ -232,9 +330,11 @@ def _delete_job(
             _write_erased_result(transaction, result_ref, result, owner_ref, owner)
         else:
             transaction.delete(result_ref)
+        return last
 
-    remove(client.transaction())
+    last = remove(client.transaction())
     mirror_refresh(namespace, touched)
+    return last
 
 
 def retire_recording_audio_job(client, namespace, transaction, artifact, segment_id, pinned_uri, now):
@@ -392,9 +492,17 @@ def purge_batch_owner(
     if default_storage_cleanup:
         purge_record_wal_owner(uid, conversation_id)
     deleted = 0
+    from utils.batch_pipeline import upload_originals
+
+    purged = [conversation_id] if conversation_id is not None else []
+    # The files outlive every purge but that of the account.
+    keeps_originals = conversation_id is not None or reason == 'data_protection'
     for namespace in namespaces:
         segments = set()
+        units: dict[str, upload_originals.UnitUse] = {}
         for table in (
+            # First, while their units can still say where the speech of the files went: a stopped purge repeats.
+            *(('intakes',) if reason == 'data_protection' and conversation_id is None else ()),
             'jobs',
             'results',
             'artifacts',
@@ -431,11 +539,23 @@ def purge_batch_owner(
                         # A conversation purge reached a shared intake through some of its units:
                         # erase those units from it; the other conversations' units keep it.
                         # (An owner purge matches every row, so it never takes this branch.)
-                        erase_intake_segments(client, namespace, snapshot.reference, segments)
-                        deleted += 1
-                        continue
+                        used = upload_originals.still_needed_by(
+                            client, namespace, uid, data, segments, purged, units=units
+                        )
+                        ref = snapshot.reference
+                        if erase_intake_segments(client, namespace, ref, segments, also_used_by=used) != 'unlinked':
+                            deleted += 1
+                            continue
+                        data = ref.get().to_dict() or {}
                     if table in {'jobs', 'results'}:
                         segments.add(snapshot.id)
+                    if keeps_originals and table == 'results' and snapshot.id not in units:
+                        # An attempt that stopped has erased the rest of this unit.
+                        units[snapshot.id] = upload_originals.unit_use(
+                            {'conversation_id': conversation_id}, data, purged
+                        )
+                    if keeps_originals and table == 'intakes':
+                        upload_originals.link_before_purge(client, namespace, uid, data, purged, units=units)
                     if table == 'artifacts':
                         _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                         deleted += 1
@@ -445,7 +565,10 @@ def purge_batch_owner(
                     if table == 'jobs':
                         for uri in _references(result):
                             delete_uri(uid, uri)
-                        _delete_job(client, namespace, snapshot, retain_ordering=conversation_id is not None)
+                        last = _delete_job(client, namespace, snapshot, retain_ordering=conversation_id is not None)
+                        if keeps_originals:
+                            # The unit can have moved on since this purge read it.
+                            units[snapshot.id] = upload_originals.unit_use(*(last or (data, result)), purged)
                     elif table == 'results' and conversation_id is not None:
                         _erase_result(client, namespace, snapshot)
                     elif table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:

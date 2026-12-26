@@ -87,7 +87,7 @@ class ArtifactUploadPending(Exception):
 
 
 class PurgeCheckpointed(Exception):
-    """The run budget ran out at a checkpoint; the next run resumes from it."""
+    """The run budget ran out at a checkpoint, or its page must be read again; the next run resumes from it."""
 
 
 class MemberProgress(Protocol):
@@ -302,14 +302,20 @@ def purge_conversations(
             ):
                 # A shared capture_span intake reached through only some of its units: erase
                 # those units from it in one fenced transaction; other conversations keep it.
-                _erase_intake_segments(
+                from utils.batch_pipeline.upload_originals import still_needed_by
+
+                outcome = _erase_intake_segments(
                     client,
                     namespace,
                     snapshot.reference,
                     segments,
+                    also_used_by=still_needed_by(client, namespace, uid, data, segments, members),
                     fence=authority.fence,
                     in_transaction=lambda body: _in_transaction(client, body),
                 )
+                if outcome == 'unlinked':
+                    # Replay this page: links are not made inside a unit, whose time is short.
+                    raise PurgeCheckpointed()
                 return
             if table == 'artifacts':
                 pending = _erase_artifact(
@@ -415,6 +421,11 @@ def purge_conversations(
                                 or (table == 'intakes' and segments.intersection(data.get('segment_ids') or []))
                             ):
                                 matches.append((snapshot, data))
+                                if table == 'intakes' and (belongs(data) or _intake_scope(data, segments) == 'all'):
+                                    from utils.batch_pipeline.upload_originals import link_before_purge
+
+                                    _ensure_budget(progress)
+                                    link_before_purge(client, namespace, uid, data, members)
                         erased += count_firestore(
                             _in_units(progress, matches, erase_dependent(namespace, table, segments), clock, settle)
                         )

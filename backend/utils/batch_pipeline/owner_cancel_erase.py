@@ -11,6 +11,7 @@ from typing import Any, Callable
 from database._client import get_data_plane_firestore_client
 from database.batch_pipeline_purge import delete_job, erase_artifact, row_references
 from database.batch_pipeline_staging import artifact_id
+from utils.batch_pipeline import upload_originals
 from utils.batch_pipeline.owner_cancel import JOB_PREFIX, is_owner_cancelled
 from utils.batch_pipeline.retention import delete_batch_object
 from utils.other.storage import delete_unlinked_upload_archives
@@ -76,3 +77,5 @@ class FirestoreEraser:
         # Older receipts only have the router's job id. New receipts also record
         # the exact objects returned by create-only archive writes, including reused ones.
         self.delete_archives(uid, job_id.removeprefix(JOB_PREFIX), paths)
+        if paths:
+            upload_originals.owe_waiting(uid, paths)

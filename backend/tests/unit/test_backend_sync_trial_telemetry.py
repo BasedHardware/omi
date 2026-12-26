@@ -332,6 +332,8 @@ def test_sampler_registers_once_per_process(monkeypatch, tree):
 
 
 class _Binding:
+    job_id, native_record = 'synthetic-job', False
+
     def __init__(self, ids, owner_id='synthetic-owner'):
         self.segment_ids = tuple(ids)
         self.owner_id = owner_id

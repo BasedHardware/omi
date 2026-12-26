@@ -1,7 +1,7 @@
 """A merge keeps a Go-bound source as an empty redirect; only a deletion owes its purge."""
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 from google.cloud import firestore
@@ -199,6 +199,8 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
 
     monkeypatch.setattr(merge, '_purge_rederive_priors', MagicMock())
     monkeypatch.setattr(merge, 'record_survivor_deleted', MagicMock())
+    monkeypatch.setattr(merge, 'delete_voice_samples_taught_from', MagicMock())
+    monkeypatch.setattr(merge.conversation_tombstones, 'erases_voice_samples', lambda *_a: True)
     cleanup, record, delete_row = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', cleanup)
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', record)
@@ -210,6 +212,7 @@ def test_only_a_deletion_tombstones_a_go_bound_donor(monkeypatch, merged_into, b
         'u', 'survivor', merged_into=merged_into, conversation_row={'sync_merged_from': ['donor']}
     )
 
-    assert record.called is tombstoned
+    marked = [call('u', 'donor', merged_into=merged_into, voice_samples_too=None if merged_into else True)]
+    assert record.call_args_list == (marked if tombstoned else [])
     cleanup.assert_called_once_with('u', 'donor', purge_sync_sources=False, merged_into=merged_into)
     delete_row.assert_called_once_with('u', 'survivor', **({'merged_into': merged_into} if merged_into else {}))

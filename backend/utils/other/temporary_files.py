@@ -79,18 +79,13 @@ def delete_temporary_file(bucket: Any, path: str, uid: str, generation: int | No
     except (legal_holds.DestructiveOperationInProgress, legal_holds.DestructiveGateTakeover, PreconditionFailed):
         kept = TemporaryFileReason.BUSY  # A failed precondition means that `hold place` or `hold release` just ran.
     except Exception as exc:
-        held = isinstance(exc, Forbidden) and _names_a_hold(exc)
+        held = isinstance(exc, Forbidden) and storage.names_a_hold(exc)
         kept = TemporaryFileReason.HOLD if held else TemporaryFileReason.OTHER
         if not held:
             logger.warning('temporary file cleanup deferred error_class=%s', type(exc).__name__)
     if kept:
         record_temporary_file(kept)
     return kept
-
-
-def _names_a_hold(exc: Forbidden) -> bool:
-    """Storage says why it refused. A refusal by Firestore carries other objects here, and it is not a hold."""
-    return any(isinstance(error, dict) and error.get('reason') == 'objectUnderActiveHold' for error in exc.errors)
 
 
 def _delete(bucket: Any, path: str, uid: str, generation: int | None) -> TemporaryFileReason | None:

@@ -106,7 +106,7 @@ def test_cascade_delete_cancels_reminders_even_if_vector_delete_raises(monkeypat
 
 
 @pytest.mark.parametrize('configured', [False, True])
-def test_donor_inventory_read_only_when_canonical_bucket_configured(monkeypatch, configured):
+def test_donor_inventory_is_read_with_and_without_a_canonical_bucket(monkeypatch, configured):
     if configured:
         monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'canonical')
     else:
@@ -118,7 +118,7 @@ def test_donor_inventory_read_only_when_canonical_bucket_configured(monkeypatch,
         return {'sync_merged_from': ['donor']}
 
     _delete_with_tasks(monkeypatch, [], source_lookup=lookup)
-    expected = [(UID, 'conv-1', ['id', 'sync_merged_into'])]
-    if configured:
-        expected.append((UID, 'conv-1', ['sync_merged_from']))
-    assert reads == expected
+    assert reads == [
+        (UID, 'conv-1', ['id', 'sync_merged_into', 'transcript_corrections_moved_to']),
+        (UID, 'conv-1', ['sync_merged_from']),
+    ]

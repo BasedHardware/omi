@@ -15,7 +15,7 @@ from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
-from database.conversation_tombstones import deletion_metadata
+from database.conversation_tombstones import cleared_recording
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
@@ -3804,14 +3804,14 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
                 cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
         now = datetime.now(timezone.utc)
         if not intent.exists:
-            tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
+            tx.set(tombstones.document(rid), cleared_recording(rid, row, now))
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
             if not donor_intents[donor]:
                 # The donor's own deletion intent: its batch purge requires it, and handoff,
                 # live upload and merge publication refuse a tombstoned donor.
-                tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
+                tx.set(tombstones.document(donor), cleared_recording(donor, donor_row, now))
             stale = _custody_clear(donor_row)
             if snapshot.exists and (stale or not donor_row.get('v3_audio_erased')):
                 tx.update(conversations_ref.document(donor), {**stale, 'v3_audio_erased': True})

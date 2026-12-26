@@ -20,6 +20,7 @@ from utils.observability.held_content import record_temporary_file
 from utils.observability.reasons import TemporaryFileReason
 from utils.observability.sync_phases import sync_phase
 import datetime
+import functools
 from utils.other.record_wal_readback import verified_original
 import hashlib
 import io
@@ -54,15 +55,16 @@ from utils.other.raw_audio_read import (
 )
 from utils.other.raw_audio import provenance, filename_provenance, packet_provenance
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, Optional, Tuple
 from concurrent.futures import as_completed, wait, FIRST_COMPLETED
 
 from utils.executors import postprocess_executor, storage_executor
 from utils.other.account_purge_pool import account_purge_pool
 from utils.other import audio_opus
 from utils.other.audio_opus import decode_opus_to_pcm, encode_pcm_to_opus
-from google.api_core.exceptions import PreconditionFailed
+from google.api_core.exceptions import Forbidden, GoogleAPICallError, PreconditionFailed, RetryError
 from google.cloud.exceptions import NotFound, NotFound as BlobNotFound
+from google.cloud.storage.retry import DEFAULT_RETRY
 
 from database.redis_db import (
     cache_signed_url,
@@ -73,7 +75,11 @@ from database.redis_db import (
 from database.legal_holds import delegated_audio_prefixes, external_write_fence, destructive_operation_gate
 from database import audio_purge, legal_holds, live_privacy_lease
 from utils.other import audio_packs
-from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
+from database.account_deletion_operational_holds import (
+    StoragePrefixPurgeBlocked,
+    StoragePrefixPurgeError,
+    delete_owner_bucket_prefix,
+)
 from utils import encryption
 from utils.cloud_tasks import enqueue_audio_merge_job, is_audio_merge_dispatch_enabled
 from database.audio_chunk_metadata import PRIVATE_CLOUD_EXTENSIONS
@@ -95,7 +101,8 @@ from utils.other.audio_chunk_replay import (
 from utils.other import temporary_files
 from utils.other.deferred_delete import DeferredDeleter
 from utils.other.local_storage import create_storage_client, iam_signing_kwargs, local_public_url
-from database import users as users_db, conversation_tombstones
+from database import users as users_db, conversation_merge_jobs, conversation_tombstones, session_audio_purge_jobs
+from database._client import get_firestore_client
 import logging
 
 logger = logging.getLogger(__name__)
@@ -450,14 +457,36 @@ def get_additional_profile_recordings(uid: str, download: bool = False) -> List[
 # ********************************************
 
 
+class VoiceSampleHeld(RuntimeError):
+    """A storage hold keeps the file."""
+
+
+def names_a_hold(exc: Forbidden) -> bool:
+    """Storage says why it refused. A refusal by Firestore carries other objects here, and it is not a hold."""
+    return any(isinstance(error, dict) and error.get('reason') == 'objectUnderActiveHold' for error in exc.errors)
+
+
+def _delete_voice_sample(blob: Any) -> bool:
+    """Delete a person's sample, waiting out a short storage outage."""
+    try:
+        blob.delete(timeout=10, retry=DEFAULT_RETRY.with_timeout(30))  # The client does not retry deletes itself.
+    except NotFound:
+        return False
+    except Exception as error:
+        if isinstance(error, Forbidden) and names_a_hold(error):
+            logger.warning('event=voice_sample_delete outcome=held')
+            raise VoiceSampleHeld('voice sample is held') from None
+        logger.error('event=voice_sample_delete outcome=failed exception_type=%s', type(error).__name__)
+        raise RuntimeError('voice sample delete failed') from None  # The storage error text names the path.
+    return True
+
+
 def delete_user_person_speech_sample(uid: str, person_id: str, file_name: str) -> None:
     bucket = _get_speech_profiles_bucket()
     if bucket is None:
         return
 
-    blob = bucket.blob(f'{uid}/people_profiles/{person_id}/{file_name}')
-    if blob.exists():
-        blob.delete()
+    _delete_voice_sample(bucket.blob(f'{uid}/people_profiles/{person_id}/{file_name}'))
 
 
 def delete_user_person_speech_samples(uid: str, person_id: str) -> None:
@@ -467,7 +496,7 @@ def delete_user_person_speech_samples(uid: str, person_id: str) -> None:
 
     blobs = bucket.list_blobs(prefix=f'{uid}/people_profiles/{person_id}/')
     for blob in blobs:
-        blob.delete()
+        _delete_voice_sample(blob)
 
 
 def upload_person_speech_sample_from_bytes(
@@ -504,23 +533,6 @@ def get_user_people_ids(uid: str) -> List[str]:
 
     blobs = bucket.list_blobs(prefix=f'{uid}/people_profiles/')
     return [blob.name.split("/")[-2] for blob in blobs]
-
-
-def get_user_person_speech_samples(uid: str, person_id: str, download: bool = False) -> List[str]:
-    bucket = _get_speech_profiles_bucket()
-    if bucket is None:
-        return []
-
-    blobs = bucket.list_blobs(prefix=f'{uid}/people_profiles/{person_id}/')
-    if download:
-        paths: List[str] = []
-        for blob in blobs:
-            file_path = f'_temp/{uid}_person_{blob.name.split("/")[-1]}'
-            blob.download_to_filename(file_path)
-            paths.append(file_path)
-        return paths
-
-    return [_get_signed_url(blob, 60) for blob in blobs]
 
 
 def get_speech_sample_signed_urls(paths: List[str]) -> List[str]:
@@ -1346,8 +1358,68 @@ def count_retained_raw_conversation_objects(uid: str, conversation_id: str) -> i
     return count
 
 
-def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_into: str | None = None) -> None:
-    """Purge canonical and derived conversation objects, including old generations."""
+@contextmanager
+def _original_errors():
+    """A provider error names the object, so only its type goes on."""
+    try:
+        yield
+    except (GoogleAPICallError, RetryError) as error:
+        raise StoragePrefixPurgeError(f'original uploads: {type(error).__name__}') from None
+
+
+def delete_conversation_originals(uid: str, conversation_ids: List[str]) -> int:
+    """Erase the originals that only these deleted conversations use. Returns how many must be looked at again."""
+    from database.batch_pipeline_purge import upload_users
+
+    bucket = get_private_cloud_sync_bucket()
+    uploads = {}
+
+    @functools.cache
+    def holder(cid: str) -> str | None:
+        # First: a person can tap a source on an old screen after its merge became final. The speech lives on.
+        if target := conversation_merge_jobs.merge_target(uid, cid):
+            return holder(target)
+        if cid in conversation_ids:
+            return None
+        # A row can also go without a person: a merge that was undone, or a live session without sound.
+        gone = conversation_tombstones.deleted_by_owner(uid, cid) and session_audio_purge_jobs.erasable(
+            get_firestore_client(), uid, cid, conversation_ids[0]
+        )
+        return None if gone else cid
+
+    with _original_errors():
+        return audio_purge.delete_linked_originals(
+            bucket,
+            uid,
+            conversation_ids,
+            holder=holder,
+            upload_users=lambda path: upload_users(path, uploads),
+            real_gcs=uses_real_gcs_bucket(bucket),
+        )
+
+
+def move_conversation_originals(uid: str, conversation_id: str, targets: Collection[str]) -> None:
+    """Label the originals of this conversation with the ones that hold its speech from now on."""
+    bucket = get_private_cloud_sync_bucket()
+    with _original_errors():
+        audio_purge.move_linked_originals(
+            bucket, uid, conversation_id, targets, write_gate=lambda: owner_storage_write_gate(uid, bucket)
+        )
+
+
+def delete_conversation_audio_files(
+    uid: str,
+    conversation_id: str,
+    *,
+    merged_into: str | None = None,
+    source_ids: List[str] | None = None,
+    keep_originals: bool = False,
+) -> None:
+    """Purge canonical and derived conversation objects, including old generations.
+
+    ``source_ids``: conversations joined to this one earlier, deleted with it. Their originals go too.
+    ``keep_originals``: no person deleted this conversation.
+    """
     if os.getenv('BUCKET_CANONICAL_AUDIO') and merged_into:
         with destructive_operation_gate(uid, kind='audio_conversation_deletion'):
             canonical = get_canonical_audio_bucket()
@@ -1355,7 +1427,7 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
 
     bucket_names = {private_cloud_sync_bucket, os.getenv('BUCKET_AUDIO_DERIVED', '').strip()}
     blocked: dict[tuple[str, str, int], str] = {}
-    unverified = 0
+    unverified = unreadable = 0
     for bucket_name in filter(None, bucket_names):
         bucket = _get_storage_client().bucket(bucket_name)
         for prefix in ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox'):
@@ -1372,8 +1444,8 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
                 real_gcs=uses_real_gcs_bucket(bucket),
                 tolerate_object_races=False,
             )
-        if bucket_name == private_cloud_sync_bucket:
-            audio_purge.delete_linked_originals(bucket, uid, conversation_id, real_gcs=uses_real_gcs_bucket(bucket))
+        if bucket_name == private_cloud_sync_bucket and not merged_into and not keep_originals:
+            unreadable = delete_conversation_originals(uid, [conversation_id, *(source_ids or [])])
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
         raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
@@ -1391,6 +1463,12 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
 
         delete_conversation_routes(uid, conversation_id)
         invalidate_pack_index(get_private_cloud_sync_bucket(), uid, conversation_id)
+    if unreadable:
+        raise StoragePrefixPurgeError(f'original uploads: {unreadable} kept, not all of their links can be read')
+    if merged_into:
+        # Last, so a merge that stops above leaves the source its originals. If the merged conversation is deleted
+        # meanwhile, the later erasures its delete owes (session_audio_purge_jobs) also cover what moves now.
+        move_conversation_originals(uid, conversation_id, [merged_into])
 
 
 def delete_conversation_chunks(uid: str, conversation_id: str) -> None:
@@ -2513,7 +2591,7 @@ def delete_speech_profile_blob(path: str) -> bool:
     """
     if not speech_profiles_bucket:
         return False
-    return delete_blob(speech_profiles_bucket, path)
+    return _delete_voice_sample(_get_storage_client().bucket(speech_profiles_bucket).blob(path))
 
 
 def _get_signed_url(blob: Any, minutes: int) -> str:
@@ -2905,37 +2983,6 @@ def archive_mobile_batch_raw_files(uid: str, paths: List[str], metadata: Optiona
     return archived
 
 
-def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str]) -> None:
-    """Append completed sync-job linkage without rewriting canonical bytes."""
-    if not paths or not conversation_ids:
-        return
-    bucket = _get_storage_client().bucket(private_cloud_sync_bucket)
-    for path in paths:
-        if not path.startswith((f'raw-sync/{uid}/', f'raw-mobile-batch/{uid}/')):
-            raise ValueError('capture link crosses owner boundary')
-        blob = bucket.blob(path)
-        for attempt in range(3):
-            blob.reload(timeout=10, retry=None)
-            metadata = dict(blob.metadata or {})
-            previous = json.loads(metadata.get('conversation_ids', '[]'))
-            linked = sorted(set(previous) | set(conversation_ids))
-            if previous == linked:
-                break
-            metadata.update(
-                conversation_ids=json.dumps(linked),
-                conversation_link_scope='sync_job',
-                conversation_id=linked[0] if len(linked) == 1 else 'multiple',
-            )
-            blob.metadata = metadata
-            try:
-                with owner_storage_write_gate(uid, bucket):
-                    blob.patch(if_metageneration_match=getattr(blob, 'metageneration', None), timeout=10, retry=None)
-                break
-            except PreconditionFailed:
-                if attempt == 2:
-                    raise
-
-
 def _archive_linked(metadata: Dict[str, Any]) -> bool | None:
     if metadata.get('conversation_id') not in (None, '', 'unknown'):
         return True
@@ -3070,4 +3117,4 @@ def delete_privacy_conversation_audio(uid: str, conversation_id: str, *, source_
             for cid in {conversation_id, *(source_ids or [])}:
                 audio_packs.delete_conversation(canonical, uid, cid)
         with delegated_audio_prefixes(uid) if not os.getenv('OMI_LOCAL_STORAGE_ROOT') else nullcontext():
-            delete_conversation_audio_files(uid, conversation_id)
+            delete_conversation_audio_files(uid, conversation_id, source_ids=source_ids)
