@@ -39,6 +39,19 @@ export const BUILT_IN_EXCLUDED_APPS: string[] = [
 // Rewind skips login / password / private-browsing screens even in a normal
 // browser (where the app is just "Chrome"). Substring, case-insensitive.
 export const SENSITIVE_WINDOW_MARKERS: string[] = [
+  // Simplified and Traditional Chinese. Match full phrases, not "privacy" or "verify" alone.
+  '登录',
+  '登入',
+  '密码',
+  '密碼',
+  '验证码',
+  '驗證碼',
+  '两步验证',
+  '兩步驟驗證',
+  '无痕模式',
+  '無痕模式',
+  '隐私浏览',
+  '隱私瀏覽',
   // Private/incognito browsing
   'incognito',
   'inprivate',
