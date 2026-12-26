@@ -5806,7 +5806,16 @@ for _entry in (
         base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
     ),
     DriverEntry('database.deleted_time.list_accounts', base={}),
-    DriverEntry('database.deleted_time_changes.held_recordings', base={'uid': UID}),
+    DriverEntry(
+        'database.deleted_time_changes.held_recordings',
+        base={'uid': UID},
+        patchers=(
+            lambda fake: unittest.mock.patch(
+                'database.deleted_time_changes.read_document',
+                return_value={'lifted': [{'start': start, 'end': T0, 'set_at': T0} for start in (None, T0)]},
+            ),
+        ),
+    ),
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
