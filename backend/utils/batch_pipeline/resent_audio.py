@@ -240,7 +240,7 @@ class _ResentSave(go_session_audio.Save):
         self.cut = len(self.segments) < whole
         self.wavs, self.consent = wavs, consent
         self.lines, self.rules, self.changed = _lines(self.segments), _rules(self.row), False
-        self._taken: list[tuple[float, float]] | None = None
+        self._taken: list[tuple[float, float, str]] | None = None
         self._nearby: list[tuple[float, float]] = []
         self._around: tuple[float, float] = (0.0, 0.0)
 
@@ -305,15 +305,18 @@ class _ResentSave(go_session_audio.Save):
     def store(self, start: float, pcm: bytes, created: Callable[[Any], None]) -> str:
         if self._taken is None:
             self._nearby = self._sound_nearby()
-            self._taken = [_bounds(chunk) for chunk in self._stored_chunks(self.target)]
+            # ``piece_audio.store`` looks in the main bucket only, so what lies in another one has no name to it.
+            stored = self._stored_chunks(self.target)
+            self._taken = [(*_bounds(chunk), '' if 'bucket' in chunk else chunk['path']) for chunk in stored]
         end = start + len(pcm) / (2 * RATE)
-        # The same start is an earlier try or other sound under this name: ``piece_audio.store`` tells them apart. So
-        # is what follows it without a gap: that is how it adds what a shorter one lacks.
-        at, others = start, sorted(self._taken)
-        while same := next((span for span in others if abs(span[0] - at) <= SAME_START), None):
+        # ``piece_audio.store`` compares what is there under the very name it writes: an earlier try, or other sound. A
+        # shorter earlier try gets what follows it, under the name of that moment. All else is other sound, also one that
+        # starts a hair away or has another format.
+        held, others = 0, sorted(self._taken)
+        while same := next((chunk for chunk in others if chunk[2] in self._names(start + held / RATE)), None):
             others.remove(same)
-            at = same[1]
-        if any(a < end - SAME_START and b > start + SAME_START for a, b in others):
+            held += round((same[1] - same[0]) * RATE)
+        if any(a < end - SAME_START and b > start + SAME_START for a, b, _ in others):
             return 'conflict'
         doubled = sum(max(0.0, min(b, end) - max(a, start)) for a, b in self._nearby)
         if doubled > min(SIDE_BY_SIDE, (end - start) / 2):
@@ -323,8 +326,11 @@ class _ResentSave(go_session_audio.Save):
             raise BatchPrivacyBlocked('target_changed')
         # Never beside other sound: a second connection's own sound may go there, but this would play twice.
         result = piece_audio.store(self.uid, self.target, start, pcm, self.level, created, most_beside=0)
-        self._taken.append((start, end))
+        self._taken.append((start, end, self._names(start)[0]))
         return result
+
+    def _names(self, at: float) -> tuple[str, str]:
+        return piece_audio.names(self.uid, self.target, at, self.level)
 
     def _stored_chunks(self, conversation_id: str) -> list[dict]:
         go_session_audio.LISTINGS.inc()

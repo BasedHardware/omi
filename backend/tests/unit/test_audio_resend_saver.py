@@ -85,3 +85,52 @@ def test_a_shorter_stored_beginning_gets_its_missing_end_once(phone, same):
         phone.stored_chunks = [_chunk(*item) for item in metadata.items()]
         assert phone.send() == 'stored' and phone.world.bucket.names == names
         assert set(phone.world.states.values()) == {'saved'}
+
+
+BASE = f'chunks/{UID}/{CID}/'
+
+
+@pytest.mark.parametrize(
+    'path, start, bucket',
+    [
+        (BASE + '1790000000.000.opus', 0, None),
+        (BASE + '1790000000.000.opus.enc', 0, None),
+        (BASE + '1790000000.001.opus', 0.001, None),
+        (BASE + '1790000000.001.opus', 0.0006, None),
+        (BASE + '1789999999.999.opus', -0.001, None),
+        (BASE + '1790000000.000.bin', 0, None),
+        (BASE + '1790000000.000.enc', 0, None),
+        (BASE + '1790000000.000.batch.bin', 0, None),
+        (BASE + '1790000000.000.opus', 0, 'derived'),
+        (f'raw-live/{UID}/{CID}/x.bin', 0, None),
+    ],
+)
+@pytest.mark.parametrize('known_length', [True, False])
+def test_other_sound_at_the_start_of_a_piece_keeps_it_out(phone, path, start, bucket, known_length):
+    span = {'v2_start': repr(START + start), 'v2_samples': str(15 * SECOND), 'v2_sample_rate': str(SECOND)}
+    chunk = _chunk(path, span) if known_length else {'timestamp': START + start, 'path': path}
+    phone.stored_chunks = [{**chunk, 'bucket': bucket} if bucket else chunk]
+    if not bucket:
+        phone.world.bucket.names.add(path)
+        phone.world.bucket.metadata[path] = {**span, 'pcm_sha256': 'x'} if known_length else {}
+    before = set(phone.world.bucket.names)
+    phone.send()
+    assert phone.world.bucket.names - before <= {
+        BASE + '1790000015.000.opus'
+    }  # Only the piece after it, if it is free.
+    assert phone.world.states[phone.pieces[0]['key']] == 'staged_missing'
+
+
+@pytest.mark.parametrize('start', [4, 4.001])
+def test_other_sound_after_a_shorter_beginning_keeps_the_rest_out(phone, start):
+    beginning, name = _sound(10, 1)[: 2 * 4 * SECOND], BASE + '1790000000.000.opus'
+    other = BASE + f'{START + start:.3f}.opus'
+    lengths = ((name, 0, 4, hashlib.sha256(beginning).hexdigest()), (other, start, 3, 'x'))
+    for path, at, seconds, known in lengths:
+        span = {'v2_start': repr(START + at), 'v2_samples': str(seconds * SECOND), 'v2_sample_rate': str(SECOND)}
+        phone.world.bucket.metadata[path] = {**span, 'pcm_sha256': known}
+        phone.world.bucket.names.add(path)
+        phone.stored_chunks.append(_chunk(path, span))
+    phone.send()
+    assert phone.world.bucket.names == {name, other, BASE + '1790000015.000.opus'}
+    assert phone.world.states[phone.pieces[0]['key']] == 'staged_missing'
