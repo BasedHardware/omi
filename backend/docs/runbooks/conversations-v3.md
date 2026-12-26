@@ -723,6 +723,12 @@ clean check; paired with `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'40'` on all fo
 version 4 / `'40'`: pin `version: '3'` and `CONVERSATIONS_V3_LOCKED_DAILY_PASSES` `'20'`. Owner tags never go in Git (this repository is public), so the list reaches
 the loaders only through Secret Manager. Rollback: pin version 1 and roll the four loaders.
 
+The runtime cohort `v3-locked-closure` admits an owner to the same allowance without a new secret version or a roll. It is
+empty by default. Add owners one at a time, and check each before the next: the pending count falls, `v3_locked_passes`
+stays under the daily cap, and no card appears twice. Everything below applies to members as it does to listed owners. A
+change applies within a minute. An unreadable membership counts as no. Undo: set the owner's membership to false; a save
+already running finishes as an ordinary one.
+
 **Before the first owner (done 2026-12-10, #27910; kept for a rebuild).** This step needs an operator with Secret Manager and
 IAM rights in `based-hardware`; Release's `ro-prod` identity cannot verify or create secrets or grants.
 1. The operator creates the secret `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` with version 1 payload `none`

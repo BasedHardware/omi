@@ -17,6 +17,7 @@ class RolloutCohortUnavailable(RuntimeError):
 V3_HOLDOUT_COHORT = 'conversations-v3-holdout'
 # A failed read is not a "no" either: database.conversations_v3.full_card_rule answers for an unknown member.
 V3_FULL_CARDS_COHORT = 'v3-full-cards'
+V3_LOCKED_CLOSURE_COHORT = 'v3-locked-closure'
 PREPAID_TRIAL_OVERLAP_FLAG_KEY = 'prepaid-trial-overlap'
 
 # Literal env reads keep the migration fallbacks visible to the flag registry.
@@ -27,6 +28,8 @@ COHORT_ENVS = {
     'v3-recording-rotation': lambda: '',
     # Extended groups on a V3 closure budget overflow. Runtime membership only.
     'v3-budget-groups': lambda: '',
+    # The locked-closure allowance, beside CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS. Runtime membership only.
+    V3_LOCKED_CLOSURE_COHORT: lambda: '',
     # A closed card past Firestore's document limit is left as stored. Runtime membership only.
     # Temporary: owner kodjima33, remove by 2027-01-31.
     V3_FULL_CARDS_COHORT: lambda: '',

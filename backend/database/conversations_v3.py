@@ -113,7 +113,12 @@ from config.conversations_v3 import (
     stretch_cohesion_enabled,
     transcript_size_cap_enabled,
 )
-from config.rollout_cohorts import V3_FULL_CARDS_COHORT, RolloutCohortUnavailable, in_rollout_cohort
+from config.rollout_cohorts import (
+    V3_FULL_CARDS_COHORT,
+    V3_LOCKED_CLOSURE_COHORT,
+    RolloutCohortUnavailable,
+    in_rollout_cohort,
+)
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
@@ -188,16 +193,17 @@ def _env_allowance(name, default):
 # Old moving cap cuts left a long recording owning up to ~1,000 locked one-line windows (2026-11-26: 21
 # owners, a single seed's closure 1,026-1,994 rows, median row 8 s). The locked rows may use this
 # extra room. Rewritable rows keep DERIVED_LIMIT and DERIVED_BYTES.
-# Off by default. Only owners listed in CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS get the allowance: the
-# list holds comma-separated owner tags (sha256(uid)[:12], the `owner=` tag of the blocked log), or `*`
-# for every owner. Every commit batch rereads the whole loaded closure to fence revisions, so a pass costs
+# Off by default. Only members of the v3-locked-closure cohort (empty by default) and owners listed in
+# CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS get the allowance: that list holds comma-separated owner tags
+# (sha256(uid)[:12], the `owner=` tag of the blocked log), or `*` for every owner. Every commit batch rereads
+# the whole loaded closure to fence revisions, so a pass costs
 # about (batches x closure) reads: 6.5k to 15k measured. The cost is bounded by the commit itself. A listed
 # owner's closure past the origin bound may need at most LOCKED_MAX_BATCHES batches; otherwise it parks before
 # any transaction. load() never admits more rows than those batches can hold for its sources and the lease
 # (_committable_rows; other fixed writes and prepared-byte splits can still park at the cap, the backstop), and it
 # reads at most LOCKED_FETCH_FACTOR x its row bound + 1 of derived documents, repeats included. The bytes allowance stays
 # small (8 MiB) because stored speech is what splits batches (BATCH_ROW_BYTES).
-# An empty list, or a size, the batch cap or the daily passes set to 0, is the kill switch: the origin bound
+# No list and no member, or a size, the batch cap or the daily passes set to 0, is the kill switch: the origin bound
 # applies to every row.
 LOCKED_DERIVED_ALLOWANCE = _env_allowance('CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE', 2048)
 LOCKED_DERIVED_BYTES = _env_allowance('CONVERSATIONS_V3_LOCKED_DERIVED_BYTES', 8 * 1024 * 1024)
@@ -1245,10 +1251,13 @@ def _is_discarded_or_deleted(row):
 
 
 def locked_closure_owner(uid):
-    """The owner is on the locked-claimant allowlist (read per pass, so an env edit applies on the next one)."""
+    """The owner is on the locked-claimant allowlist (read per pass, so an env edit applies on the next one), or in the
+    runtime cohort, which needs no deploy: a change applies within a minute, and an unreadable membership is a no."""
     listed = {tag.strip().lower() for tag in os.getenv('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '').split(',')}
     listed.discard('')
-    return '*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed
+    if '*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed:
+        return True
+    return in_rollout_cohort(uid, V3_LOCKED_CLOSURE_COHORT)
 
 
 def _locked_passes_today(lease, now=None):
