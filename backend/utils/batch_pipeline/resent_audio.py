@@ -28,7 +28,7 @@ from database import audio_resend, transcript_pointer
 from database.audio_timeline import chunk_span
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.conversation_disclosure import disclose
-from database.legal_holds import DestructiveOperationInProgress
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
 from database.missing_target_placement_reads import rows_touching
 from models.pre_pairing_quarantine import is_pre_pairing_quarantine_held
 from utils.batch_pipeline import go_session, go_session_audio, piece_audio
@@ -231,6 +231,8 @@ def _rules(row: dict) -> tuple:
 class _ResentSave(go_session_audio.Save):
     """A save that takes a piece's sound from the phone and never puts it over sound the conversation has."""
 
+    _unpacked: tuple[tuple, list[dict]] | None = None  # The transcript as it was stored, and its lines.
+
     def __init__(self, *args, wavs: dict[str, bytes], consent: int):
         super().__init__(*args)
         if self.target != self.origin:
@@ -253,6 +255,17 @@ class _ResentSave(go_session_audio.Save):
         if self.changed:
             raise BatchPrivacyBlocked('target_changed')  # Not final: what is left of the recording may still be stored.
         return done
+
+    def lines_of(self, row: dict) -> list[dict]:
+        """Unpacked again only when it changed: this save looks before every part, and a transcript can be long. A
+        pointer is followed every time, because its words can be erased while it stays the same."""
+        text = row.get('transcript_segments')
+        if not isinstance(text, (bytes, str)):
+            return super().lines_of(row)
+        stored = text, bool(row.get('transcript_segments_compressed'))
+        if self._unpacked is None or self._unpacked[0] != stored:
+            self._unpacked = stored, super().lines_of(row)
+        return self._unpacked[1]
 
     def policy(self) -> tuple[str | None, str]:
         """Asked before and after every write. ``sync_off`` has the save erase what it wrote since it asked last: those
@@ -384,8 +397,8 @@ def _save_session(
         )
     except _Merged:
         return Tally(refused=len(pieces))
-    except DestructiveOperationInProgress:
-        return Tally(later=len(pieces))  # An erasure of this owner's is running.
+    except (DestructiveOperationInProgress, LegalHoldActive):
+        return Tally(later=len(pieces))  # An erasure of this owner's is running, or a hold forbids one.
     if tried.outcome in go_session_audio.REFUSED:
         return Tally(refused=len(pieces))
     if tried.outcome not in ('saved', 'unlisted'):  # ``unlisted``: stored, and sending it again changes nothing.

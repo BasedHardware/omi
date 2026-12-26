@@ -1,10 +1,13 @@
 """What the save step decides on its own while it stores a phone's sound: its deadline, its last look and its lists."""
 
 import hashlib
+import json
+import zlib
 
 import pytest
 
-from database.legal_holds import DestructiveOperationInProgress
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
+from database.transcript_pointer import TranscriptBlobAbsent, TranscriptShredded
 from tests.unit.test_audio_resend import SECOND, _deleted, _sound, phone  # noqa: F401
 from tests.unit.test_go_session_audio import CID, START, UID, world  # noqa: F401
 from utils.batch_pipeline import go_session_audio, resent_audio
@@ -43,7 +46,7 @@ def test_an_erasure_that_is_running_is_waited_for(phone, monkeypatch):
 
 @pytest.mark.parametrize('busy, left', [(3, 0), (99, 1)])
 def test_sound_is_taken_back_once_another_deletion_is_done(phone, monkeypatch, busy, left):
-    gate, tries = storage.audio_purge_gate, []
+    gate, tries, waits = storage.audio_purge_gate, [], []
 
     def purge(uid):
         tries.append(uid)
@@ -52,12 +55,71 @@ def test_sound_is_taken_back_once_another_deletion_is_done(phone, monkeypatch, b
         return gate(uid)
 
     monkeypatch.setattr(storage, 'audio_purge_gate', purge)
-    monkeypatch.setattr(resent_audio, 'GATE_WAITS', (0, 0, 0))
+    monkeypatch.setattr(resent_audio.time, 'sleep', waits.append)
     phone.world.bucket.after = lambda *_args: phone.world.row.update(deleted_spans=_deleted(0, 26))
     assert phone.send() == 'later' and phone.asked == 1
     # If that deletion never ends, the part stays until the recording is deleted.
     assert len(phone.world.stored) == left
     assert phone.world.projected == []
+    assert waits == [1, 2, 4] * (1 + left)  # The save looks once more when it ends.
+
+
+def test_a_hold_that_forbids_the_erasure_is_not_an_error(phone, monkeypatch):
+    def held(*_args):
+        raise LegalHoldActive('held')
+
+    monkeypatch.setattr(storage, 'audio_purge_gate', held)
+    phone.world.bucket.after = lambda *_args: phone.world.user.update(private_cloud_sync_enabled=False)
+    assert phone.send() == 'later' and phone.asked == 1
+    assert len(phone.world.stored) == 1 and phone.world.projected == []
+
+
+@pytest.fixture
+def unpacked(monkeypatch):
+    """Every stored transcript that was unpacked."""
+    seen, unpack = [], go_session_audio.conversations_db.decode_transcript_segments_verified
+
+    def counted(uid, stored, compressed):
+        seen.append(stored)
+        return unpack(uid, stored, compressed)
+
+    monkeypatch.setattr(go_session_audio.conversations_db, 'decode_transcript_segments_verified', counted)
+    return seen
+
+
+def _packed(lines):
+    return zlib.compress(json.dumps(lines).encode())
+
+
+def test_a_long_transcript_is_unpacked_once_while_it_stays_the_same(phone, unpacked):
+    lines = phone.world.row['transcript_segments']
+    phone.world.row.update(transcript_segments=_packed(lines), transcript_segments_compressed=True)
+    assert phone.send() == 'stored' and len(phone.world.stored) == 2
+    assert len(unpacked) == 1
+
+
+def test_a_line_that_goes_from_a_packed_transcript_is_noticed(phone, unpacked):
+    lines = phone.world.row['transcript_segments']
+    phone.world.row.update(transcript_segments=_packed(lines), transcript_segments_compressed=True)
+    phone.world.bucket.after = lambda *_args: phone.world.row.update(transcript_segments=_packed(lines[1:]))
+    assert phone.send() == 'later' and phone.world.stored == {}
+    assert unpacked == [_packed(lines), _packed(lines[1:])]
+
+
+@pytest.mark.parametrize('gone', [TranscriptBlobAbsent, TranscriptShredded])
+def test_words_erased_behind_a_pointer_take_their_sound_along(phone, monkeypatch, gone):
+    lines, erased = phone.world.row['transcript_segments'], []
+
+    def follow(*_args):
+        if erased:
+            raise gone('erased')
+        return lines
+
+    monkeypatch.setattr(go_session_audio.conversations_db, 'decode_transcript_segments_verified', follow)
+    phone.world.row['transcript_segments'] = {'pointer': 'the same before and after'}
+    phone.world.bucket.after = lambda *_args: erased.append(True)
+    assert phone.send() == 'later' and phone.asked == 1
+    assert phone.world.stored == {} and phone.world.projected == []
 
 
 def _chunk(name, metadata):
