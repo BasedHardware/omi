@@ -73,6 +73,8 @@ _BESIDE_DELETION_FIELDS = [
     'started_at',
     'finished_at',
     'deleted',
+    'v3_process_pending',
+    'v3_recording_ids',
     'structured',
     'user_title',
     'user_overview',

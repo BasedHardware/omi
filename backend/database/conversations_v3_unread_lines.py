@@ -65,7 +65,7 @@ def matcher(row: Mapping[str, Any]) -> Callable[[Mapping[str, Any], datetime, da
     def matches(segment: Mapping[str, Any], start: datetime, end: datetime) -> bool:
         if segment.get('id') in ids:
             return True
-        near = [mark for mark in timed if start <= mark['end'] and end >= mark['start']]
+        near = [mark for mark in timed if start < mark['end'] and end > mark['start']]
         return bool(near) and _said(row['id'], segment.get('text')) in {mark['text'] for mark in near}
 
     return matches

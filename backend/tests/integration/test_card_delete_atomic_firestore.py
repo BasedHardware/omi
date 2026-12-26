@@ -14,6 +14,7 @@ from google.cloud import firestore
 import pytest
 
 from database import conversation_batch_purge_jobs as jobs
+from database.conversation_disclosure import UNCHECKED, UNREAD_LINES, WAITING_NOTES
 from database import conversation_tombstones as tombstones
 from database import conversations_v3 as v3
 from database import legal_holds
@@ -953,3 +954,60 @@ def test_a_conversation_of_another_device_is_found_by_its_time(monkeypatch, talk
     assert _rows(plane).document('later').get().to_dict()['structured'] == kept['structured']
     assert owed[0]['recordings'] and 'left' not in owed[0], 'written with the mark'
     assert 'v3_beside_unchecked' not in _mark(plane).to_dict()
+
+
+@pytest.mark.parametrize('odd', [float('inf'), 'not a time', 'plain section'])
+def test_odd_stored_words_do_not_block_the_delete_route(talk_at_once, route, odd):
+    rows = _rows(talk_at_once)
+    gone = rows.document('gone')
+    if odd == 'plain section':
+        gone.update({'structured': {'sections': ['a text']}})
+    else:
+        lines = gone.get().get('transcript_segments')
+        lines[0]['end'] = odd
+        gone.update({'transcript_segments': lines})
+    assert _delete(route).status_code == 204
+    assert not gone.get().exists and _mark(talk_at_once).exists
+    assert _recording(talk_at_once).get('deleted_spans') == [_claim('gone', 50, 70)]
+    if odd != 'plain section':
+        assert _mark(talk_at_once).get(UNCHECKED)['recordings'] == ['rec']
+
+
+def test_merge_donor_does_not_mark_lines_or_change_the_survivor(talk_at_once):
+    rows = _rows(talk_at_once)
+    rows.document('gone').update({'sync_merged_into': 'kept'})
+    before = rows.document('kept').get()
+    tombstones.record_deletion(talk_at_once.uid, 'gone', kept_by_merge=True)
+    mark = _mark(talk_at_once).to_dict()
+    assert mark['kept_by_merge'] and UNCHECKED not in mark and WAITING_NOTES not in mark
+    assert UNREAD_LINES not in _recording(talk_at_once).to_dict()
+    assert rows.document('kept').get().update_time == before.update_time
+
+
+def test_deleting_one_copy_keeps_the_other_devices_entry(cards, route):
+    rows = _rows(cards)
+    for cid, rid in [('gone', 'rec'), ('kept', 'mac')]:
+        lines = [_line(rid, 0, 25, 'The carpenter recommends oak cabinets for the kitchen')]
+        rows.document(rid).set(
+            {
+                'id': rid,
+                'recording': True,
+                'status': 'completed',
+                'started_at': AT,
+                'claims': [_claim(cid, 0, 25)],
+                'transcript_segments': lines,
+            }
+        )
+        rows.document(cid).set(
+            {
+                **_card(cid, 0, 25, rid),
+                'transcript_segments': lines,
+                'structured': {'title': 'Kitchen', 'overview': 'Oak cabinets'},
+                'v3_notes_written': True,
+            }
+        )
+    before = rows.document('kept').get()
+    assert _delete(route).status_code == 204
+    assert not rows.document('gone').get().exists
+    assert rows.document('kept').get().to_dict() == before.to_dict()
+    assert UNREAD_LINES not in _recording(cards, 'mac').to_dict()

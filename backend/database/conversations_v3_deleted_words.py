@@ -95,13 +95,24 @@ def strings(value: Any) -> Iterable[str]:
         yield from (text for part in value for text in strings(part))
 
 
+def _speech(text: Any) -> tuple[str, ...]:
+    """Keep word order, using graphemes for speech without spaces."""
+    return tuple(
+        part for word in _split(text) for part in (regex.findall(r'\X', word) if has_unspaced_script(word) else [word])
+    )
+
+
+def _runs(line: tuple[str, ...], size: int) -> set[tuple[str, ...]]:
+    return {line[i : i + size] for i in range(len(line) - size + 1)}
+
+
 @dataclass(frozen=True)
 class Said:
     """What a deleted conversation said, and the words of its notes. In memory only."""
 
     spoken: frozenset[str]
     noted: frozenset[str]
-    lines: tuple[tuple[datetime, datetime, frozenset[str]], ...] = ()
+    lines: tuple[tuple[datetime, datetime, tuple[str, ...]], ...] = ()
 
     @classmethod
     def of(cls, row: Mapping[str, Any], notes: Iterable[Any]) -> 'Said':
@@ -110,7 +121,7 @@ class Said:
         if origin:
             for segment in segments:
                 start, end = (origin + timedelta(seconds=float(segment.get(key) or 0)) for key in ('start', 'end'))
-                lines.append((start, end, words([segment.get('text')])))
+                lines.append((start, end, _speech(segment.get('text'))))
         return cls(words(segment.get('text') for segment in segments), words(notes), tuple(lines))
 
     def named_in(self, texts: Iterable[Any], own: Collection[str] = frozenset()) -> bool:
@@ -119,9 +130,21 @@ class Said:
         return bool(found & self.spoken) or len(found & self.noted) >= _NOTED_TOGETHER
 
     def heard_in(self, text: Any, start: datetime, end: datetime) -> bool:
-        """Whether a line of another device is one of these: spoken while they were, with at least half of its words."""
+        """A quarter of the triples in order, or half the pairs for a short line, at the same time."""
         near = [line for line in self.lines if line[0] - _CLOCKS <= end and line[1] + _CLOCKS >= start]
-        middle, mine = start + (end - start) / 2, words([text])
-        if not mine or not any(first - _CLOCKS <= middle <= last + _CLOCKS for first, last, _ in near):
+        middle = start + (end - start) / 2
+        if not any(first - _CLOCKS <= middle <= last + _CLOCKS for first, last, _ in near):
             return False
-        return 2 * len(mine & frozenset().union(*(line[2] for line in near))) >= len(mine)
+        line = _speech(text)
+        size, share = (2, 2) if len(line) <= 5 else (3, 4)
+        mine = _runs(line, size)
+        if not mine:
+            return False
+        same = mine.intersection(run for _, _, other in near for run in _runs(other, size))
+        if share * len(same) >= len(mine):
+            return True
+        # A short fragment may add only filler around the repeated pair.
+        if size != 2 or not same:
+            return False
+        content = words(line)
+        return bool(content) and content <= words(word for pair in same for word in pair)

@@ -12,11 +12,13 @@ import logging
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from google.api_core.exceptions import FailedPrecondition, InvalidArgument
 from google.cloud import firestore
 import pytest
 
+from database import conversation_batch_purge_jobs as jobs
 from database import batch_pipeline_purge, conversation_tombstones, conversations as conversations_db
 from database import conversations_v3 as store, from_segments_chunks, legal_holds, rpc_deadline
 from database import conversations_v3_leases as leases
@@ -25,6 +27,8 @@ from database import conversations_v3_beside_deletion as beside
 from database import conversations_v3_processing as writers, conversations_v3_source_fence as source_fence
 from database.conversation_disclosure import CLEAN_OF, UNCHECKED, UNREAD, UNREAD_LINES, WAITING_NOTES
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
+from tests.unit.test_conversation_batch_purge_resumable import owner  # noqa: F401
+from tests.unit.test_conversation_delete_gate_wait import UID, armed, gate_client, tombstone_db  # noqa: F401
 from tests.unit.test_conversations_v3_review import builder  # noqa: F401
 from models.structured import Structured
 from utils.conversations import media_disclosure, process_conversation
@@ -226,21 +230,22 @@ class World:
         self.reload(client)
         return self.cards.pop(cid, None)
 
-    def commit_deletion(self, cid, client):
+    def commit_deletion(self, cid, client, *, kept_by_merge=False):
         """The real ``record_deletion``, without the purges of other collections that follow its commit."""
         with self.monkeypatch.context() as patch:
             patch.setattr(conversation_tombstones, 'db', client)
             patch.setattr(from_segments_chunks, 'purge_chunks', lambda *a, **kw: None)
             patch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda *a, **kw: None)
-            conversation_tombstones.record_deletion('u', cid)
+            conversation_tombstones.record_deletion('u', cid, kept_by_merge=kept_by_merge)
         self.gone.add(cid)
 
     def erase(self, cid, client):
         """The end of ``delete_conversation_and_frame_evidence``."""
         client.rows.pop(path('conversations', cid), None)
         apply_field_deletes(client)
-        beside.wake_neighbours('u', [cid], firestore_client=client)
+        woke = beside.wake_neighbours('u', [cid], firestore_client=client)
         apply_field_deletes(client)
+        return woke
 
     async def build(self):
         """One builder pass, then what ``store.commit`` writes: the rows, and their claims on the recordings."""
@@ -569,6 +574,24 @@ async def test_the_real_notes_pass_stores_the_new_title_and_summary(world, store
     assert card['tile_state'] == 'done' and not card['v3_process_pending'] and not card.get('v3_created_pending')
 
 
+@pytest.mark.parametrize('first', [True, False])
+async def test_pending_notes_outside_the_cut_must_restart(world, stored_notes, first):
+    apart(world, v3_process_pending=True, v3_notes_written=not first, title_locked=False)
+    if first:
+        world.cards['kept'].update(structured={'title': '', 'overview': ''}, summary_covers_through=None)
+    old, client = deepcopy(world.cards['kept']), world.firestore()
+    with pytest.raises(ProcessingPersistenceFenced):
+        stored_notes(client, old, during=[lambda: world.delete('gone', client=client)])
+    apply_field_deletes(client)
+    world.reload(client)
+    card = world.cards['kept']
+    assert card['structured'] == old['structured'] and card['v3_process_pending'] and world.wakes
+    assert stored_notes(client, deepcopy(card))
+    apply_field_deletes(client)
+    world.reload(client)
+    assert OWN in world.shown()[1] and not world.cards['kept']['v3_process_pending']
+
+
 async def test_notes_made_from_the_old_transcript_are_not_stored(world, stored_notes):
     beside_each_other(world, 'before', shared=True, title=f'The {SECRET}', v3_process_pending=True)
     old, client = deepcopy(world.cards['kept']), world.firestore()
@@ -660,6 +683,18 @@ async def test_a_merged_neighbour(world, first):
     assert not world.leaks() and OWN in world.shown()[1]
     await world.build()
     assert not world.leaks() and OWN in world.shown()[1]
+
+
+async def test_merge_without_transfer_skips_neighbours(world):
+    talk_at_once(world)
+    world.cards['gone']['sync_merged_into'] = 'kept'
+    world.cards['kept']['structured']['title'] = f'The {SECRET}'
+    client = world.firestore()
+    before = deepcopy(client.rows[path('conversations', 'kept')])
+    world.commit_deletion('gone', client, kept_by_merge=True)
+    assert marker(client)['kept_by_merge'] and UNCHECKED not in marker(client)
+    assert UNREAD_LINES not in client.rows[path('conversations', 'live')]
+    assert client.rows[path('conversations', 'kept')] == before
 
 
 async def test_removing_the_source_of_a_merge_leaves_the_merged_conversation_alone(world):
@@ -863,9 +898,9 @@ async def test_a_failed_wake_leaves_the_neighbour_waiting_for_the_purge(world, f
     world.delete('gone', client=client, erase=False)
     with world.monkeypatch.context() as patch:
         patch.setattr(beside, '_wake', lambda *a: 1 / 0)
-        world.erase('gone', client)
+        assert world.erase('gone', client) is False
     assert fallbacks == ['hidden'] and marker(client)[WAITING_NOTES] == ['kept'] and not world.wakes
-    beside.wake_neighbours('u', ['gone'], firestore_client=client)
+    assert beside.wake_neighbours('u', ['gone'], firestore_client=client) is True
     assert world.wakes == ['beside_deletion']
 
 
@@ -881,6 +916,42 @@ def talk_at_once(world):
             conversation('gone', 12, 70, [('live', *line) for line in said]),
         ],
     )
+
+
+@pytest.mark.parametrize('odd', [float('inf'), 'not a time', 'plain section', 'bad notes'])
+async def test_odd_stored_words_cannot_interrupt_erasure(world, odd):
+    talk_at_once(world)
+    gone = world.cards['gone']
+    if odd == 'plain section':
+        gone['structured']['sections'] = ['violet lantern']
+        world.cards['kept']['structured']['title'] = 'Violet lantern'
+    elif odd == 'bad notes':
+        gone['structured'] = 42
+    else:
+        gone['transcript_segments'][0]['end'] = odd
+    client = world.firestore()
+    world.delete('gone', client=client)
+    assert path('conversations', 'gone') not in client.rows and marker(client)
+    assert world.recordings['live']['deleted_spans'] == [{'conversation_id': 'gone', 'start': at(50), 'end': at(70)}]
+    if odd in ('plain section', 'bad notes'):
+        assert world.shown() == ('', '')
+    else:
+        assert marker(client)[UNCHECKED]['recordings'] == ['live']
+        later(client)
+        assert beside.finish_neighbours('u', ['gone'], firestore_client=client) is True
+
+
+@pytest.mark.parametrize('step', ['read_deleted', 'clean_neighbours'])
+async def test_neighbour_failure_before_or_after_commit_leaves_purge_work(world, step):
+    apart(world)
+    client = world.firestore()
+    with world.monkeypatch.context() as failed:
+        failed.setattr(beside, step, lambda *a: 1 / 0)
+        world.delete('gone', client=client)
+    assert path('conversations', 'gone') not in client.rows
+    assert world.recordings['live']['deleted_spans'] and marker(client)[UNCHECKED]['recordings'] == ['live']
+    later(client)
+    assert beside.finish_neighbours('u', ['gone'], firestore_client=client) is True
 
 
 async def test_the_line_marks_are_written_with_the_claims(world):
@@ -950,6 +1021,27 @@ async def test_notes_written_again_repeat_no_side_effect(world, stored_notes):
     assert stored['v3_quiet_repair'] is False and policy.REWRITE_WAS_QUIET not in stored
 
 
+async def test_store_summary_keeps_the_owners_task_lists_on_rewrite(world):
+    beside_each_other(world, 'before', shared=True)
+    events = [{'title': 'Meet the painter'}]
+    world.cards['kept']['structured'].update(action_items=deepcopy(TASKS), events=events)
+    client = world.firestore()
+    world.delete('gone', client=client)
+    until = datetime.now(timezone.utc) + timedelta(minutes=5)
+    client.rows['users', 'u', leases.LEASE_COLLECTION, 'summary-kept'] = {'token': 'token', 'until': until}
+    writers.store_summary(
+        'u',
+        'kept',
+        'token',
+        None,
+        {'title': 'New notes', 'overview': OWN},
+        world.cards['kept']['finished_at'],
+        firestore_client=client,
+    )
+    saved = client.rows[path('conversations', 'kept')]['structured']
+    assert saved['title'] == 'New notes' and saved['action_items'] == TASKS and saved['events'] == events
+
+
 async def test_a_neighbour_that_was_quiet_before_stays_quiet(world, stored_notes):
     beside_each_other(world, 'before', shared=True, v3_quiet_repair=True)
     client = world.firestore()
@@ -1002,6 +1094,16 @@ async def test_a_summary_the_owner_wrote_is_never_replaced(world, stored_notes, 
 
 
 # ---- words that come back -----------------------------------------------------------------------------------
+
+
+async def test_next_identical_line_at_the_edge_stays_in_the_outline(world):
+    talk_at_once(world)
+    world.delete('gone')
+    matches = beside.unread_lines.matcher(world.recordings['live'])
+    again = {'id': 'new', 'text': f'a {SECRET} in between'}
+    assert matches(again, at(19), at(21))
+    assert not matches(again, at(20), at(21))
+    assert not matches(again, at(10), at(12))
 
 
 async def test_a_deleted_line_transcribed_again_under_a_new_id_stays_out(world):
@@ -1439,6 +1541,74 @@ def two_devices(world, *mac, gone=(0, 50, GONE), title=None, **extra):
     )
 
 
+@pytest.mark.parametrize(
+    'spoken, separate, repeated',
+    [
+        (
+            'The invoice is due on Friday, otherwise the plumber charges extra',
+            'The invoice template is wrong',
+            'the invoice is due',
+        ),
+        ('今天天气很好我们去散步', '明天散步去哪里', '天气很好我们去散步'),
+    ],
+)
+async def test_simultaneous_speech_needs_words_in_order(world, spoken, separate, repeated):
+    two_devices(world, (1, 5, separate), (7, 12, repeated), (51, 95, OWN), gone=(0, 50, spoken))
+    world.delete('gone')
+    assert [s['text'] for s in world.cards['kept']['transcript_segments']] == [separate, OWN]
+    assert [m['id'] for m in world.recordings['mac'][UNREAD_LINES]] == ['mac-7']
+
+
+@pytest.mark.parametrize('extra', [[], [(60, 65, 'also send the drawings')]])
+async def test_another_device_keeps_its_own_copy(world, extra):
+    two_devices(world, (1, 49, GONE), *extra, title='An independent copy')
+    client = world.firestore()
+    before = deepcopy(client.rows[path('conversations', 'kept')])
+    world.delete('gone', client=client)
+    assert client.rows[path('conversations', 'kept')] == before
+    assert UNREAD_LINES not in world.recordings['mac'] and not world.wakes
+
+
+async def test_exactly_half_the_words_on_another_device_still_go(world):
+    two_devices(world, (1, 4, 'the oak cabinets'), (51, 60, 'our other topic'), gone=(0, 5, 'the oak cabinets'))
+    world.delete('gone')
+    assert [s['text'] for s in world.cards['kept']['transcript_segments']] == ['our other topic']
+
+
+async def test_mixed_recordings_lose_only_the_other_devices_echo(world):
+    first, second = (0, 15, GONE), (30, 36, f'the {SECRET} costs a fortune')
+    own, echo, last = (18, 60, OWN), (30.2, 36.1, second[2]), (61, 80, MORE)
+    world.store(
+        [recording('live', first, own, second), recording('mac', echo, last, device='mac')],
+        [
+            conversation('gone', 0, 36, [('live', *first), ('live', *second)], claims={'live': [(0, 15), (30, 36)]}),
+            conversation('kept', 18, 80, [('live', *own), ('mac', *echo), ('mac', *last)]),
+        ],
+    )
+    world.delete('gone')
+    assert [s['text'] for s in world.cards['kept']['transcript_segments']] == [OWN, MORE]
+    assert [m['id'] for m in world.recordings['mac'][UNREAD_LINES]] == ['mac-30.2']
+    assert [m['id'] for m in world.recordings['live'][UNREAD_LINES]] == ['live-30']
+    assert not world.leaks()
+
+
+@pytest.mark.parametrize('gap', [0, 1, 419, 420])
+async def test_nearby_other_device_checks_notes_only_within_builder_gap(world, monkeypatch, gap):
+    monkeypatch.setenv('CONVERSATIONS_V3_STRETCH_COHESION', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_SILENCE_GAP_SECONDS', '420')
+    two_devices(
+        world,
+        (50 + gap, 52 + gap, 'the cabinet doors'),
+        (60 + gap, 95 + gap, OWN),
+        gone=(0, 50, f'the cabinet doors and the {SECRET}'),
+        title=f'Paint and the {SECRET}',
+    )
+    before = deepcopy(world.cards['kept']['transcript_segments'])
+    world.delete('gone')
+    assert world.cards['kept']['transcript_segments'] == before and UNREAD_LINES not in world.recordings['mac']
+    assert (world.shown() == ('', '')) is (gap < 420)
+
+
 async def test_a_line_that_another_device_heard_of_the_deleted_conversation_goes(world):
     two_devices(world, (45, 50, f'and the {SECRET} too'), (51, 95, OWN), title=f'The {SECRET}')
     world.delete('gone')
@@ -1599,6 +1769,29 @@ def later(client):
     """The marker of a deletion whose request is long over."""
     apply_field_deletes(client)
     marker(client)[UNCHECKED]['until'] = datetime.now(timezone.utc) - timedelta(seconds=1)
+
+
+@pytest.mark.parametrize('attempt', [1, jobs.NEIGHBOUR_ATTEMPTS])
+async def test_last_purge_retries_a_failed_wake_before_closing(monkeypatch, owner, tombstone_db, armed, attempt):
+    owner.plane()
+    mark = tombstone_db.docs[f'users/{UID}/deleted_conversations/c1']
+    mark[WAITING_NOTES] = ['kept']
+    key = f'{jobs.COLLECTION}/{armed}'
+    tombstone_db.docs[key].update(post_window=True, generation=1, attempts=attempt)
+    monkeypatch.setattr(jobs, 'owner_rows', lambda uid, *, firestore_client: [])
+    wake = Mock(side_effect=[False, True])
+    with monkeypatch.context() as busy:
+        busy.setattr(beside, 'wake_neighbours', wake)
+        if attempt == jobs.NEIGHBOUR_ATTEMPTS:
+            assert jobs.run_job(armed, 1) == 'purged'
+            assert key not in tombstone_db.docs and wake.call_count == 1
+            return
+        with pytest.raises(RuntimeError, match='still waiting'):
+            jobs.run_job(armed, 1)
+        assert tombstone_db.docs[key]['last_outcome'] == 'failed' and mark[WAITING_NOTES] == ['kept']
+        tombstone_db.docs[key].update(generation=2, attempts=2)
+        assert jobs.run_job(armed, 2) == 'purged'
+    assert key not in tombstone_db.docs and wake.call_count == 2
 
 
 async def test_neighbours_the_request_did_not_reach_are_finished_by_the_purge(world):

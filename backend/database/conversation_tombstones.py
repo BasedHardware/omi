@@ -1,5 +1,6 @@
 """Content-free user deletion intent, independent of hard-delete/processing rollback."""
 
+import logging
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -23,6 +24,7 @@ from database import privacy_check_metrics as metrics
 from database import live_privacy_lease
 from database import recording_cuts
 from database.privacy_negative_cache import decide
+from utils.observability.fallback import record_fallback
 
 COLLECTION = 'deleted_conversations'
 # What a card's row says about the recordings it was cut from.
@@ -452,6 +454,18 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
         metrics.DELETE_CONFLICTS.labels(path).inc(max(runs - 1, 0))
 
 
+@contextmanager
+def _neighbour_step() -> Iterator[None]:
+    """Optional work must never abort the cut or interrupt erasure after commit."""
+    try:
+        yield
+    except Exception as error:
+        logging.getLogger(__name__).warning(
+            'event=v3_beside_deletion outcome=deferred exception_type=%s', type(error).__name__
+        )
+        record_fallback(component='other', from_mode='rewrite', to_mode='hidden', reason='other', outcome='degraded')
+
+
 @cache_writer('tombstone_negative_cache')
 def record_deletion(
     uid: str,
@@ -515,14 +529,17 @@ def record_deletion(
             # The caller's gate keeps a hold out. A caller without one must not cut a held account.
             held = _is_card(row) and _held(transaction, db, uid)
             recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
-            if write_recordings and _is_card(row) and not held:
-                from database.conversations_v3_beside_deletion import read_deleted
+            earlier, beside, unchecked = beside, None, {}
+            if write_recordings and _is_card(row) and not held and not kept_by_merge:
+                with _neighbour_step():
+                    from database.conversations_v3_beside_deletion import read_deleted, unchecked_neighbours
 
-                beside = read_deleted(db, uid, row_snapshot, beside)
-                recordings = beside.marked(conversation_id, recordings)
-            else:
-                beside = None
-            unchecked = beside.unchecked() if beside is not None else {}
+                    # Leave the obligation in the commit even if reading or marking the words fails.
+                    unchecked = unchecked_neighbours(row)
+                    if unchecked:
+                        gone = read_deleted(db, uid, row_snapshot, earlier)
+                        recordings = gone.marked(conversation_id, recordings)
+                        beside = gone
             if not tombstone.exists:
                 payload = _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge)
                 transaction.create(tombstone_ref, {**payload, **unchecked})
@@ -538,9 +555,10 @@ def record_deletion(
 
         uncut = _commit_delete(db, body, path='delete')
         if beside is not None:
-            from database.conversations_v3_beside_deletion import clean_neighbours
+            with _neighbour_step():
+                from database.conversations_v3_beside_deletion import clean_neighbours
 
-            clean_neighbours(db, uid, conversation_id, beside)
+                clean_neighbours(db, uid, conversation_id, beside)
     else:
         tombstone_payload = _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge)
         if row.get(GO_SESSION_BINDING) or not kept_by_merge and workerd_url():

@@ -914,15 +914,22 @@ def run_job(
             for cid in members:
                 if not push_conversation_deletion(uid, cid):
                     raise RuntimeError('Go session purge notice unavailable')
-            from database.conversations_v3_beside_deletion import finish_neighbours
+            from database.conversations_v3_beside_deletion import finish_neighbours, wake_neighbours
 
             unchecked = [cid for cid, mark in markers.items() if (mark.to_dict() or {}).get(UNCHECKED)]
             checked = finish_neighbours(uid, unchecked, firestore_client=client) if unchecked else True
             if checked is None and not post_window:  # its request may still be at work on them
                 finish('busy')
                 return 'busy'
-            if checked is False and post_window and int(row.get('attempts') or 0) < NEIGHBOUR_ATTEMPTS:
+            retry = post_window and int(row.get('attempts') or 0) < NEIGHBOUR_ATTEMPTS
+            if checked is False and retry:
                 raise RuntimeError('conversations beside a deletion are still unchecked')
+            # A wake can fail too. Keep the last job until the marker has released the waiting notes.
+            waiting = [
+                cid for cid, mark in markers.items() if cid in unchecked or (mark.to_dict() or {}).get(WAITING_NOTES)
+            ]
+            if waiting and wake_neighbours(uid, waiting, firestore_client=client) is False and retry:
+                raise RuntimeError('conversations beside a deletion are still waiting')
             completed = finish('completed')
         except RunSuperseded:
             finish('checkpointed')  # re-arms rewind and redrive; another owner remains untouched
@@ -959,14 +966,6 @@ def run_job(
             raise
         if not completed:
             return 'superseded'
-        from database.conversations_v3_beside_deletion import wake_neighbours
-
-        # What the delete request had no time for.
-        waiting = [
-            c for c, mark in markers.items() if any((mark.to_dict() or {}).get(k) for k in (WAITING_NOTES, UNCHECKED))
-        ]
-        if waiting:
-            wake_neighbours(uid, waiting, firestore_client=client)
         if post_window:
             POST_WINDOW_SWEEPS.labels('conversation_deleted').inc()
         else:
