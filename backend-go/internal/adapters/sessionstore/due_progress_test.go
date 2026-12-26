@@ -89,6 +89,16 @@ func TestDueScanInconclusiveShapes(t *testing.T) {
 	}
 }
 
+// Failed uploads and partial finishes keep record_audio_closed false even
+// after the conversation ends. A partial finish carries a marker object.
+func endedWithGap(card map[string]any, failed bool) map[string]any {
+	card = with(with(card, "status", "completed"), "record_audio_closed", false)
+	if failed {
+		return with(card, "record_upload_failed", true)
+	}
+	return with(card, "record_audio_partial", map[string]any{"applied_at": 1})
+}
+
 // A publication, then a settlement-driven release, every minute.
 func TestDueScanLeavesTurnsForHeldAudio(t *testing.T) {
 	for _, stuck := range []string{"none", "open", "failed", "partial"} {
@@ -101,9 +111,9 @@ func TestDueScanLeavesTurnsForHeldAudio(t *testing.T) {
 			heldStart = 7e6 // An open recording has no reliable end.
 			f.conversation("live", with(card, "record_audio_closed", false))
 		case "failed":
-			f.conversation("live", with(card, "record_upload_failed", true))
+			f.conversation("live", endedWithGap(card, true))
 		case "partial":
-			f.conversation("live", with(card, "record_audio_partial", true))
+			f.conversation("live", endedWithGap(card, false))
 		}
 		dueAt(t, f, 1000)
 		f.exec(twoHours)
@@ -135,10 +145,14 @@ func savedUploadCard(start, end float64) map[string]any {
 func TestDueScanIgnoresSavedUploadsAndEndedFailures(t *testing.T) {
 	earlier := with(recording(-50000, span{-50000, -49000}), "finished_at", moment(-49000))
 	for name, card := range map[string]map[string]any{
-		"own":     savedUploadCard(1000, 1040),
-		"earlier": savedUploadCard(-50000, -49000),
-		"failed":  with(earlier, "record_upload_failed", true),
-		"partial": with(earlier, "record_audio_partial", true),
+		"own":                  savedUploadCard(1000, 1040),
+		"assigned own":         with(savedUploadCard(1000, 1040), "sync_merged_from", []any{}),
+		"assigned earlier":     with(savedUploadCard(-50000, -49000), "sync_merged_from", []any{}),
+		"failed after finish":  endedWithGap(earlier, true),
+		"partial after finish": endedWithGap(earlier, false),
+		"earlier":              savedUploadCard(-50000, -49000),
+		"failed":               with(earlier, "record_upload_failed", true),
+		"partial":              with(earlier, "record_audio_partial", true),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(t)
@@ -148,6 +162,27 @@ func TestDueScanIgnoresSavedUploadsAndEndedFailures(t *testing.T) {
 			if s := publishMinutes(t, f, 3); s != 30 || f.one(dueCount) != 0 || f.one(monthlyReserved) != 30 {
 				t.Fatalf("published %v due %v reserved %v", s, f.one(dueCount), f.one(monthlyReserved))
 			}
+		})
+	}
+}
+
+func TestDueScanDefersOpenOrOverlappingFailures(t *testing.T) {
+	earlier := endedWithGap(with(recording(100, span{100, 200}), "finished_at", moment(200)), true)
+	for name, card := range map[string]map[string]any{
+		"active upload":   with(earlier, "record_upload_sessions", map[string]any{"s": 1}),
+		"still recording": with(earlier, "recording", true),
+		"open status":     with(earlier, "status", "in_progress"),
+		"unknown status":  with(earlier, "status", nil),
+		"no reliable end": with(earlier, "finished_at", nil),
+		"overlap":         with(earlier, "finished_at", moment(1040)),
+		"merged":          with(savedUploadCard(1000, 1040), "sync_merged_from", []any{"donor"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			f.conversation("live", card)
+			settlePhone(t, f, freshPhone)
+			f.exec(age24)
+			f.wantDeferred(1, 30)
 		})
 	}
 }

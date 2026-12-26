@@ -377,17 +377,18 @@ func noteIncomplete(uncertain map[capture][]span, row docstore.ScanRow) {
 	f := row.Fields
 	if f["record_sealed_at"] == nil && f["record_audio_closed"] == nil && f["record_upload_sessions"] == nil &&
 		f["record_lane_owner"] != session.RecordLaneOwner && f["recording"] != true && f["status"] != "in_progress" &&
-		f["smart_merge"] == nil && f["sync_merged_from"] == nil && f["sync_merged_into"] == nil &&
+		f["smart_merge"] == nil && !session.Truthy(f["sync_merged_from"]) && f["sync_merged_into"] == nil &&
 		as[map[string]any](f["external_data"])["merge_metadata"] == nil {
 		return
 	}
 	by := capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"])}
 	start, _ := epoch(f["started_at"])
 	end, ok := epoch(f["finished_at"])
-	// Failed or partial audio cannot prove a repeat. Once closed it
-	// can only make the overlapping interval uncertain.
+	// Failed and partial uploads leave audio open even after the card
+	// ends. Only the known interval is uncertain once uploads stop.
 	status := as[string](f["status"])
-	if !ok || end <= start || f["record_audio_closed"] != true ||
+	endedWithGap := status == "completed" && (f["record_upload_failed"] == true || session.Truthy(f["record_audio_partial"]))
+	if !ok || end <= start || f["recording"] == true || (f["record_audio_closed"] != true && !endedWithGap) ||
 		(status != "" && status != "completed") || session.Truthy(f["record_upload_sessions"]) {
 		end = math.Inf(1)
 	}
