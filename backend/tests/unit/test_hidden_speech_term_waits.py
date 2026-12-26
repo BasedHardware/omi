@@ -51,13 +51,15 @@ def test_every_hold_that_can_be_released_waits():
 async def test_a_recording_is_not_erased_while_sound_of_it_waits(
     owner, monkeypatch, sweep, waiting, place
 ):  # noqa: F811
-    """A piece that waits for the plan's allowance has no age limit, and nobody deleted it."""
+    """A piece that waits for the plan's allowance has no age limit, and nobody deleted it. The words end in time."""
     await cards_after(owner, monkeypatch, recording(words(2, 58)))
-    before, over = dict(owner.rows[OTHER]), until(owner)
+    over = until(owner)
     waiting[place] = True
     for day in range(3):
-        assert await sweep(over + day * DAY) == (['sound_waits'], 0)
-        assert owner.rows[OTHER] == {**before, 'v3_hidden_until': over + (day + 1) * DAY}
+        assert await sweep(over + day * DAY) == (['sound_waits' if day else 'cut'], 0)
+        row = owner.rows[OTHER]
+        assert [(cut['start'], cut['end']) for cut in row['deleted_spans']] == [(at(2), at(58))]
+        assert until(owner) == over + (day + 1) * DAY and not store._audio_purge_due(row)
     waiting[place] = False
     assert await sweep(over + 3 * DAY) == (['erased'], 0)
     row = owner.rows[OTHER]
@@ -81,7 +83,7 @@ async def test_held_sound_that_is_released_between_two_questions_waits(
 
     monkeypatch.setattr(term.batch_pipeline_waiting_sound, 'held', lambda *_: place[0] == 'held')
     monkeypatch.setattr(term.batch_go_privacy, 'still_in_go', go)
-    assert await sweep(until(owner)) == (['sound_waits'], 0)
+    assert await sweep(until(owner)) == (['cut'], 0) and not store._audio_purge_due(owner.rows[OTHER])
 
 
 @pytest.mark.asyncio
@@ -115,11 +117,14 @@ async def test_a_recording_that_just_stopped_showing_is_asked_again(owner, monke
     )
     assert await sweep(over) == (['changed'], 0)
     assert not owner.rows[OTHER].get('deleted_spans') and until(owner) == over + DAY
-    assert await sweep(over + DAY) == (['sound_waits'], 0)
+    assert await sweep(over + DAY) == (['cut'], 0) and not store._audio_purge_due(owner.rows[OTHER])
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('why', ['sound in batch', 'sound in go', 'held sound', 'legal hold', 'on the list', 'no list'])
+@pytest.mark.parametrize(
+    'why',
+    ['sound in batch', 'sound in go', 'held sound', 'legal hold', 'account being deleted', 'on the list', 'no list'],
+)
 async def test_it_is_asked_again_right_before_the_erasure(owner, monkeypatch, sweep, waiting, why):  # noqa: F811
     """Between the end of the term and the erasure can be days, for example after a failure."""
     await cards_after(owner, monkeypatch, recording(words(2, 58)))
@@ -127,6 +132,8 @@ async def test_it_is_asked_again_right_before_the_erasure(owner, monkeypatch, sw
     owner.rows[LIST_SENT] = {'sent_at': term.datetime.now(term.timezone.utc)}
     if why == 'legal hold':
         owner.rows['legal_holds', 'u'] = HOLD
+    elif why == 'account being deleted':
+        owner.rows['account_deletions', 'u'] = {'wipe_status': 'pending_deletion'}
     elif why == 'on the list':
         owner.rows['timed_erasure_keeps', 'u'] = {'listed_at': at(0)}
     elif why == 'no list':
@@ -143,6 +150,7 @@ async def test_it_is_asked_again_right_before_the_erasure(owner, monkeypatch, sw
     # A day later nothing waits: the recording is erased after all.
     waiting['batch'] = waiting['go'] = waiting['held'] = False
     owner.rows.pop(('legal_holds', 'u'), None)
+    owner.rows.pop(('account_deletions', 'u'), None)
     owner.rows.pop(('timed_erasure_keeps', 'u'), None)
     assert await sweep(until(owner)) == (['erased'], 0)
     owner.rows[LIST_SENT] = {'sent_at': term.datetime.now(term.timezone.utc)}

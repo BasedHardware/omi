@@ -108,12 +108,30 @@ DELETED_COPIES = Counter(
 )
 HIDDEN_SPEECH_ENDED = Counter(
     'omi_conversations_v3_hidden_speech_ended_total',
-    'Recordings whose time to bring hidden speech back was over: cut, erased, legal_hold, listed, no_list or pass_owed '
-    '(asked again a day later; no_list: nobody has sent the list of accounts to keep), go_waits (workerd keeps hidden '
-    'words of this time for longer), sound_waits (sound of the recording is still to be shown), shown by a conversation, or changed meanwhile. '
-    'given_up: cut before that, because the owner also refuses cloud storage',
+    'Recordings whose time to bring hidden speech back was over: cut, erased, legal_hold, owner_deleting, listed, no_list, '
+    'mark_gone or pass_owed (asked again a day later; no_list: nobody has sent the list of accounts to keep; mark_gone: a '
+    'deletion has no mark any more), go_waits (workerd keeps hidden words of this time a little longer), sound_waits (cut, '
+    'but sound of the recording is still to be shown), shown by a conversation, or changed meanwhile',
     ['outcome'],
 )
+HIDDEN_SPEECH_LATE = Counter(
+    'omi_conversations_v3_hidden_speech_late_total',
+    'Looks at hidden speech that was still there a day after its end, by the outcome that stopped it, failed, or '
+    'not_looked_at when the look itself was a day late',
+    ['reason'],
+)
+for _reason in (
+    'legal_hold',
+    'owner_deleting',
+    'listed',
+    'no_list',
+    'mark_gone',
+    'pass_owed',
+    'go_waits',
+    'failed',
+    'not_looked_at',
+):
+    HIDDEN_SPEECH_LATE.labels(_reason).inc(0)
 ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows adopted as a replanned prior')
 QUARANTINED_PENDING = Counter(
     'omi_conversations_v3_quarantined_pending_total',

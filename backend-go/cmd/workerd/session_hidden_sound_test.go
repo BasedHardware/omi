@@ -399,7 +399,7 @@ func (f *handoverFixture) erasePurged() {
 	f.privacy.DiscardProvisional = f.writer().ProvisionalCleanup(f.gpu.queue)
 	for range 4 {
 		f.exec("UPDATE session_privacy_purges SET retry_at=clock_timestamp() WHERE finished_at IS NULL")
-		if _, err := f.privacy.Purge(f.t.Context(), sessionprivacy.Eraser{Begin: noHold, Verify: purger.verify, EndToEnd: purger.endToEnd,
+		if _, err := f.privacy.Purge(f.t.Context(), sessionprivacy.Eraser{Begin: noHold, Verify: purger.verify,
 			Remove: func(context.Context, string, string) error { return nil }}); err != nil {
 			f.t.Fatal(err)
 		}

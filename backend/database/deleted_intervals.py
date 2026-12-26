@@ -52,6 +52,13 @@ def marks_created_between(client: Any, uid: str, start: datetime, end: datetime)
     return [dict(doc.to_dict() or {}, id=doc.id) for doc in query.stream()]
 
 
+def marks_named(client: Any, uid: str, mark_ids: list[str]) -> dict[str, dict]:
+    """Those of these deletion marks that are there."""
+    marks = client.collection('users').document(uid).collection('deleted_conversations')
+    found = (marks.document(mark_id).get(field_paths=MARK_FIELDS) for mark_id in mark_ids)
+    return {mark.id: dict(mark.to_dict() or {}, id=mark.id) for mark in found if mark.exists}
+
+
 def rows_between(client: Any, uid: str, start: datetime, end: datetime) -> list[dict]:
     """The owner's conversations and recordings whose span meets ``[start, end]``."""
     query = (

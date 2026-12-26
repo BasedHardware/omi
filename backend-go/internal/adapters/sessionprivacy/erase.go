@@ -21,6 +21,10 @@ const (
 	WaitOwnerDeleting WaitReason = "owner_deleting"
 	// WaitRestore is a live conversation. Its session still has to be returned to work.
 	WaitRestore WaitReason = "restore"
+	// WaitNoList is an end of a term while nobody has sent the list of accounts to keep.
+	WaitNoList WaitReason = "no_list"
+	// WaitMarkGone is an end of a term whose deletion mark is gone, so nobody knows whether an operator opened it.
+	WaitMarkGone WaitReason = "mark_gone"
 	// WaitStorage is a failed object listing or delete.
 	WaitStorage WaitReason = "storage_error"
 	// WaitUnknown is any other failure.
@@ -29,7 +33,7 @@ const (
 
 // WaitReasons lists every reason a backlog row can carry.
 func WaitReasons() []WaitReason {
-	return []WaitReason{WaitPending, WaitHeld, WaitOwnerDeleting, WaitRestore, WaitStorage, WaitUnknown}
+	return []WaitReason{WaitPending, WaitHeld, WaitOwnerDeleting, WaitRestore, WaitNoList, WaitMarkGone, WaitStorage, WaitUnknown}
 }
 
 // Verdict is the current state of the conversation behind an inferred purge.
@@ -56,12 +60,10 @@ type Eraser struct {
 	// Remove deletes staged objects. A blank chunk key is the owner's whole staging prefix. It stops
 	// with ErrMore once SliceSpent(ctx) and objects are left.
 	Remove func(ctx context.Context, uid, chunk string) error
-	// Opened reports that an operator has opened a deletion behind hidden words, and Show has them shown. The command
-	// may have stopped after it had opened the deletion.
+	// Opened reports that an operator has opened a deletion behind hidden words, and fails when nobody can know. Show has
+	// them shown. The command may have stopped after it had opened the deletion.
 	Opened func(context.Context, HiddenWords) (bool, error)
 	Show   func(context.Context, HiddenWords) error
-	// EndToEnd reports an owner whose account uses end-to-end encryption. A notice does not say why it refuses.
-	EndToEnd func(ctx context.Context, uid string) (bool, error)
 	// Keep reports an owner whose words no timer may erase. An error keeps them too.
 	Keep func(ctx context.Context, uid string) (bool, error)
 	// Failed observes each failed row, after the row has been backed off.
@@ -121,13 +123,6 @@ func (w *slice) permit(ctx context.Context, uid string) error {
 	return nil
 }
 
-func (w *slice) endToEnd(ctx context.Context, uid string) (bool, error) {
-	if w.EndToEnd == nil {
-		return false, errors.New("missing account authority")
-	}
-	return w.EndToEnd(ctx, uid)
-}
-
 func (w *slice) remove(ctx context.Context, uid, chunk string) error {
 	err := w.Remove(ctx, uid, chunk)
 	if err == nil || errors.Is(err, ErrMore) {
@@ -159,6 +154,10 @@ func waitReason(err error) WaitReason {
 		return WaitOwnerDeleting
 	case errors.Is(err, errRestore):
 		return WaitRestore
+	case errors.Is(err, docstore.ErrNoTimedErasureList):
+		return WaitNoList
+	case errors.Is(err, docstore.ErrDeletionMarkGone):
+		return WaitMarkGone
 	case errors.Is(err, ErrMore), errors.Is(err, docstore.ErrEraseGateBusy):
 		return WaitPending
 	case errors.Is(err, ErrStorage):
@@ -237,7 +236,7 @@ func (s Store) settle(ctx context.Context, cause error, sql string, args ...any)
 	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
 	_, err := s.pool.Exec(save, sql, append([]any{string(waitReason(cause))}, args...)...)
-	if reason := waitReason(cause); reason.Expected() || reason == WaitPending {
+	if reason := waitReason(cause); reason != WaitStorage && reason != WaitUnknown {
 		cause = nil
 	}
 	return err == nil, errors.Join(cause, err)

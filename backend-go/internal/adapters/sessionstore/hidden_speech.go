@@ -23,9 +23,9 @@ import (
 // that reads one can show them.
 
 const (
-	// hidden_until: 30 days after the deletion, and never less than 14 whole days. Then sessionprivacy.EndHidden erases
-	// the words and their sound.
-	hiddenTerm  = "720 hours"
+	// hidden_until: 26 days after the deletion, and never less than 14 whole days. Then sessionprivacy.EndHidden erases
+	// the words and their sound. So they are gone 30 days after they were hidden, with four days for what delays the end.
+	hiddenTerm  = "624 hours"
 	hiddenLeast = "336 hours"
 	// The bucket's age rule must never reach a copy, also when a worker is down for some days.
 	hiddenCopyAge   = "72 hours"
@@ -137,8 +137,6 @@ func (s *Store) copySound(ctx context.Context, tx pgx.Tx, a queue.Admitting, chu
 }
 
 const (
-	// noSound is true for an owner with E2EE or cloud sync off.
-	noSound = "EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=$1 AND p.purge_staging)"
 	// A copy is renewed when it has this age. Its generation is the time it was made.
 	renewalOf  = "to_timestamp(NULLIF("
 	renewalDue = "::bigint,0)/1000000.0)+interval '" + hiddenCopyAge + "'"
@@ -150,7 +148,7 @@ const hideWordsSQL = `INSERT INTO hidden_speech(uid,chunk_key,session_id,capture
 		metadata,result,hidden_by,hidden_until,sound_due_at,conversations,erase_asked_at,erase_due_at,sure)
 	SELECT $1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9::bigint,0),$10,$11,$12,
 		GREATEST(COALESCE($13::timestamptz,clock_timestamp())+interval '` + hiddenTerm + `',clock_timestamp()+interval '` + hiddenLeast + `'),
-		CASE WHEN $15 AND ` + noSound + ` THEN clock_timestamp() ELSE ` + renewalOf + `$9` + renewalDue + ` END,$14,asked,asked,$15
+		` + renewalOf + `$9` + renewalDue + `,$14,asked,asked,$15
 	FROM (SELECT ` + deletedBy + `$14::text[]) LIMIT 1)) o(asked)`
 
 // A session that lost its conversation writes to another one. Its hidden words belong to that one too.
@@ -233,7 +231,7 @@ func nothingNew(ctx context.Context, tx pgx.Tx, row session.Session) error {
 const keepsCopies = "NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=h.uid AND " + pg.SessionUploadRefusal + ")"
 
 const dueHiddenSQL = `WITH due AS (
-	SELECT uid,chunk_key FROM hidden_speech h WHERE sound_due_at<=statement_timestamp() AND object_uri IS NOT NULL AND erase_asked_at IS NULL
+	SELECT uid,chunk_key FROM hidden_speech h WHERE sound_due_at<=statement_timestamp() AND erase_asked_at IS NULL
 	  AND ` + keepsCopies + `
 	ORDER BY sound_due_at LIMIT $1 FOR NO KEY UPDATE SKIP LOCKED
 ) UPDATE hidden_speech h SET sound_due_at=statement_timestamp()+interval '` + hiddenRetry + `' FROM due

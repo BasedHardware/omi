@@ -23,18 +23,21 @@ READ_TIMEOUT_SECONDS = 3.0
 LIST_TIMEOUT_SECONDS = 10.0
 
 
-def why_kept(uid: str, now: datetime, *, firestore_client: Any | None = None) -> str | None:
+def why_kept(
+    uid: str, now: datetime, *, firestore_client: Any | None = None, transaction: Any | None = None
+) -> str | None:
     """Why no timer may erase this account's speech now: ``listed``, ``no_list``, or None when it may."""
     client = account_deletion_firestore_client(firestore_client=firestore_client)
-    if client.collection(COLLECTION).document(uid).get(timeout=READ_TIMEOUT_SECONDS).exists:
+    row = client.collection(COLLECTION).document(uid)
+    if row.get(transaction=transaction, timeout=READ_TIMEOUT_SECONDS).exists:
         return 'listed'
-    sent = sent_at(client)
+    sent = sent_at(client, transaction)
     return None if sent is not None and now - sent < FRESH_FOR else 'no_list'
 
 
-def sent_at(client: Any) -> datetime | None:
+def sent_at(client: Any, transaction: Any | None = None) -> datetime | None:
     """When all of the list was sent last."""
-    row = client.collection(COLLECTION).document(SENT).get(timeout=READ_TIMEOUT_SECONDS)
+    row = client.collection(COLLECTION).document(SENT).get(transaction=transaction, timeout=READ_TIMEOUT_SECONDS)
     return (row.to_dict() or {}).get('sent_at')
 
 

@@ -88,9 +88,9 @@ func TestRefreshFindsLostRefusalForHiddenWords(t *testing.T) {
 		INSERT INTO queue_tenants(uid) VALUES ('sync-off'),('e2ee'),('allowed');
 		INSERT INTO hidden_speech(uid,chunk_key,session_id,conversations,capture_start_s,capture_end_s,received_at,route,
 				object_uri,object_generation,metadata,result,hidden_at,hidden_until,hidden_by,sure,sound_due_at)
-			SELECT uid,key,'s','{}',1,2,now()-interval '25 days','gpu','gs://fixture/'||uid,7,'{}','{}',now()-interval '25 days',
-				now()+interval '5 days','{}',key='sure',now()+interval '1 day'
-			FROM queue_tenants, unnest(ARRAY['sure','perhaps']) key`); err != nil {
+			SELECT uid,'words','s','{}',1,2,now()-interval '25 days','gpu','gs://fixture/'||uid,7,'{}','{}',now()-interval '25 days',
+				now()+interval '1 day','{}',true,now()+interval '1 day'
+			FROM queue_tenants`); err != nil {
 		t.Fatal(err)
 	}
 	for uid, fields := range map[string]map[string]any{
@@ -114,18 +114,17 @@ func TestRefreshFindsLostRefusalForHiddenWords(t *testing.T) {
 		}
 	}
 	e := noHold(func(context.Context, string, string) error { return nil })
-	e.EndToEnd = func(_ context.Context, uid string) (bool, error) { return uid == "e2ee", nil }
 	for range 8 {
 		if _, err := s.Purge(ctx, e); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var left []string
-	if err := s.pool.QueryRow(ctx, `SELECT array_agg(uid||' '||chunk_key||CASE WHEN object_uri IS NULL THEN ', no sound' ELSE '' END ORDER BY uid,chunk_key)
+	if err := s.pool.QueryRow(ctx, `SELECT array_agg(uid||CASE WHEN object_uri IS NULL THEN ', no sound' ELSE '' END ORDER BY uid)
 		FROM hidden_speech`).Scan(&left); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"allowed perhaps", "allowed sure", "sync-off perhaps, no sound"}; !slices.Equal(left, want) {
+	if want := []string{"allowed", "e2ee, no sound", "sync-off, no sound"}; !slices.Equal(left, want) {
 		t.Fatalf("left = %q, want %q", left, want)
 	}
 }

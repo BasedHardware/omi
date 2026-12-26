@@ -26,7 +26,7 @@ func (s *sessionRuntime) keepHiddenSound(ctx context.Context) error {
 	return err
 }
 
-// hiddenOpened reports that a deletion mark says that its late sound may be shown, or is gone.
+// hiddenOpened reports that a deletion mark says that its late sound may be shown.
 func (s *sessionRuntime) hiddenOpened(ctx context.Context, words sessionprivacy.HiddenWords) (opened bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

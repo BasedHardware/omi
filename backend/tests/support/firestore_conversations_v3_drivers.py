@@ -456,7 +456,6 @@ def entries():
         ),
         DriverEntry('utils.conversations.v3.service._sweep_audio_purges', base={'client': CLIENT, 'now': FROZEN_NOW}),
         DriverEntry('database.conversations_v3_hidden_speech.due', base={'client': CLIENT, 'now': FROZEN_NOW}),
-        DriverEntry('database.conversations_v3_hidden_speech.given_up', base={'client': CLIENT, 'now': FROZEN_NOW}),
         DriverEntry('utils.conversations.v3.unopened.has_agent_credentials', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.memory.redrive_pending', base={'client': CLIENT, 'now': FROZEN_NOW}),
         DriverEntry('utils.conversations.v3.service.measure_legacy_users'),

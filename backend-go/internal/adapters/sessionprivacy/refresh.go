@@ -40,7 +40,7 @@ const refreshOwnersSQL = `
 		WHERE mod(hashtext(q.uid)::bigint+2147483648, 24)=$1`
 
 // hiddenOwnersSQL adds the owners of hidden words. The copy of their sound is renewed, so it can be older than what the
-// bucket keeps, and with E2EE or cloud sync off words must go too.
+// bucket keeps, and with E2EE or cloud sync off it must go.
 const hiddenOwnersSQL = `
 		UNION
 		SELECT uid FROM hidden_speech WHERE mod(hashtext(uid)::bigint+2147483648, 24)=$1`

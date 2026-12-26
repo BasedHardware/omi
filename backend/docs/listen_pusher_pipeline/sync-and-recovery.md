@@ -832,7 +832,7 @@ another one of that time, and words left out once stay out.
 A row remembers the conversations that its session wrote to: the words were hidden from these. When a closed conversation
 refuses the rest of the same piece, the hidden words go with it to the next conversation, and the closed one is not
 remembered. Words that are brought back and hidden once more keep the conversations they came from. A row stays when its
-session, such a conversation or its recording is merged, cleared or lost. It leaves the table in five ways:
+session, such a conversation or its recording is merged, cleared or lost. It leaves the table in four ways:
 
 | What | Where |
 |---|---|
@@ -840,11 +840,10 @@ session, such a conversation or its recording is merged, cleared or lost. It lea
 | The owner's data is erased | `sessionprivacy` (`finishPurge`) for the account, and the foreign key on `queue_tenants` for `EraseQueue` |
 | An operator brings the words back | `Store.ShowHidden` |
 | [Their term](changes/2026-12-25-hidden-speech-has-a-term.md) is over (`hidden_until`) | `EndHidden`, an hour later |
-| The owner turns E2EE on, or cloud sync off and they were surely deleted (`sure`) | `purgeHiddenSound` |
 
-At `hidden_until` the words can no longer be brought back. With cloud sync off, or from a change of the protection
-level, the copy of the sound of the words that stay is removed, as with published words. None is made or renewed while
-that lasts, nor renewed while an account waits for its deletion. With only cloud sync off these words can still be
+At `hidden_until` the words can no longer be brought back. With E2EE or cloud sync off, or from a change of the protection
+level, the copy of their sound is removed, as with published words. The words wait for the same term. None is made or renewed while
+that lasts, nor renewed while an account waits for its deletion. With only cloud sync off they can still be
 brought back, without sound. A legal hold stops all of this. A copy that a crash left without its row
 goes by the bucket's age rule.
 

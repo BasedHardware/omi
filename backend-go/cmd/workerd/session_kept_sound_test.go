@@ -125,14 +125,15 @@ const oneDay = 24 * time.Hour
 
 const oldestCopy = `SELECT COALESCE(max(extract(epoch FROM clock_timestamp())-object_generation/1000000.0)/86400,-1) FROM hidden_speech`
 
-// hidden_until counts from the last deletion behind the words, and has a least wait that counts from the hiding.
+// hidden_until counts from the last deletion behind the words, and has a least wait that counts from the hiding. Either
+// way the words are gone 30 days after they were hidden, with days to spare.
 func TestHowLongHiddenWordsCanBeBroughtBack(t *testing.T) {
 	for name, tc := range map[string]struct {
 		deleted any
 		want    float64
 	}{
-		"just deleted":             {time.Now(), 30},
-		"deleted ten days ago":     {time.Now().Add(-10 * oneDay), 20},
+		"just deleted":             {time.Now(), 26},
+		"deleted ten days ago":     {time.Now().Add(-10 * oneDay), 16},
 		"deleted sixteen days ago": {time.Now().Add(-16 * oneDay), 14},
 		"deleted a year ago":       {time.Now().Add(-365 * oneDay), 14},
 	} {
@@ -283,15 +284,14 @@ func TestHiddenWordsGoOnlyWithTheAccount(t *testing.T) {
 }
 
 // An owner who refuses storage has no sound in the bucket, and their words wait without it. A legal hold keeps both.
-// Which words do not wait then is in TestARefusalErasesWhatWasSurelyDeleted.
+// How long they wait then is in TestNoSettingEndsTheTermEarly.
 func TestRefusedStorageRemovesTheSoundOfHiddenWords(t *testing.T) {
-	for name, purge := range map[string]bool{"an account that waits for its deletion": false, "a change of protection": true, "cloud sync off": true} {
+	for name, purge := range map[string]bool{"an account that waits for its deletion": false, "E2EE": true, "cloud sync off": true} {
 		t.Run(name, func(t *testing.T) {
 			f := openPhoneFixture(t)
 			f.erase(90, 140)
 			f.send("", 100)
 			f.publish()
-			f.exec("UPDATE hidden_speech SET sure=false")
 			f.after(5 * oneDay)
 			if err := f.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0),
 				Refused: name != "cloud sync off", PurgeStaging: purge}); err != nil {
@@ -309,9 +309,8 @@ func TestRefusedStorageRemovesTheSoundOfHiddenWords(t *testing.T) {
 						Begin: func(context.Context, string) (bool, func(context.Context) error, error) {
 							return held, func(context.Context) error { return nil }, nil
 						},
-						Verify:   sessionPurger{queue: f.gpu.queue, docs: f.db.Store}.verify,
-						EndToEnd: sessionPurger{queue: f.gpu.queue, docs: f.db.Store}.endToEnd,
-						Remove:   func(_ context.Context, _, key string) error { removed = append(removed, key); return nil }}); err != nil {
+						Verify: sessionPurger{queue: f.gpu.queue, docs: f.db.Store}.verify,
+						Remove: func(_ context.Context, _, key string) error { removed = append(removed, key); return nil }}); err != nil {
 						t.Fatal(err)
 					}
 				}

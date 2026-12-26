@@ -67,10 +67,10 @@ func (f *handoverFixture) end(e *endings) int {
 	return ended
 }
 
-// hide has the owner's sound of 100 hidden by a deletion that ends at until.
-func (f *handoverFixture) hide(until int64) {
+// hide has the owner's sound of 100 hidden by a deletion that ends at 140.
+func (f *handoverFixture) hide() {
 	f.t.Helper()
-	f.erase(90, until)
+	f.erase(90, 140)
 	f.send("", 100)
 	f.publish()
 	if f.hidden() != 1 {
@@ -119,7 +119,7 @@ func TestHiddenWordsAreErasedWhenTheirTermIsOver(t *testing.T) {
 // words, and they stay for good.
 func TestWordsAskedForAtTheEndOfTheirTermStay(t *testing.T) {
 	f, world := openPhoneFixture(t), &endings{}
-	f.hide(140)
+	f.hide()
 	f.after(14*oneDay + 30*time.Minute)
 	f.allow()
 	if got := f.show(80, 150); got != 0 || f.hidden() != 1 {
@@ -136,10 +136,9 @@ func TestWordsAskedForAtTheEndOfTheirTermStay(t *testing.T) {
 }
 
 // The operator's command opens the deletion first and then asks workerd for the words. If the second half never came,
-// or found cloud sync off, the end of the term does it: the person has asked for these words. A mark that is gone
-// hides nothing any more.
+// or found cloud sync off, the end of the term does it: the person has asked for these words.
 func TestWordsWhoseDeletionWasOpenedAreShownAndNotErased(t *testing.T) {
-	for _, name := range []string{"the command stopped half way", "cloud sync was off", "the mark is gone"} {
+	for _, name := range []string{"the command stopped half way", "cloud sync was off"} {
 		t.Run(name, func(t *testing.T) {
 			f, world := openPhoneFixture(t), &endings{}
 			off := name == "cloud sync was off"
@@ -148,14 +147,9 @@ func TestWordsWhoseDeletionWasOpenedAreShownAndNotErased(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			f.hide(140)
+			f.hide()
 			f.after(10 * oneDay)
 			f.allow()
-			if name == "the mark is gone" {
-				if _, err := f.db.Raw.Doc("users/owner/deleted_conversations/gone").Delete(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-			}
 			if off {
 				sync(1234, true)
 				if got := f.show(80, 150); got != 0 {
@@ -182,6 +176,61 @@ func TestWordsWhoseDeletionWasOpenedAreShownAndNotErased(t *testing.T) {
 	}
 }
 
+// late is the reason of hidden words that are still there 27 days after they were hidden, or nothing.
+func (f *handoverFixture) late() (reason sessionprivacy.WaitReason) {
+	f.t.Helper()
+	backlog, err := f.privacy.Backlog(f.t.Context())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, group := range backlog {
+		if group.Kind != "hidden_term" {
+			continue
+		}
+		reason = group.Reason
+		if age := sessionprivacy.AgesOf(backlog).HiddenTerm; (age > 0) == reason.Expected() || group.Rows != 1 {
+			f.t.Fatalf("%d rows wait for %s, and are late by %v", group.Rows, reason, age)
+		}
+	}
+	return reason
+}
+
+// Nobody knows whether an operator opened a deletion whose mark is gone. Its words are neither shown nor erased, and
+// an alert says so before the 30 days are over.
+func TestWordsWhoseMarkIsGoneAreNeitherShownNorErased(t *testing.T) {
+	f, world := openPhoneFixture(t), &endings{}
+	f.hide()
+	mark := f.db.Raw.Doc("users/owner/deleted_conversations/gone")
+	if _, err := mark.Delete(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for day := range 30 {
+		if ended := f.end(world); ended != 0 || len(world.erased) != 0 || f.hidden() != 1 {
+			t.Fatalf("day %d: %d ended, %v hidden", day, ended, f.hidden())
+		}
+		want := sessionprivacy.WaitReason("")
+		if day >= 27 {
+			want = sessionprivacy.WaitMarkGone
+		}
+		if got := f.late(); got != want {
+			t.Fatalf("day %d: late for %q, want %q", day, got, want)
+		}
+		f.after(oneDay + 10*time.Minute)
+	}
+	f.publish()
+	f.wantTexts()
+	f.deleteOther(nil)
+	words := sessionprivacy.HiddenWords{UID: "owner", First: 90, Last: 140, Deletions: []string{"gone", "other"}}
+	worker := &sessionRuntime{store: f.gpu.store, writer: f.writer(), gpu: f.gpu}
+	if opened, err := worker.hiddenOpened(t.Context(), words); opened || !errors.Is(err, docstore.ErrDeletionMarkGone) {
+		t.Fatalf("one of two marks is there: opened %t: %v", opened, err)
+	}
+	f.deleteOther(map[string]any{"late_sound_shown_at": time.Now()})
+	if opened, err := worker.hiddenOpened(t.Context(), words); !opened || err != nil {
+		t.Fatalf("one of two is opened: opened %t: %v", opened, err)
+	}
+}
+
 // deleteOther writes the mark of another deletion of the same time.
 func (f *handoverFixture) deleteOther(more map[string]any) {
 	f.t.Helper()
@@ -196,7 +245,7 @@ func (f *handoverFixture) deleteOther(more map[string]any) {
 // Of several deletions that hid a piece, one that was opened is enough.
 func TestOneOpenedDeletionOfSeveralIsEnough(t *testing.T) {
 	f := openPhoneFixture(t)
-	f.hide(140)
+	f.hide()
 	f.deleteOther(nil)
 	worker := &sessionRuntime{store: f.gpu.store, writer: f.writer(), gpu: f.gpu}
 	check := func(want bool) {
@@ -216,7 +265,7 @@ func TestOneOpenedDeletionOfSeveralIsEnough(t *testing.T) {
 // Only the deletions that hid a piece matter. Another one of that time keeps nothing.
 func TestAnotherOpenedDeletionKeepsNothing(t *testing.T) {
 	f, world := openPhoneFixture(t), &endings{}
-	f.hide(140)
+	f.hide()
 	f.deleteOther(map[string]any{"late_sound_shown_at": time.Now()})
 	f.after(15 * oneDay)
 	if ended := f.end(world); ended != 1 || f.hidden() != 0 {
@@ -224,8 +273,8 @@ func TestAnotherOpenedDeletionKeepsNothing(t *testing.T) {
 	}
 }
 
-// What changes after a row was found counts: words that another worker shows, an owner's erasure that runs, or the
-// owner's own deletion.
+// What changes after the first look counts: words that another worker shows, an owner's erasure that runs, the owner's
+// own deletion, an operator who opens the deletion, or an account that waits for its deletion.
 func TestTheEndLooksAgainBeforeItErases(t *testing.T) {
 	for name, change := range map[string]func(*handoverFixture) (end func()){
 		"another worker": func(f *handoverFixture) func() {
@@ -250,6 +299,24 @@ func TestTheEndLooksAgainBeforeItErases(t *testing.T) {
 				}
 			}
 		},
+		"an operator who opens it": func(f *handoverFixture) func() {
+			f.allow()
+			return func() {
+				if f.hidden() != 1 || f.one("SELECT extract(epoch FROM hidden_until-now())/3600 FROM hidden_speech") < 23 {
+					f.t.Error("the words are gone, or looked at again at once")
+				}
+			}
+		},
+		"a deletion of the account": func(f *handoverFixture) func() {
+			if _, err := f.db.Raw.Doc("account_deletions/owner").Set(f.t.Context(), map[string]any{"wipe_status": "pending_deletion"}); err != nil {
+				f.t.Fatal(err)
+			}
+			return func() {
+				if f.hidden() != 1 || f.text("SELECT erase_wait_reason FROM hidden_speech") != "owner_deleting" {
+					f.t.Error("the words are gone, or wait for something else")
+				}
+			}
+		},
 		"the owner's deletion": func(f *handoverFixture) func() {
 			f.exec("UPDATE hidden_speech SET erase_asked_at=now(),erase_due_at=now()")
 			return func() {}
@@ -257,7 +324,7 @@ func TestTheEndLooksAgainBeforeItErases(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := openPhoneFixture(t)
-			f.hide(140)
+			f.hide()
 			f.after(15 * oneDay)
 			after := func() {}
 			world := &endings{during: func() { after = change(f) }}
@@ -274,7 +341,7 @@ func TestTheEndLooksAgainBeforeItErases(t *testing.T) {
 // of the old term may shorten the new one.
 func TestATermThatBeganAgainIsNotShortened(t *testing.T) {
 	f := openPhoneFixture(t)
-	f.hide(140)
+	f.hide()
 	f.after(15 * oneDay)
 	world := &endings{
 		during: func() { f.exec("UPDATE hidden_speech SET hidden_until=now()+interval '14 days'") },
@@ -289,7 +356,7 @@ func TestATermThatBeganAgainIsNotShortened(t *testing.T) {
 // The worker's own step shows words whose deletion was opened, and an account that is being erased is no failure.
 func TestTheWorkerShowsOpenedWordsAndLeavesAnErasedOwner(t *testing.T) {
 	f := openPhoneFixture(t)
-	f.hide(140)
+	f.hide()
 	f.after(15 * oneDay)
 	f.allow()
 	steps := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "steps"}, []string{"phase", "outcome"})
@@ -311,7 +378,7 @@ func TestTheWorkerShowsOpenedWordsAndLeavesAnErasedOwner(t *testing.T) {
 // Under a legal hold nothing goes, not even the sound by the bucket's rule. It ends when the hold does.
 func TestALegalHoldKeepsHiddenWordsAndTheirSound(t *testing.T) {
 	f, world := openPhoneFixture(t), &endings{held: true}
-	f.hide(140)
+	f.hide()
 	for day := range 30 {
 		f.keep()
 		if ended := f.end(world); ended != 0 {
@@ -335,7 +402,7 @@ func TestALegalHoldKeepsHiddenWordsAndTheirSound(t *testing.T) {
 // A worker without this step stops renewing the sound at the end of the term. While the words stay, so does their sound.
 func TestSoundOfWordsThatStayIsRenewedAgain(t *testing.T) {
 	f, world := openPhoneFixture(t), &endings{held: true}
-	f.hide(140)
+	f.hide()
 	f.after(15 * oneDay)
 	f.exec("UPDATE hidden_speech SET sound_due_at=NULL")
 	if ended := f.end(world); ended != 0 || f.one("SELECT count(*) FROM hidden_speech WHERE sound_due_at<=clock_timestamp()") != 1 {
@@ -343,7 +410,8 @@ func TestSoundOfWordsThatStayIsRenewedAgain(t *testing.T) {
 	}
 }
 
-// No timer erases an owner on the operators' list. Without a list that was sent lately it erases nobody, and says so.
+// No timer erases an owner on the operators' list. Without a list that was sent lately it erases nobody, and an alert
+// says so before the 30 days are over.
 func TestTheListKeepsHiddenWordsAndTheirSound(t *testing.T) {
 	f := openPhoneFixture(t)
 	world := &endings{keep: sessionPurger{docs: f.db.Store}.keep}
@@ -352,39 +420,32 @@ func TestTheListKeepsHiddenWordsAndTheirSound(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	f.hide(140)
-	wait := func(days int) (warned int) {
+	f.hide()
+	wait := func(days int, late sessionprivacy.WaitReason) {
 		t.Helper()
 		for day := range days {
 			f.keep()
-			ended, err := f.privacy.EndHidden(t.Context(), f.eraser(world))
-			if errors.Is(err, docstore.ErrNoTimedErasureList) {
-				warned++
-			} else if err != nil {
-				t.Fatal(err)
-			}
-			if age := f.one(oldestCopy); ended != 0 || age >= 5 {
+			if ended, age := f.end(world), f.one(oldestCopy); ended != 0 || age >= 5 {
 				t.Fatalf("day %d: %d ended, a copy is %v days old", day, ended, age)
 			}
 			f.after(oneDay + 10*time.Minute)
 		}
-		return warned
+		if got := f.late(); got != late {
+			t.Fatalf("late for %q, want %q", got, late)
+		}
 	}
-	if warned := wait(30); warned < 7 {
-		t.Fatalf("warned %d times about the list", warned)
-	}
+	wait(26, "")
+	wait(40, sessionprivacy.WaitNoList)
 	put("owner", map[string]any{"listed_at": time.Now()})
 	put("_sent", map[string]any{"sent_at": time.Now()})
-	if warned := wait(14); warned != 0 {
-		t.Fatalf("warned %d times with a fresh list", warned)
-	}
+	wait(2, sessionprivacy.WaitHeld)
 	if len(world.erased) != 0 || f.hidden() != 1 {
 		t.Fatal("kept words are gone")
 	}
 	if _, err := f.db.Raw.Doc("timed_erasure_keeps/owner").Delete(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if ended := f.end(world); ended != 1 || f.hidden() != 0 {
+	if ended := f.end(world); ended != 1 || f.hidden() != 0 || f.late() != "" {
 		t.Fatalf("%d ended when the owner had left the list", ended)
 	}
 }
@@ -412,7 +473,7 @@ func TestHiddenWordsWaitForTheirSoundToBeErased(t *testing.T) {
 // Two uploads of one session were hidden at different times. Each has its own term.
 func TestEachHiddenPieceHasItsOwnTerm(t *testing.T) {
 	f, world := openPhoneFixture(t), &endings{}
-	f.hide(140)
+	f.hide()
 	f.after(10 * oneDay)
 	f.send("", 115)
 	f.publish()

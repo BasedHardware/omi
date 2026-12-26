@@ -40,7 +40,6 @@ func TestCloudSyncOffLeavesNoSoundOfHiddenWords(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := openPhoneFixture(t)
 			f.erase(90, 140)
-			f.editMark(mergedSources) // Surely deleted words would go with their sound.
 			f.send("", 100)
 			for i, step := range tc.steps {
 				switch step {

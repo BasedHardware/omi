@@ -132,7 +132,7 @@ func TestAnOwnerIsErasedWithoutTheTables(t *testing.T) {
 	purger := sessionPurger{queue: f.gpu.queue, docs: f.db.Store}
 	for range 6 {
 		f.exec("UPDATE session_privacy_purges SET retry_at=clock_timestamp() WHERE finished_at IS NULL")
-		if _, err := f.privacy.Purge(t.Context(), sessionprivacy.Eraser{Begin: noHold, Verify: purger.verify, EndToEnd: purger.endToEnd,
+		if _, err := f.privacy.Purge(t.Context(), sessionprivacy.Eraser{Begin: noHold, Verify: purger.verify,
 			Remove: func(context.Context, string, string) error { return nil }}); err != nil {
 			t.Fatal(err)
 		}

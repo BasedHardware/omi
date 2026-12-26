@@ -14,7 +14,7 @@ import (
 // whether sound of the recording is still to be shown.
 func TestHiddenUntilSaysWhatOfARecordingWaits(t *testing.T) {
 	f := openPhoneFixture(t)
-	f.hide(140)
+	f.hide()
 	f.after(10 * oneDay)
 	f.send("", 115)
 	f.publish()
@@ -81,7 +81,7 @@ func TestHiddenUntilSaysWhatOfARecordingWaits(t *testing.T) {
 // The builder can only ask, and only for recordings.
 func TestOnlyThePrivacyWriterAsksHowLongWordsWait(t *testing.T) {
 	f := openPhoneFixture(t)
-	f.hide(140)
+	f.hide()
 	mux := http.NewServeMux()
 	registerLateSound(mux, batchComputeEndpoint{caller: authorizeBatchCompute(func(_ context.Context, token, _ string) (*idtoken.Payload, error) {
 		return &idtoken.Payload{Issuer: "accounts.google.com", Subject: token}, nil

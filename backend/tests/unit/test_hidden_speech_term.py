@@ -47,11 +47,10 @@ def sweep(owner, monkeypatch):  # noqa: F811
     for module in (legal_holds, timed_erasure_keeps):
         monkeypatch.setattr(module, 'account_deletion_firestore_client', lambda **_: owner)
     monkeypatch.setattr(StrictFirestore, 'collection_group', lambda self, name: Query(self, name), raising=False)
-    # What an owner gave up is looked for once an hour (test_hidden_speech_given_up.py).
-    monkeypatch.setattr(service, 'GIVEN_UP_LOOK_MINUTES', 0)
 
     async def run(now, list_sent=timedelta(hours=1)):
-        owner.rows[LIST_SENT] = {'sent_at': now - list_sent}
+        if list_sent is not None:
+            owner.rows[LIST_SENT] = {'sent_at': now - list_sent}
         outcomes = []
         monkeypatch.setattr(term, 'end', lambda *a, **k: outcomes.append(END(*a, **k)) or outcomes[-1])
         failures = await service._sweep_hidden_speech(owner, now, math.inf)
@@ -75,13 +74,20 @@ def until(client):
     return client.rows[OTHER]['v3_hidden_until']
 
 
+def ends_at(client, when):
+    """All that is hidden now ends then."""
+    row = client.rows[OTHER]
+    row['v3_hidden_until'] = when
+    row['v3_hidden_spans'] = [{**span, 'until': when} for span in row['v3_hidden_spans']]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'deleted_ago,left',
-    [(0, 30), (10, 20), (16, 14), (20, 14)],
-    ids=['at once', 'days after the deletion', 'at 16 days it is even', 'long after the deletion'],
+    [(0, 26), (10, 16), (12, 14), (20, 14)],
+    ids=['at once', 'days after the deletion', 'at 12 days it is even', 'long after the deletion'],
 )
-async def test_hidden_speech_waits_30_days_from_the_deletion_and_at_least_14_from_hiding(
+async def test_hidden_speech_waits_26_days_from_the_deletion_and_at_least_14_from_hiding(
     owner, monkeypatch, sweep, deleted_ago, left
 ):  # noqa: F811
     hidden = datetime.now(timezone.utc)
@@ -89,7 +95,7 @@ async def test_hidden_speech_waits_30_days_from_the_deletion_and_at_least_14_fro
     assert not await cards_after(owner, monkeypatch, recording(words(2, 58)))
     assert timedelta(0) <= until(owner) - hidden - left * DAY < timedelta(minutes=5)
     (span,) = owner.rows[OTHER]['v3_hidden_spans']
-    assert span['deleted_by'] == ['gone']
+    assert span['deleted_by'] == ['gone'] and span['until'] == until(owner)
     assert await sweep(until(owner) - timedelta(minutes=1)) == ([], 0)
     assert not store._audio_purge_due(owner.rows[OTHER]), 'the day before it is as it was'
 
@@ -225,16 +231,10 @@ async def test_a_pass_that_new_speech_overtook_still_says_what_it_hid(owner, mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('mark', ['opened', 'gone'])
-async def test_the_end_of_the_term_leaves_an_opened_deletion_to_the_builder(
-    owner, monkeypatch, sweep, mark
-):  # noqa: F811
+async def test_the_end_of_the_term_leaves_an_opened_deletion_to_the_builder(owner, monkeypatch, sweep):  # noqa: F811
     """The command failed after it opened the deletion, so nothing woke the builder."""
     await cards_after(owner, monkeypatch, recording(words(2, 58)))
-    if mark == 'gone':
-        del owner.rows[MARK]
-    else:
-        owner.rows[MARK]['late_sound_shown_at'] = at(4000)
+    owner.rows[MARK]['late_sound_shown_at'] = at(4000)
     over = until(owner)
     assert await sweep(over) == (['pass_owed'], 0)
     row = owner.rows[OTHER]
@@ -306,29 +306,42 @@ async def test_the_list_keeps_nothing_that_the_person_deletes(owner, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_the_term_begins_again_only_when_more_speech_is_hidden(owner, monkeypatch):  # noqa: F811
-    held = recording(words(2, 28))
-    await cards_after(owner, monkeypatch, held)
+async def test_speech_that_is_hidden_later_does_not_keep_the_rest_longer(owner, monkeypatch, sweep):  # noqa: F811
+    """Each part has its own end, also one in a pause of a stored span: 30 days are the most for all of it."""
+    await cards_after(owner, monkeypatch, recording(words(2, 20), words(50, 58)))
+    assert len(owner.rows[OTHER]['v3_hidden_spans']) == 1
     soon = datetime.now(timezone.utc) + DAY
-    owner.rows[OTHER]['v3_hidden_until'] = soon
+    ends_at(owner, soon)
     await cards_after(owner, monkeypatch, owner.rows[OTHER])
-    assert until(owner) == soon
-    more = recording(words(2, 28), words(30, 58))['transcript_segments']
+    assert until(owner) == soon, 'the same speech, the same end'
+    more = recording(words(2, 20), words(30, 40), words(50, 58))['transcript_segments']
     await cards_after(owner, monkeypatch, {**owner.rows[OTHER], 'transcript_segments': more})
-    assert until(owner) > soon + 12 * DAY
+    first, later, last = owner.rows[OTHER]['v3_hidden_spans']
+    assert (first['until'], last['until'], until(owner)) == (soon, soon, soon) and later['until'] > soon + 12 * DAY
+
+    assert await sweep(soon) == (['cut'], 0)
+    row = owner.rows[OTHER]
+    assert [(cut['start'], cut['end']) for cut in row['deleted_spans']] == [(at(2), at(20)), (at(50), at(58))]
+    assert (row['v3_hidden_spans'], row['v3_hides_speech'], until(owner)) == ([later], True, later['until'])
+    assert not store._audio_purge_due(row), 'the rest of it still waits'
+    assert not await cards_after(owner, monkeypatch, row)
+    assert owner.rows[OTHER]['v3_hidden_spans'] == [later]
+    assert await sweep(later['until']) == (['erased'], 0)
 
 
 @pytest.mark.asyncio
-async def test_speech_that_is_hidden_later_in_a_stored_pause_has_its_own_14_days(owner, monkeypatch):  # noqa: F811
-    """One stored span has the pause between two hidden lines too, so the span alone does not tell it."""
-    await cards_after(owner, monkeypatch, recording(words(2, 20), words(50, 58)))
-    (span,) = owner.rows[OTHER]['v3_hidden_spans']
+async def test_a_cut_takes_no_line_that_ends_later(owner, monkeypatch, sweep):  # noqa: F811
+    """A line that was hidden later begins before the earlier one ends."""
+    await cards_after(owner, monkeypatch, recording(words(2, 30)))
     soon = datetime.now(timezone.utc) + DAY
-    owner.rows[OTHER]['v3_hidden_until'] = soon
-    more = recording(words(2, 20), words(30, 40), words(50, 58))['transcript_segments']
+    ends_at(owner, soon)
+    more = recording(words(2, 30), words(29, 50))['transcript_segments']
     await cards_after(owner, monkeypatch, {**owner.rows[OTHER], 'transcript_segments': more})
-    assert owner.rows[OTHER]['v3_hidden_spans'] == [span]
-    assert until(owner) > soon + 12 * DAY
+    assert await sweep(soon) == (['cut'], 0)
+    (cut,), (left,) = owner.rows[OTHER]['deleted_spans'], owner.rows[OTHER]['v3_hidden_spans']
+    assert cut['end'] < at(29) == left['start'] and left['end'] == at(50)
+    assert not await cards_after(owner, monkeypatch, owner.rows[OTHER])
+    assert owner.rows[OTHER]['v3_hidden_spans'] == [left]
 
 
 def test_a_new_line_has_its_own_14_days_although_less_is_hidden_than_before(owner):  # noqa: F811
@@ -342,10 +355,11 @@ def test_a_new_line_has_its_own_14_days_although_less_is_hidden_than_before(owne
     for claims in ([], shown):
         more = {**first, 'transcript_segments': lines, 'claims': claims}
         deleted_copies.find(owner, 'u', [more])
-        assert deleted_copies.stored(more, then)['v3_hidden_until'] == then + 14 * DAY
+        ends = {span['start']: span['until'] for span in deleted_copies.stored(more, then)['v3_hidden_spans']}
+        assert ends[at(30)] == then + 14 * DAY and len(ends) == (1 if claims else 3)
 
 
-def test_the_time_of_the_latest_deletion_counts(owner):  # noqa: F811
+def test_each_part_ends_with_the_deletion_that_took_it(owner):  # noqa: F811
     delete(owner, 0, 20)
     second = ('users', 'u', 'deleted_conversations', 'second')
     times = {'created_at': at(40), 'started_at': at(40), 'finished_at': at(60), 'deleted_at': at(3600) + 9 * DAY}
@@ -353,19 +367,9 @@ def test_the_time_of_the_latest_deletion_counts(owner):  # noqa: F811
     owner.rows[FIRST]['deleted_spans'].append({'conversation_id': 'second', 'start': at(40), 'end': at(60)})
     held = {**recording(words(2, 18), words(42, 58)), 'id': 'other'}
     deleted_copies.find(owner, 'u', [held])
-    assert deleted_copies.stored(held, at(3600) + 9 * DAY)['v3_hidden_until'] == at(3600) + 39 * DAY
-
-
-def test_more_hidden_speech_never_shortens_the_term(owner):  # noqa: F811
-    """The new part belongs to an older deletion. What was hidden first keeps its own time."""
-    held = {**recording(words(2, 28)), 'id': 'other'}
-    owner.rows[MARK]['deleted_at'] = at(3600)
-    deleted_copies.find(owner, 'u', [held])
-    first = {**held, **deleted_copies.stored(held, at(3600))}
-    assert first['v3_hidden_until'] == at(3600) + 30 * DAY
-    later = at(3600) + DAY
-    more = {**first, 'transcript_segments': recording(words(2, 28), words(30, 58))['transcript_segments']}
-    assert deleted_copies.stored(more, later)['v3_hidden_until'] == first['v3_hidden_until']
+    kept = deleted_copies.stored(held, at(3600) + 9 * DAY)
+    assert [span['until'] for span in kept['v3_hidden_spans']] == [at(3600) + 26 * DAY, at(3600) + 35 * DAY]
+    assert kept['v3_hidden_until'] == at(3600) + 26 * DAY
 
 
 def test_the_same_lines_do_not_begin_the_term_again(owner):  # noqa: F811
@@ -387,7 +391,7 @@ def test_a_cut_never_touches_the_line_that_stays_next_to_it(owner):  # noqa: F81
         # The middle of the first line is in deleted time, that of the second one is not.
         held = {**recording(words(20, end), words(end, 60)), 'id': 'other'}
         deleted_copies.find(owner, 'u', [held])
-        cuts = deleted_copies.term_cuts({**held, **deleted_copies.stored(held, at(9000))})
+        cuts, _ = deleted_copies.term_cuts({**held, **deleted_copies.stored(held, at(9000))}, at(9000) + 60 * DAY)
         assert len(cuts) == 1 and cuts[0]['start'] == at(20)
         ended = {**held, 'deleted_spans': cuts}
         ((low, _),) = deleted_copies._lines(ended)
@@ -397,7 +401,7 @@ def test_a_cut_never_touches_the_line_that_stays_next_to_it(owner):  # noqa: F81
 def test_a_line_without_length_is_cut_too(owner):  # noqa: F811
     held = {**recording(words(5, 5)), 'id': 'other'}
     deleted_copies.find(owner, 'u', [held])
-    cuts = deleted_copies.term_cuts({**held, **deleted_copies.stored(held, at(9000))})
+    cuts, _ = deleted_copies.term_cuts({**held, **deleted_copies.stored(held, at(9000))}, at(9000) + 60 * DAY)
     assert len(cuts) == 1 and not list(deleted_copies._lines({**held, 'deleted_spans': cuts}))
 
 
@@ -419,13 +423,13 @@ def test_a_pause_that_was_not_deleted_is_not_cut(owner):  # noqa: F811
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     'in_go,asked_again',
-    [(10 * DAY, 10 * DAY), (-DAY, timedelta(0))],
+    [(2 * DAY, 2 * DAY), (-DAY, timedelta(0))],
     ids=['their time is not over', 'their time is over and Go has not ended it yet'],
 )
 async def test_the_cut_waits_for_words_that_go_hid_later(
     owner, monkeypatch, sweep, go, in_go, asked_again
 ):  # noqa: F811
-    """After the cut nothing in this time can be brought back, so it comes when the last of them had their days."""
+    """After the cut nothing in this time can be brought back."""
     await cards_after(owner, monkeypatch, recording(words(2, 28), words(30, 58)))
     before, over, asked = dict(owner.rows[OTHER]), until(owner), []
     go['still_in_go'] = lambda *question: asked.append(question) or StillInGo(over + in_go)
@@ -437,6 +441,15 @@ async def test_the_cut_waits_for_words_that_go_hid_later(
     go['still_in_go'] = lambda *_: StillInGo()
     assert await sweep(then - timedelta(seconds=1)) == ([], 0)
     assert await sweep(then) == (['erased'], 0)
+
+
+@pytest.mark.asyncio
+async def test_the_cut_does_not_wait_for_go_longer_than_three_days(owner, monkeypatch, sweep, go):  # noqa: F811
+    """30 days are the most for speech that a person deleted. Words that Go hid much later end by themselves."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    over = until(owner)
+    go['still_in_go'] = lambda *_: StillInGo(over + 3 * DAY)
+    assert await sweep(over) == (['erased'], 0)
 
 
 @pytest.mark.asyncio
@@ -481,7 +494,6 @@ async def test_a_merged_recording_is_not_cut(owner, monkeypatch, sweep):  # noqa
 SHOWN_SINCE = {
     'a part': ([{'start': at(2), 'end': at(28)}], 'cut', [(at(28), at(58))]),
     'all of it': ([{'start': at(2), 'end': at(58)}], 'shown', []),
-    'time not known': ([{}], 'shown', []),
 }
 
 

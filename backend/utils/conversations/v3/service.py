@@ -3040,10 +3040,6 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
-# Hidden speech whose owner refuses cloud storage by now is looked for once an hour: the sweep runs every five minutes.
-GIVEN_UP_LOOK_MINUTES = 5
-
-
 class SweepIncomplete(RuntimeError):
     """Every phase had its turn, but some of the sweep's work failed. It stays owed for the next sweep."""
 
@@ -3226,20 +3222,13 @@ async def _sweep_audio_purges(client, now):
 
 async def _sweep_hidden_speech(client, now, stop_at):
     """End the time in which hidden speech can be brought back; returns the number of failures."""
-    speech = conversations_v3_hidden_speech
-    work = []
-    if now.minute < GIVEN_UP_LOOK_MINUTES:
-        given_up = await run_blocking(db_executor, speech.given_up, client, now)
-        work += [partial(speech.end_given_up, client, uid, rid, now, everything) for uid, rid, everything in given_up]
-    over = await run_blocking(db_executor, speech.due, client, now)
-    work += [partial(speech.end, client, uid, rid, now) for uid, rid in over]
     failures = consecutive = 0
-    for step in work:
+    for uid, rid in await run_blocking(db_executor, conversations_v3_hidden_speech.due, client, now):
         if time.monotonic() >= stop_at:
             metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels('hidden_speech', 'deferred').inc())
             break
         try:
-            outcome = await run_blocking(db_executor, step)
+            outcome = await run_blocking(db_executor, conversations_v3_hidden_speech.end, client, uid, rid, now)
         except Exception as error:
             failures += recovery_sweep.failure('hidden_speech', error)
             consecutive += 1

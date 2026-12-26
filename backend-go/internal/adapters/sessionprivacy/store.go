@@ -76,7 +76,7 @@ func (s Store) PurgeReady(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return whereHidden(ctx, s.pool, "SELECT sound_wait_reason,erase_wait_reason,sure FROM hidden_speech LIMIT 0")
+	return whereHidden(ctx, s.pool, "SELECT sound_wait_reason,erase_wait_reason FROM hidden_speech LIMIT 0")
 }
 
 // Notice carries a revision of an owner's privacy projection.
@@ -168,10 +168,6 @@ func liftDuties(ctx context.Context, tx pgx.Tx, notice Notice) error {
 		return nil
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM session_privacy_purges WHERE uid=$1 AND conversation_id=''", notice.UID); err != nil || notice.Refused {
-		return err
-	}
-	if err := whereHidden(ctx, tx, `UPDATE hidden_speech SET sound_due_at=NULL
-		WHERE uid=$1 AND object_uri IS NULL AND NOT (sure AND $2)`, notice.UID, notice.PurgeStaging); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_if_refused_at=NULL

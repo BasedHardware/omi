@@ -3,8 +3,8 @@
 Then its time is cut out of the recording as the owner's own deletion would have done: no conversation shows it again,
 and the purge erases a recording that shows nothing else. Metadata only: no transcript is decoded.
 
-An owner who turned cloud sync off has given up the surely deleted part of it twice, and one with E2EE is shown none of
-it again. That part does not wait for the end (``given_up``). Go does the same (``sessionprivacy/hidden_sound.go``).
+One term for every account: no setting ends it early. Whatever is unknown (a mark, a claim, the list, an answer of Go)
+puts the end off for a day, and what is a day late is counted (``metrics.HIDDEN_SPEECH_LATE``).
 """
 
 from datetime import datetime, timedelta, timezone
@@ -13,7 +13,6 @@ from typing import Any
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
-from config.account_cloud_sync import account_cloud_sync_setting
 from database import (
     batch_go_privacy,
     batch_pipeline_waiting_sound,
@@ -21,28 +20,35 @@ from database import (
     legal_holds,
     timed_erasure_keeps,
 )
+from database.account_deletion_marker import account_deletion_document
+from database.account_deletion_policy import account_deletion_marker_blocks_access
 from utils.conversations.lifecycle_clocks import utc
+from utils.conversations.v3 import metrics
 from utils.conversations.v3.deleted_copies import (
-    GIVEN_UP,
+    DELETED_BY,
     HIDDEN_SPANS,
     HIDDEN_UNTIL,
     HIDES_SPEECH,
     NOTHING_HIDDEN,
-    SURE,
+    UNTIL,
     cut_by_owner,
     ended_from_to,
-    given_up_cuts,
     hidden_by,
     term_cut_already,
     term_cuts,
 )
 
 PAGE = 500
-OWNERS = 100
 # When what stops the end is asked about again.
 LATER = timedelta(days=1)
 # Go looks for words whose time is over every ten minutes, and erases them an hour late.
 AFTER_GO = timedelta(hours=1)
+# The end waits for words that Go hid later, but not longer than this: 30 days are the most for all of it.
+FOR_GO = timedelta(days=3)
+
+
+# Nothing of what was over is left.
+ENDED = frozenset({'cut', 'erased', 'shown', 'changed'})
 
 
 def due(client: Any, now: datetime) -> list[tuple[str, str]]:
@@ -58,81 +64,13 @@ def due(client: Any, now: datetime) -> list[tuple[str, str]]:
     return [(path[1], path[3]) for path in paths if len(path) == 4 and path[0] == 'users']
 
 
-def given_up(client: Any, now: datetime) -> list[tuple[str, str, bool]]:
-    """Recordings with hidden speech that their owner gave up: owner, id, and whether that is all of it (E2EE).
-
-    It reads every recording that waits, because an account's settings do not name them."""
-    query = (
-        client.collection_group('conversations')
-        .where(filter=FieldFilter(HIDDEN_UNTIL, '>', now))
-        .order_by(HIDDEN_UNTIL)
-        .select([HIDDEN_SPANS])
-    )
-    waiting: dict[str, list[tuple[str, bool]]] = {}
-    for doc in query.stream():
-        path = doc.reference.path.split('/')
-        spans = (doc.to_dict() or {}).get(HIDDEN_SPANS)
-        if spans and len(path) == 4 and path[0] == 'users':
-            waiting.setdefault(path[1], []).append((path[3], any(span.get(SURE) for span in spans)))
-    users = client.collection('users')
-    found, uids = [], sorted(waiting)
-    for at in range(0, len(uids), OWNERS):
-        page = [users.document(uid) for uid in uids[at : at + OWNERS]]
-        for owner in client.get_all(page, field_paths=['data_protection_level', 'private_cloud_sync_enabled']):
-            account = owner.to_dict() or {}
-            end_to_end = account.get('data_protection_level') == 'e2ee'
-            if owner.exists and (end_to_end or not account_cloud_sync_setting(account)):
-                uid = owner.reference.id
-                found += [(uid, rid, end_to_end) for rid, sure in waiting[uid] if sure or end_to_end]
-    return found
-
-
-def end_given_up(client: Any, uid: str, rid: str, now: datetime, everything: bool) -> str:
-    """Cut out what its owner gave up. The rest waits for its time. Returns what was done, for the counter."""
-    ref = client.collection('users').document(uid).collection('conversations').document(rid)
-    row = ref.get().to_dict() or {}
-    if row.get('deleted') or not given_up_cuts(row, everything)[0]:
-        return 'changed'
-    try:
-        legal_holds.assert_account_deletion_permitted(uid)
-    except legal_holds.LegalHoldActive:
-        return 'legal_hold'
-    waits = _waits(client, uid, rid, row, True)
-
-    @firestore.transactional
-    def cut(tx: Any) -> str:
-        row = ref.get(transaction=tx).to_dict() or {}
-        cuts, left = given_up_cuts(row, everything)
-        if row.get('deleted') or row.get('v3_pending') or not cuts or _opened(client, uid, tx, hidden_by(row)):
-            return 'changed'  # The builder decides first, and the next look asks again.
-        spans = [*(row.get('deleted_spans') or []), *cuts]
-        if left:
-            tx.update(ref, {'deleted_spans': spans, HIDDEN_SPANS: left})
-            return 'given_up'
-        # Cut, but erased only when it is finished and nothing of it waits any more: ``_end`` asks again.
-        look_again = {HIDDEN_UNTIL: now + LATER} if _shows_nothing(row, cuts) else {}
-        erase = waits is None and _erases(row, cuts)
-        tx.update(
-            ref,
-            {
-                'deleted_spans': spans,
-                HIDES_SPEECH: False,
-                **NOTHING_HIDDEN,
-                **({'v3_audio_purge_pending': True} if erase else look_again),
-            },
-        )
-        return 'given_up'
-
-    return cut(client.transaction())
-
-
 def end(client: Any, uid: str, rid: str, now: datetime) -> str:
     """Cut the hidden time out of one recording. Returns what was done, for the counter."""
     try:
         return _end(client, uid, rid, now)
     except Exception:
         # Not first in the queue again: it would hold up the others and fail every sweep.
-        _put_off(client, uid, rid, now)
+        _note_late(_put_off(client, uid, rid, now), now, 'failed')
         raise
 
 
@@ -141,66 +79,78 @@ def _over(row: dict[str, Any], now: datetime) -> bool:
     return until is not None and until <= now
 
 
-def _put_off(client: Any, uid: str, rid: str, now: datetime) -> None:
+def _put_off(client: Any, uid: str, rid: str, now: datetime) -> dict[str, Any]:
+    """Look again a day later. Returns the recording as it was."""
     ref = client.collection('users').document(uid).collection('conversations').document(rid)
 
     @firestore.transactional
-    def later(tx: Any) -> None:
-        if _over(ref.get(transaction=tx).to_dict() or {}, now):
+    def later(tx: Any) -> dict[str, Any]:
+        row = ref.get(transaction=tx).to_dict() or {}
+        if _over(row, now):
             tx.update(ref, {HIDDEN_UNTIL: now + LATER})
+        return row
 
-    later(client.transaction())
+    return later(client.transaction())
 
 
-def _why_kept(uid: str, row: dict[str, Any], now: datetime) -> str | None:
-    """Why this account's speech stays although its time is over. The list of accounts stops timers, not their owners."""
-    try:
-        legal_holds.assert_account_deletion_permitted(uid)
-    except legal_holds.LegalHoldActive:
+def _note_late(row: dict[str, Any], now: datetime, outcome: str) -> None:
+    """Count hidden speech that is still there a day after its end, by what stops it, and a look that came a day late.
+    An alert reads this: three days are left then (``deleted_copies.TERM``)."""
+    ends = [utc(span.get(UNTIL)) for span in row.get(HIDDEN_SPANS) or []]
+    look = utc(row.get(HIDDEN_UNTIL))
+    if outcome not in ENDED and any(end is not None and now - end > LATER for end in ends):
+        metrics.safe_metric(lambda: metrics.HIDDEN_SPEECH_LATE.labels(outcome).inc())
+    elif look is not None and now - look > LATER:
+        metrics.safe_metric(lambda: metrics.HIDDEN_SPEECH_LATE.labels('not_looked_at').inc())
+
+
+def _why_kept(client: Any, uid: str, now: datetime, tx: Any = None) -> str | None:
+    """Why this account's speech stays although its time is over. Read in the transaction of the cut, so that a hold or
+    a deletion of the account that begins meanwhile stops it. The list of accounts stops timers, not their owners."""
+    hold = client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=tx)
+    if (legal_holds.validate_legal_hold_snapshot(hold) or {}).get('active'):
         return 'legal_hold'
-    return None if _all_given_up(row) else timed_erasure_keeps.why_kept(uid, now)
+    marker = account_deletion_document(uid, firestore_client=client).get(transaction=tx)
+    if account_deletion_marker_blocks_access(
+        marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
+    ):
+        return 'owner_deleting'  # It goes with the account, or stays when its owner keeps the account.
+    return timed_erasure_keeps.why_kept(uid, now, firestore_client=client, transaction=tx)
 
 
-def _all_given_up(row: dict[str, Any]) -> bool:
-    """Whether nothing here waits for a term: its owner gave up all that was hidden."""
-    gone = term_cut_already(row)
-    return bool(gone) and not row.get(HIDDEN_SPANS) and all(cut.get(GIVEN_UP) for cut in gone)
-
-
-def _opened(client: Any, uid: str, tx: Any, marked: list[str]) -> bool:
-    """Whether an operator opened one of the deletions behind the hidden speech, or it is there no more."""
+def _asked_for(client: Any, uid: str, tx: Any, row: dict[str, Any]) -> bool | None:
+    """Whether an operator opened one of the deletions behind the hidden speech. None when nobody can know."""
     marks = client.collection('users').document(uid).collection('deleted_conversations')
-    found = ((marks.document(mark).get(transaction=tx).to_dict() or {'late_sound_shown_at': True}) for mark in marked)
-    return any(mark.get('late_sound_shown_at') for mark in found)
+    found = [marks.document(mark).get(transaction=tx) for mark in hidden_by(row)]
+    if any((mark.to_dict() or {}).get('late_sound_shown_at') for mark in found):
+        return True
+    named = all(span.get(DELETED_BY) for span in row.get(HIDDEN_SPANS) or ())
+    return False if named and all(mark.exists for mark in found) else None
 
 
-def _asked_again(row: dict[str, Any], go_until: datetime | None, now: datetime) -> datetime:
-    """When only the recording is left to erase, every day: Go erases its part long before its end, once it learns that
-    the owner gave it up."""
-    return max(go_until, now + AFTER_GO) if go_until and row.get(HIDDEN_SPANS) else now + LATER
-
-
-def _shows_nothing(row: dict[str, Any], cuts: list[Any]) -> bool:
-    """Whether no conversation shows anything of a recording that the term cut. A move to v3 can still be undone."""
+def _shows_nothing(row: dict[str, Any], cuts: list[Any], left: list[Any]) -> bool:
+    """Whether no conversation shows anything of a recording that the term cut, and nothing of it waits for its term. A
+    move to v3 can still be undone."""
     return (
         bool(cuts or term_cut_already(row))
+        and not left
         and bool(row.get('recording'))
         and not row.get('claims')
         and not row.get('v3_backfill_run')
     )
 
 
-def _erases(row: dict[str, Any], cuts: list[Any]) -> bool:
+def _erases(row: dict[str, Any], cuts: list[Any], left: list[Any]) -> bool:
     """Whether the end of the term erases the whole recording. One that is not finished is looked at again."""
-    return _shows_nothing(row, cuts) and row.get('status') == 'completed'
+    return _shows_nothing(row, cuts, left) and row.get('status') == 'completed'
 
 
-def _waits(client: Any, uid: str, rid: str, row: dict[str, Any], erases: bool) -> tuple[str, datetime | None] | None:
-    """What the end of the term waits for, and until when if that is known.
+def _waits(client: Any, uid: str, rid: str, row: dict[str, Any], erases: bool) -> tuple[datetime | None, bool]:
+    """Until when Go keeps other words of this time, and whether sound of the recording is still to be shown.
 
-    Go can have hidden other words of this time later. The cut would keep them from being brought back, and so would
-    the erasure, which takes the recordings that were merged into this one too. The erasure also takes sound that
-    nobody was shown yet, for example while it waits for the plan's allowance, and nobody deleted that.
+    The cut keeps words that Go hid later from being brought back, and so does the erasure, which takes the recordings
+    that were merged into this one too. The erasure also takes sound that nobody was shown yet, for example while it
+    waits for the plan's allowance, and nobody deleted that.
     """
     recordings = sorted({rid, *conversations_v3.go_purge_sources(uid, rid, owed=False, firestore_client=client)})
     first, last = ended_from_to(row)
@@ -214,23 +164,19 @@ def _waits(client: Any, uid: str, rid: str, row: dict[str, Any], erases: bool) -
         and batch_pipeline_waiting_sound.held(client, uid, rid, start, finish)
     )
     go = batch_go_privacy.still_in_go(uid, recordings, first, last)
-    if go.until is not None:
-        return 'go_waits', go.until + AFTER_GO
-    if not erases:
-        return None
-    if held or go.sound_waits or batch_pipeline_waiting_sound.waits(client, uid, recordings, start, finish):
-        return 'sound_waits', None
-    return None
+    sound = erases and (
+        held or go.sound_waits or batch_pipeline_waiting_sound.waits(client, uid, recordings, start, finish)
+    )
+    return go.until, sound
 
 
 def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
     ref = client.collection('users').document(uid).collection('conversations').document(rid)
-    row = ref.get().to_dict() or {}
-    kept = _why_kept(uid, row, now)
-    waits, erases = None, False
-    if not kept and not row.get('deleted') and _over(row, now) and (row.get(HIDDEN_SPANS) or term_cut_already(row)):
-        erases = _erases(row, term_cuts(row))
-        waits = _waits(client, uid, rid, row, erases)
+    before = ref.get().to_dict() or {}
+    go_until, sound_waits, erases = None, False, False
+    if not before.get('deleted') and _over(before, now) and (before.get(HIDDEN_SPANS) or term_cut_already(before)):
+        erases = _erases(before, *term_cuts(before, now))
+        go_until, sound_waits = _waits(client, uid, rid, before, erases)
 
     @firestore.transactional
     def cut(tx: Any) -> str:
@@ -241,10 +187,12 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
             # Erased, or merged: its words are in the other recording, which has a time of its own.
             tx.update(ref, NOTHING_HIDDEN)
             return 'changed'
-        if kept:
+        kept = _why_kept(client, uid, now, tx)
+        asked_for = _asked_for(client, uid, tx, row)
+        if kept or asked_for is None:
             tx.update(ref, {HIDDEN_UNTIL: now + LATER})
-            return kept
-        if row.get('v3_pending') or _opened(client, uid, tx, hidden_by(row)):
+            return kept or 'mark_gone'
+        if row.get('v3_pending') or asked_for:
             # The builder decides: the hidden speech may be shown again, and new speech of this recording not be shown yet.
             # The sweep wakes it when nobody else does.
             tx.update(
@@ -256,33 +204,41 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
                 },
             )
             return 'pass_owed'
-        if waits is not None:
-            tx.update(ref, {HIDDEN_UNTIL: _asked_again(row, waits[1], now)})
-            return waits[0]
-        cuts = term_cuts(row)
-        erase = _erases(row, cuts)
+        cuts, left = term_cuts(row, now)
+        ends = [end for span in row.get(HIDDEN_SPANS) or [] if (end := utc(span[UNTIL])) is not None]
+        if go_until is not None and ends and go_until + AFTER_GO <= min(ends) + FOR_GO:
+            tx.update(ref, {HIDDEN_UNTIL: max(go_until, now) + AFTER_GO})
+            return 'go_waits'
+        shows_nothing, erase = _shows_nothing(row, cuts, left), _erases(row, cuts, left) and not sound_waits
         if erase and not erases:
             # It showed something a moment ago, so nobody asked what of it still waits.
             tx.update(ref, {HIDDEN_UNTIL: now + LATER})
             return 'changed'
-        look_again = {HIDDEN_UNTIL: now + LATER} if _shows_nothing(row, cuts) else {}
+        still = [end for span in left if (end := utc(span[UNTIL])) is not None]
+        waiting = {HIDDEN_SPANS: left, HIDDEN_UNTIL: min(still)} if left else None
+        look_again = {HIDDEN_UNTIL: now + LATER} if shows_nothing else {}
         tx.update(
             ref,
             {
                 'deleted_spans': [*(row.get('deleted_spans') or []), *cuts],
-                HIDES_SPEECH: False,
-                **NOTHING_HIDDEN,
+                **(waiting or {HIDES_SPEECH: False, **NOTHING_HIDDEN}),
                 **({'v3_audio_purge_pending': True} if erase else look_again),
             },
         )
-        return 'erased' if erase else 'cut' if cuts else 'changed' if look_again else 'shown'
+        if erase:
+            return 'erased'
+        if cuts:
+            return 'cut'
+        return 'sound_waits' if sound_waits else 'changed' if look_again or left else 'shown'
 
-    return cut(client.transaction())
+    outcome = cut(client.transaction())
+    _note_late(before, now, outcome)
+    return outcome
 
 
 def erasure_waits(uid: str, rid: str, *, firestore_client: Any = None) -> bool:
-    """Asked right before a recording is erased. Time has passed since its term ended: whatever would have put off the
-    end then puts off the erasure now, for a day. Not an erasure that the owner's own deletion began."""
+    """Asked right before a recording is erased. Time has passed since its term ended: what stops the erasure of the
+    recording then stops it now, for a day. Not an erasure that the owner's own deletion began."""
     client = firestore_client or conversations_v3.get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(rid)
     now = datetime.now(timezone.utc)
@@ -293,7 +249,7 @@ def erasure_waits(uid: str, rid: str, *, firestore_client: Any = None) -> bool:
     row = ref.get().to_dict() or {}
     if not by_the_term(row):
         return False
-    if not _why_kept(uid, row, now) and _waits(client, uid, rid, row, True) is None:
+    if not _why_kept(client, uid, now) and not _waits(client, uid, rid, row, True)[1]:
         return False
 
     @firestore.transactional

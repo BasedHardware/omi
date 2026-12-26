@@ -66,7 +66,8 @@ func (m purgeMetrics) observe(backlog []sessionprivacy.Waiting) {
 	m.byKind.WithLabelValues("staging").Set(ages.Staging.Seconds())
 	m.byKind.WithLabelValues("text").Set(ages.Text.Seconds())
 	m.byKind.WithLabelValues("hidden").Set(ages.Hidden.Seconds())
-	for _, kind := range []string{"account", "conversation", "staging", "text", "upload_part", "hidden"} {
+	m.byKind.WithLabelValues("hidden_term").Set(ages.HiddenTerm.Seconds())
+	for _, kind := range []string{"account", "conversation", "staging", "text", "upload_part", "hidden", "hidden_term"} {
 		for _, reason := range sessionprivacy.WaitReasons() {
 			m.rows.WithLabelValues(kind, string(reason)).Set(0)
 			m.waiting.WithLabelValues(kind, string(reason)).Set(0)
@@ -93,11 +94,10 @@ func (p sessionPurger) pass(ctx context.Context) error {
 
 func (p sessionPurger) eraser() sessionprivacy.Eraser {
 	return sessionprivacy.Eraser{
-		Begin:    p.gate,
-		Keep:     p.keep,
-		EndToEnd: p.endToEnd,
-		Verify:   p.verify,
-		Remove:   p.remove,
+		Begin:  p.gate,
+		Keep:   p.keep,
+		Verify: p.verify,
+		Remove: p.remove,
 		Failed: func(err error) {
 			p.failures.WithLabelValues("cleanup", sessionFailureCause(err)).Inc()
 		},
@@ -109,30 +109,6 @@ func (p sessionPurger) keep(ctx context.Context, uid string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	return p.docs.TimedErasureKept(ctx, uid, time.Now())
-}
-
-// endToEnd reads the account itself. Of an account that is being deleted the words go with it, or stay if it is kept.
-func (p sessionPurger) endToEnd(ctx context.Context, uid string) (chosen bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	err = p.queue.Tenant(ctx, uid, func(scope *queue.Scope) error {
-		return p.docs.FencedRead(ctx, scope.Admitting(), uid, func(tx *docstore.Tx) error {
-			ref, refErr := docstore.Doc("users", uid)
-			if refErr != nil {
-				return refErr
-			}
-			var user struct {
-				Level string `firestore:"data_protection_level"`
-			}
-			_, readErr := tx.Get(ref, &user)
-			chosen = user.Level == "e2ee"
-			return readErr
-		})
-	})
-	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, queue.ErrErased) {
-		return false, nil
-	}
-	return chosen, err
 }
 
 func (p sessionPurger) remove(ctx context.Context, uid, chunk string) error {

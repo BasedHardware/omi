@@ -260,13 +260,12 @@ python scripts/support/ops.py --ticket T --actor A --reason R late-sound show UI
 
 - Without `--apply` it prints how many deletions of that time would be opened, and writes nothing.
 - The deleted conversation itself does not come back. Its late sound makes a conversation of its own.
-- Run it only when the person asks for it. It works for 30 days from the deletion, and at least 14 days from when the
+- Run it only when the person asks for it. It works for 26 days from the deletion, and at least 14 days from when the
   words were hidden. After their term (`hidden_until`) they are erased, and the command reports 0 sessions.
 - Words are hidden from the conversation that their sound was uploaded to. When the person deletes that one too, they are
   erased and cannot be brought back. While workerd has not heard of such a deletion yet, the command refuses. Run it
   again a few minutes later.
-- When the person turned cloud sync off, words that were surely deleted are erased. The others come back without playable
-  sound.
+- When the person turned cloud sync off, the words come back without playable sound.
 - The command refuses for an account that is being deleted, uses end-to-end encryption, or is changing its protection
   level, and opens no deletion. After such a change run it again. Cloud sync off does not stop it.
 - It brings back only what was hidden. A piece that kept some of its words is not shown twice: the new conversation has
@@ -298,6 +297,8 @@ operators keep outside the server. This command sends all of it, as CSV with a `
 python scripts/support/ops.py --ticket T --actor A --reason R timed-erasure-keeps send --file LIST.csv --apply
 ```
 
+- The first send switches the erasure on: before it no timer erases anything. Speech whose term is over by then goes at the
+  next daily look.
 - Send it every day, also when it did not change. After three days without one, no timer erases hidden speech of
   anybody, until the next list comes (`no_list` in `omi_conversations_v3_hidden_speech_ended_total`).
 - Without `--apply` it prints the counts and the hours since the last send, and writes nothing. It never prints an

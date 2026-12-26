@@ -105,7 +105,6 @@ def sweep(monkeypatch):
     monkeypatch.setattr(handoff, 'step', lambda *_: None)
     monkeypatch.setattr(service, 'enqueue', enqueue)
     monkeypatch.setattr(service, 'purge_audio', lambda uid, rid: state.purged.append((uid, rid)))
-    monkeypatch.setattr(service, 'GIVEN_UP_LOOK_MINUTES', 0)  # Its scan is in test_hidden_speech_given_up.py.
     monkeypatch.setattr(memory, 'redrive_pending', state.redrive)
     monkeypatch.setattr(backfill, 'start_planned', state.backfills)
     return state
