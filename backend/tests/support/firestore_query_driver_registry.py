@@ -2794,6 +2794,8 @@ for _fn in (
         _entry.neutrals['budget'] = _BUDGET
     if _fn == 'get_knowledge_nodes':
         _entry.neutrals['node_cache'] = (None, 'output cache only')
+    if _fn == 'get_knowledge_graph':
+        _entry.domains['check_sources'] = [False, True]
     _add(_entry)
 _add(DriverEntry('database.knowledge_graph.find_node_by_label_or_alias', base={'uid': UID, 'label': 'shape-label'}))
 _add(

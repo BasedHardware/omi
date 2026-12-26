@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from database import knowledge_graph as kg_db
+from database.conversation_markers import ConversationMarkersUnavailable
 from models.memory_promotion import (
     PROMOTION_GRAPH_PLAN_V2_VERSION,
     GraphRelationEndpoint,
@@ -16,7 +17,8 @@ from models.memory_promotion import (
     build_memory_graph_assertion,
     canonical_graph_entity_id,
 )
-from utils.memory import kg_graph_traversal
+from routers import knowledge_graph as kg_router
+from utils.memory import canonical_graph, kg_graph_traversal
 
 UID = "uid-memory-graph-read"
 NOW = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc)
@@ -84,7 +86,7 @@ class _FakeDb:
     def collection(self, name: str):
         return _CollectionRef(self, name)
 
-    def get_all(self, refs):
+    def get_all(self, refs, **kwargs):
         refs = list(refs)
         self.get_all_batch_sizes.append(len(refs))
         return [ref.get() for ref in refs]
@@ -206,6 +208,79 @@ def test_get_knowledge_graph_merges_current_assertion_and_replaces_its_stale_leg
     assert edge["label"] == "resides_in"
     assert edge["memory_ids"] == ["mem-canonical", "mem-legacy"]
     assert edge["id"].startswith("edge_")
+
+
+def test_mixed_node_gets_its_name_from_an_active_assertion_with_the_same_identity(monkeypatch):
+    root = f"users/{UID}"
+    assertion = _assertion()
+    current = next(node for node in assertion.graph_records()["nodes"] if node["label"] == "Seattle")
+    docs = _docs_for(assertion, _active_item(assertion))
+    docs[f"{root}/deleted_conversations/removed"] = {}
+    docs[f"{root}/memories/deleted"] = {"conversation_id": "removed"}
+    docs[f"{root}/memories/current"] = {"conversation_id": "retained"}
+    docs[f"{root}/knowledge_nodes/node"] = {
+        "id": current["id"],
+        "label": "Stale name",
+        "aliases": ["Stale alias"],
+        "summary": "Stale detail",
+        "memory_ids": ["deleted", "current", assertion.memory_id],
+    }
+    graph = kg_db.get_knowledge_graph(UID, db_client=_FakeDb(docs), check_sources=True)
+    named = next(node for node in graph["nodes"] if node["id"] == current["id"])
+    assert named["label"] == "Seattle"
+    assert set(named["memory_ids"]) == {"current", assertion.memory_id}
+    assert "Stale" not in str(graph)
+
+
+@pytest.mark.parametrize("controlled", [False, True])
+def test_display_fallback_keeps_live_citations_without_deleted_labels(monkeypatch, controlled):
+    root = f"users/{UID}"
+    assertion = _assertion()
+    item = _active_item(assertion)
+    item["evidence"][0].update(source_type="conversation", source_id="gone")
+    item["evidence"].append({"conversation_id": "live"})
+    db = _FakeDb({**_legacy_graph_docs(), **_docs_for(assertion, item)})
+    if controlled:
+        db.docs[f"{root}/memory_state/apply_control"] = {}
+    db.docs[f"{root}/deleted_conversations/gone"] = {}
+    db.docs[f"{root}/memories/mem-legacy"] = {"conversation_id": "live"}
+    db.docs[f"{root}/memories/old"] = {"memory_id": "gone", "conversation_id": "live"}
+    db.docs[f"{root}/knowledge_nodes/old"] = {"id": "old", "label": "Old", "memory_ids": ["old", "mem-legacy"]}
+    db.docs[f"{root}/knowledge_nodes/old"].update(aliases=["former alias"], summary="former summary", label_lower="old")
+    db.docs[f"{root}/memories/own"] = {"evidence": [{"source_type": "explicit_user_correction", "source_id": "gone"}]}
+    db.docs[f"{root}/knowledge_nodes/own"] = {"id": "own", "label": "Kept", "memory_ids": ["own"]}
+    db.docs[f"{root}/knowledge_edges/mixed"] = {
+        "source_id": "legacy-user",
+        "target_id": "own",
+        "id": "legacy-user_former_relation_own",
+        "label": "former_relation",
+        "memory_ids": ["old", "own"],
+    }
+    monkeypatch.setattr(kg_db, "db", db)
+
+    def no_head(*args, **kwargs):
+        raise canonical_graph.CanonicalGraphReadUnavailable("missing_state_head")
+
+    monkeypatch.setattr(canonical_graph, "get_canonical_knowledge_graph", no_head)
+    graph = kg_router.get_knowledge_graph(uid=UID)
+    nodes = {node["id"]: node for node in graph.nodes}
+    assert set(nodes) == {"legacy-user", "legacy-seattle", "old", "own"}
+    assert nodes["own"]["label"] == "Kept"
+    assert nodes["old"]["label"] == nodes["legacy-seattle"]["label"] == ""
+    assert nodes["old"]["aliases"] == [] and nodes["old"]["memory_ids"] == ["mem-legacy"]
+    assert "summary" not in nodes["old"] and "label_lower" not in nodes["old"]
+    assert graph.edge_count == 2 and graph.node_count == 4
+    assert all(edge["label"] == "" for edge in graph.edges)
+    assert {tuple(edge["memory_ids"]) for edge in graph.edges} == {("mem-legacy",), ("own",)}
+    assert "former" not in graph.model_dump_json() and "resides_in" not in graph.model_dump_json()
+    assert kg_db.get_knowledge_graph(UID)["edges"]  # Separate chat reader.
+
+    get_all = db.get_all
+    monkeypatch.setattr(
+        db, "get_all", lambda refs, **kw: [] if "/deleted_conversations/" in refs[0].path else get_all(refs, **kw)
+    )
+    with pytest.raises(ConversationMarkersUnavailable):
+        kg_router.get_knowledge_graph(uid=UID)
 
 
 def test_canonical_entity_ids_join_two_fenced_assertions_into_a_two_hop_path():
