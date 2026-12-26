@@ -674,7 +674,7 @@ async def admit_session_upload(
         if await run_blocking(db_executor, v3_triggers.admits_new, uid, {'source': source or 'omi'}):
             facts['v3'] = True
         if backfill:
-            facts.update(backfill.capture_facts())
+            facts |= backfill.capture_facts()
         if facts:
             upload.bind_capture(facts)
         if not session_cohort_contains(uid, established=True):
