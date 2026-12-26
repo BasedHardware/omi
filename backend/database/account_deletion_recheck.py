@@ -71,6 +71,16 @@ def _collection(firestore_client: Any = None) -> Any:
     return client.collection('account_deletions')
 
 
+def _handed_back_at(data: dict[str, Any]) -> datetime | None:
+    """When a finished wipe became open again: the T+7 check that found leftovers, else its completion."""
+    completed_at = data.get('wipe_completed_at')
+    if not is_aware_datetime(completed_at):
+        return None
+    check = data.get('post_delete_t7_check')
+    checked_at = check.get('checked_at') if isinstance(check, dict) else None
+    return max(completed_at, checked_at) if is_aware_datetime(checked_at) else completed_at
+
+
 def _last_start(data: dict[str, Any], requested_at: datetime) -> datetime:
     """When the wipe last became free to run: the request, its due time, a hold release or a T+7 re-wipe."""
     completed_at = data.get('grace_actions_completed_at')
@@ -82,7 +92,7 @@ def _last_start(data: dict[str, Any], requested_at: datetime) -> datetime:
         or (is_aware_datetime(completed_at) and completed_at > requested_at)
     )
     due_at = data.get('wipe_due_at') if owns_due_time else None
-    times = (due_at, data.get('wipe_blocked_at'), data.get('wipe_completed_at'))
+    times = (due_at, data.get('wipe_blocked_at'), _handed_back_at(data))
     return max([requested_at, *(value for value in times if is_aware_datetime(value))])
 
 
@@ -102,7 +112,8 @@ def scan_overdue_deletions(*, firestore_client: Any = None, now: datetime | None
                 found.undated += 1
                 continue
             requested_at = min(fallbacks)
-        age = ts - requested_at
+        # A wipe that finished and was handed back starts a new age.
+        age = ts - max(requested_at, _handed_back_at(data) or requested_at)
         kind = (
             'blocked'
             if wipe_blocked_by_legal_hold(data)

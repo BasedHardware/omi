@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 import database.conversations as conversations_db
 from database.firestore_read_metrics import FirestoreReadSite
+from utils.conversations import history_gate
 from utils.model_text import DisplayClock, format_instant, format_span
 from utils.speakers.display import display_participants
 
@@ -85,8 +86,9 @@ def hydrate_chunk_texts(
     """Attach verbatim text to chunk references returned by vector search."""
     if not (conv_ids := list({r['conversation_id'] for r in rows if r.get('conversation_id')})):
         return []
-    conversations = conversations_db.get_conversations_by_id(
-        uid, conv_ids, read_site=FirestoreReadSite.TRANSCRIPT_CHUNK_HYDRATION
+    conversations = history_gate.apply(
+        uid,
+        conversations_db.get_conversations_by_id(uid, conv_ids, read_site=FirestoreReadSite.TRANSCRIPT_CHUNK_HYDRATION),
     )
     chunks_by_conv: Dict[str, Dict[int, str]] = {}
     meta_by_conv: Dict[str, Dict[str, Any]] = {}

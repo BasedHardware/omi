@@ -811,6 +811,24 @@ def clear_late_agent_vm_cleanup(uid: str, vm_name: str) -> None:
         doc_ref.update({'late_agent_vm_cleanup': firestore.DELETE_FIELD})
 
 
+def get_pending_chat_provider_files(uid: str) -> list[str]:
+    """Ids of chat files an earlier wipe attempt could not delete at the provider."""
+    snapshot = account_deletion_document(uid).get()
+    data = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    return [str(file_id) for file_id in data.get('pending_chat_provider_files') or []]
+
+
+@cache_writer('deletion_marker_cache')
+def set_pending_chat_provider_files(uid: str, file_ids: list[str]) -> None:
+    """Keep those ids on the deletion record; an empty list lets the wipe complete."""
+    client = account_deletion_firestore_client()
+    merge_account_authority(
+        client,
+        account_deletion_document(uid, firestore_client=client),
+        {'pending_chat_provider_files': file_ids or firestore.DELETE_FIELD},
+    )
+
+
 @transactional
 def _ensure_deletion_wipe_job_id_txn(transaction, doc_ref, generated_job_id: str) -> str | None:
     snapshot = doc_ref.get(transaction=transaction)

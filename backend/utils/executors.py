@@ -450,6 +450,12 @@ speaker_tag_verify_executor = MonitoredThreadPoolExecutor(
 # database/mcp_client_metadata.py — database must not import this module.
 cimd_executor = MonitoredThreadPoolExecutor(name="cimd", max_workers=4, max_queue_size=8, thread_name_prefix="cimd")
 
+# Name lookups for pages a person asks the chat to read. The names are theirs to
+# choose and may never answer, so a stalled lookup must not hold a db worker.
+page_dns_executor = MonitoredThreadPoolExecutor(
+    name="page_dns", max_workers=8, max_queue_size=64, thread_name_prefix="page-dns"
+)
+
 quiet_replay_executor = MonitoredThreadPoolExecutor(
     name="quiet_replay", max_workers=16, max_queue_size=16, thread_name_prefix="quiet-replay"
 )
@@ -501,6 +507,7 @@ _ALL_EXECUTORS = [
     playback_debt_executor,
     speaker_tag_verify_executor,
     cimd_executor,
+    page_dns_executor,
     open_loops_executor,
     speaker_label_offer_executor,
 ]
