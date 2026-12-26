@@ -162,6 +162,21 @@ class OmiBackgroundAudioStreamerTest {
         assertNull(h.sockets.single().request().url.queryParameter("local_preview"))
     }
 
+    @Test fun `journal kill switch defaults off and keeps the existing live socket path`() {
+        val prefs = Preferences()
+        var uploads = 0
+        val sockets = mutableListOf<Socket>()
+        val streamer = OmiBackgroundAudioStreamer(
+            prefs,
+            { request, listener -> Socket(request, listener).also { sockets.add(it) } },
+            { false }, { 10_000L }, { _, _ -> }, { _, _ -> }, Any(), { _, _ -> uploads++ },
+        )
+        streamer.handleCharacteristic("device", "service", "audio", byteArrayOf(0, 0, 0, 9))
+        assertEquals(1, sockets.size)
+        assertTrue(sockets.single().request().url.encodedPath.endsWith("/v4/listen"))
+        assertEquals(0, uploads)
+    }
+
     @Test fun `foreground gate and settings changes apply before next send`() {
         val h = Harness()
         h.frame()

@@ -626,6 +626,7 @@ class OmiBleForegroundService : Service() {
         // Finalize the in-progress batch recording so it's saved + ingestable right away
         // (a plain BLE disconnect never delivers another packet to trigger the gap finalize).
         batchAudioWriter.stop("ble_disconnected")
+        backgroundAudioStreamer.seal("ble_disconnected")
         limitlessDrainEngine.onDeviceDisconnected(address)
 
         val addr = address.uppercase()

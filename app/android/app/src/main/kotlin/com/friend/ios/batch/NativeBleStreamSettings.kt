@@ -22,6 +22,7 @@ internal data class NativeBleStreamConfig(
     val characteristicUuid: String,
     val deviceType: String,
     val geolocation: String?,
+    val recordingSessionId: String? = null,
 )
 
 internal data class NativeBleStreamSettings(
@@ -86,6 +87,7 @@ internal class NativeBleStreamSettingsReader(private val prefs: NativeBlePrefere
                 deviceId, json.optString("codec", "pcm8"), json.optInt("sampleRate", 16000),
                 json.optString("source"), json.optString("apiBaseUrl"), serviceUuid, characteristicUuid,
                 json.optString("deviceType"), json.optJSONObject("geolocation")?.toString(),
+                json.optString("recordingSessionId").takeIf { it.isNotBlank() },
             )
         }
     } catch (_: Exception) {

@@ -1,0 +1,211 @@
+package com.friend.ios.batch
+
+import android.os.StatFs
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
+import java.security.MessageDigest
+import java.util.UUID
+
+/** Native append-only journal written in the same WAL format as MobileBatchBuffer. */
+internal class AndroidBackgroundBatchJournal(
+    private val directory: File,
+    val ownerUid: String,
+    val recordingSessionId: String,
+    val codec: String,
+    private val deviceId: String,
+    private val startEpochSeconds: Long,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val availableBytes: () -> Long = { StatFs(directory.absolutePath).availableBytes },
+    private val openAudio: (File) -> RandomAccessFile = { RandomAccessFile(it, "rw") },
+) {
+    companion object {
+        const val MAX_BYTES = 256L * 1024 * 1024
+        const val MAX_FILES = 4096
+        const val MIN_FREE_BYTES = 512L * 1024 * 1024
+        const val MAX_SECONDS = 60L
+        const val FPS = 50L
+        const val MAX_FRAME_BYTES = 1275
+        private const val CHECKPOINT_FRAMES = 50L
+    }
+
+    private val fileName = "audio_omimobilebatch${UUID.randomUUID().toString().replace("-", "")}_${codec}_16000_1_fs320_$startEpochSeconds.bin"
+    private val batchDevice = "omimobilebatch${fileName.substringAfter("audio_omimobilebatch").substringBefore('_')}"
+    private val audio = File(directory, fileName)
+    private val journal = File(directory, "$fileName.batch-journal")
+    private val digest = MessageDigest.getInstance("SHA-256")
+    private var output: RandomAccessFile? = null
+    private var heldLock: FileChannel? = null
+    private var lastCheckpointMs = nowMs()
+    private var frames = 0L
+    private var bytes = 0L
+    private var sealed = false
+
+    init {
+        require(ownerUid.isNotBlank())
+        require(recordingSessionId.isNotBlank())
+        require(codec == "opus" || codec == "opus_fs320")
+        require(deviceId.isNotBlank())
+    }
+
+    val file: File get() = audio
+    val isOpen: Boolean get() = output != null && !sealed
+
+    /** Returns false on admission or disk failure; callers still route this frame live. */
+    @Synchronized
+    fun append(frame: ByteArray): Boolean {
+        if (sealed || frame.isEmpty() || frame.size > MAX_FRAME_BYTES) return false
+        if (frames >= MAX_SECONDS * FPS || (frames > 0 && nowMs() - startEpochSeconds * 1000 >= MAX_SECONDS * 1000)) {
+            seal("duration")
+            return false
+        }
+        try {
+            ensureOpen()
+            val encoded = ByteArray(frame.size + 4)
+            encoded[0] = frame.size.toByte()
+            encoded[1] = (frame.size ushr 8).toByte()
+            encoded[2] = (frame.size ushr 16).toByte()
+            encoded[3] = (frame.size ushr 24).toByte()
+            frame.copyInto(encoded, 4)
+            RandomAccessFile(File(directory, ".budget.lock"), "rw").channel.use { channel ->
+                channel.lock().use {
+                    if (!hasBudget(encoded.size.toLong())) {
+                        seal("disk_budget")
+                        return false
+                    }
+                    val before = output!!.length()
+                    try {
+                        output!!.write(encoded)
+                    } catch (_: Exception) {
+                        output!!.setLength(before)
+                        output!!.fd.sync()
+                        seal("write_error")
+                        return false
+                    }
+                }
+            }
+            digest.update(encoded)
+            frames += 1
+            bytes += encoded.size
+            if (frames % CHECKPOINT_FRAMES == 0L || nowMs() - lastCheckpointMs >= 1000L) {
+                output!!.fd.sync()
+                checkpoint()
+            }
+            return true
+        } catch (_: Exception) {
+            seal("write_error")
+            return false
+        }
+    }
+
+    @Synchronized
+    fun seal(reason: String) {
+        if (sealed) return
+        sealed = true
+        try {
+            output?.fd?.sync()
+            if (frames > 0) checkpoint()
+        } catch (_: Exception) {
+            // A conservative previous journal checkpoint still describes a valid prefix.
+        } finally {
+            try { output?.close() } catch (_: Exception) { }
+            output = null
+            try { heldLock?.close() } catch (_: Exception) { }
+            heldLock = null
+        }
+    }
+
+    private fun ensureOpen() {
+        if (output != null) return
+        directory.mkdirs()
+        val budgetFile = File(directory, ".budget.lock")
+        RandomAccessFile(budgetFile, "rw").channel.use { channel ->
+            channel.lock().use {
+                if (!hasBudget(0)) {
+                    throw IllegalStateException("batch journal disk budget exhausted")
+                }
+                // Publish the owner-stamped sidecar durably before creating or writing frame zero.
+                writeJournal()
+                val lockFile = File(audio.path + ".lock")
+                heldLock = RandomAccessFile(lockFile, "rw").channel.also { it.lock() }
+                output = openAudio(audio)
+                lastCheckpointMs = nowMs()
+            }
+        }
+    }
+
+    /** Caller holds .budget.lock. Audio and sidecars use the same ceiling as MobileBatchBuffer. */
+    private fun hasBudget(additionalBytes: Long): Boolean {
+        val entries = directory.listFiles().orEmpty()
+        val files = entries.count { it.isFile && (it.name.endsWith(".bin") || it.name.endsWith(".bin.torn")) }
+        val usedBytes = entries.filter {
+            it.isFile && (it.name.endsWith(".bin") || it.name.endsWith(".bin.torn") || it.name.endsWith(".batch-journal"))
+        }.sumOf { it.length() }
+        val hasFileSlot = if (audio.exists()) files <= MAX_FILES else files < MAX_FILES
+        return hasFileSlot && usedBytes + additionalBytes <= MAX_BYTES && availableBytes() >= MIN_FREE_BYTES
+    }
+
+    private fun checkpoint(jobId: String? = null, keptOnDevice: Boolean = false) {
+        val metadata = metadata(jobId, keptOnDevice)
+        val temp = File(journal.path + ".tmp")
+        FileOutputStream(temp).use { stream ->
+            stream.write(metadata.toString().toByteArray(Charsets.UTF_8))
+            stream.flush()
+            stream.fd.sync()
+        }
+        if (!temp.renameTo(journal)) throw java.io.IOException("batch journal checkpoint rename failed")
+        lastCheckpointMs = nowMs()
+    }
+
+    private fun writeJournal(jobId: String? = null) = checkpoint(jobId)
+
+    private fun metadata(jobId: String?, keptOnDevice: Boolean): JSONObject {
+        val value = JSONObject()
+            .put("timer_start", startEpochSeconds)
+            .put("codec", codec)
+            .put("channel", 1)
+            .put("sample_rate", 16000)
+            .put("status", if (jobId == null) "miss" else "uploaded")
+            .put("storage", "disk")
+            .put("on_device_only", keptOnDevice)
+            .put("captured_on_device_only", if (keptOnDevice) false else JSONObject.NULL)
+            .put("kept_for_allowance", keptOnDevice)
+            .put("file_path", fileName)
+            .put("seconds", ((frames + FPS - 1) / FPS).coerceAtLeast(1))
+            .put("device", batchDevice)
+            .put("device_model", "Omi")
+            .put("storage_offset", 0)
+            .put("storage_total_bytes", bytes)
+            .put("file_num", 1)
+            .put("total_frames", frames)
+            .put("frame_size", 320)
+            .put("synced_frame_offset", 0)
+            .put("recording_session_id", recordingSessionId)
+            .put("owner_uid", ownerUid)
+            .put("sealed_at_ms", if (sealed) nowMs() else JSONObject.NULL)
+        if (frames > 0) value.put("file_sha256", digest.cloneDigest())
+        if (!jobId.isNullOrBlank()) {
+            value.put("job_id", jobId).put("syncJobId", jobId).put("uploaded_at", nowMs() / 1000)
+        }
+        return value
+    }
+
+    /** Persist uploader state while the caller holds the cross-engine file lock. */
+    @Synchronized
+    fun recordUploadJob(jobId: String) {
+        checkpoint(jobId = jobId)
+    }
+
+    @Synchronized
+    fun recordKeptOnDevice() {
+        checkpoint(keptOnDevice = true)
+    }
+
+    private fun MessageDigest.cloneDigest(): String = try {
+        (clone() as MessageDigest).digest().joinToString("") { "%02x".format(it) }
+    } catch (_: CloneNotSupportedException) {
+        ""
+    }
+}

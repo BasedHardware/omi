@@ -5,11 +5,22 @@ Status: contract for the unified-custody change (David, 2026-10-22). It supersed
 
 ## The rule
 
-Every byte of captured audio that the server has not confirmed lives in exactly one place: the WAL
-ledger owned by `LocalWalSyncImpl` (its durable index, `wal_index.sqlite` or under the kill switch
-`wals.json` — see [Durable index store](#durable-index-store-sca-6336) — plus the `.bin` files beside it). Every upload goes
-through that ledger's drain (`SyncUploadGate`, `SyncJobPoller`). Nothing else on the phone uploads
-audio, polls sync jobs, or decides when audio may be deleted.
+Every byte of captured audio that the server has not confirmed lives in exactly one durable WAL
+file and sidecar. Flutter batches are owned by `LocalWalSyncImpl` (its durable index,
+`wal_index.sqlite` or under the kill switch `wals.json` — see
+[Durable index store](#durable-index-store-sca-6336) — plus the `.bin` files beside it). Android
+background batches use the native journal while Flutter is absent. Every upload is serialized with
+the shared `.lock` file, and only a validated server job completion or the existing explicit user
+actions authorize deletion.
+
+The Android background batch journal is a narrow exception to the uploader rule below: while
+Flutter is absent, the native BLE service may append sealed Opus batches and its WorkManager worker
+may upload and poll those batches. It uses the same app-private batch directory and WAL sidecar
+format. Both native and Flutter acquire `<file_path>.lock` before upload, recovery, or deletion, so
+only one engine owns a batch at a time. The native worker parks files when owner, token, cached
+sync policy, or network checks fail. It deletes only after a validated `completed`/`synced` job
+receipt. `android_bg_batch_journal_enabled` starts off pending David's Dec 16 battery gate and
+real-device Android measurement.
 
 There are exactly three audio paths:
 
@@ -85,9 +96,12 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
 
 ## Invariants (each has a test)
 
-1. **One uploader.** Only `LocalWalSyncImpl` calls `SyncUploadGate.upload`. A lint-style test
-   fails if any other file under `lib/` does. It also forbids direct `uploadLocalFilesV2`,
-   `fetchSyncJobStatus`, and the custody endpoint path outside the ledger and HTTP-client namespace.
+1. **One uploader per engine.** Flutter uploads only through `LocalWalSyncImpl` and
+   `SyncUploadGate.upload`; the Android background batch worker is the sole native exception when
+   Flutter is absent. A lint-style test fails if another file under `lib/` calls
+   `SyncUploadGate.upload`. It also forbids direct `uploadLocalFilesV2`, `fetchSyncJobStatus`, and
+   the custody endpoint path outside the ledger and HTTP-client namespace. Native upload is
+   serialized with Flutter by the same kernel file lock.
 2. **Delete only on confirmation.** A custody file is deleted only when its upload job completes,
    when audited audio receipts cover it, when the user deletes it,
    or when a Watch copy is proven redundant (invariant 5), when a pendant playback copy (never
