@@ -484,8 +484,8 @@ def list_feed(
     if cursor:
         try:
             token = json.loads(base64.urlsafe_b64decode(cursor.encode()))
-            if token['v'] != 1 or token['owner'] != hashlib.sha256(uid.encode()).hexdigest():
-                raise ValueError('cursor owner')
+            if token['v'] != 1:
+                raise ValueError('cursor version')
             stamp = datetime.fromisoformat(token['at'])
             if stamp.tzinfo is None:
                 raise ValueError('cursor time')
@@ -509,9 +509,8 @@ def list_feed(
     next_cursor = ''
     if docs and more:
         last = docs[-1].to_dict()
-        token = dict(
-            v=1, owner=hashlib.sha256(uid.encode()).hexdigest(), at=last['created_at'].isoformat(), id=last['item_id']
-        )
+        # A position only: item_ref keeps every read under this owner, and the cursor travels in a URL.
+        token = dict(v=1, at=last['created_at'].isoformat(), id=last['item_id'])
         next_cursor = base64.urlsafe_b64encode(json.dumps(token).encode()).decode()
     return result, next_cursor, more
 

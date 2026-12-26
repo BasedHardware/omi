@@ -1,5 +1,7 @@
 """Loopback-only real Firestore transaction proof, run through backend/test.sh."""
 
+import base64
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -131,6 +133,11 @@ def test_feed_pagination_and_source_purge(monkeypatch):
     second, _, _ = ledger.list_feed(uid=uid, limit=2, cursor=cursor, firestore_client=client, now=now)
     assert more and len(first) == 2 and len(second) == 1
     assert len({item['item_id'] for item in first + second}) == 3
+    token = json.loads(base64.urlsafe_b64decode(cursor))
+    assert set(token) == {'v', 'at', 'id'}
+    # A cursor from before the owner field was dropped still works.
+    old = base64.urlsafe_b64encode(json.dumps({**token, 'owner': 'digest'}).encode()).decode()
+    assert ledger.list_feed(uid=uid, limit=2, cursor=old, firestore_client=client, now=now)[0] == second
     from database import action_items
 
     monkeypatch.setattr(action_items, 'db', client)
