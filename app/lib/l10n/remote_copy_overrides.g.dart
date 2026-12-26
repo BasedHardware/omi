@@ -322,6 +322,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'attentionRerunNotes',
     'attentionSummaryFailed',
     'audioBytes',
+    'audioCleanupTomorrow',
     'audioDataReceived',
     'audioDownloadFailed',
     'audioDownloadSuccess',
@@ -6452,6 +6453,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get audioBytes => RemoteCopy.active?.text('audioBytes', localeName) ?? super.audioBytes;
+
+  @override
+  String get audioCleanupTomorrow =>
+      RemoteCopy.active?.text('audioCleanupTomorrow', localeName) ?? super.audioCleanupTomorrow;
 
   @override
   String get audioDataReceived => RemoteCopy.active?.text('audioDataReceived', localeName) ?? super.audioDataReceived;
