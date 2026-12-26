@@ -5,6 +5,16 @@ import (
 	"time"
 )
 
+func TestConversationTombstoneNamesTheMergeThatMadeTheCard(t *testing.T) {
+	marker := ConversationTombstone("id", map[string]any{"merge_target_job_id": "job"}, time.Now())
+	if marker["merge_target_job_id"] != "job" {
+		t.Fatalf("marker %v", marker)
+	}
+	if _, named := ConversationTombstone("id", map[string]any{}, time.Now())["merge_target_job_id"]; named {
+		t.Fatal("a plain recording names no merge")
+	}
+}
+
 func TestConversationTombstoneMarksMergedSources(t *testing.T) {
 	for _, tc := range []struct {
 		name string

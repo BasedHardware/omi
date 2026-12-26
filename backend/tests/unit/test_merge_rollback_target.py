@@ -5,14 +5,16 @@ from unittest.mock import MagicMock
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
 
-from database import action_item_refresh, action_items, conversation_merge_jobs as jobs
+from database import action_item_refresh, action_items, conversation_merge_jobs as jobs, conversation_tombstones
 from database.conversation_merge_policy import TARGET_JOB
 from tests.unit.test_audio_durable_outbox import remote  # noqa: F401 (fixture)
-from tests.unit.test_merge_carries_raw_audio import checksums  # noqa: F401 (fixture)
+from tests.unit.test_merge_carries_raw_audio import checksums, really_delete  # noqa: F401 (checksums is a fixture)
 from tests.unit.test_merge_keeps_skipped_audio import UID, world  # noqa: F401 (fixture)
 from tests.unit.test_merge_stopped_copies import stopped  # noqa: F401 (fixture)
 from utils.conversations import merge_conversations as merge
+from utils.conversations.merge_leftovers import clean
 from utils.memory.memory_service import MemoryService
+from utils.other import storage
 
 
 @pytest.fixture
@@ -66,7 +68,7 @@ def test_a_row_replaced_after_the_first_check_keeps_its_new_sound(stopped, monke
 
 @pytest.mark.parametrize(
     'ours, named',
-    [(True, 'recording_sessions'), (False, 'deleted_conversations'), (False, 'recording_sessions'), (False, None)],
+    [(True, 'recording_sessions'), (False, 'recording_sessions'), (False, None)],
 )
 def test_recovery_leaves_a_row_that_may_be_someone_elses(saved, ours, named):
     """Listen goes on when it can't save its session, so a missing session proves nothing."""
@@ -98,3 +100,37 @@ def test_a_row_that_was_replaced_is_refused_in_the_delete_itself(saved):
     for replaced in ({}, {'status': 'in_progress'}, {TARGET_JOB: 'merge-other'}):
         with pytest.raises(RuntimeError):
             claim.check(None, None, UID, saved.target, replaced)
+
+
+@pytest.mark.parametrize('proven', [True, False])
+def test_a_deleted_card_is_erased_and_an_unclear_delete_is_held(saved, monkeypatch, proven):
+    """The real marks, the real job row and the real audio erasure that a delete by the owner owes."""
+    rows, job_row = saved.rows.rows, (jobs.COLLECTION, saved.job['job_id'])
+    saved.removed.side_effect = lambda *args, **kwargs: bool(rows.pop(saved.path))
+    mark = conversation_tombstones.deletion_metadata(saved.target, rows[saved.path] if proven else {}, saved.clock)
+    rows[('users', UID, 'deleted_conversations', saved.target)] = mark
+    if not proven:
+        del rows[saved.path]
+    accept = MagicMock()
+    monkeypatch.setattr(conversation_tombstones, 'accept_deletion', accept)
+    monkeypatch.setattr(
+        'database.conversations.get_conversation_raw_snapshot',
+        lambda uid, cid: dict(rows[('users', uid, 'conversations', cid)]),
+    )
+    stored = saved.stored()
+    assert saved.recover() == ('rolled_back' if proven else 'manual_recovery')
+    if not proven:
+        assert not accept.called and saved.statuses() == {'merging'} and saved.stored() == stored
+        held = rows[job_row]
+        assert (held['status'], held['failure_code']) == ('dead_letter', 'merge_deletion_unproven')
+        assert 'expires_at' not in held and 'reconcile_after_at' not in held and jobs.LEFTOVERS not in held
+        assert saved.recover() == 'fenced', 'only a person ends it'
+        return
+    assert [call.args for call in accept.call_args_list] == [(UID, 'a'), (UID, 'b')]
+    assert rows[job_row][jobs.LEFTOVERS] is True and saved.stored(saved.target)
+    # What the delete's own erasure runs, with its mark still there and the row already gone.
+    really_delete(MagicMock(), monkeypatch)
+    storage.delete_conversation_audio_files(UID, saved.target)
+    assert saved.stored() == saved.originals
+    saved.clock += jobs.LEFTOVERS_AFTER
+    assert clean(saved.job['job_id'], firestore_client=saved.rows) == 'done'

@@ -397,10 +397,12 @@ def begin_recovery(job_id: str, *, owner_epoch: int | None = None, firestore_cli
 
 def claimed_elsewhere(client: Any, uid: str, target: str) -> bool:
     """Whether a listen connection named this ID, or its owner deleted it. A failed read raises."""
-    user = client.collection('users').document(uid)
-    return any(
-        user.collection(name).document(target).get().exists for name in ('recording_sessions', 'deleted_conversations')
-    )
+    deleted = client.collection('users').document(uid).collection('deleted_conversations').document(target)
+    return listen_session(client, uid, target) or deleted.get().exists
+
+
+def listen_session(client: Any, uid: str, target: str) -> bool:
+    return client.collection('users').document(uid).collection('recording_sessions').document(target).get().exists
 
 
 @dataclass(frozen=True)
@@ -415,8 +417,14 @@ class TargetClaim:
 
 
 def finish_recovery(
-    job_id: str, epoch: int, *, failure_code: str = 'merge_lease_expired', firestore_client: Any = None
+    job_id: str,
+    epoch: int,
+    *,
+    failure_code: str = 'merge_lease_expired',
+    hold: bool = False,
+    firestore_client: Any = None,
 ) -> bool:
+    """End a rollback. ``hold`` leaves its sources claimed for a person, because their speech may be deleted."""
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
@@ -434,7 +442,8 @@ def finish_recovery(
         now = _now()
         for source, data in zip(refs, sources):
             if (
-                python_owns_finalization(data)
+                not hold
+                and python_owns_finalization(data)
                 and data.get('status') == 'merging'
                 and data.get('merge_job_id') == job_id
             ):
@@ -459,14 +468,17 @@ def finish_recovery(
             disposition='dead_letter',
         )
         stage_queue_rows(transaction, 'finalization_dead_letters', 'parked')
-        # While copies are owed the row doesn't expire: nothing else remembers their ID.
-        after = (
-            {LEFTOVERS: True, 'reconcile_after_at': now + LEFTOVERS_AFTER}
-            if unused
-            else {'expires_at': now + FINALIZATION_HISTORY_TTL, 'reconcile_after_at': firestore.DELETE_FIELD}
-        )
+        # While copies are owed or sources held the row doesn't expire: nothing else remembers them.
+        after: dict[str, Any] = {'reconcile_after_at': firestore.DELETE_FIELD}
+        if hold:
+            pass
+        elif unused:
+            after = {LEFTOVERS: True, 'reconcile_after_at': now + LEFTOVERS_AFTER}
+        else:
+            after['expires_at'] = now + FINALIZATION_HISTORY_TTL
+        phase = 'held' if hold else 'rolled_back'
         transaction.update(
-            ref, dict(status='dead_letter', phase='rolled_back', failure_code=failure_code, updated_at=now, **after)
+            ref, dict(status='dead_letter', phase=phase, failure_code=failure_code, updated_at=now, **after)
         )
         return True
 

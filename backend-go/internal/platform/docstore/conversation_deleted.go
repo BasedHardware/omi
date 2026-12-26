@@ -15,6 +15,10 @@ func ConversationTombstone(id string, row map[string]any, now time.Time) map[str
 	if external, ok := row["external_data"].(map[string]any); ok && external["merge_metadata"] != nil {
 		marker["has_merged_sources"] = true
 	}
+	// Proves to the rollback of that merge that its own card was deleted, and not another recording with the ID.
+	if job, ok := row["merge_target_job_id"].(string); ok && job != "" {
+		marker["merge_target_job_id"] = job
+	}
 	return marker
 }
 

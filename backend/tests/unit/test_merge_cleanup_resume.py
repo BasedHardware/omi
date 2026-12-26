@@ -6,6 +6,7 @@ from utils.conversations import merge_conversations_job as coordinator
 from utils.conversations import merge_conversations as merge
 from database import conversation_tombstones, conversations
 from database.legal_holds import LegalHoldActive
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import notification_dispatch
 
 JOB = {
@@ -169,62 +170,92 @@ def test_a_merged_card_that_is_gone_without_a_mark_keeps_its_sources(monkeypatch
     accept.assert_not_called()
 
 
+MARK = ('users', 'owner', 'deleted_conversations', 'target')
+CARD = ('users', 'owner', 'conversations', 'target')
+SESSION = ('users', 'owner', 'recording_sessions', 'target')
+
+
 @pytest.fixture
-def rolled_back(monkeypatch, deleted_by_owner):
+def rolled_back(monkeypatch):
     """The worker was lost before the merge was sealed, so its sources are about to be handed back."""
     rows = {cid: {'id': cid, 'merge_job_id': 'job'} for cid in ['a', 'b']}
-    order = Mock()
-    client = Mock()
-    client.collection().document().collection().document().get.return_value.exists = False
+    order, store = Mock(), StrictFirestore()
+    order.cleanup.side_effect = lambda *_args, **_kw: bool(store.rows.pop(CARD))
+    monkeypatch.setattr(merge, 'cleanup_failed_merge_target', order.cleanup)
     monkeypatch.setattr(conversations, 'get_conversation_raw_snapshot', lambda _owner, cid: rows.get(cid))
     monkeypatch.setattr(conversation_tombstones, 'accept_deletion', order.accept)
     monkeypatch.setattr(coordinator.store, 'begin_recovery', lambda *_args, **_kw: {**JOB, 'recovery': 'rollback'})
     monkeypatch.setattr(coordinator.store, 'finish_recovery', order.release)
-    return rows, order, lambda: coordinator.reconcile('job', firestore_client=client)
+    return rows, store.rows, order, lambda: coordinator.reconcile('job', firestore_client=store)
 
 
-def test_a_rolled_back_merge_deletes_its_sources_when_the_owner_deleted_the_merged_card(rolled_back, deleted_by_owner):
-    _rows, order, reconcile = rolled_back
-    deleted_by_owner.add('target')
+def steps(order):
+    return [c[0] for c in order.mock_calls]
+
+
+@pytest.mark.parametrize('card_left', [True, False])
+def test_a_rolled_back_merge_deletes_its_sources_when_the_owner_deleted_the_merged_card(rolled_back, card_left):
+    _sources, rows, order, reconcile = rolled_back
+    rows[MARK] = {'merge_target_job_id': 'job'}
+    if card_left:
+        rows[CARD] = {'deleted': True, 'merge_target_job_id': 'job'}
     assert reconcile() == 'rolled_back'
-    assert [c[0] for c in order.mock_calls] == ['accept', 'accept', 'release'], 'hidden before they are handed back'
+    assert steps(order) == ['cleanup'] * card_left + ['accept', 'accept', 'release'], 'hidden before they are released'
     assert order.accept.call_args_list == [call('owner', 'a'), call('owner', 'b')]
 
 
-@pytest.mark.parametrize('job_id, outcome', [('job', 'rolled_back'), ('other', 'target_kept'), (None, 'target_kept')])
-def test_the_owners_delete_takes_a_merged_row_only_if_this_job_made_it(
-    monkeypatch, rolled_back, deleted_by_owner, job_id, outcome
-):
-    """The mark and a listen session are both there. A row that isn't proven ours can be another recording."""
-    _rows, order, _reconcile = rolled_back
-    deleted_by_owner.add('target')
-    monkeypatch.setattr(merge, 'cleanup_failed_merge_target', order.cleanup)
-    snapshot = Mock(exists=True, to_dict=lambda: {'deleted': True, 'merge_target_job_id': job_id})
-    client = Mock()
-    client.collection().document().collection().document().get.return_value = snapshot
-    assert coordinator.reconcile('job', firestore_client=client) == outcome
-    ours = ['cleanup', 'accept', 'accept', 'release']
-    assert [c[0] for c in order.mock_calls if c[0] in ours] == (ours if job_id == 'job' else ['release'])
-
-
-def test_a_failed_delete_keeps_the_sources_claimed_for_the_next_try(rolled_back, deleted_by_owner):
-    _rows, order, reconcile = rolled_back
-    deleted_by_owner.add('target')
+def test_a_failed_delete_keeps_the_sources_claimed_and_the_next_try_still_knows_why(rolled_back):
+    _sources, rows, order, reconcile = rolled_back
+    rows[MARK] = {'merge_target_job_id': 'job'}
+    rows[CARD] = {'deleted': True, 'merge_target_job_id': 'job'}
     order.accept.side_effect = RuntimeError('synthetic unavailable')
     with pytest.raises(RuntimeError):
         reconcile()
     order.release.assert_not_called()
+    assert CARD not in rows, 'the first try removed the row'
+    order.reset_mock(side_effect=True)
+    assert reconcile() == 'rolled_back'
+    assert steps(order) == ['accept', 'accept', 'release']
+
+
+@pytest.mark.parametrize('card', [None, {}, {'merge_target_job_id': 'other'}, {'merge_target_job_id': 'job'}])
+@pytest.mark.parametrize('case', ['unnamed mark', 'mark of another job', 'listen session'])
+def test_a_delete_that_may_be_another_recordings_neither_deletes_nor_returns_the_sources(rolled_back, card, case):
+    """Listen can take the ID and its owner delete that recording before the rollback, also with the row gone."""
+    _sources, rows, order, reconcile = rolled_back
+    rows[MARK] = {
+        'listen session': {'merge_target_job_id': 'job'},
+        'mark of another job': {'merge_target_job_id': 'x'},
+    }.get(case, {'conversation_id': 'target'})
+    if case == 'listen session':
+        rows[SESSION] = {'status': 'open'}
+    if card is not None:
+        rows[CARD] = dict(card, deleted=True)
+    before = dict(rows)
+    assert reconcile() == 'manual_recovery'
+    assert steps(order) == ['release'] and order.release.call_args.kwargs['hold'] is True and rows == before
+
+
+def test_a_delete_that_lands_during_the_rollback_is_seen(rolled_back):
+    _sources, rows, order, reconcile = rolled_back
+    rows[CARD] = {'merge_target_job_id': 'job'}
+
+    def cleanup(*_args, **_kw):
+        rows[MARK] = {'merge_target_job_id': rows.pop(CARD)['merge_target_job_id']}
+        return True
+
+    order.cleanup.side_effect = cleanup
+    assert reconcile() == 'rolled_back'
+    assert steps(order) == ['cleanup', 'accept', 'accept', 'release']
 
 
 @pytest.mark.parametrize('case', ['no mark', 'removed by another merge', 'sources of another merge'])
-def test_a_rolled_back_merge_hands_its_sources_back_otherwise(monkeypatch, rolled_back, deleted_by_owner, case):
-    rows, order, reconcile = rolled_back
-    if case != 'no mark':
-        deleted_by_owner.add('target')
+def test_a_rolled_back_merge_hands_its_sources_back_otherwise(rolled_back, case):
+    sources, rows, order, reconcile = rolled_back
     if case == 'removed by another merge':
-        monkeypatch.setattr(conversation_tombstones, 'marked_by_merge', lambda _owner, cid: cid == 'target')
+        rows[MARK] = {'merge_target_job_id': 'job', 'sync_merged_into': 'other-card'}
     if case == 'sources of another merge':
-        rows.update(a={'id': 'a', 'merge_job_id': 'new-job'}, b=None)
+        rows[MARK] = {'merge_target_job_id': 'job'}
+        sources.update(a={'id': 'a', 'merge_job_id': 'new-job'}, b=None)
     assert reconcile() == 'rolled_back'
-    order.accept.assert_not_called()
-    order.release.assert_called_once()
+    assert steps(order) == ['release'] and 'hold' not in order.release.call_args.kwargs

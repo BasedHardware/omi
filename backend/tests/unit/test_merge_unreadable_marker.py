@@ -79,14 +79,14 @@ async def test_an_unreadable_marker_ends_the_merge_with_every_source_back(world)
 async def test_the_sources_wait_while_nobody_can_tell_if_the_owner_deleted_the_merged_card(world, monkeypatch):
     uid, store, clock = world
     job = jobs.admit(uid, list(SOURCES), True)
-    readable = conversation_tombstones.is_deleted
-    monkeypatch.setattr(conversation_tombstones, 'is_deleted', MagicMock(side_effect=ServiceUnavailable('down')))
+    readable = conversation_tombstones.deletion_of
+    monkeypatch.setattr(conversation_tombstones, 'deletion_of', MagicMock(side_effect=ServiceUnavailable('down')))
 
     assert await merge_conversations_job.run(job['job_id']) == 'recovery_pending'
     merge._delete_conversation_and_related_data.assert_not_called()
     assert statuses(uid, store) == {'merging'}  # Not shown again: the owner may have deleted these words.
 
-    monkeypatch.setattr(conversation_tombstones, 'is_deleted', readable)
+    monkeypatch.setattr(conversation_tombstones, 'deletion_of', readable)
     clock[0] += jobs.LEASE + timedelta(seconds=1)
     assert merge_conversations_job.reconcile(job['job_id']) == 'rolled_back'
     assert statuses(uid, store) == {'completed'}
