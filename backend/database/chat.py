@@ -36,6 +36,7 @@ from ._client import db, get_data_plane_firestore_client, get_firestore_client
 from .helpers import prepare_for_read, prepare_for_write, set_data_protection_level
 from database.read_boundary import parse_snapshot_or_none
 from database.chat_context_mutations import invalidate_sessions, invalidation_fields
+from database.live_account_writes import set_for_account
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.pushd_app_integration_claims import Claim, assert_transaction_owner, check_live
 
@@ -166,10 +167,8 @@ def add_message(
         message_data['server_input_source'] = 'voice_upload'
     user_ref = db.collection('users').document(uid)
     messages = user_ref.collection('messages')
-    if document_id:
-        messages.document(document_id).create(message_data)
-    else:
-        messages.add(message_data)
+    message_ref = messages.document(document_id) if document_id else messages.document()
+    set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
     if message_data.get('sender') == 'human' and message_data.get('plugin_id', message_data.get('app_id')) == 'mentor':
         from database.proactivity_producers import record_mentor_reply
 

@@ -13,6 +13,7 @@ from google.api_core.exceptions import NotFound
 
 from config.mcp_agents import key_supports_voice_inbox
 from database._client import get_firestore_client
+from database.live_account_writes import merge_user_row
 from utils import encryption
 
 logger = logging.getLogger(__name__)
@@ -76,7 +77,8 @@ def get_lead_agent_key(uid: str, *, firestore_client: Any = None) -> Optional[Di
 
 
 def set_lead_agent_key_id(uid: str, key_id: Optional[str], *, firestore_client: Any = None) -> None:
-    _user_ref(uid, firestore_client).set({'lead_agent_key_id': key_id}, merge=True)
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    merge_user_row(uid, {'lead_agent_key_id': key_id}, client=client)
 
 
 def clear_lead_agent_for_deleted_key(uid: str, key_id: str, *, firestore_client: Any = None) -> None:

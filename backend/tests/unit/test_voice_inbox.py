@@ -20,6 +20,7 @@ import database.voice_inbox as voice_inbox_db
 import dependencies
 from database.voice_chat_wake import WaitUnavailable
 from routers import api_key_management, voice_inbox as routes
+from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.generic_firestore_fake import FakeDocumentReference, FakeFirestore, FakeQuery
 from utils import http_client, voice_inbox
 from utils.other import endpoints as auth_endpoints
@@ -98,7 +99,7 @@ def _key_doc(key_id, uid=UID, name='Hermes (Omi app)'):
 
 
 @pytest.fixture
-def db(monkeypatch):
+def db(monkeypatch, direct_account_writes):  # noqa: F811
     fake = _Firestore(
         {
             f'users/{UID}': {'language': 'en'},

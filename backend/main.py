@@ -52,6 +52,7 @@ from utils.ws_drain import LISTEN_DRAIN, ListenDrainMiddleware
 # app_roles imports every router (the route table) in the original order.
 from app_roles import AppRole, mount_routers, role_from_env
 from database.batch_account_authority import ErasedAccountMutationRefused
+from database.conversation_effect_fence import AccountUnavailable
 from routers import messaging  # also used directly for the adapter runtime below
 from routers.pushd_app_integrations import validate_pushd_app_integrations_config
 from routers.listen.registry import proactive_message_dispatcher
@@ -129,6 +130,12 @@ register_account_gate_handlers(app)
 @app.exception_handler(ErasedAccountMutationRefused)
 async def erased_account_mutation_refused(_request: Request, _error: ErasedAccountMutationRefused) -> JSONResponse:
     return JSONResponse(status_code=410, content={'detail': 'Account has been erased.'})
+
+
+@app.exception_handler(AccountUnavailable)
+async def account_unavailable(_request: Request, _error: AccountUnavailable) -> JSONResponse:
+    detail = {'code': 'account_deletion_in_progress', 'retryable': False}
+    return JSONResponse(status_code=403, content={'detail': detail})
 
 
 _local_storage_root = local_storage_root_from_env()

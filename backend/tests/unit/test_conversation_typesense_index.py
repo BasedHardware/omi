@@ -624,6 +624,9 @@ class TestConversationWriteWiring:
             conversation_ref
         )
         db.transaction.return_value = _Transaction()
+        users, open_account = db.collection.return_value, MagicMock()
+        open_account.document.return_value.get.return_value = _Snapshot(None)
+        db.collection.side_effect = lambda name: open_account if name == "account_deletions" else users
         monkeypatch.setattr(conversations_db, "db", db)
         monkeypatch.setattr(conversations_db.firestore, "transactional", lambda fn: fn)
         return sync, delete, conversation_ref

@@ -32,6 +32,7 @@ from database import users as users_db
 from database import x_posts as x_posts_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from database._client import db
+from database.live_account_writes import set_for_account
 from database.vector_db import upsert_x_post_vectors_batch
 from models.memories import MemoryDB
 from models.memory_contracts import MemoryExtractionError
@@ -200,7 +201,14 @@ async def _refresh(refresh_token: str) -> Dict:
         return resp.json()
 
 
-def _store_tokens(uid: str, token_resp: Dict, handle: Optional[str] = None, x_user_id: Optional[str] = None):
+def _store_tokens(
+    uid: str,
+    token_resp: Dict,
+    handle: Optional[str] = None,
+    x_user_id: Optional[str] = None,
+    *,
+    during_grace: bool = False,
+):
     expires_in = int(token_resp.get('expires_in', 7200))
     data = {
         'connected': True,
@@ -214,15 +222,15 @@ def _store_tokens(uid: str, token_resp: Dict, handle: Optional[str] = None, x_us
         data['handle'] = handle
     if x_user_id:
         data['x_user_id'] = x_user_id
-    users_db.set_integration(uid, INTEGRATION_KEY, data)
+    users_db.set_integration(uid, INTEGRATION_KEY, data, during_grace=during_grace)
     _register_user(uid)
 
 
 def _register_user(uid: str) -> None:
     try:
-        db.collection(_REGISTRY_COLLECTION).document(uid).set(
-            {'uid': uid, 'updated_at': datetime.now(timezone.utc)}, merge=True
-        )
+        fields = {'uid': uid, 'updated_at': datetime.now(timezone.utc)}
+        registry_ref = db.collection(_REGISTRY_COLLECTION).document(uid)
+        set_for_account(uid, registry_ref, fields, client=db, merge=True, during_grace=True)
     except Exception as e:
         logger.warning('x_connector: failed to register user %s for sync (error_type=%s)', uid, type(e).__name__)
 
@@ -264,6 +272,8 @@ async def get_valid_access_token(uid: str) -> Optional[str]:
             token_resp,
             handle=integ.get('handle'),
             x_user_id=integ.get('x_user_id'),
+            # X replaces the refresh token on use, so a cancelled deletion needs the new one kept.
+            during_grace=True,
         )
         emit_auth_refresh_succeeded(telemetry_context)
         return token_resp['access_token']

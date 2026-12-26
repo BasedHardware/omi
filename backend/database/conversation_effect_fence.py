@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 from database.account_deletion_marker import account_deletion_document
-from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.account_deletion_policy import account_deletion_marker_blocks_access, account_deletion_restorable
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
@@ -16,6 +16,10 @@ _SOURCE_FIELDS = ['deleted', 'discarded', 'sync_merged_into', 'sync_content_revi
 
 class ConversationEffectFenced(RuntimeError):
     """An effect lost its source or account authority before commit."""
+
+
+class AccountUnavailable(ConversationEffectFenced):
+    """The account is in deletion, so nothing may be written for it."""
 
 
 class ConversationEffectSourceChanged(ConversationEffectFenced):
@@ -114,4 +118,18 @@ def require_active_account(transaction, client, uid: str) -> None:
     if account_deletion_marker_blocks_access(
         marker_exists=snapshot.exists, raw_status=(snapshot.to_dict() or {}).get('wipe_status')
     ):
-        raise ConversationEffectFenced('conversation effect account unavailable')
+        raise AccountUnavailable('conversation effect account unavailable')
+
+
+def require_account_not_erasing(transaction, client, uid: str) -> None:
+    """Refuse once the owner can no longer cancel the deletion.
+
+    For work that was already running when the deletion was requested. A write committed before the erasure is
+    claimed is removed by it, and is kept if the owner cancels instead.
+    """
+    snapshot = account_deletion_document(uid, firestore_client=client).get(transaction=transaction)
+    status = (snapshot.to_dict() or {}).get('wipe_status')
+    if account_deletion_marker_blocks_access(
+        marker_exists=snapshot.exists, raw_status=status
+    ) and not account_deletion_restorable(status):
+        raise AccountUnavailable('account is being erased')
