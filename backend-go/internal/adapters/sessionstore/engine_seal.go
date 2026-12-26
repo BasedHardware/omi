@@ -44,8 +44,10 @@ func (s *Store) SealEpoch(ctx context.Context, uid string, epoch int64) (bool, e
 // receipts, so only an unfinished purge can still change them. Work already in
 // the epoch carries on here: chunks and sessions do not depend on the seal.
 //
-// It also seals for an owner whose recording policy refuses Go. Nothing is
-// admitted, sent or published for them. An account being deleted stays refused.
+// It also seals for an owner whose recording policy refuses Go. Nothing new is
+// admitted for them. Work accepted before cloud sync went off still finishes;
+// for any other refusal nothing is sent or published. An account being deleted
+// stays refused.
 func (s *Store) SealEpochEarly(ctx context.Context, uid string, epoch int64) (bool, error) {
 	return s.sealEpoch(ctx, uid, epoch, s.lockSeal, "SELECT NOT "+purgingOwner)
 }

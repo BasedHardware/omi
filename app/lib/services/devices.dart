@@ -60,6 +60,7 @@ class DeviceService {
         _removeAccessory = removeAccessory ?? ((id) => AccessorySetup.instance.remove(id)) {
     savedReconnect = SavedPendantReconnect(
       target: () {
+        if (_savedDeviceReleased) return null;
         final device = SharedPreferencesUtil().btDevice;
         return device.id.isNotEmpty && device.locator?.kind == TransportKind.bluetooth ? device.id : null;
       },
@@ -80,6 +81,16 @@ class DeviceService {
   }
 
   late final SavedPendantReconnect savedReconnect;
+
+  /// Lets the saved device go while another is tried in its place; it stays saved. False looks for it again.
+  /// Only in memory: after a restart the app looks for the saved device as always.
+  bool _savedDeviceReleased = false;
+  set savedDeviceReleased(bool value) {
+    if (_savedDeviceReleased == value) return;
+    _savedDeviceReleased = value;
+    unawaited(savedReconnect.ensure('launch'));
+  }
+
   final Set<String> _savedReconnectDevices = {};
   Future<void> _configureSavedReconnect(String id, bool enabled) async {
     // Track in-flight owners too, so stop/retirement can disarm a pending enable.

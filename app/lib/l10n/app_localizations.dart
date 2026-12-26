@@ -31838,6 +31838,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'We\'ll remind you before your trial ends.'**
   String get freshTrialReminder;
+
+  /// Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask Omi (single tap off)'**
+  String get doubleTapAskOmi;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

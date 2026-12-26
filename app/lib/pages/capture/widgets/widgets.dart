@@ -87,9 +87,10 @@ void openFirmwareUpdate(BuildContext context, DeviceProvider provider) {
     routeToPage(
       context,
       OmiGlassOtaUpdate(device: provider.pairedDevice, latestFirmwareDetails: provider.latestOmiGlassFirmwareDetails),
+      fullWindow: true,
     );
   } else {
-    routeToPage(context, FirmwareUpdate(device: provider.pairedDevice));
+    routeToPage(context, FirmwareUpdate(device: provider.pairedDevice), fullWindow: true);
   }
 }
 

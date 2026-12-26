@@ -22760,5 +22760,9 @@
     "freshTrialReminder": "We'll remind you before your trial ends.",
     "@freshTrialReminder": {
         "description": "Connect-first onboarding, notifications page, for a reader who just started a free trial"
+    },
+    "doubleTapAskOmi": "Ask Omi (single tap off)",
+    "@doubleTapAskOmi": {
+        "description": "Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled."
     }
 }
