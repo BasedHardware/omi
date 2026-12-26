@@ -296,6 +296,7 @@ func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
 }
 
 func checkResendAfterFailure(t *testing.T, enabled bool, want float64) {
+	t.Helper()
 	s := claimStore(t, map[string]map[string]any{"free": {}})
 	s.Plans.Clock, s.SecondTranscriber = clock.System{}, true
 	s.WaiveServiceRecovery = enabled

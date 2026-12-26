@@ -292,6 +292,7 @@ func TestAFileWaitsThroughAHandoverAndASavedReply(t *testing.T) {
 }
 
 func checkHandoverCharge(t *testing.T, enabled bool, want float64) {
+	t.Helper()
 	s := claimStore(t, map[string]map[string]any{"o": {}})
 	s.Plans.Clock, s.SecondTranscriber = clock.System{}, true
 	s.WaiveServiceRecovery = enabled

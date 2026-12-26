@@ -18,9 +18,9 @@ func interruptWorker(t *testing.T, f coverFixture) {
 		t.Fatalf("claim: %v, got %d", err, len(claims))
 	}
 	err = f.queue.Tenant(ctx, claims[0].Chunk.UID, func(sc *queue.Scope) error {
-		ok, err := f.Authorize(ctx, sc.Admitting(), claims[0].Chunk.Key, claims[0].Reservation())
-		if err != nil || !ok {
-			t.Fatalf("authorize: %t %v", ok, err)
+		ok, authErr := f.Authorize(ctx, sc.Admitting(), claims[0].Chunk.Key, claims[0].Reservation())
+		if authErr != nil || !ok {
+			t.Fatalf("authorize: %t %v", ok, authErr)
 		}
 		return nil
 	})

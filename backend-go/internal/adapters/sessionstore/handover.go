@@ -37,6 +37,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	var charged string
 	var intro bool
 	var seconds float64
+	uid := a.Tenant()
 	advance := func(db database) error {
 		return db.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
@@ -53,20 +54,20 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
 		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s,COALESCE(c.metadata->>'free_period',''),c.intro_receipt IS NOT NULL`,
-			a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged, &intro)
+			uid, key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds, &charged, &intro)
 	}
 	var err error
 	if moved == nil {
 		// Silence completes here without Settle. Return the introductory grant
 		// under the same reservation fence, or leave both changes uncommitted.
 		err = pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-			if err := advance(tx); err != nil {
-				return err
+			if advanceErr := advance(tx); advanceErr != nil {
+				return advanceErr
 			}
 			if !intro {
 				return nil
 			}
-			return settleIntro(ctx, tx, a.Tenant(), key, 0)
+			return settleIntro(ctx, tx, uid, key, 0)
 		})
 	} else {
 		err = advance(s.pool)

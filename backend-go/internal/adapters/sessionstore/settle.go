@@ -178,6 +178,38 @@ func (s *Store) retriesVendor(result session.Result) bool {
 	return result.Failed && result.VendorError && s.SecondError
 }
 
+// settlementTerms come from the same fenced update that consumes the lease.
+type settlementTerms struct {
+	recovered, exhausted, intro, ordinary, fresh, dated bool
+	period                                              string
+}
+
+// settleSpeech adjusts reservations and reports whether the repeat check
+// still owes a decision. The caller has already metered the gross cost.
+func (s *Store) settleSpeech(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, terms settlementTerms, charged string, seconds float64) (bool, error) {
+	// Issued introductory receipts remain binding after switch-off.
+	waived := waiveRepeat(s.WaiveServiceRecovery || terms.intro, terms.ordinary, terms.recovered, terms.exhausted)
+	if terms.intro && terms.ordinary {
+		kept := seconds
+		if waived {
+			kept = 0
+		}
+		if err := settleIntro(ctx, tx, uid, key, kept); err != nil {
+			return false, err
+		}
+	}
+	if waived && charged != "" {
+		return false, releaseWaived(ctx, tx, uid, key, charged)
+	}
+	if waived || !terms.ordinary || seconds <= 0 {
+		return false, nil
+	}
+	if charged != "" && terms.dated && !s.DisableRepeatCheck {
+		return true, nil
+	}
+	return false, recordSpeech(ctx, tx, uid, terms.period, seconds, terms.fresh, charged != "")
+}
+
 // settle also returns the month whose claim reserved the chunk's seconds, empty when none did.
 func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, charged *string, audio *settledAudio) (bool, error) {
 	state := session.Complete
@@ -185,10 +217,10 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 		state = session.Failed
 	}
 	var sid string
-	var byok, recovered, exhausted, intro, ordinary, fresh, counted, dated, publish bool
+	var byok, publish, counted bool
+	var terms settlementTerms
 	var due bool
-	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result)).Scan(route, &sid, handles, &byok, &recovered, &exhausted, &intro, &ordinary, &fresh, &period, charged, &audio.route, &audio.seconds, &counted, &dated, &publish, &audio.extra)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason, s.retriesVendor(result)).Scan(route, &sid, handles, &byok, &terms.recovered, &terms.exhausted, &terms.intro, &terms.ordinary, &terms.fresh, &terms.period, charged, &audio.route, &audio.seconds, &counted, &terms.dated, &publish, &audio.extra)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
@@ -210,31 +242,9 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
 		}
-		// An issued introductory receipt carries the admission decision
-		// through switch-off, including a retry or a server reopen.
-		waived := waiveRepeat(s.WaiveServiceRecovery || intro, ordinary, recovered, exhausted)
-		if intro && ordinary {
-			kept := result.SpeechSeconds
-			if waived {
-				kept = 0
-			}
-			if err := settleIntro(ctx, tx, uid, key, kept); err != nil {
-				return false, err
-			}
-		}
-		if waived {
-			ordinary = false
-			if *charged != "" {
-				if err := releaseWaived(ctx, tx, uid, key, *charged); err != nil {
-					return false, err
-				}
-			}
-		}
-		due = ordinary && result.SpeechSeconds > 0 && *charged != "" && dated && !s.DisableRepeatCheck
-		if ordinary && result.SpeechSeconds > 0 && !due {
-			if writeErr := recordSpeech(ctx, tx, uid, period, result.SpeechSeconds, fresh, *charged != ""); writeErr != nil {
-				return false, writeErr
-			}
+		due, err = s.settleSpeech(ctx, tx, uid, key, terms, *charged, result.SpeechSeconds)
+		if err != nil {
+			return false, err
 		}
 	}
 	// Native silence replaces provisional text and can complete a sealed Finish.

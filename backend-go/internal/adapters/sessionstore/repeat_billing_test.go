@@ -12,6 +12,7 @@ import (
 )
 
 func withGrant(t *testing.T, s *Store, l Lease, auth bool, fn func(queue.Admitting) error) {
+	t.Helper()
 	if e := s.queue.Tenant(t.Context(), l.Chunk.UID, func(sc *queue.Scope) error {
 		a := sc.Admitting()
 		if auth {
@@ -142,7 +143,7 @@ func TestBillingOnRepeat(t *testing.T) {
 				} else {
 					l := recoveryClaim(t, s, route)
 					withGrant(t, s, l, true, func(a queue.Admitting) error {
-						for i := 0; i < 2; i++ {
+						for i := range 2 {
 							ok, e := s.Settle(ctx, a, k, l.Reservation(), speech)
 							if e != nil || ok != (i == 0) {
 								t.Fatal(ok, e)
@@ -176,9 +177,12 @@ func TestRepeatBillingContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases []struct {
-		Name                                 string
-		Attempts                             int
-		Exhausted, Requested, Disabled, Bill bool
+		Name      string `json:"name"`
+		Attempts  int    `json:"attempts"`
+		Exhausted bool   `json:"exhausted"`
+		Requested bool   `json:"requested"`
+		Disabled  bool   `json:"disabled"`
+		Bill      bool   `json:"bill"`
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
