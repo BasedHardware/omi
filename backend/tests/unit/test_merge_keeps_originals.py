@@ -109,6 +109,7 @@ def world(audio_world, monkeypatch):  # noqa: F811
         (merge, 'delete_vector', nothing),
         (merge, '_purge_rederive_priors', nothing),
         (merge, '_says_deleted_words', lambda *_a: False),
+        (merge, '_keep_touched_tasks', lambda *_a, **_k: []),
         (action_item_refresh, 'undo_merge', lambda *_a, **_k: []),
         (action_items_db, 'get_action_items_by_conversation', lambda *_a: []),
         (action_items_db, 'delete_action_items_for_conversation', nothing),
