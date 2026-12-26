@@ -84,7 +84,8 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False, str
     # purge state and deleted intervals before admitting a late projection.
     pending = bool(row.get('v3_pending')) and not capture
     # Deleted speech that the builder left out has no cut: no conversation claims it (``v3/deleted_copies.py``).
-    hides = bool(row.get('recording')) and row.get('v3_hides_speech') is True and not capture
+    # It is left out of a capture too, like a deleted interval, so only what a conversation claims remains of one.
+    hides = bool(row.get('recording')) and row.get('v3_hides_speech') is True
     claims = []
     if row.get('recording') or pending:
         if row.get('v3_audio_purge_pending'):

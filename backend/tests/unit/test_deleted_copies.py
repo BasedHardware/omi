@@ -341,8 +341,8 @@ async def test_an_export_has_neither_the_hidden_words_nor_their_sound(owner, mon
     recorded = {**owner.rows[OTHER], 'id': 'other'}
     visible = disclose('u', recorded)
     assert [line['start'] for line in visible.row['transcript_segments']] == [10, 170] and not visible.incomplete
-    # Finish works on the recording itself, as before.
-    assert disclose('u', recorded, capture=True).row is recorded
+    # Finish and a speaker edit of a live recording get no more of it than a reader.
+    assert disclose('u', recorded, capture=True) == visible
 
     audio = ExportAudio()
     audio.account({'private_cloud_sync_enabled': True})

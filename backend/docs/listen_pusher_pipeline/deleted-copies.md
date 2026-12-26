@@ -34,7 +34,8 @@ margin, when a line of the recording really lies in that time). Differences from
   their time again. A separate policy sets how long it is kept. `v3_hides_speech` is true while a recording has hidden lines. After that it stays, false, because a
   conversation made without them keeps the hole.
 - A data export treats a recording with hidden lines as one with a cut: it has the lines that conversations show, and
-  no sound of that recording or of the conversations made from it.
+  no sound of that recording or of the conversations made from it. A live recording can be read, edited and taught as a
+  voice only within the lines that a conversation shows.
 - An operator's re-derive (`load_live_rederive`) leaves a recording with hidden lines, and its conversations, alone.
 - Hidden speech gets no life of its own. When its owner deletes the last conversation that the recording shows, the whole
   recording is erased, hidden lines included, by the usual purge (which waits for a legal hold). The account's deletion

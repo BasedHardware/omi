@@ -193,11 +193,34 @@ def test_a_deleted_line_of_a_live_recording_teaches_nothing(speakers):
     assert speakers.store.rows == before
 
 
-@pytest.mark.parametrize('spans, taught', [([], True), ([cut(9, 16)], False)], ids=['whole', 'part deleted'])
+def test_a_hidden_line_of_a_live_recording_is_like_a_deleted_one(speakers):
+    """Its owner deleted the words in another recording. A conversation of this one claims only the first line."""
+    claims = [{'conversation_id': CARD, **cut(0, 5)}]
+    speakers.row(RAW).update(status='in_progress', v3_hides_speech=True, claims=claims)
+
+    response = by_speaker(speakers.client, RAW)
+
+    assert response.status_code == 200 and SECRET not in response.text
+    assert [s['id'] for s in response.json()['transcript_segments']] == ['s0']
+    before = copy.deepcopy(speakers.store.rows)
+    assert by_lines(speakers.client, RAW, ['s1'], assign_type='person_id', value='p1').status_code == 404
+    assert speakers.store.rows == before
+
+
+@pytest.mark.parametrize(
+    'state, taught',
+    [
+        ({}, True),
+        ({'deleted_spans': [cut(9, 16)]}, False),
+        ({'v3_hides_speech': True, 'claims': [{'conversation_id': CARD, **cut(0, 5)}]}, False),
+        ({'v3_hides_speech': False}, True),
+    ],
+    ids=['whole', 'part deleted', 'part hidden', 'shown again'],
+)
 @pytest.mark.parametrize('voice', [{'person_id': 'p1', 'is_user': False}, {'person_id': None, 'is_user': True}])
-def test_a_live_recording_with_a_deleted_part_teaches_no_voice(speakers, voice, spans, taught):
+def test_a_live_recording_with_a_deleted_part_teaches_no_voice(speakers, voice, state, taught):
     """The teaching job reads the recording again, so what it may join is not limited to the edited lines."""
-    speakers.row(RAW).update(status='in_progress', deleted_spans=spans)
+    speakers.row(RAW).update(status='in_progress', **state)
     jobs = SimpleNamespace(tasks=[])
     jobs.add_task = lambda job, *args, **kwargs: jobs.tasks.append(job)
 
@@ -227,8 +250,9 @@ def test_routes_no_live_client_uses_stay_closed_to_a_live_recording(speakers, ca
         {'v3_audio_purge_pending': True},
         {'discarded': True},
         {'deleted_spans': [cut(0, 60)]},
+        {'v3_hides_speech': True, 'claims': []},
     ],
-    ids=['card-being-deleted', 'purge-pending', 'discarded', 'all-deleted'],
+    ids=['card-being-deleted', 'purge-pending', 'discarded', 'all-deleted', 'all-hidden'],
 )
 def test_a_live_recording_under_deletion_is_missing(speakers, change):
     speakers.row(RAW).update(status='in_progress', **change)

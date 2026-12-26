@@ -246,6 +246,24 @@ def test_finalize_retry_does_not_return_or_reprocess_a_reduced_source(store):
         assert error.value.status_code == 404
 
 
+@pytest.mark.parametrize('status', ['in_progress', 'completed'])
+@pytest.mark.parametrize('claimed', [True, False], ids=['beside what is shown', 'all of it'])
+def test_finalize_does_not_return_speech_that_is_only_hidden(store, claimed, status):
+    """The owner deleted it in another recording, so this one has no cut, only the field."""
+    row = store._rows['partial']
+    row.pop('deleted_spans')
+    row.update(status=status, v3_hides_speech=True)
+    if not claimed:
+        row['claims'] = []
+    for read in (routes.finalize_conversation, routes.get_conversation_finalization_status):
+        with pytest.raises(HTTPException) as error:
+            read('partial', uid=UID)
+        assert error.value.status_code == 404
+    # Shown again: the field stays, false.
+    row['v3_hides_speech'] = False
+    assert routes._get_valid_conversation_by_id(UID, 'partial', allow_recording=True)['id'] == 'partial'
+
+
 def test_finalize_retry_respects_claim_deletion_before_span_is_written(store):
     store._rows['partial'].pop('deleted_spans')
     store.tombstones.add('visible')
