@@ -11,6 +11,8 @@ import time
 
 from typing import Any, Awaitable, Callable
 
+from google.api_core.exceptions import NotFound
+
 from config.cap_recovery_pacing import BURST_SECONDS as PACING_BURST_SECONDS, limits as pacing_limits
 from config.rate_card import recording_units_per_hour
 from config.stt_cap_dispatch import recovery_admission_enabled as enabled, any_recovery_admission_enabled, hold_lane
@@ -465,7 +467,7 @@ def _settle_and_erase(uid: str, snapshot: Any, row: dict) -> None:
 
 
 async def _scope(uid: str, row: dict) -> tuple[str | None, HeldRecoverySkipOutcome | None]:
-    """(original dispatch lane, None) when in recovery scope, else (None, why it is not).
+    """(dispatch lane or cleanup, None) when in scope, else (None, reason).
 
     Recovery scope = execution admission plus main's optional recovery cohort (#22991),
     for an owner on an active paid plan. Free holds stay held on every lane."""
@@ -473,7 +475,17 @@ async def _scope(uid: str, row: dict) -> tuple[str | None, HeldRecoverySkipOutco
         return None, HeldRecoverySkipOutcome.OUT_OF_SCOPE
     if not await run_blocking(db_executor, funded_processing.paid_owner, uid):
         return None, HeldRecoverySkipOutcome.NOT_PAID
-    meta = await run_blocking(storage_executor, cap_hold.metadata, uid, row)
+    try:
+        meta = await run_blocking(storage_executor, cap_hold.metadata, uid, row)
+    except NotFound:
+        # A worker can stop after erasing the sidecar with the choice still reserved.
+        # Only these checkpoints can finish custody without claiming or dispatching audio.
+        if row.get('metadata_path') and (
+            (row.get('state') == 'completed' and row.get('settled') is True)
+            or (row.get('state') == 'batch_admitted' and row.get('batch_job_id'))
+        ):
+            return 'cleanup', None
+        raise
     lane = hold_lane(meta)
     if lane is None:
         return None, HeldRecoverySkipOutcome.UNKNOWN_ORIGIN
@@ -481,7 +493,7 @@ async def _scope(uid: str, row: dict) -> tuple[str | None, HeldRecoverySkipOutco
 
 
 async def _selected_lane(uid: str, row: dict) -> str | None:
-    """The hold's original dispatch lane when this owner and lane are in recovery scope, else None."""
+    """Return the dispatch lane, cleanup for terminal work, or None when out of scope."""
     return (await _scope(uid, row))[0]
 
 
