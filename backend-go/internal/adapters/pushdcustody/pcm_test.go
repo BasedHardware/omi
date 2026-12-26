@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"crypto/sha3"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -30,6 +32,9 @@ func TestPythonPCMStorage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.Mode, func(t *testing.T) {
+			if _, err := exec.LookPath("ffmpeg"); errors.Is(err, exec.ErrNotFound) && (tc.Mode == "flac" || tc.Mode == "not_smaller") {
+				t.Skip("needs a real encoder")
+			}
 			var d PCMDecision
 			p := &PCMStorage{Clock: clock.System{}, Enabled: tc.Mode != "disabled", Observe: func(result PCMDecision) { d = result }}
 			pcm := bytes.Repeat([]byte("AB"), tc.Size/2)
