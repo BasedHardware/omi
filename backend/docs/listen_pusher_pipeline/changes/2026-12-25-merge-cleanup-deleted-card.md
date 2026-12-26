@@ -3,7 +3,8 @@
 Contract: [durable lifecycle and deletion](../../capture_speaker_notes_refactor.md#durable-lifecycle-and-deletion).
 
 A manual merge first seals the merged card, then removes its sources. If its worker is lost in between, a later
-run finishes the cleanup (`resume_source_cleanup`). Three cases used to go wrong there:
+run finishes the cleanup (`resume_source_cleanup`). If the worker is lost before the seal, the merge is rolled back.
+Four cases used to go wrong there:
 
 - **The owner deleted the merged card.** The cleanup gave up, and the sources stayed in the state `merging` with their
   speech. A delete mark on the merged card now means its sources are deleted too, the way a delete from the app is
@@ -15,3 +16,6 @@ run finishes the cleanup (`resume_source_cleanup`). Three cases used to go wrong
   holds a claim. Before, the claim could stay with a source that no longer exists, or the merged card did not list the
   recording, and its delete did not reach that speech.
 - **A claim without a start or an end** no longer stops the cleanup.
+- **The owner deleted the merged card before the seal.** The rollback handed the sources back, so the deleted words
+  returned as the old cards, 10 to 15 minutes later. They are now deleted with the merged card in the same way, before
+  the rollback releases them. The rollback removes the merged card without a mark, so a mark is always the owner's.

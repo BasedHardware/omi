@@ -160,11 +160,37 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
         and not cleanup_failed_merge_target(job['uid'], job['merge_target_id'])
     ):
         return 'cleanup_pending'
+    _delete_sources_with_their_card(job)
     return (
         'rolled_back'
         if store.finish_recovery(job_id, job['lease_epoch'], firestore_client=firestore_client)
         else 'fenced'
     )
+
+
+def _owner_deleted(owner: str, target: str) -> bool:
+    """The owner deleted this merged card. Another merge can remove it too, but its mark names the card that took it in."""
+    from database import conversation_tombstones
+
+    return conversation_tombstones.is_deleted(owner, target) and not conversation_tombstones.marked_by_merge(
+        owner, target
+    )
+
+
+def _delete_sources_with_their_card(job: dict) -> None:
+    """The owner deleted the merged card before the merge was done. Its sources hold the same speech and must not return.
+
+    The rollback removes the card without a mark, so a mark is always the owner's.
+    """
+    from database import conversations
+
+    owner = job['uid']
+    if not _owner_deleted(owner, job['merge_target_id']):
+        return
+    for cid in job['conversation_ids']:
+        source = conversations.get_conversation(owner, cid) or {}
+        if source.get('merge_job_id') == job['job_id']:
+            _accept_owner_delete(owner, cid)
 
 
 def _accept_owner_delete(owner: str, cid: str) -> None:
@@ -183,16 +209,13 @@ def resume_source_cleanup(job: dict) -> bool:
 
     If the owner deleted the merged card meanwhile, its sources hold the same speech and go with it.
     """
-    from database import conversation_tombstones, conversations, conversations_v3
+    from database import conversations, conversations_v3
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
 
     owner, target = job['uid'], job['merge_target_id']
     checkpoint(job['job_id'], job['lease_epoch'])
-    # Another merge can have removed the merged card too. Its mark names the card that took it in.
-    owner_deleted = conversation_tombstones.is_deleted(owner, target) and not conversation_tombstones.marked_by_merge(
-        owner, target
-    )
+    owner_deleted = _owner_deleted(owner, target)
     if not owner_deleted:
         survivor = conversations.get_conversation(owner, target)
         if not survivor or survivor.get('deleted'):

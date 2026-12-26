@@ -414,6 +414,62 @@ def test_deleting_the_merged_card_takes_the_sources_a_lost_worker_left(monkeypat
     assert not any(_rows(cards).document(cid).get().exists for cid in ('gone', 'kept', 'merged'))
 
 
+def _lost_before_the_seal(cards):
+    """A merge whose worker was lost with the merged card already on screen. Returns its rollback."""
+    job = f'merge-{cards.uid}'
+    _rows(cards).document('merged').set({**_card('merged', 0, 60), 'status': 'completed'})
+    for cid in ('gone', 'kept'):
+        _rows(cards).document(cid).update({'status': 'merging', 'merge_job_id': job})
+    cards.client.collection('conversation_finalization_jobs').document(job).set(
+        {
+            'kind': 'conversation_merge',
+            'uid': cards.uid,
+            'merge_target_id': 'merged',
+            'conversation_ids': ['gone', 'kept'],
+            'status': 'leased',
+            'phase': 'target_started',
+            'lease_epoch': 1,
+            'created_at': datetime.now(timezone.utc) - timedelta(minutes=11),
+            'reconcile_after_at': datetime.now(timezone.utc) - timedelta(minutes=1),
+        }
+    )
+    return lambda: merge_job.reconcile(job, firestore_client=cards.client)
+
+
+@pytest.mark.parametrize('gone', [False, True], ids=['row still there', 'row erased'])
+def test_deleting_a_merged_card_before_its_merge_is_done_takes_the_sources(monkeypatch, cards, route, gone):
+    """The rollback used to hand both sources back, with the words the owner had just deleted."""
+    rollback = _lost_before_the_seal(cards)
+    monkeypatch.setattr(merge_conversations, 'cleanup_failed_merge_target', lambda *_: True)
+    _busy(monkeypatch, route)
+    assert _delete(route, 'merged').status_code == 204
+    if gone:
+        _rows(cards).document('merged').delete()
+
+    assert rollback() == 'rolled_back'
+    for cid in ('gone', 'kept'):
+        assert _mark(cards, cid).exists and _rows(cards).document(cid).get().to_dict()['deleted']
+    assert rollback() == 'fenced', 'the job is over'
+
+    assert 'erased' in _drain_erasures(monkeypatch, route)
+    row = _recording(cards).to_dict()
+    assert row['claims'] == [] and not row.get(cuts.SEND_BLOCKED)
+    assert _claim('gone', 0, 60) in row['deleted_spans'] and _claim('kept', 90, 150) in row['deleted_spans']
+    assert not any(_rows(cards).document(cid).get().exists for cid in ('gone', 'kept'))
+
+
+def test_a_rolled_back_merge_still_hands_its_sources_back(monkeypatch, cards):
+    """The rollback removes the merged card itself. That is not a delete by the owner, also on a second try."""
+    rollback = _lost_before_the_seal(cards)
+    remove = lambda _uid, cid: bool(_rows(cards).document(cid).delete())
+    monkeypatch.setattr(merge_conversations, 'cleanup_failed_merge_target', remove)
+    assert rollback() == 'rolled_back'
+    for cid in ('gone', 'kept'):
+        row = _rows(cards).document(cid).get().to_dict()
+        assert row['status'] == 'completed' and not row.get('deleted') and 'merge_job_id' not in row
+        assert not _mark(cards, cid).exists
+
+
 def test_a_held_account_keeps_but_hides_the_sources_of_a_deleted_merged_card(monkeypatch, cards, route):
     resume = _sealed_merge(monkeypatch, cards, 'gone', 'kept')
     _hold(cards)

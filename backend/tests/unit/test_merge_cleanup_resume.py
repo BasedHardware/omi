@@ -155,3 +155,48 @@ def test_a_merged_card_that_is_gone_without_a_mark_keeps_its_sources(monkeypatch
     with pytest.raises(coordinator.MergeLeaseLost, match='survivor'):
         coordinator.resume_source_cleanup(JOB)
     accept.assert_not_called()
+
+
+@pytest.fixture
+def rolled_back(monkeypatch, deleted_by_owner):
+    """The worker was lost before the merge was sealed, so its sources are about to be handed back."""
+    rows = {cid: {'id': cid, 'merge_job_id': 'job'} for cid in ['a', 'b']}
+    order = Mock()
+    client = Mock()
+    client.collection().document().collection().document().get.return_value.exists = False
+    monkeypatch.setattr(conversations, 'get_conversation', lambda _owner, cid: rows.get(cid))
+    monkeypatch.setattr(conversation_tombstones, 'accept_deletion', order.accept)
+    monkeypatch.setattr(coordinator.store, 'begin_recovery', lambda *_args, **_kw: {**JOB, 'recovery': 'rollback'})
+    monkeypatch.setattr(coordinator.store, 'finish_recovery', order.release)
+    return rows, order, lambda: coordinator.reconcile('job', firestore_client=client)
+
+
+def test_a_rolled_back_merge_deletes_its_sources_when_the_owner_deleted_the_merged_card(rolled_back, deleted_by_owner):
+    _rows, order, reconcile = rolled_back
+    deleted_by_owner.add('target')
+    assert reconcile() == 'rolled_back'
+    assert [c[0] for c in order.mock_calls] == ['accept', 'accept', 'release'], 'hidden before they are handed back'
+    assert order.accept.call_args_list == [call('owner', 'a'), call('owner', 'b')]
+
+
+def test_a_failed_delete_keeps_the_sources_claimed_for_the_next_try(rolled_back, deleted_by_owner):
+    _rows, order, reconcile = rolled_back
+    deleted_by_owner.add('target')
+    order.accept.side_effect = RuntimeError('synthetic unavailable')
+    with pytest.raises(RuntimeError):
+        reconcile()
+    order.release.assert_not_called()
+
+
+@pytest.mark.parametrize('case', ['no mark', 'removed by another merge', 'sources of another merge'])
+def test_a_rolled_back_merge_hands_its_sources_back_otherwise(monkeypatch, rolled_back, deleted_by_owner, case):
+    rows, order, reconcile = rolled_back
+    if case != 'no mark':
+        deleted_by_owner.add('target')
+    if case == 'removed by another merge':
+        monkeypatch.setattr(conversation_tombstones, 'marked_by_merge', lambda _owner, cid: cid == 'target')
+    if case == 'sources of another merge':
+        rows.update(a={'id': 'a', 'merge_job_id': 'new-job'}, b=None)
+    assert reconcile() == 'rolled_back'
+    order.accept.assert_not_called()
+    order.release.assert_called_once()
