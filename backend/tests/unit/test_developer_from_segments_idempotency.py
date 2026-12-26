@@ -49,7 +49,7 @@ def _passthrough_resolve_geolocation(monkeypatch):
     # through unchanged, matching production for the None / already-resolved cases these tests exercise.
     monkeypatch.setattr(developer, 'resolve_geolocation', lambda g: g)
     monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
-    monkeypatch.setattr(developer, 'lost_a_part', lambda uid, recording_id: False)
+    monkeypatch.setattr(developer, 'take_back_if_refused', lambda *_: None)
 
     def record_receipt(uid, conversation, **_kwargs):
         external_data = (

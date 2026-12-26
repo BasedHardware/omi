@@ -1,28 +1,20 @@
 """Uploads of a recording that its owner deleted, in whole or in part."""
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 import logging
+from typing import Any
 
 import database.conversations as conversations_db
 from database import conversation_tombstones
-from database.conversation_disclosure import disclose
+from database._client import get_firestore_client
 from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
-from database.recording_cuts import SEND_BLOCKED
+from database.recording_text_replay import RecordingTextRefused, RecordingTextUnclear, require_storable
 from utils.conversations.media_disclosure import READ_ERRORS
 from utils.llm.gateway_error_contract import retryable_processing_response
-from utils.metrics import OMI_FROM_SEGMENTS_DELETED_PART_CHECKS_TOTAL
+from utils.metrics import OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL
 
 logger = logging.getLogger(__name__)
-
-# All that says whether something was deleted from a recording. The document itself can hold a long transcript.
-_CUT_FIELDS = [
-    'recording',
-    'claims',
-    'deleted_spans',
-    SEND_BLOCKED,
-    'v3_audio_erased',
-    'v3_audio_purge_pending',
-    'sync_merged_into',
-]
 
 
 def remove_deleted_upload(uid: str, conversation_id: str) -> None:
@@ -55,40 +47,38 @@ def remove_deleted_upload_or_retry(uid: str, conversation_id: str) -> None:
         raise retryable_processing_response('from_segments_processing_in_flight') from error
 
 
-def lost_a_part(uid: str, recording_id: str) -> bool:
-    """Whether the owner deleted something from the recording the server holds under this id.
-
-    A deleted conversation is marked under its own id and on the recordings it was made from. The id of the
-    recording, which is the one a client knows, gets no marker, so the text a client kept would bring the
-    deleted words back. An unreadable check answers the retryable 503.
-    """
+@contextmanager
+def _checked() -> Iterator[None]:
+    """Count the verdict on a recording's text. A doubt answers the retryable 503, a refusal passes through."""
     try:
-        lost = _lost_a_part(uid, recording_id)
+        yield
+    except RecordingTextRefused:
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='refused', reason='').inc()
+        logger.info('from_segments_text_refused')
+        raise
+    except RecordingTextUnclear as error:
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='unclear', reason=error.reason).inc()
+        logger.warning('from_segments_text_unclear reason=%s', error.reason)
+        raise retryable_processing_response('from_segments_text_unclear') from error
     except READ_ERRORS as error:
-        OMI_FROM_SEGMENTS_DELETED_PART_CHECKS_TOTAL.labels(outcome='unreadable').inc()
-        raise retryable_processing_response('from_segments_deleted_part_unreadable') from error
-    OMI_FROM_SEGMENTS_DELETED_PART_CHECKS_TOTAL.labels(outcome='refused' if lost else 'clear').inc()
-    if lost:
-        logger.info('from_segments_deleted_part_refused')
-    return lost
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='unclear', reason='unreadable').inc()
+        raise retryable_processing_response('from_segments_text_unreadable') from error
 
 
-def _lost_a_part(uid: str, recording_id: str) -> bool:
-    for hop in range(16):
-        if hop and conversation_tombstones.is_deleted(uid, recording_id):
-            return True
-        row = conversations_db.get_conversation_raw_snapshot(uid, recording_id, field_paths=_CUT_FIELDS)
-        if row is None:
-            return False
-        if not row.get('sync_merged_into'):
-            break
-        # A merged recording is followed to the one it became part of.
-        recording_id = row['sync_merged_into']
-    else:
-        return True
-    if row.get(SEND_BLOCKED):
-        return True
-    # Every conversation that claims the recording is checked. Where a deleted part lies does not matter,
-    # so there are no lines to compare it with.
-    row = {**row, 'transcript_segments': []}
-    return disclose(uid, row, capture=True, strict=True).row is not row
+def store_text(create: Callable[..., bool], uid: str, payload: dict[str, Any], **options: Any) -> bool:
+    """Create the conversation. ``create`` checks the recording in its own transaction."""
+    with _checked():
+        created = create(uid, payload, **options)
+    if created:
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='clear', reason='').inc()
+    return created
+
+
+def take_back_if_refused(uid: str, conversation_id: str, recording_id: str) -> None:
+    """Remove a stored text whose recording has lost words since, and pass the refusal on."""
+    try:
+        with _checked():
+            require_storable(get_firestore_client(), uid, recording_id)
+    except RecordingTextRefused:
+        remove_deleted_upload_or_retry(uid, conversation_id)
+        raise

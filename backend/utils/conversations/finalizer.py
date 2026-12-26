@@ -39,6 +39,8 @@ from database.conversation_finalization_values import parse_timestamp
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database.firestore_read_metrics import FirestoreReadSite
 from database.go_conversation_purge import GO_SESSION_BINDING, go_bound
+from database._client import get_firestore_client
+from database.recording_text_replay import RecordingTextRefused, require_upload_storable
 from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
@@ -218,7 +220,8 @@ async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data:
     """A delete of an uploaded recording wins, by row id or by client session id.
 
     A tombstoned row id is left for the delete that owns it. Only the session id has no owner
-    for the row, so this removes it. An unreadable legal hold raises: the job retries and nothing
+    for the row, so this removes it, and so it does when the recording lost words before the upload
+    was shown. An unreadable legal hold or an unclear recording raises: the job retries and nothing
     is erased.
     """
     session_id = (conversation_data.get('external_data') or {}).get('from_segments_client_session_id')
@@ -229,7 +232,11 @@ async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data:
         if conversation_tombstones.is_deleted(uid, conversation_id):
             return True
         if not conversation_tombstones.is_deleted(uid, session_id):
-            return False
+            try:
+                require_upload_storable(get_firestore_client(), uid, conversation_data)
+                return False
+            except RecordingTextRefused:
+                pass
         remove_deleted_upload(uid, conversation_id)
         return True
 
@@ -638,6 +645,8 @@ async def _finalize_admitted_conversation(
         # reports this through the observer and returns without side effects;
         # the finalizer must honour that result before touching memories.
         if not persistence['owned']:
+            if await _upload_was_deleted(uid, conversation_id, conversation_data):
+                return ConversationFinalizationDisposition.fenced
             if conversation_data.get('finalization_job_id') == finalization_job_id and await run_blocking(
                 db_executor,
                 finalization_jobs_db.defer_sync_revision_fence,

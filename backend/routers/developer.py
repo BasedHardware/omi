@@ -23,17 +23,18 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
-from functools import partial
+from functools import partial, wraps
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from enum import Enum
-from typing import Any, List, Literal, Optional
+from typing import Any, Callable, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer
 
 import database.folders as folders_db
 import database.conversations as conversations_db
+from database.recording_text_replay import RecordingTextRefused
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 import database.action_items as action_items_db
 from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
@@ -124,7 +125,7 @@ from utils.developer_item_reads import project_structured_defaults, read_convers
 from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
 from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
-from utils.conversations.deleted_upload import lost_a_part, remove_deleted_upload_or_retry
+from utils.conversations.deleted_upload import remove_deleted_upload_or_retry, store_text, take_back_if_refused
 from config.conversations_v3 import released_audio_purge_paused
 from config.home import home_transcription_presentation_gate_enabled
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
@@ -2191,6 +2192,24 @@ def _prepare_conversation_from_segments(
     raise HTTPException(status_code=409, detail='Continuation uploads are not enabled')
 
 
+def _answers_refusal(step: Callable[..., Any]) -> Callable[..., Any]:
+    """The server holds the recording and its owner removed words from it, so its text is not stored.
+
+    The answer names the recording itself: released clients then stop sending it and keep their own copy.
+    """
+
+    @wraps(step)
+    def answered(uid: str, upload: Any, **kwargs: Any) -> Any:
+        try:
+            return step(uid, upload, **kwargs)
+        except RecordingTextRefused:
+            request = upload.request if isinstance(upload, _FromSegmentsUpload) else upload
+            return ConversationResponse(id=request.client_session_id, status='completed', discarded=False)
+
+    return answered
+
+
+@_answers_refusal
 def _ingest_conversation_from_segments(
     uid: str,
     request: CreateConversationFromTranscriptRequest,
@@ -2305,6 +2324,7 @@ def _ingest_conversation_from_segments(
                 existing_conversation.get('status') == ConversationStatus.in_progress
                 and metadata.get('from_segments_client_session_id') == request.client_session_id
             ) or (stale_claim is not None and resumable):
+                take_back_if_refused(uid, conversation_id, request.client_session_id)
                 # The persisted projection is display data. Strip it before
                 # model validation so it cannot block or drive transcript reuse.
                 resumable_conversation = OmiConversation.model_validate(
@@ -2314,11 +2334,6 @@ def _ingest_conversation_from_segments(
                 if resumable and existing_conversation.get('status') == ConversationStatus.processing:
                     return _FromSegmentsUpload(request, conversation_id)
                 return _replay_from_segments(uid, existing_conversation, request)
-        elif lost_a_part(uid, request.client_session_id):
-            # The server holds this recording and its owner deleted words from it. A new conversation
-            # would show them again. The answer names the recording itself: released clients then stop
-            # sending it and keep their own copy, while they would repeat a refused upload for ever.
-            return ConversationResponse(id=request.client_session_id, status='completed', discarded=False)
 
     resolved_client_device_id = client_device_id or request.client_device_id
     resolved_client_platform = client_platform or request.client_platform
@@ -2456,6 +2471,7 @@ def _replay_from_segments(
     return _conversation_response_from_data(existing_conversation)
 
 
+@_answers_refusal
 def _process_from_segments_inline(
     uid: str, upload: _FromSegmentsUpload, *, client_kind: str, app_build: str
 ) -> ConversationResponse:
@@ -2485,7 +2501,7 @@ def _process_from_segments_inline(
         else:
             if stale_claim is not None:
                 conversations_db.delete_conversation(uid, conversation_id)
-            if not lifecycle_service.create_processing_conversation(uid, create_payload, idempotent=True):
+            if not store_text(lifecycle_service.create_processing_conversation, uid, create_payload, idempotent=True):
                 existing_conversation = read_product_conversation(
                     conversations_db.get_conversation, uid, conversation_id
                 )
@@ -2557,6 +2573,7 @@ def _process_from_segments_inline(
             logger.info('from_segments_tombstoned_suppress')
             remove_deleted_upload_or_retry(uid, conversation.id)
             return ConversationResponse(id=conversation.id, status='deleted', discarded=True)
+        take_back_if_refused(uid, conversation.id, request.client_session_id)
 
         lifecycle_service.persist_processed_conversation(
             uid, omit_null_processing_state(strip_client_processing(conversation.model_dump()))
@@ -2597,14 +2614,20 @@ def _process_from_segments_inline(
     )
 
 
-def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kind: str, app_build: str) -> None:
-    """Store the transcript and admit the durable finalization job, both idempotently."""
+@_answers_refusal
+def _hand_off_from_segments(
+    uid: str, upload: _FromSegmentsUpload, *, client_kind: str, app_build: str
+) -> Optional[ConversationResponse]:
+    """Store the transcript and admit the durable finalization job, both idempotently. Only a refusal answers."""
     conversation_id = upload.conversation_id
     if upload.conversation is None:
-        return
+        return None
     if upload.create_payload is not None:
         payload = {**upload.create_payload, 'status': ConversationStatus.in_progress}
-        if lifecycle_service.create_unadmitted_conversation(uid, payload) and upload.request.folder_id is not None:
+        if (
+            store_text(lifecycle_service.create_unadmitted_conversation, uid, payload)
+            and upload.request.folder_id is not None
+        ):
             try:
                 folders_db.update_folder_conversation_count(uid, upload.request.folder_id)
             except Exception:
@@ -2625,6 +2648,7 @@ def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kin
         raise retryable_processing_response('from_segments_dispatch_unavailable') from error
     if finalization.get('created'):
         record_product_event("conversation_created", client_kind=client_kind, app_build=app_build, uid=uid)
+    return None
 
 
 def _send_uploaded_transcript(uid: str, upload: _FromSegmentsUpload, client_kind: str) -> None:
@@ -2718,16 +2742,18 @@ async def create_conversation_from_segments_user(
     if isinstance(upload, ConversationResponse):
         return upload
     if durable:
-        await run_blocking(
+        refused = await run_blocking(
             db_executor,
             partial(_hand_off_from_segments, uid, upload, client_kind=client_kind, app_build=app_build),
         )
+        if refused is not None:
+            return refused
         await run_blocking(db_executor, _send_uploaded_transcript, uid, upload, client_kind)
     elif upload.conversation is not None:
 
         def process_and_send() -> ConversationResponse:
             answer = _process_from_segments_inline(uid, upload, client_kind=client_kind, app_build=app_build)
-            if answer.status != 'deleted':
+            if answer.status != 'deleted' and answer.id == upload.conversation_id:
                 _send_uploaded_transcript(uid, upload, client_kind)
             return answer
 

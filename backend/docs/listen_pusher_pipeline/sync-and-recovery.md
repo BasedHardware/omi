@@ -562,8 +562,9 @@ A delete during processing wins: the job finds the row gone, or the recording's
 session id tombstoned, and writes nothing. See the
 [change note](changes/2026-12-22-from-segments-durable-handoff.md).
 
-A recording that the server holds and from which its owner deleted something is
-not stored again. The answer is 200 `completed` with the id of the recording. See the
+A recording that the server holds and from which its owner deleted or corrected words
+is not stored again. The answer is 200 `completed` with the id of the recording. If the
+marks do not tell whose words were deleted, the answer is a retryable 503. See the
 [change note](changes/2026-12-26-from-segments-keeps-deleted-parts-deleted.md).
 
 ### Historical sync queue retirement
