@@ -36,9 +36,11 @@ def next_page_day(now):
 def next_page_daily_units(now):
     """Units per day, for everyone together, admitted behind a page with open units. 0 keeps pages strictly serial.
 
-    Always 0 from the first of a month until the 4th, 02:00 UTC. A new month starts the 72 hours again after which a late
-    page is free (``late_part``), so what is admitted before that would be charged.
+    Always 0 from the last day of a month until the 4th of the next, 02:00 UTC. A new month starts the 72 hours again after
+    which a late page is free (``late_part``), and a page let in on the last day may be charged after midnight.
     """
+    if datetime.fromtimestamp(now + 86400, timezone.utc).day == 1:
+        return 0
     if min(datetime.fromtimestamp(now, timezone.utc).day, next_page_day(now)[0].day) <= NEXT_PAGE_CLOSED_MONTH_DAYS:
         return 0
     try:

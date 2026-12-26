@@ -19,11 +19,20 @@
   - In its first hour nothing is admitted. The recordings whose audio waits longest are listed, as many as fit
     (`partial_run.waiting_since`, which a new upload does not reset). Then a page goes ahead when it fits behind all listed
     ones that wait longer. Seven hours after the start the list ends, so a recording that never came holds nobody back.
-  - It is always 0 from the first of a month until the 4th, 02:00 UTC. The 72 hours after which a late page is free start
-    again with a month (`LATE_SECONDS`).
+  - It is always 0 from the last day of a month until the 4th of the next, 02:00 UTC. The 72 hours after which a late page is
+    free start again with a month (`LATE_SECONDS`), and a page let in on the last day may be charged after midnight.
   - The state is the `control` document `record_partial_next_page`: `{day, units, accounts, waiting}`, claimed in the
     transaction that moves the run. Accounts appear as the hash the jobs carry.
-  - Pages that settle in order and the first page of a new plan use none of it. `0` keeps pages strictly serial.
+  - Pages that settle in order use none of it. `0` keeps pages strictly serial.
+  - **An upload is no way around it.** The first page of a new plan holds the audio that waited, so it takes a turn like any
+    other page (`partial_run.new_sound`). Sound that arrives when nothing waits goes in at once, one page of it.
+  - A turn stays with the recording until its page is in (`partial_run.granted`), so that frequent uploads do not use up a
+    day. It does not count while the limit is 0.
 - **The way back is the limit 0, not a revert.** The code before this change does not know `open_pages`. It would end such a run
   with units still open and stop renewing the receipts of their pages.
-- `omi_record_audio_partial_reruns_total` has two new outcomes: `next_page` and `daily_limit`.
+- Roll out with the limit 0 and switch it on afterwards. During a rollout the code before this change may still end a run
+  with a page open; the next upload repairs that.
+- `omi_record_audio_partial_reruns_total` has two new outcomes: `next_page` and `daily_limit`. `receipt_expired` is now
+  counted as soon as one open page has lost its receipt, also while others still have theirs. The alert
+  `omi-record-partial-receipt-expired` reads it ([runbook](../../runbooks/record-partial-lost-receipt.md)). It needs the
+  metric on the keep list of `cloud_run_gmp_backend_integration.yaml`, which the follow-up of the late-part rule adds.

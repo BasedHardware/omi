@@ -110,9 +110,13 @@ async def wait_for_pages(store, pending, run, ledgers, now, outcome):
     for content, ledger in ledgers.items():
         if ledger and config.receipt_expiring(ledger, now):
             await run_blocking(db_executor, renew_page_receipt, store, pending['owner_id'], content, now)
-    event(outcome, late=run['generation'] > 1)
-    # Without any receipt left nothing here changes by itself.
-    return {'outcome': 'partial'} if any(ledgers.values()) else {'outcome': 'partial', 'page_receipt_expired': True}
+    # A page without its receipt never settles, so neither does the run. The alert omi-record-partial-receipt-expired
+    # reads this outcome, so it goes first.
+    event(outcome if all(ledgers.values()) else 'receipt_expired', late=run['generation'] > 1)
+    if outcome == 'waiting' and not any(ledgers.values()):
+        # Nothing here changes by itself.
+        return {'outcome': 'partial', 'page_receipt_expired': True}
+    return {'outcome': 'partial'}
 
 
 async def admitted_page(store, seed, previous, artifacts):
@@ -196,7 +200,7 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
     )
     coverage = (previous or {}).get('coverage', [])
     open_pages = list((previous or {}).get('open_pages', []))
-    waiting_since = now
+    waiting_since, new_sound, granted = now, True, 0
     if previous:
         # A unit belongs to one page for good. Its page charges it, and a held unit waits there for its release.
         page = await admitted_page(store, seed, previous, artifacts)
@@ -205,8 +209,13 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
             coverage = union([*coverage, *unit_coverage(admitted)])
             if ledger.get('status') != 'completed':
                 open_pages.append(content)
+        else:
+            # The allowance it took is still its own, or frequent uploads would use up the day without a page.
+            granted = previous.get('granted', 0)
         if (previous['page'] + bool(page)) * config.PAGE_UNITS < previous['units']:
             waiting_since = previous.get('waiting_since', pending.get('enqueued_at', now))
+            # Audio that waited behind a page goes on waiting. Only a first page that was about to go in still may.
+            new_sound = not page and previous['page'] == 0 and previous.get('new_sound', False)
 
     def collect():
         try:
@@ -235,6 +244,8 @@ async def prepare_run(store, pending, current, barrier, client, artifacts, units
         'complete': not units and not open_pages,
         'open_pages': open_pages,
         'waiting_since': waiting_since,
+        'new_sound': new_sound,
+        'granted': granted,
         'inventory_changed_at': now,
         'next_inventory_at': now + config.INVENTORY_POLL_SECONDS,
     }
@@ -294,27 +305,46 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     unsettled = {n: found for n, found in zip(open_pages, earlier) if found.get('status') != 'completed'}
     # A new plan without a unit of its own only waits for the open pages it took over.
     planned = run['units'] > run['page'] * config.PAGE_UNITS
+    page_units = min(config.PAGE_UNITS, run['units'] - run['page'] * config.PAGE_UNITS)
     units_behind = run['units'] - (run['page'] + 1) * config.PAGE_UNITS
     next_units = min(config.PAGE_UNITS, units_behind)
     if ledger and ledger.get('status') != 'completed':
         unsettled[content] = ledger
+    owed = 0
     if unsettled and (ledger or not planned):
         # A page that settled as partial waits for a few of its units. The audio behind it need not.
         if units_behind <= 0 or ledger.get('status') not in {'completed', 'partial'}:
             return await wait_for_pages(store, pending, run, unsettled, now, 'waiting')
         if not await run_blocking(db_executor, next_page_allowed, store, pending, next_units, now):
             return await wait_for_pages(store, pending, run, unsettled, now, 'daily_limit')
+    elif unsettled and not (run['page'] == 0 and run.get('new_sound')):
+        # Not admitted yet. After an upload the first page of the new plan holds audio that waited, so it needs a turn like
+        # any other. A page that already has one still stops at a limit of 0.
+        if any(found and found.get('status') != 'partial' for found in unsettled.values()):
+            return await wait_for_pages(store, pending, run, unsettled, now, 'waiting')
+        owed = max(0, page_units - run.get('granted', 0))
+        if not (
+            await run_blocking(db_executor, next_page_allowed, store, pending, owed, now)
+            if owed
+            else config.next_page_daily_units(now)
+        ):
+            return await wait_for_pages(store, pending, run, unsettled, now, 'daily_limit')
     refusal = await run_blocking(db_executor, continuation_refusal, store, pending)
     if refusal:
         event(refusal, late=run['generation'] > 1)
         return {'outcome': 'partial'}
+    if owed:
+        granted = {**run, 'granted': page_units}
+        changed = await run_blocking(
+            db_executor, update_run, store, pending, barrier, run, granted, now=now, next_page_units=owed
+        )
+        event('next_page' if changed else 'state_changed', late=run['generation'] > 1)
+        return {'outcome': 'partial'}
     if planned and not ledger:
         # The content ledger expires before the units it admitted. Admission would refuse those units again,
         # but only after every manifest of the page was staged, so look before staging.
-        count = min(config.PAGE_UNITS, run['units'] - run['page'] * config.PAGE_UNITS)
-        if await run_blocking(db_executor, page_admitted, store, content, count):
-            event('receipt_expired', late=run['generation'] > 1)
-            return {'outcome': 'partial', 'page_receipt_expired': True}
+        if await run_blocking(db_executor, page_admitted, store, content, page_units):
+            return await wait_for_pages(store, pending, run, {**unsettled, content: {}}, now, 'waiting')
     seed = seed_for(pending)
     plan = await run_blocking(storage_executor, artifacts.load_record_plan, seed, run['plan_uri'])
     if digest(plan) != run['plan_digest'] or plan['fingerprint'] != run['fingerprint']:
@@ -330,6 +360,7 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
             # An open page is covered too: no later plan may take its units again.
             'coverage': union([*run['coverage'], *unit_coverage(units)]),
             'open_pages': list(unsettled),
+            'granted': next_units if unsettled else 0,
             'complete': units_behind <= 0,
             'next_inventory_at': now + config.INVENTORY_POLL_SECONDS,
         }

@@ -937,6 +937,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(max_over_time(omi_record_audio_partial_reruns_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",outcome=\"receipt_expired\"}[30h])) or vector(0)",
+      "file": "alerts/batch-record-dead-letter.json",
+      "issues": [],
+      "metrics": [
+        "omi_record_audio_partial_reruns_total"
+      ],
+      "owner_title": "Partial recording can no longer finish: a page lost its receipt",
+      "owner_uid": "omi-record-partial-receipt-expired",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "max((omi_batch_timeliness_new_oldest_age_seconds{leg=~\"uncommitted|quarantined|assignment_held|projection\"} >= 0) and ignoring(leg) ((max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) == scalar(max(max_over_time(omi_batch_timeliness_observed_at_seconds[20m])))) and (time() - max_over_time(omi_batch_timeliness_observed_at_seconds[20m]) < 1200))) or vector(0)",
       "file": "alerts/batch-timeliness.json",
       "issues": [],
@@ -7699,7 +7712,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 499
+    "query_consumers": 500
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"
