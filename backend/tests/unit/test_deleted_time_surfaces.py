@@ -5,7 +5,7 @@ The builder tests run the real ``service.reconcile`` and ``commit_projection`` (
 
 import asyncio
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -172,8 +172,8 @@ async def test_a_time_set_while_the_builder_works_stops_that_commit(account, mon
     monkeypatch.setattr(service, '_commit', set_first)
     assert await build(account, monkeypatch, 'on') == 'raced'
     assert derived(account.strict) == []
-    monkeypatch.setattr(service, '_commit', commit)
-    await build(account, monkeypatch, 'on', minutes=61)
+    # The next pass knows the time from its start: the same document again is no change.
+    assert await build(account, monkeypatch, 'on', minutes=61) == 'committed'
     assert words(derived(account.strict)) == []
 
 
@@ -282,9 +282,11 @@ def test_the_finish_pass_asks_before_it_sends_and_again_as_it_stores(monkeypatch
         ('on', (0, 990), [(1, 3), (6, 8)]),  # a recording made after the deleted time plays whole
     ],
 )
-def test_playback_leaves_out_exactly_the_deleted_seconds(monkeypatch, mode, deleted, left):
+def test_playback_leaves_out_exactly_the_deleted_seconds(account, monkeypatch, mode, deleted, left):
     monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
-    monkeypatch.setattr(stored, 'scoped_spans', lambda *_a, **_k: (DeletedSpan(*map(float, deleted), 2000.0),))
+    start, end, set_at = (datetime.fromtimestamp(at, timezone.utc) for at in (*deleted, 2000))
+    span = {'start': start, 'end': end, 'set_at': set_at}
+    account.strict.rows[('users', 'u', *PLACE[2:])] = {'version': 1, 'revision': 1, 'spans': [span]}
     audio, card, _ = _v3_fixture(monkeypatch)
     parts = audio.playback_snapshot('u', card)['_v3_playback_parts']
     assert [tuple(span) for part in parts for span in part['intervals']] == left
