@@ -5,9 +5,9 @@
 // text vs RETRIEVAL_QUERY for a search box, L2-normalized on the way out.
 //
 // This lives in main (not the renderer) because the indexer it feeds is a
-// background job that must survive renderer navigation/reloads — same reason as
-// `ipc/memoryCleanup.ts`. The Firebase token only exists in the renderer, so it
-// is relayed in over IPC (see `embeddingService.configureRewindEmbedSession`).
+// background job that must survive renderer navigation/reloads. The Firebase token
+// only exists in the renderer, so it is relayed in over IPC (see
+// `embeddingService.configureRewindEmbedSession`).
 import { net } from 'electron'
 import { EMBED_DIM, EMBED_MODEL, l2Normalize } from './embedVector'
 import { GeminiLane } from '../../shared/geminiAttribution'

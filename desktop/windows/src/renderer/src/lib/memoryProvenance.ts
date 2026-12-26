@@ -1,6 +1,8 @@
 import type { Memory } from '../hooks/useMemories'
-import { APP_INDEX_TAG } from './memoryCleanup'
 import { SCREEN_TAG } from './screenTag'
+
+// Tag on notes that early versions made from the list of installed apps.
+export const APP_INDEX_TAG = 'omi-app-index'
 
 export type MemorySource =
   'screen' | 'file-index' | 'gmail' | 'sticky-notes' | 'manual' | 'conversation' | 'app' | 'unknown'

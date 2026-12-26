@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Removed the clean-up of old app and file notes: it picked by wording and could pick real memories. You can still select and delete memories yourself on the Memories page."
+  ]
+}

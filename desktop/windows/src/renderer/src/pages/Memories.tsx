@@ -9,7 +9,6 @@ import { capGraph, DEFAULT_NODE_CAP } from '../lib/graphDisplay'
 import { useMemoryGraph } from '../hooks/useMemoryGraph'
 import { toast } from '../lib/toast'
 import { fetchAllMemories, deleteMemoriesPaced } from '../lib/memoriesBulk'
-import { isAppIndexMemory } from '../lib/memoryCleanup'
 import {
   categoryOf,
   filterMemories,
@@ -351,22 +350,36 @@ export function Memories(): React.JSX.Element {
       return n
     })
   const selectAllFiltered = (): void => setSelected(new Set(manageFiltered.map((m) => m.id)))
-  const selectJunk = (): void =>
-    setSelected(new Set(manageSource.filter(isAppIndexMemory).map((m) => m.id)))
   const clearSel = (): void => setSelected(new Set())
 
   const deleteSelected = async (): Promise<void> => {
-    const ids = [...selected]
-    if (ids.length === 0 || deleting) return
+    if (selected.size === 0 || deleting) return
     if (
       !window.confirm(
-        `Delete ${ids.length} selected memories? The server allows ~60 deletes/hour, so this pauses when the limit is hit (you can stop and resume anytime). This cannot be undone.`
+        `Delete ${selected.size} selected memories? The server allows ~60 deletes/hour, so this pauses when the limit is hit (you can stop and resume anytime). This cannot be undone.`
       )
     )
       return
     setDeleting(true)
     stopRef.stop = false
     setTally({ deleted: 0, failed: 0 })
+    // Another device may have rewritten a memory since this list was loaded. Look again
+    // and delete only what still reads the way the person saw it.
+    let fresh: Memory[]
+    try {
+      fresh = await fetchAllMemories()
+    } catch (e) {
+      toast('Nothing was deleted', { tone: 'error', body: (e as Error).message })
+      setDeleting(false)
+      return
+    }
+    const seen = new Map(manageSource.map((m) => [m.id, m.content]))
+    const ids = fresh
+      .filter((m) => selected.has(m.id) && m.content === seen.get(m.id))
+      .map((m) => m.id)
+    const stayed = selected.size - ids.length
+    setAll(fresh)
+    setSelected(new Set(ids))
     const res = await deleteMemoriesPaced(
       ids,
       (id, ok, t) => {
@@ -387,7 +400,9 @@ export function Memories(): React.JSX.Element {
       tone: res.failed ? 'warn' : 'success',
       body: res.failed
         ? `${res.failed} failed${res.firstError ? ` — ${res.firstError}` : ''}.`
-        : undefined
+        : stayed
+          ? `${stayed} had changed or were already gone.`
+          : undefined
     })
     await refresh()
   }
@@ -460,13 +475,6 @@ export function Memories(): React.JSX.Element {
             placeholder="Filter by text (e.g. local projects include)…"
             className="input-field max-w-xs flex-1 py-1.5 text-sm"
           />
-          <button
-            onClick={selectJunk}
-            className="btn-ghost px-3 py-1.5 text-sm"
-            disabled={deleting}
-          >
-            Select file-index junk
-          </button>
           <button
             onClick={selectAllFiltered}
             className="btn-ghost px-3 py-1.5 text-sm"

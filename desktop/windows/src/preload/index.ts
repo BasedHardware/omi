@@ -321,18 +321,6 @@ const omi: OmiBridgeApi = {
   // waiting for a natural context switch.
   focusAnalyzeNow: () =>
     ipcRenderer.invoke('focus:analyzeNow') as Promise<{ ok: boolean; reason?: string }>,
-  memoriesBulkDelete: (args: { token: string; ids: string[] }) =>
-    ipcRenderer.invoke('memories:bulkDelete', args),
-  onMemoriesDeleteProgress: (
-    cb: (p: { deleted: number; failed: number; total: number; done: boolean }) => void
-  ) => {
-    const listener = (
-      _e: Electron.IpcRendererEvent,
-      p: { deleted: number; failed: number; total: number; done: boolean }
-    ): void => cb(p)
-    ipcRenderer.on('memories:deleteProgress', listener)
-    return () => ipcRenderer.removeListener('memories:deleteProgress', listener)
-  },
   rewindFrames: (from: number, to: number) => ipcRenderer.invoke('rewind:frames', from, to),
   rewindFramesSampled: (from: number, to: number) =>
     ipcRenderer.invoke('rewind:framesSampled', from, to),

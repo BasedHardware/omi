@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Download, Upload, Wrench, FolderSearch, Network, RotateCcw } from 'lucide-react'
-import { auth } from '../../../lib/firebase'
+import { Download, Upload, FolderSearch, Network, RotateCcw } from 'lucide-react'
 import { toast } from '../../../lib/toast'
 import { type MemorySource } from '../../../lib/memoryExtract'
 import {
@@ -10,12 +9,6 @@ import {
 } from '../../../lib/pasteImport'
 import { toastImportTally } from '../../../lib/importToast'
 import { buildLocalGraph } from '../../../lib/kgSynthesis'
-import {
-  summarizeMemories,
-  stillAppIndexIds,
-  type MemoryBreakdown
-} from '../../../lib/memoryCleanup'
-import { fetchAllMemories } from '../../../lib/memoriesBulk'
 import { runMemoryExport } from '../../../lib/memoryExport'
 import { useMemories } from '../../../hooks/useMemories'
 import { resetOnboarding } from '../../../lib/preferences'
@@ -158,87 +151,6 @@ export function AdvancedTab(): React.JSX.Element {
     }
   }
 
-  // --- Memory maintenance ---
-  const [memBreakdown, setMemBreakdown] = useState<MemoryBreakdown | null>(null)
-  const [memAuditing, setMemAuditing] = useState(false)
-  const [memDeleting, setMemDeleting] = useState(false)
-  const [memDeleteProgress, setMemDeleteProgress] = useState<string | null>(null)
-
-  const auditMemories = async (): Promise<void> => {
-    if (memAuditing || memDeleting) return
-    setMemAuditing(true)
-    try {
-      setMemBreakdown(summarizeMemories(await fetchAllMemories()))
-    } catch (e) {
-      toast('Could not load memories', { tone: 'error', body: (e as Error).message })
-    } finally {
-      setMemAuditing(false)
-    }
-  }
-
-  const deleteAppIndexMemories = async (): Promise<void> => {
-    const shown = memBreakdown?.appIndex ?? []
-    if (shown.length === 0 || memDeleting) return
-    if (
-      !window.confirm(
-        `Permanently delete the ${shown.length} app/file memories in the list? This cannot be undone.`
-      )
-    )
-      return
-    setMemDeleting(true)
-    setMemDeleteProgress(null)
-
-    // A note may have been changed on another device since Analyze, so look again and
-    // delete only what is still the note the person saw.
-    let ids: string[]
-    let token: string | undefined
-    try {
-      ids = stillAppIndexIds(shown, await fetchAllMemories())
-      token = await auth.currentUser?.getIdToken(true)
-    } catch (e) {
-      toast('Nothing was deleted', { tone: 'error', body: (e as Error).message })
-      setMemDeleting(false)
-      return
-    }
-    if (!token) {
-      toast('Sign in required to delete memories', { tone: 'warn' })
-      setMemDeleting(false)
-      return
-    }
-    const changed = shown.length - ids.length
-    if (ids.length === 0) {
-      toast('Nothing was deleted', { body: 'These memories changed since you analyzed them.' })
-      setMemDeleting(false)
-      await auditMemories()
-      return
-    }
-
-    // Main-process bulk delete via DELETE /v3/memories/batch: one gate hold per
-    // 100-id chunk instead of N single deletes colliding on the account-wide
-    // destructive-operation gate (409) and the 60/hour single-delete limiter.
-    const offProgress = window.omi.onMemoriesDeleteProgress((p) =>
-      setMemDeleteProgress(`${p.deleted}/${ids.length}`)
-    )
-    try {
-      const result = await window.omi.memoriesBulkDelete({ token, ids })
-      toast(`Deleted ${result.deleted} of ${ids.length} memories`, {
-        tone: result.failed ? 'warn' : 'success',
-        body: result.failed
-          ? `${result.failed} failed${result.firstError ? ` — ${result.firstError}` : ''}. Analyze again to retry.`
-          : changed
-            ? `${changed} changed since you analyzed them and stayed.`
-            : undefined
-      })
-    } catch (e) {
-      toast('Delete failed', { tone: 'error', body: (e as Error).message })
-    } finally {
-      offProgress()
-      setMemDeleting(false)
-    }
-    await refresh()
-    await auditMemories()
-  }
-
   const replayOnboarding = (): void => {
     resetOnboarding()
     window.location.reload()
@@ -360,65 +272,6 @@ export function AdvancedTab(): React.JSX.Element {
               {exporting ? 'Exporting…' : 'Export to Notion'}
             </button>
           </div>
-        </div>
-      </SettingRow>
-
-      <SettingRow
-        icon={Wrench}
-        title="Memory maintenance"
-        subtitle="Find and remove notes that old versions made from your apps and files. Only the listed notes are deleted, everything else stays. Analyze is read-only."
-        keywords="maintenance cleanup delete app file index memories audit"
-      >
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <button
-              onClick={auditMemories}
-              disabled={memAuditing || memDeleting}
-              className="btn-ghost disabled:opacity-40"
-            >
-              {memAuditing ? 'Analyzing…' : 'Analyze memories'}
-            </button>
-            {memBreakdown && memBreakdown.appIndex.length > 0 && (
-              <button
-                onClick={deleteAppIndexMemories}
-                disabled={memDeleting || memAuditing}
-                className="btn-primary px-4 py-2 disabled:opacity-40"
-              >
-                {memDeleting
-                  ? `Deleting ${memDeleteProgress ?? ''}…`
-                  : `Delete ${memBreakdown.appIndex.length} app/file memories`}
-              </button>
-            )}
-          </div>
-          {memBreakdown && (
-            <div className="glass-subtle rounded-lg px-4 py-3 text-sm text-text-tertiary">
-              <p className="mb-2 text-text-secondary">
-                {memBreakdown.total} total memories ·{' '}
-                <span className="text-text-primary">{memBreakdown.appIndex.length}</span> app/file
-                notes to delete
-              </p>
-              {memBreakdown.appIndex.length > 0 && (
-                <ul className="mb-3 max-h-32 overflow-y-auto">
-                  {memBreakdown.appIndex.map((m) => (
-                    <li key={m.id} className="py-0.5">
-                      • {m.content}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <p className="mb-1 text-text-secondary">{memBreakdown.keptCount} stay, by tag:</p>
-              <ul className="max-h-40 overflow-y-auto">
-                {memBreakdown.keptGroups.map((g) => (
-                  <li key={g.key} className="py-0.5">
-                    <span className="text-text-primary">{g.count}</span> — {g.key}
-                    {g.samples[0] ? (
-                      <span className="opacity-60"> · e.g. “{g.samples[0]}”</span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </div>
       </SettingRow>
 

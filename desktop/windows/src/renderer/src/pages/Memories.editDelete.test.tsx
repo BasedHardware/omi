@@ -73,10 +73,16 @@ vi.mock('../hooks/useMemoryGraph', () => ({
 
 vi.mock('../lib/toast', () => ({ toast: vi.fn() }))
 // memoriesBulk (pulled in for manage mode) imports the axios client at module
-// load; stub it so the import doesn't touch the network. Manage mode isn't
-// exercised here, so the methods are never called.
+// load; stub it so the import doesn't touch the network.
+const apiGet = vi.fn()
+const apiDelete = vi.fn()
 vi.mock('../lib/apiClient', () => ({
-  omiApi: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }
+  omiApi: {
+    get: (...args: unknown[]) => apiGet(...args),
+    post: vi.fn(),
+    patch: vi.fn(),
+    delete: (...args: unknown[]) => apiDelete(...args)
+  }
 }))
 
 const mem = (id: string, content: string): Memory => ({
@@ -176,5 +182,46 @@ describe('Memories — a delete commits at most once (FIX 2)', () => {
 
     await waitFor(() => expect(deleteMemory).toHaveBeenCalledWith('a'))
     expect(deleteMemory.mock.calls.filter((c) => c[0] === 'a')).toHaveLength(1)
+  })
+})
+
+describe('Memories — Delete selected', () => {
+  const serve = (list: Memory[]): void => {
+    apiGet.mockImplementation(async (_path: string, o?: { params?: { offset?: number } }) => ({
+      data: o?.params?.offset ? [] : list
+    }))
+  }
+
+  const selectAll = async (count: number): Promise<HTMLElement> => {
+    await renderPage()
+    fireEvent.click(screen.getByText('Select'))
+    fireEvent.click(await screen.findByText(`Select all (${count})`))
+    return screen.findByText(`Delete selected (${count})`)
+  }
+
+  beforeEach(() => {
+    apiGet.mockReset()
+    apiDelete.mockReset().mockResolvedValue({})
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+  })
+
+  it('leaves a memory alone that was rewritten elsewhere since the list was opened', async () => {
+    serve([mem('a', 'Old text'), mem('b', 'Memory B')])
+    const button = await selectAll(2)
+    serve([mem('a', 'New text from the phone'), mem('b', 'Memory B')])
+    fireEvent.click(button)
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+    expect(apiDelete.mock.calls.map((c) => c[0])).toEqual(['/v3/memories/b'])
+    expect(screen.getByText('New text from the phone')).toBeTruthy()
+  })
+
+  it('deletes nothing when the list cannot be loaded again', async () => {
+    serve([mem('a', 'Memory A')])
+    const button = await selectAll(1)
+    apiGet.mockReset().mockRejectedValue(new Error('offline'))
+    fireEvent.click(button)
+    await waitFor(() => expect(apiGet).toHaveBeenCalled())
+    await waitFor(() => expect(button.closest('button')?.disabled).toBe(false))
+    expect(apiDelete).not.toHaveBeenCalled()
   })
 })

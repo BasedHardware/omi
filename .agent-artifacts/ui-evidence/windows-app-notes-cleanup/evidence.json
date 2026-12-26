@@ -2,9 +2,9 @@
   "version": 1,
   "images": [
     {
-      "file": "001-desktop-windows-memory-maintenance.png",
+      "file": "001-desktop-windows-memories-select.png",
       "platform": "desktop-windows",
-      "description": "Memory maintenance in Settings > Advanced after Analyze, with invented memories, rendered in an isolated Electron window on macOS with a stubbed API.",
+      "description": "Memories page in Select mode without the old file-index button, with invented memories, rendered in an isolated Electron window on macOS with a stubbed API.",
       "captured_by": "agent",
       "source": "visual-audit"
     }
