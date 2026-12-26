@@ -154,6 +154,22 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  for (final (language, exception) in const [
+    ('ja', '自分で書いた、または編集した記憶は残ります。'),
+    ('ar', 'تبقى الذكريات التي كتبتها أو عدّلتها.'),
+  ]) {
+    testWidgets('$language keeps memories you wrote or edited for one or several conversations', (tester) async {
+      tester.platformDispatcher.localesTestValue = [Locale(language)];
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+      await pumpRow(tester);
+      final context = tester.element(card);
+      final first = provider.conversations.single;
+      final second = ServerConversation(id: 'b', createdAt: first.createdAt, structured: Structured('Second', ''));
+      expect(conversationDeleteMessage(context, [first]), contains(exception));
+      expect(conversationDeleteMessage(context, [first, second]), contains(exception));
+    });
+  }
+
   testWidgets('a mixed selection always warns even after a cloud opt-out', (tester) async {
     SharedPreferencesUtil().showCloudConversationDeleteConfirmation = false;
     await pumpRow(tester);

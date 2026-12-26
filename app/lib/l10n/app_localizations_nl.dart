@@ -39,7 +39,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Ook de bijbehorende taken, audio en herinneringen worden verwijderd. Herinneringen die je hebt geschreven of bewerkt, blijven bewaard.';
+      'Ook bijbehorende taken, audio en herinneringen worden gewist. Zelf geschreven of bewerkte herinneringen blijven.';
 
   @override
   String get confirm => 'Bevestigen';
@@ -10055,7 +10055,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Ook de bijbehorende taken, audio en herinneringen worden verwijderd. Herinneringen die je hebt geschreven of bewerkt, blijven bewaard.';
+      'Ook bijbehorende taken, audio en herinneringen worden gewist. Zelf geschreven of bewerkte herinneringen blijven.';
 
   @override
   String conversationsDeletedCount(int count) {

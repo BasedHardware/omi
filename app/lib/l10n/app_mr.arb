@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "क्लाउडमधील प्रती तुमच्या खात्यातून आणि सिंक केलेल्या सर्व डिव्हाइसवरून हटवल्या जातील. पूर्ववत करण्याची वेळ संपल्यावर त्या कायमच्या हटवल्या जातील.",
-    "deleteConversationMessage": "संबंधित कामे, ऑडिओ आणि स्मृतीही हटवल्या जातील. तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती तशाच राहतील.",
+    "deleteConversationMessage": "संबंधित कामे, ऑडिओ आणि स्मृतीही हटवल्या जातील. तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती राहतील.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "तुमचे जतन न केलेले बदल गमावले जातील.",
     "pause": "थांबवा",
     "deleteConversationsTitle": "{count, plural, =1{1 संभाषण हटवायचे?} other{{count} संभाषणे हटवायची?}}",
-    "deleteConversationsMessage": "संबंधित कामे, ऑडिओ आणि स्मृतीही हटवल्या जातील. तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती तशाच राहतील.",
+    "deleteConversationsMessage": "संबंधित कामे, ऑडिओ आणि स्मृतीही हटवल्या जातील. तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती राहतील.",
     "conversationsDeletedCount": "{count, plural, =1{1 संभाषण हटवले} other{{count} संभाषणे हटवली}}",
     "conversationsMovedCount": "{count, plural, =1{1 संभाषण हलवले} other{{count} संभाषणे हलवली}}",
     "failedToMoveConversations": "संभाषणे हलवता आली नाहीत",

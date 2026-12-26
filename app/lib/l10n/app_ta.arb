@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "உங்கள் கணக்கிலிருந்தும் ஒத்திசைக்கப்பட்ட எல்லாச் சாதனங்களிலிருந்தும் கிளவுட் நகல்கள் நீக்கப்படும். நீக்கத்தை ரத்துசெய்யும் நேரம் முடிந்ததும் அவற்றை மீட்டெடுக்க முடியாது.",
-    "deleteConversationMessage": "பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.",
+    "deleteConversationMessage": "தொடர்புடைய பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "சேமிக்கப்படாத உங்கள் மாற்றங்கள் இழக்கப்படும்.",
     "pause": "இடைநிறுத்து",
     "deleteConversationsTitle": "{count, plural, =1{1 உரையாடலை நீக்கவா?} other{{count} உரையாடல்களை நீக்கவா?}}",
-    "deleteConversationsMessage": "பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.",
+    "deleteConversationsMessage": "தொடர்புடைய பணிகள், ஒலிப்பதிவுகள், நினைவுகளும் நீக்கப்படும். நீங்கள் எழுதிய அல்லது திருத்திய நினைவுகள் இருக்கும்.",
     "conversationsDeletedCount": "{count, plural, =1{1 உரையாடல் நீக்கப்பட்டது} other{{count} உரையாடல்கள் நீக்கப்பட்டன}}",
     "conversationsMovedCount": "{count, plural, =1{1 உரையாடல் நகர்த்தப்பட்டது} other{{count} உரையாடல்கள் நகர்த்தப்பட்டன}}",
     "failedToMoveConversations": "உரையாடல்களை நகர்த்த முடியவில்லை",

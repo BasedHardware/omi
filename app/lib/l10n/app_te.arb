@@ -25,7 +25,7 @@
         "description": "Title for delete confirmation dialog"
     },
     "conversationDeleteCloudWarning": "మీ ఖాతా మరియు సింక్ చేసిన అన్ని పరికరాల నుంచి క్లౌడ్ కాపీలు తొలగించబడతాయి. రద్దు చేసే సమయం ముగిశాక వాటిని తిరిగి పొందలేరు.",
-    "deleteConversationMessage": "సంబంధిత పనులు, ఆడియో, జ్ఞాపకాలు కూడా తొలగించబడతాయి. మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు అలాగే ఉంటాయి.",
+    "deleteConversationMessage": "సంబంధిత పనులు, ఆడియో, జ్ఞాపకాలు కూడా తొలగించబడతాయి. మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు ఉంటాయి.",
     "@deleteConversationMessage": {
         "description": "Message for delete confirmation dialog"
     },
@@ -10554,7 +10554,7 @@
     "discardChangesMessage": "మీరు సేవ్ చేయని మార్పులు కోల్పోతారు.",
     "pause": "పాజ్",
     "deleteConversationsTitle": "{count, plural, =1{1 సంభాషణను తొలగించాలా?} other{{count} సంభాషణలను తొలగించాలా?}}",
-    "deleteConversationsMessage": "సంబంధిత పనులు, ఆడియో, జ్ఞాపకాలు కూడా తొలగించబడతాయి. మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు అలాగే ఉంటాయి.",
+    "deleteConversationsMessage": "సంబంధిత పనులు, ఆడియో, జ్ఞాపకాలు కూడా తొలగించబడతాయి. మీరు రాసిన లేదా సవరించిన జ్ఞాపకాలు ఉంటాయి.",
     "conversationsDeletedCount": "{count, plural, =1{1 సంభాషణ తొలగించబడింది} other{{count} సంభాషణలు తొలగించబడ్డాయి}}",
     "conversationsMovedCount": "{count, plural, =1{1 సంభాషణ తరలించబడింది} other{{count} సంభాషణలు తరలించబడ్డాయి}}",
     "failedToMoveConversations": "సంభాషణలను తరలించలేకపోయాము",

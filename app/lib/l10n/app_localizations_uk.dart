@@ -39,7 +39,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'Пов’язані завдання, аудіозаписи й спогади також буде видалено. Спогади, які ви написали або відредагували, залишаться.';
+      'Пов’язані завдання, аудіо й спогади буде видалено. Написані чи змінені вами спогади залишаться.';
 
   @override
   String get confirm => 'Підтвердити';
@@ -10053,7 +10053,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'Пов’язані завдання, аудіозаписи й спогади також буде видалено. Спогади, які ви написали або відредагували, залишаться.';
+      'Пов’язані завдання, аудіо й спогади буде видалено. Написані чи змінені вами спогади залишаться.';
 
   @override
   String conversationsDeletedCount(int count) {

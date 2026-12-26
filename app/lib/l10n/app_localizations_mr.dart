@@ -39,7 +39,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get deleteConversationMessage =>
-      'संबंधित कामे, ऑडिओ आणि स्मृतीही हटवल्या जातील. तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती तशाच राहतील.';
+      'संबंधित कामे, ऑडिओ आणि स्मृतीही हटवल्या जातील. तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती राहतील.';
 
   @override
   String get confirm => 'पुष्टी करा';
@@ -10040,7 +10040,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get deleteConversationsMessage =>
-      'संबंधित कामे, ऑडिओ आणि स्मृतीही हटवल्या जातील. तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती तशाच राहतील.';
+      'संबंधित कामे, ऑडिओ आणि स्मृतीही हटवल्या जातील. तुम्ही लिहिलेल्या किंवा संपादित केलेल्या स्मृती राहतील.';
 
   @override
   String conversationsDeletedCount(int count) {
