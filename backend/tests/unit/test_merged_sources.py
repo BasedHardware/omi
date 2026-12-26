@@ -1,6 +1,7 @@
 """Erasing a conversation erases the sources that are still its own. One that has moved on stays whole."""
 
 import copy
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
