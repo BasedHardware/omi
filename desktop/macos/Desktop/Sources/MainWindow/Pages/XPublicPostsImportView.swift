@@ -2,6 +2,7 @@ import OmiTheme
 import SwiftUI
 
 /// Type an X name, see which account it is, confirm it, and import its public posts.
+/// There is no X sign-in: the server reads what anyone can see, so private accounts bring in nothing.
 struct XPublicPostsImportView: View {
   let isRunning: Bool
   let onImport: @MainActor (String) -> Void
