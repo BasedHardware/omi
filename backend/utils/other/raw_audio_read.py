@@ -5,6 +5,7 @@ import json
 import threading
 import time
 from bisect import bisect_right
+from collections import Counter
 from datetime import datetime
 from itertools import chain
 from google.api_core.exceptions import NotFound, PreconditionFailed
@@ -43,6 +44,9 @@ from utils.other.audio_raw_read_metrics import (
 )
 from config.refactor_modes import inventory_manifest_body_cache_enabled, raw_live_gapped_packs_enabled
 from config.record_drain import RAW_CAPTURE_NO_MANIFEST, UNCOVERED_RAW_INVALID
+
+# A ``skipped`` reason: readable raw audio left out only because other audio has the same time.
+COVERED_BY_TIME = 'covered_by_time'
 
 _index_lock = threading.Lock()
 _indexes: dict[tuple, tuple[float, list]] = {}
@@ -147,7 +151,7 @@ def list_packs(
             raise TimeoutError('raw capture index budget exhausted')
         metadata = blob.metadata or {}
 
-        def skip(reason, metadata=metadata):
+        def skip(reason, metadata=metadata, blob=blob, source_bucket=source_bucket):
             exclude(reason)
             if skipped is not None:
                 skipped.append(
@@ -157,6 +161,9 @@ def list_packs(
                         'end': metadata.get('capture_end'),
                         'sample_rate': metadata.get('sample_rate'),
                         'pcm_sha256': metadata.get('pcm_sha256'),
+                        'path': blob.name,
+                        'generation': getattr(blob, 'generation', None),
+                        'bucket': source_bucket.name,
                     }
                 )
 
@@ -343,6 +350,32 @@ def _separate_merge_captures(packs, chunks, skipped):
     return remaining
 
 
+def _covered_by_time(packs, raw_chunks):
+    """One entry for each pack that isn't listed whole. Other audio has its time, which doesn't prove the same sound."""
+
+    def listed(items):
+        samples = Counter()
+        for item in items:
+            samples[item.get('bucket'), item['path']] += item['span']['samples']
+        return samples
+
+    stored, visible = listed(packs), listed(raw_chunks)
+    first = {}
+    for pack in packs:
+        first.setdefault((pack.get('bucket'), pack['path']), pack)
+    return [
+        {
+            'reason': COVERED_BY_TIME,
+            'start': pack['timestamp'],
+            'end': pack['raw_end'],
+            'seconds': (stored[key] - visible[key]) / 16000,
+            'run': pack,
+        }
+        for key, pack in first.items()
+        if visible[key] < stored[key]
+    ]
+
+
 def raw_chunks_for_listing(
     bucket,
     uid,
@@ -388,6 +421,8 @@ def raw_chunks_for_listing(
         if skipped is not None and not include_raw:
             packs = _separate_merge_captures(packs, chunks, skipped)
         raw_chunks = packs if include_raw else uncovered_raw_packs(packs, chunks)
+        if skipped is not None and not include_raw:
+            skipped.extend(_covered_by_time(packs, raw_chunks))
         if refusals:
             raise_uncovered_refusals(refusals, chunks)
         if max_count is not None and len(chunks) + len(raw_chunks) > max_count:
