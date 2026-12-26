@@ -148,7 +148,12 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
 
   bool settleManualFinish(ServerConversation row, ServerConversation? result,
       {bool alreadyClosed = false, DateTime? endStoredAt}) {
-    if (!finishFeedbackEnabled || !identical(_finishRow, row)) return false;
+    if (!finishFeedbackEnabled) return false;
+    if (!identical(_finishRow, row)) {
+      // A newer End took its place before the server answered this one: Home still looks for it.
+      if (result == null && endStoredAt != null && _endedAt != null) _lateEnds.add(endStoredAt);
+      return false;
+    }
     final accepted =
         result == null ? alreadyClosed : !result.discarded && result.status != ConversationStatus.in_progress;
     _recordManualEnd(accepted);
@@ -419,7 +424,9 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   /// This phone sent an End, on any screen.
   void noteEnd() {
     _ensureOwner();
-    _endedAt = clock.now();
+    final now = _endedAt = clock.now();
+    // Nothing came for these in an hour: they must not widen every later search.
+    _lateEnds.removeWhere((end) => now.difference(end) > const Duration(hours: 1));
     _firstRecordingReadsLeft = firstRecordingReads;
   }
 
@@ -429,7 +436,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     _lateEnds.clear();
   }
 
-  /// The last live read got no answer. The search waits for the next one instead of using up its reads.
+  /// The last live read had no connection. The search waits for one instead of using up its reads.
   bool _unreachable = false;
 
   /// Takes one of the reads left for the first recording; false when there is none to look for.
@@ -571,9 +578,10 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
       case ApiFailure(:final problem) when problem.kind == ApiProblemKind.notFound:
         // No live endpoint: no conversation in progress to show.
         _live = null;
-      case ApiFailure():
+      case ApiFailure(:final problem):
         // Offline or a server error: keep the last live conversation; the next read decides again.
-        _unreachable = true;
+        // Without a connection the sign-in token cannot be renewed either.
+        _unreachable = problem.kind == ApiProblemKind.transport || problem.kind == ApiProblemKind.authTransient;
         return;
     }
     if (!_sameLive(wasLive, _live)) notifyListeners();

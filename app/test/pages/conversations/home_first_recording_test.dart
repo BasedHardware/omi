@@ -91,6 +91,9 @@ ServerConversation _row(String id,
 class _World {
   List<ServerConversation> rows = [];
   bool offline = false;
+
+  /// Only the live read is refused; the list still answers.
+  ApiProblem? liveProblem;
   Completer<void>? held;
   String uid = 'new-1';
   bool foreground = true;
@@ -98,6 +101,9 @@ class _World {
   /// The server keeps an End whose conversation it does not have yet, at this instant.
   bool storesEnd = false;
   DateTime? storedEndAt;
+
+  /// Holds the server's answer to an End.
+  Completer<void>? heldEnd;
 
   /// Reads of the recent rows only: what Home's tick spends.
   int recentReads = 0;
@@ -120,9 +126,12 @@ class _World {
     uid: () => uid,
     cached: '$uid:1',
     foreground: () => foreground,
-    fetchLive: () async => offline
-        ? const ApiFailure(ApiProblem(ApiProblemKind.transport))
-        : const ApiSuccess(ConversationsLiveRead(v3: true, conversation: null)),
+    fetchLive: () async {
+      final problem = liveProblem ?? (offline ? const ApiProblem(ApiProblemKind.transport) : null);
+      return problem == null
+          ? const ApiSuccess(ConversationsLiveRead(v3: true, conversation: null))
+          : ApiFailure(problem);
+    },
   );
 
   final _messages = MessageProvider();
@@ -139,8 +148,9 @@ class _World {
     localSegmentStore: LocalSegmentStore.disabled(),
     processInProgressOutcome: () async {
       if (!storesEnd) return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
-      storedEndAt = clock.now();
-      return InProgressProcessOutcome(absence: ProcessAbsence.notFound, endStoredAt: storedEndAt);
+      final at = storedEndAt = clock.now();
+      await heldEnd?.future;
+      return InProgressProcessOutcome(absence: ProcessAbsence.notFound, endStoredAt: at);
     },
     externalActions: ProviderCaptureExternalActions(
       conversationProvider: conversations,
@@ -312,6 +322,17 @@ void main() {
       await world.close(tester);
     });
   }
+
+  testWidgets('the server refuses only the live read: the row still comes up', (tester) async {
+    final world = _World()..liveProblem = const ApiProblem(ApiProblemKind.server, statusCode: 500);
+    await world.endInSetup(tester);
+    await world.openHome(tester);
+    await _wait(tester, const Duration(minutes: 1));
+    world.rows = [_row('first')];
+    await _wait(tester, const Duration(seconds: 15));
+    expect(_shown(tester), ['first']);
+    await world.close(tester);
+  });
 
   testWidgets('a person without a recording keeps the sample, and Home reads nothing extra', (tester) async {
     final world = _World();
@@ -490,19 +511,103 @@ void main() {
       });
     }
 
-    testWidgets('no network for 12 minutes: nothing is spent and the row comes up after it', (tester) async {
-      final world = await endOnHome(tester);
-      world
-        ..offline = true
-        ..rows = [closedBy(world.storedEndAt!, 'ended'), ...world.rows];
-      final reads = world.recentReads;
-      await _wait(tester, const Duration(minutes: 12));
-      expect(world.recentReads - reads, lessThanOrEqualTo(1));
-      world.offline = false;
-      await _wait(tester, const Duration(seconds: 30));
-      expect(_shown(tester), contains('ended'));
+    // The first End gets its answer only after the second one was tapped.
+    testWidgets('an End replaced before its answer: its row comes up', (tester) async {
+      final world = _World()
+        ..storesEnd = true
+        ..rows = [_row('older')];
+      await world.openHome(tester);
+      final answer = world.heldEnd = Completer<void>();
+      unawaited(world.capture.forceProcessingCurrentConversation(manualFinish: true));
+      await _wait(tester, const Duration(seconds: 15));
+      final a = world.storedEndAt!;
+      world.heldEnd = null;
+      await world.capture.forceProcessingCurrentConversation(manualFinish: true);
+      await _wait(tester, const Duration(seconds: 5));
+      final b = world.storedEndAt!;
+      expect(b, isNot(a));
+      answer.complete();
+      world.rows = [closedBy(b, 'B', length: const Duration(seconds: 10)), ...world.rows];
+      await _wait(tester, const Duration(minutes: 3));
+      expect(_shown(tester), contains('B'));
+
+      world.rows = [closedBy(a, 'A'), ...world.rows];
+      await _wait(tester, const Duration(seconds: 15));
+      expect(_shown(tester), contains('A'));
       await world.close(tester);
     });
+
+    testWidgets('the look-back counts from the earliest End still missing', (tester) async {
+      final world = await endOnHome(tester);
+      final a = world.storedEndAt!;
+      for (var i = 0; i < 3; i++) {
+        await _wait(tester, const Duration(minutes: 8));
+        await world.capture.forceProcessingCurrentConversation(manualFinish: true);
+        world.rows = [closedBy(world.storedEndAt!, 'n$i'), ...world.rows];
+      }
+      await _wait(tester, const Duration(minutes: 1));
+      expect(_shown(tester), contains('n2'));
+
+      world.rows = [closedBy(a, 'A', length: const Duration(hours: 2)), ...world.rows];
+      await _wait(tester, const Duration(seconds: 15));
+      expect(world.conversations.conversations.map((c) => c.id), contains('A'));
+      await world.close(tester);
+    });
+
+    testWidgets('an End that never gets a conversation stops costing reads after an hour', (tester) async {
+      final world = await endOnHome(tester);
+      final costs = <int>[];
+      for (var i = 0; i < 12; i++) {
+        final reads = world.recentReads;
+        await world.capture.forceProcessingCurrentConversation(manualFinish: true);
+        world.rows = [closedBy(world.storedEndAt!, 'n$i'), ...world.rows];
+        await _wait(tester, const Duration(minutes: 8));
+        costs.add(world.recentReads - reads);
+      }
+      expect(costs.first, greaterThan(25), reason: 'still looked for');
+      expect(costs.skip(8), everyElement(lessThanOrEqualTo(2)));
+      await world.close(tester);
+    });
+
+    for (final late in [false, true]) {
+      testWidgets('several Ends, then another account (last End ${late ? 'late' : 'still finishing'}): none is kept',
+          (tester) async {
+        final world = await endOnHome(tester);
+        for (var i = 0; i < 2; i++) {
+          await world.capture.forceProcessingCurrentConversation(manualFinish: true);
+          await _wait(tester, const Duration(seconds: 40));
+        }
+        if (late) await _wait(tester, const Duration(minutes: 2));
+        expect(world.v3.awaitsLateEnd(const []), isTrue);
+
+        world.uid = SharedPreferencesUtil().uid = 'new-2';
+        final reads = world.recentReads;
+        await _wait(tester, const Duration(minutes: 15));
+        expect(world.v3.awaitsLateEnd(const []), isFalse);
+        expect(world.recentReads, reads);
+        await world.close(tester);
+      });
+    }
+
+    for (final problem in [ApiProblemKind.transport, ApiProblemKind.authTransient]) {
+      testWidgets('no network for 12 minutes (${problem.name}): nothing is spent and the row comes up after it',
+          (tester) async {
+        final world = await endOnHome(tester);
+        world
+          ..offline = true
+          ..liveProblem = ApiProblem(problem)
+          ..rows = [closedBy(world.storedEndAt!, 'ended'), ...world.rows];
+        final reads = world.recentReads;
+        await _wait(tester, const Duration(minutes: 12));
+        expect(world.recentReads - reads, lessThanOrEqualTo(1));
+        world
+          ..offline = false
+          ..liveProblem = null;
+        await _wait(tester, const Duration(seconds: 30));
+        expect(_shown(tester), contains('ended'));
+        await world.close(tester);
+      });
+    }
 
     testWidgets('never listed: Home stops after a fixed number of reads', (tester) async {
       final world = await endOnHome(tester);
