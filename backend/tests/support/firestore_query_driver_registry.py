@@ -72,6 +72,7 @@ from utils.memory.index_window_cursor import (
     encode_cursor as encode_memory_window_cursor,
     query_scope as memory_window_scope,
 )
+from database.conversation_markers import McpReadBudget
 from database.folders import FirestoreFolders
 from database.action_items import FirestoreActionItems
 from database.goals import FirestoreGoals
@@ -1800,9 +1801,27 @@ _add(
         },
     )
 )
+
+
+def _slow_mcp_list_budget() -> McpReadBudget:
+    now = 0.0
+    budget = McpReadBudget(deadline_monotonic=24.0, clock=lambda: now, track_list=True)
+    budget.start_visibility_check()
+    budget.remember_projection(UID, 'card', {'card', 'recording', 'neighbor'}, set())
+    now = 8.0
+    return budget
+
+
+_add(
+    DriverEntry(
+        'database.conversation_markers.McpReadBudget.newly_hidden',
+        base={'self': _slow_mcp_list_budget(), 'uid': UID, 'shown': {'card'}},
+    )
+)
 _add(
     DriverEntry(
         'database.conversation_markers.deleted_ids',
+        domains={'card_prefilter': [False, True]},
         base={'uid': UID, 'ids': [f'card-{i}' for i in range(12)]},
         neutrals={
             'timeout_limit': (2.0, 'per-attempt timeout only; same query'),
