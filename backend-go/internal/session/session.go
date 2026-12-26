@@ -116,6 +116,7 @@ type Chunk struct {
 
 // Session tracks the publication state of a group of captured chunks.
 type Session struct {
+	Released            bool // Unpublished audio returned to work by a paid release.
 	UID                 string
 	ID                  string
 	ConversationID      string
@@ -225,6 +226,8 @@ var (
 	// ErrInitializeAbsent is a missing binding with no trace of a write. Once the
 	// earlier transaction has expired, the write either never landed or was deleted.
 	ErrInitializeAbsent = fmt.Errorf("%w: no write found", ErrMissingBinding)
+	// ErrReleaseReview keeps a paid upload parked pending a fresh check.
+	ErrReleaseReview = errors.New("session: release needs review")
 	// ErrInitializeRefused means the writer rejected initialization before commit.
 	ErrInitializeRefused = errors.New("session: initialization refused before commit")
 )

@@ -32,6 +32,15 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 	if err := a.Err(); err != nil {
 		return err
 	}
+	if handle == "" {
+		if ok, err := s.checkRelease(ctx, a, key, ""); !ok || err != nil {
+			return err
+		}
+	}
+	return s.checkBindings(ctx, a, key, handle)
+}
+
+func (s *Store) checkBindings(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
 	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
 	defer cancel()
 	query, arg := chunkBindingSQL, string(key)

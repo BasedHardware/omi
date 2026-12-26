@@ -96,7 +96,7 @@ def defer_batch_purges(uid: str) -> Iterator[List[str]]:
 
 
 def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
-    """Keep the start bound for lost device matches, without copying donor IDs or content."""
+    """Keep time bounds for lost device matches, without copying donor IDs or content."""
     marker = {
         'conversation_id': conversation_id,
         'deleted_at': now,
@@ -108,6 +108,8 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     external = row.get('external_data')
     if row.get('sync_merged_from') or (isinstance(external, dict) and external.get('merge_metadata')):
         marker['has_merged_sources'] = True
+    elif isinstance(row.get('finished_at'), datetime):
+        marker['finished_at'] = row['finished_at']
     return marker
 
 

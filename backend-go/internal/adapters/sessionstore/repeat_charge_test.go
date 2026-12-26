@@ -111,7 +111,7 @@ func TestUnprovenFilesCountOnceInAdmissionMonth(t *testing.T) {
 	}
 }
 
-func TestRecordingReadFailureOnlyCountsAfterADay(t *testing.T) {
+func TestRecordingReadFailureStaysPendingAfterADay(t *testing.T) {
 	f := newCoverFixture(t)
 	settlePhone(t, f, freshPhone)
 	f.exec(twoHours)
@@ -121,7 +121,7 @@ func TestRecordingReadFailureOnlyCountsAfterADay(t *testing.T) {
 	}
 	f.exec(nextMinute)
 	f.exec(`UPDATE session_chunks SET settled_at=statement_timestamp()-interval '24 hours'`)
-	if got := speechOf(t, f.Store, "owner"); got != 30 || f.one(dueCount) != 0 {
+	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(dueCount) != 1 {
 		t.Fatalf("expired proof charged %v", got)
 	}
 }
@@ -225,6 +225,21 @@ func TestReplayedVendorSpeechAndRepeatedSettlementShareOneDecision(t *testing.T)
 		t.Fatal(err)
 	}
 	if got := speechOf(t, f.Store, "owner"); got != 30 || f.one(dueCount) != 0 {
+		t.Fatalf("retry charged %v", got)
+	}
+}
+
+func TestCrowdedComparisonNeverChargesAfterGrace(t *testing.T) {
+	f := newCoverFixture(t)
+	f.crowd(100, recordedReads)
+	f.conversation("match", recording(999, span{1000, 1040}))
+	settlePhone(t, f, freshPhone)
+	f.exec("UPDATE session_chunks SET settled_at=now()-interval '25 hours'")
+	if got := speechOf(t, f.Store, "owner"); got != 0 {
+		t.Fatalf("incomplete check charged %v", got)
+	}
+	f.exec(nextMinute)
+	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(monthlyReserved) != 0 || f.one(dueCount) != 0 {
 		t.Fatalf("retry charged %v", got)
 	}
 }

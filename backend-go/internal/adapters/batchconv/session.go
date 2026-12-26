@@ -107,6 +107,9 @@ func (s SessionWriter) Initialize(ctx context.Context, a queue.Admitting, row se
 		if fenceErr := s.journal(tx, row, path); fenceErr != nil {
 			return fenceErr
 		}
+		if reviewErr := checkReleased(tx, row); reviewErr != nil {
+			return reviewErr
+		}
 		if deletionErr := s.checkNeverDeleted(tx, path, row); deletionErr != nil {
 			return deletionErr
 		}

@@ -31,15 +31,14 @@ func (s *Store) takeRecordingRead(ctx context.Context, uid string) error {
 
 type dueFile struct {
 	coveredChunk
-	settled                 time.Time
-	period                  string
-	pastGrace, expiredProof bool
+	settled   time.Time
+	period    string
+	pastGrace bool
 }
 
 const dueSQL = `SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),c.metadata->>'client_device_id',
- c.settled_at,c.metadata->>'free_period',c.settled_at<=statement_timestamp()-interval '2 hours',
- c.settled_at<=statement_timestamp()-interval '24 hours'
+ c.settled_at,c.metadata->>'free_period',c.settled_at<=statement_timestamp()-interval '2 hours'
  FROM session_chunks c WHERE c.uid=$1 AND c.state='complete' AND c.metadata ? 'speech_due'` + oldestFirst
 
 // resolveSpeech is best effort. Leave time for the receipt read even if the
@@ -53,8 +52,8 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 			return err
 		}
 		due, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (d dueFile, err error) {
-			d.dated, d.due = true, true
-			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace, &d.expiredProof)
+			d.dated, d.retry = true, true
+			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace)
 		})
 		if err != nil || len(due) == 0 {
 			return err
@@ -63,7 +62,9 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 		if errors.Is(err, errReadTaken) {
 			return nil
 		}
-		// After any other failure the 24-hour fallback still counts.
+		if err != nil {
+			return err
+		}
 		return s.applyDue(ctx, uid, due, recorded)
 	})
 }
@@ -74,8 +75,6 @@ func (d dueFile) outcome(repeat float64, checked bool) string {
 		return "repeat"
 	case checked && d.pastGrace:
 		return "counted"
-	case d.expiredProof:
-		return "counted_unproven_old"
 	default:
 		return "waiting"
 	}
@@ -117,7 +116,7 @@ func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorde
 
 }
 
-// Reserve part of the publication budget for the 24-hour fallback on read failure.
+// Incomplete comparisons leave the charge pending for the next lookup.
 func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile) (map[session.IdempotencyKey]float64, error) {
 	if s.Plans == nil || s.Plans.Docs == nil {
 		return map[session.IdempotencyKey]float64{}, nil

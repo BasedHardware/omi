@@ -187,6 +187,14 @@ def store(monkeypatch):
         yield store
 
 
+def test_deletion_time_bounds_exclude_merge_survivors():
+    now = datetime.now(timezone.utc)
+    row = {'finished_at': now}
+    assert tombstones.deletion_metadata('recording', row, now)['finished_at'] == now
+    row['sync_merged_from'] = ['donor']
+    assert 'finished_at' not in tombstones.deletion_metadata('recording', row, now)
+
+
 def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store):
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']

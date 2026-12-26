@@ -200,7 +200,13 @@ func (s *Store) attemptInitialization(ctx context.Context, a queue.Admitting, ro
 		current.Metadata, current.DeviceTarget, current.DeviceUnsavedSince = row.Metadata, row.DeviceTarget, row.DeviceUnsavedSince
 		row = current
 	}
+	if err = checkReleasedRows(ctx, tx, &row); err != nil {
+		return err
+	}
 	err = initializeTarget(ctx, tx, a, row, attempted, writer)
+	if errors.Is(err, session.ErrReleaseReview) {
+		return parkPublication(ctx, tx, row)
+	}
 	if err == nil {
 		return tx.Commit(ctx)
 	}
@@ -393,21 +399,12 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 		stats.ResultBytes += len(c.Value.Result)
 	}
 	row.FirstFlush = prior.FirstFlush && row.Flushed == 0
-	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
-	if closed, ok := errors.AsType[session.ClosedError](err); ok {
-		if err = closeSession(ctx, tx, row, closed); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
-	if errors.Is(err, session.ErrDeleted) {
-		if err = endLost(ctx, tx, row, err); err != nil {
-			return err
-		}
-		return tx.Commit(ctx)
-	}
-	if err != nil {
+	if err = checkReleasedRows(ctx, tx, &row); err != nil {
 		return err
+	}
+	err = writer.Flush(ctx, a, row, rules.Rebuild(chunks))
+	if err != nil {
+		return flushRefusal(ctx, tx, row, err)
 	}
 	_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
 		WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
@@ -495,5 +492,24 @@ func markSessionDeleted(ctx context.Context, tx pgx.Tx, uid, id string) error {
 		WHERE uid=$1 AND session_id=$2
 		  AND (state='pending' OR (state='reserved' AND authorized_at IS NULL AND lease_until<=statement_timestamp()))`,
 		uid, id)
+	return err
+}
+
+func flushRefusal(ctx context.Context, tx pgx.Tx, row session.Session, err error) error {
+	if errors.Is(err, session.ErrReleaseReview) {
+		return parkPublication(ctx, tx, row)
+	}
+	if closed, ok := errors.AsType[session.ClosedError](err); ok {
+		if err = closeSession(ctx, tx, row, closed); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
+	if errors.Is(err, session.ErrDeleted) {
+		if err = endLost(ctx, tx, row, err); err != nil {
+			return err
+		}
+		return tx.Commit(ctx)
+	}
 	return err
 }

@@ -67,14 +67,14 @@ type coveredChunk struct {
 	by         capture
 	// dated is false for a chunk whose capture time is a guess or whose device ID does not name one
 	// phone, which cannot show a repeat, for one that is no phone upload and for one an operator cleared.
-	dated bool
-	due   bool // A truncated lookup must not make a pending charge final.
+	dated                      bool
+	untrusted, retry, external bool
 }
 
 func (c coveredChunk) seconds() float64 { return c.at.end - c.at.start }
 
 func scanCovered(row pgx.CollectableRow) (c coveredChunk, err error) {
-	return c, row.Scan(&c.key, &c.expired, &c.at.start, &c.at.end, &c.generation, &c.by.source, &c.by.device, &c.dated)
+	return c, row.Scan(&c.key, &c.expired, &c.at.start, &c.at.end, &c.generation, &c.by.source, &c.by.device, &c.dated, &c.untrusted, &c.retry, &c.external)
 }
 
 // recordedSeconds looks up how many seconds of each chunk a release may return are
@@ -94,31 +94,48 @@ func (s *Store) recordedSeconds(ctx context.Context, a queue.Admitting, copies m
 	for _, d := range due {
 		chunks = append(chunks, d.coveredChunk)
 	}
-	return s.compareRecordings(ctx, a, chunks, copies)
+	recorded, err := s.compareRecordings(ctx, a, chunks, copies)
+	if err != nil || copies == nil || len(recorded) == 0 {
+		return recorded, err
+	}
+	history, err := s.releaseHistory(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range chunks {
+		if c.external && recorded[c.key] == 0 && history.MayInclude(moment(c.at.start), moment(c.at.end), c.untrusted) {
+			delete(recorded, c.key)
+		}
+	}
+	return recorded, nil
 }
 
 func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks []coveredChunk, copies map[stagedCopy]bool) (map[session.IdempotencyKey]float64, error) {
 	// Recordings can be months apart, so read only around the chunks, oldest first.
+	// Re-read the entire window in one snapshot on a retry. Resuming from
+	// yesterday's last timestamp would miss insertions and equal starts.
+	budget := recordedReads
 	var around []span
 	for _, c := range chunks {
 		if c.dated && (!c.expired || copies[stagedCopy{c.key, c.generation}]) {
+			if c.retry {
+				budget = 4 * recordedReads
+			}
 			around = append(around, span{c.at.start - longestRecording, c.at.end})
 		}
 	}
-	audio, through, err := s.readRecordings(ctx, a, around, copies == nil)
+	audio, through, err := s.readRecordings(ctx, a, around, copies == nil, budget)
 	if err != nil {
 		return nil, err
 	}
 	out := make(map[session.IdempotencyKey]float64, len(chunks))
-	compared := false
 	for _, c := range chunks {
 		switch {
 		case c.expired && !copies[stagedCopy{c.key, c.generation}]:
 		case !c.dated:
 			out[c.key] = 0
-		// The oldest goes by what was read, or one crowded half day would block the rest.
-		case c.at.end <= through || (!compared && !c.due):
-			out[c.key], compared = repeated(c.at, audio[c.by]), true
+		case c.at.end <= through:
+			out[c.key] = repeated(c.at, audio[c.by])
 		}
 	}
 	return out, nil
@@ -126,7 +143,7 @@ func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks
 
 // Only automatic releases and usage share the limit. An explicit covered
 // release supplies its own checked copies, even when empty.
-func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []span, automatic bool) (map[capture][]span, float64, error) {
+func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []span, automatic bool, budget int) (map[capture][]span, float64, error) {
 	if len(around) == 0 {
 		return map[capture][]span{}, 0, nil
 	}
@@ -135,12 +152,12 @@ func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []
 			return nil, 0, err
 		}
 	}
-	return s.Plans.recordedAudio(ctx, a, disjoint(around))
+	return s.Plans.recordedAudio(ctx, a, disjoint(around), budget)
 }
 
 // recordedAudio reads the audio in the owner's conversations over the windows, by
 // what recorded it. It is complete up to through; what is later waits for the next call.
-func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windows []span) (map[capture][]span, float64, error) {
+func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windows []span, budget int) (map[capture][]span, float64, error) {
 	var audio map[capture][]span
 	var through float64
 	err := p.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
@@ -158,16 +175,17 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
 					"retained_without_transcription_at"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
-				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
+				Orders:  []docstore.ScanOrder{{Field: "started_at"}, {Field: "__name__"}},
+				Limit:   budget - reads + 1,
 			}, func(row docstore.ScanRow) (bool, error) {
-				if reads++; reads > recordedReads {
+				if reads++; reads > budget {
 					through = as[time.Time](row.Fields["started_at"]).Sub(time.Unix(0, 0)).Seconds()
 					return true, nil
 				}
 				by, spans := conversationAudio(row)
 				audio[by] = append(audio[by], spans...)
 				return false, nil
-			}); err != nil || reads > recordedReads {
+			}); err != nil || reads > budget {
 				return err
 			}
 		}
