@@ -13,11 +13,12 @@ from tests.unit.test_recent_word_candidates import UID, _Sources, _source
 from utils import mcp_memory_reads
 from utils.llms import memory as prompts
 from utils.mcp_server.handlers import memories as mcp
-from utils.memory import canonical_memory_adapter as adapter, memory_service as service
+from utils.memory import canonical_memory_adapter as adapter, memory_service as service, read_resilience
 
 
 @pytest.fixture
 def store(monkeypatch):
+    monkeypatch.setattr(read_resilience, '_retry_allowance', read_resilience.RetryAllowance())
     db = _Sources(deleted=['hidden-link'])
     row = db.rows[0]
     row.update(tier='long_term', expires_at=None, ledger_commit_id='commit', ledger_sequence=1)
