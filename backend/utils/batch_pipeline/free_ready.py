@@ -44,7 +44,6 @@ FIELD = 'free_ready'  # On the owner row: the recording being released.
 FREE_PLAN = 'basic'
 MAX_ROWS = 100
 PAGE_ROWS = 100
-BEGUN_ROWS = 20
 REFUSED_SECONDS = 600  # A refused recording is not read again before this.
 RETRY_SECONDS = 60  # The same for a reason that ends by itself.
 OFFERED_SECONDS = 30  # Longer than one visit: a piece of a begun recording that is still here was refused.
@@ -70,7 +69,7 @@ def first_pending(tx, owner: dict, key: str, held) -> dict | None:
     with _refused_lock:
         if done in _refused or done in _retry:
             return head
-    row = _begun(tx, key, grant, ready=True)
+    row = _begun(tx, grant, ready=True)
     if row:
         return row if _goes_first(done, row['segment_id']) else head
     with _refused_lock:
@@ -78,18 +77,15 @@ def first_pending(tx, owner: dict, key: str, held) -> dict | None:
     return head
 
 
-def _begun(tx, key: str, grant: dict, *, ready: bool = False) -> dict | None:
-    """The first piece of the recording being released that still waits; with ``ready``, the first finished one."""
-    cursor = (grant['from'][0], '')
-    while page := tx.pending_page(key, BEGUN_ROWS, after=cursor):
-        for row in page:
-            if _position(row) > grant['through']:
-                return None
-            if _covers(grant, row) and (not ready or row['state'] == 'result_ready'):
-                return row
-        if len(page) < BEGUN_ROWS:
-            return None
-        cursor = tuple(_position(page[-1]))
+def _begun(tx, grant: dict, *, ready: bool = False) -> dict | None:
+    """The first piece of the recording being released that still waits; with ``ready``, the first finished one.
+
+    One whose hold expired stays pending but nothing automatic changes it: it does not wait.
+    """
+    for segment in grant['pieces']:
+        row = tx.get('jobs', segment)
+        if row.get('merge_pending') and (row['state'] == 'result_ready' if ready else not held_without_recovery(row)):
+            return row
     return None
 
 
@@ -115,7 +111,9 @@ def refusal(tx, owner: dict, job: dict, now: float, store) -> str | None:
     owner_id, segment = job.get('owner_id', ''), job['segment_id']
     grant = owner.get(FIELD)
     if grant and _covers(grant, job):
-        owner[FIELD] = {**grant, 'passed': now}
+        released = {**grant['uploads'], job['projection_binding']['content_id']: now}
+        left = [piece for piece in grant['pieces'] if piece != segment]
+        owner[FIELD] = {**grant, 'uploads': released, 'pieces': left}
         return None
     if not in_rollout_cohort(owner_id, FREE_READY_TEXT_COHORT):
         return 'unpaid'
@@ -124,7 +122,7 @@ def refusal(tx, owner: dict, job: dict, now: float, store) -> str | None:
     if known:
         return known
     client = get_data_plane_firestore_client()
-    if grant and (_begun(tx, job['owner_key'], grant) or not _charged(client, owner_id, grant, now)):
+    if grant and (_begun(tx, grant) or not _charged(client, owner_id, grant, now)):
         with _refused_lock:
             _retry[(owner_id, segment)] = 'free_uncharged'
         return 'free_uncharged'
@@ -158,18 +156,12 @@ def _judge(tx, client, job: dict, now: float, store) -> tuple[str, dict | None]:
     limit = allocation_limit(FREE_PLAN, 'transcription')
     if limit is None or any(_used(client, owner_id, month) + seconds > limit for month, seconds in needed.items()):
         return 'free_minutes', None
-    places = [_position(row) for row in (*rows, *parked_for_good)]
+    left = sorted((*rows[1:], *parked_for_good), key=lambda row: (row['capture_at'], row['segment_id']))
     return '', {
         'at': now,
-        'passed': now,
-        'from': min(places),
-        'through': max(places),
-        'uploads': sorted(uploads),
+        'uploads': dict.fromkeys(uploads, now),  # When a piece of each was released last.
+        'pieces': [row['segment_id'] for row in left],
     }
-
-
-def _position(row: dict) -> list:
-    return [row['capture_at'], row['segment_id']]
 
 
 def _covers(grant: dict, job: dict) -> bool:
@@ -313,22 +305,22 @@ def _paid(client, owner_id: str, siblings: list[dict]) -> float:
 
 
 def _charged(client, owner_id: str, grant: dict, now: float) -> bool:
-    """Whether every upload of the last recording was charged after it was granted, or will not be charged.
+    """Whether every upload of the last recording was charged after its last piece, or will not be charged.
 
     A partial cannot close while one of its pieces is ready but not published, so a later charge includes them. An
     upload whose conversation was deleted, or whose record has expired, is not charged. One that ends without a
     charge and without a trace of it is waited for ``SETTLED_SECONDS``.
     """
-    if now - grant['passed'] > SETTLED_SECONDS:
+    if now - max(grant['uploads'].values()) > SETTLED_SECONDS:
         return True
-    for content in grant['uploads']:
+    for content, released in grant['uploads'].items():
         ledger = _ledger(client, owner_id, content)
         at = ledger.get('usage_committed_at')
         if (
             ledger
             and ledger.get('status') != 'completed'
             and (ledger.get('result') or {}).get('reason_code') != 'source_deleted'
-            and not (isinstance(at, datetime) and at.timestamp() >= grant['at'])
+            and not (isinstance(at, datetime) and at.timestamp() >= released)
         ):
             return False
     return True

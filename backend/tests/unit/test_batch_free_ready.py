@@ -171,7 +171,7 @@ def test_a_recording_that_fits_is_released_whole_and_marked_old(world):
     assert world.drain() == ['a', 'b']
     assert all(world.store.rows['results', name]['backlog_release'] is True for name in ('a', 'b'))
     grant = world.store.rows['owners', owner_key(OWNER)]['free_ready']
-    assert grant['uploads'] == ['u1'] and grant['from'][1] == 'a' and grant['through'][1] == 'b'
+    assert grant['uploads'] == {'u1': pytest.approx(NOW, abs=1)} and grant['pieces'] == []
 
 
 def test_a_recording_that_does_not_fit_shows_nothing(world):
@@ -432,12 +432,29 @@ def test_a_parked_piece_that_returns_is_finished_with_its_recording(world, captu
     world.used['2026-12'] = 300
     assert world.drain() == ['b']
     world.piece('early', DEC - 3600, 10, upload='u0')
-    world.ledgers['u1'] = {'status': 'completed'}
+    charge = {'status': 'partial', 'usage_committed_at': datetime.fromtimestamp(NOW + 60, timezone.utc)}
+    world.ledgers['u1'] = charge
+    world.used['2026-12'] = 0
     free_ready._refused.clear()
     assert world.drain() == [] and world.refusal() == 'free_uncharged'
     world.store.rows['jobs', 'q']['state'] = 'result_ready'
+    world.now += 3600
     free_ready._refused.clear()
-    assert world.drain() == ['q']
+    assert world.drain() == ['q'] and world.refusal() == 'free_uncharged', 'the charge does not include it yet'
+    world.ledgers['u1'] = {**charge, 'usage_committed_at': datetime.fromtimestamp(world.now + 1, timezone.utc)}
+    assert world.drain() == ['early']
+
+
+def test_a_parked_piece_whose_hold_expired_does_not_hold_the_next_recording(world):
+    world.piece('a', DEC, 10, siblings=['a', 'q'])
+    world.piece('q', DEC + 11 * MINUTE, 10, siblings=['a', 'q'])
+    world.store.rows['jobs', 'q'].update(LANGUAGE_PARKED)
+    assert world.drain() == ['a']
+    # The expiry makes it pending again, though only an operator can run it.
+    world.store.rows['jobs', 'q'].update(state='dead', dead_letter_reason='held_expired', merge_pending=True)
+    world.piece('early', DEC - 3600, 10, upload='u0')
+    world.ledgers['u1'] = {'status': 'partial', 'usage_committed_at': datetime.fromtimestamp(NOW + 60, timezone.utc)}
+    assert world.drain() == ['early']
 
 
 def test_a_parked_piece_that_returns_does_not_block_the_rest_of_a_record_unit(world):
