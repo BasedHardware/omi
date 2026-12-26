@@ -3791,6 +3791,10 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "This transcript has reached its edit limit. Your change was not saved.",
+    "@transcriptEditLimitReached": {
+        "description": "Error shown when an edit of a transcript is refused because the transcript already has the maximum number of edits. Saving again does not help."
+    },
     "failedToSaveCheckConnection": "Failed to save. Please check your connection.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -16029,7 +16033,7 @@
     "@paywallTrialHeadline": {
         "description": "Paywall headline"
     },
-    "paywallTrialSlideSummariesTitle": "Unlimited summaries, kept forever",
+    "paywallTrialSlideSummariesTitle": "Unlimited summaries, always open on Pro",
     "@paywallTrialSlideSummariesTitle": {
         "description": "Paywall carousel caption"
     },
@@ -22756,5 +22760,9 @@
     "freshTrialReminder": "We'll remind you before your trial ends.",
     "@freshTrialReminder": {
         "description": "Connect-first onboarding, notifications page, for a reader who just started a free trial"
+    },
+    "doubleTapAskOmi": "Ask Omi (single tap off)",
+    "@doubleTapAskOmi": {
+        "description": "Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled."
     }
 }

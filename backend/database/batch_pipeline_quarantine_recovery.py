@@ -43,10 +43,12 @@ from utils.batch_pipeline.input_retention import (
     staged_enqueue,
     TERMINAL_SECONDS,
 )
-from utils.batch_pipeline.held_terminal import RETAINED_DIGEST_CHANGED, retained_digest_changed_held
+from utils.batch_pipeline.held_terminal import AUDIO_DELETED, RETAINED_DIGEST_CHANGED, refused_for_good
 from database.batch_pipeline_allowance_hold import OWNERS as ALLOWANCE_OWNERS, STATE as ALLOWANCE_HELD
 from config.batch_pipeline import batch_held_dead_letter_enabled, HELD_DEAD_LETTER_SECONDS
+from utils.batch_pipeline.vendor_route_contracts import CUT_FIELD
 from utils.observability.fallback import record_fallback
+from utils.observability.reasons import DispatchRefusalReason
 
 # A receipt proves words existed, but deliberately contains no transcript.
 # Permit one replacement recognition only after the original intent's dwell.
@@ -431,9 +433,9 @@ class RecoveryStore(RecoveryFence):
                     or expired_at >= dead_before
                 ):
                     return None
-            if dead_before is not None and retained_digest_changed_held(job):
-                # A repeatedly disagreeing pinned source can never satisfy its
-                # manifest; nightly maintenance must not spend a requeue on it.
+            if dead_before is not None and refused_for_good(job):
+                # Deleted audio, or a source that can never satisfy its
+                # manifest: nightly maintenance must not spend a requeue on it.
                 return None
             return Scheduler.requeue_quarantined_in_transaction(tx, job, now, account=expected_job is None)
 
@@ -572,10 +574,11 @@ class RecoveryStore(RecoveryFence):
 
         return self._run(commit)
 
-    def shorten_wake(self, segment_id, seq, now, rewake_seconds):
-        """Re-arm sooner after wake ``seq`` was delivered (or failed to enqueue)
-        and left the intent prepared. Only that same wake is shortened, so a stale
-        delivery never cuts the lease of a newer outstanding wake."""
+    def shorten_wake(self, segment_id, seq, now, rewake_seconds, *, outlast_lease=False):
+        """Re-arm after wake ``seq`` was delivered (or failed to enqueue) and left the
+        intent prepared. Only that same wake is re-armed, so a stale delivery never
+        cuts the lease of a newer outstanding wake. The pause only ever shortens the
+        lease unless ``outlast_lease``, for a unit held many times in a row."""
 
         def commit(tx):
             job, _ = self.checked(tx, segment_id)
@@ -589,7 +592,7 @@ class RecoveryStore(RecoveryFence):
                 # Already re-armed at least as soon. An expired lease is re-armed
                 # too, so a custody probe racing this delivery cannot restore
                 # the full lease (extend_wake skips a live wake_until).
-                or now < wake.get('wake_until', 0) <= now + rewake_seconds
+                or (not outlast_lease and now < wake.get('wake_until', 0) <= now + rewake_seconds)
             ):
                 return False
             job['recovery_wake'] = {**wake, 'wake_until': now + rewake_seconds}
@@ -675,9 +678,48 @@ class RecoveryStore(RecoveryFence):
                 raise ValueError('speech-floor limit requires its measured VAD evidence')
             job['recovery']['provider'] = provider
             job['recovery']['started_at'] = now
+            job.pop(CUT_FIELD, None)
             if operator_paid_attempt:
                 attempted(job['recovery'], 'soniox', max_attempts=2)
             record_period(job, legacy_usage_period)
+            tx.put('jobs', segment_id, job)
+            return True
+
+        return self._run(commit)
+
+    def refuse_send(self, segment_id, token, now, refusal, *, started, spent=False):
+        """``started``: the caller won ``start``; else a running attempt is not its own. ``spent``: a request that may
+        cost money left, so the proof of it stays and only deleted audio can end here.
+
+        Deleted audio is held for good, so its recording goes on without it. (A card the store's own fence
+        calls deleted never gets here: ``checked`` raises.) Any other piece is prepared again, unspent; one
+        that waits on deleted time is marked, so later pieces pass it."""
+        deleted = refusal.outcome == DispatchRefusalReason.DELETED
+
+        def commit(tx):
+            job, _ = self.checked(tx, segment_id)
+            recovery = job.get('recovery') or {}
+            if (
+                job.get('state') != 'quarantined'
+                or job.get('recovery_state') != ('running' if started else 'prepared')
+                or recovery.get('token') != token
+            ):
+                return False
+            if spent and not deleted:
+                raise ValueError('a spent intent is never prepared again')
+            if not spent:
+                recovery = {k: v for k, v in recovery.items() if k not in {'provider', 'started_at', 'recognizers'}}
+            job['recovery'] = recovery
+            if deleted:
+                job['recovery_state'] = 'failed_held'
+                if batch_held_dead_letter_enabled():
+                    job['held_deadline_at'] = now + HELD_DEAD_LETTER_SECONDS
+                recovery.update(settled_at=now, refusal={'reason': AUDIO_DELETED})
+            else:
+                job['recovery_state'] = 'prepared'
+            job.pop(CUT_FIELD, None)
+            if not deleted and refusal.outcome != DispatchRefusalReason.UNAVAILABLE:
+                job[CUT_FIELD] = True
             tx.put('jobs', segment_id, job)
             return True
 
@@ -953,7 +995,9 @@ class RecoveryStore(RecoveryFence):
         independent_silence=False,
         speech_floor_limit_seconds=None,
         previous_token=None,
+        started_at=None,
     ):
+        """``started_at``: settle only this attempt. An intent given back unspent starts again with the same token."""
         retirement = bool(result_uri) and result_attach_retirement_enabled()
 
         def commit(tx):
@@ -994,6 +1038,7 @@ class RecoveryStore(RecoveryFence):
                 or (job.get('recovery_state') != 'running' and not previous_result)
                 or (previous_token is not None and not previous_result)
                 or marker.get('token') != token
+                or started_at not in (None, marker.get('started_at'))
                 or job.get('result')
                 or existing
             ):
@@ -1397,7 +1442,11 @@ def cancel_fenced_recovery(store, segment_id):
     if hasattr(store, 'cancel_fenced_recovery'):
         return store.cancel_fenced_recovery(segment_id)
     from google.cloud import firestore
-    from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+    from database.batch_pipeline_privacy import (
+        STRUCTURAL_REASONS,
+        BatchPrivacyBlocked,
+        assert_batch_write_allowed,
+    )
 
     ref = store.client.collection(f'{store.namespace}_jobs').document(segment_id)
 
@@ -1422,7 +1471,9 @@ def cancel_fenced_recovery(store, segment_id):
                 from database.pendant_journal_intake import check_journal_generation
 
                 check_journal_generation(store.client, transaction, binding.owner_id, job['journal_generation'])
-        except BatchPrivacyBlocked:
+        except BatchPrivacyBlocked as error:
+            if error.reason in STRUCTURAL_REASONS:
+                return False
             transaction.update(ref, {'recovery_state': 'cancelled'})
             return True
         return False

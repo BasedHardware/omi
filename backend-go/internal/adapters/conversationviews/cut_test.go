@@ -112,6 +112,10 @@ func TestDetailCutUnread(t *testing.T) {
 		if strings.Contains(res.Body.String(), "kept") || strings.Contains(res.Body.String(), "deleted middle") {
 			t.Fatalf("served %s", res.Body)
 		}
+		// The shell answers at the deadline, while the handler may still be on its way to the counter.
+		for wait := 0; wait < 50 && f.refusedDetail(reasonDeletionUnread) == 0; wait++ {
+			time.Sleep(20 * time.Millisecond)
+		}
 		counted := f.refusedDetail(reasonDeletionUnread)
 		if res.Code != http.StatusGatewayTimeout || counted > 1 {
 			t.Fatalf("%d, counted %v", res.Code, counted)

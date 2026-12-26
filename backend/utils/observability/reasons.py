@@ -223,7 +223,6 @@ class AppReviewConfigReason(StrEnum):
     UNKNOWN = 'unknown'
     CREDENTIALS_UNAVAILABLE = 'credentials_unavailable'
     STORE_API_ERROR = 'store_api_error'
-    RECONCILIATION_REPAIR = 'reconciliation_repair'
     LIVE_HIDE_CLEARED = 'live_hide_cleared'
     SUBMISSION_TOKEN_UNAVAILABLE = 'submission_token_unavailable'
     SUBMISSION_TOKEN_REJECTED = 'submission_token_rejected'
@@ -1357,6 +1356,22 @@ class ChatResponseFailureReason(StrEnum):
     AGENT_TOOL_BUDGET = 'agent_tool_budget'
     AGENT_TOKEN_BUDGET = 'agent_token_budget'
     TOOL_SAFETY_STOP = 'tool_safety_stop'
+
+
+class ListenProducerWaitOutcome(StrEnum):
+    """``omi_listen_producer_wait_total{outcome}``: how a returning phone's wait for its recording ended (SCA-9435)."""
+
+    UNKNOWN = 'unknown'
+    CLAIMED = 'claimed'  # the old connection let go
+    NEW_RECORDING = 'new_recording'  # the recording had ended
+    IN_USE = 'in_use'  # the old connection still gets sound
+    OVERLAP = 'overlap'  # another connection stored sound meanwhile, which the packets held back could repeat
+    NO_ANSWER = 'no_answer'  # the old connection counts as open, and its process never answered
+    STILL_STORING = 'still_storing'  # it answered, but had not finished storing its sound in time
+    PHONE_LEFT = 'phone_left'
+    DRAINING = 'draining'
+    FULL = 'full'
+    ERROR = 'error'
 
 
 class ListenNoAudioCloseReason(StrEnum):
