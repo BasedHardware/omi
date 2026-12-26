@@ -121,7 +121,7 @@ from utils.observability.firestore_request_reads import ReadComponent, read_comp
 from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
-from utils.conversations import transcribing_hold
+from utils.conversations import history_gate, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
 from config.home import home_transcription_presentation_gate_enabled
@@ -1497,11 +1497,18 @@ def ask_conversations(
         route='developer-ask',
         seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
     )
+    history = history_gate.HistoryGate(uid)
+    starts_at = history.floor_timestamp(None)
     # Exclude discarded conversations from retrieval (the search default includes
     # them), so a deleted/discarded conversation is never fed into the LLM.
     try:
         results = search_conversations(
-            uid, question, per_page=request.limit, include_discarded=False, read_budget=budget
+            uid,
+            question,
+            per_page=request.limit,
+            include_discarded=False,
+            read_budget=budget,
+            **({'start_date': starts_at} if starts_at is not None else {}),
         )
     except (ConversationSearchUnavailableError, ListReadBudgetExhausted) as exc:
         error = HTTPException(status_code=503, detail="Search temporarily unavailable")
@@ -1524,7 +1531,9 @@ def ask_conversations(
     # is_locked can lag, so a stale hit could otherwise leak a locked conversation
     # into the answer. Mirrors the post-hydration filter in /v1/conversations/search.
     raw_conversations = [
-        c for c in conversations_db.get_conversations_by_id(uid, conversation_ids) if not c.get('is_locked')
+        c
+        for c in history.rows(conversations_db.get_conversations_by_id(uid, conversation_ids))
+        if not c.get('is_locked')
     ]
     conversations = deserialize_conversations(raw_conversations)
     if not conversations:
@@ -1610,9 +1619,11 @@ def get_conversations(
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
         budget = external_lists.developer_conversation_offset_budget(request, response, offset, auth)
+        history = history_gate.HistoryGate(uid)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
-            if not home_transcription_presentation_gate_enabled()
+            # A page with hidden notes is never stored, so upgrading shows them on the next request.
+            if not home_transcription_presentation_gate_enabled() and history.cutoff() is None
             else None
         )
         if cached is not None:
@@ -1680,7 +1691,7 @@ def get_conversations(
             storage_rows = page.get('storage_rows')
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
                 offset_advance = storage_rows - (1 if over else 0)
-            conversations = conversations[:limit]
+            conversations = history.rows(conversations[:limit])
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated
@@ -2976,6 +2987,7 @@ def update_conversation_endpoint(
         raise HTTPException(status_code=404, detail="Conversation not found")
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    history_gate.require_readable(uid, conversation)
 
     if request.title is None and request.discarded is None:
         raise HTTPException(status_code=422, detail="At least one field (title or discarded) must be provided")

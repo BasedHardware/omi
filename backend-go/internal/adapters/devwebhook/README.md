@@ -30,7 +30,7 @@ breaker is process-local, as in Python.
 
 | Rule | Test |
 | --- | --- |
-| The transcript body is httpx 0.28's `json=` encoding of `{segments: [transcript_segment_for_client], session_id: uid}`: hidden fields dropped, key order kept, a repeated key at its first position with its last value, non-ASCII raw. The dead-letter copy is `json.dumps` ASCII. | `TestTranscriptBodyMatchesHttpxAndTheDeadLetterMatchesJSONDumps` |
+| The transcript body is httpx 0.28's `json=` encoding of `{segments: [transcript_segment_for_client], session_id: uid}`: hidden fields dropped, key order kept, a repeated key at its first position with its last value, non-ASCII raw. A dead letter keeps no content. | `TestTranscriptBodyMatchesHttpx` |
 | The transcript goes to the stored URL with `uid` replacing any `uid` query (Python's `_append_query_params`). A 200 whose JSON `message` is longer than 5 characters notifies the user; success resets health. | `TestTranscriptPostsTheClientProjectionWithUIDAndNotifiesALongMessage` |
 | Nothing is sent unless the toggle is exactly `true` and the setting has a URL. | `TestNothingIsSentUnlessTheWebhookIsToggledOnWithAURL` |
 | 3xx, 408, 429, 5xx and transport failures retry after 1, 5 and 30 s with one Idempotency-Key; other 4xx are final at once. The final failure is dead-lettered and counted in health. | `TestRetriesFollowPythonsScheduleAndADeterministic4xxIsFinal` |

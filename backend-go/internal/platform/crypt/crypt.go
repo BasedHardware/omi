@@ -136,6 +136,13 @@ func (c Codec) Open(uid, envelope string) ([]byte, error) {
 	return plaintext, nil
 }
 
+// IsEnvelope reports whether text looks like what Seal returns, whole or cut short: base64
+// of 28 bytes or more. As Python's encryption.is_envelope.
+func IsEnvelope(text string) bool {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
+	return len(text) >= 40 && strings.Trim(text, alphabet) == ""
+}
+
 // Transcript is a conversation's stored transcript: the two fields a document carries.
 type Transcript struct {
 	Segments   json.RawMessage `json:"transcript_segments"`

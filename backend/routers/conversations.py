@@ -222,7 +222,7 @@ from utils.retrieval.tools.google_utils import refresh_google_token
 from utils.conversations.location import resolve_geolocation
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 from utils.observability.fallback import record_fallback
-from utils.conversations import paid_lock_recovery
+from utils.conversations import history_gate, paid_lock_recovery
 from utils.conversations import enrichment_owed_log
 import logging
 
@@ -330,7 +330,12 @@ def _heal_locked_conversations_if_eligible(uid: str, conversations: List[Dict[st
 
 
 def _get_valid_conversation_by_id(
-    uid: str, conversation_id: str, *, follow_sync_bridge: bool = False, allow_recording: bool = False
+    uid: str,
+    conversation_id: str,
+    *,
+    follow_sync_bridge: bool = False,
+    allow_recording: bool = False,
+    allow_hidden_history: bool = False,
 ) -> dict:
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
@@ -368,6 +373,9 @@ def _get_valid_conversation_by_id(
     _heal_locked_conversations_if_eligible(uid, [conversation])
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    # Finalization (allow_recording) is work on the stored row, not a read of the owner's history.
+    if not allow_recording and not allow_hidden_history:
+        history_gate.require_readable(uid, conversation)
 
     if follow_sync_bridge:
         card = read_card(uid, conversation['id'], conversation).view
@@ -1950,13 +1958,16 @@ def get_conversations(
                 )
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
+        history = history_gate.HistoryGate(uid)
         for row in rows:
             check_finish_deadline()
-            projected = historical_projection.project(
-                transcribing_hold.project(
-                    home_step.project(row, show_held=show_held),
-                    home_list=True,
-                    admission=admissions.get(row.get('id')),
+            projected = history.row(
+                historical_projection.project(
+                    transcribing_hold.project(
+                        home_step.project(row, show_held=show_held),
+                        home_list=True,
+                        admission=admissions.get(row.get('id')),
+                    )
                 )
             )
             if wall_budget:
@@ -3367,7 +3378,8 @@ def set_conversation_visibility(
     conversation_id: str, value: ConversationVisibility, uid: str = Depends(auth.get_current_user_uid)
 ):
     logger.info(f'update_conversation_visibility {conversation_id} {value} {uid}')
-    _get_valid_conversation_by_id(uid, conversation_id)
+    # Taking a link down must stay possible for a note the free plan no longer shows.
+    _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=value == ConversationVisibility.private)
     conversations_db.set_conversation_visibility(uid, conversation_id, value)
     if value == ConversationVisibility.private:
         redis_db.remove_conversation_to_uid(conversation_id)
@@ -3601,7 +3613,8 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
 
     try:
         with retry_if_unreadable('conversation', (Exception,)):
-            conversation = _get_valid_conversation_by_id(uid, conversation_id)
+            # The free-history rule is for the owner's own reads; a link they gave out keeps working.
+            conversation = _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=True)
             conversation = read_card(uid, conversation_id, conversation, owner=False).view
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
@@ -3993,6 +4006,8 @@ async def _search_conversation_page(
         start_timestamp, end_timestamp = parse_search_date_range(search_request.start_date, search_request.end_date)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    # Every path below filters the hydrated rows by this start, so hidden notes neither show nor use up a page.
+    start_timestamp = await run_blocking(db_executor, history_gate.HistoryGate(uid).floor_timestamp, start_timestamp)
 
     exact_conversation_id = parse_exact_conversation_reference(search_request.query)
     if exact_conversation_id:
