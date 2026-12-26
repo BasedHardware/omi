@@ -1,16 +1,39 @@
 // One live source at a time (David, 2026-09-25): the pendant, the phone mic and an Omi call never
 // capture together, a pause keeps its conversation, and a source that another one paused comes
 // back on its own. Each scenario drives the real CaptureController over the replay world.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/phone_call.dart';
+import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/audio_sources/audio_source.dart';
+import 'package:omi/services/audio_sources/microphone_input.dart';
+import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/native_recording_intake.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_frame_encoder.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
+
+class _Microphone implements MicrophoneInput {
+  @override
+  Future<void> start(void Function(WalFrame) consume, void Function() interrupted,
+      {required bool Function() admits}) async {}
+
+  @override
+  Future<void> stop() async {}
+}
+
+class _WatchLink extends ScriptedDeviceConnection implements AppleWatchDeviceConnection {
+  @override
+  Future<Map<String, String>> getDeviceInfo() async => {'model': 'Watch', 'systemVersion': '27.2'};
+}
 
 void main() {
   late Directory directory;
@@ -18,7 +41,11 @@ void main() {
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('capture_one_source_');
-    world = await CaptureReplayWorld.boot(tempDir: directory);
+    world = await CaptureReplayWorld.boot(
+      tempDir: directory,
+      initialPrefs: {'uid': 'owner'},
+      microphoneInput: _Microphone.new,
+    );
   });
 
   tearDown(() async {
@@ -100,5 +127,90 @@ void main() {
       expect(world.controller.isPaused, isTrue);
       expect(link.openAudioSubscriptions, 0);
     });
+  });
+
+  group('a device streams only once it has the capture', () {
+    test('its start is over and it streams', () async {
+      expect(world.controller.isStreamingDevice, isFalse);
+      world.deviceConnection = ScriptedDeviceConnection();
+      await world.controller.streamDeviceRecording(device: pendant);
+      expect(world.controller.isStreamingDevice, isTrue);
+    });
+
+    test('without the transcription socket too', () async {
+      final link = world.deviceConnection = ScriptedDeviceConnection();
+      world.connected = false;
+      await world.controller.streamDeviceRecording(device: pendant);
+      expect(link.openAudioSubscriptions, 1);
+      expect(world.controller.isStreamingDevice, isTrue);
+    });
+
+    test('a start during a phone recording ends without a stream', () async {
+      await world.controller.startPhoneMic();
+      await world.settle();
+      await connectPendant();
+      expect(world.controller.recordingState, RecordingState.record);
+      expect(world.controller.isStreamingDevice, isFalse);
+    });
+
+    test('once that recording ends it streams by itself, and says so', () async {
+      await world.controller.startPhoneMic();
+      await world.settle();
+      await connectPendant();
+      var told = false;
+      world.controller.addListener(() => told |= world.controller.isStreamingDevice);
+      await world.controller.stopPhoneMic();
+      await world.settle();
+      expect(told, isTrue);
+      expect(world.controller.isStreamingDevice, isTrue);
+    });
+
+    test('a start during a call ends without a stream', () async {
+      world.omiCall.value = PhoneCallState.active;
+      await callSwitch();
+      final link = await connectPendant();
+      expect(link.openAudioSubscriptions, 0);
+      expect(world.controller.isStreamingDevice, isFalse);
+
+      world.omiCall.value = PhoneCallState.ended;
+      await callSwitch();
+      expect(link.openAudioSubscriptions, 1);
+      expect(world.controller.isStreamingDevice, isTrue);
+    });
+  });
+
+  test('without the server the phone keeps no live Watch sound, and the copy the Watch sends later is uploaded',
+      () async {
+    final watch = BtDevice(id: 'apple-watch', name: 'Apple Watch', type: DeviceType.appleWatch, rssi: 0);
+    final link = world.deviceConnection = _WatchLink();
+    world.connected = false;
+    await world.controller.streamDeviceRecording(device: watch);
+    expect(world.controller.isStreamingDevice, isTrue);
+    for (var i = 0; i < 50; i++) {
+      link.emitAudio();
+    }
+    await world.settle();
+    final phone = world.wal.syncs.phone;
+    expect(await phone.getAllWals(), isEmpty);
+
+    // As WatchRecordingInbox stores a file of the Watch: the sound, then the receipt.
+    final start = world.clock.now().millisecondsSinceEpoch ~/ 1000;
+    const session = '0123456789abcdef0123456789abcdef';
+    final name = 'audio_omibatchwatch${session}s0_pcm16_16000_1_fs160_$start.bin';
+    await File('${directory.path}/$name').writeAsBytes(encodeWalFrames(List.filled(100, List.filled(320, 0))));
+    await File('${directory.path}/.watch-receipts/$name')
+        .create(recursive: true)
+        .then((receipt) => receipt.writeAsString(jsonEncode({
+              'metadata': {'version': 1, 'sessionID': session, 'segment': 0, 'startedAt': start, 'ownerUID': 'owner'},
+              'digest': 'a' * 64,
+            })));
+    await NativeRecordingIntake(phone, directory: () async => directory).scan();
+    final copy = phone.nativeWalForFileName(name)!;
+    expect(copy.status, WalStatus.miss, reason: 'waits for its upload');
+    expect(copy.holdForUser, isFalse);
+
+    world.connected = true;
+    await phone.syncAll();
+    expect(world.uploads.attempts.expand((upload) => upload.fileNames), contains(name));
   });
 }

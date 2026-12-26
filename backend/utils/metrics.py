@@ -807,6 +807,7 @@ OMI_QUEUE_NAMES = (
     'vector_repair_outbox',
     'task_recurrence_inbox',
     'frame_deletion_outbox',
+    'conversation_search_index_jobs',
 )
 
 # Closed queue inventory bounds cardinality. Before the first tick, age absence

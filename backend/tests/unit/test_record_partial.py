@@ -16,6 +16,7 @@ from config.record_audio import record_identity, require_record_audio_barrier
 from config.policy import BatchUnitPolicy
 from database.record_audio import seal_record_audio, set_record_upload_pending, renew_record_token_lease
 from database.record_partial import finish_partial, PAYER_REFUSALS
+from database.batch_pipeline_intake import AdmissionDisabled
 from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_intake import admit
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
@@ -101,6 +102,15 @@ def test_retained_partial_finish_preserves_audio_and_does_not_register(source):
     source[1].rows[ROW]['retained_without_transcription_at'] = False
     before = deepcopy(source[1].rows)
     assert finish(source) == 'state_changed'
+    assert source[1].rows == before
+
+
+def test_scoped_hold_rechecks_before_partial_finish_write(source, monkeypatch):
+    from database import record_repair_hold
+
+    before = deepcopy(source[1].rows)
+    monkeypatch.setattr(record_repair_hold, 'is_held', lambda uid, cid: (uid, cid) == ('synthetic', 'record'))
+    assert finish(source) == 'repair_hold'
     assert source[1].rows == before
 
 
@@ -458,7 +468,24 @@ async def test_continuation_refuses_before_storage_reads(source, audio, monkeypa
     assert len([row for row in source[1].rows.values() if row.get('projection_binding')]) == 0
 
 
-@pytest.mark.parametrize('refusal', ['byok', 'discarded', 'retained'])
+async def test_scoped_hold_stops_partial_work_before_storage_reads(source, monkeypatch):
+    from database import record_repair_hold
+
+    monkeypatch.setattr(record_repair_hold, 'is_held', lambda uid, cid: True)
+    pending_record = {
+        'owner_id': 'synthetic',
+        'conversation_id': 'record',
+        'segment_id': 'partial',
+        'partial_coordinator': True,
+    }
+    result = await record_partial.drain_partial(
+        source[0], pending_record, {}, None, None, lambda: pytest.fail('held partial read storage'), now=NOW
+    )
+    assert result == {'outcome': 'held'}
+    assert all(not tx.updates and not tx.sets for tx in source[1].transactions)
+
+
+@pytest.mark.parametrize('refusal', ['byok', 'discarded', 'retained', 'repair_hold'])
 async def test_continuation_intake_rechecks_after_staging_race(source, audio, monkeypatch, refusal):
     audio.add(100)
     assert finish(source) == 'partial_finished'
@@ -471,12 +498,18 @@ async def test_continuation_intake_rechecks_after_staging_race(source, audio, mo
             set_byok(source)
         elif refusal == 'retained':
             source[1].rows[ROW]['retained_without_transcription_at'] = None
+        elif refusal == 'repair_hold':
+            from database import record_repair_hold
+
+            monkeypatch.setattr(record_repair_hold, 'is_held', lambda uid, cid: (uid, cid) == ('synthetic', 'record'))
         else:
             source[1].rows[ROW]['discarded'] = True
         return uri
 
     monkeypatch.setattr(audio.artifacts, 'stage_audio', racing)
-    with pytest.raises(ValueError, match='partial BYOK excluded|target unavailable'):
+    with pytest.raises(
+        (ValueError, AdmissionDisabled), match='partial BYOK excluded|target unavailable|continuation held'
+    ):
         await audio.drain()
     assert not any(row.get('projection_binding') for row in source[1].rows.values())
 

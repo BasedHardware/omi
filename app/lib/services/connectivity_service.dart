@@ -90,6 +90,8 @@ class ConnectivityService with WidgetsBindingObserver {
   final _networkChangeController = StreamController<void>.broadcast();
   Stream<void> get onNetworkChange => _networkChangeController.stream;
   String? _networkSignature;
+  Stopwatch? _sinceInterfaceChange;
+  int? get interfaceChangeAgeMs => _sinceInterfaceChange?.elapsedMilliseconds;
   String get observedInterface => switch (_networkSignature) {
         'wifi' => 'wifi',
         'mobile' => 'cellular',
@@ -272,6 +274,7 @@ class ConnectivityService with WidgetsBindingObserver {
     // Reachability still has to pass before they are considered online.
     _hasInterface = result.any((interface) => interface != ConnectivityResult.none);
     final changed = _networkSignature != null && signature != _networkSignature;
+    if (changed) _sinceInterfaceChange = _newStopwatch()..start();
     _networkSignature = signature;
     if (changed && _hasInterface && !_networkChangeController.isClosed) _networkChangeController.add(null);
     await _refreshInternet();

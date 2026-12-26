@@ -50,8 +50,6 @@ cloud_run:
       LANGCHAIN_TRACING_V2: 'false'
       LANGSMITH_TRACING: 'false'
       MEMORY_MODE: 'false'
-      OMI_LANGSMITH_AGENTIC_PROMPT_NAME: agentic-chat-main
-      OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: '3600'
       TYPESENSE_HOST_PORT: '443'
   backend-sync:
     memory: 6Gi

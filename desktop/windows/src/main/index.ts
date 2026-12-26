@@ -34,7 +34,7 @@ import { cancelStartupRescan } from './fileIndex/indexer'
 import { registerMemoryImportHandlers } from './ipc/memoryImport'
 import { registerMemoryExportHandlers } from './ipc/memoryExport'
 import { registerChatFilesHandlers } from './ipc/chatFiles'
-import { registerKgHandlers, withKgGraphCleared } from './ipc/kg'
+import { registerKgHandlers } from './ipc/kg'
 import { registerAuthHandlers } from './ipc/auth'
 import { registerIntegrationsHandlers } from './ipc/integrations'
 import { registerLocalGraphHandlers } from './ipc/localGraph'
@@ -128,6 +128,7 @@ import { registerGoalGeneration } from './assistants/goals/register'
 import { startRendererServer, rendererBaseUrl } from './rendererServer'
 import { startRewindCapture } from './rewind/captureService'
 import { setRewindAccount } from './rewind/rewindAccount'
+import { registerRewindAccountHandlers } from './rewind/accountIpc'
 import {
   startRewindForegroundCaptureTrigger,
   stopRewindForegroundCaptureTrigger
@@ -462,8 +463,7 @@ import {
   recordVoiceTurnFailure,
   pruneOrphanedRewindEmbeddings,
   getDbRecoveryStatus,
-  initDatabase,
-  wipeUserData
+  initDatabase
 } from './ipc/db'
 import {
   beginUpload,
@@ -859,18 +859,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:recordVoiceTurnFailure', async (_e, idempotencyKey: string, error: string) =>
     recordVoiceTurnFailure(idempotencyKey, error)
   )
-  // Sign-out teardown: clear every user-scoped table so a second account on this
-  // machine can't see the prior user's local data (renderer authTeardown.ts).
-  // Capture and graph writes stop first so neither can add rows after the wipe.
-  ipcMain.handle('db:wipeUserData', async () => {
-    setRewindAccount(null)
-    await withKgGraphCleared(wipeUserData)
-  })
-  // The signed-in account, sent by the main window once its local data is ready.
-  ipcMain.handle('rewind:setAccount', async (e, uid: string | null) => {
-    if (uid && e.sender !== mainWindow?.webContents) return
-    setRewindAccount(uid)
-  })
+  registerRewindAccountHandlers(() => mainWindow?.webContents)
   registerOmiListenHandlers((ownerId) => {
     const captureWc = getCaptureWc()
     const mainWc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null

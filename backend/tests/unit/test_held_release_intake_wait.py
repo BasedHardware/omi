@@ -8,10 +8,12 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+from google.api_core.exceptions import Aborted, InvalidArgument
 import pytest
 
 from database import processing_backlog as store
 from database.batch_engine_pin import EnginePin
+from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.unit.test_processing_backlog_reservation import (  # noqa: F401
     HOUR,
     MINUTE,
@@ -258,6 +260,37 @@ async def test_a_failed_visit_does_not_end_a_waiting_release(release, monkeypatc
     release.untouched()
 
 
+@pytest.mark.parametrize(
+    'error, state',
+    (
+        (InvalidArgument('The referenced transaction has expired or is no longer valid.'), 'processing'),
+        (Aborted('synthetic contention'), 'processing'),
+        (FirestoreContentionExhausted('synthetic'), 'processing'),
+        (InvalidArgument('synthetic rejected query'), 'waiting_choice'),
+        (OSError('synthetic read failure'), 'waiting_choice'),
+    ),
+)
+async def test_only_a_transaction_that_wrote_nothing_keeps_the_release(release, monkeypatch, error, state):
+    """The write that reserves the first file fails, so nothing is reserved when the visit ends."""
+    release.pins['engine'] = 'go'
+    real, failed = store.checkpoint, []
+
+    def checkpoint(uid, token, lease, updates):
+        if updates.get('reserved') and not failed:
+            failed.append(updates)
+            raise error
+        return real(uid, token, lease, updates)
+
+    monkeypatch.setattr(store, 'checkpoint', checkpoint)
+    assert await release.sweep() is False
+    assert failed and release.choice['state'] == state and release.choice['lease_until'] == 0
+    release.untouched()
+    await release.sweep(HOUR)
+    # Both files are handed over and paid once, or the release has ended with everything still held.
+    assert release.handed == (['newest', 'live'] if state == 'processing' else [])
+    assert release.choice['remaining'] == (15.0 if state == 'processing' else 20.0)
+
+
 async def test_an_accepted_upgrade_is_taken_while_the_release_waits(release):
     await release.sweep()
     release.choice['pending_upgrade'] = {'period': release.choice['period'], 'remaining': 50.0, 'cutoff': NOW + 1}
@@ -266,3 +299,27 @@ async def test_an_accepted_upgrade_is_taken_while_the_release_waits(release):
     # The pause belongs to intake, not to the choice.
     assert await release.sweep() is False
     assert release.choice['intake_wait']['count'] == len(release.checked) == 1
+
+
+async def test_a_file_whose_conversation_the_live_lane_owns_does_not_block_the_next_one(release):
+    release.live_owned.add('newest')
+    release.pins['engine'] = 'go'
+    await release.sweep(10 * MINUTE)
+    assert release.asked == ['newest', 'live'] and release.handed == ['live']
+    # The passed-over file keeps its audio and gives its hours back.
+    assert release.newest['state'] == 'held' and release.newest['lease_until'] == 0
+    assert release.older['state'] == 'batch_admitted'
+    assert release.choice['remaining'] == 18.0 and release.choice['state'] == 'waiting_choice'
+
+
+async def test_a_live_owned_file_off_go_is_passed_over_and_the_next_one_waits_for_intake(release):
+    release.live_owned.add('newest')
+    release.unsure['on'] = True
+    await release.sweep(MINUTE)
+    assert release.asked == ['newest', 'live'] and release.handed == []
+    assert release.choice['state'] == 'processing' and release.choice['intake_wait']['count'] == 1
+    release.untouched()
+    release.pins['engine'] = 'go'
+    await release.sweep(10 * MINUTE)
+    assert release.handed == ['live'] and release.newest['state'] == 'held'
+    assert release.choice['remaining'] == 18.0

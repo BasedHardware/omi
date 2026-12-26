@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-const { getTrainingDataOptIn, setTrainingDataOptIn } = vi.hoisted(() => ({
+const {
+  getTrainingDataOptIn,
+  setTrainingDataOptIn,
+  getRecordingPermission,
+  setRecordingPermission,
+} = vi.hoisted(() => ({
+  getRecordingPermission: vi.fn(async () => ({ enabled: false })),
+  setRecordingPermission: vi.fn(async (_enabled: boolean) => {}),
   getTrainingDataOptIn: vi.fn(async () => ({ opted_in: true })),
   setTrainingDataOptIn: vi.fn(async (_optIn: boolean) => {}),
 }));
@@ -27,7 +34,8 @@ vi.mock('@/components/auth/AuthProvider', () => ({
 vi.mock('@/components/ui/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }));
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
-  getRecordingPermission: vi.fn(async () => ({ enabled: false })),
+  getRecordingPermission,
+  setRecordingPermission,
   getTrainingDataOptIn,
   setTrainingDataOptIn,
 }));
@@ -66,5 +74,48 @@ describe('Settings > Privacy > Training Data', () => {
     fireEvent.click(toggle);
 
     await waitFor(() => expect(setTrainingDataOptIn).toHaveBeenCalledWith(true));
+  });
+});
+
+describe('Settings > Privacy > Store Recordings', () => {
+  const recordings = () => screen.findByRole('button', { name: 'Store Recordings' });
+
+  it('takes one choice at a time, and shows the one that was saved', async () => {
+    const save = Promise.withResolvers<void>();
+    setRecordingPermission.mockClear().mockReturnValueOnce(save.promise);
+    render(<SettingsPage />);
+    const toggle = await recordings();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toBeDisabled();
+    fireEvent.click(toggle);
+    expect(setRecordingPermission).toHaveBeenCalledTimes(1);
+
+    await act(async () => save.resolve());
+    expect(toggle).toBeEnabled();
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows the saved choice again when a save fails', async () => {
+    setRecordingPermission.mockRejectedValueOnce(new Error('offline'));
+    render(<SettingsPage />);
+    const toggle = await recordings();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('keeps a choice made while the other setting is read again', async () => {
+    getTrainingDataOptIn.mockRejectedValueOnce(new Error('offline'));
+    render(<SettingsPage />);
+    const toggle = await recordings();
+    // The server's old answer for this setting, should anything ask for it again.
+    getRecordingPermission.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(toggle);
+    await screen.findByRole('button', { name: 'Training Data' });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(getRecordingPermission).not.toHaveBeenCalled();
   });
 });

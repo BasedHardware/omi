@@ -739,6 +739,15 @@ overlay:
         - HOSTED_PUSHER_API_URL
         - HOSTED_VAD_API_URL
         - HOSTED_SPEECH_PROFILE_API_URL
+        - ADMIN_KEY
+        - DEEPGRAM_API_KEY
+        - FAL_KEY
+        - GITHUB_TOKEN
+        - GROQ_API_KEY
+        - SONIOX_API_KEY
+        - STRIPE_API_KEY
+        - STRIPE_WEBHOOK_SECRET
+        - WORKFLOW_API_KEY
       x-connector-sync-job:
         flags:
           --service-account: dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com

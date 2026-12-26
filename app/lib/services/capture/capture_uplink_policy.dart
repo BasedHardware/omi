@@ -216,13 +216,8 @@ extension _CaptureUplinkPolicy on CaptureController {
 
   Future<void> _pauseDeviceTailBody() async {
     var revision = _preferences.capturePolicy.revision;
-    await BatteryWidgetService().updateMuteState(true);
-    if (_preferences.capturePolicy.revision != revision) {
-      updateRecordingState(RecordingState.pause);
-      _publishCaptureChange();
-      return;
-    }
     await _cancelUplinkAudio().timeout(const Duration(milliseconds: 500), onTimeout: () => null);
+    await _showMuteOnWidget();
     if (_preferences.capturePolicy.revision != revision) {
       updateRecordingState(RecordingState.pause);
       _publishCaptureChange();
@@ -232,7 +227,8 @@ extension _CaptureUplinkPolicy on CaptureController {
     await _preferences.saveBool('nativeBleStreamingEnabled', false);
     _keepAliveTimer?.cancel();
     _keepAliveTimer = null;
-    await _abandonTranscriptionSocket(reason: 'device capture paused').timeout(
+    await _abandonTranscriptionSocket(reason: silencePaused ? 'automatic capture pause' : 'device capture paused')
+        .timeout(
       const Duration(milliseconds: 500),
       onTimeout: () => null,
     );

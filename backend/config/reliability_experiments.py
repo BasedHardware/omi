@@ -58,6 +58,7 @@ PENDING_AUDIO_CARD_FLAG_KEY = 'pending_audio_card'
 SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
+ACCOUNT_ANALYTICS_ERASE_FLAG_KEY = 'account_analytics_erase'
 PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
 
 # name -> what turning it on changes. Register here before using a name.
@@ -405,6 +406,11 @@ EXPERIMENTS = {
         'the 72 h age gate. Each attempt needs a privacy-fenced claim that commits a prepaid charge against the '
         'held_summary_credits campaign ceiling, at most two per revision. Off stops new charges at once. Never '
         'unparks history, appends or v3 recordings.'
+    ),
+    ACCOUNT_ANALYTICS_ERASE_FLAG_KEY: (
+        'After an account deletion has finished, ask PostHog to delete the person with the events and recordings '
+        '(services/users/account_analytics_erasure.py). Off, nothing is sent: the finished deletion waits and is '
+        'looked at again every 6 hours.'
     ),
     PARAKEET_PHRASE_BOOST_FLAG_KEY: (
         'Batch GPU Parakeet phrase boosting per owner (SCA-9157; utils/batch_pipeline/admission_vocabulary.py). A worker '

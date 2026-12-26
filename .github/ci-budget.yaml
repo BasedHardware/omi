@@ -24,6 +24,24 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "android_resign_upload.yml/approve": {
+      "budget_p50_minutes": 1,
+      "display_name": "Approve like a production deploy",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": "github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Release",
+      "rationale": "Manual, once per run. Only waits for the production reviewers; the wait itself uses no runner.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "android_resign_upload.yml/resign": {
       "budget_p50_minutes": 5,
       "display_name": "Re-sign the Codemagic bundle",
@@ -32,9 +50,9 @@
       "if": "github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'",
       "matrix": {},
       "matrix_size": 1,
-      "needs": [],
+      "needs": "approve",
       "owner": "Release",
-      "rationale": "Manual run, at most about one a day while Codemagic holds the old upload key. The 206 MB bundle downloads in seconds; signing and two full comparisons take about two minutes on a loaded Mac.",
+      "rationale": "Manual run after production approval, at most about one a day while Codemagic holds the old upload key. The 206 MB bundle downloads in seconds; signing and two full comparisons take about two minutes on a loaded Mac.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {

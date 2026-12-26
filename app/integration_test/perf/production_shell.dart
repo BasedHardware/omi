@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 121f8856623c7ee294cad9405108a05bc6a4abb920fcb9d08be1dc6350f2eaa8
+// Extracted shell SHA256 (imports, telemetry field, builder chain): f383a35dc914de76a3f2c823893233b70c89aabbfee4e1ebb8018eac86288422
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
@@ -26,6 +26,7 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/remote_copy/remote_copy_store.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
@@ -106,8 +107,6 @@ import 'package:omi/providers/user_provider.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/services/auth_service.dart';
-import 'package:omi/ui/omi_theme.dart';
-import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/notifications/action_item_notification_handler.dart';
 import 'package:omi/services/notifications/chat_answer_notification_handler.dart';
@@ -133,6 +132,7 @@ import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
 import 'package:omi/services/billing/superwall_session.dart';
+import 'package:omi/services/experiments/adaptive_panes_gate.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/main.dart' show MyApp, CustomErrorWidget;
 
@@ -157,6 +157,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
     diagnosticsEnabled: () => SharedPreferencesUtil().devLogsToFileEnabled,
   );
   final ScreenContextObserver _screenContext = ScreenContextObserver();
+  final OmiPanesController _panes = OmiPanesController();
   @override
   void initState() {
     super.initState();
@@ -186,7 +187,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
               debugShowCheckedModeBanner: F.env == Environment.dev,
               title: F.title,
               navigatorKey: MyApp.navigatorKey,
-              navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
+              navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext, _panes],
               locale: context.watch<LocaleProvider>().locale,
               localizationsDelegates: const [
                 RemoteCopyLocalizationsDelegate(),
@@ -209,7 +210,11 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                       : appearance.fresh
                           ? OmiFresh.systemBars
                           : SystemUiOverlayStyle.dark,
-                  child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
+                  child: OmiPanes(
+                    controller: _panes,
+                    enabled: AdaptivePanesGate.enabled,
+                    child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
+                  ),
                 );
                 final guidedContent = BluetoothGuidanceListener(child: content);
                 return PrimaryLanguageSync(
@@ -220,11 +225,17 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                   ),
                 );
               },
-              home: TalkerWrapper(
-                talker: Logger.instance.talker,
-                options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
-                child: widget.page,
-              ),
+              // The first route is one of ours, not `home:`, so Home can stand beside another page.
+              onGenerateRoute: (settings) => settings.name == Navigator.defaultRouteName
+                  ? omiPageRoute<void>(
+                      settings: settings,
+                      builder: (_) => TalkerWrapper(
+                        talker: Logger.instance.talker,
+                        options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
+                        child: widget.page,
+                      ),
+                    )
+                  : null,
             ),
           );
         },

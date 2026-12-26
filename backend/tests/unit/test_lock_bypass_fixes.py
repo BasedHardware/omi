@@ -428,7 +428,7 @@ class TestFolderConversationRedaction:
         import database.conversations as conversations_db
 
         # These fixtures are already hydrated. Keep the real endpoint projection and redaction.
-        monkeypatch.setattr(conversations_db, 'prepare_conversation_for_read', lambda row, uid, **kwargs: row)
+        monkeypatch.setattr(conversations_db, 'prepare_listed_conversation', lambda row, uid, **kwargs: row)
 
     def test_folder_endpoint_redacts_locked(self):
         """get_folder_conversations must redact locked fields."""

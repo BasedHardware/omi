@@ -1,4 +1,7 @@
 {{- if and .Values.enabled .Values.recordSealRepair.enabled (eq .Values.stage "prod") }}
+{{- if and .Values.recordRepairHold.enabled (or (empty .Values.recordRepairHold.revision) (empty .Values.recordRepairHold.secretName)) }}
+{{- fail "recordRepairHold.revision and secretName are required when the scoped hold is enabled" }}
+{{- end }}
 {{- include "batch-pipeline-worker.recordTokenLeaseGuard" . }}
 {{- $projectionStandalone := .Values.recordProjectionRebuild.enabled }}
 {{- if hasKey .Values.recordSealRepair "projectionStandalone" }}
@@ -124,6 +127,14 @@ spec:
                 - {name: RECORD_TOKEN_LEASE_DEPLOYED_AT, value: {{ .Values.recordTokenLease.deployedAt | quote }}}
                 - {name: RECORD_PRODUCER_PROOF_COVERAGE, value: {{ include "batch-pipeline-worker.producerProofCoverage" . | quote }}}
                 - {name: RECORD_SEAL_REPAIR_MODE, value: {{ .Values.recordSealRepair.mode | quote }}}
+                - {name: RECORD_REPAIR_HOLD_REVISION, value: {{ if .Values.recordRepairHold.enabled }}{{ .Values.recordRepairHold.revision | quote }}{{ else }}""{{ end }}}
+{{- if .Values.recordRepairHold.enabled }}
+                - name: RECORD_REPAIR_HOLD_MANIFEST_JSON
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.recordRepairHold.secretName | quote }}
+                      key: RECORD_REPAIR_HOLD_MANIFEST_JSON
+{{- end }}
                 - {name: RECORD_SEAL_REPAIR_WORKERS, value: {{ .Values.recordSealRepair.workers | quote }}}
                 - {name: RECORD_SEAL_REPAIR_ROW_SECONDS, value: {{ .Values.recordSealRepair.rowSeconds | quote }}}
                 - {name: RECORD_SEAL_REPAIR_RUN_SECONDS, value: "1500"}

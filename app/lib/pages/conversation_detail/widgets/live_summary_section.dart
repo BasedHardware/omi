@@ -577,7 +577,7 @@ class _LiveSummarySectionState extends State<LiveSummarySection> with WidgetsBin
       _ownerUid == SharedPreferencesUtil().uid &&
       _isLive(widget.conversation) &&
       (widget.isSummaryVisible?.call() ?? true) &&
-      ModalRoute.isCurrentOf(context) != false;
+      OmiPanes.isVisible(context);
 
   bool get _canShowLiveContent {
     final c = widget.conversation;

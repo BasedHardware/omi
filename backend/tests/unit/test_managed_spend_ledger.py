@@ -621,6 +621,7 @@ async def _run_relay(
     monkeypatch.setattr(omni_relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _surface: None)
     monkeypatch.setattr(omni_relay, 'run_blocking', _passthrough)
     monkeypatch.setattr(omni_relay, 'get_current_user_uid_ws_listen', AsyncMock(return_value=UID))
+    monkeypatch.setattr(omni_relay, 'enforce_account_deletion_ws_access', lambda _uid: None)
     monkeypatch.setattr(omni_relay, 'get_byok_keys', lambda: dict(validated))
     monkeypatch.setattr(
         omni_relay.users_db, 'is_byok_active', lambda _uid: byok if byok_enrolled is None else byok_enrolled

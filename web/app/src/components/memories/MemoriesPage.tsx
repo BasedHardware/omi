@@ -26,6 +26,7 @@ import {
   Square,
   Sparkles,
 } from 'lucide-react';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import { summarizeMemoryActivity } from '@/lib/memoryActivity';
 import { matchesCategories } from '@/lib/memoryCategory';
@@ -39,6 +40,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { PageToolbar } from '@/components/layout/PageToolbar';
 import { BulkActionBar } from '@/components/tasks/BulkActionBar';
 import { copyMemoriesToClipboard, downloadMemories } from '@/lib/memoryExport';
+import { withoutOwnerOnly } from '@/lib/ownerOnlyMemories';
 import { useChat as useChatContext } from '@/components/chat/ChatContext';
 import { readHighlightParam } from '@/lib/itemList';
 
@@ -92,6 +94,8 @@ export function MemoriesPage() {
     setCategories,
     activeCategories,
   } = useMemories();
+  // No page has arrived yet, so there is no telling how many memories there are.
+  const unknown = error !== null && !loading && hasMore && memories.length === 0;
 
   // Chat context for passing selected memory info
   const { setContext } = useChatContext();
@@ -111,7 +115,8 @@ export function MemoriesPage() {
     const targetId = highlightedMemoryId || singleSelectedId;
     if (targetId) {
       const memory = memoriesById.get(targetId);
-      if (memory) {
+      // An owner-only memory is for the list alone; chat never receives it.
+      if (memory && !memory.owner_only) {
         setContext({
           type: 'memory',
           id: memory.id,
@@ -350,6 +355,11 @@ export function MemoriesPage() {
     }
   }, [selectedIds, removeMemories]);
 
+  const canShareSelection = useMemo(
+    () => withoutOwnerOnly(memories).some((m) => selectedIds.includes(m.id)),
+    [memories, selectedIds],
+  );
+
   // Handle copy to clipboard
   const handleCopy = useCallback(async () => {
     const selected = memories.filter((m) => selectedIds.includes(m.id));
@@ -547,6 +557,7 @@ export function MemoriesPage() {
                     onClear={clearSelection}
                     onCopy={handleCopy}
                     onExport={handleExport}
+                    shareDisabled={!canShareSelection}
                     onSelectAll={handleSelectAll}
                     onDone={toggleSelectMode}
                     allSelected={
@@ -560,7 +571,7 @@ export function MemoriesPage() {
                 )}
 
                 {/* Error state */}
-                {error && (
+                {error && !unknown && (
                   <div className="rounded-lg border border-error/30 bg-error/10 p-3 text-sm text-error">
                     {error}
                   </div>
@@ -602,7 +613,14 @@ export function MemoriesPage() {
                 {/* Memory list */}
                 <div data-testid="memory-list-transition" className="grid min-h-0 flex-1">
                   <AnimatePresence mode="sync" initial={false}>
-                    {(loading && memories.length === 0) || isPending ? (
+                    {unknown ? (
+                      <LoadError
+                        key="memory-list-error"
+                        what="your memories"
+                        onRetry={() => void refresh()}
+                        className="self-start"
+                      />
+                    ) : (loading && memories.length === 0) || isPending ? (
                       <motion.div
                         key="memory-list-skeleton"
                         data-testid="memory-list-skeleton-state"
@@ -695,7 +713,7 @@ export function MemoriesPage() {
                   <div className="h-32 animate-pulse rounded-xl border border-bg-tertiary bg-bg-secondary" />
                   <div className="h-44 animate-pulse rounded-xl border border-bg-tertiary bg-bg-secondary" />
                 </div>
-              ) : (
+              ) : unknown ? null : (
                 <>
                   {/* Stats Card */}
                   <div className="rounded-xl border border-bg-tertiary bg-bg-secondary p-4">

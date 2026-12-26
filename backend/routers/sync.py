@@ -908,14 +908,15 @@ async def sync_local_files_v2(
     if upload_arrived_at is None:
         upload_arrived_at = capture_received_at  # Direct/internal adapter without HTTP middleware.
     # Measurement only: how long the oldest file waited on the phone, and why.
+    trace_client = {
+        'x-app-platform': x_app_platform if isinstance(x_app_platform, str) else None,
+        'x-app-version': x_app_version if isinstance(x_app_version, str) else None,
+        'x-app-build': x_app_build if isinstance(x_app_build, str) else None,
+    }
     capture_end.observe_trace(
         x_omi_upload_trace if isinstance(x_omi_upload_trace, str) else None,
         received_at=capture_received_at,
-        client_headers={
-            'x-app-platform': x_app_platform if isinstance(x_app_platform, str) else None,
-            'x-app-version': x_app_version if isinstance(x_app_version, str) else None,
-            'x-app-build': x_app_build if isinstance(x_app_build, str) else None,
-        },
+        client_headers=trace_client,
     )
     try:
         files = await run_blocking(sync_executor, prepare_sync_uploads, files, uid)
@@ -1898,7 +1899,14 @@ async def sync_local_files_v2(
                 # Count only a fresh admission this request (a re-ACK of prior
                 # custody, a fence/unavailable response, or a rehomed final-pass
                 # owner is a follow-on, not a batch landing).
-                if intake_evidence.batch_accepted and not intake_evidence.final_pass_owner_followed:
+                admitted = intake_evidence.batch_accepted and not intake_evidence.final_pass_owner_followed
+                capture_end.observe_returned(
+                    x_omi_upload_trace,
+                    admitted=admitted,
+                    status_code=batch_response.status_code,
+                    client_headers=trace_client,
+                )
+                if admitted:
                     record_upload_outcome('batch')
                     capture_end.observe_admission(admission_measurement, time.time() - upload_arrived_at)
                     observe_hold_age(

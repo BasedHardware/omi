@@ -196,7 +196,8 @@ def _make_client(
     return TestClient(app)
 
 
-def test_download_uses_the_same_store_for_artifacts_and_held_audio(monkeypatch):
+@pytest.mark.parametrize('elapsed', [1, 75])
+def test_download_uses_the_same_store_for_artifacts_and_held_audio(monkeypatch, caplog, elapsed):
     namespace = 'batch_pipeline_prod'
     store = _FakeBatchStore()
     store.seed_job('seg-1', _sync_job('owner-a', capture_at=1797100000.0))
@@ -213,7 +214,16 @@ def test_download_uses_the_same_store_for_artifacts_and_held_audio(monkeypatch):
     monkeypatch.setattr(replay_router, '_store', store_for)
     monkeypatch.setattr(replay_router, 'artifacts_for', artifacts_for)
 
-    assert replay_router._run_download('owner-a', namespace, 'seg-1') == b'RIFF-wav-1'
+    monkeypatch.setattr(replay_router, 'monotonic', Mock(side_effect=[0, elapsed]))
+    with caplog.at_level('INFO', logger=replay_router.__name__):
+        assert replay_router._run_download('owner-a', namespace, 'seg-1') == b'RIFF-wav-1'
+    slow_events = [message for message in caplog.messages if 'held_audio_slow_preparation' in message]
+    if elapsed == 75:
+        assert slow_events == [
+            'event=held_audio_slow_preparation elapsed_ms=75000 metadata_ms=0 download_ms=0 wav_bytes=10'
+        ]
+    else:
+        assert slow_events == []
 
 
 @pytest.mark.parametrize('reason', ['conversation_deleted', 'recording_privacy_changed'])

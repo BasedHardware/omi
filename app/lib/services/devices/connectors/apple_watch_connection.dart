@@ -1,8 +1,7 @@
 import 'dart:async';
 
-import 'package:shared_preferences/shared_preferences.dart';
-
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/bridges/apple_watch_bridge.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/models.dart';
@@ -21,15 +20,8 @@ const String watchFirmwareCharacteristicUuid = 'watch-firmware';
 class AppleWatchDeviceConnection extends DeviceConnection {
   AppleWatchDeviceConnection(super.device, super.transport);
 
-  @override
-  Future<void> connect({Function(String deviceId, DeviceConnectionState state)? onConnectionStateChanged}) async {
-    await super.connect(onConnectionStateChanged: onConnectionStateChanged);
-
-    // Check for any recording that should be restarted
-    await checkAndStartRecordingOnRelaunch();
-  }
-
-  /// Returns true if recording started, false if permission is needed
+  /// Returns true if the Watch was asked to record, false if permission is needed. Its answer comes later, in
+  /// [AppleWatchFlutterBridge.recording].
   Future<bool> checkPermissionAndStartRecording() async {
     try {
       if (transport is WatchTransport) {
@@ -38,6 +30,9 @@ class AppleWatchDeviceConnection extends DeviceConnection {
         Logger.debug('Apple Watch: Microphone permission status: $hasPermission');
 
         if (hasPermission) {
+          // One that already records would not answer. It keeps what it recorded and sends it as a file.
+          await watchTransport.stopRecording();
+          AppleWatchFlutterBridge.recording.value = WatchRecording.unknown;
           await watchTransport.startRecording();
           return true;
         } else {
@@ -48,68 +43,6 @@ class AppleWatchDeviceConnection extends DeviceConnection {
       return false;
     } catch (e) {
       Logger.debug('Apple Watch: Error checking permission/starting recording: $e');
-      return false;
-    }
-  }
-
-  /// Request microphone permission and handle app relaunch
-  Future<void> requestPermissionAndStartRecording() async {
-    try {
-      Logger.debug('Apple Watch: Requesting microphone permission...');
-
-      await _setWaitingForPermissionFlag(true);
-
-      if (transport is WatchTransport) {
-        final watchTransport = transport as WatchTransport;
-        await watchTransport.requestMainAppMicrophonePermission();
-      }
-    } catch (e) {
-      Logger.debug('Apple Watch: Error requesting permission: $e');
-      await _setWaitingForPermissionFlag(false);
-    }
-  }
-
-  Future<void> checkAndStartRecordingOnRelaunch() async {
-    try {
-      final bool wasWaitingForPermission = await _getWaitingForPermissionFlag();
-      if (!wasWaitingForPermission) {
-        return;
-      }
-
-      if (transport is WatchTransport) {
-        final watchTransport = transport as WatchTransport;
-        final bool hasPermission = await watchTransport.checkMainAppMicrophonePermission();
-
-        if (hasPermission) {
-          // Clear the flag and start recording
-          await _setWaitingForPermissionFlag(false);
-          await watchTransport.startRecording();
-        } else {
-          // Permission still not granted
-          await _setWaitingForPermissionFlag(false);
-        }
-      }
-    } catch (e) {
-      Logger.debug('Apple Watch: Error checking permission on relaunch: $e');
-      await _setWaitingForPermissionFlag(false);
-    }
-  }
-
-  Future<void> _setWaitingForPermissionFlag(bool waiting) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('apple_watch_waiting_for_permission', waiting);
-    } catch (e) {
-      Logger.debug('Apple Watch: Error setting permission flag: $e');
-    }
-  }
-
-  Future<bool> _getWaitingForPermissionFlag() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getBool('apple_watch_waiting_for_permission') ?? false;
-    } catch (e) {
-      Logger.debug('Apple Watch: Error getting permission flag: $e');
       return false;
     }
   }

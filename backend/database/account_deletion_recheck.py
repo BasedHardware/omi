@@ -15,7 +15,11 @@ from typing import Any, TypeGuard
 from google.cloud import firestore
 
 from database._client import get_data_plane_firestore_client, run_transactional
-from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS, ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
+from database.account_deletion_policy import (
+    ACCOUNT_DELETION_GRACE_STATUS,
+    ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
+    wipe_blocked_by_legal_hold,
+)
 from database.go_queue_erase import ARMED_AT
 
 logger = logging.getLogger(__name__)
@@ -99,7 +103,11 @@ def scan_overdue_deletions(*, firestore_client: Any = None, now: datetime | None
                 continue
             requested_at = min(fallbacks)
         age = ts - requested_at
-        kind = _PARKED_STATUSES.get(str(data.get('wipe_status')), 'active')
+        kind = (
+            'blocked'
+            if wipe_blocked_by_legal_hold(data)
+            else _PARKED_STATUSES.get(str(data.get('wipe_status')), 'active')
+        )
         waited = ts - _last_start(data, requested_at)
         if kind == 'active' and age <= OVERDUE_DELETION_AFTER and waited <= STUCK_DELETION_AFTER:
             continue

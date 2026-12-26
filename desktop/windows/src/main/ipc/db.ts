@@ -22,6 +22,15 @@ import {
 import { captureError } from '../sentry'
 import { wipeUserDataOn } from './dbWipe'
 import {
+  deleteRewindRowsOn,
+  heldImagePathsOn,
+  holdRewindRowsOn,
+  isDamageReported,
+  pruneHeldRewindRowsOn,
+  restoreRewindRowsOn,
+  type HoldDb
+} from './rewindHoldSql'
+import {
   dropLegacyProfile,
   readNewestLegacyProfile,
   type LegacyProfileRow
@@ -1582,6 +1591,58 @@ export function rewindImagePathsBetween(fromMs: number, toMs: number): string[] 
       toMs
     ) as { image_path: string }[]
   ).map((r) => r.image_path)
+}
+
+export function allRewindImagePaths(): string[] {
+  return (
+    cachedStmt(get(), 'SELECT image_path FROM rewind_frames').all() as { image_path: string }[]
+  ).map((r) => r.image_path)
+}
+
+/** Copy the Rewind rows to `file` before a wipe (see rewind/accountData.ts). */
+export function holdRewindRows(file: string, ownerDir: string, accountsPrefix: string): void {
+  holdRewindRowsOn(get() as unknown as HoldDb, file, ownerDir, accountsPrefix)
+}
+
+export function restoreRewindRows(
+  file: string,
+  afterId: number,
+  limit: number,
+  ownerDir: string,
+  accountsPrefix: string
+): number | null {
+  const d = get() as unknown as HoldDb
+  return restoreRewindRowsOn(d, file, afterId, limit, ownerDir, accountsPrefix)
+}
+
+export function deleteRewindRows(): void {
+  deleteRewindRowsOn(get() as unknown as HoldDb)
+}
+
+/** On its own connection, so damage in a held file is never taken for damage in omi.db. */
+function withHeldFile<T>(file: string, fn: (held: Database.Database) => T): T {
+  const held = new Database(file, { fileMustExist: true })
+  try {
+    return fn(held)
+  } finally {
+    held.close()
+  }
+}
+
+/** True only when SQLite reports the file itself as damaged. Throws on anything else,
+ *  such as a file that is in use. */
+export function isHeldFileDamaged(file: string): boolean {
+  return isDamageReported(() =>
+    withHeldFile(file, (held) => held.pragma('quick_check(1)', { simple: true }))
+  )
+}
+
+export function heldRewindImagePaths(file: string): string[] {
+  return withHeldFile(file, (held) => heldImagePathsOn(held as unknown as HoldDb))
+}
+
+export function pruneHeldRewindRows(file: string, cutoffTs: number): void {
+  withHeldFile(file, (held) => pruneHeldRewindRowsOn(held as unknown as HoldDb, cutoffTs))
 }
 
 export function deleteRewindFramesOlderThan(cutoffTs: number): RewindFrame[] {

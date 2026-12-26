@@ -371,16 +371,26 @@ export const getCurrentFCMToken = async (): Promise<string | null> => {
 };
 
 /**
- * End this browser's push subscription and delete its token. Without the
- * subscription nothing sent to the token is delivered, so a token that could not
- * be deleted does not fail the call; the next getToken replaces it.
+ * End this browser's push subscription, close the notifications it has shown and
+ * delete its token. Without the subscription nothing sent to the token is
+ * delivered, so a token that could not be deleted does not fail the call; the next
+ * getToken replaces it.
  */
 export const deleteFCMToken = async (): Promise<void> => {
   const registration = await navigator.serviceWorker?.getRegistration();
-  await (await registration?.pushManager?.getSubscription())?.unsubscribe();
-  // Asked again, because unsubscribe() also answers false when another tab was first
-  if (await registration?.pushManager?.getSubscription()) {
-    throw new Error('Push subscription is still active');
+  const closeShown = async () => {
+    const shown = await registration?.getNotifications?.().catch(() => []);
+    shown?.forEach((notification) => notification.close());
+  };
+  await closeShown();
+  try {
+    await (await registration?.pushManager?.getSubscription())?.unsubscribe();
+    // Asked again, because unsubscribe() also answers false when another tab was first
+    if (await registration?.pushManager?.getSubscription()) {
+      throw new Error('Push subscription is still active');
+    }
+  } finally {
+    await closeShown(); // what a push added meanwhile
   }
   try {
     const messaging = await getMessagingInstance();

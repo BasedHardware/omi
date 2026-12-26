@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/pages/settings/daily_summary_detail_page.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/other/temp.dart';
 
 typedef DaySummaryOpener = Future<ApiResult<DailySummary>> Function(String date);
 
@@ -64,9 +65,7 @@ class _DaySummaryHeaderState extends State<DaySummaryHeader> {
         case ApiSuccess<DailySummary>(:final data) when widget.onOpened != null:
           widget.onOpened!(data);
         case ApiSuccess<DailySummary>(:final data):
-          await Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => DailySummaryDetailPage(summaryId: data.id, summary: data),
-          ));
+          await routeToPage(context, DailySummaryDetailPage(summaryId: data.id, summary: data));
         case ApiFailure<DailySummary>(:final problem):
           OmiFeedback.error(context, daySummaryFailureMessage(context, problem));
       }

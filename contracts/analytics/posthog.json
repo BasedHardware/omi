@@ -3,7 +3,14 @@
  "project_id": 302298,
  "measured": {
   "window": "24h to 2026-12-15T09:30Z: HogQL per event (top 100 from the posthog-spend receipt, the rest from one read-only HogQL count of the same window); rows absent from that window keep the 7 days to 2026-11-23 count or the date in their note.",
-  "method": "raw/day = untagged rows + tagged rows x 100 / omi_sample_pct. Untagged rows of a sampled event are canaryBuilds bypass rows, now sampled. identified = person_mode other than propertyless. identified = at least half the 24h rows had a person (person_mode other than propertyless)."
+  "method": "raw/day = untagged rows + tagged rows x 100 / omi_sample_pct. Untagged rows of a sampled event are canaryBuilds bypass rows, now sampled. identified = person_mode other than propertyless. identified = at least half the 24h rows had a person (person_mode other than propertyless).",
+  "private_counts": {
+   "averages": [
+    170,
+    7750
+   ],
+   "note": "This repository is public. An event that counts users, sign-ins, onboarding or subscriptions, and every event kept at 100%, carries the average of its group (up to 2,500 a day, or above), never its own count. The groups add up to the measured total, so the cost estimate holds. Read real counts in PostHog."
+  }
  },
  "feature_flags": {
   "measured_requests_per_day": 14201,
@@ -699,7 +706,7 @@
    "purpose": "product"
   },
   "$experiment_exposure": {
-   "est_events_per_day": 2158,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -714,7 +721,7 @@
    }
   },
   "$feature_flag_called": {
-   "est_events_per_day": 1951,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -723,11 +730,11 @@
    ]
   },
   "$identify": {
-   "est_events_per_day": 6623,
+   "est_events_per_day": 7750,
    "identified": true,
    "purpose": "product",
    "measured_events_per_day": 18923,
-   "note": "Measured 18,923/day in the 24h to 2026-12-15T09:30Z, 99.4% posthog-flutter (18,817), about 3.5 per person-day. Priced at 6,623/day: PostHogAnalyticsAdapter now skips a bare identify for the distinct id this process already identified (SCA-3665, ~65% of calls). Holds once the mobile build carrying the dedupe reaches the fleet; until then live runs ~12k/day (~$38/mo) above this row. Re-measure after rollout."
+   "note": "PostHogAnalyticsAdapter skips a bare identify for the distinct id this process already identified (SCA-3665). Until the mobile build carrying the dedupe reaches the fleet, live volume runs above this row."
   },
   "$pageleave": {
    "est_events_per_day": 5523,
@@ -745,7 +752,7 @@
    ]
   },
   "$push_notification_opened": {
-   "est_events_per_day": 13,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -762,7 +769,7 @@
    "identified": true
   },
   "$set": {
-   "est_events_per_day": 6396,
+   "est_events_per_day": 7750,
    "identified": true,
    "purpose": "product"
   },
@@ -771,7 +778,7 @@
    "identified": true
   },
   "AI App Generator Page Opened": {
-   "est_events_per_day": 10,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -786,16 +793,16 @@
    ]
   },
   "Account Check Error Shown": {
-   "est_events_per_day": 150,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/account-check-error.sql"
    ],
-   "note": "Mobile: the error page of the account check after sign-in or at launch, by reason. Default 2% sample; readers weight by omi_sample_pct. Pre-launch upper estimate; replace with a 7-day count once a release carries it."
+   "note": "Mobile: the error page of the account check after sign-in or at launch, by reason. Default 2% sample; readers weight by omi_sample_pct."
   },
   "Account Created": {
-   "est_events_per_day": 333,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -809,7 +816,7 @@
    "preserve_coverage": true
   },
   "Action Item Completed": {
-   "est_events_per_day": 370,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -820,7 +827,7 @@
    ]
   },
   "Action Item Edited": {
-   "est_events_per_day": 6,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -831,7 +838,7 @@
    ]
   },
   "Action Item Manually Added": {
-   "est_events_per_day": 17,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -854,7 +861,7 @@
    "sampled": "2% default since 2026-11-23. Readers are the presence check and saved insights last viewed 10-27 (xkycBQGR, nX4yHJZR, Ljh22BGA, cCyMigls); not in Omi TV qualified activity."
   },
   "Add MCP Server Opened": {
-   "est_events_per_day": 51,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -868,7 +875,7 @@
    "identified": true
   },
   "Announcement Shown": {
-   "est_events_per_day": 394,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -876,7 +883,7 @@
    ]
   },
   "App Crash Detected": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -889,7 +896,7 @@
    "identified": true
   },
   "App Detail Subscribe Clicked": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -906,7 +913,7 @@
    "identified": true
   },
   "App Enabled": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -921,7 +928,7 @@
    "identified": true
   },
   "App Launched": {
-   "est_events_per_day": 981,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -932,7 +939,7 @@
    ]
   },
   "App Purchase Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -945,7 +952,7 @@
    }
   },
   "App Purchase Started": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -958,7 +965,7 @@
    }
   },
   "App Review Opportunity": {
-   "est_events_per_day": 713,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -969,7 +976,7 @@
    ]
   },
   "App Review Request Attempted": {
-   "est_events_per_day": 106,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -980,7 +987,7 @@
    ]
   },
   "App Review Request Finished": {
-   "est_events_per_day": 106,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -988,7 +995,7 @@
    ]
   },
   "App Session Started": {
-   "est_events_per_day": 26859,
+   "est_events_per_day": 7750,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -999,7 +1006,7 @@
    ]
   },
   "App Shared": {
-   "est_events_per_day": 33,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1028,7 +1035,7 @@
    "identified": true
   },
   "Application Opened": {
-   "est_events_per_day": 2,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1043,7 +1050,7 @@
    "identified": true
   },
   "Apps Clear Filters": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1055,7 +1062,7 @@
    "identified": true
   },
   "Apps Filter Installed": {
-   "est_events_per_day": 6,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1063,7 +1070,7 @@
    ]
   },
   "Apps Filter Rating": {
-   "est_events_per_day": 2,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1108,7 +1115,7 @@
    "identified": true
   },
   "Audio Share Completed": {
-   "est_events_per_day": 30,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1175,7 +1182,7 @@
    "sampled": "2% default since 2026-11-23. Only reader is the per-build presence check, which needs one row; low-volume builds can read absent."
   },
   "Billing Subscription Cancellation Scheduled": {
-   "est_events_per_day": 46,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1191,7 +1198,7 @@
    }
   },
   "Billing Subscription Churned": {
-   "est_events_per_day": 55,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1207,7 +1214,7 @@
    }
   },
   "Billing Subscription Plan Changed": {
-   "est_events_per_day": 8,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1220,7 +1227,7 @@
    }
   },
   "Billing Subscription Started": {
-   "est_events_per_day": 113,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1236,7 +1243,7 @@
    }
   },
   "Bottom Navigation Tab Clicked": {
-   "est_events_per_day": 1755,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1282,7 +1289,7 @@
    ]
   },
   "Changelog Dismissed": {
-   "est_events_per_day": 7,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1290,7 +1297,7 @@
    ]
   },
   "Changelog Shown": {
-   "est_events_per_day": 7,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1310,7 +1317,7 @@
    "identified": true
   },
   "Chat Message Sent": {
-   "est_events_per_day": 1233,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1323,7 +1330,7 @@
    "preserve_coverage": true
   },
   "Chat Message Shared": {
-   "est_events_per_day": 24,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1344,7 +1351,7 @@
    "est_events_per_day": 350
   },
   "Connect Accessory Picker": {
-   "est_events_per_day": 295,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1361,7 +1368,7 @@
    "est_events_per_day": 300
   },
   "Connect Device Page Opened": {
-   "est_events_per_day": 575,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1369,7 +1376,7 @@
    ]
   },
   "Connect Friend Clicked": {
-   "est_events_per_day": 252,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1385,7 +1392,7 @@
    "identified": true
   },
   "Connection Guide Opened": {
-   "est_events_per_day": 135,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1399,7 +1406,7 @@
    "identified": true
   },
   "Conversation Action": {
-   "est_events_per_day": 3056,
+   "est_events_per_day": 7750,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1416,7 +1423,7 @@
    "identified": true
   },
   "Conversation Detail Opened": {
-   "est_events_per_day": 101,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1430,7 +1437,7 @@
    "preserve_coverage": true
   },
   "Conversation Detail Search Query Entered": {
-   "est_events_per_day": 49,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1442,7 +1449,7 @@
    "identified": true
   },
   "Conversation Display Settings Opened": {
-   "est_events_per_day": 63,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1450,7 +1457,7 @@
    ]
   },
   "Conversation List Item Clicked": {
-   "est_events_per_day": 6930,
+   "est_events_per_day": 7750,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1484,7 +1491,7 @@
    "identified": true
   },
   "Conversation Opened From Search": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1506,7 +1513,7 @@
    "identified": true
   },
   "Conversation Shared": {
-   "est_events_per_day": 125,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1562,7 +1569,7 @@
    "identified": true
   },
   "Daily Summary Detail Viewed": {
-   "est_events_per_day": 242,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1575,7 +1582,7 @@
    "preserve_coverage": true
   },
   "Daily Summary Notification Opened": {
-   "est_events_per_day": 126,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1586,7 +1593,7 @@
    "preserve_coverage": true
   },
   "Daily Summary Settings Opened": {
-   "est_events_per_day": 72,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1602,7 +1609,7 @@
    "identified": true
   },
   "Daily Summary Toggled": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1610,7 +1617,7 @@
    ]
   },
   "Data Privacy Page Opened": {
-   "est_events_per_day": 42,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1618,7 +1625,7 @@
    ]
   },
   "Delete Account Flow Started": {
-   "est_events_per_day": 18,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1626,11 +1633,11 @@
    ]
   },
   "Delete Account Kept Account": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true
   },
   "Delete Account Reason Selected": {
-   "est_events_per_day": 10,
+   "est_events_per_day": 170,
    "identified": true
   },
   "Desktop Ambient Dictation Mic Suppressed": {
@@ -1659,7 +1666,7 @@
    "identified": true
   },
   "Desktop Prompt Answered": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -1667,7 +1674,7 @@
    ]
   },
   "Desktop Prompt Dismissed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -1675,7 +1682,7 @@
    ]
   },
   "Desktop Prompt Shown": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -1683,7 +1690,7 @@
    ]
   },
   "Desktop Rating Submitted": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1696,7 +1703,7 @@
    "purpose": "debug"
   },
   "Desktop Recording Started": {
-   "est_events_per_day": 2539,
+   "est_events_per_day": 7750,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1707,7 +1714,7 @@
    ]
   },
   "Desktop Recording Stopped": {
-   "est_events_per_day": 2325,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1726,7 +1733,7 @@
    "identified": true
   },
   "Developer Settings Saved": {
-   "est_events_per_day": 32,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1742,7 +1749,7 @@
    "identified": true
   },
   "Device Connect Failure Shown": {
-   "est_events_per_day": 32,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1754,7 +1761,7 @@
    "identified": true
   },
   "Device Disconnected": {
-   "est_events_per_day": 39,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1769,7 +1776,7 @@
    "identified": true
   },
   "Device Onboarding Abandoned": {
-   "est_events_per_day": 245,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1778,7 +1785,7 @@
    ]
   },
   "Device Onboarding Completed": {
-   "est_events_per_day": 112,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1787,7 +1794,7 @@
    ]
   },
   "Device Onboarding Double Tap Configured": {
-   "est_events_per_day": 112,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1800,7 +1807,7 @@
    }
   },
   "Device Onboarding Started": {
-   "est_events_per_day": 365,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1808,7 +1815,7 @@
    ]
   },
   "Device Onboarding Step Completed": {
-   "est_events_per_day": 810,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1816,7 +1823,7 @@
    ]
   },
   "Device Paired": {
-   "est_events_per_day": 237,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1827,7 +1834,7 @@
    ]
   },
   "Device Pairing Blocked": {
-   "est_events_per_day": 15,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1839,7 +1846,7 @@
    "identified": true
   },
   "Device Scan Empty": {
-   "est_events_per_day": 239,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1857,7 +1864,7 @@
    "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
   },
   "Diagnostics Opened": {
-   "est_events_per_day": 196,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1882,7 +1889,7 @@
    "purpose": "debug"
   },
   "Disconnect Friend Clicked": {
-   "est_events_per_day": 64,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1895,7 +1902,7 @@
    "purpose": "debug"
   },
   "Export Tasks Banner Clicked": {
-   "est_events_per_day": 28,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1903,7 +1910,7 @@
    ]
   },
   "Fact List Item Clicked": {
-   "est_events_per_day": 24,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1911,7 +1918,7 @@
    ]
   },
   "Fact Page Create Fact Button Pressed": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1919,7 +1926,7 @@
    ]
   },
   "Fact Page Created Fact": {
-   "est_events_per_day": 11,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1931,7 +1938,7 @@
    "identified": true
   },
   "Fact Searched": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1943,7 +1950,7 @@
    "identified": true
   },
   "Feedback Submitted": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -1959,7 +1966,7 @@
    "identified": false
   },
   "Firmware Update Completed": {
-   "est_events_per_day": 24,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -1969,11 +1976,11 @@
     "by": "David Zhang",
     "date": "2026-12-14",
     "expires": "2027-03-31",
-    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel (about 211 events/day in all) and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
+    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
    }
   },
   "Firmware Update Failed": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -1983,11 +1990,11 @@
     "by": "David Zhang",
     "date": "2026-12-14",
     "expires": "2027-03-31",
-    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel (about 211 events/day in all) and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
+    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
    }
   },
   "Firmware Update Install Requested": {
-   "est_events_per_day": 26,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -1997,11 +2004,11 @@
     "by": "David Zhang",
     "date": "2026-12-14",
     "expires": "2027-03-31",
-    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel (about 211 events/day in all) and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
+    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
    }
   },
   "Firmware Update Started": {
-   "est_events_per_day": 26,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -2011,11 +2018,11 @@
     "by": "David Zhang",
     "date": "2026-12-14",
     "expires": "2027-03-31",
-    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel (about 211 events/day in all) and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
+    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
    }
   },
   "Firmware Update Upload Finished": {
-   "est_events_per_day": 26,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -2025,11 +2032,11 @@
     "by": "David Zhang",
     "date": "2026-12-14",
     "expires": "2027-03-31",
-    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel (about 211 events/day in all) and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
+    "reason": "Firmware rollout health: the five Firmware Update events are one attempt funnel and the only measure of CV1 firmware install failures by from_version and failure_class. At the 2% default sample a 20 h window at 5% rollout had zero sampled events, so the CV1 3.0.26 ramp (SCA-7502) could not be judged. About +$1/month. Approved by David in a T3 session, 2026-12-14T04:30Z."
    }
   },
   "First Summary Rating Prompt Answered": {
-   "est_events_per_day": 195,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2037,7 +2044,7 @@
    ]
   },
   "First Summary Rating Prompt Shown": {
-   "est_events_per_day": 198,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2049,7 +2056,7 @@
    "identified": true
   },
   "Free Plan Selected": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2062,7 +2069,7 @@
    }
   },
   "Get Omi Device Clicked": {
-   "est_events_per_day": 31,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2086,7 +2093,7 @@
    "identified": true
   },
   "Guided Intro Completed": {
-   "est_events_per_day": 357,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2098,7 +2105,7 @@
    "identified": true
   },
   "Guided Intro Payoff Continued": {
-   "est_events_per_day": 103,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2106,7 +2113,7 @@
    ]
   },
   "Guided Intro Payoff Shown": {
-   "est_events_per_day": 107,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2150,7 +2157,7 @@
    "identified": true
   },
   "Home Trial Sheet Shown": {
-   "est_events_per_day": 101,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2163,7 +2170,7 @@
    }
   },
   "Import History Page Opened": {
-   "est_events_per_day": 8,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2192,7 +2199,7 @@
    "purpose": "debug"
   },
   "Integration Connect Succeeded": {
-   "est_events_per_day": 145,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2227,7 +2234,7 @@
    "identified": true
   },
   "Integrations Page Opened": {
-   "est_events_per_day": 333,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2243,12 +2250,12 @@
    "identified": true
   },
   "Launch At Login Changed": {
-   "est_events_per_day": 41,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product"
   },
   "Launch At Login Status": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product"
   },
@@ -2288,7 +2295,7 @@
    "note": "SCA-3665 Package A (2026-12-16): dropped at ingestion; zero PostHog insights and zero query_log reads."
   },
   "Live Transcript Card Clicked": {
-   "est_events_per_day": 1136,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2305,18 +2312,18 @@
    ]
   },
   "Login Page Viewed": {
-   "est_events_per_day": 258,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product"
   },
   "MCP Active": {
-   "est_events_per_day": 8331,
+   "est_events_per_day": 7750,
    "identified": false,
    "purpose": "product",
    "reader": [
     "QVNiUoLM"
    ],
-   "note": "Server marker (backend/utils/mcp_analytics.py): at most one row per uid and client per UTC day, when an MCP client makes any authenticated request; it never qualifies as activity by itself. Kept in full for the new-account MCP set-up funnel (opened set-up, connected, retrieved). Estimate: 7 days to 2026-12-05T00:00Z, stored rows reweighted by omi_sample_pct (2%), so it rests on a small sample of accounts; replace it with a 7-day count once kept in full.",
+   "note": "Server marker (backend/utils/mcp_analytics.py): at most one row per uid and client per UTC day, when an MCP client makes any authenticated request; it never qualifies as activity by itself. Kept in full for the new-account MCP set-up funnel (opened set-up, connected, retrieved).",
    "preserve_coverage": true
   },
   "MCP Docs Opened": {
@@ -2365,7 +2372,7 @@
    "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct; per-actor qualified metrics count actors with foreground activity exactly and weight capture-only actors."
   },
   "Memory List Item Clicked": {
-   "est_events_per_day": 77,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2391,7 +2398,7 @@
    "purpose": "debug"
   },
   "Mobile Device Health Daily": {
-   "est_events_per_day": 4403,
+   "est_events_per_day": 7750,
    "identified": true,
    "purpose": "ops",
    "reader": [
@@ -2413,7 +2420,7 @@
    "identified": true
   },
   "Monitoring Started": {
-   "est_events_per_day": 285,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2424,7 +2431,7 @@
    ]
   },
   "Monitoring Stopped": {
-   "est_events_per_day": 277,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2438,7 +2445,7 @@
    "purpose": "debug"
   },
   "Notification Clicked": {
-   "est_events_per_day": 48,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2446,7 +2453,7 @@
    ]
   },
   "Notification Dismissed": {
-   "est_events_per_day": 727,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2454,7 +2461,7 @@
    ]
   },
   "Notification Frequency Changed": {
-   "est_events_per_day": 87,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2466,7 +2473,7 @@
    "identified": true
   },
   "Notification Sent": {
-   "est_events_per_day": 819,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2478,7 +2485,7 @@
    "identified": true
   },
   "Omi Double Tap": {
-   "est_events_per_day": 2094,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2506,12 +2513,12 @@
    "identified": true
   },
   "Onboarding Chat Tool Used": {
-   "est_events_per_day": 34,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product"
   },
   "Onboarding Completed": {
-   "est_events_per_day": 314,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2522,12 +2529,12 @@
    ]
   },
   "Onboarding Device Choice": {
-   "est_events_per_day": 313,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product"
   },
   "Onboarding First Capture Choice Selected": {
-   "est_events_per_day": 11,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2540,7 +2547,7 @@
    }
   },
   "Onboarding First Capture Shown": {
-   "est_events_per_day": 15,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2553,7 +2560,7 @@
    }
   },
   "Onboarding First Capture Skipped": {
-   "est_events_per_day": 6,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2566,7 +2573,7 @@
    }
   },
   "Onboarding Get Started Tapped": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -2579,7 +2586,7 @@
    }
   },
   "Onboarding How Did You Hear": {
-   "est_events_per_day": 25,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2603,7 +2610,7 @@
    ]
   },
   "Onboarding Permission Result": {
-   "est_events_per_day": 464,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2616,7 +2623,7 @@
    }
   },
   "Onboarding Setup Rating Prompt Answered": {
-   "est_events_per_day": 13,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2629,7 +2636,7 @@
    }
   },
   "Onboarding Setup Rating Prompt Shown": {
-   "est_events_per_day": 13,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2642,7 +2649,7 @@
    }
   },
   "Onboarding Step AI Consent Completed": {
-   "est_events_per_day": 423,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2655,7 +2662,7 @@
    }
   },
   "Onboarding Step Acquisition Source Completed": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2668,7 +2675,7 @@
    }
   },
   "Onboarding Step Auth Completed": {
-   "est_events_per_day": 5,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2681,7 +2688,7 @@
    }
   },
   "Onboarding Step Completed": {
-   "est_events_per_day": 939,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2695,12 +2702,12 @@
    }
   },
   "Onboarding Step Found Omi Completed": {
-   "est_events_per_day": 302,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product"
   },
   "Onboarding Step Knowledge Graph Completed": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2713,7 +2720,7 @@
    }
   },
   "Onboarding Step Name Completed": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2729,12 +2736,12 @@
    }
   },
   "Onboarding Step Pairing Completed": {
-   "est_events_per_day": 312,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product"
   },
   "Onboarding Step Permissions Completed": {
-   "est_events_per_day": 2,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2747,7 +2754,7 @@
    }
   },
   "Onboarding Step Primary Language Completed": {
-   "est_events_per_day": 332,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2760,7 +2767,7 @@
    }
   },
   "Onboarding Step Setup Completed": {
-   "est_events_per_day": 12,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2773,7 +2780,7 @@
    }
   },
   "Onboarding Step Speech Profile Continued": {
-   "est_events_per_day": 6,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2786,7 +2793,7 @@
    }
   },
   "Onboarding Variant Shown": {
-   "est_events_per_day": 2,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2809,25 +2816,25 @@
    ]
   },
   "Onboarding About You Answered": {
-   "est_events_per_day": 155,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
    ],
-   "note": "Mobile onboarding: what the reader does and why they want Omi. Pre-launch upper estimate: Onboarding Step Found Omi Completed (155 a day), the step after it. Replace with a 7-day count once a release carries it."
+   "note": "Mobile onboarding: what the reader does and why they want Omi."
   },
   "Onboarding Order Shown": {
-   "est_events_per_day": 400,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
    ],
-   "note": "Mobile onboarding: which order (connect_first or previous) a new run was given while onboarding_connect_first is above 0. Pre-launch upper estimate of new runs a day. Replace with a 7-day count once a release carries it."
+   "note": "Mobile onboarding: which order (connect_first or previous) a new run was given while onboarding_connect_first is above 0."
   },
   "Onboarding Welcome Shown": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -2889,7 +2896,7 @@
    "purpose": "debug"
   },
   "Payments Page Opened": {
-   "est_events_per_day": 26,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2897,7 +2904,7 @@
    ]
   },
   "Paywall Monthly Fallback Accepted": {
-   "est_events_per_day": 13,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2911,7 +2918,7 @@
    }
   },
   "Paywall Monthly Fallback Dismissed": {
-   "est_events_per_day": 36,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2925,7 +2932,7 @@
    }
   },
   "Paywall Monthly Fallback Shown": {
-   "est_events_per_day": 49,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2939,7 +2946,7 @@
    }
   },
   "Paywall Opened": {
-   "est_events_per_day": 984,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2955,7 +2962,7 @@
    }
   },
   "Paywall Proof Shown": {
-   "est_events_per_day": 154,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2968,7 +2975,7 @@
    }
   },
   "Paywall Variant Shown": {
-   "est_events_per_day": 665,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2990,7 +2997,7 @@
    "identified": true
   },
   "Permissions Interstitial Completed": {
-   "est_events_per_day": 34,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -2998,7 +3005,7 @@
    ]
   },
   "Permissions Interstitial Shown": {
-   "est_events_per_day": 56,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3006,7 +3013,7 @@
    ]
   },
   "Permissions Settings Opened": {
-   "est_events_per_day": 172,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3029,7 +3036,7 @@
    }
   },
   "Phone Mic Recording Started": {
-   "est_events_per_day": 3,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3040,7 +3047,7 @@
    ]
   },
   "Phone Mic Recording Stopped": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3055,7 +3062,7 @@
    "identified": true
   },
   "Product Journey First Result": {
-   "est_events_per_day": 1169,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3080,7 +3087,7 @@
    "identified": true
   },
   "Profile Delete Account Dialog Opened": {
-   "est_events_per_day": 14,
+   "est_events_per_day": 170,
    "identified": true
   },
   "Profile Speech Profile Opened": {
@@ -3112,7 +3119,7 @@
    "identified": true
   },
   "Recording Produced No Conversation": {
-   "est_events_per_day": 14,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3142,7 +3149,7 @@
    "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
   },
   "Recording Subscription Failed": {
-   "est_events_per_day": 64,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3176,7 +3183,7 @@
    "purpose": "debug"
   },
   "Referral Program Opened": {
-   "est_events_per_day": 130,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3184,7 +3191,7 @@
    ]
   },
   "Referral Signup Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3201,22 +3208,22 @@
    "identified": true
   },
   "Retention Offer Accepted": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "product/experiments/README.md"
    ],
-   "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full. Upper estimate: Subscription Cancel Kept Plan runs about 1/day."
+   "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full."
   },
   "Retention Offer Shown": {
-   "est_events_per_day": 10,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "product/experiments/README.md"
    ],
-   "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full. Upper estimate: previous row value; at most the ~31/day Subscription Cancel Flow Started."
+   "note": "Cancel-flow retention offer (app/lib/pages/settings/widgets/cancel_subscription_sheet.dart), an outcome of the cancel-flow offer test (product/experiments/README.md). No keep-list marker in its name, so it fell to the 2% default and read 0 rows in 7 days (2026-12-09); experiment exposure and outcome events are kept in full."
   },
   "Rewind Screenshot Viewed": {
    "est_events_per_day": 4147,
@@ -3235,7 +3242,7 @@
    "purpose": "debug"
   },
   "Screen Capture Broken Detected": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3243,7 +3250,7 @@
    ]
   },
   "Screen Capture Reset Clicked": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3260,7 +3267,7 @@
    "purpose": "debug"
   },
   "Search Bar Focused": {
-   "est_events_per_day": 68,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3280,7 +3287,7 @@
    ]
   },
   "Search Result Opened": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3304,7 +3311,7 @@
    "identified": true
   },
   "Settings Upgrade Row Tapped": {
-   "est_events_per_day": 100,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3317,7 +3324,7 @@
    }
   },
   "Share Action": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3328,7 +3335,7 @@
    ]
   },
   "Share CTA Clicked": {
-   "est_events_per_day": 11,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3338,7 +3345,7 @@
    ]
   },
   "Share Page Scrolled": {
-   "est_events_per_day": 249,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3346,7 +3353,7 @@
    ]
   },
   "Share Page Tab Switched": {
-   "est_events_per_day": 57,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3354,7 +3361,7 @@
    ]
   },
   "Share Page Viewed": {
-   "est_events_per_day": 230,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3365,7 +3372,7 @@
    ]
   },
   "Share Preview Requested": {
-   "est_events_per_day": 211,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3374,7 +3381,7 @@
    ]
   },
   "Short Conversation Threshold Changed": {
-   "est_events_per_day": 19,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3382,7 +3389,7 @@
    ]
   },
   "Show Discarded Conversations Toggled": {
-   "est_events_per_day": 9,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3390,7 +3397,7 @@
    ]
   },
   "Show Discarded Memories Toggled": {
-   "est_events_per_day": 9,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3398,7 +3405,7 @@
    ]
   },
   "Show Short Conversations Toggled": {
-   "est_events_per_day": 13,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3406,7 +3413,7 @@
    ]
   },
   "Sign In Completed": {
-   "est_events_per_day": 100,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3416,7 +3423,7 @@
    ]
   },
   "Sign In Failed": {
-   "est_events_per_day": 93,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3431,7 +3438,7 @@
    }
   },
   "Sign In Failure Detail": {
-   "est_events_per_day": 55,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3444,7 +3451,7 @@
    }
   },
   "Sign In Started": {
-   "est_events_per_day": 719,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3458,7 +3465,7 @@
    }
   },
   "Sign Out": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 170,
    "identified": true
   },
   "Siri Index Rebuilt": {
@@ -3477,7 +3484,7 @@
    "purpose": "debug"
   },
   "Speech Profile Capture Page Clicked": {
-   "est_events_per_day": 592,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3485,7 +3492,7 @@
    ]
   },
   "Speech Profile Embedding Stored": {
-   "est_events_per_day": 87,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3497,7 +3504,7 @@
    "identified": true
   },
   "Speech Profile Skipped": {
-   "est_events_per_day": 6,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3505,7 +3512,7 @@
    ]
   },
   "Speech Profile Upload Succeeded": {
-   "est_events_per_day": 87,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3513,7 +3520,7 @@
    ]
   },
   "Subscription Cancel Abandoned": {
-   "est_events_per_day": 3,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3528,7 +3535,7 @@
    }
   },
   "Subscription Cancel Confirmed": {
-   "est_events_per_day": 38,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3543,7 +3550,7 @@
    }
   },
   "Subscription Cancel Flow Started": {
-   "est_events_per_day": 47,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3559,7 +3566,7 @@
    }
   },
   "Subscription Cancel Help Tapped": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3572,7 +3579,7 @@
    }
   },
   "Subscription Cancel Kept Plan": {
-   "est_events_per_day": 3,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3587,7 +3594,7 @@
    }
   },
   "Subscription Cancel Reason Selected": {
-   "est_events_per_day": 47,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3603,7 +3610,7 @@
    }
   },
   "Subscription Payment Issue Portal Opened": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3617,7 +3624,7 @@
    }
   },
   "Subscription Payment Issue Shown": {
-   "est_events_per_day": 70,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3631,7 +3638,7 @@
    }
   },
   "Subscription Payment Issue Update Tapped": {
-   "est_events_per_day": 4,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3645,7 +3652,7 @@
    }
   },
   "Subscription Plan Changed": {
-   "est_events_per_day": 101,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3658,7 +3665,7 @@
    }
   },
   "Subscription Yearly Switch Confirmed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3671,7 +3678,7 @@
    }
   },
   "Subscription Yearly Switch Opened": {
-   "est_events_per_day": 14,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3684,7 +3691,7 @@
    }
   },
   "Subscription Yearly Switch Shown": {
-   "est_events_per_day": 159,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3697,7 +3704,7 @@
    }
   },
   "Subscription Yearly Switch Succeeded": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3753,7 +3760,7 @@
    "identified": true
   },
   "Tag Sheet Opened": {
-   "est_events_per_day": 864,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3761,15 +3768,15 @@
    ]
   },
   "Tagged Segment User": {
-   "est_events_per_day": 150,
+   "est_events_per_day": 170,
    "identified": true
   },
   "Tagged Segment User Person": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true
   },
   "Task Added": {
-   "est_events_per_day": 7,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3780,7 +3787,7 @@
    ]
   },
   "Task Completed": {
-   "est_events_per_day": 6,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3791,7 +3798,7 @@
    ]
   },
   "Task Extracted": {
-   "est_events_per_day": 196,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3818,7 +3825,7 @@
    "identified": true
   },
   "Transcribe Later Recording Processed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -3827,7 +3834,7 @@
    ]
   },
   "Transcribe Later Toggled": {
-   "est_events_per_day": 97,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3867,7 +3874,7 @@
    "identified": true
   },
   "Trial Upsell Claimed": {
-   "est_events_per_day": 29,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3880,7 +3887,7 @@
    }
   },
   "Trial Upsell Declined": {
-   "est_events_per_day": 235,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3893,7 +3900,7 @@
    }
   },
   "Trial Upsell Shown": {
-   "est_events_per_day": 257,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3906,7 +3913,7 @@
    }
   },
   "Update Available": {
-   "est_events_per_day": 183,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3935,7 +3942,7 @@
    "identified": false
   },
   "Update Installed": {
-   "est_events_per_day": 27,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3943,7 +3950,7 @@
    ]
   },
   "Upgrade Cancelled": {
-   "est_events_per_day": 149,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3957,7 +3964,7 @@
    }
   },
   "Upgrade Modal Clicked": {
-   "est_events_per_day": 643,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3971,7 +3978,7 @@
    }
   },
   "Upgrade Modal Dismissed": {
-   "est_events_per_day": 651,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3986,7 +3993,7 @@
    }
   },
   "Upgrade Plan Selected": {
-   "est_events_per_day": 243,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -3999,7 +4006,7 @@
    }
   },
   "Upgrade Succeeded": {
-   "est_events_per_day": 101,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4015,7 +4022,7 @@
    }
   },
   "Checkout Opened": {
-   "est_events_per_day": 250,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4037,7 +4044,7 @@
    "sampled": "2% by the keep-list default since 2026-11-23 (David). Readers weight by omi_sample_pct."
   },
   "Upgrade Succeeded Attributed": {
-   "est_events_per_day": 101,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4050,7 +4057,7 @@
    }
   },
   "Usage Stats Shared": {
-   "est_events_per_day": 13,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4060,7 +4067,7 @@
    ]
   },
   "Use Without Device Onboarding Find Devices": {
-   "est_events_per_day": 8,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4073,15 +4080,15 @@
    }
   },
   "User Acquisition Source": {
-   "est_events_per_day": 50,
+   "est_events_per_day": 170,
    "identified": true
   },
   "User Deleted": {
-   "est_events_per_day": 9,
+   "est_events_per_day": 170,
    "identified": true
   },
   "Voice Profile Setting Toggled": {
-   "est_events_per_day": 33,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4093,7 +4100,7 @@
    "identified": true
   },
   "Voice Response Mode Changed": {
-   "est_events_per_day": 176,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4166,7 +4173,7 @@
    "identified": true
   },
   "chat_agent_query_cancelled": {
-   "est_events_per_day": 2,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4174,7 +4181,7 @@
    ]
   },
   "chat_agent_query_completed": {
-   "est_events_per_day": 183,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4185,7 +4192,7 @@
    ]
   },
   "chat_agent_query_started": {
-   "est_events_per_day": 209,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4207,7 +4214,7 @@
    "identified": true
   },
   "chat_tool_call_completed": {
-   "est_events_per_day": 442,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4245,7 +4252,7 @@
    "identified": true
   },
   "floating_bar_ask_omi_opened": {
-   "est_events_per_day": 11,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4255,7 +4262,7 @@
    ]
   },
   "floating_bar_ptt_ended": {
-   "est_events_per_day": 811,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4266,7 +4273,7 @@
    ]
   },
   "floating_bar_ptt_started": {
-   "est_events_per_day": 843,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4277,7 +4284,7 @@
    ]
   },
   "floating_bar_query_sent": {
-   "est_events_per_day": 104,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4308,7 +4315,7 @@
    "identified": true
   },
   "onboarding_chat_message_detailed": {
-   "est_events_per_day": 6,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product"
   },
@@ -4321,7 +4328,7 @@
    "identified": true
   },
   "question_asked": {
-   "est_events_per_day": 264,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4331,7 +4338,7 @@
    ]
   },
   "quiz_answered": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -4341,7 +4348,7 @@
    ]
   },
   "quiz_checkout_clicked": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -4352,7 +4359,7 @@
    ]
   },
   "quiz_completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -4363,7 +4370,7 @@
    ]
   },
   "quiz_email_submitted": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -4373,7 +4380,7 @@
    ]
   },
   "quiz_screen_viewed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -4384,7 +4391,7 @@
    ]
   },
   "quiz_started": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -4392,7 +4399,7 @@
    ]
   },
   "MCP Daily Activity": {
-   "est_events_per_day": 9092,
+   "est_events_per_day": 7750,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -4400,7 +4407,7 @@
     "clUvNw5z",
     "QVNiUoLM"
    ],
-   "note": "Server rollup (backend/utils/mcp_daily_rollup.py): cumulative snapshot per uid/client/UTC day at most once per 30 min, plus one after the day ends. Estimate: mean stored rows over the six full UTC days 2026-11-29..12-04 (4,679 to 5,797 a day), rounded up; it replaces the pre-launch upper bound of 7,700. On each of 2026-11-30..12-04 the rollup's accounts and raw call totals equalled the raw MCP Tool Use Succeeded rows. Sent with $process_person_profile false, but uids with a person bill as identified.",
+   "note": "Server rollup (backend/utils/mcp_daily_rollup.py): cumulative snapshot per uid/client/UTC day at most once per 30 min, plus one after the day ends. On each of 2026-11-30..12-04 the rollup's accounts and raw call totals equalled the raw MCP Tool Use Succeeded rows. Sent with $process_person_profile false, but uids with a person bill as identified.",
    "preserve_coverage": true
   },
   "Battery Reading Hidden": {
@@ -4449,7 +4456,7 @@
    "note": "EXP-005 is off. Pre-release sizing bound assuming 500 eligible/day and half treated. Default sample supports presence checks only. Full coverage required before enrollment."
   },
   "Pendant Stop Question Shown": {
-   "est_events_per_day": 106,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4458,7 +4465,7 @@
    "note": "Pre-release sizing assumption of 500 eligible presentations per day. Each presentation can yield at most one answer or dismissal."
   },
   "Pendant Stop Question Answered": {
-   "est_events_per_day": 28,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4466,7 +4473,7 @@
    ]
   },
   "Pendant Stop Question Dismissed": {
-   "est_events_per_day": 73,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4474,59 +4481,59 @@
    ]
   },
   "Capture Day Marked": {
-   "est_events_per_day": 1234,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "2oBtdgQk"
    ],
-   "note": "Server mark (backend/utils/capture_day_mark.py): at most one row per account per captured UTC day, sent when the account's first kept live, sync or desktop conversation from that day is stored. Kept in full because its reader counts captured days per account. The estimate predates first data and is the midpoint of two measured bounds over 2026-11-21..27, the last full week before the keep-list default sampled the phone events at 2%: the mean daily number of accounts whose app reported a saved, kept conversation (Memory Created) or a desktop recording (about 1,900, low because the app does not see conversations created while it is closed), and the mean daily number of accounts with any phone or desktop capture event (about 2,610, high because a session with no kept conversation sends no mark). Replace it with a 7-day count once live.",
+   "note": "Server mark (backend/utils/capture_day_mark.py): at most one row per account per captured UTC day, sent when the account's first kept live, sync or desktop conversation from that day is stored. Kept in full because its reader counts captured days per account.",
    "preserve_coverage": true
   },
   "Skip Day Silence Day Recorded": {
-   "est_events_per_day": 407,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "product/experiments/skip-day-silence-push.md"
    ],
-   "note": "Server outcome of the skip-day-silence-push experiment (backend/utils/other/skip_day_silence_push.py): one row per due moment, 48 hours after it (for the 24 hours after it), both arms. Kept in full because the experiment's primary metric reads it per account. The estimate predates first data: the read-only replay of 2026-12-06..12 gave 3,740 due moments in 7 days, 23.9% of them excluded as connected without a conversation, at 100% enrollment. Replace it with a 7-day count once live."
+   "note": "Server outcome of the skip-day-silence-push experiment (backend/utils/other/skip_day_silence_push.py): one row per due moment, 48 hours after it (for the 24 hours after it), both arms. Kept in full because the experiment's primary metric reads it per account."
   },
   "Skip Day Recording Days": {
-   "est_events_per_day": 132,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "product/experiments/skip-day-silence-push.md"
    ],
-   "note": "Server outcome of the skip-day-silence-push experiment: one row per exposed account, 8 days after its first due moment (for the 7 days from it), both arms. Kept in full because the secondary metric and the uninstall guard read it per account. The estimate predates first data: about 66 new first-due accounts per arm per day in the 2026-12-06..12 replay at 100% enrollment. Replace it with a 7-day count once live."
+   "note": "Server outcome of the skip-day-silence-push experiment: one row per exposed account, 8 days after its first due moment (for the 7 days from it), both arms. Kept in full because the secondary metric and the uninstall guard read it per account."
   },
   "First Week Silence Day Recorded": {
-   "est_events_per_day": 420,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "product/experiments/first-week-daily-silence-push.md"
    ],
-   "note": "Server outcome of the first-week-daily-silence-push experiment (backend/utils/other/first_week_silence_push.py): one row per due moment, 48 hours after it (for the 24 hours after it), both arms. Kept in full because the experiment's primary metric (visible_conversation_within_24h on first_due) reads it per account; the 2% default sample would leave a handful of rows a day. The estimate predates first data: the read-only replay of 2026-12-06..12 gave 337-597 due moments a day across both arms at 100% enrollment, before the 13.5% connected-without-conversation exclusion. Replace it with a 7-day count once live."
+   "note": "Server outcome of the first-week-daily-silence-push experiment (backend/utils/other/first_week_silence_push.py): one row per due moment, 48 hours after it (for the 24 hours after it), both arms. Kept in full because the experiment's primary metric (visible_conversation_within_24h on first_due) reads it per account; the 2% default sample would leave a handful of rows a day."
   },
   "First Week Recording Days": {
-   "est_events_per_day": 65,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "product/experiments/first-week-daily-silence-push.md"
    ],
-   "note": "Server outcome of the first-week-daily-silence-push experiment: one row per exposed account from day 16 (days_with_conversation, days 1 to 14), both arms. Kept in full because the secondary metric reads it per account. The estimate predates first data: about 31 new first-due accounts per arm per day in the 2026-12-06..12 replay at 100% enrollment. Replace it with a 7-day count once live."
+   "note": "Server outcome of the first-week-daily-silence-push experiment: one row per exposed account from day 16 (days_with_conversation, days 1 to 14), both arms. Kept in full because the secondary metric reads it per account."
   },
   "Locked Uplink Park Interval": {
-   "est_events_per_day": 200,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/locked-uplink-park.json"
    ],
-   "note": "Completed admissions only. Kept at 100% (SCA-9092, David Zhang 2026-12-16). est_events_per_day 200 is the 2026-12-16 initial estimate at the 5% park rollout (~100-200/day); replace it with a 7-day count once live.",
+   "note": "Completed admissions only. Kept at 100% (SCA-9092, David Zhang 2026-12-16). est_events_per_day 200 is the 2026-12-16 initial estimate at the 5% park rollout (~100-200/day)",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-16",
@@ -4540,34 +4547,34 @@
    "reader": [
     "contracts/analytics/consumers/capture-stall-prevalence.hogql"
    ],
-   "note": "Pre-release sizing assumption (SCA-6567): one entry and at most one clear per condition per pendant user-day, while capture-stall-nudge-v1 resolves to shadow. Sized from the looser wedge signals measured in PostHog over 30 days to 2026-12-05 (upload_silence about 1,212 users/day, Local WAL Stuck about 738 users/day), assuming each stalled user-day also shows the matching signal that day: 2 x (1,212 + 738) = 3,900. Sampled at the 2% keep-list default, about 78 stored rows a day. Replace it with a 7-day count reweighted by omi_sample_pct once live."
+   "note": "Pre-release sizing assumption (SCA-6567): one entry and at most one clear per condition per pendant user-day, while capture-stall-nudge-v1 resolves to shadow. Sized from the looser wedge signals measured in PostHog over 30 days to 2026-12-05. Replace it with a 7-day count reweighted by omi_sample_pct once live."
   },
   "Agent Connect Option Tapped": {
-   "est_events_per_day": 822,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile: a row tapped on Connect an Agent, the Home agent card or the onboarding AI step, with surface and option. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile: a row tapped on Connect an Agent, the Home agent card or the onboarding AI step, with surface and option. Kept in full (waiver raised to 685 on 2026-12-05)."
   },
   "Agent Key Created": {
-   "est_events_per_day": 96,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile: an agent key made from Connect an Agent, by agent label and method (prompt or copied key). Kept in full (waiver raised to 685 on 2026-12-05)."
   },
   "Onboarding AI Tools Answered": {
-   "est_events_per_day": 227,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile onboarding answer to which AI tools the person uses (one boolean per group). Kept by the onboard name rule. Estimate: Onboarding Step Found Omi Completed (155 a day), the step before it. Replace with a 7-day count once a release carries it.",
+   "note": "Mobile onboarding answer to which AI tools the person uses (one boolean per group). Kept by the onboard name rule.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-16",
@@ -4575,34 +4582,34 @@
    }
   },
   "Home Agent Card Shown": {
-   "est_events_per_day": 400,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile Home card that offers Connect an Agent, at most once per local day per account. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile Home card that offers Connect an Agent, at most once per local day per account. Kept in full (waiver raised to 685 on 2026-12-05)."
   },
   "Home Agent Card Tapped": {
-   "est_events_per_day": 109,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile Home agent card tapped. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile Home agent card tapped. Kept in full (waiver raised to 685 on 2026-12-05)."
   },
   "Home Agent Card Dismissed": {
-   "est_events_per_day": 28,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/agent-connect.sql"
    ],
-   "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05). Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Mobile Home agent card swiped away. Kept in full (waiver raised to 685 on 2026-12-05)."
   },
   "Home Mac Card Shown": {
-   "est_events_per_day": 700,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4611,7 +4618,7 @@
    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Home Mac Card Tapped": {
-   "est_events_per_day": 100,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4620,7 +4627,7 @@
    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Home Mac Card Dismissed": {
-   "est_events_per_day": 150,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4629,7 +4636,7 @@
    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Home Tasks Card Shown": {
-   "est_events_per_day": 700,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4638,7 +4645,7 @@
    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Home Tasks Card Tapped": {
-   "est_events_per_day": 180,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4647,7 +4654,7 @@
    "note": "Full coverage matches Home assignments. Budget retains the pre-launch estimate because the 2% sample missed every public Mac test account through 2026-12-16 10:41 UTC."
   },
   "Home Tasks Card Dismissed": {
-   "est_events_per_day": 120,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4702,7 +4709,7 @@
    "reader": [
     "contracts/analytics/consumers/home-sample-conversation.sql"
    ],
-   "note": "Mobile Home drew the app-only sample conversation for an account with an empty, loaded list; at most once per account per app session. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "note": "Mobile Home drew the app-only sample conversation for an account with an empty, loaded list; at most once per account per app session. Pre-launch upper estimate from Onboarding Step Found Omi Completed; replace with a 7-day count once a release carries it.",
    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
   },
   "Home Sample Conversation Opened": {
@@ -4712,7 +4719,7 @@
    "reader": [
     "contracts/analytics/consumers/home-sample-conversation.sql"
    ],
-   "note": "Mobile Home sample conversation row tapped; opens the read-only sample page. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "note": "Mobile Home sample conversation row tapped; opens the read-only sample page. Pre-launch upper estimate from Onboarding Step Found Omi Completed; replace with a 7-day count once a release carries it.",
    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
   },
   "Home Sample Conversation Dismissed": {
@@ -4722,29 +4729,29 @@
    "reader": [
     "contracts/analytics/consumers/home-sample-conversation.sql"
    ],
-   "note": "Mobile Home sample conversation swiped away; gone for good for that account on that device. Pre-launch upper estimate from Onboarding Step Found Omi Completed (155 a day); replace with a 7-day count once a release carries it.",
+   "note": "Mobile Home sample conversation swiped away; gone for good for that account on that device. Pre-launch upper estimate from Onboarding Step Found Omi Completed; replace with a 7-day count once a release carries it.",
    "sampled": "2% default (not on the keep list); readers weight by omi_sample_pct."
   },
   "MCP Key Created": {
-   "est_events_per_day": 125,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "backend/docs/mcp-analytics.md"
    ],
-   "note": "Server (backend/utils/mcp_key_telemetry.py): one row per MCP key made, with the bounded agent label from the key name. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Server (backend/utils/mcp_key_telemetry.py): one row per MCP key made, with the bounded agent label from the key name."
   },
   "MCP Key First Used": {
-   "est_events_per_day": 28,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "backend/docs/mcp-analytics.md"
    ],
-   "note": "Server (backend/utils/mcp_key_telemetry.py): one row when an MCP key authenticates for the first time, with the agent label and hours since the key was made. Created minus first used, per agent, is the never-used count. Pre-launch upper estimate (agent connect rework); replace with a 7-day count once a release carries it."
+   "note": "Server (backend/utils/mcp_key_telemetry.py): one row when an MCP key authenticates for the first time, with the agent label and hours since the key was made. Created minus first used, per agent, is the never-used count."
   },
   "Paywall Trial Terms Checkout": {
-   "est_events_per_day": 25,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4757,7 +4764,7 @@
    }
   },
   "Onboarding Second Paywall Shown": {
-   "est_events_per_day": 20,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4770,7 +4777,7 @@
    }
   },
   "Onboarding Second Paywall Answered": {
-   "est_events_per_day": 18,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4783,7 +4790,7 @@
    }
   },
   "Superwall Paywall Shown": {
-   "est_events_per_day": 282,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4796,7 +4803,7 @@
    }
   },
   "Superwall Paywall Action": {
-   "est_events_per_day": 295,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4809,7 +4816,7 @@
    }
   },
   "Superwall Paywall Fallback": {
-   "est_events_per_day": 203,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4823,7 +4830,7 @@
    }
   },
   "Paywall Decline Offer Accepted": {
-   "est_events_per_day": 6,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4836,7 +4843,7 @@
    }
   },
   "Paywall Decline Offer Dismissed": {
-   "est_events_per_day": 12,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4849,7 +4856,7 @@
    }
   },
   "Paywall Decline Offer Shown": {
-   "est_events_per_day": 17,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4862,7 +4869,7 @@
    }
   },
   "Subscription Cancel Offer Accepted": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4875,7 +4882,7 @@
    }
   },
   "Subscription Cancel Offer Shown": {
-   "est_events_per_day": 22,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4888,7 +4895,7 @@
    }
   },
   "Onboarding Step Accessibility Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4906,7 +4913,7 @@
    }
   },
   "Onboarding Step Automation Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4924,7 +4931,7 @@
    }
   },
   "Onboarding Step Automation_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4940,7 +4947,7 @@
    }
   },
   "Onboarding Step FileScan Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4958,7 +4965,7 @@
    }
   },
   "Onboarding Step FileScan_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4974,7 +4981,7 @@
    }
   },
   "Onboarding Step FloatingBar Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -4992,7 +4999,7 @@
    }
   },
   "Onboarding Step FloatingBarShortcut Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5010,7 +5017,7 @@
    }
   },
   "Onboarding Step FloatingBarShortcut_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5026,7 +5033,7 @@
    }
   },
   "Onboarding Step FloatingBar_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5042,7 +5049,7 @@
    }
   },
   "Onboarding Step FullDiskAccess Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5060,7 +5067,7 @@
    }
   },
   "Onboarding Step FullDiskAccess_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5076,7 +5083,7 @@
    }
   },
   "Onboarding Step Goal Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5094,7 +5101,7 @@
    }
   },
   "Onboarding Step Language Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5112,7 +5119,7 @@
    }
   },
   "Onboarding Step Microphone Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5130,7 +5137,7 @@
    }
   },
   "Onboarding Step Microphone_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5146,7 +5153,7 @@
    }
   },
   "Onboarding Step Notifications Completed": {
-   "est_events_per_day": 351,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5156,7 +5163,7 @@
     "fEzFbUe8",
     "hjE1hTmV"
    ],
-   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (351 stored, untagged).",
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-16",
@@ -5164,7 +5171,7 @@
    }
   },
   "Onboarding Step Notifications_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5180,7 +5187,7 @@
    }
   },
   "Onboarding Step Research Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5198,7 +5205,7 @@
    }
   },
   "Onboarding Step ScreenRecording Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5216,7 +5223,7 @@
    }
   },
   "Onboarding Step ScreenRecording_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5232,7 +5239,7 @@
    }
   },
   "Onboarding Step Tasks Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5250,7 +5257,7 @@
    }
   },
   "Onboarding Step Tasks_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5266,7 +5273,7 @@
    }
   },
   "Onboarding Step Trust Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5284,7 +5291,7 @@
    }
   },
   "Onboarding Step VoiceDemo Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5302,7 +5309,7 @@
    }
   },
   "Onboarding Step VoiceDemo_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5318,7 +5325,7 @@
    }
   },
   "Onboarding Step VoiceShortcut Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5336,7 +5343,7 @@
    }
   },
   "Onboarding Step VoiceShortcut_Skipped Completed": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5352,7 +5359,7 @@
    }
   },
   "Subscription Auto Monthly Declined": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5367,7 +5374,7 @@
    }
   },
   "Subscription Auto Monthly Notice Sent": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5381,7 +5388,7 @@
    }
   },
   "Subscription Auto Monthly Paid": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5396,7 +5403,7 @@
    }
   },
   "Subscription Auto Monthly Skipped": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5410,13 +5417,13 @@
    }
   },
   "Subscriber Churn Snapshot": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
     "n6DzYNdb"
    ],
-   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (1 stored).",
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-16",
@@ -5424,14 +5431,14 @@
    }
   },
   "Subscriber Complaint": {
-   "est_events_per_day": 12,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
     "BlalXqOV",
     "PIhqKe8Q"
    ],
-   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (12 stored).",
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-16",
@@ -5439,7 +5446,7 @@
    }
   },
   "Subscriber Fix Target Snapshot": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
@@ -5448,7 +5455,7 @@
     "EHVS97A5",
     "iiQ8smbu"
    ],
-   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (1 stored).",
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-16",
@@ -5456,13 +5463,13 @@
    }
   },
   "Subscriber Silent Snapshot": {
-   "est_events_per_day": 1,
+   "est_events_per_day": 170,
    "identified": false,
    "purpose": "product",
    "reader": [
     "GqKTgmrK"
    ],
-   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (1 stored).",
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-16",
@@ -5470,7 +5477,7 @@
    }
   },
   "Paywall Variant Fallback": {
-   "est_events_per_day": 0,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
@@ -5485,13 +5492,13 @@
    }
   },
   "Onboarding First Memory Completed": {
-   "est_events_per_day": 59,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "reader": [
     "web/admin/lib/mobile-onboarding-funnel.ts"
    ],
-   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed. 2026-12-15 24h HogQL count (59 stored).",
+   "note": "SCA-3665: kept at 100% by the deleted keep-list marker auto-keep; now listed.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-16",
@@ -5510,25 +5517,25 @@
    "note": "2% default sample. 2026-12-15 24h HogQL (raw = untagged + tagged x 100 / omi_sample_pct)."
   },
   "Onboarding Step Location Completed": {
-   "est_events_per_day": 342,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "note": "SCA-3665: was kept at 100% by the deleted keep-list marker auto-keep; no saved insight or repo reader, so it takes the 2% default sample. 2026-12-15 24h HogQL (raw = untagged + tagged x 100 / omi_sample_pct)."
   },
   "Onboarding Step AI Tools Completed": {
-   "est_events_per_day": 288,
+   "est_events_per_day": 170,
    "identified": true,
    "purpose": "product",
    "note": "SCA-3665: was kept at 100% by the deleted keep-list marker auto-keep; no saved insight or repo reader, so it takes the 2% default sample. 2026-12-15 24h HogQL (raw = untagged + tagged x 100 / omi_sample_pct)."
   },
   "On Device Capability Observed": {
-   "est_events_per_day": 3500,
+   "est_events_per_day": 7750,
    "identified": true,
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/on-device-capability.sql"
    ],
-   "note": "Mobile, at most one row per free account, phone and UTC day (R-20261223-01). Pre-launch upper estimate from the free accounts active in 30 days; replace with a 7-day count once a release carries it. Kept at 100% only until the free plan's 10% rollout finishes; then drop it from the keep list.",
+   "note": "Mobile, at most one row per free account, phone and UTC day (R-20261223-01). Kept at 100% only until the free plan's 10% rollout finishes; then drop it from the keep list.",
    "waiver": {
     "by": "David Zhang",
     "date": "2026-12-23",

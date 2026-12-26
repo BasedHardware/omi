@@ -58,6 +58,7 @@ export function RewindTab(): React.JSX.Element {
     void window.omi.screenSynthGetState().then(setScreenSynth)
     void window.omi.insightGetSettings().then(setInsight)
     void window.omi.goalsGetAutoGeneration().then(setGoalAutoGen)
+    return window.omi.onRewindSettings?.(setRewind)
   }, [])
 
   const toggleGoalAutoGen = (on: boolean): void => {

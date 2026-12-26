@@ -178,14 +178,18 @@ def resume_source_cleanup(job: dict) -> bool:
     survivor = conversations.get_conversation(owner, target)
     if not survivor or survivor.get('deleted'):
         raise MergeLeaseLost('merge survivor unavailable; retain remaining sources')
-    rows = [conversations.get_conversation(owner, cid) or {} for cid in job['conversation_ids']]
+    # Raw, here and below: an interrupted delete can already have taken a source's transcript.
+    rows = [
+        {**(conversations.get_conversation_raw_snapshot(owner, cid) or {}), 'id': cid}
+        for cid in job['conversation_ids']
+    ]
     cards = [row for row in rows if row.get('v3_derived') and row.get('merge_job_id') == job['job_id']]
     if cards:
         # The lost worker may have stopped before this. A repeat changes nothing.
         conversations_v3.transfer_claims(owner, cards, survivor, resumed=True)
     for cid in job['conversation_ids']:
         checkpoint(job['job_id'], job['lease_epoch'])
-        source = conversations.get_conversation(owner, cid)
+        source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:

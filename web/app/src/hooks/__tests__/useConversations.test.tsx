@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   conversationsForSurface,
@@ -7,6 +8,7 @@ import { useActivityFailures } from '@/hooks/useActivityFailures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearAllCache,
+  getCache,
   invalidateCache,
   invalidationPatterns,
   setCache,
@@ -73,6 +75,19 @@ afterEach(() => {
 });
 
 describe('useConversations', () => {
+  it('does not add page one twice to a list saved before offset meant the next page', async () => {
+    setCache(
+      cacheKeys.conversations(),
+      { conversations: page(0, 50), offset: 0, hasMore: true },
+      CACHE_TTL.MEDIUM,
+    );
+    const { result } = renderHook(() => useConversations({ limit: 50 }));
+    await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => result.current.loadMore());
+    expect(ids(result.current.conversations)).toEqual(ids(page(0, 100)));
+  });
+
   it('restarts processing without home_step and immediately removes the Activity failure', async () => {
     const failed = { ...page(0, 1)[0], status: 'processing', home_step: 'failed' };
     vi.mocked(getConversations).mockResolvedValueOnce([failed] as never);
@@ -88,7 +103,7 @@ describe('useConversations', () => {
       ...page(0, 1)[0],
       status: 'processing',
     } as import('@/types/conversation').Conversation;
-    act(() => result.current.replaceConversation(processing));
+    act(() => result.current.updateConversation(processing.id, processing));
     expect(result.current.conversations[0].home_step).toBeUndefined();
     expect(isConversationProcessing(result.current.conversations[0])).toBe(true);
     expect(result.current.failures).toEqual([]);
@@ -125,7 +140,7 @@ describe('useConversations', () => {
       status: 'completed',
       home_step: 'done',
     } as import('@/types/conversation').Conversation;
-    act(() => result.current.replaceConversation(completed));
+    act(() => result.current.updateConversation(completed.id, completed));
     await act(async () => {
       finish([failed] as never);
       await pending;
@@ -145,7 +160,7 @@ describe('useConversations', () => {
       status: 'completed',
       home_step: 'done',
     } as import('@/types/conversation').Conversation;
-    act(() => result.current.replaceConversation(completed));
+    act(() => result.current.updateConversation(completed.id, completed));
     expect(result.current.conversations[0]).toEqual(completed);
     vi.mocked(getConversations).mockRejectedValueOnce(new Error('offline'));
     await act(async () => result.current.refresh());
@@ -164,7 +179,7 @@ describe('useConversations', () => {
           status: 'processing',
           home_step: 'failed',
         })),
-        offset: 0,
+        nextOffset: 50,
         hasMore: true,
       },
       CACHE_TTL.MEDIUM,
@@ -185,7 +200,7 @@ describe('useConversations', () => {
           status: 'processing',
           home_step: 'failed',
         })),
-        offset: 50,
+        nextOffset: 50,
         hasMore: true,
       },
       CACHE_TTL.MEDIUM,
@@ -194,7 +209,7 @@ describe('useConversations', () => {
       cacheKeys.conversations('work'),
       {
         conversations: WORK,
-        offset: 0,
+        nextOffset: 1,
         hasMore: false,
       },
       CACHE_TTL.MEDIUM,
@@ -247,6 +262,216 @@ describe('useConversations', () => {
     expect(result.current.conversations).toHaveLength(100);
     expect(ids(result.current.conversations)).toContain('c0');
     expect(ids(result.current.conversations)).toContain('c50');
+  });
+
+  it('follows the server past hidden rows instead of counting what it can see', async () => {
+    vi.mocked(getConversations)
+      .mockImplementationOnce(async (params) => {
+        params?.onPage?.({ storageRows: 200, hasMore: true, truncated: false });
+        return page(0, 3) as never;
+      })
+      .mockImplementationOnce(async (params) => {
+        params?.onPage?.({ storageRows: 7, hasMore: false, truncated: false });
+        return page(200, 5) as never;
+      });
+    const { result } = renderHook(() => useConversations({ limit: 50 }));
+    await waitFor(() => expect(result.current.conversations).toHaveLength(3));
+    expect(result.current.hasMore).toBe(true);
+    await act(async () => {
+      await result.current.loadMore();
+    });
+    expect(vi.mocked(getConversations).mock.calls.at(-1)![0]?.offset).toBe(200);
+    expect(result.current.conversations).toHaveLength(8);
+    expect(result.current.hasMore).toBe(false);
+  });
+
+  describe('when the server stops early', () => {
+    const cutShort = (rows: unknown[], storageRows = rows.length) =>
+      vi.mocked(getConversations).mockImplementationOnce(async (params) => {
+        params?.onPage?.({ storageRows, hasMore: true, truncated: true });
+        return rows as never;
+      });
+
+    it('keeps the loaded conversations and adds the new ones', async () => {
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+      cutShort(page(-2, 10));
+      await act(() => result.current.refresh());
+      expect(ids(result.current.conversations)).toEqual(ids(page(-2, 52) as never));
+      expect(result.current.hasMore).toBe(true);
+    });
+
+    // Four conversations in the account. `stored` is what the server still has.
+    const [a, b, c, d] = page(0, 4);
+    let stored = [a, b, c, d];
+    const saved = () =>
+      getCache<{ conversations: { id: string }[]; nextOffset: number }>(
+        cacheKeys.conversations(),
+      )?.data;
+    async function openAll() {
+      stored = [a, b, c, d];
+      vi.mocked(getConversations).mockImplementation(async (params) => {
+        const rows = stored.slice(params?.offset ?? 0);
+        params?.onPage?.({ storageRows: rows.length, hasMore: false, truncated: false });
+        return rows as never;
+      });
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(4));
+      expect(result.current.hasMore).toBe(false);
+      return result;
+    }
+
+    it('takes a deleted conversation off the screen and out of every saved list', async () => {
+      const result = await openAll();
+      setCache(
+        cacheKeys.conversations('work'),
+        { conversations: [c], nextOffset: 1, hasMore: false },
+        CACHE_TTL.MEDIUM,
+      );
+      stored = [a, b, d];
+      act(() => result.current.removeConversations(['c2']));
+      expect(ids(saved()!.conversations)).toEqual(['c0', 'c1', 'c3']);
+      expect(getCache(cacheKeys.conversations('work'))).toBeNull();
+
+      cutShort([a]);
+      await act(() => result.current.refresh());
+      expect(ids(result.current.conversations)).toEqual(['c0', 'c1', 'c3']);
+    });
+
+    it('does not take a deleted conversation back from an older answer', async () => {
+      const result = await openAll();
+      act(() => result.current.removeConversations(['c2']));
+      await act(() => result.current.refresh());
+      expect(ids(result.current.conversations)).toEqual(['c0', 'c1', 'c3']);
+      expect(ids(saved()!.conversations)).toEqual(['c0', 'c1', 'c3']);
+    });
+
+    it('does nothing for a sign-in that has ended', async () => {
+      const result = await openAll();
+      const answer = Promise.withResolvers<never>();
+      vi.mocked(getConversations).mockClear().mockReturnValueOnce(answer.promise);
+      let first!: Promise<void>;
+      let queued!: Promise<void>;
+      act(() => {
+        first = result.current.refresh();
+        queued = result.current.refresh();
+      });
+      clearAllCache();
+      act(() => {
+        result.current.removeConversations(['c0']);
+        result.current.updateConversation('c1', { starred: true });
+      });
+      await act(async () => {
+        answer.resolve([d] as never);
+        await Promise.all([first, queued]);
+        await result.current.refresh();
+      });
+      expect(getConversations).toHaveBeenCalledTimes(1);
+      expect(result.current.conversations).toEqual([a, b, c, d]);
+      expect(saved()).toBeUndefined();
+    });
+
+    it('saves only the rows of the answer, and reads on from where it ended', async () => {
+      const result = await openAll();
+      // b went away elsewhere: the rows kept on screen hide that until the next page.
+      stored = [a, c, d];
+      cutShort([a]);
+      await act(() => result.current.refresh());
+      expect(ids(result.current.conversations)).toEqual(['c0', 'c1', 'c2', 'c3']);
+      expect(ids(saved()!.conversations)).toEqual(['c0']);
+      expect(saved()!.nextOffset).toBe(1);
+      expect(result.current.hasMore).toBe(true);
+
+      await act(() => result.current.loadMore());
+      expect(vi.mocked(getConversations).mock.calls.at(-1)![0]?.offset).toBe(1);
+      expect(ids(result.current.conversations)).toEqual(['c0', 'c2', 'c3']);
+      expect(ids(saved()!.conversations)).toEqual(['c0', 'c2', 'c3']);
+      expect(result.current.hasMore).toBe(false);
+    });
+
+    it('says so when the next page cannot get any further', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const result = await openAll();
+      cutShort([a]);
+      await act(() => result.current.refresh());
+      cutShort([]);
+      await act(() => result.current.loadMore());
+      expect(result.current.error).toBe('Failed to load conversations');
+      expect(result.current.conversations).toHaveLength(4);
+      log.mockRestore();
+    });
+
+    it('does not bring back a conversation that the returned rows skip', async () => {
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+      cutShort(page(0, 10).filter((row) => row.id !== 'c3'));
+      await act(() => result.current.refresh());
+      expect(result.current.conversations).toHaveLength(49);
+      expect(ids(result.current.conversations)).not.toContain('c3');
+    });
+
+    it('shows a short first page and still offers the rest', async () => {
+      cutShort(page(0, 10));
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(10));
+      expect(result.current.hasMore).toBe(true);
+      await act(() => result.current.loadMore());
+      expect(result.current.conversations).toHaveLength(60);
+    });
+
+    it('never calls an account empty when it could read nothing', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      cutShort([]);
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(result.current.error).toBe('Failed to load conversations');
+      log.mockRestore();
+    });
+  });
+
+  describe('when the first page holds only hidden rows', () => {
+    // Pages 0..hidden-1 show nothing; the one after them ends the list with `rows`.
+    function serve(hidden: number, rows: unknown[]) {
+      vi.mocked(getConversations).mockImplementation(async (params) => {
+        const hasMore = (params?.offset ?? 0) < hidden * 200;
+        params?.onPage?.({ storageRows: 200, hasMore, truncated: false });
+        return (hasMore ? [] : rows) as never;
+      });
+    }
+    const offsets = () =>
+      vi.mocked(getConversations).mock.calls.map(([params]) => params?.offset);
+
+    it('loads on to the first conversation, and is never empty meanwhile', async () => {
+      serve(2, page(400, 3));
+      const shown: string[] = [];
+      const { result } = renderHook(() => {
+        const list = useConversations({ limit: 50 });
+        if (!list.loading) shown.push(ids(list.conversations).join());
+        return list;
+      });
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(offsets()).toEqual([0, 200, 400]);
+      expect(new Set(shown)).toEqual(new Set(['c400,c401,c402']));
+      expect(result.current.hasMore).toBe(false);
+    });
+
+    it('says the list is empty only at the real end', async () => {
+      serve(2, []);
+      const { result } = renderHook(() => useConversations({ limit: 50 }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(offsets()).toEqual([0, 200, 400]);
+      expect(result.current.error).toBeNull();
+    });
+
+    it('stops after ten pages and says the load failed', async () => {
+      serve(1000, []);
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { result } = renderHook(() => useConversations({ limit: 50 }));
+      await waitFor(() => expect(result.current.loading).toBe(false));
+      expect(getConversations).toHaveBeenCalledTimes(10);
+      expect(result.current.error).toBe('Failed to load conversations');
+      log.mockRestore();
+    });
   });
 
   it.each([undefined, null, 'processing'])(
@@ -422,5 +647,160 @@ describe('useConversations', () => {
 
     expect(result.current.error).toBe('Network error');
     expect(result.current.conversations).toEqual([]);
+  });
+
+  describe('while a list is loading', () => {
+    // Every request waits until the test answers it, in any order.
+    function holdRequests() {
+      const requests: {
+        params: Parameters<typeof getConversations>[0];
+        answer: (rows: unknown) => void;
+        fail: (error: Error) => void;
+      }[] = [];
+      vi.mocked(getConversations).mockImplementation(
+        (params) =>
+          new Promise((resolve, reject) => {
+            requests.push({ params, answer: resolve as never, fail: reject });
+          }) as never,
+      );
+      return requests;
+    }
+
+    it('drops the first request for a folder that was left and opened again', async () => {
+      const requests = holdRequests();
+      const { result, rerender } = renderConversations({ folderId: 'home' });
+      rerender({ folderId: 'work' });
+      rerender({ folderId: 'home' });
+      expect(requests.map(({ params }) => params?.folderId)).toEqual([
+        'home',
+        'work',
+        'home',
+      ]);
+
+      // Neither its answer nor its end belongs to the request that is still running.
+      await act(async () => requests[0].answer(page(0, 1)));
+      expect(result.current.conversations).toEqual([]);
+      expect(result.current.loading).toBe(true);
+      await act(async () => requests[2].answer(page(5, 2)));
+      expect(ids(result.current.conversations)).toEqual(['c5', 'c6']);
+      expect(result.current.loading).toBe(false);
+    });
+
+    it('drops the failure of a request for a folder that was left and opened again', async () => {
+      const requests = holdRequests();
+      const { result, rerender } = renderConversations({ folderId: 'home' });
+      rerender({ folderId: 'work' });
+      rerender({ folderId: 'home' });
+      await act(async () => requests[2].answer(page(5, 2)));
+      await act(async () => requests[0].fail(new Error('Network error')));
+      expect(result.current.error).toBeNull();
+      expect(ids(result.current.conversations)).toEqual(['c5', 'c6']);
+    });
+
+    it.each(['refresh', 'invalidate'] as const)(
+      'reads once more after %s, and never shows the older answer',
+      async (how) => {
+        const { result } = renderConversations({});
+        await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+        const requests = holdRequests();
+        act(() => void result.current.refresh());
+
+        // c0 was deleted after that read began.
+        let done = false;
+        act(() => {
+          if (how === 'invalidate') invalidateCache(invalidationPatterns.conversations);
+          else void result.current.refresh().then(() => (done = true));
+        });
+        expect(requests).toHaveLength(1);
+        await act(async () => requests[0].answer(page(0, 50)));
+        expect(requests).toHaveLength(2);
+        expect(result.current.loading).toBe(true);
+        expect(done).toBe(false);
+
+        await act(async () => requests[1].answer(page(1, 49)));
+        expect(ids(result.current.conversations)).not.toContain('c0');
+        expect(result.current.loading).toBe(false);
+        expect(requests).toHaveLength(2);
+        if (how === 'refresh') expect(done).toBe(true);
+      },
+    );
+
+    it('still reads once more when the read in flight fails', async () => {
+      const requests = holdRequests();
+      const { result } = renderConversations({});
+      act(() => void result.current.refresh());
+      await act(async () => requests[0].fail(new Error('Network error')));
+      expect(result.current.error).toBeNull();
+      await act(async () => requests[1].answer(page(0, 2)));
+      expect(ids(result.current.conversations)).toEqual(['c0', 'c1']);
+    });
+
+    it('merges what changed meanwhile and takes the rest from the answer', async () => {
+      const titled = (title: string, status: string) => [
+        { ...page(0, 1)[0], status, structured: { title, emoji: '🎧' } },
+      ];
+      vi.mocked(getConversations).mockResolvedValueOnce(
+        titled('Untitled', 'processing') as never,
+      );
+      const { result } = renderConversations({});
+      await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+      const requests = holdRequests();
+      act(() => void result.current.refresh());
+      act(() =>
+        result.current.updateConversation('c0', { structured: { title: 'Plan' } }),
+      );
+      act(() => result.current.updateConversation('c0', { starred: true }));
+      await act(async () => requests[0].answer(titled('Untitled', 'completed')));
+      expect(result.current.conversations).toEqual([
+        { ...titled('Plan', 'completed')[0], starred: true },
+      ]);
+      expect(requests).toHaveLength(1);
+    });
+  });
+
+  it('loads the next page, not the first one again, after a refresh failed', async () => {
+    const { result } = renderConversations({});
+    await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+    vi.mocked(getConversations).mockRejectedValueOnce(new Error('offline'));
+    await act(() => result.current.refresh());
+    await act(() => result.current.loadMore());
+    expect(ids(result.current.conversations)).toEqual(ids(page(0, 100) as never));
+  });
+
+  it('does not show an old title in another list that was kept', async () => {
+    const titled = (title: string) => [{ ...WORK[0], structured: { title } }];
+    vi.mocked(getConversations).mockResolvedValue(titled('Untitled') as never);
+    const { result, rerender } = renderConversations({ folderId: 'work' });
+    await waitFor(() => expect(result.current.conversations).toHaveLength(1));
+    rerender({});
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    vi.mocked(getConversations).mockResolvedValue(titled('Plan') as never);
+    act(() => result.current.updateConversation('w1', { structured: { title: 'Plan' } }));
+    rerender({ folderId: 'work' });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.conversations[0].structured.title).toBe('Plan');
+  });
+
+  it('never reports the previous filter as loaded under the new one', async () => {
+    const seen: string[] = [];
+    vi.mocked(getConversations).mockImplementation(
+      async (params) => (params?.folderId === 'work' ? WORK : page(0, 50)) as never,
+    );
+    const { result, rerender } = renderHook(
+      ({ folderId }: Filters) => {
+        const list = useConversations({ limit: 50, folderId });
+        // What an effect of the page sees in this commit.
+        useEffect(() => {
+          if (folderId === 'work' && !list.loading) seen.push(list.conversations[0]?.id);
+        });
+        return list;
+      },
+      { initialProps: {} as Filters },
+    );
+    await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+    rerender({ folderId: 'work' });
+    await waitFor(() => expect(ids(result.current.conversations)).toEqual(['w1']));
+    expect(new Set(seen)).toEqual(new Set(['w1']));
   });
 });

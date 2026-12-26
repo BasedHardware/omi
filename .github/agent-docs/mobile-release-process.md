@@ -405,10 +405,11 @@ but not installable until Send for review is pressed.
 
 When Codemagic signs with a key that Play does not accept, dispatch
 `android_resign_upload.yml` from `main` with the Codemagic build id and the
-sha256 of its AAB. It replaces only the signature with the upload key from the
-`release` environment, compares every other file, and stops unless the
-certificate equals `PLAY_UPLOAD_CERT_SHA1`. The fingerprint is in the run
-summary and the AAB is not kept. The bundle stays the same Shorebird release.
+sha256 of its AAB. Every run waits for a `prod` reviewer. It replaces only the
+signature with the upload key from the `release` environment, compares every
+other file, and stops unless the certificate equals `PLAY_UPLOAD_CERT_SHA1`. The
+fingerprint is in the run summary and the AAB is not kept. The bundle stays the
+same Shorebird release.
 By default nothing is uploaded. `upload=true` publishes to the internal track
 only and is refused while `ANDROID_INTERNAL_BUILD_PAUSED=true`. The Codemagic
 build must be `finished`, so start it with `OMI_ANDROID_BUILD_ONLY=true`.

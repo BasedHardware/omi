@@ -107,7 +107,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
 
   /// A pinned person gets the name-bearing confirm; this is the only way to delete one.
   Future<void> _confirmDeletePerson(PeopleProvider provider, Person person) async {
-    if (await confirmAndDeletePeople(context, provider, [person]) && mounted) Navigator.of(context).pop();
+    if (await confirmAndDeletePeople(context, provider, [person]) && mounted) omiPop(context);
   }
 
   /// Pull-to-refresh: the person's stats and the first page of conversations.

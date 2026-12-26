@@ -130,9 +130,10 @@ class TimeoutMiddleware(BaseHTTPMiddleware):
         timeout = (
             path_timeout if path_timeout is not None else self.methods_timeout.get(request.method, self.default_timeout)
         )
-        # Fetching and decrypting an ~88 MB WAV can take over 30s before the first response header.
+        # The 60s storage read alone can exhaust a minute before final privacy checks.
+        # Leave 30s of Flutter's 120s attempt for the WAV transfer at the default GET setting.
         if request.method == 'GET' and HELD_AUDIO_DOWNLOAD.fullmatch(request.scope['path']):
-            timeout = max(timeout, 60)
+            timeout = max(timeout, 90)
         if (
             request.method == 'POST'
             and request.url.path in {'/v2/dream-agent/sweep', '/v2/dream-agent/canary', '/v1/dream/runs'}

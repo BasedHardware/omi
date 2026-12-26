@@ -531,10 +531,17 @@ _add(
         neutrals={'now': (1_800_000_000.0, 'fixed epoch; only the due_at bound value changes'), 'limit': _LIMIT},
     )
 )
+# Conversation search-index retries: one single-field ``due_at`` range, oldest first.
+_add(
+    DriverEntry(
+        'database.conversation_search_index_jobs.due',
+        neutrals={'now': (1_800_000_000.0, 'fixed epoch; only the due_at bound value changes'), 'limit': _LIMIT},
+    )
+)
 _add(
     DriverEntry(
         'database.go_conversation_purge.reconcile',
-        neutrals={'limit': _LIMIT},
+        neutrals={'limit': _LIMIT, 'budget_seconds': (20, 'stops the pass between rows; the query is the same')},
         patchers=(
             _stub('database.go_conversation_purge.workerd_url', 'https://fixture.invalid'),
             lambda client: unittest.mock.patch('database._client.get_firestore_client', return_value=client),
@@ -1421,7 +1428,7 @@ _add(
             'app_id': [None, 'app-1'],
             'chat_session_id': [None, 'sess-1'],
         },
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
+        neutrals={'limit': _LIMIT, 'offset': _OFFSET, 'budget': _BUDGET},
     )
 )
 
@@ -2005,6 +2012,7 @@ _add(
             'cursor': _CURSOR,
             'page_envelope': _PAGE_ENVELOPE,
             'cursor_page': _CURSOR_PAGE,
+            'complete': (False, 'decode policy for unreadable rows only'),
         },
     )
 )
@@ -4042,6 +4050,17 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.account_deletion_analytics.list_due_analytics_erases',
+        neutrals={
+            'limit': _LIMIT,
+            'after': (None, 'cursor inside the same ordered query; does not alter its shape'),
+            'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
+            'now': _NOW,
+        },
+    )
+)
+_add(
+    DriverEntry(
         'database.account_deletion_recheck.scan_overdue_deletions',
         neutrals={
             'firestore_client': (None, 'injected Firestore client; uses default data-plane client'),
@@ -5694,6 +5713,14 @@ for _entry in (
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
         base={'uid': UID, 'cid': 'conv-1'},
+    ),
+    DriverEntry(
+        'utils.second_audio_comparison._routes',
+        base={
+            'job': SimpleNamespace(account=UID, recording='conv-1', rpc=dict),
+            'bucket': 'regional',
+            'prefix': f'raw-live/{UID}/conv-1/',
+        },
     ),
 ):
     _add(_entry)

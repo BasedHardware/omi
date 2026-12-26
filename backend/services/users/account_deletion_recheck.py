@@ -218,7 +218,7 @@ def _log_failure(stage: str, uid: str, result: dict[str, Any]) -> None:
     )
 
 
-def _sign_in_exists(uid: str) -> bool:
+def sign_in_exists(uid: str) -> bool:
     try:
         firebase_auth.get_user(uid)
     except firebase_auth.UserNotFoundError:
@@ -297,7 +297,7 @@ def run_due_t7_checks(
                 result['clean'] = False
             # Leftovers run the same idempotent wipe again, which ends in a new recheck. Never for an account
             # that can sign in again: the wipe would delete it.
-            if result['residual'] and not _sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result):
+            if result['residual'] and not sign_in_exists(uid) and reopen_user_deletion_wipe(uid, result):
                 outcome = recheck_db.RECHECK_STATUS_RESIDUAL
             else:
                 outcome = recheck_db.record_t7_recheck(uid, result, firestore_client=firestore_client, now=ts)

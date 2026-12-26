@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
@@ -615,7 +616,10 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OmiEdgeToEdge(background: const ColoredBox(color: _Paper.background), child: _page(context));
+
+  Widget _page(BuildContext context) {
     final l10n = context.l10n;
     final top = MediaQuery.paddingOf(context).top;
     final bottom = MediaQuery.paddingOf(context).bottom;
@@ -694,305 +698,312 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
         ),
         child: Scaffold(
           backgroundColor: _Paper.background,
-          body: Consumer<UsageProvider>(
-            builder: (context, usage, _) {
-              // Google Play did not list the free-trial offer for this account: sell the base plan with
-              // honest copy instead of a trial button that cannot start a trial.
-              if (widget.offer == null &&
-                  usage.playBilledPurchaser &&
-                  usage.playOffers != null &&
-                  (usage.subscription?.trialEligible != true || !_everyPlayPlanHasTrial(usage))) {
-                _held = false;
-                _reportOffer();
-                return SafeArea(
-                  child: Column(
-                    children: [
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: IconButton(
-                          key: const Key('trial_paywall_play_close'),
-                          icon: const Icon(Icons.close),
-                          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-                          onPressed: _dismiss,
-                        ),
-                      ),
-                      Expanded(
-                        child: PlayPlansContent(
-                          analyticsSource: widget.source,
-                          onPurchased: () {
-                            _dismissed = true;
-                            Navigator.of(context).pop(true);
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                );
-              }
-              final offer = widget.offer ?? PaywallOffer.forUsage(usage);
-              // Held only with something to buy on screen: a page that could not load its prices is
-              // never a dead end.
-              _held = widget.hold?.value == true && offer != null;
-              if (offer != null) {
-                _reportOffer();
-                if (!usage.playBilledPurchaser) _exposeTerms();
-              }
-              final loading = offer == null &&
-                  widget.offer == null &&
-                  (usage.isLoadingPlans || usage.playOffersLoading || usage.billingProviderPending);
-              final yearly = offer?.yearly;
-              final monthly = offer?.monthly;
-              final selected = _yearly ? (yearly ?? monthly) : (monthly ?? yearly);
-              // Yearly-only arm with monthly picked: no free days, so no trial timeline, date or $0 button.
-              final terms = _termsFor(selected, usage);
-              final termsUnknown = terms == _TrialTerms.unknown;
-              // Google Play readers: Play's own trial length for the selected plan, never the constant.
-              final trialDays = (usage.playBilledPurchaser ? selected?.trialDays : null) ?? TrialPaywallPage.trialDays;
-              // Until Play's offer has loaded (or when it failed) a Play reader sees no trial length,
-              // date or timeline: there is no Play trial to describe yet. The same holds on Android
-              // while the billing provider is still unknown: the reader may turn out to be Play-billed.
-              final playTrialUnknown = (widget.offer == null && usage.billingProviderUnknown) ||
-                  (usage.playBilledPurchaser && selected?.trialDays == null);
-              final currency = selected?.currency ?? 'usd';
-              final zero = formatBillingPrice(0, currency);
-              // App Review 3.1.2: the amount billed is the most prominent price. Yearly leads with the
-              // yearly charge; its per-month equivalent is the smaller line under it. Google Play readers
-              // see Play's own strings only, so nothing is computed next to them.
-              final perMonth = !usage.playBilledPurchaser;
-              final yearlySavingPercent = perMonth ? offer?.yearlySavingPercent : null;
-              return Column(
-                children: [
-                  Padding(
-                    padding: EdgeInsets.only(top: top + OmiSpacing.xs),
-                    child:
-                        _Header(onClose: _held ? null : _dismiss, onRestore: _restore, brand: l10n.paywallTrialBrand),
-                  ),
-                  Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.only(bottom: OmiSpacing.md),
-                      clipBehavior: Clip.hardEdge,
+          body: OmiReadableWidth(
+            child: Consumer<UsageProvider>(
+              builder: (context, usage, _) {
+                // Google Play did not list the free-trial offer for this account: sell the base plan with
+                // honest copy instead of a trial button that cannot start a trial.
+                if (widget.offer == null &&
+                    usage.playBilledPurchaser &&
+                    usage.playOffers != null &&
+                    (usage.subscription?.trialEligible != true || !_everyPlayPlanHasTrial(usage))) {
+                  _held = false;
+                  _reportOffer();
+                  return SafeArea(
+                    child: Column(
                       children: [
-                        const SizedBox(height: 18),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          // No trial on the selected plan: the trial headline would not be true.
-                          child: Text(
-                              switch (terms) {
-                                _TrialTerms.freeTrial when widget.source == 'phone_calls' =>
-                                  l10n.paywallPhoneCallsHeadline,
-                                _TrialTerms.freeTrial => l10n.paywallTrialHeadline,
-                                _ => l10n.paywallPlanHeadline,
-                              },
-                              textAlign: TextAlign.center,
-                              style: _Paper.headline(30)),
-                        ),
-                        const SizedBox(height: 20),
-                        SizedBox(
-                          height: 250,
-                          child: PageView.builder(
-                            controller: _slides,
-                            itemCount: slides.length,
-                            onPageChanged: (index) => setState(() => _slide = index),
-                            itemBuilder: (context, index) => Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
-                              child: _SlideCard(spec: slides[index]),
-                            ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: IconButton(
+                            key: const Key('trial_paywall_play_close'),
+                            icon: const Icon(Icons.close),
+                            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                            onPressed: _dismiss,
                           ),
                         ),
-                        const SizedBox(height: 14),
-                        _Dots(count: slides.length, current: _slide),
-                        const SizedBox(height: 22),
-                        if (terms != _TrialTerms.freeTrial)
-                          const SizedBox.shrink()
-                        else if (playTrialUnknown)
-                          loading
-                              ? const Padding(
-                                  key: Key('trial_paywall_timeline_pending'),
-                                  padding: EdgeInsets.symmetric(horizontal: 16),
-                                  child: _Skeleton(height: 120),
-                                )
-                              : const SizedBox.shrink()
-                        else
+                        Expanded(
+                          child: PlayPlansContent(
+                            analyticsSource: widget.source,
+                            onPurchased: () {
+                              _dismissed = true;
+                              Navigator.of(context).pop(true);
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                final offer = widget.offer ?? PaywallOffer.forUsage(usage);
+                // Held only with something to buy on screen: a page that could not load its prices is
+                // never a dead end.
+                _held = widget.hold?.value == true && offer != null;
+                if (offer != null) {
+                  _reportOffer();
+                  if (!usage.playBilledPurchaser) _exposeTerms();
+                }
+                final loading = offer == null &&
+                    widget.offer == null &&
+                    (usage.isLoadingPlans || usage.playOffersLoading || usage.billingProviderPending);
+                final yearly = offer?.yearly;
+                final monthly = offer?.monthly;
+                final selected = _yearly ? (yearly ?? monthly) : (monthly ?? yearly);
+                // Yearly-only arm with monthly picked: no free days, so no trial timeline, date or $0 button.
+                final terms = _termsFor(selected, usage);
+                final termsUnknown = terms == _TrialTerms.unknown;
+                // Google Play readers: Play's own trial length for the selected plan, never the constant.
+                final trialDays =
+                    (usage.playBilledPurchaser ? selected?.trialDays : null) ?? TrialPaywallPage.trialDays;
+                // Until Play's offer has loaded (or when it failed) a Play reader sees no trial length,
+                // date or timeline: there is no Play trial to describe yet. The same holds on Android
+                // while the billing provider is still unknown: the reader may turn out to be Play-billed.
+                final playTrialUnknown = (widget.offer == null && usage.billingProviderUnknown) ||
+                    (usage.playBilledPurchaser && selected?.trialDays == null);
+                final currency = selected?.currency ?? 'usd';
+                final zero = formatBillingPrice(0, currency);
+                // App Review 3.1.2: the amount billed is the most prominent price. Yearly leads with the
+                // yearly charge; its per-month equivalent is the smaller line under it. Google Play readers
+                // see Play's own strings only, so nothing is computed next to them.
+                final perMonth = !usage.playBilledPurchaser;
+                final yearlySavingPercent = perMonth ? offer?.yearlySavingPercent : null;
+                return Column(
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.only(top: top + OmiSpacing.xs),
+                      child:
+                          _Header(onClose: _held ? null : _dismiss, onRestore: _restore, brand: l10n.paywallTrialBrand),
+                    ),
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+                        clipBehavior: Clip.hardEdge,
+                        children: [
+                          const SizedBox(height: 18),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            // No trial on the selected plan: the trial headline would not be true.
+                            child: Text(
+                                switch (terms) {
+                                  _TrialTerms.freeTrial when widget.source == 'phone_calls' =>
+                                    l10n.paywallPhoneCallsHeadline,
+                                  _TrialTerms.freeTrial => l10n.paywallTrialHeadline,
+                                  _ => l10n.paywallPlanHeadline,
+                                },
+                                textAlign: TextAlign.center,
+                                style: _Paper.headline(30)),
+                          ),
+                          const SizedBox(height: 20),
+                          SizedBox(
+                            // On a short window (a foldable) the whole card and its dots show above the price;
+                            // the largest text sizes need the full height for the caption.
+                            height: MediaQuery.sizeOf(context).height - top < 600 && !notesScroll ? 170 : 250,
+                            child: PageView.builder(
+                              controller: _slides,
+                              itemCount: slides.length,
+                              onPageChanged: (index) => setState(() => _slide = index),
+                              itemBuilder: (context, index) => Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                                child: _SlideCard(spec: slides[index]),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          _Dots(count: slides.length, current: _slide),
+                          const SizedBox(height: 22),
+                          if (terms != _TrialTerms.freeTrial)
+                            const SizedBox.shrink()
+                          else if (playTrialUnknown)
+                            loading
+                                ? const Padding(
+                                    key: Key('trial_paywall_timeline_pending'),
+                                    padding: EdgeInsets.symmetric(horizontal: 16),
+                                    child: _Skeleton(height: 120),
+                                  )
+                                : const SizedBox.shrink()
+                          else
+                            _Card(
+                              key: const Key('trial_paywall_timeline'),
+                              child: Column(
+                                children: [
+                                  _TimelineRow(
+                                    icon: Icons.lock_open_rounded,
+                                    title: l10n.paywallTrialTodayTitle,
+                                    body: l10n.paywallTrialTodayBody,
+                                    date: onDay(0),
+                                    emphasis: _TimelineEmphasis.first,
+                                  ),
+                                  _TimelineRow(
+                                    icon: Icons.check_circle_outline_rounded,
+                                    title: l10n.paywallTrialInDaysTitle(trialDays),
+                                    body: selected?.trialLabel(context, trialDays) ?? l10n.paywallTrialEndsBody,
+                                    date: onDay(trialDays),
+                                    emphasis: _TimelineEmphasis.plain,
+                                    last: true,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          const SizedBox(height: 16),
                           _Card(
-                            key: const Key('trial_paywall_timeline'),
                             child: Column(
                               children: [
-                                _TimelineRow(
-                                  icon: Icons.lock_open_rounded,
-                                  title: l10n.paywallTrialTodayTitle,
-                                  body: l10n.paywallTrialTodayBody,
-                                  date: onDay(0),
-                                  emphasis: _TimelineEmphasis.first,
-                                ),
-                                _TimelineRow(
-                                  icon: Icons.check_circle_outline_rounded,
-                                  title: l10n.paywallTrialInDaysTitle(trialDays),
-                                  body: selected?.trialLabel(context, trialDays) ?? l10n.paywallTrialEndsBody,
-                                  date: onDay(trialDays),
-                                  emphasis: _TimelineEmphasis.plain,
-                                  last: true,
-                                ),
+                                _FeatureRow(
+                                    icon: Icons.description_outlined, label: l10n.paywallTrialSlideSummariesTitle),
+                                _FeatureRow(
+                                    icon: Icons.graphic_eq_rounded, label: l10n.paywallTrialSlideTranscriptionTitle),
+                                _FeatureRow(icon: Icons.auto_awesome_outlined, label: l10n.paywallTrialFeatureModels),
+                                _FeatureRow(
+                                    icon: Icons.record_voice_over_outlined, label: l10n.paywallTrialSlideSpeakersTitle),
+                                _FeatureRow(
+                                    icon: Icons.chat_bubble_outline_rounded,
+                                    label: l10n.paywallTrialFeatureAsk,
+                                    last: true),
                               ],
                             ),
                           ),
-                        const SizedBox(height: 16),
-                        _Card(
-                          child: Column(
-                            children: [
-                              _FeatureRow(
-                                  icon: Icons.description_outlined, label: l10n.paywallTrialSlideSummariesTitle),
-                              _FeatureRow(
-                                  icon: Icons.graphic_eq_rounded, label: l10n.paywallTrialSlideTranscriptionTitle),
-                              _FeatureRow(icon: Icons.auto_awesome_outlined, label: l10n.paywallTrialFeatureModels),
-                              _FeatureRow(
-                                  icon: Icons.record_voice_over_outlined, label: l10n.paywallTrialSlideSpeakersTitle),
-                              _FeatureRow(
-                                  icon: Icons.chat_bubble_outline_rounded,
-                                  label: l10n.paywallTrialFeatureAsk,
-                                  last: true),
-                            ],
+                          const SizedBox(height: 16),
+                          TrialPaywallProof(
+                            oneQuote: notesScroll,
+                            labelStyle: _Paper.label(size: 13, color: _Paper.textSecondary, weight: FontWeight.w600),
+                            quoteStyle: _Paper.label(size: 16, weight: FontWeight.w600),
+                            byStyle: _Paper.body(size: 13),
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        TrialPaywallProof(
-                          oneQuote: notesScroll,
-                          labelStyle: _Paper.label(size: 13, color: _Paper.textSecondary, weight: FontWeight.w600),
-                          quoteStyle: _Paper.label(size: 16, weight: FontWeight.w600),
-                          byStyle: _Paper.body(size: 13),
-                        ),
-                        const SizedBox(height: 16),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: loading
-                              ? const Row(children: [
-                                  Expanded(child: _Skeleton(height: 96)),
-                                  SizedBox(width: 10),
-                                  Expanded(child: _Skeleton(height: 96)),
-                                ])
-                              : offer == null
-                                  ? (usage.playBilledPurchaser || usage.billingProviderFailed
-                                      ? const PlayPlansError()
-                                      : Text(l10n.unableToLoadPlans, textAlign: TextAlign.center, style: _Paper.body()))
-                                  : IgnorePointer(
-                                      // The CTA captures the selected price before the
-                                      // session request resolves. Letting a card change
-                                      // the selection in that window redraws the terms
-                                      // for one plan while the other plan's cart opens.
-                                      ignoring: _locked,
-                                      child: _PlanCards(
-                                        stacked: notesScroll,
-                                        children: [
-                                          if (monthly != null)
-                                            _PlanCard(
-                                              key: const Key('trial_paywall_monthly'),
-                                              title: l10n.billingMonthly,
-                                              price: perMonth
-                                                  ? l10n.paywallTrialPerMonth(monthly.formattedPerMonth)
-                                                  : monthly.formatted,
-                                              footnote: _termsFor(monthly, usage) == _TrialTerms.chargedToday
-                                                  ? l10n.paywallTrialMonthlyNoTrial
-                                                  : l10n.paywallTrialBilledMonthly,
-                                              selected: !_yearly || yearly == null,
-                                              onTap: () => setState(() => _yearly = false),
-                                            ),
-                                          if (yearly != null)
-                                            _PlanCard(
-                                              key: const Key('trial_paywall_yearly'),
-                                              title: l10n.billingYearly,
-                                              price: perMonth ? yearly.recurringLabel(context) : yearly.formatted,
-                                              // Play gives no "per month" or "saving" string; computed
-                                              // amounts are never shown next to Play's own prices.
-                                              footnote: perMonth
-                                                  ? l10n.paywallTrialPerMonth(yearly.formattedPerMonth)
-                                                  : l10n.paywallTrialBilledYearly,
-                                              saving: yearlySavingPercent == null
-                                                  ? null
-                                                  : l10n.paywallTrialSavePercent(yearlySavingPercent),
-                                              selected: _yearly || monthly == null,
-                                              onTap: () => setState(() => _yearly = true),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                        ),
-                        if (notesScroll)
+                          const SizedBox(height: 16),
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: notes),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: loading
+                                ? const Row(children: [
+                                    Expanded(child: _Skeleton(height: 96)),
+                                    SizedBox(width: 10),
+                                    Expanded(child: _Skeleton(height: 96)),
+                                  ])
+                                : offer == null
+                                    ? (usage.playBilledPurchaser || usage.billingProviderFailed
+                                        ? const PlayPlansError()
+                                        : Text(l10n.unableToLoadPlans,
+                                            textAlign: TextAlign.center, style: _Paper.body()))
+                                    : IgnorePointer(
+                                        // The CTA captures the selected price before the
+                                        // session request resolves. Letting a card change
+                                        // the selection in that window redraws the terms
+                                        // for one plan while the other plan's cart opens.
+                                        ignoring: _locked,
+                                        child: _PlanCards(
+                                          stacked: notesScroll,
+                                          children: [
+                                            if (monthly != null)
+                                              _PlanCard(
+                                                key: const Key('trial_paywall_monthly'),
+                                                title: l10n.billingMonthly,
+                                                price: perMonth
+                                                    ? l10n.paywallTrialPerMonth(monthly.formattedPerMonth)
+                                                    : monthly.formatted,
+                                                footnote: _termsFor(monthly, usage) == _TrialTerms.chargedToday
+                                                    ? l10n.paywallTrialMonthlyNoTrial
+                                                    : l10n.paywallTrialBilledMonthly,
+                                                selected: !_yearly || yearly == null,
+                                                onTap: () => setState(() => _yearly = false),
+                                              ),
+                                            if (yearly != null)
+                                              _PlanCard(
+                                                key: const Key('trial_paywall_yearly'),
+                                                title: l10n.billingYearly,
+                                                price: perMonth ? yearly.recurringLabel(context) : yearly.formatted,
+                                                // Play gives no "per month" or "saving" string; computed
+                                                // amounts are never shown next to Play's own prices.
+                                                footnote: perMonth
+                                                    ? l10n.paywallTrialPerMonth(yearly.formattedPerMonth)
+                                                    : l10n.paywallTrialBilledYearly,
+                                                saving: yearlySavingPercent == null
+                                                    ? null
+                                                    : l10n.paywallTrialSavePercent(yearlySavingPercent),
+                                                selected: _yearly || monthly == null,
+                                                onTap: () => setState(() => _yearly = true),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
                           ),
-                      ],
-                    ),
-                  ),
-                  _Footer(
-                    key: const Key('trial_paywall_footer'),
-                    accessibilityText: notesScroll,
-                    padding: EdgeInsets.fromLTRB(20, 8, 20, bottom + 8),
-                    offer: [
-                      if (selected != null) ...[
-                        Text(
-                          switch (terms) {
-                            _TrialTerms.unknown =>
-                              _readingArms ? selected.recurringLabel(context) : l10n.unableToLoadPlans,
-                            _TrialTerms.chargedToday => l10n.paywallTrialChargedToday(selected.recurringLabel(context)),
-                            _TrialTerms.freeTrial => selected.trialLabel(context, trialDays),
-                          },
-                          key: const Key('trial_paywall_price_terms'),
-                          textAlign: TextAlign.center,
-                          style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
-                        ),
-                        // The yearly per-month equivalent, smaller, under the charge. At accessibility sizes
-                        // the yearly card carries it so the price line and the button keep the first screen.
-                        if (perMonth && selected.interval == 'year' && !notesScroll) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            l10n.paywallTrialPerMonth(selected.formattedPerMonth),
-                            key: const Key('trial_paywall_price_per_month'),
-                            textAlign: TextAlign.center,
-                            style: _Paper.body(size: 12, color: _Paper.textSecondary),
-                          ),
+                          if (notesScroll)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: notes),
+                            ),
                         ],
-                        // The dated timeline sits under the carousel, so its charge row is under this footer on
-                        // most phones (and scrolls away at accessibility sizes): the first charge's date stays
-                        // beside the button at every text size. It is an estimate for a trial started today (the
-                        // timeline's own date), shown only while the reader can still start the trial.
-                        if (terms == _TrialTerms.freeTrial &&
-                            !playTrialUnknown &&
-                            usage.subscription?.trialEligible == true) ...[
-                          Text(
-                            l10n.paywallTrialFirstChargeOn(onDay(trialDays)),
-                            key: const Key('trial_paywall_first_charge_date'),
-                            textAlign: TextAlign.center,
-                            style: _Paper.body(size: 12, color: _Paper.textSecondary, height: 1.2),
-                          ),
-                        ],
-                        const SizedBox(height: 10),
-                      ],
-                      _Button(
-                        key: const Key('trial_paywall_cta'),
-                        // Google Play readers: Play's own trial-phase string, never an app-formatted zero.
-                        label: switch (terms) {
-                          _TrialTerms.unknown => _readingArms ? l10n.loading : l10n.tryAgain,
-                          _TrialTerms.chargedToday => l10n.subscribe,
-                          _TrialTerms.freeTrial when !usage.playBilledPurchaser => l10n.paywallTrialCta(zero),
-                          _TrialTerms.freeTrial => selected?.trialDisplay != null
-                              ? l10n.paywallTrialCta(selected!.trialDisplay!)
-                              : l10n.subscribe,
-                        },
-                        busy: _busy,
-                        onPressed: offer == null || selected == null || _locked
-                            ? null
-                            : termsUnknown
-                                ? (_readingArms ? null : _readArms)
-                                : () => _checkout(offer, selected, terms),
                       ),
-                      if (!notesScroll) ...[const SizedBox(height: 10), ...notes],
-                    ],
-                    // Like the plan cards: nothing on the page reacts while a checkout or restore runs.
-                    legal: IgnorePointer(ignoring: _locked, child: const _LegalLinks()),
-                  ),
-                ],
-              );
-            },
+                    ),
+                    _Footer(
+                      key: const Key('trial_paywall_footer'),
+                      accessibilityText: notesScroll,
+                      padding: EdgeInsets.fromLTRB(20, 8, 20, bottom + 8),
+                      offer: [
+                        if (selected != null) ...[
+                          Text(
+                            switch (terms) {
+                              _TrialTerms.unknown =>
+                                _readingArms ? selected.recurringLabel(context) : l10n.unableToLoadPlans,
+                              _TrialTerms.chargedToday =>
+                                l10n.paywallTrialChargedToday(selected.recurringLabel(context)),
+                              _TrialTerms.freeTrial => selected.trialLabel(context, trialDays),
+                            },
+                            key: const Key('trial_paywall_price_terms'),
+                            textAlign: TextAlign.center,
+                            style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
+                          ),
+                          // The yearly per-month equivalent, smaller, under the charge. At accessibility sizes
+                          // the yearly card carries it so the price line and the button keep the first screen.
+                          if (perMonth && selected.interval == 'year' && !notesScroll) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              l10n.paywallTrialPerMonth(selected.formattedPerMonth),
+                              key: const Key('trial_paywall_price_per_month'),
+                              textAlign: TextAlign.center,
+                              style: _Paper.body(size: 12, color: _Paper.textSecondary),
+                            ),
+                          ],
+                          // The dated timeline sits under the carousel, so its charge row is under this footer on
+                          // most phones (and scrolls away at accessibility sizes): the first charge's date stays
+                          // beside the button at every text size. It is an estimate for a trial started today (the
+                          // timeline's own date), shown only while the reader can still start the trial.
+                          if (terms == _TrialTerms.freeTrial &&
+                              !playTrialUnknown &&
+                              usage.subscription?.trialEligible == true) ...[
+                            Text(
+                              l10n.paywallTrialFirstChargeOn(onDay(trialDays)),
+                              key: const Key('trial_paywall_first_charge_date'),
+                              textAlign: TextAlign.center,
+                              style: _Paper.body(size: 12, color: _Paper.textSecondary, height: 1.2),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                        ],
+                        _Button(
+                          key: const Key('trial_paywall_cta'),
+                          // Google Play readers: Play's own trial-phase string, never an app-formatted zero.
+                          label: switch (terms) {
+                            _TrialTerms.unknown => _readingArms ? l10n.loading : l10n.tryAgain,
+                            _TrialTerms.chargedToday => l10n.subscribe,
+                            _TrialTerms.freeTrial when !usage.playBilledPurchaser => l10n.paywallTrialCta(zero),
+                            _TrialTerms.freeTrial => selected?.trialDisplay != null
+                                ? l10n.paywallTrialCta(selected!.trialDisplay!)
+                                : l10n.subscribe,
+                          },
+                          busy: _busy,
+                          onPressed: offer == null || selected == null || _locked
+                              ? null
+                              : termsUnknown
+                                  ? (_readingArms ? null : _readArms)
+                                  : () => _checkout(offer, selected, terms),
+                        ),
+                        if (!notesScroll) ...[const SizedBox(height: 10), ...notes],
+                      ],
+                      // Like the plan cards: nothing on the page reacts while a checkout or restore runs.
+                      legal: IgnorePointer(ignoring: _locked, child: const _LegalLinks()),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -1070,7 +1081,7 @@ class _Footer extends StatelessWidget {
     }
     final screen = MediaQuery.sizeOf(context);
     final maxHeight = screen.height * _footerMaxHeight;
-    final width = screen.width - padding.horizontal;
+    final width = math.min(screen.width, OmiReadableWidth.page) - padding.horizontal;
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
       child: MediaQuery.withClampedTextScaling(

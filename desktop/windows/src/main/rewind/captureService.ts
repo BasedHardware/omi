@@ -1,4 +1,4 @@
-import { powerMonitor, nativeImage } from 'electron'
+import { BrowserWindow, powerMonitor, nativeImage } from 'electron'
 import { writeFileSync } from 'fs'
 import { basename } from 'path'
 import { getForegroundExePath, getForegroundWindowTitle } from '../usage/nativeForeground'
@@ -33,17 +33,10 @@ let lastHash: string | null = null
 // KEYFRAME_ANCHOR_MS so long-running static screens still appear in the timeline).
 let lastCapturedAtMs: number | null = null
 let powerListenersBound = false
-// In-memory mirror of the persisted settings. startRewindCapture() loads the
-// saved value (defaulting to capture-on) at startup; updateRewindSettings()
-// keeps this and the on-disk copy in sync. Defaults to capture-on for any
-// pre-startup getRewindSettings() read.
-let settings: RewindSettings = {
-  captureEnabled: true,
-  intervalMs: 1000,
-  retentionDays: 14,
-  excludedApps: [],
-  captureQuality: 'standard'
-}
+// In-memory mirror of the persisted settings, loaded on first use so nobody ever works
+// with, or saves, anything but the person's choices. updateRewindSettings() keeps it and
+// the on-disk copy in sync.
+let settings: RewindSettings | null = null
 
 function bindPowerListeners(): void {
   if (powerListenersBound) return
@@ -126,9 +119,10 @@ async function refreshCurrentScreen(
  * `epoch` is the account epoch when the frame arrived.
  */
 export async function ingestRewindFrame(jpeg: Buffer, epoch: number): Promise<IngestResult> {
-  if (getRewindAccount() === null) return { captured: false, reason: 'signed-out' }
+  const account = getRewindAccount()
+  if (account === null) return { captured: false, reason: 'signed-out' }
   if (epoch !== getRewindAccountEpoch()) return { captured: false, reason: 'account-changed' }
-  if (!settings.captureEnabled) return { captured: false, reason: 'disabled' }
+  if (!getRewindSettings().captureEnabled) return { captured: false, reason: 'disabled' }
   if (!isRewindFrameSizeAllowed(jpeg.length)) return { captured: false, reason: 'frame-too-large' }
 
   // NOTE: we don't skip capture while an Omi window is focused. The main window is
@@ -175,7 +169,7 @@ export async function ingestRewindFrame(jpeg: Buffer, epoch: number): Promise<In
     appName: win.app,
     processName: win.processName,
     windowTitle: win.title,
-    excludedApps: [...BUILT_IN_EXCLUDED_APPS, ...settings.excludedApps],
+    excludedApps: [...BUILT_IN_EXCLUDED_APPS, ...getRewindSettings().excludedApps],
     hash,
     lastHash,
     nowMs,
@@ -186,7 +180,7 @@ export async function ingestRewindFrame(jpeg: Buffer, epoch: number): Promise<In
 
   try {
     const ts = nowMs
-    const path = rewindFramePath(ts)
+    const path = rewindFramePath(account, ts)
     writeFileSync(path, jpeg)
     const { width, height } = image.getSize()
     const id = insertRewindFrame({
@@ -217,16 +211,12 @@ export async function ingestRewindFrame(jpeg: Buffer, epoch: number): Promise<In
   }
 }
 
-/**
- * Load the user's persisted settings (capture-on by default for a fresh
- * install) + bind power listeners. The renderer drives cadence.
- */
+/** Bind power listeners and start the capture directive. The renderer drives cadence. */
 export function startRewindCapture(): void {
   bindPowerListeners()
-  settings = getPersistedRewindSettings()
   // Own the runtime capture directive (battery cadence now; sleep/lock later) and
   // seed it with the user's base interval so the renderer paces correctly.
-  startCaptureDirective(settings.intervalMs)
+  startCaptureDirective(getRewindSettings().intervalMs)
 }
 
 /** Update the live settings and persist them so the choice survives restarts. */
@@ -236,6 +226,13 @@ export function updateRewindSettings(next: RewindSettings): void {
   setBaseCaptureInterval(settings.intervalMs)
 }
 
+/** Tell every window, so the capture host re-paces at once and no window saves old values. */
+export function announceRewindSettings(): void {
+  for (const w of BrowserWindow.getAllWindows()) {
+    w.webContents.send('rewind:settings', getRewindSettings())
+  }
+}
+
 export function getRewindSettings(): RewindSettings {
-  return settings
+  return (settings ??= getPersistedRewindSettings())
 }

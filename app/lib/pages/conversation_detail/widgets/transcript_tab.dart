@@ -203,10 +203,11 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       return;
     }
     if (Theme.of(context).platform == TargetPlatform.android) {
-      final screen = MediaQuery.sizeOf(context);
+      // [at] is in the window's coordinates; MediaQuery may be only this page's pane.
+      final overlay = Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
       final chosen = await showMenu<VoidCallback>(
         context: context,
-        position: RelativeRect.fromLTRB(at.dx, at.dy, screen.width - at.dx, screen.height - at.dy),
+        position: RelativeRect.fromRect(at & Size.zero, Offset.zero & overlay.size),
         items: [
           for (final (key, title, icon, action) in actions)
             PopupMenuItem<VoidCallback>(

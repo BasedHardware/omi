@@ -16,6 +16,7 @@ from database.account_deletion_policy import account_deletion_marker_blocks_acce
 from langchain_core.callbacks import BaseCallbackHandler
 from openai import APIStatusError, APITimeoutError, DefaultAsyncHttpxClient
 
+from config.action_item_extraction_policy import normalized_name
 from config.llm_spend import (
     background_outline_flex_enabled,
     v3_outline_compact_reuse_enabled,
@@ -529,6 +530,12 @@ def short_tasks(uid, conversation, tz=None):
     structured.action_items = [
         ExtractedActionItem.model_validate(item).to_action_item() for item in _action_items(response.content)
     ]
+    # Read per line: one voice can have both owner and unlabelled lines, and only shown labels count.
+    if any(participants.for_segment(s).label == 'You' for s in conversation.transcript_segments):
+        for item in structured.action_items:
+            if normalized_name(item.owner_name) == 'you':
+                # A label, not a name: the ownership filter would read it as another person.
+                item.owner_name, item.capture_owner = None, 'user'
     normalize_action_item_due_dates(
         structured.action_items, user_tz=zone, now=datetime.now(timezone.utc), log_past_due_clears=False
     )

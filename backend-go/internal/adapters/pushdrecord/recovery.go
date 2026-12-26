@@ -50,6 +50,9 @@ func (s Store) prepareRecovery(tx *docstore.Tx, uid, cid string, fields, patch r
 		return false, err
 	}
 	if recoveryUnneeded(original, fields, patch, revision) {
+		if s.Config.Held.contains(uid, cid) {
+			delete(patch, closedField)
+		}
 		return false, nil
 	}
 	originalCoordinator := truthy(original["partial_coordinator"]) || original["state"] == "partial_retired"
@@ -69,6 +72,9 @@ func (s Store) prepareRecovery(tx *docstore.Tx, uid, cid string, fields, patch r
 	generation, err := recoveryGeneration(tx, uid, fields)
 	if err != nil {
 		return false, err
+	}
+	if s.Config.Held.contains(uid, cid) {
+		return false, nil
 	}
 	if job == nil {
 		job = row{}

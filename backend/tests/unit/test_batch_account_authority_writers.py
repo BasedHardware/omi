@@ -41,6 +41,11 @@ KNOWN_RAW = {
         'Automatic grace after a declined charge: one grant key of support_transcription_credit, in a transaction '
         'that rereads the account and refuses a deleting account or any credit already on record.',
     ),
+    ('database/account_deletion_analytics.py', '_settle._write', 'account_deletions', 'update'): (
+        1,
+        'Writes only analytics_erase_* fields on a row whose wipe has completed: the transaction rereads the row and '
+        'refuses when it is gone or was armed again; never touches wipe_status or any other deletion field.',
+    ),
     ('database/dream_canary.py', 'ensure_synthetic_owner.ensure', 'users', 'set'): (
         1,
         'Provisioning only for the synthetic Dream canary.',

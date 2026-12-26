@@ -353,7 +353,7 @@ extension _CaptureLiveRecovery on CaptureController {
     final phase = _capture.stagedReadModel.phase;
     if (phase != CapturePhase.pendantPaused && phase != CapturePhase.pendantBatchPaused) return;
     updateRecordingState(RecordingState.pause);
-    unawaited(BatteryWidgetService().updateMuteState(true));
+    unawaited(_showMuteOnWidget());
     _publishCaptureChange();
   }
 

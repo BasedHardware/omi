@@ -19,6 +19,8 @@ func (s Store) Seal(ctx context.Context, uid, cid string) (SealOutcome, error) {
 			outcome = Deleted
 		case !mayRegister(fields) || fields["record_lane_owner"] == nil:
 			outcome = NotBatchOwner
+		case s.Config.Held.contains(uid, cid):
+			outcome = RepairHold
 		case truthy(fields["record_upload_failed"]):
 			outcome = UploadFailed
 			failedAt := now

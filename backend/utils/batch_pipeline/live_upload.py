@@ -71,6 +71,7 @@ from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
 from config import mobile_late_upload
 from utils.batch_pipeline.missing_job_retry import pending_job_route, unadmitted_wait
+from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
@@ -997,6 +998,22 @@ async def _registered_record_response(
             return prior, [], None, False, False, False
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
+        if (
+            not all(jobs)
+            and intake.get('owner_cancelled_at') is None
+            and time() - float(intake.get('accepted_at') or 0) > RECEIPT_RETENTION.total_seconds()
+            and all(
+                job.get('owner_id') == uid
+                and job.get('privacy_generation') == generation
+                and job.get('audio_erased_at') is None
+                for job in jobs
+                if job
+            )
+        ):
+            # Admission writes the receipt and every unit together, and a unit outlives its admission
+            # by RECEIPT_RETENTION: past that an absent unit has expired, before it one was lost.
+            # The rest cannot prove the whole recording: answer as if the receipt had expired too.
+            jobs = []
         coalesced = bool(intake.get('coalesce_group'))
         # Reuse the canonical receipt check for committed, same-owner units in
         # this privacy generation. It proves readiness, never these WAL bytes.

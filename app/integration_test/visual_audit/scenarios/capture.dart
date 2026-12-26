@@ -109,6 +109,8 @@ class AuditCaptureProvider extends ChangeNotifier implements CaptureProvider {
   @override
   bool get isPaused => live == AuditLive.pendantPaused || live == AuditLive.phonePaused;
   @override
+  bool get pausePending => false;
+  @override
   bool get isCallActive => false;
   @override
   bool get isPendantBatchRecording => false;

@@ -106,11 +106,14 @@ class _FakeConv(BaseModel):
 
 
 def test_malformed_conversation_skipped_not_500():
-    page = [{'id': 'c1'}, {}, {'id': 'c2'}]  # middle one missing required id
+    # One is missing its required id, and one has a transcript that cannot be read.
+    page = [{'id': 'c1'}, {}, {'id': 'unreadable'}, {'id': 'c2'}]
     with patch.object(folders_mod, 'Conversation', _FakeConv), patch.object(
         folders_mod.folders_db, 'get_folder', return_value={'id': 'f1'}
     ), patch.object(folders_mod.folders_db, 'get_conversations_in_folder', return_value=page), patch.object(
-        folders_mod.conversations_db, 'prepare_conversation_for_read', side_effect=lambda row, *a, **kw: row
+        folders_mod.conversations_db,
+        'prepare_listed_conversation',
+        side_effect=lambda row, *a, **kw: None if row.get('id') == 'unreadable' else row,
     ), patch.object(
         folders_mod, 'redact_conversation_for_list', lambda row: row
     ), patch.object(

@@ -42,6 +42,7 @@ import 'package:omi/services/integrations/google_tasks_service.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/integrations/todoist_service.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -294,10 +295,10 @@ class _AppShellState extends State<AppShell> {
       return;
     }
 
-    showModalBottomSheet(
+    showOmiSurfaceSheet<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+      surface: () => Colors.transparent,
+      showDragHandle: false,
       builder: (ctx) => AcceptSharedTasksSheet(
         token: token,
         senderName: data['sender_name'] ?? context.l10n.sharedTasksUnknownSender,

@@ -1,6 +1,8 @@
 """Read-time privacy checks for existing media and operator or shared views."""
 
-from datetime import datetime
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, TypeGuard
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
@@ -9,6 +11,8 @@ from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
 from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
+from database.conversation_revisions import firestore_revision_datetime
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils.conversations import pre_pairing_quarantine as pairing
 
 PAIRING_FIELDS = (
@@ -25,8 +29,13 @@ PAIRING_FIELDS = (
 )
 
 
-def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = None) -> bool:
-    """Old untrusted captures may predate the stored quarantine marker."""
+_READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
+# A delete releases its claims right after it writes its marker. An older marker is not waited for.
+_RELEASE_TIME = timedelta(minutes=10)
+
+
+def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = None, strict: bool = False) -> bool:
+    """Old untrusted captures may predate the stored quarantine marker. ``strict`` raises a failed read."""
     if pairing.is_pre_pairing_quarantined(row):
         return False
     if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end'):
@@ -40,7 +49,11 @@ def pairing_allows(uid: str, row: dict[str, Any], *, firestore_client: Any = Non
         if row.get('v3_derived'):
             return not pairing.should_quarantine_derived(row, [row], anchor)
         return not pairing.should_quarantine_untrusted_conversation(row, anchor)
-    except (GoogleAPICallError, RetryError, TimeoutError, ValueError, OverflowError):
+    except _READ_ERRORS:
+        if strict:
+            raise
+        return False
+    except (ValueError, OverflowError):
         return False
 
 
@@ -86,6 +99,9 @@ def _valid_id(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value) and '/' not in value
 
 
+# Why a save is refused for good: the text it was made from holds a deleted piece.
+PIECE_DELETED = 'conversation_piece_deleted'
+
 # Where the card is in the pipeline, never what was said: without it a client shows a recording
 # that is still going as finished, and stops asking for news.
 STATE_FIELDS = ('tile_state', 'home_step', 'v3_derived')
@@ -93,6 +109,23 @@ STATE_FIELDS = ('tile_state', 'home_step', 'v3_derived')
 
 class IntervalView(dict[str, Any]):
     """Output only. Never enrich this subset with stored derivatives of the entire card."""
+
+
+class CardUnreadable(RuntimeError):
+    """What was deleted from a card could not be read now. Ask again, and do not use its text until then."""
+
+
+@dataclass(frozen=True)
+class CardRead:
+    # What may be shown. None: nothing, and asking again does not change that.
+    view: dict[str, Any] | None
+    # A deleted or withheld interval reaches the card or one of its lines.
+    cut: bool = False
+    # A deleted piece reaches one of the card's lines, or the card has none, or that cannot be told.
+    # Make nothing from them.
+    holds_deleted: bool = False
+    # A delete is still releasing its claims. Until then it also seems to reach lines that stay.
+    releasing: bool = False
 
 
 def _windows(
@@ -127,6 +160,35 @@ def _touches(claim: dict[str, Any], left: datetime, right: datetime) -> bool:
     return start is None or end is None or (start < right and end > left)
 
 
+def _placed(line: Any, start: Any) -> _Window | None:
+    """Where a line lies, or None when its times do not say."""
+    try:
+        left, right = sorted(start + timedelta(seconds=line[key]) for key in ('start', 'end'))
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return None
+    return left, right
+
+
+def _reaching(row: dict[str, Any], windows: list[_Window]) -> tuple[list[_Window], bool]:
+    """The windows that reach this card, and whether one reaches a line of it or it has no lines.
+
+    A line can run past the end of its card.
+    """
+    if not windows:
+        return [], False
+    start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
+    stored = row.get('transcript_segments')
+    lines = [_placed(line, start) for line in stored] if isinstance(stored, list) else []
+    found, holds = [], False
+    for a, b in windows:
+        inside = start is None or end is None or (a < end and b > start)
+        on_line = any(line[0] < b and line[1] > a if line else inside for line in lines)
+        if inside or on_line:
+            found.append((a, b))
+            holds = holds or on_line or not lines
+    return found, holds
+
+
 def _is_pause(left: datetime, right: datetime, reach: list[_Window]) -> bool:
     """Each recording claims from its first line to its last, so the silence between two recordings has no claim.
 
@@ -150,7 +212,7 @@ def _claimed(segments: object, origin: datetime, windows: list[_Window]) -> bool
 def _project(
     row: dict[str, Any],
     allowed: list[_Window],
-    removed: list[_Window],
+    cuts: list[_Window],
     withheld: bool,
     reach: list[_Window],
     elsewhere: list[dict[str, Any]],
@@ -164,7 +226,6 @@ def _project(
     def spans(windows: list[_Window]) -> list[dict[str, Any]]:
         return [dict(start=a, end=b) for a, b in windows]
 
-    cuts = [(a, b) for a, b in removed if a < end and b > start]
     # Ownership is continuous across touching claims. A gap is a boundary even if no
     # stored word happens to cross it, unless it is only the pause between two recordings.
     intervals: list[_Window] = []
@@ -203,19 +264,40 @@ def _project(
     return view
 
 
+def _revision(doc: Any) -> datetime | None:
+    return firestore_revision_datetime(getattr(doc, 'update_time', None))
+
+
+def _stamp(view: dict[str, Any], row: dict[str, Any], reads: list[datetime | None]) -> None:
+    """Deleting a piece writes the recording and a marker, never this card, so its own revision would not move.
+
+    The latest write among the documents behind the view does, and a plain read leaves it alone. The Mac
+    replaces its whole copy when an answer has a revision, so what the owner set on the card goes along.
+    """
+    view.update({key: row[key] for key in ('starred', 'folder_id') if key in row})
+    if own := pairing.utc_datetime(row.get('updated_at')):
+        view['updated_at'] = max([own, *(at for at in reads if at)])
+
+
 def _load(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
     snapshots = {doc.reference.path: doc for doc in client.get_all(refs, field_paths=_SOURCE_FIELDS)}
-    return {
-        ref.id: (snapshots[ref.path].to_dict() if snapshots[ref.path].exists else None, snapshots[marker.path].exists)
-        for ref, marker in pairs
-    }
+
+    def stored(doc: Any) -> dict[str, Any] | None:
+        return {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
+
+    return {ref.id: (stored(snapshots[ref.path]), snapshots[marker.path].exists) for ref, marker in pairs}
 
 
-def _resolve_source(uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]) -> _Source:
-    """Follow only same-owner merge donors with reciprocal live lineage."""
+def _resolve_source(
+    uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]
+) -> tuple[dict[str, Any] | None, bool, bool]:
+    """Follow only same-owner merge donors with reciprocal live lineage.
+
+    Returns the recording, whether it is unavailable, and whether that is because it was deleted.
+    """
     seen: set[str] = set()
     for _ in range(16):
         if rid in seen:
@@ -224,15 +306,12 @@ def _resolve_source(uid: str, rid: str, client: Any, user: Any, sources: dict[st
             sources.update(_load(client, user, [rid]))
         source, marker = sources[rid]
         if source is None and not marker and not seen:
-            return None, False
+            return None, False, False
         if not isinstance(source, dict) or source.get('id', rid) != rid or source.get('owner_uid', uid) != uid:
             raise ValueError
+        erased = marker or source.get('v3_audio_erased') or source.get('v3_audio_purge_pending')
         blocked = (
-            marker
-            or source.get('v3_audio_erased')
-            or source.get('v3_audio_purge_pending')
-            or source.get('is_locked')
-            or not pairing_allows(uid, source, firestore_client=client)
+            erased or source.get('is_locked') or not pairing_allows(uid, source, firestore_client=client, strict=True)
         )
         target = source.get('sync_merged_into')
         if target or seen:
@@ -259,7 +338,8 @@ def _resolve_source(uid: str, rid: str, client: Any, user: Any, sources: dict[st
                 raise ValueError
         if source.get('recording') is not True:
             raise ValueError
-        return source, bool(blocked or source.get('deleted') or source.get('v3_claims_transferred_to'))
+        gone = bool(erased or source.get('deleted'))
+        return source, bool(blocked or gone or source.get('v3_claims_transferred_to')), gone
     raise ValueError
 
 
@@ -291,12 +371,30 @@ def project_card(
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
 ) -> dict[str, Any] | None:
+    """What may be shown of a card. None also when that cannot be read now (``read_card`` tells the two apart)."""
+    try:
+        card = read_card(uid, cid, row, firestore_client=firestore_client, owner=owner, resolved_merges=resolved_merges)
+    except CardUnreadable:
+        return None
+    return card.view
+
+
+def read_card(
+    uid: str,
+    cid: str,
+    row: dict[str, Any],
+    *,
+    firestore_client: Any = None,
+    owner: bool = False,
+    resolved_merges: dict[str, str] | None = None,
+) -> CardRead:
     """Verify live reciprocal sources with masked reads, then check each card segment."""
     ids = row.get('v3_recording_ids')
     if ids is None or ids == []:
-        return row
+        return CardRead(row)
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
-        return None
+        return CardRead(None, holds_deleted=True)
+    releasing = False
     try:
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
@@ -304,31 +402,40 @@ def project_card(
         sources = _load(client, user, ids)
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
-        removed: list[_Window] = []
+        deleted: list[_Window] = []
+        unavailable: list[_Window] = []
         reach: list[_Window] = []
         shared: list[_Window] = []
         elsewhere: list[dict[str, Any]] = []
         redirects: dict[str, str] = {}
+        reads: list[datetime | None] = []
         withheld = uncertain = False
         for rid in dict.fromkeys(ids):
-            source, blocked = _resolve_source(uid, rid, client, user, sources)
+            source, blocked, gone = _resolve_source(uid, rid, client, user, sources)
             if source is None:
                 uncertain = True
             elif blocked:
                 # An unavailable source can only be isolated with authoritative bounds.
-                removed.append(_interval(dict(start=source.get('started_at'), end=source.get('finished_at'))))
+                bounds = _interval(dict(start=source.get('started_at'), end=source.get('finished_at')))
+                (deleted if gone else unavailable).append(bounds)
                 withheld = True
-            elif not _windows(source, cid, others, allowed, removed, reach):
+            elif not _windows(source, cid, others, allowed, deleted, reach):
                 uncertain = True
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
+            if source is not None:
+                reads.append(source['updated_at'])
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
-            intents = {doc.reference.path: doc.exists for doc in client.get_all(refs, field_paths=['id'])}
+            found = list(client.get_all(refs, field_paths=['id']))
+            intents = {doc.reference.path: doc.exists for doc in found}
+            marked = [at for doc in found if doc.exists and (at := _revision(doc))]
+            releasing = any(datetime.now(timezone.utc) - at < _RELEASE_TIME for at in marked)
+            reads.extend(_revision(doc) for doc in found)
             for ref in refs:
                 if intents[ref.path]:
-                    removed.extend(_interval(claim) for claim in others[ref.id])
+                    deleted.extend(_interval(claim) for claim in others[ref.id])
                     continue
                 for claim in others[ref.id]:
                     # A line can straddle two live conversations. That hides nothing from the person who owns both.
@@ -336,19 +443,36 @@ def project_card(
                         shared.append(_claim_window(claim))
                     else:
                         elsewhere.append(claim)
+        cuts, _ = _reaching(row, [*deleted, *unavailable])
+        _, holds_deleted = _reaching(row, deleted)
         if uncertain:
-            start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
             # A deletion elsewhere in the same recording says nothing about this card.
-            clear = not removed or bool(
-                not withheld and start and end and not any(a < end and b > start for a, b in removed)
-            )
-            return _owner_text(row) if owner and clear else None
-        view = _project(row, [*allowed, *shared], removed, withheld, reach, elsewhere)
+            view = _owner_text(row) if owner and not withheld and not cuts else None
+        else:
+            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+        if cuts and view is not None:
+            _stamp(view, row, reads)
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
-        return view
-    except (GoogleAPICallError, RetryError, TimeoutError, KeyError, ValueError, OverflowError):
-        return None
+        return CardRead(view, bool(cuts), holds_deleted, releasing)
+    except (*_READ_ERRORS, KeyError) as error:
+        raise CardUnreadable from error
+    except (ValueError, OverflowError):
+        return CardRead(None, holds_deleted=True, releasing=releasing)
+
+
+def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[Any], None]:
+    """The check just before the save: a piece can be deleted while the model reads the text of ``row``."""
+
+    def check(_conversation: Any) -> None:
+        try:
+            card = read_card(uid, cid, row, owner=True)
+        except CardUnreadable as error:
+            raise ProcessingPersistenceFenced('deletion_state_unreadable') from error
+        if card.holds_deleted:
+            raise ProcessingPersistenceFenced('deletion_state_unreadable' if card.releasing else PIECE_DELETED)
+
+    return check
 
 
 def is_visible(uid: str, cid: str | None, row: dict[str, Any]) -> bool:

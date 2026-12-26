@@ -39,7 +39,7 @@ from database.account_deletion_marker import (
     get_user_deletion_wipe_status as get_user_deletion_wipe_status,
 )
 import database.account_deletion_grace as account_deletion_grace_db
-from database import go_paid_release, guarded_scan, stripe_checkout
+from database import go_paid_release, guarded_scan, legal_holds, stripe_checkout
 from utils.observability.fallback import record_fallback
 from database.batch_account_authority import (
     account_authority_writer_enabled,
@@ -58,9 +58,12 @@ from database.account_deletion_policy import (
     ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
     ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
     ACCOUNT_DELETION_HOLD_BLOCK_OPERATION,
+    LEGAL_HOLD_BLOCK_CLASS,
+    LEGAL_HOLD_BLOCK_OPERATION,
     blocked_deletion_wipe_can_retry,
     deletion_billing_error_is_already_gone,
     deletion_wipe_retry_delay,
+    wipe_blocked_by_legal_hold,
 )
 from database.account_deletion_transitions import (
     adopt_legacy_late_agent_vm_cleanup as _adopt_legacy_late_agent_vm_cleanup_txn,
@@ -702,37 +705,47 @@ def mark_user_deletion_wipe_failed(uid: str):
 
 
 @transactional
-def _mark_user_deletion_wipe_hold_blocked_txn(transaction, doc_ref, *, operation_id: str) -> bool:
+def _mark_user_deletion_wipe_hold_blocked_txn(transaction, doc_ref, *, operation_id: str, legal_hold: bool) -> bool:
     snapshot = doc_ref.get(transaction=transaction)
     marker = (snapshot.to_dict() or {}) if snapshot.exists else {}
-    if marker.get('wipe_status') != 'running':
-        return False
-    # Reviewed registration can write only to failed or blocked jobs, never
-    # running jobs. Record whether this attempt already had an approval.
-    write_account_authority(
-        transaction,
-        doc_ref,
-        {
+    now = datetime.now(timezone.utc)
+    if legal_hold:
+        # Gate acquisition precedes 'running'. A claimed task is still 'retrying'
+        # at that point, and an inline development wipe is still 'pending'.
+        if marker.get('wipe_status') not in ('pending', 'retrying', 'running'):
+            return False
+        fields = {
+            'wipe_status': 'failed',
+            'wipe_failed_at': now,
+            'wipe_blocked_at': now,
+            'wipe_blocked_operation': LEGAL_HOLD_BLOCK_OPERATION,
+            'wipe_blocked_class': LEGAL_HOLD_BLOCK_CLASS,
+        }
+    else:
+        if marker.get('wipe_status') != 'running':
+            return False
+        # Reviewed registration can write only to failed or blocked jobs, never
+        # running jobs. Record whether this attempt already had an approval.
+        fields = {
             'wipe_status': ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
-            'wipe_blocked_at': datetime.now(timezone.utc),
+            'wipe_blocked_at': now,
             'wipe_blocked_operation': ACCOUNT_DELETION_HOLD_BLOCK_OPERATION,
             'wipe_blocked_class': ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
             'wipe_hold_had_approval': marker.get('operational_hold_release_approval') is not None,
             'wipe_hold_retry_requested': False,
-        },
-        preimage=snapshot,
-        operation_id=operation_id,
-    )
+        }
+    write_account_authority(transaction, doc_ref, fields, preimage=snapshot, operation_id=operation_id)
     return True
 
 
 @cache_writer('deletion_marker_cache')
-def mark_user_deletion_wipe_hold_blocked(uid: str) -> bool:
+def mark_user_deletion_wipe_hold_blocked(uid: str, *, legal_hold: bool = False) -> bool:
     client = account_deletion_firestore_client()
     return _mark_user_deletion_wipe_hold_blocked_txn(
         client.transaction(),
         account_deletion_document(uid, firestore_client=client),
         operation_id=uuid.uuid4().hex,
+        legal_hold=legal_hold,
     )
 
 
@@ -1013,6 +1026,15 @@ def get_pending_deletion_wipes(
     now = datetime.now(timezone.utc)
 
     def failed_ready(data: dict) -> bool:
+        if wipe_blocked_by_legal_hold(data):
+            # A parked wipe does not spend a retry slot or wait out an older
+            # failure's backoff. Check again in the transaction that claims it.
+            try:
+                hold = legal_holds.read_legal_hold(data['uid'], timeout=5)
+            except Exception as error:
+                logger.warning('Cannot recheck legal hold for blocked wipe: %s', type(error).__name__)
+                return False
+            return hold is None or hold['active'] is False
         failed_at = data.get('wipe_failed_at')
         # A record with no ``wipe_failed_at`` predates the backoff and stays immediately
         # actionable: a missing timestamp must never be a reason to stop retrying a wipe.
@@ -1063,9 +1085,9 @@ def get_pending_deletion_wipes(
 
     def eligible(status: str, keep) -> Any:
         for doc in account_deletion_collection().where('wipe_status', '==', status).stream():
-            data = doc.to_dict()
+            data = doc.to_dict() | {'uid': doc.id}
             if keep(data):
-                yield data | {'uid': doc.id}
+                yield data
 
     if guarded_scan.legacy(DELETION_RECONCILE_LOOP):
         result: list[dict] = []
@@ -1087,9 +1109,9 @@ def get_pending_deletion_wipes(
         if keep is not None:
             rows: list[dict] = []
             for doc in page.stream():
-                data = doc.to_dict()
+                data = doc.to_dict() | {'uid': doc.id}
                 if keep(data):
-                    rows.append(data | {'uid': doc.id})
+                    rows.append(data)
                     if len(rows) >= cap:
                         page.stop()
                         break
@@ -1114,6 +1136,14 @@ def get_pending_deletion_wipes(
         taken = sorted((row for rows in status_lanes for row in rows), key=lambda row: page.read.index(row['uid']))
         page.remember(taken, selected)
     return fair
+
+
+def _legal_hold_still_active(transaction, uid: str, marker: dict) -> bool:
+    """Recheck parked jobs inside both claims, including a manual task retry after release."""
+    if not wipe_blocked_by_legal_hold(marker):
+        return False
+    hold = legal_holds.read_legal_hold(uid, transaction=transaction)
+    return hold is not None and hold['active'] is True
 
 
 @transactional
@@ -1201,6 +1231,8 @@ def _claim_deletion_wipe_txn(
         )
         return snapshot.id
     if status == 'failed' or (status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS and blocked_deletion_wipe_can_retry(data)):
+        if _legal_hold_still_active(transaction, snapshot.id, data):
+            return None
         write_account_authority(
             transaction,
             doc_ref,
@@ -1272,6 +1304,8 @@ def _claim_deletion_wipe_task_txn(
     if status == 'completed':
         return 'completed'
     if status in ('cancelled', 'deleting_auth'):
+        return 'not_actionable'
+    if _legal_hold_still_active(transaction, snapshot.id, data):
         return 'not_actionable'
     if expected_job_id is None and data.get(ARMED_AT) is not None:
         return 'erase_required'

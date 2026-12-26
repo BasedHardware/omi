@@ -647,13 +647,14 @@ def test_repair_audio_for_a_donor_whose_survivor_was_deleted_is_superseded():
         intake(store, chunk('wal-late', 1620), target_id='n')
 
 
-def test_sync_bridge_donor_targets_still_fall_back_to_temporal_assignment():
+@pytest.mark.parametrize('start,joins', [(1620, True), (9000, False)])
+def test_sync_bridge_donor_targets_follow_the_redirect_only_for_audio_of_that_time(start, joins):
     store = StrictFirestore()
     _smart_merge_pair(store)
     store.rows[('users', 'u', 'conversations', 'n')].pop('smart_merge')
     store.rows[('users', 'u', 'conversations', 'p')].pop('smart_merge')
-    result, created, _ = intake(store, chunk('wal-other', 1620), target_id='n')
-    assert created and result['id'] == 'wal-other'
+    result, created, _ = intake(store, chunk('wal-other', start), target_id='n')
+    assert (result['id'], created) == (('p', False) if joins else ('wal-other', True))
 
 
 def _tombstone(store, conversation_id):

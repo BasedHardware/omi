@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'package:calendar_date_picker2/calendar_date_picker2.dart';
@@ -289,8 +288,12 @@ class _ActionItemFormSheetState extends State<ActionItemFormSheet> {
   }
 
   Future<void> _openDateTimePicker() async {
-    final DateTime? result = await showCupertinoModalPopup<DateTime>(
+    final DateTime? result = await showOmiSurfaceSheet<DateTime>(
       context: context,
+      // The picker draws its own surface and leaves by Cancel, Done or a tap outside.
+      surface: () => Colors.transparent,
+      enableDrag: false,
+      showDragHandle: false,
       builder: (context) => DateTimePickerSheet(
         initialDateTime: _selectedDueDate,
         minimumDate: widget.isEditing ? widget.actionItem!.createdAt : DateTime.now(),

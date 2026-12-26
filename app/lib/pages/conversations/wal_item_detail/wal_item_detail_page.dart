@@ -178,7 +178,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
           // WAL has been transferred, pop back to refresh
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
-              Navigator.of(context).pop();
+              omiPop(context);
             }
           });
           return const OmiLoadingState();
@@ -496,7 +496,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
 
       if (mounted) {
         _showConfirm(context.l10n.transferCompleteMessage);
-        Navigator.of(context).pop();
+        omiPop(context);
       }
     } catch (e) {
       if (mounted) {
@@ -510,7 +510,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
     syncProvider.cancelSync();
     if (mounted) OmiFeedback.info(context, context.l10n.transferCancelled);
     // Pop back since the WAL state will change
-    Navigator.of(context).pop();
+    omiPop(context);
   }
 
   Future<void> _handlePlayPause(SyncProvider syncProvider) async {
@@ -598,7 +598,7 @@ class _WalItemDetailPageState extends State<WalItemDetailPage> {
       final result = await context.read<SyncProvider>().deleteWal(widget.wal);
       if (!context.mounted) return;
       showWalServerDeleteNotice(context, result, context.l10n);
-      Navigator.of(context).pop();
+      omiPop(context);
     }
   }
 

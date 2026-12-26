@@ -28,7 +28,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, WebSocketException
 
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
@@ -372,6 +372,7 @@ async def _run_relay(
     store: _Store | None = None,
     before_accept: Any = None,
     upstream: Any = None,
+    account_check: Any = lambda _uid: None,
 ) -> tuple[_Socket, list[str]]:
     """Drive the relay end to end. `snapshots` feeds the connect gate first, then each re-check.
 
@@ -393,6 +394,7 @@ async def _run_relay(
     monkeypatch.setattr(omni_relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _s: None)
     monkeypatch.setattr(omni_relay, 'run_blocking', _passthrough)
     monkeypatch.setattr(omni_relay, 'get_current_user_uid_ws_listen', AsyncMock(return_value=UID))
+    monkeypatch.setattr(omni_relay, 'enforce_account_deletion_ws_access', account_check)
     monkeypatch.setattr(omni_relay, 'get_byok_keys', lambda: dict(validated))
     monkeypatch.setattr(omni_relay.users_db, 'is_byok_active', lambda _uid: byok)
     monkeypatch.setattr(omni_relay, 'get_chat_quota_snapshot', snapshot)
@@ -422,6 +424,35 @@ def _relay_responses_this_month(store: _Store) -> int:
 
 def _seed_relay_responses(store: _Store, count: int) -> None:
     store.rows[('users', UID, 'llm_usage', '2026-09-01')] = {'realtime_relay': {'call_count': count}}
+
+
+@pytest.mark.parametrize('byok', [False, True])
+@pytest.mark.parametrize('code, reason', [(4005, 'Account deletion in progress'), (1013, 'state unavailable')])
+@pytest.mark.asyncio
+async def test_the_relay_closes_at_the_next_answer_once_a_deletion_is_requested(
+    monkeypatch, byok, code, reason
+) -> None:
+    """The first answer is served; the second is neither counted nor delivered, whoever pays the provider."""
+    checks: list[str] = []
+
+    def account_check(uid: str) -> None:
+        checks.append(uid)
+        if len(checks) > 1:
+            raise WebSocketException(code=code, reason=reason)
+
+    store = _Store()
+    socket, _ = await _run_relay(
+        monkeypatch,
+        frames=[_done(30, 'a'), _done(30, 'b'), _done(30, 'c')],
+        snapshots=[_allowed(PlanType.basic)],
+        byok=byok,
+        store=store,
+        account_check=account_check,
+    )
+    assert socket.forwarded == 1
+    assert socket.closes == [{'code': code, 'reason': reason}]
+    assert checks == [UID, UID]
+    assert _relay_responses_this_month(store) == (0 if byok else 1)
 
 
 @pytest.mark.asyncio
