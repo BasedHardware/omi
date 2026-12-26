@@ -59,7 +59,7 @@ from database.firestore_index_registry import (
     ACTION_ITEMS_CANONICAL_COMPLETION_COUNT_QUERY,
     ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY,
 )
-from ._client import db, get_firestore_client, is_document_size_limit_error, run_transactional
+from ._client import db, get_firestore_client, is_document_size_limit_error, run_in_transaction
 from utils.observability.fallback import record_fallback
 from utils.observability.external_lists import observe_action_items_rows
 from utils.observability.firestore_request_reads import ReadComponent, read_component
@@ -1125,7 +1125,6 @@ def _remove(uid: str, ids: list[str]) -> int:
 
     count = 0
 
-    @firestore.transactional
     def write(tx):
         nonlocal count
         rows = {snap.id: typed_doc(snap) for snap in db.get_all(refs, transaction=tx) if snap.exists}
@@ -1168,7 +1167,7 @@ def _remove(uid: str, ids: list[str]) -> int:
 
     try:
         with fenced_action_item_commit(uid):
-            run_transactional(db, write)
+            run_in_transaction(db, write)
     except InvalidArgument as error:
         if not is_document_size_limit_error(error):
             raise

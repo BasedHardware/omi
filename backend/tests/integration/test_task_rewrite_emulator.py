@@ -24,12 +24,14 @@ from google.cloud.firestore_v1.transaction import Transaction
 from config.action_item_similarity import sketch
 from database import _client, action_item_refresh, action_items, conversations, go_conversation_purge, space_store
 from database import conversations_v3, conversations_v3_leases as leases
+from database.firestore_transaction_retry import DEFAULT_MAX_ATTEMPTS, FirestoreContentionExhausted
 from database.home_feed_writer import augment_home_writes
 from routers import action_items as routes
 from database.action_item_sync import get_action_items_sync_page
 from models.transcript_segment import TranscriptSegment
 from models.structured import ActionItem, Structured
 from models.conversation import Conversation
+from utils.conversations import action_item_refresh as refresh_flow
 from utils.conversations import process_conversation as writer
 from utils.conversations.processing_trigger import ProcessingTrigger
 
@@ -507,6 +509,23 @@ def test_a_republished_card_keeps_deletions_and_edits(person):
     assert person.said() == ['Ask Kim']
 
 
+def _translate_size_error(monkeypatch):
+    commit = getattr(Transaction, '_commit')
+    oversized = []
+
+    def production_error(tx):
+        try:
+            return commit(tx)
+        except InvalidArgument as error:
+            if 'maximum entity size' not in str(error):
+                raise
+            oversized.append(True)
+            raise InvalidArgument('Document exceeds the maximum allowed size') from error
+
+    monkeypatch.setattr(Transaction, '_commit', production_error)
+    return oversized
+
+
 @pytest.mark.parametrize('bulk', [False, True])
 def test_a_full_conversation_does_not_block_delete_or_cleanup(person, monkeypatch, bulk):
     person.ref.set({'id': 'c', 'padding': b'x' * (1024 * 1024 - 4096)})
@@ -521,19 +540,7 @@ def test_a_full_conversation_does_not_block_delete_or_cleanup(person, monkeypatc
     if bulk:
         person.user.collection('conversations').document('other').set({'id': 'other'})
         person.tasks.document('two').set({'description': 'Pay rent', 'conversation_id': 'other'})
-    commit = getattr(Transaction, '_commit')
-    oversized = []
-
-    def production_error(tx):
-        try:
-            return commit(tx)
-        except InvalidArgument as error:
-            if 'maximum entity size' not in str(error):
-                raise
-            oversized.append(True)
-            raise InvalidArgument('Document exceeds the maximum allowed size') from error
-
-    monkeypatch.setattr(Transaction, '_commit', production_error)
+    oversized = _translate_size_error(monkeypatch)
     vectors, reminders, cache = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(action_items, 'bump_action_items_list_version', cache)
     monkeypatch.setattr(routes, 'record_product_event', MagicMock())
@@ -709,3 +716,72 @@ def test_a_rewrite_never_redelivers_the_survivor_of_a_hidden_copy(person):
     person.notes('Buy paint')
     assert person.rows() == before
     writer.upsert_action_item_vectors_batch.assert_not_called()
+
+
+def test_automatic_merge_hides_a_duplicate_reworded_by_notes(person):
+    person.notes(cited('Send the report to Ann'))
+    donor = person.task('Send the report to Ann')
+    person.notes(cited('Mail the report to Ann'))
+    assert person.task('Mail the report to Ann') == donor
+    _merge_source(person, 'target', 'original', 'Mail the report to Ann')
+    person.ref.update({'deleted': True, 'smart_merge': {'survivor_id': 'target'}})
+
+    action_item_refresh.reconcile(person.uid, 'target', [], expected_revision=None, donor_id='c')
+    assert person.said() == ['Mail the report to Ann']
+    assert person.rows()[donor]['deleted']
+
+
+def test_desktop_merge_keeps_a_second_suggestion_from_the_same_line(person):
+    conversation = person.notes(cited('Call Mom'))
+    person.edit('Call Mom', completed=True)
+    target = person.user.collection('conversations').document('merged')
+    target.set({'id': target.id})
+    action_item_refresh.carry_touched(person.uid, 'c', target.id)
+
+    conversation.id = target.id
+    conversation.structured.action_items = [cited('Call Mom'), cited('Call Tom')]
+    refresh_flow.drop_known(person.uid, conversation)
+    assert [item.description for item in conversation.structured.action_items] == ['Call Tom']
+
+
+def test_manual_merge_keeps_a_deletion_from_before_receipts(person):
+    person.notes(cited('Call the plumber'), cited('Pay the rent'))
+    person.ref.update({'action_item_refresh': firestore.DELETE_FIELD})
+    person.delete('Call the plumber')
+    target = person.user.collection('conversations').document('merged')
+    target.set({'id': target.id})
+    action_item_refresh.carry_touched(person.uid, 'c', target.id)
+    items = [{'description': text, 'conversation_id': target.id} for text in ('Call the plumber', 'Pay the rent')]
+    action_item_refresh.reconcile(person.uid, target.id, items, expected_revision=None, merged=True)
+    action_item_refresh.carry_touched(person.uid, 'c', target.id, removing=True)
+    assert person.said() == ['Pay the rent']
+    assert person.rows()[person.task('Pay the rent')]['conversation_id'] == target.id
+
+
+def test_manual_merge_into_a_full_card_still_moves_the_owners_tasks(person, monkeypatch):
+    person.notes('Pay rent', 'Buy paint')
+    person.edit('Pay rent', completed=True)
+    person.tasks.document(person.task('Buy paint')).update(
+        {'provenance': [{'transcript_segment_ids': [uuid4().hex for _ in range(150)]}]}
+    )
+    person.delete('Buy paint')
+    target = person.user.collection('conversations').document('merged')
+    prior = {'generation': 0, 'removed': {'older': {'at': 1, 'lines': []}}}
+    target.set({'id': target.id, 'action_item_refresh': prior, 'padding': b'x' * (1024 * 1024 - 4096)})
+    oversized = _translate_size_error(monkeypatch)
+
+    action_item_refresh.carry_touched(person.uid, 'c', target.id, removing=True)
+    assert oversized and target.get().to_dict()['action_item_refresh'] == prior
+    assert person.said() == ['Pay rent']
+    row = person.rows()[person.task('Pay rent')]
+    assert row['completed'] and row['conversation_id'] == target.id
+
+
+def test_contended_delete_stops_at_the_shared_retry_limit(person, monkeypatch):
+    person.notes('Pay rent')
+    commit = MagicMock(side_effect=Aborted('contention'))
+    monkeypatch.setattr(Transaction, '_commit', commit)
+    with pytest.raises(FirestoreContentionExhausted):
+        person.delete('Pay rent')
+    assert commit.call_count == DEFAULT_MAX_ATTEMPTS
+    assert person.said() == ['Pay rent']

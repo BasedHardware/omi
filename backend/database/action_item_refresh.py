@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
+from google.api_core.exceptions import InvalidArgument
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from prometheus_client import Counter
@@ -24,7 +25,7 @@ from database.dream_dirty import notify
 from database.ports.action_items import ActionItemDraft
 from database.space_store import FirestoreSpaceStore
 from database.action_item_fence import fenced_action_item_commit
-from database._client import get_firestore_client, run_transactional
+from database._client import get_firestore_client, is_document_size_limit_error, run_transactional
 from database.conversation_effect_fence import conversation_tombstoned
 from database.conversation_revisions import ensure_timezone_aware, firestore_revision_datetime
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
@@ -42,6 +43,7 @@ from database.action_item_refresh_policy import (
     rewordings,
 )
 from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
+from utils.observability.fallback import record_fallback
 
 UNDONE = Counter(
     'omi_merge_rollback_tasks_total',
@@ -538,7 +540,7 @@ def carry_touched(
     def with_ids(rows: dict[str, dict]) -> list[dict]:
         return [dict(row, id=task_id) for task_id, row in rows.items()]
 
-    def write(space_tx):
+    def write(space_tx, *, extend_receipt=True):
         transaction, stage = space_tx.transaction, space_tx.action_items.stage_write
         source_ref = user.collection('conversations').document(source_id)
         source = typed_doc(source_ref.get(transaction=transaction))
@@ -585,10 +587,10 @@ def carry_touched(
                 moved[task_id] = {**row, **patch}
             for task_id in copies:
                 stage('update', task_id, {'deleted': True})
-            updated = {**receipt, 'keys': ledger}
+            updated = {**receipt, 'keys': ledger} if ledger else dict(receipt)
             if current.get('removed'):
                 updated['removed'] = policy.newest({**current['removed'], **(receipt.get('removed') or {})})
-            if ledger != (receipt.get('keys') or {}) or updated.get('removed') != receipt.get('removed'):
+            if extend_receipt and updated != receipt:
                 transaction.update(target_ref, {RECEIPT: updated})
         rest = {task_id: row for task_id, row in rows.items() if task_id not in moved}
         if removing:
@@ -598,7 +600,20 @@ def carry_touched(
                 transaction.update(source_ref, {RECEIPT: firestore.DELETE_FIELD})
         return moved, copies, rest, sum(old[task_id][0] is None for task_id in moved)
 
-    moved, copies, rest, unknown = FirestoreSpaceStore(uid, firestore_client=client).run(write)
+    store = FirestoreSpaceStore(uid, firestore_client=client)
+    try:
+        moved, copies, rest, unknown = store.run(write)
+    except InvalidArgument as error:
+        if not is_document_size_limit_error(error):
+            raise
+        record_fallback(
+            component='conversation_notes',
+            from_mode='task_merge_with_receipt',
+            to_mode='task_merge_only',
+            reason='other',
+            outcome='degraded',
+        )
+        moved, copies, rest, unknown = store.run(lambda tx: write(tx, extend_receipt=False))
     CARRIED.labels('kept_unknown').inc(unknown)
     CARRIED.labels('kept').inc(len(moved) - unknown)
     CARRIED.labels('copy_hidden').inc(len(copies))
