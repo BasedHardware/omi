@@ -13,6 +13,9 @@ While the switch is on for anyone, all of these must hold.
    raise the limit without the numbers of the first week (`clock`, below) and a decision of the owner.
 4. **Markers in `deleted_conversations` never expire.** No TTL rule on this collection: they are what keeps deleted
    speech from coming back.
+5. **Nobody is admitted whose recordings were removed without markers.** A cleanup by hand, for example after a request to
+   Support, may leave none. The phone can still hold those files, and nothing here can tell that they were deleted. Check
+   every account against the list of such cleanups before it is added to the rule.
 
 ## What stops by itself
 
