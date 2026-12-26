@@ -108,6 +108,7 @@ func TestNativeTerminalReportWaitsBeforeTakingTheRepeatedPart(t *testing.T) {
 }
 
 func checkAdmissionBarrier(t *testing.T, kind string) {
+	t.Helper()
 	s, q := testStore(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
