@@ -117,6 +117,9 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 		return err
 	})
 	work.end(ctx, err)
+	if err == nil && work.countedFiles > 0 && e.Counted != nil {
+		e.Counted(work.countedFiles, work.countedSeconds)
+	}
 	if err == nil {
 		err = wait
 	}
@@ -244,7 +247,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	if err = work.permit(ctx, uid); err != nil {
 		return err, nil
 	}
-	done, err := purgeObjects(ctx, tx, uid, conversation, work.remove)
+	done, err := purgeObjects(ctx, tx, uid, conversation, work)
 	if errors.Is(err, ErrStorage) {
 		return err, nil
 	}
@@ -389,7 +392,8 @@ const countRemovedSQL = `INSERT INTO session_audio_reservations(uid,request_key,
  AND (k<>'fresh:' OR metadata->'fresh'='true'::jsonb)
  ON CONFLICT(uid,request_key) DO UPDATE SET seconds=session_audio_reservations.seconds+excluded.seconds`
 
-func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
+func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, work *slice) (bool, error) {
+	remove := work.remove
 	if conversation == "" {
 		err := remove(ctx, uid, "")
 		return err == nil, err
@@ -420,15 +424,22 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		// replay evidence for each additional key as its last mapping goes
 		// away. Finished, rangeless fences never dispatch a conversation purge.
 		k := session.IdempotencyKey(key)
-		if _, err := tx.Exec(ctx, `WITH removed AS (
-			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind,state,speech_seconds,metadata
-			), returned AS (`+returnReservedSQL+`), counted AS (`+countRemovedSQL+`)
+		var files int
+		var seconds float64
+		if err := tx.QueryRow(ctx, `WITH removed AS (
+			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind,state,
+            GREATEST(0,LEAST(COALESCE(speech_seconds,0),capture_end_s-capture_start_s)) AS speech_seconds,metadata
+			), returned AS (`+returnReservedSQL+`), counted AS (`+countRemovedSQL+` RETURNING request_key), fenced AS (
 			INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at)
 			SELECT $1,$3,clock_timestamp(),clock_timestamp() FROM removed
 			WHERE kind='external_upload' AND session_id=$4 AND session_id<>$5
-			ON CONFLICT DO NOTHING`, uid, key, k.ReplayFence(), conversation, k.SessionID()); err != nil {
+			ON CONFLICT DO NOTHING)
+            SELECT count(*),COALESCE(sum(speech_seconds),0) FROM removed
+            WHERE EXISTS(SELECT FROM counted WHERE request_key LIKE 'speech:%')`, uid, key, k.ReplayFence(), conversation, k.SessionID()).Scan(&files, &seconds); err != nil {
 			return false, err
 		}
+		work.countedFiles += files
+		work.countedSeconds += seconds
 	}
 	return len(keys) < pageSize, nil
 }

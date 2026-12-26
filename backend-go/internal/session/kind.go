@@ -83,3 +83,9 @@ func AcceptFinish(current *Finish, offered Finish) FinishDecision {
 	}
 	return FinishConflict
 }
+
+// FinishPart is the settled capture evidence needed to recover a missed Finish.
+type FinishPart struct {
+	Start, End float64
+	HasResult  bool
+}

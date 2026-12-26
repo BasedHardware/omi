@@ -56,6 +56,8 @@ type Eraser struct {
 	// Remove deletes staged objects. A blank chunk key is the owner's whole staging prefix. It stops
 	// with ErrMore once SliceSpent(ctx) and objects are left.
 	Remove func(ctx context.Context, uid, chunk string) error
+	// Counted observes only committed pending speech on conversation deletion.
+	Counted func(files int, seconds float64)
 	// Failed observes each failed row, after the row has been backed off.
 	Failed func(error)
 }
@@ -80,9 +82,11 @@ const (
 type slice struct {
 	Eraser
 
-	cancel  context.CancelFunc
-	release func(context.Context) error
-	unknown bool
+	cancel         context.CancelFunc
+	release        func(context.Context) error
+	unknown        bool
+	countedFiles   int
+	countedSeconds float64
 }
 
 func (e Eraser) slice(ctx context.Context) (context.Context, *slice) {
