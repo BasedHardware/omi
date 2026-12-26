@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
@@ -9,8 +10,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/devices.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/discovery/device_locator.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/firmware_update_battery.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
@@ -22,6 +29,39 @@ class _TestConnectivityPlatform extends ConnectivityPlatform {
 
   @override
   Stream<List<ConnectivityResult>> get onConnectivityChanged => const Stream.empty();
+}
+
+class _RetryInfoDevice extends BtDevice {
+  _RetryInfoDevice() : super(id: 'retry-pendant', name: 'Omi', type: DeviceType.omi, rssi: -40);
+
+  String resolvedFirmware = '';
+  DeviceType resolvedType = DeviceType.omi;
+  int reads = 0;
+
+  @override
+  Future<BtDevice> getDeviceInfo(DeviceConnection? conn) async {
+    reads++;
+    return copyWith(firmwareRevision: resolvedFirmware, type: resolvedType);
+  }
+}
+
+/// Counts every look at its elements.
+class _CountedList extends ListBase<String> {
+  _CountedList(this._items);
+  final List<String> _items;
+  int reads = 0;
+  @override
+  int get length => _items.length;
+  @override
+  set length(int value) => throw UnsupportedError('read only');
+  @override
+  String operator [](int index) {
+    reads++;
+    return _items[index];
+  }
+
+  @override
+  void operator []=(int index, String value) => throw UnsupportedError('read only');
 }
 
 void main() {
@@ -38,6 +78,397 @@ void main() {
   });
 
   tearDown(AnalyticsManager.resetForTesting);
+
+  test('storage checks coalesce and a retired result cannot overwrite a same-device reconnect', () async {
+    final retired = Completer<OfflineStorageCapability>();
+    final current = Completer<OfflineStorageCapability>();
+    final responses = [retired.future, current.future];
+    var reads = 0;
+    final provider = DeviceProvider(
+      deviceInfoConnectionLoader: (_) async => _StorageProbeConnection(responses[reads++]),
+    );
+    addTearDown(provider.dispose);
+    provider.connectedDevice = BtDevice(id: 'storage-pendant', name: 'Omi', type: DeviceType.omi, rssi: -40);
+    provider.setIsConnected(true);
+
+    final first = provider.refreshOfflineStorageCapability();
+    expect(provider.refreshOfflineStorageCapability(), same(first));
+    expect(reads, 1);
+
+    provider.onDeviceConnectionStateChanged('storage-pendant', DeviceConnectionState.disconnected);
+    expect(provider.offlineStorageCapability, OfflineStorageCapability.unverified);
+    // The same link can return before the debounced disconnect clears the UI.
+    provider.setIsConnected(true);
+    final afterReconnect = provider.refreshOfflineStorageCapability();
+    expect(reads, 2);
+
+    current.complete(OfflineStorageCapability.supported);
+    await afterReconnect;
+    retired.complete(OfflineStorageCapability.unsupported);
+    await first;
+
+    expect(provider.offlineStorageCapability, OfflineStorageCapability.supported);
+  });
+
+  test('a failed storage check can be retried on the same connection', () async {
+    var reads = 0;
+    final provider = DeviceProvider(deviceInfoConnectionLoader: (_) async {
+      if (++reads == 1) throw StateError('synthetic GATT check failure');
+      return _StorageProbeConnection(Future.value(OfflineStorageCapability.supported));
+    });
+    addTearDown(provider.dispose);
+    provider.connectedDevice = BtDevice(id: 'storage-pendant', name: 'Omi', type: DeviceType.omi, rssi: -40);
+    provider.setIsConnected(true);
+
+    await provider.refreshOfflineStorageCapability();
+    expect(provider.offlineStorageCapability, OfflineStorageCapability.unverified);
+    await provider.refreshOfflineStorageCapability();
+    expect(provider.offlineStorageCapability, OfflineStorageCapability.supported);
+  });
+
+  for (final firmware in ['1.0.2', '3.0.16', '3.0.21']) {
+    test('empty firmware retries device info and updates WAL routing when $firmware resolves', () async {
+      final provider = DeviceProvider();
+      addTearDown(provider.dispose);
+      final device = _RetryInfoDevice();
+      provider.connectedDevice = device;
+      provider.pairedDevice = device.copyWith(firmwareRevision: '');
+      final syncs = ServiceManager.instance().wal.getSyncs();
+      addTearDown(() => syncs.setDevice(null));
+      syncs.setDevice(device, firmwareVersion: '');
+
+      await provider.getDeviceInfo();
+      expect(device.reads, 1, reason: 'an empty read must not be cached as known');
+      expect(provider.pairedDevice?.firmwareRevision, isEmpty);
+      device.resolvedFirmware = firmware;
+      await provider.getDeviceInfo();
+      expect(device.reads, 2);
+      expect(provider.pairedDevice?.firmwareRevision, firmware);
+      await provider.getDeviceInfo();
+      expect(device.reads, 2, reason: 'a successful read keeps the existing cache behavior');
+
+      final phantom = Wal(
+          timerStart: 1704067200,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.miss,
+          storage: WalStorage.sdcard,
+          device: device.id,
+          fileNum: 1);
+      syncs.sdcard.testWals = [phantom];
+      expect(await syncs.getMissingWals(), firmware == '3.0.21' ? isNot(contains(phantom)) : contains(phantom));
+    });
+  }
+
+  test('a connected pendant is this account\'s saved one on the next launch, as Device Settings reads it', () async {
+    SharedPreferences.setMockInitialValues({'uid': 'cold-user'});
+    await SharedPreferencesUtil.init();
+    addTearDown(() async {
+      SharedPreferences.setMockInitialValues({});
+      await SharedPreferencesUtil.init();
+    });
+    final session = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
+    addTearDown(session.dispose);
+    await session.setConnectedDevice(BtDevice(
+        id: 'cold-pendant',
+        name: 'Omi',
+        type: DeviceType.omi,
+        rssi: -40,
+        locator: DeviceLocator.bluetooth(deviceId: 'cold-pendant')));
+
+    final relaunched = DeviceProvider();
+    addTearDown(relaunched.dispose);
+    expect(relaunched.pairedDevice, isNull);
+    final saved = SharedPreferencesUtil().accountBtDevice?.device;
+    expect(saved?.id, 'cold-pendant');
+    await relaunched.getDeviceInfo();
+    expect(relaunched.pairedDevice?.toJson(), saved?.toJson());
+
+    await SharedPreferencesUtil().btDeviceForget('cold-pendant');
+    await relaunched.getDeviceInfo();
+    expect(relaunched.pairedDevice?.id, isEmpty);
+    expect(SharedPreferencesUtil().accountBtDevice, isNull);
+  });
+
+  group('the paired device Home may offer', () {
+    final pendant = BtDevice(
+        id: 'switch-pendant',
+        name: 'Omi',
+        type: DeviceType.omi,
+        rssi: -40,
+        locator: DeviceLocator.bluetooth(deviceId: 'switch-pendant'));
+    final prefs = SharedPreferencesUtil();
+
+    Future<DeviceProvider> start(Map<String, Object> stored) async {
+      SharedPreferences.setMockInitialValues(stored);
+      await SharedPreferencesUtil.init();
+      addTearDown(() async {
+        SharedPreferences.setMockInitialValues({});
+        await SharedPreferencesUtil.init();
+      });
+      final provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
+      addTearDown(provider.dispose);
+      return provider;
+    }
+
+    Future<void> signOut(DeviceProvider provider) async {
+      provider.clearUserData();
+      await clearPreferencesForSignOut();
+    }
+
+    for (final settings in [false, true]) {
+      test('the next account is not offered it${settings ? ', Device Settings opened by both' : ''}', () async {
+        final provider = await start({'uid': 'a'});
+        await provider.setConnectedDevice(pendant);
+        await provider.setConnectedDevice(null);
+        if (settings) await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice?.id, pendant.id);
+
+        await signOut(provider);
+        expect(provider.accountPairedDevice, isNull, reason: 'signed out');
+        await prefs.saveString('uid', 'b');
+        if (settings) await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice, isNull);
+        expect(prefs.accountBtDevice, isNull, reason: 'the same answer a relaunch gives');
+        expect(provider.pairedDevice?.id, pendant.id, reason: 'the hardware selection itself stays');
+        expect(prefs.btDevice.id, pendant.id);
+        expect(prefs.btDevices.single.id, pendant.id);
+
+        await provider.setConnectedDevice(pendant);
+        await provider.setConnectedDevice(null);
+        expect(provider.accountPairedDevice?.id, pendant.id, reason: 'b connected it');
+      });
+    }
+
+    test('a link that outlives the switch stays connected, and is not the next account\'s when it drops', () async {
+      final provider = await start({'uid': 'a'});
+      await provider.setConnectedDevice(pendant);
+      await signOut(provider);
+      await prefs.saveString('uid', 'b');
+      expect(provider.connectedDevice?.id, pendant.id);
+      await provider.setConnectedDevice(null);
+      expect(provider.pairedDevice?.id, pendant.id);
+      expect(provider.accountPairedDevice, isNull);
+    });
+
+    test('the same account keeps it when it signs back in', () async {
+      final provider = await start({'uid': 'a'});
+      await provider.setConnectedDevice(pendant);
+      await provider.setConnectedDevice(null);
+      await signOut(provider);
+      await prefs.saveString('uid', 'a');
+      expect(provider.accountPairedDevice?.id, pendant.id);
+    });
+
+    test('an account with its own history keeps it whoever loaded it', () async {
+      final provider = await start({
+        'uid': 'a',
+        'btDevice': jsonEncode(pendant.toJson()),
+        'pairedDeviceIds:b': ['SWITCH-PENDANT'],
+      });
+      await provider.getDeviceInfo();
+      await prefs.saveString('uid', 'b');
+      expect(provider.accountPairedDevice?.id, pendant.id);
+    });
+
+    // As a running app finds an earlier run's pairing: on disk, with nothing in the provider.
+    final pairedByA = {
+      'uid': 'a',
+      'btDevice': jsonEncode(pendant.toJson()),
+      'btDevices': [jsonEncode(pendant.toJson())],
+      'pairedDeviceIds:a': ['SWITCH-PENDANT'],
+    };
+
+    for (final relaunched in [false, true]) {
+      test('a cold owner signs out and ${relaunched ? 'a relaunched ' : ''}b is first to open Device Settings',
+          () async {
+        var provider = await start(pairedByA);
+        expect(provider.pairedDevice, isNull);
+        await signOut(provider);
+        await prefs.saveString('uid', 'b');
+        if (relaunched) {
+          await SharedPreferencesUtil.init();
+          provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
+          addTearDown(provider.dispose);
+        }
+        await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice, isNull);
+        expect(provider.pairedDevice?.id, pendant.id, reason: 'Device Settings still shows the saved hardware');
+        expect(prefs.btDevice.id, pendant.id);
+
+        await signOut(provider);
+        await prefs.saveString('uid', 'a');
+        await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice?.id, pendant.id, reason: 'its owner is back');
+
+        await signOut(provider);
+        await prefs.saveString('uid', 'b');
+        await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice, isNull, reason: 'still not for b after a second visit');
+      });
+    }
+
+    test('a returning owner gets one answer before Device Settings, in the same run and relaunched', () async {
+      var provider = await start({'uid': 'a'});
+      await provider.setConnectedDevice(pendant);
+      await provider.setConnectedDevice(null);
+      await signOut(provider);
+      await prefs.saveString('uid', 'b');
+      await provider.getDeviceInfo();
+      expect(provider.accountPairedDevice, isNull);
+      expect(prefs.accountBtDevice, isNull);
+      await signOut(provider);
+      await prefs.saveString('uid', 'a');
+      expect(provider.accountPairedDevice?.id, pendant.id);
+      expect(prefs.accountBtDevice?.device.id, pendant.id);
+
+      provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
+      addTearDown(provider.dispose);
+      expect(provider.pairedDevice, isNull);
+      expect(prefs.accountBtDevice?.device.id, pendant.id);
+    });
+
+    test('asking again reads no pairing record until one changes', () async {
+      final others = _CountedList(['another-pendant']);
+      final receipts = _CountedList(['not-a-receipt']);
+      final provider = await start({
+        'uid': 'a',
+        'btDevice': jsonEncode(pendant.toJson()),
+        'pairedDeviceIds:b': others,
+        SharedPreferencesUtil.pairedDeviceReceiptsKey: receipts,
+      });
+      await provider.getDeviceInfo();
+      expect(provider.accountPairedDevice?.id, pendant.id);
+      expect(others.reads, isPositive);
+      expect(receipts.reads, isPositive);
+      others.reads = receipts.reads = 0;
+      for (var i = 0; i < 50; i++) {
+        expect(provider.accountPairedDevice?.id, pendant.id);
+        expect(prefs.accountBtDevice, isNull);
+      }
+      expect((others.reads, receipts.reads), (0, 0));
+      await prefs.saveStringList('pairedDeviceIds:c', [pendant.id]);
+      expect(provider.accountPairedDevice, isNull, reason: 'someone else is now known to have connected it');
+    });
+
+    test('two accounts that both connected it each keep it', () async {
+      final provider = await start({
+        ...pairedByA,
+        'pairedDeviceIds:b': [pendant.id]
+      });
+      await signOut(provider);
+      for (final (uid, offered) in [('a', isNotNull), ('b', isNotNull), ('c', isNull)]) {
+        await prefs.saveString('uid', uid);
+        await provider.getDeviceInfo();
+        expect(provider.accountPairedDevice, offered, reason: uid);
+      }
+    });
+
+    test('an expired session leaves the owner on disk, and the next account is not offered it', () async {
+      final provider = await start(pairedByA);
+      prefs.clearUserDisplayCache();
+      await prefs.saveString('uid', 'b');
+      await provider.getDeviceInfo();
+      expect(provider.accountPairedDevice, isNull);
+    });
+
+    test('what Sign Out keeps about an owner names neither the account nor the device', () async {
+      final provider = await start(pairedByA);
+      final stored = SharedPreferencesUtil.rawPreferences!;
+      final before = stored.getKeys();
+      await signOut(provider);
+      expect(stored.getKeys(), isNot(contains('pairedDeviceIds:a')));
+      final added = stored.getKeys().difference(before);
+      expect(added, hasLength(1));
+      for (final receipt in stored.getStringList(added.single)!) {
+        expect(receipt, matches(RegExp(r'^[0-9a-f]{64}:[0-9a-f]{64}$')));
+      }
+      await prefs.clear();
+      expect(stored.getKeys(), isEmpty, reason: 'Use a Different Account and account deletion drop it');
+    });
+
+    test('a returning owner with no pairing history keeps it though another account opened Device Settings', () async {
+      final provider = await start({'uid': 'a', 'btDevice': jsonEncode(pendant.toJson())});
+      await signOut(provider);
+      await prefs.saveString('uid', 'b');
+      await provider.getDeviceInfo();
+      await signOut(provider);
+      await prefs.saveString('uid', 'a');
+      await provider.getDeviceInfo();
+      expect(provider.accountPairedDevice?.id, pendant.id);
+    });
+
+    test('it is offered only while it is still the saved device', () async {
+      final provider = await start(pairedByA);
+      await provider.getDeviceInfo();
+      expect(provider.accountPairedDevice?.id, pendant.id);
+      final other = pendant.copyWith(id: 'other', locator: DeviceLocator.bluetooth(deviceId: 'other'));
+      await prefs.btDeviceSet(other);
+      expect(provider.accountPairedDevice, isNull, reason: 'replaced');
+      await prefs.btDeviceSet(pendant);
+      expect(provider.accountPairedDevice?.id, pendant.id, reason: 'selected again');
+      await prefs.btDeviceForget(pendant.id);
+      expect(provider.accountPairedDevice, isNull, reason: 'forgotten');
+      expect(provider.pairedDevice?.id, pendant.id);
+    });
+
+    test('an owner with no pairing history still gets it once Device Settings loads it', () async {
+      final provider = await start({'uid': 'a', 'btDevice': jsonEncode(pendant.toJson())});
+      await provider.getDeviceInfo();
+      expect(prefs.accountBtDevice, isNull);
+      expect(provider.accountPairedDevice?.id, pendant.id);
+    });
+  });
+
+  test('missing transport cannot publish persisted metadata as a fresh DIS observation', () async {
+    final provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => null);
+    addTearDown(provider.dispose);
+    final device = _RetryInfoDevice()..firmwareRevision = '3.1.0';
+    provider.connectedDevice = device;
+    provider.pairedDevice = device;
+    final observations = <String>[];
+    final subscription = provider.firmwareRevisions.listen((reading) => observations.add(reading.version));
+    addTearDown(subscription.cancel);
+    await provider.getDeviceInfo(forceRefresh: true);
+    expect(device.reads, 0);
+    expect(provider.pairedDevice!.firmwareRevision, 'Unknown');
+    expect(observations, isEmpty);
+  });
+
+  test('Glass capability clears a first-charge check for a device advertised as Omi', () async {
+    final provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => _InfoConnection());
+    addTearDown(provider.dispose);
+    final device = _RetryInfoDevice();
+    provider.connectedDevice = device;
+    provider.batteryLevel = 72;
+    addTearDown(provider.prepareFirstChargeCheck(device.id));
+    expect(provider.settingsBatteryLevel, -1);
+
+    expect(provider.supportsInteractiveTutorial, isTrue);
+    device.resolvedType = DeviceType.openglass;
+    await provider.getDeviceInfo(forceRefresh: true);
+    expect(provider.capabilityNormalizedDevice?.type, DeviceType.openglass);
+    expect(provider.supportsInteractiveTutorial, isFalse);
+    expect(provider.settingsBatteryLevel, 72);
+  });
+
+  test('reconnect bypasses cached pairing revision and publishes a fresh same-device DIS read', () async {
+    final provider = DeviceProvider(deviceInfoConnectionLoader: (_) async => _InfoConnection());
+    addTearDown(provider.dispose);
+    final device = _RetryInfoDevice()..resolvedFirmware = '3.1.0';
+    await provider.setConnectedDevice(device);
+    expect(device.reads, 1);
+    final observations = <String>[];
+    final subscription = provider.firmwareRevisions.listen((reading) => observations.add(reading.version));
+    addTearDown(subscription.cancel);
+    await provider.setConnectedDevice(null);
+    device.firmwareRevision = '3.1.0'; // discovery/persistence still reports the old version
+    device.resolvedFirmware = '3.2.0';
+    await provider.setConnectedDevice(device);
+    expect(device.reads, 2);
+    expect(provider.pairedDevice!.firmwareRevision, '3.2.0');
+    expect(observations, ['3.2.0']);
+  });
 
   test('onboarding connection emits Device Connected exactly once', () async {
     final analytics = _TestAnalyticsAdapter();
@@ -176,6 +607,7 @@ void main() {
     AnalyticsManager.configure(analytics);
     await AnalyticsManager.init();
     final provider = DeviceProvider(
+      deviceInfoConnectionLoader: (_) async => _InfoConnection(),
       bleDiagnosticsLoader: (_) async => BleDeviceDiagnostics(
         disconnectHistory: [
           BleDisconnectEvent(
@@ -199,14 +631,9 @@ void main() {
       ),
     );
     addTearDown(provider.dispose);
-    final device = BtDevice(
-      id: 'AA:AA:AA:AA:AA:03',
-      name: 'Omi',
-      type: DeviceType.omi,
-      rssi: -50,
-      modelNumber: 'Omi DevKit 2',
-      firmwareRevision: '3.0.20',
-    );
+    final device = _RetryInfoDevice()
+      ..modelNumber = 'Omi DevKit 2'
+      ..resolvedFirmware = '3.0.20';
 
     await provider.setConnectedDevice(device);
     await provider.setConnectedDevice(null);
@@ -234,6 +661,7 @@ void main() {
 
     setUp(() {
       provider = DeviceProvider();
+      addTearDown(provider.dispose);
       notifyCount = 0;
       provider.addListener(() => notifyCount++);
     });
@@ -244,6 +672,47 @@ void main() {
       expect(result, true);
       expect(notifyCount, 1);
       expect(provider.batteryLevel, 50);
+    });
+
+    test('disconnect clears cached battery and charging before the debounce runs', () {
+      final device = BtDevice(id: 'battery-pendant', name: 'Omi', type: DeviceType.omi, rssi: -50);
+      provider.connectedDevice = device;
+      provider.pairedDevice = device;
+      provider.setIsConnected(true);
+      provider.updateBatteryLevelForTesting(80);
+      provider.isCharging = true;
+
+      provider.onDeviceConnectionStateChanged(device.id, DeviceConnectionState.disconnected);
+
+      expect(provider.batteryLevel, -1);
+      expect(provider.isCharging, isFalse);
+      expect(canStartFirmwareUpdate(batteryLevel: provider.batteryLevel, isCharging: provider.isCharging), isFalse);
+      provider.setIsConnected(true);
+      expect(provider.batteryLevel, -1, reason: 'Reconnect cannot revive the previous link reading');
+      expect(provider.updateBatteryLevelForTesting(80), isTrue, reason: 'A fresh same-level sample must publish');
+    });
+
+    test('disconnect of another device leaves the current battery reading intact', () {
+      provider.connectedDevice = BtDevice(id: 'battery-pendant', name: 'Omi', type: DeviceType.omi, rssi: -50);
+      provider.updateBatteryLevelForTesting(80);
+      provider.onDeviceConnectionStateChanged('other-pendant', DeviceConnectionState.disconnected);
+      expect(provider.batteryLevel, 80);
+    });
+
+    for (final (from, to) in [(29, 30), (30, 29)]) {
+      test('notifies on a one-point firmware threshold crossing $from to $to', () {
+        final now = DateTime(2026, 11, 3);
+        provider.updateBatteryLevelForTesting(from, now: now);
+        expect(provider.updateBatteryLevelForTesting(to, now: now.add(const Duration(seconds: 1))), isTrue);
+        expect(notifyCount, 2);
+      });
+    }
+
+    test('zero to unknown publishes a warning-state change despite a one-point delta', () {
+      final now = DateTime(2026, 11, 3);
+      provider.updateBatteryLevelForTesting(0, now: now);
+      expect(provider.updateBatteryLevelForTesting(-1, now: now.add(const Duration(seconds: 1))), isTrue);
+      expect(notifyCount, 2);
     });
 
     test('does not notify for small changes (<5%) within 15 minutes', () {
@@ -474,4 +943,18 @@ class _TestAnalyticsAdapter implements AnalyticsAdapter {
 
   @override
   void reset() {}
+}
+
+class _InfoConnection implements DeviceConnection {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StorageProbeConnection extends _InfoConnection {
+  _StorageProbeConnection(this.result);
+
+  final Future<OfflineStorageCapability> result;
+
+  @override
+  Future<OfflineStorageCapability> probeOfflineStorageCapability() => result;
 }

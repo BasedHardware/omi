@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+from google.api_core.exceptions import NotFound
+
 from database import frame_requests
 
 
@@ -27,7 +29,9 @@ class _Document:
     def update(self, data):
         self.data.update(data)
 
-    def delete(self):
+    def delete(self, option=None):
+        if not self.data and getattr(option, '_exists', None):
+            raise NotFound('missing')
         self.data.clear()
 
 
@@ -94,3 +98,13 @@ def test_conversation_deletion_outbox_retries_storage_failures_until_acknowledge
     assert deleted == ["permanent-b", "permanent-a"]
     outbox = client.collection("users").document("uid-1").collection(frame_requests.FRAME_DELETION_OUTBOX_COLLECTION)
     assert not any(document.data for document in outbox.documents.values())
+
+
+def test_duplicate_frame_ack_emits_only_one_drain(monkeypatch):
+    seen = []
+    monkeypatch.setattr(frame_requests, 'record_queue_rows', lambda queue, event: seen.append((queue, event)))
+    client = _Client()
+    frame_requests.persist_conversation_frame_deletion_outbox('u', 'c', ['s'], firestore_client=client)
+    for _ in range(2):
+        frame_requests.acknowledge_conversation_frame_deletion('u', 'c', 's', firestore_client=client)
+    assert seen == [('frame_deletion_outbox', 'done')]

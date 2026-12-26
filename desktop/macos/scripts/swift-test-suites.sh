@@ -24,7 +24,17 @@ WORKERS="${OMI_SWIFT_TEST_SUITE_WORKERS:-${SWIFT_TEST_SUITE_WORKERS:-4}}"
 # the remaining hundreds of suites retain worker-level parallelism.
 # Membership is also derived from the source below, so a new adopter of the
 # owner-authority fixture cannot silently rejoin the parallel pool.
-SERIAL_SUITES="${OMI_SWIFT_TEST_SERIAL_SUITES:-APIClientAuthRetryTests AuthRefreshResilienceTests AuthSessionAttemptFenceTests AuthTokenStorageTests ChatToolExecutorCreateMemoryTests FirebaseAuthAvailabilityTests KernelJournalOwnerBoundAuthTests RuntimeOwnerIdentityTests}"
+#
+# TasksStoreOwnerBoundaryTests and TasksStoreEmptyCloudReconcileTests mutate
+# `.authUserId` through a local `defaults` alias (`let defaults =
+# UserDefaults.standard`), which the derivation regex below cannot see because
+# it matches only a literal `UserDefaults.standard.set/removeObject`. They are
+# therefore listed explicitly: on a hosted runner their parallel execution
+# overlapped the auth cluster near 19:47:30Z and four assertions in
+# TasksStoreEmptyCloudReconcileTests failed (SCA-2064, SCA-2068).
+# AudioRecordingModeExternalChangeTests counts announcements of a standard-defaults
+# key, and another worker's write to that key reaches it through cfprefsd.
+SERIAL_SUITES="${OMI_SWIFT_TEST_SERIAL_SUITES:-APIClientAuthRetryTests AnalyticsIdentityTests AudioRecordingModeExternalChangeTests AuthRefreshResilienceTests AuthSessionAttemptFenceTests AuthTokenStorageTests ChatToolExecutorCreateMemoryTests FirebaseAuthAvailabilityTests KernelJournalOwnerBoundAuthTests RuntimeOwnerIdentityTests TasksStoreEmptyCloudReconcileTests TasksStoreOwnerBoundaryTests}"
 PREBUILD="${OMI_SWIFT_TEST_PREBUILD:-1}"
 # The per-suite budget must clear the slowest legitimate suite, not the median
 # one: MemoryAtlasPerformanceHarnessTests runs 19 tests whose XCTest `measure`
@@ -681,7 +691,7 @@ done < <(cut -f1 "$suite_map" | sort -u)
 # LocalEmbeddingIndexer.indexFinalizedSession captures and revalidates the
 # effective owner, which reads the production-standard auth defaults domain.
 # Keep its caller suites out of parallel cfprefsd traffic on hosted macOS.
-auth_domain_marker_pattern='RuntimeOwnerAuthorityTestFixture|RuntimeOwnerIdentity\.withAutomationOwnerIfMissing|RewindStorageTestIsolation\.(captureAuthSnapshot|signInForTests|restoreAuthSnapshot)|LocalEmbeddingIndexer\.shared\.indexFinalizedSession'
+auth_domain_marker_pattern='RuntimeOwnerAuthorityTestFixture|RuntimeOwnerIdentity\.withAutomationOwnerIfMissing|RewindStorageTestIsolation\.(captureAuthSnapshot|signInForTests|restoreAuthSnapshot)|LocalEmbeddingIndexer\.shared\.indexFinalizedSession|UserDefaults\.standard\.(set|removeObject).*forKey: \.authUserId'
 declare -a auth_domain_files=()
 while IFS= read -r auth_domain_file; do
   auth_domain_files+=("$auth_domain_file")
@@ -1011,7 +1021,10 @@ if ls "$suite_log_dir"/*.seconds >/dev/null 2>&1; then
   echo "Slowest executed Swift suites this run (wall seconds):"
   for seconds_path in "$suite_log_dir"/*.seconds; do
     printf '%s %s\n' "$(cat "$seconds_path")" "$(basename "${seconds_path%.seconds}")"
-  done | sort -rn | head -25 | while read -r seconds suite; do
+  # Drain the sorted stream even after the first 25 rows. `head` closes early
+  # and BSD sort then exits 2 with Broken pipe under pipefail, reddening an
+  # otherwise successful large suite run (PR #21300, run 38230944415).
+  done | sort -rn | sed -n '1,25p' | while read -r seconds suite; do
     printf '  %8ss  %s\n' "$seconds" "$suite"
   done
 fi

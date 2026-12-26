@@ -1,6 +1,10 @@
 from datetime import datetime, timezone
+from copy import deepcopy
+import pytest
+from tests.support.transcript_correction_store import install_store, target_updates, read
 
 import database.conversations as conversations_db
+from database.conversation_effect_fence import AccountUnavailable
 from models.conversation import Conversation, ConversationMutationResponse
 from models.conversation_photo import ConversationPhoto
 from models.structured import Structured
@@ -42,22 +46,56 @@ class _ConversationRef:
         self.create_calls.append(data)
 
 
-class _DocumentPath:
-    def __init__(self, ref):
-        self.ref = ref
+def _existing_write(ref):
+    """The processing write to an existing row, as one nested mapping.
 
-    def collection(self, _name):
+    SCA-3508 step a sends it as a field-masked update (leaf paths); the kill
+    switch restores the legacy merge. Both must carry the same leaves.
+    """
+    from google.cloud.firestore_v1.field_path import FieldPath
+
+    if not ref.update_calls:
+        written, options = ref.set_calls[-1]
+        assert options == {'merge': True}
+        return written
+    assert not ref.set_calls
+    nested = {}
+    for path, value in ref.update_calls[-1].items():
+        parts = FieldPath.from_api_repr(path).parts
+        node = nested
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = value
+    return nested
+
+
+class _DocumentPath:
+    def __init__(self, ref, account=True):
+        self.ref = ref
+        self.account = account
+        # The recurring-voice privacy fence reads user.id off the users/{uid}
+        # reference during processing writes.
+        self.id = 'user-1'
+
+    def collection(self, name):
+        if name == 'pipeline_ledger':
+            return _DocumentPath(_ConversationRef(_Snapshot(None, exists=False)), account=False)
         return self
 
     def document(self, document_id):
-        return self if document_id == 'user-1' else self.ref
+        return self if self.account and document_id == 'user-1' else self.ref
 
 
 class _Firestore:
-    def __init__(self, ref):
+    def __init__(self, ref, deletion=None):
         self.path = _DocumentPath(ref)
+        self.deletion = deletion
 
-    def collection(self, _name):
+    def collection(self, name):
+        if name == 'account_deletions':
+            return _DocumentPath(
+                _ConversationRef(_Snapshot(self.deletion, exists=self.deletion is not None)), account=False
+            )
         return self.path
 
     def transaction(self):
@@ -70,6 +108,9 @@ class _Transaction:
 
     def update(self, ref, data):
         ref.update(data)
+
+    def create(self, ref, data):
+        ref.create(data)
 
 
 class _PhotoRef:
@@ -96,6 +137,72 @@ class _PhotoConversationRef(_ConversationRef):
     def collection(self, name):
         assert name == 'photos'
         return self.photos
+
+
+@pytest.mark.parametrize(
+    'writer', ['upsert_conversation_with_lifecycle', 'create_conversation_if_absent_with_lifecycle']
+)
+@pytest.mark.parametrize(
+    'segments', [[], [{'speaker_id_scope': 'stream:1', 'speaker': 'SPEAKER_0', 'text': 'Fixture'}]]
+)
+def test_scope_index_provenance_is_stamped_only_on_actual_creation(monkeypatch, writer, segments):
+    ref = _ConversationRef(_Snapshot(None, exists=False))
+    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
+    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
+    getattr(conversations_db, writer)(
+        'user-1',
+        {'id': 'conversation-1', 'transcript_segments': segments, 'data_protection_level': 'standard'},
+    )
+    written = ref.create_calls[0] if ref.create_calls else ref.set_calls[0][0]
+    assert written['recording_speaker_scopes'] == (['stream:1'] if segments else [])
+    assert written['recording_speaker_scopes_at_creation'] is True
+
+
+@pytest.mark.parametrize('existing_marker', [None, True])
+def test_existing_upsert_cannot_promote_or_overwrite_scope_creation_provenance(monkeypatch, existing_marker):
+    existing = {'id': 'conversation-1', 'data_protection_level': 'standard'}
+    if existing_marker is not None:
+        existing['recording_speaker_scopes_at_creation'] = existing_marker
+    ref = _ConversationRef(_Snapshot(existing))
+    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
+    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
+    conversations_db.upsert_conversation_with_lifecycle(
+        'user-1',
+        {
+            'id': 'conversation-1',
+            'transcript_segments': [],
+            'recording_speaker_scopes_at_creation': not bool(existing_marker),
+            'data_protection_level': 'standard',
+        },
+    )
+    written = _existing_write(ref)
+    assert written['recording_speaker_scopes'] == []
+    assert 'recording_speaker_scopes_at_creation' not in written
+
+
+@pytest.mark.parametrize(
+    'writer', ['upsert_conversation_with_lifecycle', 'create_conversation_if_absent_with_lifecycle']
+)
+def test_no_conversation_is_written_once_the_account_is_being_erased(monkeypatch, writer):
+    ref = _ConversationRef(_Snapshot(None, exists=False))
+    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref, deletion={'wipe_status': 'completed'}))
+    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
+    with pytest.raises(AccountUnavailable):
+        getattr(conversations_db, writer)(
+            'user-1', {'id': 'conversation-1', 'transcript_segments': [], 'data_protection_level': 'standard'}
+        )
+    assert not ref.create_calls and not ref.set_calls and not ref.update_calls
+
+
+def test_create_without_transcript_index_has_no_creation_proof(monkeypatch):
+    ref = _ConversationRef(_Snapshot(None, exists=False))
+    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
+    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
+    conversations_db.create_conversation_if_absent_with_lifecycle(
+        'user-1',
+        {'id': 'conversation-1', 'recording_speaker_scopes_at_creation': True, 'data_protection_level': 'standard'},
+    )
+    assert 'recording_speaker_scopes_at_creation' not in ref.create_calls[0]
 
 
 def test_document_update_time_is_exposed_as_server_revision():
@@ -148,6 +255,13 @@ def test_processing_upsert_preserves_every_user_owned_field(monkeypatch):
         'folder_id': 'important',
         'visibility': 'shared',
         'data_protection_level': 'standard',
+        'record_audio_partial': {
+            'version': 1,
+            'reason': 'tail_lagging',
+            'upload_revision': 4,
+            'generation': 2,
+            'applied_generation': 1,
+        },
     }
     ref = _ConversationRef(_Snapshot(existing))
     monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
@@ -158,21 +272,22 @@ def test_processing_upsert_preserves_every_user_owned_field(monkeypatch):
         'starred': False,
         'folder_id': None,
         'visibility': 'private',
+        'record_audio_partial': None,
         'status': 'completed',
         'data_protection_level': 'standard',
     }
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    assert len(ref.set_calls) == 1
-    written, options = ref.set_calls[0]
-    assert options == {'merge': True}
+    assert len(ref.set_calls) + len(ref.update_calls) == 1
+    written = _existing_write(ref)
     assert written['structured'] == {'title': 'My title', 'overview': 'Fresh summary'}
     assert written['user_title'] == 'My title'
     assert written['starred'] is True
     assert written['folder_id'] == 'important'
     assert written['visibility'] == 'shared'
     assert written['status'] == 'completed'
+    assert written['record_audio_partial'] == existing['record_audio_partial']
 
 
 def test_processing_upsert_fills_user_fields_the_stub_left_null(monkeypatch):
@@ -201,8 +316,7 @@ def test_processing_upsert_fills_user_fields_the_stub_left_null(monkeypatch):
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    written, options = ref.set_calls[0]
-    assert options == {'merge': True}
+    written = _existing_write(ref)
     assert written['folder_id'] == 'ai-assigned-folder'
     # Non-null user-owned values are still preserved.
     assert written['starred'] is False
@@ -232,6 +346,7 @@ def test_first_processing_write_still_creates_complete_document(monkeypatch):
 
 
 def test_create_if_absent_never_persists_firestore_revision_metadata(monkeypatch):
+    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
     ref = _ConversationRef(_Snapshot(None, exists=False))
     monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
     revision = datetime(2026, 7, 9, 12, 0, tzinfo=timezone.utc)
@@ -310,8 +425,7 @@ def test_processing_transaction_reloads_user_fields_when_firestore_retries(monke
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    retried_write, options = ref.set_calls[-1]
-    assert options == {'merge': True}
+    retried_write = _existing_write(ref)
     assert retried_write['structured']['title'] == 'User renamed'
     assert retried_write['structured']['overview'] == 'Fresh summary'
     assert retried_write['starred'] is True
@@ -324,7 +438,7 @@ def test_title_mutation_records_a_durable_override(monkeypatch):
 
     conversations_db.update_conversation_title('user-1', 'conversation-1', 'Renamed')
 
-    assert ref.update_calls == [{'structured.title': 'Renamed', 'user_title': 'Renamed'}]
+    assert ref.update_calls == [{'structured.title': 'Renamed', 'user_title': 'Renamed', 'summary_due_at': None}]
 
 
 def test_mutation_response_contract_carries_canonical_revision_and_state():
@@ -359,56 +473,37 @@ def _segment_snapshot(segments, *, is_locked=False, exists=True):
 
 
 def test_segment_text_edit_reads_and_writes_inside_a_transaction(monkeypatch):
-    # Regression for #9392: the read-modify-write must be atomic so concurrent
-    # edits to different segments can't lose-update each other.
-    ref = _ConversationRef(_segment_snapshot([{'id': 's1', 'text': 'old'}, {'id': 's2', 'text': 'keep'}]))
-    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
-    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
-
-    result = conversations_db.update_conversation_segment_text('user-1', 'conv-1', 's1', 'new text')
-
-    assert result == 'ok'
-    # The write went through the transaction (recorded on the ref), and the edit
-    # landed while the untouched segment is preserved.
-    assert len(ref.update_calls) == 1
-    import json as _json
-    import zlib as _zlib
-
-    written = _json.loads(_zlib.decompress(ref.update_calls[0]['transcript_segments']).decode('utf-8'))
-    assert {s['id']: s['text'] for s in written} == {'s1': 'new text', 's2': 'keep'}
+    segments = [{'id': 's1', 'text': 'old'}, {'id': 's2', 'text': 'keep'}]
+    database = install_store(monkeypatch, 'user-1', 'conv-1', {'transcript_segments': segments})
+    original = deepcopy(database.rows[('users', 'user-1', 'conversations', 'conv-1')]['transcript_segments'])
+    assert conversations_db.update_conversation_segment_text('user-1', 'conv-1', 's1', 'new text') == 'ok'
+    assert len(database.transactions) == 1
+    assert len(target_updates(database, 'user-1', 'conv-1')) == 1
+    assert database.rows[('users', 'user-1', 'conversations', 'conv-1')]['transcript_segments'] == original
+    assert {s['id']: s['text'] for s in read(database, 'user-1', 'conv-1')['transcript_segments']} == {
+        's1': 'new text',
+        's2': 'keep',
+    }
 
 
 def test_segment_text_edit_missing_segment_does_not_write(monkeypatch):
-    ref = _ConversationRef(_segment_snapshot([{'id': 's1', 'text': 'old'}]))
-    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
-    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
-
-    result = conversations_db.update_conversation_segment_text('user-1', 'conv-1', 'missing', 'x')
-
-    assert result == 'segment_not_found'
-    assert ref.update_calls == []
+    database = install_store(monkeypatch, 'user-1', 'conv-1', {'transcript_segments': [{'id': 's1', 'text': 'old'}]})
+    assert conversations_db.update_conversation_segment_text('user-1', 'conv-1', 'missing', 'x') == 'segment_not_found'
+    assert not database.transactions
 
 
 def test_segment_text_edit_rejects_locked_conversation(monkeypatch):
-    ref = _ConversationRef(_segment_snapshot([{'id': 's1', 'text': 'old'}], is_locked=True))
-    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
-    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
-
-    result = conversations_db.update_conversation_segment_text('user-1', 'conv-1', 's1', 'x')
-
-    assert result == 'locked'
-    assert ref.update_calls == []
+    database = install_store(
+        monkeypatch, 'user-1', 'conv-1', {'is_locked': True, 'transcript_segments': [{'id': 's1', 'text': 'old'}]}
+    )
+    assert conversations_db.update_conversation_segment_text('user-1', 'conv-1', 's1', 'x') == 'locked'
+    assert not database.transactions
 
 
 def test_segment_text_edit_missing_conversation_returns_not_found(monkeypatch):
-    ref = _ConversationRef(_segment_snapshot([], exists=False))
-    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
-    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
-
-    result = conversations_db.update_conversation_segment_text('user-1', 'conv-1', 's1', 'x')
-
-    assert result == 'not_found'
-    assert ref.update_calls == []
+    database = install_store(monkeypatch, 'user-1', 'conv-1', None)
+    assert conversations_db.update_conversation_segment_text('user-1', 'conv-1', 's1', 'x') == 'not_found'
+    assert not database.transactions
 
 
 def test_processing_upsert_preserves_explicit_user_unfile_on_completed_conversation(monkeypatch):
@@ -439,8 +534,7 @@ def test_processing_upsert_preserves_explicit_user_unfile_on_completed_conversat
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    written, options = ref.set_calls[0]
-    assert options == {'merge': True}
+    written = _existing_write(ref)
     assert written['folder_id'] is None
 
 
@@ -471,8 +565,7 @@ def test_processing_upsert_preserves_unfile_raced_against_in_flight_processing(m
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    written, options = ref.set_calls[0]
-    assert options == {'merge': True}
+    written = _existing_write(ref)
     assert written['folder_id'] is None
 
 
@@ -500,5 +593,52 @@ def test_processing_upsert_still_fills_stub_null_when_user_never_touched_folder(
 
     conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
 
-    written, _ = ref.set_calls[0]
+    written = _existing_write(ref)
     assert written['folder_id'] == 'ai-assigned-folder'
+
+
+def _processing_upsert(monkeypatch, existing, incoming):
+    ref = _ConversationRef(_Snapshot(existing))
+    monkeypatch.setattr(conversations_db, 'db', _Firestore(ref))
+    monkeypatch.setattr(conversations_db.firestore, 'transactional', lambda function: function)
+    conversations_db.upsert_conversation_with_lifecycle('user-1', incoming)
+    return ref
+
+
+def test_processing_upsert_omits_unchanged_authority_fields_so_token_stays(monkeypatch):
+    """SCA-3508 step a: unchanged privacy fields leave the masked update's field mask."""
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    existing = {
+        'id': 'conversation-1',
+        'status': 'completed',
+        'record_lane_owner': 'lane-a',
+        'private_cloud_sync_enabled': True,
+        'data_protection_level': 'standard',
+    }
+    incoming = {
+        'id': 'conversation-1',
+        'status': 'completed',
+        'private_cloud_sync_enabled': True,
+        'data_protection_level': 'standard',
+    }
+    ref = _processing_upsert(monkeypatch, existing, incoming)
+    assert not ref.set_calls and len(ref.update_calls) == 1
+    paths = {path.split('.', 1)[0].strip('`') for path in ref.update_calls[0]}
+    assert not paths & {'record_lane_owner', 'private_cloud_sync_enabled', 'deleted', 'sync_merged_into'}
+
+
+def test_processing_upsert_keeps_a_real_authority_change_in_the_mask(monkeypatch):
+    monkeypatch.delenv('BPP_FENCE_PRECONDITION_EXEMPT', raising=False)
+    existing = {'id': 'conversation-1', 'status': 'completed', 'private_cloud_sync_enabled': True}
+    incoming = {'id': 'conversation-1', 'status': 'completed', 'private_cloud_sync_enabled': False}
+    ref = _processing_upsert(monkeypatch, existing, incoming)
+    assert ref.update_calls[0]['private_cloud_sync_enabled'] is False
+
+
+def test_processing_upsert_kill_switch_restores_merge(monkeypatch):
+    monkeypatch.setenv('BPP_FENCE_PRECONDITION_EXEMPT', 'false')
+    existing = {'id': 'conversation-1', 'status': 'completed', 'record_lane_owner': 'lane-a'}
+    ref = _processing_upsert(monkeypatch, existing, {'id': 'conversation-1', 'status': 'completed'})
+    assert not ref.update_calls
+    written, options = ref.set_calls[0]
+    assert options == {'merge': True} and written['record_lane_owner'] == 'lane-a'

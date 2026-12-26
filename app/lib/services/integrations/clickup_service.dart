@@ -1,4 +1,4 @@
-import 'package:url_launcher/url_launcher.dart';
+import 'package:omi/services/integrations/integration_oauth.dart';
 
 import 'package:omi/backend/http/api/task_integrations.dart';
 import 'package:omi/utils/logger.dart';
@@ -9,49 +9,21 @@ class ClickUpService {
   ClickUpService._internal();
 
   bool _isAuthenticated = false;
-  String? _userId;
 
   /// Check if user is authenticated (updated by provider from Firebase)
   bool get isAuthenticated => _isAuthenticated;
 
-  String? get currentUserId => _userId;
-
-  void setAuthenticated(bool value, {String? userId}) {
+  void setAuthenticated(bool value) {
     _isAuthenticated = value;
-    _userId = userId;
   }
 
   /// Start OAuth authentication flow (get URL from backend)
-  Future<bool> authenticate() async {
-    try {
-      final authUrl = await getOAuthUrl('clickup');
-      if (authUrl == null) {
-        Logger.debug('Failed to get ClickUp OAuth URL from backend');
-        return false;
-      }
-
-      final authUri = Uri.parse(authUrl);
-      Logger.debug('Opening ClickUp auth URL');
-
-      final canLaunch = await canLaunchUrl(authUri);
-      if (!canLaunch) {
-        Logger.debug('Cannot launch auth URL');
-        return false;
-      }
-
-      await launchUrl(authUri, mode: LaunchMode.externalApplication);
-
-      return true;
-    } catch (e) {
-      Logger.debug('Error starting ClickUp authentication: $e');
-      return false;
-    }
-  }
+  Future<bool> authenticate({bool Function()? isCurrent}) =>
+      launchIntegrationOAuth(() => getOAuthUrl('clickup'), isCurrent: isCurrent);
 
   /// Handle OAuth callback
-  Future<bool> handleCallback({String? userId}) async {
+  Future<bool> handleCallback() async {
     _isAuthenticated = true;
-    _userId = userId;
     Logger.debug('ClickUp authentication successful');
     return true;
   }
@@ -108,14 +80,16 @@ class ClickUpService {
   }
 
   /// Disconnect from ClickUp
-  Future<void> disconnect() async {
+  /// False when the account is still connected.
+  Future<bool> disconnect() async {
     try {
-      await deleteTaskIntegration('clickup');
+      if (!await deleteTaskIntegration('clickup')) return false;
       _isAuthenticated = false;
-      _userId = null;
       Logger.debug('Disconnected from ClickUp');
+      return true;
     } catch (e) {
       Logger.debug('Error disconnecting from ClickUp: $e');
+      return false;
     }
   }
 }

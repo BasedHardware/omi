@@ -27,6 +27,9 @@ OAUTH_CONFIGS = {
     'clickup': {'name': 'ClickUp'},
 }
 
+# What a sign-in the app no longer accepts is stored as, so clients offer to connect again.
+SIGN_IN_REFUSED = {'connected': False}
+
 http_client: Optional[httpx.AsyncClient] = None
 
 
@@ -83,12 +86,25 @@ def _build_refresh_request(app_key: str, refresh_token: str) -> dict:
     raise HTTPException(status_code=400, detail=f"Unsupported integration: {app_key}")
 
 
+async def _go_on_with(uid: str, app_key: str, integration: dict, update: dict) -> dict:
+    """Save ``update`` for the sign-in ``integration`` was read from; the connection the caller goes on with."""
+    current = await run_blocking(
+        db_executor, users_db.update_task_integration_sign_in, uid, app_key, integration, update
+    )
+    if current is None:
+        # The person disconnected or signed in again meanwhile; nothing more is done as the old account.
+        name = OAUTH_CONFIGS.get(app_key, {'name': app_key}).get('name', app_key)
+        raise HTTPException(status_code=401, detail=f"{name} was reconnected or disconnected")
+    return current
+
+
 async def refresh_oauth_token(
     uid: str, app_key: str, integration: dict, client: Optional[httpx.AsyncClient] = None
 ) -> dict:
     name = OAUTH_CONFIGS.get(app_key, {'name': app_key}).get('name', app_key)
     refresh_token = integration.get('refresh_token')
     if not refresh_token:
+        await _go_on_with(uid, app_key, integration, SIGN_IN_REFUSED)
         raise HTTPException(status_code=401, detail=f"No refresh token available for {name}")
     try:
         req = _build_refresh_request(app_key, refresh_token)
@@ -116,8 +132,7 @@ async def refresh_oauth_token(
             if expires_in:
                 expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
                 update_payload['expires_at'] = expires_at.isoformat()
-            await run_blocking(db_executor, users_db.set_task_integration, uid, app_key, update_payload)
-            return {**integration, **update_payload}
+            return await _go_on_with(uid, app_key, integration, update_payload)
         else:
             error_text = token_response.text
             logger.error(
@@ -144,14 +159,16 @@ async def refresh_oauth_token(
                     if 'invalid_grant' in lower_text or 'invalid_refresh_token' in lower_text:
                         should_disconnect = True
                 if should_disconnect:
-                    disconnect_payload = {'connected': False}
-                    await run_blocking(db_executor, users_db.set_task_integration, uid, app_key, disconnect_payload)
+                    current = await _go_on_with(uid, app_key, integration, SIGN_IN_REFUSED)
+                    if current.get('connected') is not False:
+                        # Another refresh of this sign-in used the token up first; its result works.
+                        return current
             raise HTTPException(status_code=401, detail=f"Failed to refresh {name} token")
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f'{app_key}: Error refreshing token: {e}')
-        raise HTTPException(status_code=500, detail=f"Error refreshing token: {str(e)}")
+        logger.error('%s: Error refreshing token error_type=%s', app_key, type(e).__name__)
+        raise HTTPException(status_code=500, detail=f"Failed to refresh {name} token due to an internal error")
 
 
 async def ensure_valid_oauth_token(
@@ -183,9 +200,7 @@ async def ensure_valid_oauth_token(
     if need_refresh:
         if integration.get('refresh_token'):
             return await refresh_oauth_token(uid, app_key, integration, client=client)
-        disconnect_payload = {'connected': False}
-        await run_blocking(db_executor, users_db.set_task_integration, uid, app_key, disconnect_payload)
-        return {**integration, 'connected': False}
+        return await _go_on_with(uid, app_key, integration, SIGN_IN_REFUSED)
     return integration
 
 
@@ -195,7 +210,16 @@ async def perform_request_with_token_retry(
     integration: dict,
     request_fn: Callable,
     client: Optional[httpx.AsyncClient] = None,
+    raise_resend_errors: bool = False,
 ) -> Tuple[Any, dict, Optional[Exception]]:
+    """Run ``request_fn`` and retry once after an OAuth refresh on 401.
+
+    A 401 that a refresh cannot clear marks the app as needing a new sign-in.
+
+    With ``raise_resend_errors`` a returned error means the refresh failed
+    before any resend, and a failed resend raises, so a create caller can treat
+    it as possibly accepted rather than as never sent.
+    """
     client = client or get_http_client()
     access_token = integration.get('access_token') or ''
     response = await request_fn(client, access_token)
@@ -203,11 +227,26 @@ async def perform_request_with_token_retry(
         if app_key in ['google_tasks', 'asana']:
             try:
                 integration = await refresh_oauth_token(uid, app_key, integration, client=client)
-                new_access_token = integration.get('access_token') or ''
+            except Exception as e:
+                logger.error('%s: Token refresh failed during retry error_type=%s', app_key, type(e).__name__)
+                return response, integration, e
+            new_access_token = integration.get('access_token') or ''
+            try:
                 response = await request_fn(client, new_access_token)
             except Exception as e:
-                logger.error(f'{app_key}: Token refresh failed during retry: {e}')
+                if raise_resend_errors:
+                    raise
+                logger.error('%s: Request failed after token refresh error_type=%s', app_key, type(e).__name__)
                 return response, integration, e
+        if response.status_code == 401:
+            await run_blocking(
+                db_executor,
+                users_db.update_task_integration_sign_in,
+                uid,
+                app_key,
+                integration,
+                SIGN_IN_REFUSED,
+            )
     return response, integration, None
 
 
@@ -251,6 +290,10 @@ async def create_task_internal(
     if not access_token:
         return {"success": False, "error": f"No access token for {app_key}", "error_code": "no_access_token"}
 
+    # Set immediately before the task-create POST. An exception before that is
+    # still pre-accept (token refresh, timezone). After it, a timeout or reset
+    # may mean the provider already created the task.
+    request_sent = False
     try:
         client = client or get_http_client()
         if due_date and app_key != 'clickup':
@@ -263,28 +306,27 @@ async def create_task_internal(
             if due_date:
                 body['due_string'] = due_date.strftime('%Y-%m-%d')
 
-            response = await client.post(
-                'https://api.todoist.com/api/v1/tasks',
-                headers={'Authorization': f'Bearer {access_token}', 'Content-Type': 'application/json'},
-                json=body,
+            async def _todoist_post(c: httpx.AsyncClient, token: str) -> httpx.Response:
+                return await c.post(
+                    'https://api.todoist.com/api/v1/tasks',
+                    headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json'},
+                    json=body,
+                )
+
+            request_sent = True
+            response, _, _ = await perform_request_with_token_retry(
+                uid, app_key, integration, _todoist_post, client=client
             )
 
             if response.status_code in [200, 201]:
                 task_data = response.json()
                 return {"success": True, "external_task_id": str(task_data.get('id'))}
             else:
-                if response.status_code == 401:
-                    await run_blocking(
-                        db_executor,
-                        users_db.set_task_integration,
-                        uid,
-                        'todoist',
-                        {'connected': False},
-                    )
                 return {
                     "success": False,
                     "error": f"Todoist API error: {response.status_code}",
                     "error_code": "api_error",
+                    "status_code": response.status_code,
                 }
 
         elif app_key == 'asana':
@@ -312,8 +354,9 @@ async def create_task_internal(
                     json={'data': task_data},
                 )
 
+            request_sent = True
             response, integration, retry_err = await perform_request_with_token_retry(
-                uid, app_key, integration, _asana_post, client=client
+                uid, app_key, integration, _asana_post, client=client, raise_resend_errors=True
             )
             if retry_err:
                 return {"success": False, "error": "Asana token refresh failed", "error_code": "token_refresh_failed"}
@@ -326,6 +369,7 @@ async def create_task_internal(
                     "success": False,
                     "error": f"Asana API error: {response.status_code}",
                     "error_code": "api_error",
+                    "status_code": response.status_code,
                 }
 
         elif app_key == 'google_tasks':
@@ -346,8 +390,9 @@ async def create_task_internal(
                     json=task_data,
                 )
 
+            request_sent = True
             response, integration, retry_err = await perform_request_with_token_retry(
-                uid, app_key, integration, _google_tasks_post, client=client
+                uid, app_key, integration, _google_tasks_post, client=client, raise_resend_errors=True
             )
             if retry_err:
                 return {
@@ -364,6 +409,7 @@ async def create_task_internal(
                     "success": False,
                     "error": f"Google Tasks API error: {response.status_code}",
                     "error_code": "api_error",
+                    "status_code": response.status_code,
                 }
 
         elif app_key == 'clickup':
@@ -377,10 +423,16 @@ async def create_task_internal(
             if due_date:
                 task_data['due_date'] = int(due_date.timestamp() * 1000)
 
-            response = await client.post(
-                f'https://api.clickup.com/api/v2/list/{list_id}/task',
-                headers={'Authorization': access_token, 'Content-Type': 'application/json'},
-                json=task_data,
+            async def _clickup_post(c: httpx.AsyncClient, token: str) -> httpx.Response:
+                return await c.post(
+                    f'https://api.clickup.com/api/v2/list/{list_id}/task',
+                    headers={'Authorization': token, 'Content-Type': 'application/json'},
+                    json=task_data,
+                )
+
+            request_sent = True
+            response, _, _ = await perform_request_with_token_retry(
+                uid, app_key, integration, _clickup_post, client=client
             )
 
             if response.status_code in [200, 201]:
@@ -391,11 +443,15 @@ async def create_task_internal(
                     "success": False,
                     "error": f"ClickUp API error: {response.status_code}",
                     "error_code": "api_error",
+                    "status_code": response.status_code,
                 }
 
         else:
             return {"success": False, "error": f"Unsupported integration: {app_key}", "error_code": "unsupported"}
 
     except Exception as e:
-        logger.error(f"Error creating task in {app_key}: {e}")
-        return {"success": False, "error": str(e)}
+        logger.error('Error creating task in %s error_type=%s', app_key, type(e).__name__)
+        # ``not_sent`` is still before the provider could have accepted the create.
+        # ``in_doubt`` means the POST was issued and the response was not a definite error.
+        error_code = "in_doubt" if request_sent else "not_sent"
+        return {"success": False, "error": "Failed to create task due to an internal error", "error_code": error_code}

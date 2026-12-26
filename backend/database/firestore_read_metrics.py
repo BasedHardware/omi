@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 
 class FirestoreReadFamily(StrEnum):
+    PUBLIC_CONVERSATION_OWNER = 'public_conversation_owner'
     ACTION_ITEMS_LIST = 'action_items_list'
     ACTION_ITEMS_VISIBLE_IDS = 'action_items_visible_ids'
     LISTEN_MONTHLY_USAGE = 'listen_monthly_usage'
@@ -39,6 +40,9 @@ class FirestoreReadSite(StrEnum):
 
     LISTEN_CLIENT_ID_PROBE = 'listen_client_id_probe'
     LISTEN_LIFECYCLE_POLL = 'listen_lifecycle_poll'
+    LISTEN_LIFECYCLE_EPOCH_REREAD = 'listen_lifecycle_epoch_reread'
+    LISTEN_LIFECYCLE_FALLBACK = 'listen_lifecycle_fallback'
+    LISTEN_LIFECYCLE_CONFIRM = 'listen_lifecycle_confirm'
     LISTEN_PROCESS_CONVERSATION = 'listen_process_conversation'
     LISTEN_POST_DELETE_REREAD = 'listen_post_delete_reread'
     LISTEN_RECORDING_LIFECYCLE_EVENT = 'listen_recording_lifecycle_event'
@@ -56,7 +60,10 @@ class FirestoreReadSite(StrEnum):
     RAG_HYDRATION = 'rag_hydration'
     TRANSCRIPT_CHUNK_HYDRATION = 'transcript_chunk_hydration'
     USER_DELETION_WIPE_STATUS = 'user_deletion_wipe_status'
+    PUBLIC_CONVERSATION_OWNER_CACHE = 'public_conversation_owner_cache'
+    PUBLIC_SHARED_CHAT = 'public_shared_chat'
     SMART_MERGE = 'smart_merge'
+    CAPTURE_GROUP_NOTES = 'capture_group_notes'
     UNATTRIBUTED = 'unattributed'
 
 

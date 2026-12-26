@@ -39,8 +39,9 @@ class _Ref:
     def get(self, transaction=None):
         return self._snapshot
 
-    def collection(self, _name):
-        return self
+    def collection(self, name):
+        # The conversation was not deleted: persisting reads an absent deletion marker.
+        return _Ref(_Snapshot(None)) if name == 'deleted_conversations' else self
 
     def document(self, _name):
         return self

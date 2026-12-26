@@ -57,6 +57,41 @@ void main() {
   });
 
   group('playbackReady', () {
+    test('waits for audio metadata when an empty response includes a poll hint', () {
+      final response = _parse(const {'audio_files': [], 'poll_after_ms': 5000});
+
+      expect(response.files, isEmpty);
+      expect(response.pollAfterMs, 5000);
+      expect(response.hasPending, isTrue);
+      expect(response.playbackReady, isFalse);
+    });
+
+    test('an empty response without a poll hint is terminal', () {
+      final response = _parse(const {'audio_files': []});
+
+      expect(response.hasPending, isFalse);
+      expect(response.playbackReady, isTrue);
+    });
+
+    test('a dense cached artifact is ready even when there are no parts', () {
+      final response = _parse(const {
+        'audio_files': [],
+        'conversation_audio': conversationAudioJson,
+      });
+
+      expect(response.conversationAudio?.isCached, isTrue);
+      expect(response.playbackReady, isTrue);
+    });
+
+    test('an empty parts list waits for a pending dense artifact', () {
+      final response = _parse(const {
+        'audio_files': [],
+        'conversation_audio': {'status': 'pending', 'signed_url': null, 'spans': []},
+      });
+
+      expect(response.playbackReady, isFalse);
+    });
+
     test('true when the conversation artifact is cached even with pending parts', () {
       final response = _parse(const {
         'audio_files': [pendingPart],
@@ -71,6 +106,16 @@ void main() {
       final response = _parse(const {
         'audio_files': [cachedPart],
       });
+      expect(response.playbackReady, isTrue);
+    });
+
+    test('ready parts can play while the dense artifact is pending', () {
+      final response = _parse(const {
+        'audio_files': [cachedPart],
+        'conversation_audio': {'status': 'pending', 'signed_url': null, 'spans': []},
+        'poll_after_ms': 3000,
+      });
+
       expect(response.playbackReady, isTrue);
     });
 

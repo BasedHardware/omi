@@ -1,0 +1,93 @@
+{
+  "name": "receipt_copy_inside_published_live",
+  "description": "An estimated WAL part lands after its live card locked. Its estimated clock is displaced, its line breaks differ, and only the copy heard the final word.",
+  "origins": [
+    {
+      "id": "Device",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "Live",
+      "origin": "Device",
+      "audio": [
+        0,
+        230
+      ],
+      "transcript_at": 245,
+      "speech": [
+        {
+          "fill": [
+            1,
+            150
+          ],
+          "every": 4,
+          "words": 11,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        },
+        {
+          "at": 157,
+          "end": 163,
+          "text": "willow lantern cobalt maple fennel harbor quarry tundra beacon velvet orchard saffron hazel",
+          "speaker": "SPEAKER_00"
+        },
+        {
+          "at": 211,
+          "end": 216,
+          "text": "pebble thistle marble canvas meadow copper juniper hazel lantern harbor",
+          "speaker": "SPEAKER_00"
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "Copy",
+      "origin": "Device",
+      "audio": [
+        178,
+        190
+      ],
+      "arrives_at": 1300,
+      "speech": [
+        {
+          "at": 179,
+          "end": 184,
+          "text": "willow lantern cobalt maple fennel harbor quarry tundra",
+          "speaker": "SPEAKER_00"
+        },
+        {
+          "at": 184,
+          "end": 190,
+          "text": "beacon velvet orchard saffron hazel juniper",
+          "speaker": "SPEAKER_00"
+        }
+      ],
+      "receipt_file": "Archive"
+    }
+  ],
+  "expect": [
+    {
+      "conversation_of": "Live",
+      "at": 1200,
+      "holders": 1,
+      "on_home": true
+    },
+    {
+      "conversation_of": "Copy",
+      "recordings": [
+        "Live",
+        "Copy"
+      ],
+      "holders": 1,
+      "on_home": true,
+      "lines": 41,
+      "min_words": 442,
+      "max_words": 442
+    }
+  ]
+}

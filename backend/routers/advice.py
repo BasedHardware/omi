@@ -2,8 +2,8 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, ValidationError
 
 from models.advice import Advice
 from models.shared import StatusResponse
@@ -94,25 +94,6 @@ def create_advice(
         raise HTTPException(status_code=500, detail='Failed to create advice')
 
 
-@router.get('/v1/advice', tags=['advice'], response_model=list[Advice])
-def get_advice(
-    limit: int = Query(100, ge=1, le=1000),
-    offset: int = Query(0, ge=0),
-    category: str | None = Query(None),
-    include_dismissed: bool = Query(False),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    try:
-        return advice_db.get_advice(
-            uid, limit=limit, offset=offset, category=category, include_dismissed=include_dismissed
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        _log_database_failure('list', uid, e)
-        raise HTTPException(status_code=500, detail='Failed to load advice')
-
-
 @router.patch('/v1/advice/{advice_id}', tags=['advice'], response_model=Advice)
 def update_advice(
     advice_id: str,
@@ -131,7 +112,16 @@ def update_advice(
         raise HTTPException(status_code=500, detail='Failed to update advice')
     if result is None:
         raise HTTPException(status_code=404, detail='Advice not found')
-    return result
+    try:
+        return Advice.model_validate(result)
+    except ValidationError as exc:
+        logger.warning(
+            'Malformed advice item after update for uid=%s id=%s: %s',
+            uid,
+            advice_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(status_code=404, detail='Advice not found')
 
 
 @router.delete('/v1/advice/{advice_id}', tags=['advice'], response_model=StatusResponse)

@@ -12,7 +12,7 @@ These tests pin the disposition contract:
 
 * the sweep is disposition and visibility only -- it never replays a BYOK
   finalization and never substitutes Omi platform credentials,
-* ``blocked_byok``, fresh, live-leased, and unknown-age rows are never
+* fresh, live-leased, and unknown-age rows are never
   terminalized,
 * an unownable row reaches exactly one honest terminal through a
   generation/ownership fence, with its own ``byok_session_abandoned`` code,
@@ -30,8 +30,9 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
+from utils.conversations.relevance_rules import RULES_VERSION
 from database import conversation_finalization_jobs as jobs
 from database import conversation_terminal_title as terminal_title
 from services import conversation_finalization as service
@@ -248,9 +249,9 @@ def test_candidates_exclude_every_row_that_still_has_an_owner():
     now_ish = datetime.now(timezone.utc)
     client = _JobsClient(
         [
-            # Still legitimately waiting for a live session to present keys, and
-            # already visible on the blocked_byok gauge.
+            # Waiting past the bound must terminate; fresh waiting is preserved.
             _snapshot('blocked', status='blocked_byok'),
+            _snapshot('fresh-blocked', status='blocked_byok', updated_at=now_ish),
             _snapshot('completed', status='completed'),
             _snapshot('dead-letter', status='dead_letter'),
             # A live worker still owns this lease.
@@ -266,7 +267,7 @@ def test_candidates_exclude_every_row_that_still_has_an_owner():
 
     sweep = jobs.get_abandoned_byok_job_candidates(abandoned_after=_ABANDONED_AFTER, firestore_client=client)
 
-    assert [candidate['job_id'] for candidate in sweep['candidates']] == ['stranded', 'expired-lease']
+    assert [candidate['job_id'] for candidate in sweep['candidates']] == ['blocked', 'stranded', 'expired-lease']
     assert sweep['exhausted'] is True
     assert sweep['resume_after_path'] is None
 
@@ -362,8 +363,17 @@ def test_stranded_job_and_its_processing_conversation_reach_one_atomic_terminal(
         conversation_ref,
         {
             'status': 'completed',
+            'terminal_family_at': ANY,
             'finalization_status': 'dead_letter',
             'structured': {'title': 'Recording', 'overview': ''},
+            'discarded': False,
+            'relevance_decision': {
+                'verdict': 'keep',
+                'decided_by': 'policy',
+                'reason': 'byok_abandoned_default',
+                'trigger': 'byok_abandoned',
+                'rules_version': RULES_VERSION,
+            },
         },
     )
     # Firestore requires every transactional read before the first write.
@@ -380,7 +390,9 @@ def test_abandoned_conversation_gets_its_first_sentence_title_and_keeps_a_real_o
     kept = _bound_conversation({'structured': {'title': 'Existing', 'overview': 'x'}})
     transaction = _OrderedTransaction()
     _abandon(transaction, _Ref('job-1', _stranded_job()), kept, projection=_Collection())
-    assert transaction.updates[1] == (kept, {'status': 'completed', 'finalization_status': 'dead_letter'})
+    assert transaction.updates[1][0] is kept
+    assert transaction.updates[1][1]['status'] == 'completed'
+    assert transaction.updates[1][1]['relevance_decision']['reason'] == 'byok_abandoned_default'
 
 
 def test_abandonment_at_the_document_limit_still_closes_the_conversation_without_growth():
@@ -393,7 +405,9 @@ def test_abandonment_at_the_document_limit_still_closes_the_conversation_without
     disposition = _abandon(transaction, _Ref('job-1', _stranded_job()), near_limit, projection=_Collection())
 
     assert disposition == {'status': 'abandoned', 'conversation_outcome': 'closed'}
-    assert transaction.updates[1] == (near_limit, {'status': 'completed', 'finalization_status': 'dead_letter'})
+    assert transaction.updates[1][0] is near_limit
+    assert transaction.updates[1][1]['status'] == 'completed'
+    assert transaction.updates[1][1]['relevance_decision']['reason'] == 'byok_abandoned_default'
 
 
 def test_terminal_moves_the_projection_shard_deltas():
@@ -497,12 +511,12 @@ def test_a_live_session_that_came_back_fences_the_abandonment():
     assert status_moved.updates == []
 
 
-def test_blocked_fresh_platform_and_missing_rows_are_never_terminalized():
+def test_fresh_platform_and_missing_rows_are_never_terminalized():
     conversation_ref = _bound_conversation()
 
     for job in (
-        # Still waiting for a live session to present keys.
-        _stranded_job(status='blocked_byok'),
+        # Waiting inside the bound still has time to reconnect.
+        _stranded_job(status='blocked_byok', updated_at=_NOW),
         # Platform-key job: owned by the Cloud Tasks worker and the reconciler.
         _stranded_job(requires_byok=False),
         # Inside the reconnect window.
@@ -698,3 +712,71 @@ def test_outcomes_increment_the_privacy_safe_disposition_counter(monkeypatch):
     labels.reset_mock()
     service.reconcile_abandoned_byok_finalization_jobs()
     assert labels.call_args_list[0].kwargs == {'outcome': 'abandoned_bookkeeping'}
+
+
+def test_aged_blocked_job_closes_conversation_and_moves_blocked_projection():
+    transaction = _OrderedTransaction()
+    ref = _Ref(
+        'job-1',
+        _stranded_job(
+            status='blocked_byok',
+            updated_at=_NOW,
+            byok_last_activity_at=_STRANDED_AT,
+            lease_epoch=2,
+        ),
+    )
+    result = _abandon(transaction, ref, _bound_conversation(), projection=_Collection(), status='blocked_byok', epoch=2)
+    assert result == {'status': 'abandoned', 'conversation_outcome': 'closed'}
+    assert not transaction.read_after_write
+    assert transaction.updates[0][1]['last_failure_code'] == jobs.BYOK_ABANDONED_FAILURE_CODE
+    fields = transaction.sets[0][1]
+    assert {name: value.value for name, value in fields.items() if hasattr(value, 'value')} == {
+        'blocked_byok': -1,
+        'dead_letter': 1,
+        'failure': 1,
+    }
+
+
+def test_candidates_include_just_reclaimed_job_without_resetting_abandonment_age():
+    client = _JobsClient(
+        [
+            _snapshot(
+                'reclaimed',
+                status='blocked_byok',
+                updated_at=datetime.now(timezone.utc),
+                byok_last_activity_at=_STRANDED_AT,
+            )
+        ]
+    )
+    sweep = jobs.get_abandoned_byok_job_candidates(abandoned_after=_ABANDONED_AFTER, firestore_client=client)
+    assert [row['job_id'] for row in sweep['candidates']] == ['reclaimed']
+    assert sweep['candidates'][0]['last_activity_at'] == _STRANDED_AT
+
+
+def test_conversion_counter_counts_only_committed_abandonments(monkeypatch):
+    _advance, abandon = _install(monkeypatch, [_candidate(str(i)) for i in range(4)])
+    abandon.side_effect = [
+        {'status': 'abandoned', 'conversation_outcome': 'closed'},
+        {'status': 'abandoned', 'conversation_outcome': 'none'},
+        {'status': 'fenced', 'conversation_outcome': 'none'},
+        RuntimeError('firestore unavailable'),
+    ]
+    counter = service.LISTEN_FINALIZATION_BYOK_SESSION_ABANDONED_TOTAL
+    before = counter._value.get()
+
+    result = service.reconcile_abandoned_byok_finalization_jobs()
+
+    assert result == {'abandoned': 2, 'conversations_closed': 1, 'skipped': 1, 'error': 1}
+    assert counter._value.get() - before == 2
+
+
+def test_byok_abandonment_refuses_foreign_job_or_conversation():
+    for marked_row in ('job', 'conversation'):
+        transaction = _OrderedTransaction()
+        job = _Ref('job-1', _stranded_job())
+        conversation = _bound_conversation()
+        marked = job if marked_row == 'job' else conversation
+        marked.data.update(finalization_engine='go', finalization_owner_epoch=1)
+
+        assert _abandon(transaction, job, conversation)['status'] == 'fenced'
+        assert transaction.updates == transaction.sets == []

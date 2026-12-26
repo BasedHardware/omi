@@ -13,16 +13,18 @@ from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.accounting import UsageStatus
 from llm_gateway.gateway.config_loader import load_gateway_config
 from llm_gateway.gateway.credentials import build_omi_managed_credential_context
-from llm_gateway.gateway import executor as gateway_executor
+from llm_gateway.gateway.errors import GatewayInvalidRequestError
+from llm_gateway.gateway.metrics import invalid_request_reason
+from llm_gateway.gateway import conversation_cap, executor as gateway_executor
+from utils.llm import margin_attribution
 from llm_gateway.gateway.executor import ProviderRegistry, provider_request_for
 from llm_gateway.gateway.providers import FakeChatCompletionProvider, ProviderFailure
-from llm_gateway.gateway.request_context import JITBudgetHeaders, jit_budget_headers_for
 from llm_gateway.gateway.resolver import resolve_chat_completion_route
 from llm_gateway.gateway.schemas import FailureClass, ProviderRef, ProviderRejection
 from llm_gateway.main import app
 from llm_gateway.routers import dependencies, openai_compatible
 from models.structured_extraction import ActionItemsExtraction, ConversationStructureExtraction
-from utils.llm.gateway_client import _chat_structured_payload
+from utils.llm.gateway_client import GatewayContextChatOpenAI, _chat_structured_payload
 from utils.llm.gateway_error_contract import is_byok_rate_limit_gateway_error
 from utils.llm.model_config import LUNA_MODEL
 
@@ -34,6 +36,116 @@ def gateway_client():
     # TestClient startup belongs to fixture setup, not the fast-unit call budget.
     with TestClient(app) as client:
         yield client
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stream', [False, True])
+async def test_outline_cap_denies_before_dispatch_in_both_transports(monkeypatch, stream):
+    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
+    monkeypatch.delenv('LLM_CONVERSATION_CAP_ENABLED', raising=False)
+    keys = []
+    monkeypatch.setattr(conversation_cap, '_reserve', lambda key: keys.append(key) or 7)
+    monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', lambda *_: None)
+    provider = TerminalStreamProvider([])
+    app.dependency_overrides[dependencies.get_provider_registry] = lambda: ProviderRegistry({'openai': provider})
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as transport:
+            model = GatewayContextChatOpenAI(
+                api_key='shared-secret',
+                base_url='http://gateway.invalid/v1',
+                default_headers=auth_headers(),
+                model='omi:auto:conversation-v3-outline',
+                http_async_client=transport,
+                max_retries=0,
+            )
+            messages = [('human', 'Stretch 11:15 to 12:00.\n\nTranscript:\n[L1 11:15] A: hi')]
+            if stream:
+                replies = [chunk async for chunk in model.astream(messages)]
+                assert ''.join(chunk.content for chunk in replies) == ''
+                assert any(chunk.response_metadata.get('finish_reason') == 'conversation_cap' for chunk in replies)
+            else:
+                reply = await model.ainvoke(messages)
+                assert reply.content == '' and reply.response_metadata['finish_reason'] == 'conversation_cap'
+    finally:
+        app.dependency_overrides.clear()
+    assert not provider.stream_requests
+    assert len(keys) == 1 and 'user-123' not in keys[0]
+    assert not provider.calls
+
+
+@pytest.mark.asyncio
+async def test_summary_cap_denies_with_typed_sdk_error_before_dispatch(monkeypatch):
+    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
+    monkeypatch.delenv('LLM_CONVERSATION_CAP_ENABLED', raising=False)
+    monkeypatch.setattr(conversation_cap, '_reserve', lambda key: 25)
+    monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', lambda *_: None)
+    provider = TerminalStreamProvider([])
+    app.dependency_overrides[dependencies.get_provider_registry] = lambda: ProviderRegistry({'openai': provider})
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as transport:
+            model = GatewayContextChatOpenAI(
+                api_key='shared-secret',
+                base_url='http://gateway.invalid/v1',
+                default_headers=auth_headers(),
+                model='omi:auto:conversation-v3-summary',
+                omi_gateway_feature='conversation_v3_summary',
+                http_async_client=transport,
+                max_retries=0,
+            )
+            with margin_attribution.conversation_scope('c'), pytest.raises(openai.BadRequestError) as exc:
+                await model.ainvoke([('human', 'Summarize')])
+            assert exc.value.param == 'conversation_cap'
+    finally:
+        app.dependency_overrides.clear()
+    assert not provider.calls and not provider.stream_requests
+
+
+def test_cap_scope_survives_outline_edits_and_notes_route_changes(monkeypatch):
+    monkeypatch.delenv('LLM_CONVERSATION_CAP_ENABLED', raising=False)
+    budget = conversation_cap.budget_for
+    lane = 'omi:auto:conversation-v3-outline'
+    messages = [{'role': 'user', 'content': 'Transcript:\n[L1 11:15] A: hello'}]
+    first = budget('a', lane, None, messages)
+    assert first and first[1] == 6
+    assert budget('b', lane, None, messages) != first
+    messages[0]['content'] += '\n[L2 11:16] A: world'
+    assert budget('a', lane, None, messages) == first
+    messages[0]['content'] = 'Transcript:\n[L1 11:15] A: another recording'
+    assert budget('a', lane, None, messages) != first
+    messages[0]['content'] = 'Transcript:\n[L1 11:16] A: hello'
+    assert budget('a', lane, None, messages) != first
+    summary = 'omi:auto:conversation-v3-summary'
+    with margin_attribution.conversation_scope('conversation-a'):
+        digest = margin_attribution.conversation_for('conversation_v3_summary_open')
+        assert digest and 'conversation-a' not in digest
+        assert budget('a', summary, digest, []) == budget('a', summary + '-open', digest, [])
+        assert budget('a', summary, digest, []) != budget('a', summary, 'b' * 64, [])
+    assert margin_attribution.conversation_for('conversation_v3_summary') is None
+    assert budget('a', summary, None, []) is None
+    monkeypatch.setenv('LLM_CONVERSATION_CAP_ENABLED', 'false')
+    assert budget('a', lane, None, messages) is None
+
+
+@pytest.mark.asyncio
+async def test_cap_allows_last_slot_and_redis_outage(monkeypatch):
+    monkeypatch.setattr(conversation_cap, '_reserve', lambda key: 6)
+    await conversation_cap.admit(('digest', 6))
+
+    def unavailable(key):
+        raise TimeoutError
+
+    monkeypatch.setattr(conversation_cap, '_reserve', unavailable)
+    await conversation_cap.admit(('digest', 6))
+
+
+@pytest.mark.asyncio
+async def test_cap_denial_reports_bounded_cap_reason_not_unknown(monkeypatch):
+    # Denials are the gateway's own paid-attempt guard; telemetry must not count them as unknown invalid requests.
+    monkeypatch.setattr(conversation_cap, '_reserve', lambda key: 7)
+    with pytest.raises(GatewayInvalidRequestError) as exc:
+        await conversation_cap.admit(('digest', 6))
+    assert exc.value.param == 'conversation_cap'
+    assert invalid_request_reason(exc.value) == 'conversation_cap'
 
 
 def test_chat_completions_requires_service_auth(monkeypatch):
@@ -100,233 +212,6 @@ def test_chat_completions_success_uses_lane_model_and_hides_route_metadata(monke
     assert 'metadata' not in provider.calls[0].request
 
 
-def test_jit_budget_caps_request_tokens_without_touching_normal_chat_defaults():
-    body = valid_request(max_tokens=9_999, max_completion_tokens=8_000)
-    budget = JITBudgetHeaders(
-        contract_version='jit-cloud-qa-v1',
-        run_id='jit-run-1',
-        max_attempts=3,
-        max_output_tokens=2_048,
-        max_input_tokens=32_768,
-        max_spend_micro_usd=50_000,
-    )
-
-    openai_compatible._apply_jit_request_budget(body, budget)
-
-    assert body['max_tokens'] == 2_048
-    assert body['max_completion_tokens'] == 2_048
-
-    normal_body = valid_request()
-    assert 'max_completion_tokens' not in normal_body
-
-
-@pytest.mark.parametrize(
-    'aliases',
-    [
-        {'max_tokens': None},
-        {'max_completion_tokens': None},
-        {'max_tokens': None, 'max_completion_tokens': None},
-    ],
-)
-def test_jit_budget_null_output_aliases_still_apply_ceiling(aliases):
-    budget = JITBudgetHeaders(
-        contract_version='jit-cloud-qa-v1',
-        run_id='jit-run-null',
-        max_attempts=3,
-        max_output_tokens=2_048,
-        max_input_tokens=32_768,
-        max_spend_micro_usd=50_000,
-    )
-    body = valid_request(**aliases)
-
-    openai_compatible._apply_jit_request_budget(body, budget)
-
-    assert body['max_completion_tokens'] == 2_048
-    assert 'max_tokens' not in body
-
-
-@pytest.mark.parametrize('value', [0, -1, True, False, 1.5, '2048'])
-def test_jit_budget_rejects_malformed_output_alias(value):
-    budget = JITBudgetHeaders(
-        contract_version='jit-cloud-qa-v1',
-        run_id='jit-run-invalid',
-        max_attempts=3,
-        max_output_tokens=2_048,
-        max_input_tokens=32_768,
-        max_spend_micro_usd=50_000,
-    )
-    with pytest.raises(openai_compatible.GatewayInvalidRequestError, match='output token budget'):
-        openai_compatible._apply_jit_request_budget(valid_request(max_tokens=value), budget)
-
-
-def test_jit_budget_preflight_rejects_overlarge_input():
-    budget = JITBudgetHeaders(
-        contract_version='jit-cloud-qa-v1',
-        run_id='jit-run-1',
-        max_attempts=3,
-        max_output_tokens=2_048,
-        max_input_tokens=8,
-        max_spend_micro_usd=50_000,
-    )
-
-    with pytest.raises(openai_compatible.GatewayInvalidRequestError, match='input budget exceeded'):
-        openai_compatible._apply_jit_request_budget(valid_request(), budget)
-
-
-def test_jit_budget_preserves_tool_schema_types_and_output_ceiling():
-    budget = JITBudgetHeaders(
-        contract_version='jit-cloud-qa-v1',
-        run_id='jit-tool-schema',
-        max_attempts=3,
-        max_output_tokens=2_048,
-        max_input_tokens=32_768,
-        max_spend_micro_usd=50_000,
-    )
-    tools = [
-        {
-            'type': 'function',
-            'function': {
-                'name': 'search_knowledge',
-                'parameters': {
-                    'type': 'object',
-                    'properties': {
-                        'type': {'type': 'string'},
-                        'query': {'type': ['string', 'null']},
-                    },
-                },
-            },
-        }
-    ]
-    body = valid_request(tools=tools)
-
-    openai_compatible._apply_jit_request_budget(body, budget)
-
-    assert body['tools'] == tools
-    assert body['max_completion_tokens'] == 2_048
-
-
-def test_jit_chat_route_accepts_tool_schema_through_http_preflight(monkeypatch):
-    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
-    monkeypatch.setenv('OMI_JIT_PROACTIVITY_BUDGET_CONTRACT', 'jit-cloud-qa-v1')
-    tools = [
-        {
-            'type': 'function',
-            'function': {
-                'name': 'search_knowledge',
-                'parameters': {
-                    'type': 'object',
-                    'properties': {
-                        'type': {'type': 'string'},
-                        'query': {'type': ['string', 'null']},
-                    },
-                },
-            },
-        }
-    ]
-    provider = FakeChatCompletionProvider()
-    reservations: list[dict[str, object]] = []
-    settlements: list[dict[str, object]] = []
-
-    async def reserve_jit_attempt(**kwargs):
-        reservations.append(kwargs)
-        return object()
-
-    async def settle_jit_attempt(_reservation, **kwargs):
-        settlements.append(kwargs)
-        return True
-
-    monkeypatch.setattr(gateway_executor, 'reserve_jit_attempt', reserve_jit_attempt)
-    monkeypatch.setattr(gateway_executor, 'settle_jit_attempt', settle_jit_attempt)
-    app.dependency_overrides[dependencies.get_gateway_config] = _tools_enabled_gateway_config
-    app.dependency_overrides[dependencies.get_provider_registry] = lambda: ProviderRegistry({'openai': provider})
-    try:
-        response = TestClient(app).post(
-            '/v1/chat/completions',
-            json=valid_request(tools=tools),
-            headers={
-                **auth_headers(),
-                'x-omi-jit-contract-version': 'jit-cloud-qa-v1',
-                'x-omi-jit-run-id': 'jit-tool-schema-http',
-                'x-omi-jit-max-attempts': '3',
-                'x-omi-jit-max-output-tokens': '2048',
-                'x-omi-jit-max-input-tokens': '32768',
-                'x-omi-jit-max-spend-micro-usd': '50000',
-            },
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    assert len(provider.calls) == 1
-    assert provider.calls[0].request['tools'] == tools
-    assert provider.calls[0].request['max_completion_tokens'] == 2_048
-    assert len(reservations) == 1
-    assert reservations[0]['run_id'] == 'jit-tool-schema-http'
-    assert settlements and settlements[0]['status'] == 'succeeded'
-
-
-def test_jit_budget_preflight_rejects_unpriced_image_or_audio_inputs():
-    budget = JITBudgetHeaders(
-        contract_version='jit-cloud-qa-v1',
-        run_id='jit-run-1',
-        max_attempts=3,
-        max_output_tokens=2_048,
-        max_input_tokens=32_768,
-        max_spend_micro_usd=50_000,
-    )
-    with pytest.raises(openai_compatible.GatewayInvalidRequestError, match='text-only'):
-        openai_compatible._apply_jit_request_budget(
-            valid_request(
-                messages=[
-                    {
-                        'role': 'user',
-                        'content': [{'type': 'input_audio', 'input_audio': {'data': 'AAAA', 'format': 'wav'}}],
-                    }
-                ]
-            ),
-            budget,
-        )
-
-
-def test_jit_budget_header_parser_is_absent_for_normal_chat_and_bounded_for_qa(monkeypatch):
-    monkeypatch.setenv('OMI_JIT_PROACTIVITY_BUDGET_CONTRACT', 'jit-cloud-qa-v1')
-    normal_request = Request({'type': 'http', 'headers': []})
-    assert jit_budget_headers_for(normal_request) is None
-
-    headers = [
-        (b'x-omi-jit-contract-version', b'jit-cloud-qa-v1'),
-        (b'x-omi-jit-run-id', b'jit-run-1'),
-        (b'x-omi-jit-max-attempts', b'3'),
-        (b'x-omi-jit-max-output-tokens', b'2048'),
-        (b'x-omi-jit-max-input-tokens', b'32768'),
-        (b'x-omi-jit-max-spend-micro-usd', b'50000'),
-    ]
-    qa_request = Request({'type': 'http', 'headers': headers})
-    parsed = jit_budget_headers_for(qa_request)
-    assert parsed is not None
-    assert parsed.run_id == 'jit-run-1'
-    assert parsed.max_spend_micro_usd == 50_000
-
-
-def test_jit_budget_header_parser_fails_closed_when_gateway_capability_is_off(monkeypatch):
-    monkeypatch.delenv('OMI_JIT_PROACTIVITY_BUDGET_CONTRACT', raising=False)
-    request = Request(
-        {
-            'type': 'http',
-            'headers': [
-                (b'x-omi-jit-contract-version', b'jit-cloud-qa-v1'),
-                (b'x-omi-jit-run-id', b'jit-run-1'),
-                (b'x-omi-jit-max-attempts', b'3'),
-                (b'x-omi-jit-max-output-tokens', b'2048'),
-                (b'x-omi-jit-max-input-tokens', b'32768'),
-                (b'x-omi-jit-max-spend-micro-usd', b'50000'),
-            ],
-        }
-    )
-    with pytest.raises(ValueError, match='capability is unavailable'):
-        jit_budget_headers_for(request)
-
-
 @pytest.mark.parametrize(
     ('failure_class', 'provider_rejection', 'expected_code'),
     [
@@ -364,6 +249,9 @@ def test_provider_rejection_preserves_exact_terminal_class_and_bounded_member(
 
     assert response.status_code == 400
     assert response.json()['error']['code'] == expected_code
+    # The bounded classifier must survive the wire so backend composition
+    # boundaries can tell request-shape 400s from unreadable attachments.
+    assert response.json()['error']['provider_rejection'] == provider_rejection.value
     assert len(recorded) == 1
     error = recorded[0]['error']
     assert error.failure_class == failure_class
@@ -569,7 +457,9 @@ def test_chat_completions_uses_forwarded_byok_credentials(monkeypatch):
     assert provider.calls[0].credential_mode == 'byok'
 
 
-def test_image_generation_records_gateway_attempt(monkeypatch):
+def test_image_generation_records_gateway_attempt(monkeypatch, caplog):
+    caplog.set_level("INFO", logger="llm_gateway.gateway.metrics")
+
     class FakeImageClient:
         async def post(self, *_args, **_kwargs):
             return httpx.Response(200, json={'created': 1, 'data': [{'url': 'https://example.invalid/image'}]})
@@ -597,6 +487,168 @@ def test_image_generation_records_gateway_attempt(monkeypatch):
     assert trace.attempts[0].usage is not None
     assert trace.attempts[0].usage.unit_type == 'images'
     assert trace.attempts[0].usage.image_count == 2
+
+    terminal = [r.message for r in caplog.records if 'llm_gateway_terminal' in r.message]
+    assert len(terminal) == 1
+    assert 'surface=openai_images_generations' in terminal[0]
+    assert 'outcome=success error_class=none' in terminal[0]
+    assert 'rejection_reason=none upstream_http_status=200' in terminal[0]
+    assert 'upstream_error=' not in terminal[0]
+
+
+@pytest.mark.parametrize(
+    'provider_response,gateway_status,error_class,reason,error_fields',
+    [
+        (
+            httpx.Response(
+                400,
+                json={
+                    'error': {
+                        'type': 'invalid_request_error',
+                        'code': 'unknown_parameter',
+                        'param': 'size',
+                        'message': 'private app description',
+                        'user': 'private user identifier',
+                    }
+                },
+            ),
+            400,
+            'provider_http_400',
+            'unknown_parameter',
+            {'type': 'invalid_request_error', 'code': 'unknown_parameter', 'param': 'size'},
+        ),
+        (
+            httpx.Response(
+                400,
+                json={
+                    'error': {
+                        'type': 'invalid_request_error',
+                        'message': 'Your organization must be verified: private user identifier',
+                    }
+                },
+            ),
+            400,
+            'provider_http_400',
+            'organization_verification_required',
+            {'type': 'invalid_request_error', 'message': 'organization_verification_required'},
+        ),
+        (
+            httpx.Response(
+                500,
+                json={
+                    'error': {
+                        'type': 'server_error',
+                        'code': ['private user identifier'],
+                        'param': 'private app description',
+                    }
+                },
+            ),
+            502,
+            'provider_http_500',
+            'server_error',
+            {'type': 'server_error'},
+        ),
+        (
+            httpx.Response(
+                429,
+                headers={'Retry-After': '17'},
+                json={'error': {'type': 'rate_limit_error', 'code': 'rate_limit_exceeded'}},
+            ),
+            429,
+            'provider_http_429',
+            'rate_limit_exceeded',
+            {'type': 'rate_limit_error', 'code': 'rate_limit_exceeded'},
+        ),
+        (
+            httpx.Response(
+                429, headers={'Retry-After': 'Wed, 02 Dec 2026 00:00:00 GMT'}, text='private app description'
+            ),
+            429,
+            'transport_or_invalid_response',
+            'unknown',
+            {},
+        ),
+        (
+            httpx.Response(400, text='private app description'),
+            502,
+            'transport_or_invalid_response',
+            'unknown',
+            {},
+        ),
+    ],
+)
+def test_image_generation_records_safe_rejections(
+    monkeypatch,
+    caplog,
+    provider_response,
+    gateway_status,
+    error_class,
+    reason,
+    error_fields,
+):
+    class FakeImageClient:
+        async def post(self, url, *, headers, json):
+            assert url == 'https://api.openai.com/v1/images/generations'
+            assert headers['Authorization'] == 'Bearer synthetic-provider-key'
+            assert json['prompt'] == 'private prompt'
+            return provider_response
+
+    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
+    monkeypatch.setenv('OPENAI_API_KEY', 'synthetic-provider-key')
+    traces = []
+    monkeypatch.setattr(openai_compatible, '_get_image_generation_client', FakeImageClient)
+    monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', lambda _context, trace: traces.append(trace))
+    caplog.set_level('INFO', logger='llm_gateway.main')
+
+    response = TestClient(app).post(
+        '/v1/images/generations',
+        headers={**auth_headers(), 'X-Omi-User-Uid': 'private user identifier'},
+        json={'model': 'gpt-image-1', 'prompt': 'private prompt'},
+    )
+
+    assert response.status_code == gateway_status
+    assert response.headers.get('Retry-After') == provider_response.headers.get('Retry-After')
+    assert len(traces) == 1
+    [attempt] = traces[0].attempts
+    assert attempt.error_class == error_class
+    assert attempt.usage_status == UsageStatus.INDETERMINATE
+    [terminal] = [r.message for r in caplog.records if 'llm_gateway_terminal' in r.message]
+    [access] = [r.message for r in caplog.records if 'llm_gateway_access' in r.message]
+    request_id = response.headers['x-omi-request-id']
+    assert f'request_id={request_id} surface=openai_images_generations' in terminal
+    assert f'outcome=error error_class={error_class}' in terminal
+    assert f'rejection_reason={reason} upstream_http_status={provider_response.status_code}' in terminal
+    assert json.loads(terminal.split('upstream_error=', 1)[1]) == error_fields
+    assert f'request_id={request_id} method=POST path=/v1/images/generations status={gateway_status}' in access
+    assert 'private prompt' not in caplog.text
+    assert 'private app description' not in caplog.text
+    assert 'private user identifier' not in caplog.text
+
+
+def test_image_generation_reports_unconfigured_provider(monkeypatch, caplog):
+    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
+    monkeypatch.delenv('OPENAI_API_KEY', raising=False)
+    traces = []
+    monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', lambda _context, trace: traces.append(trace))
+
+    def unexpected_provider():
+        pytest.fail('missing credentials must stop before dispatch')
+
+    monkeypatch.setattr(openai_compatible, '_get_image_generation_client', unexpected_provider)
+    response = TestClient(app).post(
+        '/v1/images/generations',
+        headers=auth_headers(),
+        json={'model': 'gpt-image-1', 'prompt': 'private prompt'},
+    )
+
+    assert response.status_code == 503
+    assert response.json()['error']['code'] == 'invalid_config'
+    assert 'Retry-After' not in response.headers
+    [trace] = traces
+    [attempt] = trace.attempts
+    assert attempt.error_class == 'invalid_config'
+    assert 'outcome=error error_class=invalid_config' in caplog.text
+    assert 'upstream_http_status=none' in caplog.text
 
 
 def test_image_generation_normalizes_auto_defaults_for_estimated_accounting(monkeypatch):
@@ -652,6 +704,7 @@ def test_chat_completions_forwards_action_item_extraction_strict_schema(monkeypa
     action_item_schema = forwarded_schema['$defs']['ExtractedActionItem']
     assert action_item_schema['additionalProperties'] is False
     assert action_item_schema['required'] == [
+        'reminder_intent',
         'description',
         'due_at',
         'capture_kind',
@@ -666,6 +719,7 @@ def test_chat_completions_forwards_action_item_extraction_strict_schema(monkeypa
         'target_task_id',
         'source_segment_ids',
     ]
+    assert {'type': 'null'} in action_item_schema['properties']['reminder_intent']['anyOf']
     assert 'default' not in action_item_schema['properties']['due_at']
 
 
@@ -843,56 +897,6 @@ class TerminalStreamProvider(FakeChatCompletionProvider):
         self.stream_requests.append(request)
         for chunk in self.chunks:
             yield chunk
-
-
-def test_jit_stream_route_binds_authenticated_owner_to_reservation(monkeypatch):
-    monkeypatch.setenv('LLM_GATEWAY_SERVICE_TOKEN', 'shared-secret')
-    monkeypatch.setenv('OMI_JIT_PROACTIVITY_BUDGET_CONTRACT', 'jit-cloud-qa-v1')
-    provider = TerminalStreamProvider(
-        [
-            b'data: {"choices":[{"delta":{"content":"jit"}}]}\n\n',
-            b'data: {"usage":{"prompt_tokens":10,"completion_tokens":4,"total_tokens":14}}\n\n',
-            b'data: [DONE]\n\n',
-        ]
-    )
-    reservations: list[dict[str, object]] = []
-    settlements: list[dict[str, object]] = []
-
-    async def reserve_jit_attempt(**kwargs):
-        reservations.append(kwargs)
-        return object()
-
-    async def settle_jit_attempt(_reservation, **kwargs):
-        settlements.append(kwargs)
-        return True
-
-    monkeypatch.setattr(openai_compatible, 'reserve_jit_attempt', reserve_jit_attempt)
-    monkeypatch.setattr(openai_compatible, 'settle_jit_attempt', settle_jit_attempt)
-    app.dependency_overrides[dependencies.get_gateway_config] = _streaming_enabled_gateway_config
-    app.dependency_overrides[dependencies.get_provider_registry] = lambda: ProviderRegistry({'openai': provider})
-    try:
-        response = TestClient(app).post(
-            '/v1/chat/completions',
-            json=valid_request(stream=True),
-            headers={
-                **auth_headers(),
-                'x-omi-jit-contract-version': 'jit-cloud-qa-v1',
-                'x-omi-jit-run-id': 'jit-owner-route-test',
-                'x-omi-jit-max-attempts': '3',
-                'x-omi-jit-max-output-tokens': '2048',
-                'x-omi-jit-max-input-tokens': '32768',
-                'x-omi-jit-max-spend-micro-usd': '50000',
-            },
-        )
-    finally:
-        app.dependency_overrides.clear()
-
-    assert response.status_code == 200
-    assert response.content.endswith(b'data: [DONE]\n\n')
-    assert len(reservations) == 1
-    assert reservations[0]['owner_uid'] == 'user-123'
-    assert reservations[0]['run_id'] == 'jit-owner-route-test'
-    assert settlements and settlements[0]['status'] == 'succeeded'
 
 
 def test_streaming_success_requires_done_marker_and_records_byok_source(monkeypatch):
@@ -1134,306 +1138,7 @@ async def test_streaming_successful_fallback_is_classified_as_actual_fallback(mo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'chunks',
-    [
-        [
-            b'data: {"id":"jit","choices":[]}',
-            b'\n\ndata: {"id":"jit","choices":[],"usage":{"prompt_tokens":9,"completion_tokens":2,"total_tokens":11}}\n\ndata: [DONE]\n\n',
-        ],
-        [
-            b'data: {"id":"jit","choices":[]}\n\ndata: {"id":"jit","choices":[],"usage":{"prompt_tokens":9,"completion_tokens":2,"total_tokens":11}}\n\ndata: [DONE]\n\n',
-        ],
-    ],
-)
-async def test_jit_stream_receipt_reframes_split_and_coalesced_sse(monkeypatch, chunks):
-    settled: list[dict[str, object]] = []
-
-    async def settle_jit_attempt(_reservation, **kwargs):
-        settled.append(kwargs)
-        return True
-
-    monkeypatch.setattr(openai_compatible, 'settle_jit_attempt', settle_jit_attempt)
-    config = _streaming_enabled_gateway_config()
-    resolved = resolve_chat_completion_route(config, valid_request(stream=True))
-    route = openai_compatible.selected_serving_route(resolved)
-
-    async def remaining_stream():
-        for chunk in chunks[1:]:
-            yield chunk
-
-    context = openai_compatible.AccountingContext.create(
-        request_id='jit-sse-test',
-        caller='backend',
-        user_uid='user-123',
-        feature='chat_agent',
-        api_surface='openai_chat_completions',
-        payer='omi',
-        jit_run_id='jit-sse-run',
-        jit_contract_version='jit-cloud-qa-v1',
-    )
-    prepared = openai_compatible._PreparedStream(
-        first_chunk=chunks[0],
-        stream=remaining_stream(),
-        provider='openai',
-        model=LUNA_MODEL,
-        fallback_used=False,
-        fallback_reason=None,
-        reservation=object(),
-    )
-    stream = openai_compatible._stream_with_terminal_metrics(
-        prepared,
-        resolved_route=resolved,
-        credentials=build_omi_managed_credential_context(ServiceCaller(name='backend')),
-        route=route,
-        started_at=openai_compatible.time_request(),
-        request_id='jit-sse-test',
-        accounting_context=context,
-    )
-
-    output = b''.join([chunk async for chunk in stream])
-    receipt_marker = b'event: omi_jit_receipt\n'
-    assert output.count(receipt_marker) == 1
-    assert output.index(receipt_marker) < output.index(b'data: [DONE]')
-    assert settled and settled[0]['status'] == 'succeeded'
-    assert settled[0]['metadata'] is not None
-
-
-@pytest.mark.asyncio
-async def test_jit_stream_settlement_failure_has_no_success_receipt(monkeypatch):
-    recorded: list[dict[str, object]] = []
-    traces = []
-
-    async def reject_settlement(_reservation, **_kwargs):
-        return False
-
-    monkeypatch.setattr(openai_compatible, 'settle_jit_attempt', reject_settlement)
-    monkeypatch.setattr(openai_compatible, 'observe_route_result', lambda *_args, **kwargs: recorded.append(kwargs))
-    monkeypatch.setattr(openai_compatible, 'schedule_attempt_trace', lambda _context, trace: traces.append(trace))
-    config = _streaming_enabled_gateway_config()
-    resolved = resolve_chat_completion_route(config, valid_request(stream=True))
-    route = openai_compatible.selected_serving_route(resolved)
-
-    async def remaining_stream():
-        yield b'data: [DONE]\n\n'
-
-    context = openai_compatible.AccountingContext.create(
-        request_id='jit-settlement-failure',
-        caller='backend',
-        user_uid='user-123',
-        feature='chat_agent',
-        api_surface='openai_chat_completions',
-        payer='omi',
-        jit_run_id='jit-settlement-failure',
-        jit_contract_version='jit-cloud-qa-v1',
-    )
-    output = b''.join(
-        [
-            chunk
-            async for chunk in openai_compatible._stream_with_terminal_metrics(
-                openai_compatible._PreparedStream(
-                    first_chunk=b'data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":2,"total_tokens":11}}\n\n',
-                    stream=remaining_stream(),
-                    provider='openai',
-                    model=LUNA_MODEL,
-                    fallback_used=False,
-                    fallback_reason=None,
-                    reservation=object(),
-                ),
-                resolved_route=resolved,
-                credentials=build_omi_managed_credential_context(ServiceCaller(name='backend')),
-                route=route,
-                started_at=openai_compatible.time_request(),
-                request_id='jit-settlement-failure',
-                accounting_context=context,
-            )
-        ]
-    )
-
-    assert b'data: [DONE]\n\n' in output
-    assert b'event: omi_jit_receipt\n' not in output
-    assert recorded and recorded[0]['outcome'] == 'error'
-    assert recorded[0]['error_class'] == 'jit_budget_settlement_failed'
-    assert traces and traces[0].attempts[0].usage is not None
-    assert traces[0].attempts[0].usage_status == UsageStatus.INDETERMINATE
-
-
-@pytest.mark.asyncio
-async def test_jit_stream_preserves_multiline_crlf_event_and_split_chunks(monkeypatch):
-    async def accept_settlement(_reservation, **_kwargs):
-        return True
-
-    monkeypatch.setattr(openai_compatible, 'settle_jit_attempt', accept_settlement)
-    config = _streaming_enabled_gateway_config()
-    resolved = resolve_chat_completion_route(config, valid_request(stream=True))
-    route = openai_compatible.selected_serving_route(resolved)
-    context = openai_compatible.AccountingContext.create(
-        request_id='jit-multiline-crlf',
-        caller='backend',
-        user_uid='user-123',
-        feature='chat_agent',
-        api_surface='openai_chat_completions',
-        payer='omi',
-        jit_run_id='jit-multiline-crlf',
-        jit_contract_version='jit-cloud-qa-v1',
-    )
-    raw_chunks = [
-        b'id: event-1\r',
-        b'\ndata: {"choices":[],"usage":{\r',
-        b'\ndata: "prompt_tokens":9,"completion_tokens":2,"total_tokens":11}}\r\n',
-        b': keep-alive\r\n\r\n',
-        b'data: [DONE]\r\n\r\n',
-    ]
-
-    async def remaining_stream():
-        for chunk in raw_chunks[1:]:
-            yield chunk
-
-    output = b''.join(
-        [
-            chunk
-            async for chunk in openai_compatible._stream_with_terminal_metrics(
-                openai_compatible._PreparedStream(
-                    first_chunk=raw_chunks[0],
-                    stream=remaining_stream(),
-                    provider='openai',
-                    model=LUNA_MODEL,
-                    fallback_used=False,
-                    fallback_reason=None,
-                    reservation=object(),
-                ),
-                resolved_route=resolved,
-                credentials=build_omi_managed_credential_context(ServiceCaller(name='backend')),
-                route=route,
-                started_at=openai_compatible.time_request(),
-                request_id='jit-multiline-crlf',
-                accounting_context=context,
-            )
-        ]
-    )
-
-    receipt_marker = b'event: omi_jit_receipt\n'
-    assert output.count(receipt_marker) == 1
-    receipt_start = output.index(receipt_marker)
-    receipt_end = output.index(b'\n\n', receipt_start) + 2
-    assert output[:receipt_start] + output[receipt_end:] == b''.join(raw_chunks)
-    assert receipt_start > output.index(b'id: event-1')
-    assert receipt_start < output.index(b'data: [DONE]')
-
-
-@pytest.mark.asyncio
-async def test_jit_stream_preserves_crlf_and_flushes_unterminated_frame(monkeypatch):
-    async def accept_settlement(_reservation, **_kwargs):
-        return True
-
-    monkeypatch.setattr(openai_compatible, 'settle_jit_attempt', accept_settlement)
-    config = _streaming_enabled_gateway_config()
-    resolved = resolve_chat_completion_route(config, valid_request(stream=True))
-    route = openai_compatible.selected_serving_route(resolved)
-    context = openai_compatible.AccountingContext.create(
-        request_id='jit-crlf',
-        caller='backend',
-        user_uid='user-123',
-        feature='chat_agent',
-        api_surface='openai_chat_completions',
-        payer='omi',
-        jit_run_id='jit-crlf',
-        jit_contract_version='jit-cloud-qa-v1',
-    )
-    raw_chunks = [
-        b'data: {"choices":[{"delta":{"content":"hi"}}]}\r',
-        b'\n\r\n',
-        b'data: [DONE]\r\n\r\n',
-    ]
-
-    async def remaining_stream():
-        for chunk in raw_chunks[1:]:
-            yield chunk
-
-    output = b''.join(
-        [
-            chunk
-            async for chunk in openai_compatible._stream_with_terminal_metrics(
-                openai_compatible._PreparedStream(
-                    first_chunk=raw_chunks[0],
-                    stream=remaining_stream(),
-                    provider='openai',
-                    model=LUNA_MODEL,
-                    fallback_used=False,
-                    fallback_reason=None,
-                    reservation=None,
-                ),
-                resolved_route=resolved,
-                credentials=build_omi_managed_credential_context(ServiceCaller(name='backend')),
-                route=route,
-                started_at=openai_compatible.time_request(),
-                request_id='jit-crlf',
-                accounting_context=context,
-            )
-        ]
-    )
-
-    assert b'data: {"choices":[{"delta":{"content":"hi"}}]}\r\n\r\n' in output
-    assert b'data: [DONE]\r\n\r\n' in output
-
-
-@pytest.mark.asyncio
-async def test_jit_stream_flushes_final_unterminated_data_frame(monkeypatch):
-    recorded: list[dict[str, object]] = []
-
-    async def accept_settlement(_reservation, **_kwargs):
-        return True
-
-    monkeypatch.setattr(openai_compatible, 'settle_jit_attempt', accept_settlement)
-    monkeypatch.setattr(openai_compatible, 'observe_route_result', lambda *_args, **kwargs: recorded.append(kwargs))
-    config = _streaming_enabled_gateway_config()
-    resolved = resolve_chat_completion_route(config, valid_request(stream=True))
-    route = openai_compatible.selected_serving_route(resolved)
-    context = openai_compatible.AccountingContext.create(
-        request_id='jit-unterminated',
-        caller='backend',
-        user_uid='user-123',
-        feature='chat_agent',
-        api_surface='openai_chat_completions',
-        payer='omi',
-        jit_run_id='jit-unterminated',
-        jit_contract_version='jit-cloud-qa-v1',
-    )
-    raw = b'data: {"choices":[{"delta":{"content":"tail"}}]}'
-
-    async def empty_stream():
-        if False:
-            yield b''
-
-    output = b''.join(
-        [
-            chunk
-            async for chunk in openai_compatible._stream_with_terminal_metrics(
-                openai_compatible._PreparedStream(
-                    first_chunk=raw,
-                    stream=empty_stream(),
-                    provider='openai',
-                    model=LUNA_MODEL,
-                    fallback_used=False,
-                    fallback_reason=None,
-                    reservation=None,
-                ),
-                resolved_route=resolved,
-                credentials=build_omi_managed_credential_context(ServiceCaller(name='backend')),
-                route=route,
-                started_at=openai_compatible.time_request(),
-                request_id='jit-unterminated',
-                accounting_context=context,
-            )
-        ]
-    )
-
-    assert raw in output
-    assert recorded and recorded[0]['error_class'] == 'eof_before_terminal_marker'
-
-
-@pytest.mark.asyncio
-async def test_non_jit_stream_returns_provider_chunks_byte_for_byte():
+async def test_normal_stream_returns_provider_chunks_byte_for_byte():
     raw_chunks = [b'data: hello\r', b'\n\r\ndata: [DONE]\r\n\r\n']
 
     async def remaining_stream():

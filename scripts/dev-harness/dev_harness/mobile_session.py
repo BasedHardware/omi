@@ -257,12 +257,41 @@ def _rollback_claims(paths: Sequence[Path]) -> None:
             pass
 
 
+def session_ports(offset: int, env: Mapping[str, str] | None = None) -> dict[str, int]:
+    """Every port a session's stack listens on at ``offset``: the core harness ports plus derived services.
+
+    The derived services (``local-stripe``, offline ``fake-llm``, ``local-stt``, ``voice-embedding``) listen at the backend port plus a
+    fixed step, so they must be claimed like the core ports, or two stacks can collide on them, and forwarded to an
+    Android device (``device_runner`` reverses exactly these), or the hosted checkout page is unreachable there.
+    Which ones start follows the same environment ``_session_env`` gives the session's stack.
+    """
+    from types import SimpleNamespace
+
+    from . import local_finalize, local_stripe, local_stt, local_voice
+
+    source = dict(os.environ if env is None else env)
+    source[config.PORT_OFFSET_ENV] = str(offset)
+    source.setdefault("PROVIDER_MODE", "offline")
+    ports = config.harness_ports_from_env({config.PORT_OFFSET_ENV: str(offset)})
+    backend = SimpleNamespace(backend_port=ports["backend"])
+    if local_stripe.enabled(source):
+        ports["local_stripe"] = local_stripe.port(backend, source)  # type: ignore[arg-type]  # only backend_port is read
+    if config.provider_mode_from_env(source) == "offline":
+        ports["fake_llm"] = ports["backend"] + local_finalize.FAKE_LLM_PORT_OFFSET
+    if local_stt.enabled(source):
+        ports["local_stt"] = local_stt.port(backend, source)  # type: ignore[arg-type]  # only backend_port is read
+    if local_voice.enabled(source):
+        ports["local_voice"] = local_voice.port(backend)  # type: ignore[arg-type]  # only backend_port is read
+    return ports
+
+
 def _claim_port_offset(
     root: Path,
     session_id: str,
     *,
     requested_offset: int | None = None,
     listeners: Callable[[int], tuple[int, ...]] = safety.listening_pids,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[int, dict[str, int]]:
     """Atomically claim an isolated port set, refusing foreign listeners.
 
@@ -289,7 +318,7 @@ def _claim_port_offset(
     refusals: list[str] = []
     for offset in candidates:
         claim_path = ports_dir / f"{offset}.json"
-        ports = config.harness_ports_from_env({config.PORT_OFFSET_ENV: str(offset)})
+        ports = session_ports(offset, env)
         for port in sorted(set(ports.values())):
             try:
                 pids = listeners(port)
@@ -344,7 +373,14 @@ def _claim_port_offset(
     )
 
 
-def _release_port_offset(root: Path, offset: int, session_id: str) -> None:
+def _release_port_offset(
+    root: Path,
+    offset: int,
+    session_id: str,
+    ports: Mapping[str, int] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> None:
+    """Release a session's claims: the ports its lease recorded, else the ports ``session_ports`` derives now."""
     ports_dir = root / PORTS_DIRNAME
     claim_path = ports_dir / f"{offset}.json"
     try:
@@ -357,7 +393,8 @@ def _release_port_offset(root: Path, offset: int, session_id: str) -> None:
         raise SessionError(
             f"port offset {offset} is claimed by session {claim.get('session_id')!r}, not {session_id!r}; refusing"
         )
-    ports = config.harness_ports_from_env({config.PORT_OFFSET_ENV: str(offset)})
+    if ports is None:
+        ports = session_ports(offset, env)
     for port in sorted(set(ports.values())):
         port_path = _port_claim_path(ports_dir, port)
         try:
@@ -478,7 +515,9 @@ def acquire(
         stream.write("")
 
     try:
-        port_offset, ports = _claim_port_offset(root, session_id, requested_offset=offset, listeners=listeners)
+        port_offset, ports = _claim_port_offset(
+            root, session_id, requested_offset=offset, listeners=listeners, env=env
+        )
     except BaseException:
         # A half-acquired session (empty lease file, no port claim) must not
         # poison the name for the next attempt.
@@ -719,7 +758,7 @@ def release(
     check_ownership(lease, allow_dead_owner=True)
     stopper = stop_services or (lambda root, sid, session_env: stop(root, sid, session_env, devices=devices))
     stopper(repo_root, session_id, env)
-    _release_port_offset(root, int(lease["port_offset"]), session_id)
+    _release_port_offset(root, int(lease["port_offset"]), session_id, ports=lease.get("ports"))
     # The session directory carries its own harness sentinel (written at
     # acquire), so the destructive check proves ownership of exactly this dir.
     target = safety.validate_destructive_target(directory, state_root=directory, repo_root=Path(repo_root))
@@ -1079,15 +1118,98 @@ def main(argv: Sequence[str] | None = None) -> int:
     raise AssertionError(f"unhandled command {args.command!r}")
 
 
-def _default_device_runner(command: Sequence[str]) -> tuple[int, str]:
+def _default_device_runner(command: Sequence[str], timeout: float = 180.0) -> tuple[int, str]:
     # Default device-tooling seam (adb / xcrun devicectl): a missing binary is
     # exit 127 + message so doctor/run classify it as a remediable failure —
     # DeviceRunnerError from the tooling shims — instead of a raw traceback.
     try:
-        completed = subprocess.run(list(command), capture_output=True, text=True, check=False, timeout=180)
+        completed = subprocess.run(list(command), capture_output=True, text=True, check=False, timeout=timeout)
     except OSError as exc:
         return 127, f"{command[0]} not available: {exc}"
+    except subprocess.TimeoutExpired:
+        # A pending Xcode first launch (re-armed by Xcode updates; completion
+        # needs admin rights) makes every xcrun devicectl/simctl call spawn a
+        # hanging `xcodebuild -runFirstLaunch` child. Diagnose it instead of
+        # letting the timeout escape as a raw traceback.
+        tool = command[0] if command else ""
+        diagnosis = (
+            f"{tool or 'device tooling'} timed out after {timeout:g}s"
+            " with no diagnosis available. The command never returned; retry, and"
+            " if it persists check the tool's server/daemon state (e.g. for"
+            " Android: adb server, USB connection, SDK tooling)."
+        )
+        if tool == "adb":
+            # Shared marker: device_doctor swaps its default install remedy
+            # for this timeout-specific retry/server guidance.
+            from .device_runner import ADB_TIMEOUT_MARKER
+
+            diagnosis = (
+                f"{ADB_TIMEOUT_MARKER} after {timeout:g}s; adb is installed, so"
+                " retry and check the adb server/USB state"
+                " (`adb kill-server && adb start-server`, cable/port, device"
+                " authorization) instead of reinstalling platform-tools."
+            )
+        if tool == "xcrun":
+            from .device_runner import (
+                XCODE_FIRST_LAUNCH_COMPLETE_MARKER,
+                XCODE_FIRST_LAUNCH_PENDING_MARKER,
+                XCODE_FIRST_LAUNCH_PROBE_TIMEOUT_MARKER,
+            )
+
+            first_launch = "pending"
+            try:
+                probe = subprocess.run(
+                    ["xcodebuild", "-checkFirstLaunchStatus"],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                first_launch = "pending" if probe.returncode != 0 else "complete"
+            except subprocess.TimeoutExpired:
+                # The probe itself hung: xcodebuild ran, so this is Xcode
+                # tooling-stack evidence (shared marker; the doctor's remedy
+                # must be retry/restart, never a fresh install).
+                diagnosis += (
+                    f" {XCODE_FIRST_LAUNCH_PROBE_TIMEOUT_MARKER} after 10s;"
+                    " xcodebuild ran and hung — the applicable step is the same"
+                    " tooling-stack retry/restart as below."
+                )
+                return 124, diagnosis
+            except OSError:
+                first_launch = "unknown"
+            if first_launch == "pending":
+                # Shared marker: device_runner.device_doctor classifies this
+                # diagnosis as operator-action-needed (admin-only work).
+                diagnosis += (
+                    f" {XCODE_FIRST_LAUNCH_PENDING_MARKER}; completing it requires"
+                    " admin rights (operator action):"
+                    " `sudo xcodebuild -runFirstLaunch && sudo xcodebuild -license accept`"
+                    " (or open Xcode.app and finish the prompt)."
+                )
+            elif first_launch == "complete":
+                diagnosis += (
+                    f" {XCODE_FIRST_LAUNCH_COMPLETE_MARKER}; the hang is in the"
+                    " Xcode tooling stack (CoreDevice/devicectl) — retry, and if"
+                    " it persists restart the tooling daemons or the host."
+                )
+            else:
+                diagnosis += (
+                    " Xcode first-launch state could not be probed"
+                    " (`xcodebuild -checkFirstLaunchStatus` failed); run it once"
+                    " manually to check: if it exits non-zero, first launch is"
+                    " pending and completing it requires admin rights (operator"
+                    " action):"
+                    " `sudo xcodebuild -runFirstLaunch && sudo xcodebuild -license accept`."
+                )
+        return 124, diagnosis
     return completed.returncode, (completed.stdout or "") + (completed.stderr or "")
+
+
+def _device_discovery_runner(command: Sequence[str]) -> tuple[int, str]:
+    # Doctor discovery (adb devices / devicectl list) must answer in seconds;
+    # a wedged toolchain should classify fast, not hold the doctor for minutes.
+    return _default_device_runner(command, timeout=25.0)
 
 
 def _dispatch_device(args: argparse.Namespace, repo_root: Path) -> int:
@@ -1102,8 +1224,8 @@ def _dispatch_device(args: argparse.Namespace, repo_root: Path) -> int:
             platforms = args.platform or ["android", "ios"]
             report = device_runner.device_doctor(
                 repo_root,
-                android=device_runner.AndroidTooling(_default_device_runner) if "android" in platforms else None,
-                ios=device_runner.IosTooling(_default_device_runner) if "ios" in platforms else None,
+                android=device_runner.AndroidTooling(_device_discovery_runner) if "android" in platforms else None,
+                ios=device_runner.IosTooling(_device_discovery_runner) if "ios" in platforms else None,
             )
             _emit(report, as_json=args.json)
             statuses = {check["status"] for check in report["checks"]}

@@ -148,7 +148,9 @@ def object_schema_to_ts(schema: dict[str, Any]) -> str:
     properties = schema.get('properties')
     additional = schema.get('additionalProperties')
 
-    if not isinstance(properties, dict):
+    if not isinstance(properties, dict) or not properties:
+        if additional is False:
+            return 'Record<string, never>'
         if isinstance(additional, dict):
             return f'Record<string, {schema_to_ts(additional)}>'
         if additional is True:
@@ -244,7 +246,6 @@ def generate_client_methods(spec: dict[str, Any]) -> str:
         '',
     ]
 
-    method_count = 0
     for path in sorted(paths):
         path_item = paths[path]
         if not isinstance(path_item, dict):
@@ -368,9 +369,7 @@ def generate_client_methods(spec: dict[str, Any]) -> str:
             body_lines.append('')
 
             lines.extend(body_lines)
-            method_count += 1
 
-    lines.append(f'// Total: {method_count} client methods generated.')
     return '\n'.join(lines)
 
 

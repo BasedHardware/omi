@@ -73,8 +73,13 @@ if [ "$#" -eq 0 ]; then
 fi
 
 # WebSocket/provider-seam regressions should fail instead of hanging forever.
-# Override with E2E_PYTEST_TIMEOUT=300s when deliberately debugging a slow run.
-PYTEST_TIMEOUT="${E2E_PYTEST_TIMEOUT:-120s}"
+# This budget covers the whole pytest process: interpreter start + backend
+# import during collection, the test session, pytest's exit path, and C-level
+# interpreter teardown. It must also outlast the worst case where a regression
+# drops relay frames for all 19 listen-to-pusher parametrizations, each waiting
+# its 10s WIRE_WAIT_TIMEOUT_SECONDS deadline before pytest reports the failure
+# summary instead of being SIGTERMed.
+PYTEST_TIMEOUT="${E2E_PYTEST_TIMEOUT:-300s}"
 TIMEOUT_BIN=""
 if command -v timeout >/dev/null 2>&1; then
     TIMEOUT_BIN="$(command -v timeout)"

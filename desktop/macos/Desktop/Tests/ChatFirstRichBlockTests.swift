@@ -60,6 +60,22 @@ final class ChatFirstRichBlockTests: XCTestCase {
     )
   }
 
+  func testOnlyAMissingRecordMakesACardUnavailable() {
+    let gone: [Error] = [
+      APIError.httpError(statusCode: 404), APIError.httpError(statusCode: 410), URLError(.cannotParseResponse),
+    ]
+    let retryable: [Error] = [
+      APIError.httpError(statusCode: 500), APIError.httpError(statusCode: 429), APIError.unauthorized,
+      URLError(.notConnectedToInternet), URLError(.timedOut),
+    ]
+    for error in gone {
+      XCTAssertTrue(ChatFirstConversationLinkPolicy.recordIsGone(error), "\(error)")
+    }
+    for error in retryable {
+      XCTAssertFalse(ChatFirstConversationLinkPolicy.recordIsGone(error), "\(error)")
+    }
+  }
+
   /// The reported failure: an agent's conversation search returns desktop
   /// recordings, and a citation naming one used to route the capture focus,
   /// whose source-scoped archive fetch rejected it — landing the reader on the

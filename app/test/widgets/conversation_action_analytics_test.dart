@@ -1,7 +1,7 @@
-/// Every conversation action records one `Conversation Action` event with only its action and the
-/// surface it came from (David, 2026-09-24: learn which actions earn their place).
+/// Conversation Action taps carry action and surface. Confirmed group deletes add a count.
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -9,18 +9,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversations/conversation_action_analytics.dart';
+import 'package:omi/pages/conversations/conversation_actions.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
-import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+
+import '../helpers/conversation_analytics_adapter.dart';
 
 ServerConversation _conversation(String id) => ServerConversation(
       id: id,
@@ -30,13 +34,13 @@ ServerConversation _conversation(String id) => ServerConversation(
     );
 
 void main() {
-  late _RecordingAdapter adapter;
+  late ConversationAnalyticsAdapter adapter;
 
   setUp(() async {
     AnalyticsManager.resetForTesting();
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
-    adapter = _RecordingAdapter();
+    adapter = ConversationAnalyticsAdapter();
     AnalyticsManager.configure(adapter);
     await AnalyticsManager.init();
   });
@@ -67,6 +71,41 @@ void main() {
       expect(properties.keys.toSet(), {'action', 'surface'});
     }
     expect(events.first, {'action': 'ask_omi', 'surface': 'top_bar'});
+  });
+
+  test('Ask opened carries only the state the conversation was in', () async {
+    ServerConversation of(ConversationStatus status, [ConversationTileState? tile]) => ServerConversation(
+          id: 'c',
+          createdAt: DateTime(2026, 9, 20, 10),
+          structured: Structured('Design review', 'Overview', emoji: '🧠'),
+          status: status,
+          v3: tile == null ? null : ConversationV3Fields(kind: 'conversation', tileState: tile),
+        );
+    const live = ConversationAskOpenedConversationState.live;
+    const finishing = ConversationAskOpenedConversationState.finishing;
+    const finished = ConversationAskOpenedConversationState.finished;
+    // On a v3 account the tile state decides.
+    expect(conversationAskState(of(ConversationStatus.in_progress, ConversationTileState.live), v3: true), live);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.transcribing), v3: true),
+        finishing);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.writing), v3: true), finishing);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.done), v3: true), finished);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.failed), v3: true), finished);
+    // Off v3 a stale tile state is ignored and the conversation's own status decides.
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.live), v3: false), finished);
+    expect(conversationAskState(of(ConversationStatus.in_progress), v3: false), live);
+    expect(conversationAskState(of(ConversationStatus.processing), v3: true), finishing);
+    expect(conversationAskState(of(ConversationStatus.completed), v3: true), finished);
+
+    trackConversationAskOpened(live);
+    await AnalyticsManager.flushPending(force: true);
+    final sent = adapter.events.where((e) => e.$1 == 'Conversation Ask Opened').toList();
+    expect(sent, hasLength(1));
+    expect(
+      Map.fromEntries(
+          sent.single.$2.entries.where((p) => !p.key.startsWith('app_') && p.key != 'platform' && p.key != 'trigger')),
+      {'conversation_state': 'live'},
+    );
   });
 
   group('conversation page', () {
@@ -130,6 +169,40 @@ void main() {
       ]);
       await tester.pumpWidget(const SizedBox());
     });
+    testWidgets('experimental design, iPhone: the overflow opens the hold menu\'s card under the button',
+        (tester) async {
+      ExperimentalDesign.debugOverride = true;
+      addTearDown(() => ExperimentalDesign.debugOverride = null);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      await pumpPage(tester);
+
+      final more = find.byKey(const Key('conversation_more'));
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      final card = find.byKey(const Key('glass_button_menu'));
+      expect(card, findsOneWidget);
+      // Under the button, ending on its right edge; Delete is listed last.
+      expect(tester.getTopLeft(card).dy, greaterThan(tester.getBottomLeft(more).dy));
+      expect(tester.getTopRight(card).dx, tester.getTopRight(more).dx);
+      expect(find.descendant(of: card, matching: find.text('Delete')), findsOneWidget);
+
+      // A tap elsewhere closes it and does nothing.
+      await tester.tapAt(const Offset(5, 400));
+      await tester.pumpAndSettle();
+      expect(card, findsNothing);
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: card, matching: find.text('Rename')));
+      await tester.pumpAndSettle();
+      expect(card, findsNothing);
+      final events = await tester.runAsync(actions);
+      expect(events, [
+        {'action': 'rename', 'surface': 'overflow'},
+      ]);
+      debugDefaultTargetPlatformOverride = null;
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 
   group('conversation row', () {
@@ -171,51 +244,42 @@ void main() {
       ]);
     });
 
+    for (final confirmed in [false, true]) {
+      testWidgets('the selection toolbar records one confirmation only on Delete: $confirmed', (tester) async {
+        await pumpRow(tester, _conversation('a'));
+        provider.conversations.add(_conversation('b'));
+        provider.selectedConversationIds.addAll(['a', 'b']);
+        final result = confirmAndDeleteSelectedConversations(tester.element(find.byType(ConversationListItem)));
+        await tester.pumpAndSettle();
+        expect(await tester.runAsync(adapter.deleteConfirmations), isEmpty);
+        await tester.tap(find.text(confirmed ? 'Delete' : 'Cancel'));
+        await tester.pumpAndSettle();
+        if (confirmed) {
+          await tester.tap(find.text('Undo'));
+          await tester.pumpAndSettle();
+        }
+        await result;
+        expect(
+            await tester.runAsync(adapter.deleteConfirmations),
+            confirmed
+                ? [
+                    {'action': 'delete', 'surface': 'selection_toolbar', 'count': 2}
+                  ]
+                : isEmpty);
+      });
+    }
+
     testWidgets('a swipe to delete records row_swipe', (tester) async {
       await pumpRow(tester, _conversation('b'));
-      await tester.fling(find.byType(Dismissible), const Offset(-600, 0), 2000);
+      await tester.fling(find.byKey(const ValueKey('conversation_card')), const Offset(-600, 0), 2000);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Cancel'));
+      // The confirm is a menu from the row's delete button; a tap outside it cancels.
+      expect(find.text('Delete Conversation'), findsOneWidget);
+      await tester.tapAt(const Offset(10, 400));
       await tester.pumpAndSettle();
       expect(await tester.runAsync(actions), [
         {'action': 'delete', 'surface': 'row_swipe'},
       ]);
     });
   });
-}
-
-class _RecordingAdapter implements AnalyticsAdapter {
-  final events = <(String, Map<String, Object>)>[];
-  bool initialized = false;
-
-  @override
-  bool get isInitialized => initialized;
-
-  @override
-  Future<void> init() async => initialized = true;
-
-  @override
-  void identify({required String userId, Map<String, Object>? userProperties}) {}
-
-  @override
-  void alias({required String newUserId}) {}
-
-  @override
-  void track({required String eventName, Map<String, Object>? properties}) =>
-      events.add((eventName, properties ?? const {}));
-
-  @override
-  void setInteractionContext({String? screenName, required String target}) {}
-
-  @override
-  void registerSuperProperties(Map<String, Object> properties) {}
-
-  @override
-  void enable() {}
-
-  @override
-  void disable() {}
-
-  @override
-  void reset() {}
 }

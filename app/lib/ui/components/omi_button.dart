@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:omi/ui/components/omi_readable_width.dart';
 import 'package:omi/ui/components/omi_spinner.dart';
+import 'package:omi/ui/omi_fresh.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 /// What a button does, which decides how loud it is.
@@ -55,8 +57,10 @@ class OmiButtonColors {
 /// ```
 ///
 /// When [onPressed] returns a [Future], the button shows a spinner and ignores taps until it
-/// completes — also when it throws: the error is reported through [FlutterError.reportError] and
+/// completes — also when it throws: the error is reported through [reportOnPressedError] and
 /// the button becomes tappable again. Pass [isLoading] to drive the spinner from outside.
+/// A handler that must not spin for the whole future (a confirm dialog in front of the button)
+/// should stay synchronous and report detached failures with [reportOnPressedError].
 /// A null [onPressed] disables the button.
 ///
 /// Labels are Title Case verbs ("Save", "Try Again", "Delete Conversation").
@@ -71,10 +75,12 @@ class OmiButton extends StatefulWidget {
     this.leading,
     this.isLoading = false,
     this.expand = false,
+    this.pill = false,
     this.colors,
     this.width,
     this.height,
     this.labelStyle,
+    this.maxLines = 1,
   });
 
   const OmiButton.secondary({
@@ -86,6 +92,8 @@ class OmiButton extends StatefulWidget {
     this.leading,
     this.isLoading = false,
     this.expand = false,
+    this.pill = false,
+    this.maxLines = 1,
   })  : variant = OmiButtonVariant.secondary,
         colors = null,
         width = null,
@@ -101,6 +109,8 @@ class OmiButton extends StatefulWidget {
     this.leading,
     this.isLoading = false,
     this.expand = false,
+    this.pill = false,
+    this.maxLines = 1,
   })  : variant = OmiButtonVariant.destructive,
         colors = null,
         width = null,
@@ -116,6 +126,8 @@ class OmiButton extends StatefulWidget {
     this.leading,
     this.isLoading = false,
     this.expand = false,
+    this.pill = false,
+    this.maxLines = 1,
   })  : variant = OmiButtonVariant.tertiary,
         colors = null,
         width = null,
@@ -132,6 +144,8 @@ class OmiButton extends StatefulWidget {
     this.leading,
     this.isLoading = false,
     this.expand = false,
+    this.pill = false,
+    this.maxLines = 1,
   })  : variant = OmiButtonVariant.toolbar,
         colors = null,
         width = null,
@@ -157,8 +171,11 @@ class OmiButton extends StatefulWidget {
   /// Shows the spinner and ignores taps, independent of [onPressed]'s future.
   final bool isLoading;
 
-  /// Fill the available width.
+  /// Fill the available width, up to [OmiReadableWidth.control].
   final bool expand;
+
+  /// Use the pill radius for a compact action.
+  final bool pill;
 
   /// Legacy colour override; see [OmiButtonColors]. Wins over [variant].
   final OmiButtonColors? colors;
@@ -171,6 +188,22 @@ class OmiButton extends StatefulWidget {
 
   /// Legacy label style. Its colour is ignored; the foreground colour always wins.
   final TextStyle? labelStyle;
+
+  /// Lines before the label ellipsizes; null wraps the full label without truncation.
+  final int? maxLines;
+
+  /// Reports [error] the same way a thrown [onPressed] future is reported.
+  ///
+  /// Use this when the handler must not return that future — a confirm dialog would
+  /// otherwise spin the button until it closes — but the failure must not escape the zone.
+  static void reportOnPressedError(Object error, StackTrace stack, {required String label}) {
+    FlutterError.reportError(FlutterErrorDetails(
+      exception: error,
+      stack: stack,
+      library: 'omi ui',
+      context: ErrorDescription('while running OmiButton "$label" onPressed'),
+    ));
+  }
 
   @override
   State<OmiButton> createState() => _OmiButtonState();
@@ -202,17 +235,45 @@ class _OmiButtonState extends State<OmiButton> {
   }
 
   void _report(Object error, StackTrace stack) {
-    FlutterError.reportError(FlutterErrorDetails(
-      exception: error,
-      stack: stack,
-      library: 'omi ui',
-      context: ErrorDescription('while running OmiButton "${widget.label}" onPressed'),
-    ));
+    OmiButton.reportOnPressedError(error, stack, label: widget.label);
   }
 
-  ({Color background, Color foreground}) _colors(bool enabled) {
+  /// The omi.me look: a pill, black and white ones raised by a gradient and a shadow. Null in today's look, for
+  /// a legacy colour override, and for the variants that stay flat.
+  BoxDecoration? _raised(bool fresh, bool enabled) {
+    if (!fresh || !enabled || widget.colors != null) return null;
+    final compact = widget.size == OmiButtonSize.compact;
+    return switch (widget.variant) {
+      OmiButtonVariant.primary => BoxDecoration(
+          gradient: OmiFresh.primaryFill,
+          borderRadius: OmiRadius.pillAll,
+          boxShadow: compact ? null : OmiFresh.primaryShadow,
+        ),
+      OmiButtonVariant.secondary => BoxDecoration(
+          gradient: OmiFresh.secondaryFill,
+          borderRadius: OmiRadius.pillAll,
+          border: Border.all(color: OmiFresh.hairline),
+          boxShadow: compact ? null : OmiFresh.secondaryShadow,
+        ),
+      _ => null,
+    };
+  }
+
+  ({Color background, Color foreground}) _colors(bool fresh, bool enabled) {
     final override = widget.colors;
     if (override != null) return (background: override.background, foreground: override.foreground);
+    if (fresh) {
+      final tertiary = widget.variant == OmiButtonVariant.tertiary;
+      if (!enabled) {
+        return (background: tertiary ? Colors.transparent : OmiFresh.disabledFill, foreground: OmiFresh.disabledText);
+      }
+      if (widget.variant == OmiButtonVariant.primary) {
+        return (background: Colors.transparent, foreground: OmiPalette.fresh.onAccent);
+      }
+      if (widget.variant == OmiButtonVariant.secondary || tertiary) {
+        return (background: Colors.transparent, foreground: OmiFresh.ink);
+      }
+    }
     if (!enabled) {
       return switch (widget.variant) {
         OmiButtonVariant.tertiary => (background: Colors.transparent, foreground: OmiColors.textDisabled),
@@ -232,14 +293,42 @@ class _OmiButtonState extends State<OmiButton> {
   Widget build(BuildContext context) {
     final compact = widget.size == OmiButtonSize.compact;
     final enabled = widget.onPressed != null;
-    final colors = _colors(enabled);
-    final visualHeight = widget.height ?? (compact ? 36.0 : 48.0);
-    final baseStyle = compact ? OmiType.subhead : OmiType.callout;
-    final textStyle = (widget.labelStyle ?? baseStyle.copyWith(fontWeight: FontWeight.w600)).copyWith(
+    final onFreshPage = OmiFreshScope.of(context);
+    final fresh = onFreshPage || OmiColors.isFresh;
+    final colors = _colors(fresh, enabled);
+    final raised = _raised(fresh, enabled);
+    final large = onFreshPage && !compact;
+    final tertiary = widget.variant == OmiButtonVariant.tertiary;
+    final visualHeight = widget.height ?? (compact ? 36.0 : (large ? (tertiary ? 46.0 : 58.0) : 48.0));
+    final baseStyle = compact
+        ? OmiType.subhead
+        : large
+            ? TextStyle(fontSize: tertiary ? 16 : 17, letterSpacing: -0.1)
+            : OmiType.callout;
+    // A label with no family drops the surrounding face. Keep it so a themed
+    // page, and the widget render harness, draw the words in that face.
+    final ambient = DefaultTextStyle.of(context).style;
+    final textStyle =
+        (widget.labelStyle ?? baseStyle.copyWith(fontWeight: large && tertiary ? FontWeight.w500 : FontWeight.w600))
+            .copyWith(
       color: colors.foreground,
+      fontFamily: widget.labelStyle?.fontFamily ?? ambient.fontFamily,
+      fontFamilyFallback: widget.labelStyle?.fontFamilyFallback ?? ambient.fontFamilyFallback,
     );
 
-    Widget label = Text(widget.label, style: textStyle, maxLines: 1, overflow: TextOverflow.ellipsis);
+    // Large text: "Cancel" beside "Save" was cut to "C…". The label wraps instead, at up to twice its
+    // size so that a word still fits half a small phone.
+    final wraps = widget.maxLines == null || (widget.width == null && isLargeText(context));
+    Widget label = Text(
+      widget.label,
+      style: textStyle,
+      maxLines: wraps ? null : widget.maxLines,
+      overflow: wraps ? TextOverflow.visible : TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2),
+    );
+    // A fixed width ("1.5×" on the player) cannot grow with the text: the label shrinks to it.
+    if (widget.width != null && widget.maxLines == 1) label = FittedBox(fit: BoxFit.scaleDown, child: label);
     if (widget.leading != null || widget.icon != null) {
       final iconSize = compact ? 16.0 : 18.0;
       label = Row(
@@ -266,7 +355,9 @@ class _OmiButtonState extends State<OmiButton> {
     );
 
     // A legacy fixed width owns its own sizing; keep the label from being squeezed by padding.
-    final horizontalPadding = widget.width != null ? OmiSpacing.xs : (compact ? OmiSpacing.md : OmiSpacing.xl);
+    final horizontalPadding = widget.width != null
+        ? OmiSpacing.xs
+        : (compact || (wraps && isLargeText(context)) ? OmiSpacing.md : OmiSpacing.xl);
     Widget button = TextButton(
       onPressed: !enabled ? null : (_loading ? () {} : _handlePressed),
       style: ButtonStyle(
@@ -274,19 +365,33 @@ class _OmiButtonState extends State<OmiButton> {
         foregroundColor: WidgetStatePropertyAll(colors.foreground),
         overlayColor: WidgetStatePropertyAll(colors.foreground.withValues(alpha: 0.12)),
         elevation: const WidgetStatePropertyAll(0),
-        padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: horizontalPadding)),
+        // A label that may wrap keeps space above and below its lines. One line still fits inside the
+        // minimum height, so single-line buttons are unchanged.
+        padding: WidgetStatePropertyAll(EdgeInsets.symmetric(
+          horizontal: horizontalPadding,
+          vertical: wraps ? (compact ? OmiSpacing.xs : OmiSpacing.sm) : 0,
+        )),
         minimumSize: WidgetStatePropertyAll(Size(widget.width ?? visualHeight, visualHeight)),
         fixedSize: widget.width != null ? WidgetStatePropertyAll(Size(widget.width!, visualHeight)) : null,
-        shape: const WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: OmiRadius.mdAll)),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: widget.pill || fresh ? OmiRadius.pillAll : OmiRadius.mdAll),
+        ),
         // A visual under 44pt gets padded out to a 48pt target; a 48pt button needs no padding.
         tapTargetSize: visualHeight < 44 ? MaterialTapTargetSize.padded : MaterialTapTargetSize.shrinkWrap,
         textStyle: WidgetStatePropertyAll(textStyle),
+        // Painted behind the label and the press highlight, at the button's visual size.
+        backgroundBuilder: raised == null
+            ? null
+            : (context, states, child) => DecoratedBox(decoration: raised, child: child ?? const SizedBox.shrink()),
+        // The shadow falls outside the button.
+        splashFactory: raised == null ? null : InkRipple.splashFactory,
       ),
+      clipBehavior: Clip.none,
       child: content,
     );
 
     if (widget.expand) {
-      button = SizedBox(width: double.infinity, child: button);
+      button = OmiReadableWidth(maxWidth: OmiReadableWidth.control, child: button);
     }
     return button;
   }

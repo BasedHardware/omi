@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_updated_title">Omi ir atjaunināta</string>
+    <string name="app_updated_reconnect">Atveriet lietotni, lai atkal izveidotu savienojumu.</string>
+</resources>

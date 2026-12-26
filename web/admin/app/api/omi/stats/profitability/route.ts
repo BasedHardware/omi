@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifyAdmin } from "@/lib/auth";
+import { requireScope } from "@/lib/auth";
 import { withRowLimit } from "@/lib/posthog";
-import { getOptionalStripe } from "@/lib/stripe";
+import { getOptionalStripeRead } from "@/lib/stripe";
 import {
   MRR_STATUSES,
   fetchOmiSubscriptions,
@@ -121,7 +121,7 @@ function cacheKey(
 
 // Legacy-path fallback per-user infra cost, used ONLY when infra costs come
 // back as `estimated` (no billing data). Calibrated against the team's Apr
-// projection ($57K/mo ÷ 30 days ÷ ~10K DAU). In billing mode nothing is filled
+// projection. In billing mode nothing is filled
 // from these: an unmeasurable cost-per-user is reported as null.
 const DEFAULT_DESKTOP_COST = 0.2;
 const DEFAULT_MOBILE_COST = 0.2;
@@ -175,15 +175,15 @@ async function buildUserPlatformMapFromTokens(): Promise<Map<
 > | null> {
   try {
     const db = getDb();
-    const snap = await db
+    const docs = db
       .collectionGroup("fcm_tokens")
       .select("created_at")
-      .get();
+      .stream() as unknown as AsyncIterable<FirebaseFirestore.QueryDocumentSnapshot>;
     const perUser = new Map<
       string,
       { desktop: Date | null; mobile: Date | null }
     >();
-    for (const doc of snap.docs) {
+    for await (const doc of docs) {
       const parentUser = doc.ref.parent.parent;
       if (!parentUser) continue;
       const uid = parentUser.id;
@@ -400,20 +400,16 @@ function mergeUserPlatforms(
     result.set(uid, cur);
   };
 
-  if (tokens) {
-    for (const [uid, dates] of Array.from(tokens.entries())) {
-      if (dates.desktop) addHas(uid, "desktop");
-      if (dates.mobile) addHas(uid, "mobile");
-    }
-  }
-  if (posthogDesktopUids)
-    for (const uid of Array.from(posthogDesktopUids)) addHas(uid, "desktop");
-  if (posthogMobileUids)
-    for (const uid of Array.from(posthogMobileUids)) addHas(uid, "mobile");
+  tokens?.forEach((dates, uid) => {
+    if (dates.desktop) addHas(uid, "desktop");
+    if (dates.mobile) addHas(uid, "mobile");
+  });
+  posthogDesktopUids?.forEach((uid) => addHas(uid, "desktop"));
+  posthogMobileUids?.forEach((uid) => addHas(uid, "mobile"));
 
   // Resolve primary platform: prefer earliest token date when both. Otherwise
   // desktop wins if only desktop signal, mobile wins if only mobile signal.
-  for (const [uid, info] of Array.from(result.entries())) {
+  result.forEach((info, uid) => {
     const tokenDates = tokens?.get(uid);
     if (info.hasDesktop && info.hasMobile) {
       if (tokenDates?.desktop && tokenDates?.mobile) {
@@ -430,21 +426,21 @@ function mergeUserPlatforms(
     } else if (info.hasMobile) {
       info.platform = "mobile";
     }
-    result.set(uid, info);
-  }
+  });
 
   return result;
 }
 
-interface AuthSignup {
-  uid: string;
-  createdAt: Date;
-}
-
-async function listAllAuthSignups(): Promise<AuthSignup[] | null> {
+// Reduce each Auth page after resolving platforms. Keep no user list or sorted copy.
+async function countSignups(platforms: Map<string, UserPlatformInfo>) {
   try {
     const auth = getAdminAuth();
-    const out: AuthSignup[] = [];
+    const totals: Record<Platform, number> = {
+      desktop: 0,
+      mobile: 0,
+      unknown: 0,
+    };
+    const byDay: Record<string, Record<KnownPlatform, number>> = {};
     let pageToken: string | undefined;
     do {
       const page = await auth.listUsers(1000, pageToken);
@@ -453,12 +449,18 @@ async function listAllAuthSignups(): Promise<AuthSignup[] | null> {
         if (!raw) continue;
         const ts = new Date(raw);
         if (Number.isNaN(ts.getTime())) continue;
-        out.push({ uid: user.uid, createdAt: ts });
+        const platform = platforms.get(user.uid)?.platform ?? "unknown";
+        totals[platform]++;
+        if (platform !== "unknown") {
+          const day = formatDate(ts);
+          const row = (byDay[day] ??= { desktop: 0, mobile: 0 });
+          row[platform]++;
+        }
       }
       pageToken = page.pageToken || undefined;
       await new Promise((r) => setImmediate(r));
     } while (pageToken);
-    return out;
+    return { totals, byDay };
   } catch (err) {
     console.error("Firebase Auth listUsers failed:", err);
     return null;
@@ -521,7 +523,7 @@ async function fetchStripeSnapshot(
   days: number,
   userPlatforms: Map<string, UserPlatformInfo>
 ): Promise<StripeSnapshot | null> {
-  const stripe = getOptionalStripe();
+  const stripe = getOptionalStripeRead();
   if (!stripe) return null;
 
   const mrrByPlatform: Record<Platform, number> = {
@@ -619,7 +621,6 @@ export async function computeProfitability(opts: {
 
   const [
     tokensRes,
-    signupsRes,
     desktopUidsRes,
     mobileUidsRes,
     desktopActiveRes,
@@ -627,7 +628,6 @@ export async function computeProfitability(opts: {
     infraRes,
   ] = await Promise.allSettled([
     buildUserPlatformMapFromTokens(),
-    listAllAuthSignups(),
     fetchDesktopUidsFromPostHog(days),
     fetchMobileUidsFromPostHog(days),
     fetchDesktopActivePerDay(days),
@@ -636,7 +636,6 @@ export async function computeProfitability(opts: {
   ]);
 
   const tokens = tokensRes.status === "fulfilled" ? tokensRes.value : null;
-  const signups = signupsRes.status === "fulfilled" ? signupsRes.value : null;
   const desktopUids =
     desktopUidsRes.status === "fulfilled" ? desktopUidsRes.value : null;
   const mobileUids =
@@ -649,12 +648,17 @@ export async function computeProfitability(opts: {
 
   const userPlatforms = mergeUserPlatforms(tokens, desktopUids, mobileUids);
 
-  const stripeRes = await fetchStripeSnapshot(days, userPlatforms).catch(
-    (e) => {
-      console.error("Stripe snapshot threw:", e);
-      return null;
-    }
-  );
+  tokens?.clear();
+  const [signupResult, stripeResult] = await Promise.allSettled([
+    countSignups(userPlatforms),
+    fetchStripeSnapshot(days, userPlatforms),
+  ]);
+  const signups =
+    signupResult.status === "fulfilled" ? signupResult.value : null;
+  const stripeRes =
+    stripeResult.status === "fulfilled" ? stripeResult.value : null;
+  if (stripeResult.status === "rejected")
+    console.error("Stripe snapshot threw:", stripeResult.reason);
 
   if (
     tokens == null &&
@@ -669,46 +673,11 @@ export async function computeProfitability(opts: {
   }
 
   const dateKeys = buildDayKeys(days);
-
-  const signupsByDay: Record<string, { desktop: number; mobile: number }> = {};
-  let totalUsersDesktop = 0;
-  let totalUsersMobile = 0;
-  let totalUsersUnknown = 0;
-  const cumulativeTotals = { desktop: 0, mobile: 0 };
-
-  const sortedSignups = (signups ?? [])
-    .slice()
-    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
-  const windowStartKey = dateKeys[0];
-  for (const { uid, createdAt } of sortedSignups) {
-    const info = userPlatforms.get(uid);
-    const platform = info?.platform ?? "unknown";
-    if (platform === "desktop") {
-      totalUsersDesktop += 1;
-      cumulativeTotals.desktop += 1;
-    } else if (platform === "mobile") {
-      totalUsersMobile += 1;
-      cumulativeTotals.mobile += 1;
-    } else totalUsersUnknown += 1;
-
-    const day = formatDate(
-      new Date(
-        Date.UTC(
-          createdAt.getUTCFullYear(),
-          createdAt.getUTCMonth(),
-          createdAt.getUTCDate()
-        )
-      )
-    );
-    if (day >= windowStartKey && platform !== "unknown") {
-      const bucket = signupsByDay[day] ?? { desktop: 0, mobile: 0 };
-      bucket[platform] += 1;
-      signupsByDay[day] = bucket;
-    }
-  }
-
+  const totalUsersDesktop = signups?.totals.desktop ?? 0;
+  const totalUsersMobile = signups?.totals.mobile ?? 0;
+  const totalUsersUnknown = signups?.totals.unknown ?? 0;
   const users: DailyPoint[] = dateKeys.map((date) => {
-    const row = signupsByDay[date] ?? { desktop: 0, mobile: 0 };
+    const row = signups?.byDay[date] ?? { desktop: 0, mobile: 0 };
     return {
       date,
       desktop: row.desktop,
@@ -718,9 +687,9 @@ export async function computeProfitability(opts: {
   });
 
   let runningDesktop =
-    cumulativeTotals.desktop - users.reduce((s, u) => s + u.desktop, 0);
+    totalUsersDesktop - users.reduce((s, u) => s + u.desktop, 0);
   let runningMobile =
-    cumulativeTotals.mobile - users.reduce((s, u) => s + u.mobile, 0);
+    totalUsersMobile - users.reduce((s, u) => s + u.mobile, 0);
   const cumulativeUsers: DailyPoint[] = users.map((row) => {
     runningDesktop += row.desktop;
     runningMobile += row.mobile;
@@ -977,7 +946,7 @@ export async function computeProfitability(opts: {
 }
 
 export async function GET(request: NextRequest) {
-  const authResult = await verifyAdmin(request);
+  const authResult = await requireScope(request, "finance:read");
   if (authResult instanceof NextResponse) return authResult;
 
   try {
@@ -998,7 +967,7 @@ export async function GET(request: NextRequest) {
       maxAgeMs: MAX_PRECOMPUTED_AGE_MS,
     });
     if (cached) {
-      return NextResponse.json(withFreshness(cached.data, cached.freshAt));
+      return authResult.json(withFreshness(cached.data, cached.freshAt));
     }
 
     // Cold start before the first precompute: compute inline (slow), cache, return.
@@ -1008,10 +977,10 @@ export async function GET(request: NextRequest) {
       mobileCost,
     });
     await setPayload(key, payload);
-    return NextResponse.json(withFreshness(payload, Date.now()));
+    return authResult.json(withFreshness(payload, Date.now()));
   } catch (err: any) {
     console.error("Profitability stats error:", err);
-    return NextResponse.json(
+    return authResult.json(
       { error: err?.message || "Failed to compute profitability metrics" },
       { status: 500 }
     );

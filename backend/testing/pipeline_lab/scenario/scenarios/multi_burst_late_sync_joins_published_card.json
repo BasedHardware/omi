@@ -1,0 +1,175 @@
+{
+  "name": "multi_burst_late_sync_joins_published_card",
+  "description": "Owner-account shape (2026-12-06 02:30-04:28 UTC, one event shown as eight cards), synthetic. Recording B (600-1200 s) is published as a finished card. A device sync then delivers the speech before it in three bursts, each ending 5 s before the earlier one starts: F1 (400-595 s) at 3600 s, F2 (300-395 s) at 4500 s and F3 (100-295 s) at 5400 s. F1 spends the card's first late rewrite; F2 (190 words, under max(100, 25% of the card)) joins without a notes call; F3 brings the words since that rewrite to 580 and earns the second and last one. One card holds all four recordings.",
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "B",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        600,
+        1200
+      ],
+      "transcript_at": 1260,
+      "speech": [
+        {
+          "fill": [
+            600.5,
+            1195
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F1",
+      "origin": "O",
+      "audio": [
+        400,
+        595
+      ],
+      "arrives_at": 3600,
+      "speech": [
+        {
+          "fill": [
+            400.5,
+            594
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2",
+      "origin": "O",
+      "audio": [
+        300,
+        395
+      ],
+      "arrives_at": 4500,
+      "speech": [
+        {
+          "fill": [
+            300.5,
+            394
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F3",
+      "origin": "O",
+      "audio": [
+        100,
+        295
+      ],
+      "arrives_at": 5400,
+      "speech": [
+        {
+          "fill": [
+            100.5,
+            294
+          ],
+          "every": 5,
+          "words": 10,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "at": 3000,
+      "label": "published_before_sync",
+      "conversation_of": "B",
+      "recordings": [
+        "B"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "rewrites": 0
+    },
+    {
+      "at": 4200,
+      "label": "first_burst_rewrites",
+      "conversation_of": "F1",
+      "recordings": [
+        "B",
+        "F1"
+      ],
+      "holders": 1,
+      "rewrites": 1
+    },
+    {
+      "at": 5100,
+      "label": "second_burst_joins_without_notes",
+      "conversation_of": "F2",
+      "recordings": [
+        "B",
+        "F1",
+        "F2"
+      ],
+      "holders": 1,
+      "rewrites": 1
+    },
+    {
+      "label": "third_burst_earns_last_rewrite",
+      "conversation_of": "F3",
+      "recordings": [
+        "B",
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "visible": true,
+      "has_notes": true,
+      "holders": 1,
+      "rewrites": 2,
+      "min_words": 2100
+    },
+    {
+      "no_hidden_with": "F2"
+    },
+    {
+      "no_hidden_with": "F3"
+    }
+  ],
+  "budget": {
+    "reads": 560,
+    "writes": 126,
+    "deletes": 4,
+    "noop_writes": 15,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 14
+    },
+    "note": "Measured 2026-12-09 at the head that added it (511 reads, 114 writes, 3 deletes, 13 no-op, 0 STT, 13 LLM; caps about +10%). Without multi-burst absorption F2 and F3 become cards of their own."
+  }
+}

@@ -84,36 +84,40 @@ class _OmiSearchFieldState extends State<OmiSearchField> {
     const border = OutlineInputBorder(borderRadius: OmiRadius.xlAll, borderSide: BorderSide.none);
     return SizedBox(
       height: 48,
-      child: TextField(
-        controller: _controller,
-        focusNode: widget.focusNode,
-        autofocus: widget.autofocus,
-        onChanged: widget.onChanged,
-        onSubmitted: widget.onSubmitted,
-        onTap: widget.onTap,
-        textInputAction: widget.textInputAction,
-        style: OmiType.subhead,
-        cursorColor: OmiColors.accent,
-        decoration: InputDecoration(
-          hintText: widget.placeholder,
-          hintStyle: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
-          filled: true,
-          fillColor: OmiColors.surface1,
-          border: border,
-          enabledBorder: border,
-          focusedBorder: border,
-          contentPadding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
-          prefixIcon: ExcludeSemantics(child: Icon(Icons.search, color: OmiColors.textTertiary, size: 20)),
-          suffixIcon: _controller.text.isEmpty
-              ? null
-              : OmiIconButton(
-                  icon: const Icon(Icons.close, size: 18),
-                  label: context.l10n.clearSearch,
-                  color: OmiColors.textSecondary,
-                  onPressed: _clear,
-                ),
-        ),
-      ),
+      // The 48pt capsule holds its text up to this scale; past it the text stops growing instead of
+      // clipping, as the system's own search bars do.
+      child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.6,
+          child: TextField(
+            controller: _controller,
+            focusNode: widget.focusNode,
+            autofocus: widget.autofocus,
+            onChanged: widget.onChanged,
+            onSubmitted: widget.onSubmitted,
+            onTap: widget.onTap,
+            textInputAction: widget.textInputAction,
+            style: OmiType.subhead,
+            cursorColor: OmiColors.accent,
+            decoration: InputDecoration(
+              hintText: widget.placeholder,
+              hintStyle: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
+              filled: true,
+              fillColor: OmiColors.surface1,
+              border: border,
+              enabledBorder: border,
+              focusedBorder: border,
+              contentPadding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
+              prefixIcon: ExcludeSemantics(child: Icon(Icons.search, color: OmiColors.textTertiary, size: 20)),
+              suffixIcon: _controller.text.isEmpty
+                  ? null
+                  : OmiIconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      label: context.l10n.clearSearch,
+                      color: OmiColors.textSecondary,
+                      onPressed: _clear,
+                    ),
+            ),
+          )),
     );
   }
 }

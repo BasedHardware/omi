@@ -1,0 +1,13 @@
+{
+  "id": "wal-receipt-recovery",
+  "kind": "question",
+  "owner": "Mobile sync",
+  "events": [
+    "walReceiptRecovery"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "How many exact retries recover audio, how often do overlapping bundles miss eligibility, and how many multipart payload bytes are avoided?",
+  "zero_policy": "A zero is inconclusive until release, consent and ingestion are verified. Counts and avoided audio bytes use the configured ingestion sample weight. Overlap-only counts bundles sharing a file with an unexpired hint; it does not establish server acceptance.",
+  "query": "contracts/analytics/consumers/wal-receipt-recovery.sql",
+  "posthog_query": "SELECT properties.outcome AS outcome, count() AS sampled, sum(100.0 / toFloat(properties.omi_sample_pct)) AS estimated_events, sum(toFloat(properties.bytes_avoided) * 100.0 / toFloat(properties.omi_sample_pct)) AS estimated_bytes_avoided FROM events WHERE event = 'WAL Receipt Recovery' AND properties['$app_namespace'] = '{app_namespace}' AND toString(properties.build_number) = '{build_number}' AND toFloat(properties.omi_sample_pct) > 0 GROUP BY outcome"
+}

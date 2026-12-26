@@ -1,0 +1,12 @@
+# SCA-8387: prod-omi-diarizer-batch scaled to zero. David approved 2026-12-17
+# (SCA-8387 comment 01a28561) after the 24h zero-traffic soak (READBACK 01a28558:
+# 0 /v2/diarization requests over 4 days, 0.000% T4 GPU over 86,044 samples).
+# Stacks last on prod_omi_diarizer_batch_values.yaml in gcp_diarizer.yml.
+# No HPA while at zero: a kept positive-minimum HPA rescales an explicit zero
+# (prod VAD, 2026-11-28). diarizer-batch-pool-v2 autoscales from 0 nodes, so its
+# T4 node drains once the pod is gone.
+# Rollback: drop this overlay from gcp_diarizer.yml and redeploy diarizer-batch;
+# the steady values restore the one-replica HPA floor (burst cap 5).
+replicaCount: 0
+autoscaling:
+  enabled: false

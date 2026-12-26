@@ -204,7 +204,7 @@ abstract class BaseBatchAudioWriter internal constructor(
                     val finalFile = File(partFile.parentFile, partFile.name.removeSuffix(PART_SUFFIX))
                     if (partFile.renameTo(finalFile)) {
                         log(Log.INFO, "finalized ${finalFile.name} ($currentFrames frames, $currentBytes bytes, reason=$reason)")
-                        notifyFinalized(finalFile.name)
+                        onFinalizedLocked(finalFile, reason)
                     } else {
                         log(Log.WARN, "failed to finalize ${partFile.name}")
                     }
@@ -228,6 +228,8 @@ abstract class BaseBatchAudioWriter internal constructor(
         onClosedLocked()
     }
 
+    protected open fun onFinalizedLocked(file: File, reason: String) = notifyFinalized(file.name)
+
     /** Hook for subclasses to reset their gap/session tracking when a file closes. */
     protected open fun onClosedLocked() {}
 
@@ -241,7 +243,7 @@ abstract class BaseBatchAudioWriter internal constructor(
     private fun recoverStalePartFiles(dir: File) {
         try {
             val parts = dir.listFiles { f ->
-                f.isFile && f.name.startsWith(recoveryPrefix) && f.name.endsWith(".bin$PART_SUFFIX")
+                f.isFile && (f.name.startsWith(recoveryPrefix) || (recoveryPrefix == "audio_omibatch_" && f.name.startsWith("audio_omibatchoverflow_"))) && f.name.endsWith(".bin$PART_SUFFIX")
             } ?: return
             for (p in parts) {
                 val completeBytes = try {
