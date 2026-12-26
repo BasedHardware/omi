@@ -10,6 +10,7 @@ import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 /// Whose a value is. Everything not listed below is the account's and leaves with it.
@@ -27,6 +28,8 @@ const _kept = <String, _Owner>{
   'deviceSupportsMultiFileSync': _Owner.pendant,
   'deviceOnboardingCompleted': _Owner.pendant,
   'lastKnownFirmwareVersion': _Owner.pendant,
+  // Filed by pendant: the release that one refused to install.
+  FirmwareUpdateHold.storageKey: _Owner.pendant,
   'doubleTapAction': _Owner.pendant,
   'omiButtonActionsEnabled': _Owner.pendant,
   'companionAssociationPrompted': _Owner.phone,
@@ -55,6 +58,8 @@ const _handlesTheHardware = {
   'lib/backend/schema/bt_device/bt_device.dart',
   'lib/core/app_shell.dart',
   'lib/pages/capture/accessory_connect_panel.dart',
+  // Asks only whether the Watch it lets go of is the saved device.
+  'lib/pages/capture/apple_watch_connect.dart',
   'lib/pages/conversations/widgets/sync_details_sheet.dart',
   'lib/pages/home/widgets/battery_info_widget.dart',
   // Shows only while pendantOfflineSince is set, which only the account's own pendant sets.
