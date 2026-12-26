@@ -303,7 +303,7 @@ def _save_piece(save: 'Save', piece: dict) -> str:
         return 'no_retained_text'
     if not piece['audio_uri']:
         return 'staged_missing'
-    parts = _parts(retained, piece['segments'])
+    parts = save.parts_of(retained, piece['segments'])
     item = _Piece(
         segment_id=key,
         owner_id=save.uid,
@@ -371,6 +371,9 @@ class Save:
 
     def lines_of(self, row: dict) -> list[dict]:
         return _segments(self.uid, row)
+
+    def parts_of(self, retained: list[dict], segments: int) -> list[tuple[float, float]] | None:
+        return _parts(retained, segments)
 
     def target_now(self) -> tuple[str, str, dict | None]:
         return _target(self.client, self.uid, self.session, self.origin)

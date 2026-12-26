@@ -8,7 +8,7 @@ import pytest
 
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
 from database.transcript_pointer import TranscriptBlobAbsent, TranscriptShredded
-from tests.unit.test_audio_resend import SECOND, _deleted, _sound, phone  # noqa: F401
+from tests.unit.test_audio_resend import SECOND, _deleted, _segment, _sound, phone  # noqa: F401
 from tests.unit.test_go_session_audio import CID, START, UID, world  # noqa: F401
 from utils.batch_pipeline import go_session_audio, resent_audio
 from utils.other import storage
@@ -120,6 +120,30 @@ def test_words_erased_behind_a_pointer_take_their_sound_along(phone, monkeypatch
     phone.world.bucket.after = lambda *_args: erased.append(True)
     assert phone.send() == 'later' and phone.asked == 1
     assert phone.world.stored == {} and phone.world.projected == []
+
+
+@pytest.mark.parametrize(
+    'lines, stored',
+    [
+        ([(1, 5), (4, 8)], {1: 7}),
+        ([(4, 8), (1, 5)], {1: 7}),  # A transcript need not be in the order of time.
+        ([(1, 8), (3, 4), (7, 9)], {1: 8}),
+        ([(1, 5), (5, 8)], {1: 7}),
+        ([(1, 5), (6, 8)], {1: 4, 6: 2}),  # What lies between two lines may be a deleted one, so it is not stored.
+    ],
+)
+def test_people_who_talk_at_once_keep_all_their_words(phone, lines, stored):
+    first, second = phone.pieces
+    phone.world.row['transcript_segments'] = [
+        *(_segment(first['key'], f'line-{number}', *line) for number, line in enumerate(lines)),
+        _segment(second['key'], 'after', 16, 17),
+    ]
+    for window in phone.pages[0]['windows'].values():
+        for piece in window['pieces']:
+            piece['segments'] = 99  # More than are left: only the lines that are left are stored.
+    assert phone.send() == 'stored' and phone.asked == 0
+    kept = {float(at) - START: seconds for at, (seconds, _) in phone.world.stored.items()}
+    assert kept == {**stored, 16: 1} and set(phone.world.states.values()) == {'saved'}
 
 
 def _chunk(name, metadata):

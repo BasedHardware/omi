@@ -267,6 +267,20 @@ class _ResentSave(go_session_audio.Save):
             self._unpacked = stored, super().lines_of(row)
         return self._unpacked[1]
 
+    def parts_of(self, retained: list[dict], segments: int) -> list[tuple[float, float]] | None:
+        """Lines of people who talk at once overlap. They become one part: ``store`` would take the second line for other
+        sound at the same time and leave it out."""
+        parts = super().parts_of(retained, segments)
+        if parts is None:
+            return None
+        joined: list[tuple[float, float]] = []
+        for start, end in sorted(parts):
+            if joined and start <= joined[-1][1]:
+                joined[-1] = joined[-1][0], max(end, joined[-1][1])
+            else:
+                joined.append((start, end))
+        return joined
+
     def policy(self) -> tuple[str | None, str]:
         """Asked before and after every write. ``sync_off`` has the save erase what it wrote since it asked last: those
         objects only, by their generation. Cloud sync that went off and on again shows only in the version: to this list

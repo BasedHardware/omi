@@ -22,7 +22,8 @@
   twice for every upload and around every write. They get an empty list, and an upload is answered `later` with nothing
   stored. If cloud sync goes off, or off and on again, while pieces are written, what was just written is erased. A
   piece can be stored in parts; the account and the recording are read before each of them, and the transcript is
-  unpacked again only when it changed. Under a new hold nothing is erased, and the answer is `later`.
+  unpacked again only when it changed. Under a new hold nothing is erased, and the answer is `later`. Lines that
+  overlap, because people talked at once, are stored as one part.
 - **A recording that changes while it is saved:** deleted, cut, hidden, merged, its cloud sync off or a line gone:
   nothing more is written and the answer is `later`. What was written since the last look is erased at once, those
   objects only, by their generation (`Save.check_owner`). While another deletion of the owner's runs, it tries again for
