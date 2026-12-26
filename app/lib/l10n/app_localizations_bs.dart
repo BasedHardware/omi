@@ -17870,6 +17870,21 @@ class AppLocalizationsBs extends AppLocalizations {
   String get playRestoreUnavailableTitle => 'Vraćanje nije završeno';
 
   @override
+  String get summaryReadingTranscript => 'Čitanje prepisa…';
+
+  @override
+  String get summaryGeneratingTitle => 'Generisanje naslova…';
+
+  @override
+  String get summarySafeToLeave => 'Radi u pozadini · možete sigurno izaći';
+
+  @override
+  String get summaryStageTranscriptReady => 'Prepis je spreman';
+
+  @override
+  String get summaryStageTitleAndActionItems => 'Naslov i zadaci';
+
+  @override
   String get freePlanPhoneOnlyDesc =>
       'Vaš besplatni plan radi transkripciju na vašem telefonu. Nadogradite za transkripciju u oblaku.';
 

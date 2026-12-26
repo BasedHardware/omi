@@ -464,6 +464,16 @@ func TestQuarantineReads(t *testing.T) {
 			if res := f.detail("donor", poll); res.Code != http.StatusNotFound {
 				t.Errorf("bridge: %d", res.Code)
 			}
+			// Python looks at the row the app asked for and at the survivor, not at a donor between them.
+			f.capture("target", listNow.Add(-time.Hour), map[string]any{"source": "omi", "recording": false})
+			f.capture("between", listNow.Add(-time.Hour), map[string]any{key: value, "deleted": true, "sync_merged_into": "target"})
+			f.capture("first", listNow.Add(-time.Hour), map[string]any{"deleted": true, "sync_merged_into": "between"})
+			if res := f.detail("first", poll); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"id":"target"`) {
+				t.Errorf("bridge past a quarantined donor: %d %.200s", res.Code, res.Body)
+			}
+			if res := f.detail("between", poll); res.Code != http.StatusNotFound {
+				t.Errorf("quarantined donor asked for: %d", res.Code)
+			}
 		})
 	}
 }
