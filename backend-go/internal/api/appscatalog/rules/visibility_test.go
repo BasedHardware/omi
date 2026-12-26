@@ -76,7 +76,7 @@ func TestDecideListsByTheSurfaceRule(t *testing.T) {
 	}
 }
 
-func TestDecideDetailAnswersNotFoundForbiddenOrListed(t *testing.T) {
+func TestDecideDetailAnswersNotFoundOrListed(t *testing.T) {
 	t.Parallel()
 	tester := rules.Viewer{UID: other, Tester: true}
 	cases := []struct {
@@ -91,7 +91,7 @@ func TestDecideDetailAnswersNotFoundForbiddenOrListed(t *testing.T) {
 		{"another user's private app does not exist for a guesser", privateApp(), rules.Viewer{UID: other}, rules.NotFound},
 		{"an approved private app does not exist for a guesser", rules.Facts{Owner: owner, Approved: true, Private: true}, rules.Viewer{UID: other}, rules.NotFound},
 		{"an unapproved public app does not exist for another user", rules.Facts{Owner: owner}, rules.Viewer{UID: other}, rules.NotFound},
-		{"a tester is refused an approved private app", rules.Facts{Owner: owner, Approved: true, Private: true}, tester, rules.Forbidden},
+		{"a tester is refused an approved private app", rules.Facts{Owner: owner, Approved: true, Private: true}, tester, rules.NotFound},
 		{"a tester does not find an unapproved private app", privateApp(), tester, rules.NotFound},
 		{"a private MCP connection does not exist even for a tester", rules.Facts{Owner: owner, Approved: true, Private: true, MCP: true}, tester, rules.NotFound},
 		{"an unapproved MCP connection does not exist for another user", rules.Facts{Owner: owner, MCP: true}, rules.Viewer{UID: other}, rules.NotFound},

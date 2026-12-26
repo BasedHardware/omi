@@ -78,41 +78,19 @@ func uuid() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-// Integration reads, merges or deletes one owner's integration.
-func (s Store) Integration(key string, patch Doc, remove bool) (Doc, error) {
+// SaveGrant merges a provider callback into an existing connection.
+func (s Store) SaveGrant(key string, patch Doc) error {
 	if !docstore.ValidSegment(key) {
-		return nil, errors.New("bad integration")
+		return errors.New("bad integration")
 	}
-	root := "users/" + s.UID
-	path := root + "/integrations/" + key
-	var result Doc
-	err := s.run(func(tx Tx) error {
+	path := "users/" + s.UID + "/integrations/" + key
+	return s.run(func(tx Tx) error {
 		d, err := tx.Get(path)
 		if err != nil {
 			return err
 		}
-		result = d
-		if remove {
-			if d == nil {
-				return nil
-			}
-			return tx.Delete(path)
-		}
-		if patch != nil {
-			return tx.Merge(path, s.integrationFields(d, patch))
-		}
-		result = Doc{"connected": d["connected"] == true, "granted_scopes": list(d["granted_scopes"])}
-		if key == "google_calendar" {
-			user, e := tx.Get(root)
-			if e != nil {
-				return e
-			}
-			selection := valueOrZero[Doc](user["google_calendar_read_selections"])
-			result["read_selection_configured"] = len(selection) > 0
-		}
-		return nil
+		return tx.Merge(path, s.integrationFields(d, patch))
 	})
-	return result, err
 }
 
 // State is consumed exactly once even when the callback names the wrong provider.

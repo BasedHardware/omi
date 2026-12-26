@@ -210,7 +210,10 @@ func (f *fixture) VerifyFirebase(_ context.Context, _ apix.Call, token string) (
 func (f *fixture) App(_ context.Context, _ apix.Call, _, id string) (App, bool, error) {
 	return App{Name: "Test", External: true, Home: "https://safe.example/home", SetupURL: "https://safe.example/status"}, id == "app", nil
 }
-func (f *fixture) Enable(_ context.Context, _ apix.Call, uid, id string) error {
+func (f *fixture) HasPaid(context.Context, apix.Call, string, string) (bool, error) {
+	return false, nil
+}
+func (f *fixture) Enable(_ context.Context, _ apix.Call, uid, id string, _ App) error {
 	if uid != f.uid || id != "app" {
 		return errors.New("wrong account")
 	}

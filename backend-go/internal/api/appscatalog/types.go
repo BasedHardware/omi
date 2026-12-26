@@ -53,6 +53,7 @@ type App struct {
 
 // Detail is the part of an app that list views and the shared cache leave out.
 type Detail struct {
+	GeneratedPersona                                bool
 	Email, MemoryPrompt, ChatPrompt, PersonaPrompt  *string
 	Twitter                                         map[string]any
 	PaymentProductID, PaymentPriceID, PaymentLinkID *string
@@ -136,12 +137,6 @@ type TesterGrant struct {
 	Is bool
 	// Apps are the ids it names.
 	Apps []string
-}
-
-// Usage is a public app's usage counters.
-type Usage struct {
-	MoneyMade float64
-	Count     int64
 }
 
 // Config is the unit's configuration, read once by the mount file.

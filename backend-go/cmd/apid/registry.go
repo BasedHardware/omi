@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"os"
@@ -38,6 +39,9 @@ func requiresRedis(name string) bool {
 	switch name {
 	// One unit per line, so units added on separate branches touch separate lines.
 	case "account-reads",
+		"app-oauth",
+		"app-personas",
+		"app-thumbnails",
 		"chat-sessions",
 		"conversations",
 		"desktop-prompts",
@@ -46,6 +50,8 @@ func requiresRedis(name string) bool {
 		"entity-pages",
 		"folders",
 		"insights",
+		"integration-writes",
+		"integrations",
 		"mcp-metadata",
 		"memories",
 		"review",
@@ -152,6 +158,59 @@ func (b *batch) usageQuota() (apix.Unit, error) {
 	return userstail.UsageQuotaUnit(usagequotastore.New(b.docs, clock.System{}), refused.Inc)
 }
 
+func (b *batch) catalogStore() *appsstore.Store {
+	if b.appCatalog == nil {
+		b.appCatalog = appsstore.New(b.docs, b.redis, clock.System{})
+	}
+	return b.appCatalog
+}
+
+func (b *batch) appRemoval() (apix.Unit, error) {
+	return appscatalog.RemovalUnit(b.catalogStore()), nil
+}
+
+func (b *batch) appPending() (apix.Unit, error) {
+	return appscatalog.PendingUnit(b.catalogStore()), nil
+}
+func (b *batch) appSummary() (apix.Unit, error) {
+	return appscatalog.SummaryUnit(b.catalogStore()), nil
+}
+
+func (b *batch) appInstalls() (apix.Unit, error) {
+	cfg, err := appscatalog.ConfigFrom(appscatalog.Env{Reviewers: os.Getenv("MARKETPLACE_APP_REVIEWERS"), PluginTransport: os.Getenv("OMI_PLUGIN_TRANSPORT_JSON")})
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	events, err := appsstore.InstallEvents(b.metrics)
+	if err != nil {
+		return apix.Unit{}, err
+	}
+	return appscatalog.InstallUnit(appsstore.New(b.docs, b.redis, clock.System{}), cfg, appsstore.SetupTransport(appsstore.PublicTransport()), events), nil
+}
+
+func (b *batch) appReauthorize() (apix.Unit, error) {
+	return appscatalog.ReauthorizeUnit(appsstore.New(b.docs, b.redis, clock.System{}), appsstore.MetadataClient{Transport: appsstore.PublicTransport()}, rand.Read), nil
+}
+
+func (b *batch) appKeys() (apix.Unit, error) {
+	return appscatalog.KeyUnit(appsstore.New(b.docs, b.redis, clock.System{}), clock.System{}, rand.Read), nil
+}
+
+func (b *batch) appOAuth() (apix.Unit, error) {
+	store := appsstore.New(b.docs, nil, clock.System{})
+	env := func(k string) string {
+		if v, ok := os.LookupEnv(k); ok {
+			return v
+		}
+		return "None"
+	}
+	return appscatalog.AuthorizeUnit(store, store, appscatalog.FirebaseWeb{APIKey: env("FIREBASE_API_KEY"), Domain: env("FIREBASE_AUTH_DOMAIN"), Project: env("FIREBASE_PROJECT_ID")}), nil
+}
+
+func (b *batch) appPersonas() (apix.Unit, error) {
+	return appscatalog.PersonaUnit(appsstore.New(b.docs, nil, clock.System{})), nil
+}
+
 func (b *batch) catalog() (apix.Unit, error) {
 	cfg, err := appscatalog.ConfigFrom(appscatalog.Env{
 		Reviewers: os.Getenv("MARKETPLACE_APP_REVIEWERS"), ThumbnailBucket: os.Getenv("BUCKET_APP_THUMBNAILS"),
@@ -161,7 +220,10 @@ func (b *batch) catalog() (apix.Unit, error) {
 	if err != nil {
 		return apix.Unit{}, err
 	}
-	store := appsstore.New(b.docs, b.redis, clock.System{})
+	store := b.catalogStore()
+	if b.redis != nil {
+		b.loops = append(b.loops, store.WatchInvalidations)
+	}
 	return appscatalog.Unit(appscatalog.Ports{Catalog: store, Viewer: store, Signals: store, Creators: store, Config: cfg}), nil
 }
 

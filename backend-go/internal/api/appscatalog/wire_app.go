@@ -1,6 +1,8 @@
 package appscatalog
 
 import (
+	"strings"
+
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
@@ -186,13 +188,24 @@ func chatTools(tools []ChatTool) []chatToolWire {
 	return out
 }
 
+func (v view) integration() *integrationWire {
+	out := integration(v.app.Integration)
+	if !v.author && out != nil {
+		if text(out.WebhookURL) != "" {
+			out.WebhookURL = new(string)
+		}
+		out.MCPServerURL = nil
+	}
+	return out
+}
+
 func base(v view) baseWire {
 	app := v.app
 	wire := baseWire{
 		ID: app.ID, Name: app.Name, UID: app.Owner, Private: app.Private, Approved: app.Approved, Status: app.Status,
 		Category: app.Category, Author: app.Author, Description: app.Description, Image: app.Image,
 		Capabilities: app.Capabilities, Username: app.Username, ConnectedAccounts: app.ConnectedAccounts,
-		ExternalIntegration: integration(app.Integration), RatingAvg: float(v.ratingAvg()),
+		ExternalIntegration: v.integration(), RatingAvg: float(v.ratingAvg()),
 		RatingCount: v.ratingCount(), Enabled: v.isEnabled(), TriggerWorkflowMemories: app.TriggerWorkflowMemories,
 		Installs: v.installs, Score: float(app.Score), CreatedAt: stamp(app.CreatedAt), IsPaid: app.IsPaid,
 		Price: float(app.Price), PaymentPlan: app.PaymentPlan, PaymentLink: app.PaymentLink,
@@ -200,6 +213,9 @@ func base(v view) baseWire {
 		IsInfluencer: app.IsInfluencer, IsPopular: app.IsPopular, Official: app.Official,
 		ChatTools: chatTools(app.ChatTools), SourceCodeURL: app.SourceCodeURL, Disabled: app.Disabled,
 		DisabledReason: app.DisabledReason, DisabledAt: app.DisabledAt, DisabledError: app.DisabledError,
+	}
+	if !v.author {
+		wire.DisabledError = nil
 	}
 	if app.Notification != nil {
 		wire.ProactiveNotification = &notificationWire{Scopes: app.Notification.Scopes}
@@ -215,7 +231,7 @@ func catalogItems(views []view) []itemWire {
 			ID: app.ID, Name: app.Name, Description: app.Description, Image: app.Image, Category: app.Category,
 			Author: app.Author, Capabilities: app.Capabilities, Approved: app.Approved, Status: app.Status,
 			Private: app.Private, Installs: v.installs, RatingAvg: float(v.ratingAvg()), RatingCount: v.ratingCount(),
-			ExternalIntegration: integration(app.Integration), IsPaid: app.IsPaid, Price: float(app.Price),
+			ExternalIntegration: v.integration(), IsPaid: app.IsPaid, Price: float(app.Price),
 			Enabled: v.isEnabled(),
 		})
 	}
@@ -242,18 +258,24 @@ func encodeReviews(list []rules.Review) apix.Output { return apix.Output{Body: r
 func encodeDetail(d appDetail) apix.Output {
 	app := d.view.app
 	wire := detailWire{
-		baseWire: base(d.view), Email: app.Detail.Email, MemoryPrompt: app.Detail.MemoryPrompt,
+		baseWire: base(d.view), MemoryPrompt: app.Detail.MemoryPrompt,
 		ChatPrompt: app.Detail.ChatPrompt, PersonaPrompt: app.Detail.PersonaPrompt, Twitter: app.Detail.Twitter,
-		Reviews: reviews(d.reviews), PaymentProductID: app.Detail.PaymentProductID,
-		PaymentPriceID: app.Detail.PaymentPriceID, PaymentLinkID: app.Detail.PaymentLinkID,
+		Reviews: reviews(d.reviews),
+	}
+	if !d.view.author {
+		wire.MemoryPrompt = nil
+		if strings.Contains(text(wire.ChatPrompt), generatedPromptMark) {
+			wire.ChatPrompt = nil
+		}
+		if text(wire.PersonaPrompt) != "" && app.Detail.GeneratedPersona {
+			prompt := "You are " + app.Name + " AI, a persona created by " + app.Name + ". Be friendly and brief. You have no facts about " + app.Name + " yet: say so when asked, and never make any up."
+			wire.PersonaPrompt = &prompt
+		}
 	}
 	wire.PaymentLink, wire.IsUserPaid, wire.ThumbnailURLs = d.link, &d.paid, d.thumbnails
 	if d.userReview != nil {
 		own := review(*d.userReview)
 		wire.UserReview = &own
-	}
-	if d.usage != nil {
-		wire.MoneyMade, wire.UsageCount = float(&d.usage.MoneyMade), &d.usage.Count
 	}
 	return apix.Output{Body: wire}
 }

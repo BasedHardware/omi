@@ -36,6 +36,188 @@
       ],
       "routes": []
     },
+    "app-installs": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/database/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/apps.py",
+        "backend/database/redis_db.py",
+        "backend/utils/product_metrics.py",
+        "backend/utils/journey_metrics_contract.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-keys": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/database/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/apps.py",
+        "backend/database/redis_db.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-notification": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/database/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/apps.py",
+        "backend/database/redis_db.py",
+        "backend/routers/integration.py",
+        "backend/utils/app_account_access.py",
+        "backend/utils/notification_dispatch.py",
+        "backend/utils/notifications.py",
+        "backend/models/notification_message.py",
+        "backend/database/notifications.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-oauth": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/oauth.py",
+        "backend/models/app.py",
+        "backend/database/apps.py",
+        "backend/templates/oauth_authenticate.html",
+        "backend/templates/_oauth_shared_styles.html"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-pending": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/database/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/apps.py",
+        "backend/database/redis_db.py",
+        "backend/utils/admin_key.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-reauthorize": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/database/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/apps.py",
+        "backend/database/redis_db.py",
+        "backend/utils/mcp_client.py",
+        "backend/utils/http_client.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-removal": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/database/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/apps.py",
+        "backend/database/redis_db.py",
+        "backend/database/apps_catalog_cache.py",
+        "backend/database/redis_pubsub.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-reviews": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/database/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/apps.py",
+        "backend/database/redis_db.py",
+        "backend/utils/notifications.py",
+        "backend/database/auth.py",
+        "backend/database/notifications.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-summary": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/utils/admin_key.py",
+        "backend/database/redis_db.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-tasks": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/database/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/apps.py",
+        "backend/database/redis_db.py",
+        "backend/routers/integration.py",
+        "backend/utils/app_account_access.py",
+        "backend/models/integrations.py",
+        "backend/database/action_items.py",
+        "backend/database/conversation_markers.py",
+        "backend/utils/action_item_visibility.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-thumbnails": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/utils/multipart.py",
+        "backend/utils/other/storage.py",
+        "backend/utils/other/endpoints.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "app-token": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/database/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/apps.py",
+        "backend/database/redis_db.py",
+        "backend/routers/oauth.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
     "auto-model": {
       "kind": "http",
       "python_sources": [
@@ -490,6 +672,59 @@
         "backend/utils/admin_key.py",
         "backend/utils/other/endpoints.py"
       ]
+    },
+    "integration-callback": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/integrations.py",
+        "backend/database/users.py",
+        "backend/database/google_calendar_preferences.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/integrations_registry.py",
+        "backend/utils/retrieval/tools/google_utils.py",
+        "backend/templates/oauth_callback.html"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "integration-state": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/integrations.py",
+        "backend/database/users.py",
+        "backend/database/google_calendar_preferences.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/integrations_registry.py",
+        "backend/utils/retrieval/tools/google_utils.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "integration-url": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/integrations.py",
+        "backend/database/users.py",
+        "backend/database/google_calendar_preferences.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/integrations_registry.py",
+        "backend/utils/retrieval/tools/google_utils.py"
+      ],
+      "routes": [],
+      "rules": []
+    },
+    "marketplace": {
+      "kind": "http",
+      "python_sources": [
+        "backend/routers/apps.py",
+        "backend/models/app.py",
+        "backend/models/persona_sources.py",
+        "backend/database/apps.py",
+        "backend/utils/other/endpoints.py",
+        "backend/utils/apps.py"
+      ],
+      "routes": [],
+      "rules": []
     },
     "messaging-links": {
       "kind": "http",

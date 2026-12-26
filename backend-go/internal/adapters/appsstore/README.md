@@ -3,8 +3,9 @@
 Implements `appscatalog.Catalog`, `Viewer`, `Signals` and `Creators`. Store names are
 Python's: `plugins_data`, `testers`, `account_deletions`, the Redis keys
 `cache:public_approved_apps:v3:zlib`, `cache:<base64 popular name>`, `plugins:{id}:installs`, `plugins:{id}:reviews`,
-`users:{uid}:enabled_plugins`, `users:{uid}:paid_apps:{id}`, `apps:{id}:money_made`,
-`apps:{id}:usage_count`. Only catalog and usage cache entries are written.
+`users:{uid}:enabled_plugins`, `users:{uid}:paid_apps:{id}`. The read paths populate catalog and review caches.
+The write units also maintain membership sets, install counts, app projections,
+reviews, keys, summary selections and OAuth state.
 
 The catalog is not tenant data. Lists are read with `docstore.Store.ScanGlobal`, projected
 to the list fields, a page of 500 at a time, and one app with `Store.ReadGlobal`; neither can
@@ -23,10 +24,20 @@ through `Store.FencedRead`.
 | The tester document is read inside the viewer's deletion fence. | `TestTesterReadsTheViewersGrantInsideTheDeletionFence` |
 | Detail reads the full document; an id list is queried thirty ids at a time. | `TestByIDReadsTheFullDocumentAndByIDsChunksItsQuery` |
 | Per-user Redis reads are keyed by the call's tenant. | `TestViewerRedisReadsAreKeyedByTheTenant` |
-| Install counters are floored at zero, reviews keep their stored order, missing or zero usage counters are refreshed. | `TestSignalsReadCountersReviewsAndCachedUsage`, `TestUsageRefreshesOnlyMissingCounters` |
+| Install counters are floored at zero and reviews keep their stored order. | `TestSignalsReadCountersAndReviews` |
 | A creator's deletion marker is remembered for thirty seconds; a restored account is not deleting. | `TestDeletingRemembersAMarkerForItsLifetimeAndTreatsRestoredAsNotDeleting` |
 | The routes serve over the real stores. | `TestRoutesServeTheCatalogOverTheRealStores` |
 
 Tests that use the shared catalog cache keys or count Firestore reads open the bench with
 `openSerial` and do not call `t.Parallel`: the keys are fixed names, and the Firestore SDK
 runs the store's read counter only when the emulator variable is unset.
+
+## Cross-process invalidation
+
+The apid catalog subscribes to cache_invalidation. Approved-list events
+clear the compressed and legacy Redis keys before evicting the process
+snapshot. Popular events drop the process copy after the writer deletes the
+shared key. The snapshot TTL bounds the age of a missed local eviction when
+the shared key is gone. TestCatalogEvictsOnPythonInvalidation in cmd/apidreplay
+warms both lists, changes Firestore and publishes Python's recorded events
+from a second connection. The Redis principal needs PUBLISH and SUBSCRIBE.

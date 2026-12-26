@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/firebaseauth"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/supportadminstore"
 	"github.com/BasedHardware/omi/backend-go/internal/api/supportadmin"
@@ -63,7 +64,7 @@ func (b *batch) configureAuth(auth apix.Authenticators, project string, names []
 			return err
 		}
 	}
-	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = registryAdmin{admin}, admin
+	auth[apix.AuthAdminKey], auth[apix.AuthAdminKeyUID] = appsstore.AdminAuth{Admin: registryAdmin{admin}}, admin
 	if slices.Contains(names, "fair-use") {
 		auth[apix.AuthAdminKey] = supportadminstore.FairUseAdmin{Authenticator: auth[apix.AuthAdminKey]}
 	}

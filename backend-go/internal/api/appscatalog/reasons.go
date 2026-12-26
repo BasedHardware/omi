@@ -8,26 +8,24 @@ import (
 
 // The statuses the unit answers with. A family may not import net/http.
 const (
-	statusForbidden = 403
-	statusNotFound  = 404
-	statusInternal  = 500
+	statusNotFound = 404
+	statusInternal = 500
 )
 
 // The reasons this unit emits besides the shell's own. A reason is the closed label of a
 // response for metrics and logs; it is never on the wire.
 const (
 	ReasonAppNotFound         apix.Reason = "app_not_found"
-	ReasonAppForbidden        apix.Reason = "app_forbidden"
 	ReasonCacheUnavailable    apix.Reason = "catalog_cache_unavailable"
 	ReasonCountersUnavailable apix.Reason = "counters_unavailable"
-	ReasonReviewMalformed     apix.Reason = "review_malformed"
+	ReasonRecordMalformed     apix.Reason = "app_record_malformed"
 )
 
 // Reasons lists every reason the unit declares, each once.
 func Reasons() []apix.Reason {
 	return []apix.Reason{
-		ReasonAppNotFound, ReasonAppForbidden, ReasonCacheUnavailable, ReasonCountersUnavailable,
-		ReasonReviewMalformed,
+		ReasonAppNotFound, ReasonCacheUnavailable, ReasonCountersUnavailable,
+		ReasonRecordMalformed,
 	}
 }
 

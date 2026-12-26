@@ -1,7 +1,6 @@
 package integrations_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/integrations"
@@ -25,16 +24,5 @@ func TestCalendarOnboardingStates(t *testing.T) {
 			got.NeedsReconnect != (c.want == "needs_reconnect") || (got.ReauthReason != nil) != c.reauth {
 			t.Errorf("onboarding = %+v, want %s", got, c.want)
 		}
-	}
-}
-
-func TestLockedPreviewKeepsCompleteCodePoints(t *testing.T) {
-	t.Parallel()
-	short := strings.Repeat("界", 70)
-	if result := integrations.Preview(short); result != short {
-		t.Errorf("exact-length preview = %q", result)
-	}
-	if result := integrations.Preview(short + "界"); result != short+"..." {
-		t.Errorf("truncated preview = %q", result)
 	}
 }

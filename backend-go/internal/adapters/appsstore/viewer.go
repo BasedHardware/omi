@@ -9,7 +9,7 @@ import (
 )
 
 // tenant returns the live call's tenant. A viewer read is never keyed by anything else.
-func tenant(call apix.Call) (string, error) {
+func tenant(call docstore.Live) (string, error) {
 	if err := call.Err(); err != nil {
 		return "", err
 	}
@@ -74,6 +74,9 @@ func (s *Store) ownApps(ctx context.Context, uid string, filters ...docstore.Fil
 
 // Tester reads the viewer's tester document inside the viewer's deletion fence.
 func (s *Store) Tester(ctx context.Context, call apix.Call) (appscatalog.TesterGrant, error) {
+	return s.tester(ctx, call)
+}
+func (s *Store) tester(ctx context.Context, call docstore.Live) (appscatalog.TesterGrant, error) {
 	uid, err := tenant(call)
 	if err != nil {
 		return appscatalog.TesterGrant{}, err
@@ -101,6 +104,9 @@ func (s *Store) Tester(ctx context.Context, call apix.Call) (appscatalog.TesterG
 
 // Paid reports whether the viewer holds the paid app.
 func (s *Store) Paid(ctx context.Context, call apix.Call, appID string) (bool, error) {
+	return s.paid(ctx, call, appID)
+}
+func (s *Store) paid(ctx context.Context, call docstore.Live, appID string) (bool, error) {
 	uid, err := tenant(call)
 	if err != nil {
 		return false, err

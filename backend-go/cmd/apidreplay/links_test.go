@@ -16,7 +16,7 @@ func TestMessagingLinks(t *testing.T) {
 	records := pythonRecords(t)
 	replay(t, "testdata/messaging-links", func(t *testing.T, e env) apix.Unit {
 		t.Helper()
-		store, err := integrationsstore.New(e.Docs, e.Redis)
+		store, err := integrationsstore.New(e.Docs)
 		if err != nil {
 			t.Fatal(err)
 		}

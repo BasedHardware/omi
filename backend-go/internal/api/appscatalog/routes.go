@@ -27,6 +27,10 @@ func (s *Service) Routes() []apix.Route {
 	cachedUser, cachedPublic := policy(true, apix.EffectReadWithCache), policy(false, apix.EffectReadWithCache)
 	userLinks := policy(true, apix.EffectReadWithCache, headerPlatform, headerBuild)
 	publicLinks := policy(false, apix.EffectReadWithCache, headerPlatform, headerBuild)
+	cachedPublic.OptionalFirebaseAudience = true
+	publicLinks.OptionalFirebaseAudience = true
+	reviews := public
+	reviews.OptionalFirebaseAudience = true
 	deprecated := public
 	deprecated.Deprecated = true
 	get := func(pattern string, p apix.Policy, handle apix.HandlerFunc) apix.Route {
@@ -42,7 +46,7 @@ func (s *Service) Routes() []apix.Route {
 		get("/v1/apps/popular", userLinks, apix.Typed(decodeClient, s.popular, encodeList)),
 		get("/v1/apps/{app_id}", userLinks, apix.Typed(decodeDetail, s.detail, encodeDetail)),
 		get("/v1/app-categories", public, apix.Typed(decodeNothing, fixed(Categories), encodeOptions)),
-		get("/v1/apps/{app_id}/reviews", public, apix.Typed(decodeAppID, s.Reviews, encodeReviews)),
+		get("/v1/apps/{app_id}/reviews", reviews, apix.Typed(decodeAppID, s.Reviews, encodeReviews)),
 		get("/v1/app/proactive-notification-scopes", public, apix.Typed(decodeNothing, fixed(NotificationScopes), encodeOptions)),
 		get("/v1/app-capabilities", public, apix.Typed(decodeNothing, fixed(capabilities), encodeCapabilities)),
 		get("/v1/app/payment-plans", deprecated, apix.Typed(decodeNothing, fixed(paymentPlans), encodeOptions)),

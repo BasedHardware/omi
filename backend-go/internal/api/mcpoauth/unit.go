@@ -26,7 +26,7 @@ type Credentials interface {
 
 // Connections handles tenant settings and one-use exchanges.
 type Connections interface {
-	Integration(string, object, bool) (object, error)
+	SaveGrant(string, object) error
 	State(string, bool) (string, string, error)
 	Consume(string, string, bool) (string, string, error)
 	Consent(string, string, string, string, []string) (string, error)
@@ -58,15 +58,16 @@ type OutboundWebhookSender interface {
 
 // App holds the verified app configuration and authorization decisions.
 type App struct {
-	Name, Home, SetupURL                              string
-	External, PrivateDenied, PaymentRequired, Enabled bool
+	Name, Home, SetupURL, Owner, PaidAppID    string
+	External, PrivateDenied, Enabled, Private bool
 }
 
 // Accounts verifies identity and enforces deletion and entitlement checks.
 type Accounts interface {
 	VerifyFirebase(context.Context, apix.Call, string) (string, error)
 	App(context.Context, apix.Call, string, string) (App, bool, error)
-	Enable(context.Context, apix.Call, string, string) error
+	HasPaid(context.Context, apix.Call, string, string) (bool, error)
+	Enable(context.Context, apix.Call, string, string, App) error
 }
 
 // Product owns canonical writes, memory grants, locked previews and transcript
@@ -149,7 +150,7 @@ func (r *routes) add(method, path string, auth []apix.AuthClass, surface apix.Su
 	if method == "POST" || method == "PUT" {
 		policy.MaxBodyBytes = 1 << 20
 	}
-	if path == "/token" {
+	if path == "/token" || path == "/v1/oauth/token" {
 		policy.Headers = []string{"Content-Type"}
 	}
 	if surface == apix.SurfaceMCP && auth[0] == apix.AuthMCPKey {
@@ -211,8 +212,7 @@ func Unit(p Ports) apix.Unit {
 	r.discovery(p)
 	r.data(p)
 	r.add("GET", "/v2/integrations/{app_key}/callback", public(), apix.SurfaceOAuth, apix.DomainCredentials, write, p.callback)
-	r.add("GET", "/v1/oauth/authorize", public(), apix.SurfaceOAuth, apix.DomainAuth, read, p.appAuthorize)
-	r.add("POST", "/v1/oauth/token", []apix.AuthClass{apix.AuthSignedToken}, apix.SurfaceOAuth, apix.DomainAuth, write, p.appToken)
+	r = append(r, AppTokenUnit(p.Accounts, p.Webhooks).Routes...)
 	r.add("POST", "/token", public(), apix.SurfaceOAuth, apix.DomainAuth, write, p.token)
 	r.add("GET", "/authorize", public(), apix.SurfaceOAuth, apix.DomainAuth, read, p.authorize(false))
 	r.add("POST", "/authorize", public(), apix.SurfaceOAuth, apix.DomainAuth, write, p.authorize(true))
@@ -227,8 +227,6 @@ func (r *routes) management(p Ports) {
 	add("GET", "/v1/mcp/oauth/grants", read, p.grants)
 	add("DELETE", "/v1/mcp/oauth/grants/{grant_id}", write, p.revoke)
 	const base = "/v1/integrations/{app_key}"
-	add("PUT", base, write, p.connect)
-	add("DELETE", base, write, p.disconnect)
 	add("GET", base+"/oauth-url", write, p.oauthURL)
 }
 func constant(o output) handler {

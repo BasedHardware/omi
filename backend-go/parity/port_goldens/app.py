@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import uuid as _uuid
+import zlib
 from collections import Counter
 from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
@@ -356,7 +357,11 @@ def _redis_state(fake_redis) -> dict[str, Any]:
         key = raw.decode('utf-8')
         kind = fake_redis.type(raw).decode('utf-8')
         if kind == 'string':
-            value: Any = fake_redis.get(raw).decode('utf-8')
+            payload = fake_redis.get(raw)
+            if key == 'cache:public_approved_apps:v3:zlib' and payload.startswith(b'omi-zlib-json:1:'):
+                value: Any = {'$zlib_json': json.loads(zlib.decompress(payload.removeprefix(b'omi-zlib-json:1:')))}
+            else:
+                value = payload.decode('utf-8')
         elif kind == 'set':
             value = sorted(member.decode('utf-8') for member in fake_redis.smembers(raw))
         elif kind == 'hash':
@@ -632,6 +637,106 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                 from .inbox import wake_stream
 
                 stream = stack.enter_context(wake_stream(given))
+            if unit in ('app-notification', 'app-reviews'):
+                from utils import notifications
+
+                if unit == 'app-reviews':
+                    from database import auth as directory
+
+                    record = SimpleNamespace(
+                        uid='uid-test-w1', email=None, email_verified=False, phone_number=None,
+                        display_name='Test', photo_url=None, disabled=False
+                    )
+                    stack.enter_context(patch.object(directory, '_firebase_get_user', return_value=record))
+
+                def local_send(messages):
+                    replies = []
+                    for message in messages:
+                        payload = json.dumps({'message': json.loads(str(message))}).encode()
+                        status, _ = stub.answer('POST', '/v1/projects/demo-parity/messages:send', payload)
+                        replies.append(SimpleNamespace(success=status == 200))
+                    return SimpleNamespace(responses=replies)
+
+                stack.enter_context(patch.object(notifications, '_send_messages', local_send))
+                stack.enter_context(patch('uuid.uuid4', return_value=parity_id(7, 0)))
+            if unit == 'app-removal':
+                from database.cache import get_pubsub_manager
+
+                publisher = get_pubsub_manager().redis_client
+                publish = publisher.publish
+                invalidations = []
+
+                def observe_publish(channel, payload):
+                    invalidations.append({'channel': channel, 'payload': json.loads(payload)})
+                    return publish(channel, payload)
+
+                stack.enter_context(patch.object(publisher, 'publish', observe_publish))
+            if unit == 'app-reauthorize':
+                from utils import http_client
+
+                async def local_metadata(url):
+                    assert url.startswith('http://mcp.test/')
+                    return [(url.replace('http://mcp.test', stub.url), {'headers': {}, 'extensions': {}})]
+
+                stack.enter_context(patch.object(http_client, 'safe_request_targets_async', local_metadata))
+                stack.enter_context(patch('secrets.token_urlsafe', lambda size: 'A' * ((size * 8 + 5) // 6)))
+            if unit == 'integration-callback':
+                from utils.integrations_registry import INTEGRATION_PROVIDERS
+
+                oauth = INTEGRATION_PROVIDERS['google_calendar']['oauth']
+                stack.enter_context(patch.dict(oauth, token_endpoint=stub.url + '/token'))
+            if unit == 'integration-url':
+                stack.enter_context(patch('secrets.token_urlsafe', return_value='A' * 43))
+            if unit == 'app-keys' and when['method'] == 'POST':
+                from routers import apps
+
+                stack.enter_context(patch.object(apps, 'ULID', return_value='01KDYAK3830000000000000000'))
+                stack.enter_context(patch('secrets.token_hex', lambda size: bytes(range(size)).hex()))
+            if unit == 'app-thumbnails':
+                from google.auth.credentials import AnonymousCredentials
+                from google.cloud.storage.client import Client as StorageClient
+                from routers import apps
+                from utils.other import storage
+
+                host = 'http://127.0.0.1:19199'
+                stack.enter_context(patch.dict(os.environ, STORAGE_EMULATOR_HOST=host))
+                gcs = StorageClient(project='demo-app-thumbnail', credentials=AnonymousCredentials())
+                assert gcs._connection.API_BASE_URL == host
+                bucket = gcs.bucket('demo-app-thumbnails')
+                thumbnail = '01KDYAK383000000000000000' + '0123456789A'[given['id_seed']]
+                blob = bucket.blob(thumbnail + '.jpg')
+                if blob.exists():
+                    blob.delete()
+                stack.enter_context(patch.object(storage, 'storage_client', gcs))
+                stack.enter_context(patch.object(storage, 'app_thumbnails_bucket', bucket.name))
+                stack.enter_context(patch.object(apps, 'ULID', return_value=thumbnail))
+                size = 10 * 1024 * 1024
+                request['content'] = request['content'].replace(b'<exact>', b'x' * size).replace(b'<over>', b'x' * (size + 1))
+            if unit == 'app-token':
+                from routers import oauth
+
+                def verify_fixture(token):
+                    if token == 'invalid':
+                        raise oauth.firebase_admin.auth.InvalidIdTokenError('test')
+                    if token != 'verified':
+                        raise ValueError('test')
+                    return {'uid': 'uid-test-w1'}
+
+                stack.enter_context(patch.object(oauth.firebase_admin.auth, 'verify_id_token', verify_fixture))
+                if given.get('providers'):
+                    def local_status(url):
+                        assert url.startswith('http://setup.test/')
+                        return url.replace('http://setup.test', stub.url), {'headers': {}, 'extensions': {}}
+
+                    stack.enter_context(patch.object(oauth, 'safe_request_target', local_status))
+            if unit == 'app-installs' and given.get('providers'):
+                from routers import apps
+
+                def local_setup(url):
+                    assert url.startswith('http://setup.test/')
+                    return [(url.replace('http://setup.test', stub.url), {'headers': {}, 'extensions': {}})]
+
+                stack.enter_context(patch.object(apps, 'safe_request_targets', local_setup))
             if unit == 'auto-model':
                 from routers import auto_model
 
@@ -690,16 +795,56 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
 
     hits: list[str] = []
     window = (min(seeded, started), finished)
+    body = _response_body(response)
+    if unit == 'app-pending' and response.status_code == 200:
+        from database.apps import db
+
+        for item in body:
+            if 'review_version' in item:
+                snapshot = db.collection('plugins_data').document(item['id']).get()
+                if item['review_version'] != snapshot.update_time.rfc3339():
+                    errors.append('expected the stored submission version')
+                item['review_version'] = '<update_time>'
     then = {
         'status': response.status_code,
         'headers': _response_headers(response),
-        'body': _mask_server_time(_response_body(response), window, hits, '/body'),
+        'body': _mask_server_time(body, window, hits, '/body'),
         'firestore_after': _mask_server_time(changed_documents(before, after), window, hits, '/firestore_after'),
         'effects': stub.calls,
         'cost': {**cost.summary(), 'llm_calls': stub.llm_calls(), 'llm_prompt_bytes': stub.prompt_bytes},
     }
     if unit == 'entity-pages':
         reveal_offers(then['firestore_after'])
+    if unit == 'app-thumbnails':
+        then['thumbnail'] = None
+        if blob.exists():
+            blob.reload()
+            then['thumbnail'] = {
+                'sha256': hashlib.sha256(blob.download_as_bytes()).hexdigest(),
+                'type': blob.content_type,
+                'cache': blob.cache_control,
+            }
+            blob.delete()
+    if unit == 'app-installs':
+        from utils.product_metrics import OMI_PRODUCT_EVENT_TOTAL
+
+        then['events'] = [
+            {**sample.labels, 'count': int(sample.value)}
+            for metric in OMI_PRODUCT_EVENT_TOTAL.collect()
+            for sample in metric.samples
+            if sample.name == 'omi_product_event_total' and sample.labels.get('event') == 'app_enabled'
+        ]
+    if unit == 'app-removal':
+        then['invalidations'] = invalidations
+    if unit == 'integration-callback':
+        then['body'] = {'$html_sha256': hashlib.sha256(response.content).hexdigest()}
+    if unit == 'app-oauth' and response.status_code == 200:
+        token = response.cookies['omi_oauth_csrf']
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43}', token) or response.text.count(token) != 1:
+            errors.append('unexpected OAuth form token')
+        html = response.text.replace(token, '<csrf>').replace(project, '<project>')
+        then['headers']['set-cookie'] = then['headers']['set-cookie'].replace(token, '<csrf>')
+        then['body'] = {'$html_sha256': hashlib.sha256(html.encode()).hexdigest()}
     for field, value in emitted.items():
         if value is not None:
             then[field] = _mask_server_time(value, window, hits, '/' + field)

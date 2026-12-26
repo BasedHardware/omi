@@ -20,7 +20,7 @@ func (s *Store) jobs(ctx context.Context, call apix.Call, limit int) ([]integrat
 	}
 	// The deletion marker's read-write transaction brackets the root-collection
 	// query, which has no Tx.ScanChildren equivalent. The callback performs no writes.
-	err := s.transactRead(ctx, call, s.docs.Fenced, func(_ *docstore.Tx) error {
+	err := s.transact(ctx, call, s.docs.Fenced, func(_ *docstore.Tx) error {
 		rows, err := pages(scan, limit, func(page docstore.GroupScan) ([]docstore.ScanRow, error) {
 			return s.docs.ScanCollection(ctx, page)
 		})

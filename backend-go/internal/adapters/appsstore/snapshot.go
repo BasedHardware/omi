@@ -23,12 +23,13 @@ type slotSpec struct {
 // reload is done once and the requests that arrive meanwhile wait for it. Published maps
 // and slices are never changed: a reload replaces them.
 type slot struct {
-	spec     slotSpec
-	gate     chan struct{}
-	loadedAt time.Time
-	apps     []appscatalog.App
-	installs map[string]int64
-	ratings  map[string]appscatalog.Rating
+	spec      slotSpec
+	gate      chan struct{}
+	loadedAt  time.Time
+	apps      []appscatalog.App
+	reviewIDs []string
+	installs  map[string]int64
+	ratings   map[string]appscatalog.Rating
 }
 
 func newSlot(spec slotSpec) *slot { return &slot{spec: spec, gate: make(chan struct{}, 1)} }
@@ -62,7 +63,7 @@ func (s *Store) serve(ctx context.Context, call apix.Call, sl *slot, withReviews
 		}
 	}
 	if withReviews && sl.ratings == nil {
-		ratings, err := s.ratings(ctx, sl.apps)
+		ratings, err := s.ratings(ctx, sl.reviewIDs)
 		if err != nil {
 			return appscatalog.Snapshot{}, err
 		}
@@ -92,15 +93,17 @@ func (s *Store) reload(ctx context.Context, sl *slot, now time.Time) error {
 		s.publish(ctx, sl.spec, records)
 	}
 	apps := build(records)
-	ids := make([]string, 0, len(apps))
-	for _, app := range apps {
-		ids = append(ids, app.ID)
+	ids := make([]string, 0, len(records))
+	for _, row := range records {
+		if id, ok := row["id"].(string); ok && id != "" {
+			ids = append(ids, id)
+		}
 	}
 	installs, err := s.installs(ctx, ids)
 	if err != nil {
 		return err
 	}
-	sl.apps, sl.installs, sl.ratings, sl.loadedAt = apps, installs, nil, now
+	sl.apps, sl.reviewIDs, sl.installs, sl.ratings, sl.loadedAt = apps, ids, installs, nil, now
 	return nil
 }
 
@@ -190,11 +193,7 @@ func build(records []map[string]any) []appscatalog.App {
 }
 
 // ratings reads the review aggregate of every app.
-func (s *Store) ratings(ctx context.Context, apps []appscatalog.App) (map[string]appscatalog.Rating, error) {
-	ids := make([]string, 0, len(apps))
-	for _, app := range apps {
-		ids = append(ids, app.ID)
-	}
+func (s *Store) ratings(ctx context.Context, ids []string) (map[string]appscatalog.Rating, error) {
 	reviews, err := s.reviews(ctx, ids)
 	if err != nil {
 		return nil, err

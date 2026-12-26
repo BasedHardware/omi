@@ -30,6 +30,7 @@
 {"method":"GET","path":"/v1/apps/fixture"}
 {"method":"GET","path":"/v1/apps/fixture/reviews"}
 {"method":"GET","path":"/v1/apps/popular"}
+{"method":"GET","path":"/v1/apps/public/unapproved"}
 {"method":"GET","path":"/v1/apps/tester/check"}
 {"method":"GET","path":"/v1/candidates"}
 {"method":"GET","path":"/v1/candidates/control"}
@@ -68,6 +69,7 @@
 {"method":"GET","path":"/v1/mcp/keys/scopes"}
 {"method":"GET","path":"/v1/mcp/sse"}
 {"method":"GET","path":"/v1/mcp/voice-inbox/guide"}
+{"method":"GET","path":"/v1/oauth/authorize","query":{"app_id":"fixture"}}
 {"method":"GET","path":"/v1/proactivity/feed"}
 {"method":"GET","path":"/v1/review/changes"}
 {"method":"GET","path":"/v1/review/open-loops"}
@@ -77,6 +79,7 @@
 {"method":"GET","path":"/v1/speaker-tag-prompts/ignored-voices"}
 {"method":"GET","path":"/v1/staged-tasks"}
 {"method":"GET","path":"/v1/static-map"}
+{"method":"GET","path":"/v1/summary-app-ids"}
 {"method":"GET","path":"/v1/task-integrations"}
 {"method":"GET","path":"/v1/task-integrations/default"}
 {"method":"GET","path":"/v1/telemetry/client/aggregates"}
@@ -125,6 +128,7 @@
 {"method":"GET","path":"/v2/firmware/latest"}
 {"method":"GET","path":"/v2/firmware/stable"}
 {"method":"GET","path":"/v2/firmware/version"}
+{"method":"GET","path":"/v2/integrations/fixture/tasks","query":{"uid":"fixture"}}
 {"method":"GET","path":"/v2/messages"}
 {"method":"GET","path":"/v2/messages/shared/fixture"}
 {"method":"GET","path":"/v2/sync-local-files/bp_go_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}

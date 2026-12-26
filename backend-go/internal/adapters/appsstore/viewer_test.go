@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
-	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -116,7 +115,7 @@ func TestViewerRedisReadsAreKeyedByTheTenant(t *testing.T) {
 	}
 }
 
-func TestSignalsReadCountersReviewsAndCachedUsage(t *testing.T) {
+func TestSignalsReadCountersAndReviews(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	a, drifted, none := b.id("a"), b.id("drifted"), b.id("none")
@@ -124,11 +123,9 @@ func TestSignalsReadCountersReviewsAndCachedUsage(t *testing.T) {
 	b.do("SET", "plugins:"+drifted+":installs", "-4")
 	b.do("SET", "plugins:"+a+":reviews", `{"uid-test-z":{"score":5,"review":"first"},"uid-test-a":{"score":1,"review":"second"}}`)
 	b.do("SET", "plugins:"+drifted+":reviews", `not json`)
-	b.do("SET", "apps:"+a+":money_made", "12.5")
-	b.do("SET", "apps:"+a+":usage_count", "300")
 	t.Cleanup(func() {
 		b.do("DEL", "plugins:"+a+":installs", "plugins:"+drifted+":installs", "plugins:"+a+":reviews",
-			"plugins:"+drifted+":reviews", "plugins:"+none+":reviews", "apps:"+a+":money_made", "apps:"+a+":usage_count")
+			"plugins:"+drifted+":reviews", "plugins:"+none+":reviews")
 	})
 	call := b.call(b.uid("viewer"))
 	installs, err := b.store.Installs(t.Context(), call, []string{a, drifted, none})
@@ -139,13 +136,6 @@ func TestSignalsReadCountersReviewsAndCachedUsage(t *testing.T) {
 	if err != nil || len(reviews[a]) != 2 || reviews[a][0].Reviewer != "uid-test-z" || reviews[a][1].Fields["review"] != "second" ||
 		len(reviews[drifted]) != 0 || len(reviews[none]) != 0 {
 		t.Fatalf("reviews keep their stored order: %+v, %v", reviews, err)
-	}
-	usage, err := b.store.Usage(t.Context(), call, a)
-	if err != nil || usage != (appscatalog.Usage{MoneyMade: 12.5, Count: 300}) {
-		t.Fatalf("usage = %+v, %v", usage, err)
-	}
-	if usage, err = b.store.Usage(t.Context(), call, none); err != nil || usage != (appscatalog.Usage{}) {
-		t.Fatalf("uncached empty history = %+v, %v", usage, err)
 	}
 	if empty, emptyErr := b.store.Installs(t.Context(), call, nil); emptyErr != nil || len(empty) != 0 {
 		t.Fatalf("no ids reads nothing: %v, %v", empty, emptyErr)
@@ -178,45 +168,6 @@ func TestReviewsOnAMissingKeyReadFirestore(t *testing.T) {
 	}
 }
 
-func TestUsageRefreshesOnlyMissingCounters(t *testing.T) {
-	t.Parallel()
-	b := open(t)
-	app := b.id("usage")
-	countKey := "apps:" + app + ":usage_count"
-	moneyKey := "apps:" + app + ":money_made"
-	t.Cleanup(func() { b.do("DEL", countKey, moneyKey) })
-	for id, kind := range []string{
-		"memory_created_external_integration",
-		"memory_created_prompt",
-		"chat_message_sent",
-		"transcript_processed_external_integration",
-	} {
-		b.put("plugins", app, map[string]any{"type": kind}, "usage_history", strconv.Itoa(id))
-	}
-
-	b.do("SET", countKey, "99")
-	call := b.call(b.uid("viewer"))
-	usage, err := b.store.Usage(t.Context(), call, app)
-	if err != nil || usage != (appscatalog.Usage{MoneyMade: 0.03, Count: 99}) {
-		t.Fatalf("money cache miss = %+v, %v", usage, err)
-	}
-
-	if money := b.do("GET", moneyKey).Str; money != "0.03" {
-		t.Fatalf("refreshed Redis money = %q", money)
-	}
-
-	b.do("SET", moneyKey, "12.50")
-	b.do("DEL", countKey)
-	usage, err = b.store.Usage(t.Context(), call, app)
-	if err != nil || usage != (appscatalog.Usage{MoneyMade: 12.5, Count: 4}) {
-		t.Fatalf("usage cache miss = %+v, %v", usage, err)
-	}
-	if count := b.do("GET", countKey).Str; count != "4" {
-		t.Fatalf("refreshed Redis count = %q", count)
-	}
-}
-
-// Not parallel: it counts Firestore reads.
 func TestDeletingRemembersAMarkerForItsLifetimeAndTreatsRestoredAsNotDeleting(t *testing.T) {
 	b := openSerial(t)
 	leaving, restored, staying := b.uid("leaving"), b.uid("restored"), b.uid("staying")

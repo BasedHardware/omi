@@ -65,3 +65,17 @@ for the route inventory, required verifier contracts and storage bindings.
 `backend/utils/mcp_server/registry.py`, `backend/utils/mcp_context.py` and
 `backend/config/mcp_scopes.py`. Never edit them; change the Python source and run
 `backend/.venv/bin/python backend-go/scripts/gen_mcp_registry.py`.
+
+## Marketplace consent
+
+The independent `app-token` unit serves POST /v1/oauth/token. It checks
+the form and cookie first. The Firebase identity in the form selects the
+account whose deletion marker, app access and entitlement are checked.
+The 1 MiB body bound comes from the OAuth write policy. The unit uses
+the configured FIRESTORE_PROJECT for verification and refuses plugin
+transport overrides. The separate app-oauth unit serves the consent page.
+
+TestAppToken in cmd/apidreplay covers both form encodings, CSRF, bad identity,
+deletion, private and paid apps, setup responses and resulting Redis changes.
+Only the Firebase verifier and provider network are substituted. Use the
+appscatalog recording command with app-token as the unit and directory.

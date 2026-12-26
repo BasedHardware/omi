@@ -53,8 +53,6 @@ type Signals interface {
 	Installs(ctx context.Context, call apix.Call, ids []string) (map[string]int64, error)
 	// Reviews returns each app's stored reviews in stored order.
 	Reviews(ctx context.Context, call apix.Call, ids []string) (map[string][]rules.ReviewEntry, error)
-	// Usage returns a public app's usage counters.
-	Usage(ctx context.Context, call apix.Call, appID string) (Usage, error)
 }
 
 // Creators answers whether an app's creator is being deleted.

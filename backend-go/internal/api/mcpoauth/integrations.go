@@ -14,46 +14,6 @@ const google = "google_calendar"
 func googleKey(k string) bool {
 	return slices.Contains([]string{google, "calendar", "gmail", "google_mail", "email", "contacts", "google_contacts"}, strings.ReplaceAll(strings.ToLower(strings.TrimSpace(k)), "-", "_"))
 }
-func source(k string) string {
-	if k == "gmail" {
-		return google
-	}
-	return k
-}
-func (p Ports) connect(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-	d, bad := body(in)
-	if bad != nil {
-		return output{}, bad
-	}
-	key := in.Path("app_key")
-	if googleKey(key) {
-		return output{}, problem(409, "oauth_integration_requires_authorization_flow")
-	}
-	if _, ok := d["connected"]; !ok {
-		d["connected"] = true
-	}
-	if _, ok := d["connected"].(bool); !ok {
-		return output{}, apix.Invalid(apix.Issue{Type: "bool_parsing", Loc: []any{"body", "connected"}, Msg: "Input should be a valid boolean"})
-	}
-	for _, k := range []string{"access_token", "refresh_token"} {
-		if _, ok := d[k].(string); !ok && d[k] != nil {
-			return output{}, apix.Invalid(apix.Issue{Type: "string_type", Loc: []any{"body", k}, Msg: "Input should be a valid string"})
-		}
-	}
-	delete(d, "granted_scopes")
-	_, err := p.Store(ctx, c, c.Tenant()).Integration(key, d, false)
-	return output{Body: object{"status": "ok", "app_key": key}}, err
-}
-func (p Ports) disconnect(ctx context.Context, c apix.Call, in apix.Input) (output, error) {
-	old, err := p.Store(ctx, c, c.Tenant()).Integration(source(in.Path("app_key")), nil, true)
-	if err != nil {
-		return output{}, err
-	}
-	if old == nil {
-		return output{}, problem(404, "Integration not found")
-	}
-	return output{Status: 204}, nil
-}
 func (p Ports) redirect() string {
 	return strings.TrimRight(p.BaseURL, "/") + "/v2/integrations/google-calendar/callback"
 }
@@ -116,7 +76,7 @@ func (p Ports) callback(ctx context.Context, c apix.Call, in apix.Input) (output
 	if tok.RefreshToken != "" {
 		d["refresh_token"] = tok.RefreshToken
 	}
-	if _, err = p.Store(ctx, c, uid).Integration(google, d, false); err != nil {
+	if err = p.Store(ctx, c, uid).SaveGrant(google, d); err != nil {
 		return callbackPage(google, "server_error")
 	}
 	return callbackPage(google, "")

@@ -33,7 +33,7 @@ func contains(t *testing.T, w *httptest.ResponseRecorder, s string) {
 }
 func TestRoutes(t *testing.T) {
 	u := Unit(Ports{})
-	if len(u.Routes) != 46 {
+	if len(u.Routes) != 43 {
 		t.Fatalf("routes %d", len(u.Routes))
 	}
 	// These routes are already declared by other units on the same API.
@@ -41,8 +41,8 @@ func TestRoutes(t *testing.T) {
 		"GET /v1/mcp/keys":                                 "developer",
 		"GET /v1/mcp/keys/scopes":                          "developer",
 		"GET /v1/integrations/{app_key}":                   "integrations",
-		"GET /v2/integrations/{app_id}/memories":           "integrations",
-		"GET /v2/integrations/{app_id}/conversations":      "integrations",
+		"PUT /v1/integrations/{app_key}":                   "integration-writes",
+		"DELETE /v1/integrations/{app_key}":                "integration-writes",
 		"GET /v1/users/developer/webhook/{wtype}":          "usercontent",
 		"POST /v1/users/developer/webhook/{wtype}":         "usercontent",
 		"POST /v1/users/developer/webhook/{wtype}/enable":  "usercontent",
@@ -113,16 +113,6 @@ func TestKeys(t *testing.T) {
 func TestIntegration(t *testing.T) {
 	f := live(t)
 	const root = "/v1/integrations/"
-	f.request(t, "PUT", root+"google-calendar", "owner", `{"access_token":"inject"}`, 409)
-	w := f.request(t, "PUT", root+"custom", "owner", `{"connected":true,"access_token":"secret"}`, 200)
-	if !f.b.Exists(t, "users/"+f.uid+"/integrations/custom") {
-		t.Fatal("missing custom integration")
-	}
-	if strings.Contains(w.Body.String(), "secret") {
-		t.Fatal("secret exposed")
-	}
-	f.request(t, "DELETE", root+"custom", "owner", "", 204)
-	f.request(t, "DELETE", root+"custom", "owner", "", 404)
 	f.request(t, "GET", root+"gmail/oauth-url", "owner", "", 409)
 	f.request(t, "GET", root+"other/oauth-url", "owner", "", 400)
 	data := decode(t, f.request(t, "GET", root+"calendar/oauth-url", "owner", "", 200))
@@ -142,7 +132,6 @@ func TestIntegration(t *testing.T) {
 	if !f.b.Exists(t, "users/"+f.uid+"/integrations/google_calendar") {
 		t.Fatal("missing integration")
 	}
-	f.request(t, "DELETE", root+"gmail", "owner", "", 204)
 }
 func TestStateRace(t *testing.T) {
 	f := live(t)
@@ -180,16 +169,11 @@ func TestStateRace(t *testing.T) {
 }
 func TestApp(t *testing.T) {
 	f := live(t)
-	w := f.request(t, "GET", "/v1/oauth/authorize?app_id=app", "", "", 200)
-	cookie := w.Result().Cookies()[0]
-	if !cookie.Secure || !cookie.HttpOnly || cookie.MaxAge != 600 {
-		t.Fatal("csrf cookie")
-	}
 	const path = "/v1/oauth/token"
-	data := "firebase_id_token=verified&app_id=app&state=xyz&csrf_token=" + cookie.Value
+	data := "firebase_id_token=verified&app_id=app&state=xyz&csrf_token=fixture"
 	f.request(t, "POST", path, "", data, 403)
-	f.request(t, "POST", path, "", data, 403, "Cookie", cookie.Name+"=other")
-	w = f.request(t, "POST", path, "", data, 200, "Cookie", cookie.Name+"="+cookie.Value)
+	f.request(t, "POST", path, "", data, 403, "Cookie", "omi_oauth_csrf=other")
+	w := f.request(t, "POST", path, "", data, 200, "Cookie", "omi_oauth_csrf=fixture")
 	contains(t, w, `"state":"xyz"`)
 	contains(t, w, f.uid)
 }

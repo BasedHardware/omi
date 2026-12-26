@@ -130,7 +130,7 @@ func (b *batch) integrations() (apix.Unit, error) {
 	if b.docs == nil {
 		return integrations.UserUnit(integrations.Handlers{}), nil
 	}
-	store, err := integrationsstore.New(b.docs, b.redis)
+	store, err := integrationsstore.New(b.docs)
 	if err != nil {
 		return apix.Unit{}, err
 	}

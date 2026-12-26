@@ -41,13 +41,14 @@ func (s *Service) search(ctx context.Context, call apix.Call, request searchRequ
 	}
 	enabled := set(ids)
 	surface := rules.SearchSurface(truthy(request.mine), truthy(request.installed), len(ids))
-	candidates, snapshot, err := s.searchCandidates(ctx, call, surface, ids)
+	query, hasQuery := rules.NormalizeQuery(text(request.query))
+	allRatings := !hasQuery && text(request.category) == "" && text(request.capability) == ""
+	candidates, snapshot, err := s.searchCandidates(ctx, call, surface, ids, allRatings)
 	if err != nil {
 		return searchPage{}, refused(err)
 	}
 	// Filter the request-owned pointer slice before reading creator markers.
 	// A broad cached catalog can contain thousands of unrelated creators.
-	query, hasQuery := rules.NormalizeQuery(text(request.query))
 	installedOnly := surface == rules.SurfaceSearchInstalledMany ||
 		(surface == rules.SurfaceSearchMineInstalled && len(ids) > rules.InstalledByIDLimit)
 	candidates = slices.DeleteFunc(candidates, func(app *App) bool {
@@ -104,7 +105,7 @@ func candidateApps(candidates []*App) []App {
 
 // searchCandidates reads the set a search surface starts from. The snapshot is returned
 // when the set came from it, so its counters are reused.
-func (s *Service) searchCandidates(ctx context.Context, call apix.Call, surface rules.Surface, enabled []string) ([]*App, Snapshot, error) {
+func (s *Service) searchCandidates(ctx context.Context, call apix.Call, surface rules.Surface, enabled []string, allRatings bool) ([]*App, Snapshot, error) {
 	switch surface {
 	case rules.SurfaceSearchMine, rules.SurfaceSearchMineInstalled:
 		own, err := s.ports.Viewer.OwnApps(ctx, call)
@@ -116,14 +117,14 @@ func (s *Service) searchCandidates(ctx context.Context, call apix.Call, surface 
 		apps, err := s.ports.Catalog.ByIDs(ctx, call, enabled)
 		return pointers(apps), Snapshot{}, err
 	case rules.SurfaceSearchInstalledMany:
-		snapshot, err := s.ports.Catalog.Public(ctx, call, true)
+		snapshot, err := s.ports.Catalog.Public(ctx, call, allRatings)
 		if err != nil {
 			return nil, snapshot, err
 		}
 		own, err := s.ports.Viewer.OwnApps(ctx, call)
 		return union(snapshot.Apps, own), snapshot, err
 	case rules.SurfaceSearchPublic:
-		snapshot, err := s.ports.Catalog.Public(ctx, call, true)
+		snapshot, err := s.ports.Catalog.Public(ctx, call, allRatings)
 		return pointers(snapshot.Apps), snapshot, err
 	case rules.SurfacePublic, rules.SurfacePopular, rules.SurfaceUser, rules.SurfaceDetail:
 	}

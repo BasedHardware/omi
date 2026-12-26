@@ -7,36 +7,24 @@ import "github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 const (
 	ReadFailed    apix.Reason = "integration_read_failed"
 	PlansUnported apix.Reason = "plans_unported"
-	ViewUnported  apix.Reason = "integration_view_unported"
 )
 
 // Handlers binds each route to its typed implementation.
 type Handlers struct {
-	Status        apix.HandlerFunc
-	Onboarding    apix.HandlerFunc
-	XStatus       apix.HandlerFunc
-	Posts         apix.HandlerFunc
-	Meeting       apix.HandlerFunc
-	Meetings      apix.HandlerFunc
-	Links         apix.HandlerFunc
-	Jobs          apix.HandlerFunc
-	Job           apix.HandlerFunc
-	Memories      apix.HandlerFunc
-	Conversations apix.HandlerFunc
-	Search        apix.HandlerFunc
-	Tasks         apix.HandlerFunc
+	Status     apix.HandlerFunc
+	Onboarding apix.HandlerFunc
+	XStatus    apix.HandlerFunc
+	Posts      apix.HandlerFunc
+	Meeting    apix.HandlerFunc
+	Meetings   apix.HandlerFunc
+	Links      apix.HandlerFunc
+	Jobs       apix.HandlerFunc
+	Job        apix.HandlerFunc
 }
 
 // Reasons lists the unit-specific outcomes accepted by the shell.
 func Reasons() []apix.Reason {
-	return []apix.Reason{ReadFailed, PlansUnported, ViewUnported}
-}
-
-// Unit declares the integration surface.
-func Unit(h Handlers) apix.Unit {
-	u := UserUnit(h)
-	u.Routes = append(u.Routes, h.appRoutes()...)
-	return u
+	return []apix.Reason{ReadFailed, PlansUnported}
 }
 
 // UserUnit declares only first-party routes, without developer-key admission.
@@ -51,15 +39,6 @@ func userPolicy() apix.Policy {
 		Auth:     []apix.AuthClass{apix.AuthFirebaseUser, apix.AuthAdminKeyUID},
 		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
 		MaxBodyBytes: apix.BodyNone, Surface: apix.SurfaceFirstPartyApp, DataDomain: apix.DomainUserProfile,
-	}
-}
-
-func appPolicy(domain apix.DataDomain, maxBody int64) apix.Policy {
-	return apix.Policy{
-		Effect:   apix.EffectPureRead,
-		Auth:     []apix.AuthClass{apix.AuthDevAPIKey},
-		Deletion: apix.GateEnforced, RateLimit: apix.NoRateLimit(), Timeout: apix.TimeoutDefault,
-		MaxBodyBytes: maxBody, JSONBody: maxBody != apix.BodyNone, Surface: apix.SurfaceDeveloperAPI, DataDomain: domain,
 	}
 }
 
@@ -87,18 +66,5 @@ func (h Handlers) userRoutes() []apix.Route {
 			Handle: h.Jobs},
 		{Method: "GET", Pattern: "/v1/import/jobs/{job_id}", Policy: policy,
 			Handle: h.Job},
-	}
-}
-
-func (h Handlers) appRoutes() []apix.Route {
-	return []apix.Route{
-		{Method: "GET", Pattern: "/v2/integrations/{app_id}/memories",
-			Policy: appPolicy(apix.DomainMemories, apix.BodyNone), Handle: h.Memories},
-		{Method: "GET", Pattern: "/v2/integrations/{app_id}/conversations",
-			Policy: appPolicy(apix.DomainConversations, apix.BodyNone), Handle: h.Conversations},
-		{Method: "POST", Pattern: "/v2/integrations/{app_id}/search/conversations",
-			Policy: appPolicy(apix.DomainConversations, 64<<10), Handle: h.Search},
-		{Method: "GET", Pattern: "/v2/integrations/{app_id}/tasks",
-			Policy: appPolicy(apix.DomainActionItems, apix.BodyNone), Handle: h.Tasks},
 	}
 }

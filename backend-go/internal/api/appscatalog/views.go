@@ -17,6 +17,7 @@ func New(ports Ports) *Service { return &Service{ports: ports} }
 // view is one app as one request serves it: the shared record plus this request's facts.
 type view struct {
 	app      *App
+	author   bool
 	installs int64
 	// rated is true when rating replaces the stored aggregate.
 	rated  bool
@@ -113,11 +114,12 @@ func (s *Service) publicViews(ctx context.Context, call apix.Call, withReviews b
 	if err != nil {
 		return nil, snapshot, err
 	}
+	viewer := call.AudienceUID()
 	views := make([]view, 0, len(snapshot.Apps))
 	for i := range snapshot.Apps {
 		app := &snapshot.Apps[i]
 		if rules.Decide(rules.SurfacePublic, facts(app, deleting), rules.Viewer{}) == rules.Listed {
-			views = append(views, snapshotView(app, snapshot, withReviews))
+			views = append(views, snapshotView(app, snapshot, withReviews, viewer))
 		}
 	}
 	if withReviews {
@@ -126,29 +128,35 @@ func (s *Service) publicViews(ctx context.Context, call apix.Call, withReviews b
 	return views, snapshot, nil
 }
 
-func snapshotView(app *App, snapshot Snapshot, rated bool) view {
-	return view{app: app, installs: snapshot.Installs[app.ID], rated: rated, rating: snapshot.Ratings[app.ID]}
+func snapshotView(app *App, snapshot Snapshot, rated bool, viewer string) view {
+	return view{app: app, author: viewer != "" && viewer == app.owner(), installs: snapshot.Installs[app.ID], rated: rated, rating: snapshot.Ratings[app.ID]}
 }
 
 // enrich turns apps into views. An app the snapshot holds takes its counters from the
 // snapshot; the rest are read in one batch. enabled is nil when the viewer's enabled set
 // does not apply.
 func (s *Service) enrich(ctx context.Context, call apix.Call, apps []*App, snapshot Snapshot, rated bool, enabled map[string]bool) ([]view, error) {
-	var missing []string
+	var missing, unrated []string
 	for _, app := range apps {
 		if _, held := snapshot.Installs[app.ID]; !held {
 			missing = append(missing, app.ID)
 		}
+		if _, held := snapshot.Ratings[app.ID]; rated && !held {
+			unrated = append(unrated, app.ID)
+		}
 	}
-	installs, ratings, err := s.signals(ctx, call, missing, rated)
+	installs, ratings, err := s.signals(ctx, call, missing, unrated)
 	if err != nil {
 		return nil, err
 	}
 	views := make([]view, 0, len(apps))
 	for _, app := range apps {
-		v := snapshotView(app, snapshot, rated)
+		v := snapshotView(app, snapshot, rated, call.Tenant())
 		if count, read := installs[app.ID]; read {
-			v.installs, v.rating = count, ratings[app.ID]
+			v.installs = count
+		}
+		if rating, read := ratings[app.ID]; read {
+			v.rating = rating
 		}
 		if enabled != nil {
 			v.viewed, v.enabled = true, enabled[app.ID]
@@ -159,13 +167,17 @@ func (s *Service) enrich(ctx context.Context, call apix.Call, apps []*App, snaps
 }
 
 // signals reads install counters, and review aggregates when rated, for ids.
-func (s *Service) signals(ctx context.Context, call apix.Call, ids []string, rated bool) (map[string]int64, map[string]Rating, error) {
-	if len(ids) == 0 {
-		return nil, nil, nil
+func (s *Service) signals(ctx context.Context, call apix.Call, missing, ids []string) (map[string]int64, map[string]Rating, error) {
+	var installs map[string]int64
+	if len(missing) > 0 {
+		var err error
+		installs, err = s.ports.Signals.Installs(ctx, call, missing)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
-	installs, err := s.ports.Signals.Installs(ctx, call, ids)
-	if err != nil || !rated {
-		return installs, nil, err
+	if len(ids) == 0 {
+		return installs, nil, nil
 	}
 	reviews, err := s.ports.Signals.Reviews(ctx, call, ids)
 	if err != nil {

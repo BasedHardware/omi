@@ -21,6 +21,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/cmd/internal/inboxwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/appsstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/deletionmarkercache"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/edgestore"
@@ -47,6 +48,7 @@ const registrySeriesBudget = 30_000
 
 // batch owns the shared clients for one server lifetime, including partial boot.
 type batch struct {
+	appCatalog    *appsstore.Store
 	jobs          *queue.Store
 	audioPool     *pgxpool.Pool
 	uploadReady   bool
@@ -383,6 +385,7 @@ func (b *batch) configureRegistryAuth(auth apix.Authenticators, names []string, 
 	if err := b.configureDeveloperAuth(auth, names); err != nil {
 		return err
 	}
+	b.configureAppAuth(auth, names)
 	b.configureMCPAuth(auth, names)
 	return b.configureAuth(auth, project, names)
 }

@@ -1,7 +1,6 @@
 package integrations
 
 import (
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -21,23 +20,15 @@ func TestSlice1aSurface(t *testing.T) {
 		"GET /v1/messaging/links",
 		"GET /v1/x/connection-status",
 		"GET /v1/x/posts",
-		"GET /v2/integrations/{app_id}/conversations",
-		"GET /v2/integrations/{app_id}/memories",
-		"GET /v2/integrations/{app_id}/tasks",
-		"POST /v2/integrations/{app_id}/search/conversations",
 	}
-	routes := Unit(Handlers{}).Routes
+	routes := UserUnit(Handlers{}).Routes
 	got := make([]string, 0, len(routes))
 	for _, route := range routes {
 		if route.Policy.Deletion != apix.GateEnforced {
 			t.Errorf("%s must enforce the deletion gate", route.Pattern)
 		}
-		wantBody := apix.BodyNone
-		if route.Method == http.MethodPost {
-			wantBody = 64 << 10
-		}
-		if route.Policy.MaxBodyBytes != wantBody {
-			t.Errorf("%s body limit = %d, want %d", route.Pattern, route.Policy.MaxBodyBytes, wantBody)
+		if route.Policy.MaxBodyBytes != apix.BodyNone {
+			t.Errorf("%s body limit = %d, want %d", route.Pattern, route.Policy.MaxBodyBytes, apix.BodyNone)
 		}
 		got = append(got, route.Method+" "+route.Pattern)
 	}
@@ -49,7 +40,7 @@ func TestSlice1aSurface(t *testing.T) {
 
 func TestMountReadOnlyRejectsFirstPartyActivity(t *testing.T) {
 	t.Parallel()
-	unit := Unit(Handlers{})
+	unit := UserUnit(Handlers{})
 	err := new(apix.Server).MountReadOnly(unit, func(string, string) bool { return true })
 	if err == nil {
 		t.Fatal("read-only mount accepted routes with implicit writes")

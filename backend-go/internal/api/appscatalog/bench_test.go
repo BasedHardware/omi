@@ -32,8 +32,7 @@ type ports struct {
 	deleting             map[string]bool
 	checkedCreators      []string
 	paid                 bool
-	usage                appscatalog.Usage
-	err, usageErr        error
+	err                  error
 	log                  []string
 }
 
@@ -130,10 +129,6 @@ func (b bench) Reviews(_ context.Context, _ apix.Call, ids []string) (map[string
 		out[id] = b.reviews[id]
 	}
 	return out, b.err
-}
-
-func (b bench) Usage(context.Context, apix.Call, string) (appscatalog.Usage, error) {
-	return b.usage, b.usageErr
 }
 
 func (b bench) Deleting(_ context.Context, _ apix.Call, uids []string) (map[string]bool, error) {

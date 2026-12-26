@@ -17,7 +17,7 @@ func channelNames() [3]string { return [3]string{"telegram", "imessage", "whatsa
 // UserHandlers binds the display-only subscription and channel rules from config/messaging.py.
 func UserHandlers(store *Store, clk clock.Clock, lookup func(string) (string, bool)) integrationapi.Handlers {
 	plans, cfg := channelConfig(clk, lookup)
-	return Bind(store, plans, cfg, Views{})
+	return Bind(store, plans, cfg)
 }
 
 func channelConfig(clk clock.Clock, lookup func(string) (string, bool)) (channelPlans, ChannelConfig) {

@@ -2,14 +2,11 @@ package integrationsstore_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
-
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -21,30 +18,24 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 const owner = "uid-test-integrations"
-const app = "app-test-integrations"
-const developerKey = "sk_slice1a-fixture"
 
 type fixture struct {
-	GateOpen     bool                      `json:"gate_open"`
-	GateDown     bool                      `json:"gate_down"`
-	ID           string                    `json:"id"`
-	Method       string                    `json:"method"`
-	Path         string                    `json:"path"`
-	Auth         string                    `json:"auth"`
-	Body         json.RawMessage           `json:"body"`
-	Docs         map[string]map[string]any `json:"docs"`
-	Enabled      bool                      `json:"enabled"`
-	Capabilities []string                  `json:"capabilities"`
-	NoApp        bool                      `json:"no_app"`
-	Status       int                       `json:"status"`
-	Response     json.RawMessage           `json:"response"`
-	ContentType  string                    `json:"content_type"`
-	Reads        int64                     `json:"reads"`
+	GateOpen bool                      `json:"gate_open"`
+	GateDown bool                      `json:"gate_down"`
+	ID       string                    `json:"id"`
+	Method   string                    `json:"method"`
+	Path     string                    `json:"path"`
+	Auth     string                    `json:"auth"`
+	Body     json.RawMessage           `json:"body"`
+	Docs     map[string]map[string]any `json:"docs"`
+
+	Status      int             `json:"status"`
+	Response    json.RawMessage `json:"response"`
+	ContentType string          `json:"content_type"`
+	Reads       int64           `json:"reads"`
 }
 
 func TestMessagingSharedReads(t *testing.T) {
@@ -58,11 +49,6 @@ func TestMessagingSharedReads(t *testing.T) {
  "imessage":{"available":true,"reason":null,"waitlisted":false},
  "whatsapp":{"available":false,"reason":"channel_disabled","waitlisted":false}
  }}`)})
-}
-
-func TestSearchSpeakerType(t *testing.T) {
-	runCase(t, fixture{ID: "search_invalid_speaker", Method: "POST", Path: "/v2/integrations/" + app + "/search/conversations?uid=" + owner, Auth: "app",
-		Body: json.RawMessage(`{"speaker_id":42}`), Status: 422, Reads: 2, Response: json.RawMessage(`{"detail":[{"loc":["body","speaker_id"],"type":"string_type","msg":"Input should be a valid string","input":42}]}`)})
 }
 
 func TestSlice1aHTTPParity(t *testing.T) {
@@ -83,9 +69,8 @@ func TestSlice1aHTTPParity(t *testing.T) {
 
 func runCase(t *testing.T, c fixture) {
 	t.Helper()
-	client := redistest.Open(t, os.Getenv)
 	bench := docstoretest.Open(t)
-	c.seed(t, bench, client)
+	c.seed(t, bench)
 	project := strings.Split(bench.Raw.Doc("probe/probe").Path, "/")[1]
 	host := os.Getenv(docstoretest.HostEnv)
 	// The SDK's implicit emulator dial bypasses the accounting interceptors.
@@ -106,15 +91,10 @@ func runCase(t *testing.T, c fixture) {
 			t.Error(err)
 		}
 	})
-	handler := fixtureHandler(t, docs, client, c)
+	handler := fixtureHandler(t, docs, c)
 	req := httptest.NewRequestWithContext(t.Context(), c.Method, c.Path, strings.NewReader(string(c.Body)))
-	switch c.Auth {
-	case "user":
+	if c.Auth == "user" {
 		req.Header.Set("Authorization", apitest.Bearer(owner))
-	case "app":
-		req.Header.Set("Authorization", "Bearer "+developerKey)
-	case "bad-app":
-		req.Header.Set("Authorization", "Bearer sk_invalid-fixture")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -142,38 +122,16 @@ func runCase(t *testing.T, c fixture) {
 	}
 }
 
-func (c fixture) seed(t *testing.T, bench docstoretest.Bench, client *redisx.Client) {
+func (c fixture) seed(t *testing.T, bench docstoretest.Bench) {
 	t.Helper()
-	if c.Auth == "app" && !c.NoApp {
-		actions := make([]map[string]string, 0, len(c.Capabilities))
-		for _, capability := range c.Capabilities {
-			actions = append(actions, map[string]string{"action": capability})
-		}
-		seedDoc(t, bench, "plugins_data/"+app, map[string]any{"external_integration": map[string]any{"actions": actions}})
-	}
-	if c.Auth == "app" {
-		hash := sha256.Sum256([]byte(strings.TrimPrefix(developerKey, "sk_")))
-		seedDoc(t, bench, "plugins_data/"+app+"/api_keys/key", map[string]any{"hashed": hex.EncodeToString(hash[:])})
-	}
 	for path, fields := range c.Docs {
 		seedDoc(t, bench, path, castFixtureFields(t, fields))
 	}
-	key := "users:" + owner + ":enabled_plugins"
-	if c.Enabled {
-		if _, err := client.Do(t.Context(), "SADD", key, app); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if _, err := client.Do(context.WithoutCancel(t.Context()), "DEL", key); err != nil {
-				t.Error(err)
-			}
-		})
-	}
 }
 
-func fixtureHandler(t *testing.T, docs *docstore.Store, client *redisx.Client, c fixture) http.Handler {
+func fixtureHandler(t *testing.T, docs *docstore.Store, c fixture) http.Handler {
 	t.Helper()
-	store, err := integrationsstore.New(docs, client)
+	store, err := integrationsstore.New(docs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,11 +143,9 @@ func fixtureHandler(t *testing.T, docs *docstore.Store, client *redisx.Client, c
 	}
 	owners := fixtureViews{readPlan: c.ID == "messaging_shared_reads"}
 	policies := fixtureChannels(c.ID)
-	unit := integrationapi.Unit(integrationsstore.Bind(store, owners, policies, integrationsstore.Views{Memories: owners, Conversations: owners, Tasks: owners}))
-	auth := make(apix.Authenticators)
-	auth[apix.AuthDevAPIKey] = store
+	unit := integrationapi.UserUnit(integrationsstore.Bind(store, owners, policies))
 	return apitest.Open(t, unit, apitest.Deps{ActivityHook: apitest.IgnoreActivity,
-		Gate: deletionGate, Limiter: apitest.Unlimited{}, Auth: auth,
+		Gate: deletionGate, Limiter: apitest.Unlimited{},
 	}).Handler()
 }
 

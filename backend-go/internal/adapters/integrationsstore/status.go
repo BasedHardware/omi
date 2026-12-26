@@ -33,32 +33,40 @@ func (s *Store) status(ctx context.Context, call apix.Call, key string) (integra
 		out.Connected = pyvalue.Truthy(flags.Connected)
 		switch key {
 		case integrations.GoogleMail:
-			out.Connected = out.Connected && hasScope(flags.GrantedScopes, integrations.GmailReadScope)
+			if out.Connected {
+				granted, err := hasScope(flags.GrantedScopes, integrations.GmailReadScope)
+				if err != nil {
+					return err
+				}
+				out.Connected = granted
+			}
 			if !out.Connected {
 				out.Available = new(false)
 			}
 		case integrations.GoogleCalendar:
-			var data struct {
-				Selections map[string]any `firestore:"google_calendar_read_selections"`
-			}
-			if _, err := tx.Get(nil, &data); err != nil {
-				return err
-			}
-			out.ReadSelectionConfigured = new(len(data.Selections) > 0)
+			configured, err := calendarSelection(tx)
+			out.ReadSelectionConfigured = configured
+			return err
 		}
 		return nil
 	})
 	return out, err
 }
 
-func hasScope(value any, scope string) bool {
+func hasScope(value any, scope string) (bool, error) {
+	if !pyvalue.Truthy(value) {
+		return false, nil
+	}
 	switch v := value.(type) {
 	case []any:
-		return slices.Contains(v, any(scope))
+		return slices.Contains(v, any(scope)), nil
 	case string:
-		return strings.Contains(v, scope)
+		return strings.Contains(v, scope), nil
+	case map[string]any:
+		_, ok := v[scope]
+		return ok, nil
 	default:
-		return false
+		return false, internalReadError()
 	}
 }
 
@@ -168,4 +176,18 @@ func postDate(value any) string {
 		return pyvalue.DateTime(t, false)
 	}
 	return ""
+}
+
+func calendarSelection(tx docstore.TenantReadTx) (*bool, error) {
+	data := struct {
+		Selections any `firestore:"google_calendar_read_selections"`
+	}{Selections: map[string]any{}}
+	if _, err := tx.Get(nil, &data); err != nil {
+		return nil, err
+	}
+	selections, ok := data.Selections.(map[string]any)
+	if !ok {
+		return nil, internalReadError()
+	}
+	return new(len(selections) > 0), nil
 }

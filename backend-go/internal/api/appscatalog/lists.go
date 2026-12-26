@@ -80,7 +80,7 @@ func (s *Service) popular(ctx context.Context, call apix.Call, request listReque
 	for i := range snapshot.Apps {
 		app := &snapshot.Apps[i]
 		if rules.Decide(rules.SurfacePopular, facts(app, deleting), rules.Viewer{UID: call.Tenant()}) == rules.Listed {
-			views = append(views, snapshotView(app, snapshot, true))
+			views = append(views, snapshotView(app, snapshot, true, call.Tenant()))
 		}
 	}
 	views = pick(views, rules.ByInstalls(items(views)))

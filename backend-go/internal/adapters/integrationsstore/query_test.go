@@ -3,6 +3,7 @@ package integrationsstore
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"net/url"
 	"os"
 	"testing"
@@ -29,11 +30,21 @@ func TestConversationQueryFastAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req, failure := decodeConversations(apix.Input{Query: func(k string) []string { return values[k] }, Path: func(string) string { return "app" }})
-		q := req.query
+		in := apix.Input{Query: func(k string) []string { return values[k] }}
+		limit, issues := queryInt(in, "limit", 100, 1, 1000)
+		offset, more := queryInt(in, "offset", 0, 0, math.MaxInt)
+		issues = append(issues, more...)
+		var discarded bool
+		if values.Has("include_discarded") {
+			discarded, more = apix.QueryBool(in, "include_discarded")
+			issues = append(issues, more...)
+		}
+		segments, more := queryInt(in, "max_transcript_segments", 100, -1, 1000)
+		issues = append(issues, more...)
 		status := 200
-		got := map[string]any{"limit": q.Limit, "offset": q.Offset, "include_discarded": q.IncludeDiscarded, "max_transcript_segments": q.maxSegments}
-		if failure != nil {
+		got := map[string]any{"limit": limit, "offset": offset, "include_discarded": discarded, "max_transcript_segments": segments}
+		if len(issues) > 0 {
+			failure := apix.Invalid(issues...)
 			status = failure.Status
 			got = map[string]any{"detail": failure.Detail}
 		}

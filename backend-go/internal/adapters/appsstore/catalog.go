@@ -12,11 +12,15 @@ import (
 // scan reads every app that matches the filters, projected to the list fields, in document
 // id order, a bounded page at a time.
 func (s *Store) scan(ctx context.Context, filters []docstore.Filter) ([]map[string]any, error) {
+	return s.scanFields(ctx, filters, appscatalog.ListFields())
+}
+
+func (s *Store) scanFields(ctx context.Context, filters []docstore.Filter, fields []string) ([]map[string]any, error) {
 	var records []map[string]any
 	after := ""
 	for {
 		rows, err := s.docs.ScanGlobal(ctx, docstore.GroupScan{
-			Collection: appsCollection, Filters: filters, Fields: appscatalog.ListFields(), AfterPath: after, Limit: scanPage,
+			Collection: appsCollection, Filters: filters, Fields: fields, AfterPath: after, Limit: scanPage,
 		})
 		if err != nil {
 			return nil, err

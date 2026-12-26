@@ -27,7 +27,13 @@ PARITY_DIR = REPO_ROOT / 'backend-go' / 'parity'
 
 
 def canonical(value: Any) -> str:
-    """Sorted keys, two-space indent, LF, UTF-8, one trailing newline."""
+    """Sorted keys, LF, UTF-8, one trailing newline. Keep full catalog snapshots compact."""
+    if isinstance(value, dict) and value.get('schema') in (CASE_SCHEMA, MANIFEST_SCHEMA) and value.get('unit') in {
+        'marketplace', 'app-installs', 'app-keys', 'app-notification', 'app-oauth', 'app-pending',
+        'app-reauthorize', 'app-removal', 'app-reviews', 'app-summary', 'app-tasks', 'app-thumbnails', 'app-token',
+        'integration-callback', 'integration-state', 'integration-url',
+    }:
+        return compact(value).decode('utf-8') + '\n'
     return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False) + '\n'
 
 

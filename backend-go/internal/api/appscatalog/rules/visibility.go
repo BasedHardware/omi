@@ -47,7 +47,7 @@ const InstalledByIDLimit = 30
 // Verdict is what a surface does with an app for a viewer. The set is closed.
 type Verdict uint8
 
-// The verdicts. NotFound and Forbidden are given only by SurfaceDetail.
+// The verdicts. NotFound is given only by SurfaceDetail.
 const (
 	// Hidden is an app a list leaves out.
 	Hidden Verdict = iota + 1
@@ -55,8 +55,6 @@ const (
 	Listed
 	// NotFound is a detail request answered as if the app did not exist.
 	NotFound
-	// Forbidden is a detail request for a private app the viewer may know exists.
-	Forbidden
 )
 
 // Facts are the stored properties of an app that visibility depends on.
@@ -147,26 +145,17 @@ func userListed(f Facts, v Viewer) bool {
 	}
 }
 
-// detail decides a detail request. The owner always sees their app. An MCP connection is
-// available to others only when approved and public; any other app when public, or to a
-// tester. An available app that is unapproved is still not found for a non-owner, and a
-// private one is forbidden.
+// detail applies the final response model after the availability check.
 func detail(f Facts, v Viewer) Verdict {
-	if f.ownedBy(v) {
+	if f.ownedBy(v) || f.public() {
 		return Listed
 	}
-	available := !f.Private || v.Tester
-	if f.MCP {
-		available = f.public()
-	}
-	switch {
-	case !available, !f.Approved:
-		return NotFound
-	case f.Private:
-		return Forbidden
-	default:
-		return Listed
-	}
+	return NotFound
+}
+
+// DetailAvailable controls whether Python loads reviews before building the response.
+func DetailAvailable(f Facts, v Viewer) bool {
+	return !f.CreatorDeleting && (f.ownedBy(v) || f.public() || !f.MCP && (!f.Private || v.Tester))
 }
 
 // DetailNeedsTester reports whether the detail decision depends on the viewer being a

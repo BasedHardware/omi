@@ -16,11 +16,11 @@ import (
 // instead keeps query order on ties and sorts missing and null dates as "".
 func TestXPostsTiedAndAbsentDates(t *testing.T) {
 	bench := docstoretest.Open(t)
-	store, err := integrationsstore.New(bench.Store, nil)
+	store, err := integrationsstore.New(bench.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	posts := integrationsstore.Bind(store, nil, integrationsstore.ChannelConfig{}, integrationsstore.Views{}).Posts
+	posts := integrationsstore.Bind(store, nil, integrationsstore.ChannelConfig{}).Posts
 	const path = "users/" + owner + "/x_posts/"
 	seedDoc(t, bench, path+"a", map[string]any{"id": "a", "kind": "tweet"})
 	for _, id := range []string{"b", "c"} {

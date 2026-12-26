@@ -58,34 +58,43 @@ func unusedPersonaPrompt(fields map[string]any) bool {
 // Redact copies a stored app without its server-side credentials, at the top level and at
 // any depth of its integration, or an unused persona prompt.
 func Redact(fields map[string]any) map[string]any {
+	out, _ := redactApp(fields)
+	return out
+}
+
+func redactApp(fields map[string]any) (map[string]any, bool) {
+	var credentials bool
 	out := make(map[string]any, len(fields))
 	for key, value := range fields {
 		switch {
 		case credentialField(key):
+			credentials = true
 		case key == "persona_prompt" && unusedPersonaPrompt(fields):
 		case key == "external_integration":
-			out[key] = redactNested(value)
+			out[key] = redactNested(value, &credentials)
 		default:
 			out[key] = value
 		}
 	}
-	return out
+	return out, credentials
 }
 
-func redactNested(value any) any {
+func redactNested(value any, credentials *bool) any {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for key, item := range v {
-			if !credentialField(key) {
-				out[key] = redactNested(item)
+			if credentialField(key) {
+				*credentials = true
+			} else {
+				out[key] = redactNested(item, credentials)
 			}
 		}
 		return out
 	case []any:
 		out := make([]any, len(v))
 		for i, item := range v {
-			out[i] = redactNested(item)
+			out[i] = redactNested(item, credentials)
 		}
 		return out
 	default:
@@ -327,7 +336,8 @@ func BuildApp(fields map[string]any) (app App, ok bool) {
 		Disabled: r.optFlag("disabled"), DisabledReason: r.optText("disabled_reason"),
 		DisabledAt: r.optText("disabled_at"), DisabledError: r.optText("disabled_error"),
 		Detail: Detail{
-			Email: r.optText("email"), MemoryPrompt: r.optText("memory_prompt"), ChatPrompt: r.optText("chat_prompt"),
+			GeneratedPersona: generatedPrompt(fields),
+			Email:            r.optText("email"), MemoryPrompt: r.optText("memory_prompt"), ChatPrompt: r.optText("chat_prompt"),
 			PersonaPrompt: r.optText("persona_prompt"), PaymentProductID: r.optText("payment_product_id"),
 			PaymentPriceID: r.optText("payment_price_id"), PaymentLinkID: r.optText("payment_link_id"),
 		},

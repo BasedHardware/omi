@@ -2,6 +2,8 @@ package appscatalog
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/appscatalog/rules"
@@ -18,26 +20,25 @@ type appDetail struct {
 	view       view
 	reviews    []rules.Review
 	userReview *rules.Review
-	usage      *Usage
 	paid       bool
 	link       *string
 	thumbnails []string
 }
 
 // detail serves GET /v1/apps/{app_id}. The document is read uncached; the visibility rule
-// decides between the app, not found and forbidden.
+// decides whether to build the response.
 func (s *Service) detail(ctx context.Context, call apix.Call, request detailRequest) (appDetail, error) {
 	app, found, err := s.ports.Catalog.ByID(ctx, call, request.id)
 	if err != nil {
 		return appDetail{}, refused(err)
 	}
-	if !found {
+	if !found && app.ID == "" {
 		return appDetail{}, notFound()
 	}
-	if refusal := s.detailAccess(ctx, call, &app); refusal != nil {
+	if refusal := s.detailAccess(ctx, call, &app, found); refusal != nil {
 		return appDetail{}, refusal
 	}
-	detail := appDetail{view: view{app: &app, rated: true, viewed: true}}
+	detail := appDetail{view: view{app: &app, author: call.Tenant() == app.owner(), rated: true, viewed: true}}
 	if err := s.detailSignals(ctx, call, &detail); err != nil {
 		return appDetail{}, err
 	}
@@ -56,7 +57,7 @@ func (s *Service) detail(ctx context.Context, call apix.Call, request detailRequ
 
 // detailAccess applies the visibility rule, reading the tester document only when the
 // decision depends on it.
-func (s *Service) detailAccess(ctx context.Context, call apix.Call, app *App) error {
+func (s *Service) detailAccess(ctx context.Context, call apix.Call, app *App, valid bool) error {
 	deleting, err := s.deleting(ctx, call, []App{*app})
 	if err != nil {
 		return refused(err)
@@ -69,12 +70,13 @@ func (s *Service) detailAccess(ctx context.Context, call apix.Call, app *App) er
 		}
 		who.Tester = grant.Is
 	}
-	switch rules.Decide(rules.SurfaceDetail, about, who) {
-	case rules.Listed:
+	if valid && rules.Decide(rules.SurfaceDetail, about, who) == rules.Listed {
 		return nil
-	case rules.Forbidden:
-		return refusal(statusForbidden, ReasonAppForbidden, "You are not authorized to view this app")
-	case rules.NotFound, rules.Hidden:
+	}
+	if rules.DetailAvailable(about, who) {
+		if _, err = s.ports.Signals.Reviews(ctx, call, []string{app.ID}); err != nil {
+			return refused(err)
+		}
 	}
 	return notFound()
 }
@@ -82,13 +84,6 @@ func (s *Service) detailAccess(ctx context.Context, call apix.Call, app *App) er
 // detailSignals reads the counters, reviews and per-viewer facts of a visible app.
 func (s *Service) detailSignals(ctx context.Context, call apix.Call, detail *appDetail) error {
 	app := detail.view.app
-	if !app.Private {
-		usage, err := s.ports.Signals.Usage(ctx, call, app.ID)
-		if err != nil {
-			return refused(err)
-		}
-		detail.usage = &usage
-	}
 	reviews, err := s.ports.Signals.Reviews(ctx, call, []string{app.ID})
 	if err != nil {
 		return refused(err)
@@ -99,6 +94,9 @@ func (s *Service) detailSignals(ctx context.Context, call apix.Call, detail *app
 	var ok bool
 	if detail.reviews, detail.userReview, ok = listedReviews(entries, call.Tenant()); !ok {
 		return notFound()
+	}
+	for i := range detail.reviews {
+		projectReviewer(&detail.reviews[i], app.ID, app.owner(), call.Tenant())
 	}
 	enabled, err := s.ports.Viewer.Enabled(ctx, call)
 	if err != nil {
@@ -139,8 +137,31 @@ func listedReviews(entries []rules.ReviewEntry, viewer string) (listed []rules.R
 	return listed, own, true
 }
 
+func projectReviewer(review *rules.Review, id, owner, viewer string) {
+	if review.UID == "" || viewer != "" && (viewer == owner || viewer == review.UID) {
+		return
+	}
+	digest := sha256.Sum256([]byte(id + ":" + review.UID))
+	review.UID = "anon_" + hex.EncodeToString(digest[:8])
+}
+
 // Reviews serves GET /v1/apps/{app_id}/reviews: the stored reviews that have text.
 func (s *Service) Reviews(ctx context.Context, call apix.Call, id string) ([]rules.Review, error) {
+	app, found, err := s.ports.Catalog.ByID(ctx, call, id)
+	if err != nil {
+		return nil, refused(err)
+	}
+	if !found && app.ID == "" {
+		return []rules.Review{}, nil
+	}
+	viewer := call.AudienceUID()
+	blocked, err := s.deleting(ctx, call, []App{app})
+	if err != nil {
+		return nil, refused(err)
+	}
+	if blocked[app.owner()] || ((viewer == "" || viewer != app.owner()) && (app.Private || !app.Approved)) {
+		return []rules.Review{}, nil
+	}
 	reviews, err := s.ports.Signals.Reviews(ctx, call, []string{id})
 	if err != nil {
 		return nil, refused(err)
@@ -152,8 +173,9 @@ func (s *Service) Reviews(ctx context.Context, call apix.Call, id string) ([]rul
 		}
 		review, ok := rules.BuildReview(entry.Fields)
 		if !ok {
-			return nil, refusal(statusInternal, ReasonReviewMalformed, internalDetail)
+			return nil, refusal(statusInternal, ReasonRecordMalformed, internalDetail)
 		}
+		projectReviewer(&review, id, app.owner(), viewer)
 		listed = append(listed, review)
 	}
 	return listed, nil

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/BasedHardware/omi/backend-go/internal/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
@@ -19,24 +18,6 @@ func queryValue(in apix.Input, name string) *string {
 		return nil
 	}
 	return &vals[len(vals)-1]
-}
-
-func value(in apix.Input, name string) string {
-	if v := queryValue(in, name); v != nil {
-		return *v
-	}
-	return ""
-}
-
-func requireOwner(in apix.Input) (string, *apix.Error) {
-	uid := queryValue(in, "uid")
-	if uid == nil {
-		return "", apix.Invalid(issue("query", "uid", "missing", "Field required", nil))
-	}
-	if !integrations.DocumentID(*uid) {
-		return "", responseError(http.StatusBadRequest, apix.ReasonInvalidRequest, "Invalid uid")
-	}
-	return *uid, nil
 }
 
 func issue(location, field, kind, message string, input any) apix.Issue {
@@ -66,17 +47,6 @@ func queryInt(in apix.Input, name string, fallback, lower, upper int) (int, []ap
 }
 
 func storedBool(raw any) (bool, bool) { return pyvalue.ParseBool(raw) }
-
-func queryBool(in apix.Input, key string) (*bool, []apix.Issue) {
-	if len(in.Query(key)) == 0 {
-		return nil, nil
-	}
-	checked, issues := apix.QueryBool(in, key)
-	if len(issues) != 0 {
-		return nil, issues
-	}
-	return &checked, nil
-}
 
 func decodePosts(in apix.Input) (xPostsQuery, *apix.Error) {
 	limit, issues := queryInt(in, "limit", 100, 1, 500)
@@ -164,65 +134,4 @@ func parseEpoch(value float64) (time.Time, error) {
 	}
 	seconds, fraction := math.Modf(value)
 	return time.Unix(int64(seconds), int64(fraction*1e9)).UTC(), nil
-}
-
-func dateWindow(start, end, startName, endName string) (integrations.Window, *apix.Error) {
-	from, e := appDate(start, startName, false)
-	if e != nil {
-		return integrations.Window{}, e
-	}
-	to, e := appDate(end, endName, true)
-	return integrations.Window{Start: from, End: to}, e
-}
-
-func appDate(raw, name string, end bool) (*time.Time, *apix.Error) {
-	if raw == "" {
-		return nil, nil
-	}
-	date, _, err := parseDate(raw)
-	if err != nil {
-		return nil, responseError(http.StatusBadRequest, apix.ReasonInvalidRequest,
-			"Invalid "+name+" format. Use ISO format (YYYY-MM-DDTHH:MM:SS.sssZ) or YYYY-MM-DD")
-	}
-	if len(raw) == len(time.DateOnly) && end {
-		date = date.Add(24*time.Hour - time.Microsecond)
-	}
-	return &date, nil
-}
-
-func pageQuery(in apix.Input) (integrations.Page, []apix.Issue) {
-	limit, limIssues := queryInt(in, "limit", 100, 1, 1000)
-	offset, offIssues := queryInt(in, "offset", 0, 0, math.MaxInt)
-	return integrations.Page{Limit: limit, Offset: offset}, append(limIssues, offIssues...)
-}
-
-func decodeMemories(in apix.Input) (appRequest[integrations.Page], *apix.Error) {
-	p, issues := pageQuery(in)
-	return appInput(in, p, issues)
-}
-
-func decodeConversations(in apix.Input) (appRequest[conversationRequest], *apix.Error) {
-	p, issues := pageQuery(in)
-	discarded, discardedIssues := queryBool(in, "include_discarded")
-	maxSeg, segIssues := queryInt(in, "max_transcript_segments", 100, -1, 1000)
-	q := conversationRequest{Page: p,
-		IncludeDiscarded: discarded != nil && *discarded, Statuses: in.Query("statuses"),
-		start: value(in, "start_date"), end: value(in, "end_date"), maxSegments: maxSeg}
-	return appInput(in, q, append(append(issues, discardedIssues...), segIssues...))
-}
-
-func decodeTasks(in apix.Input) (appRequest[taskRequest], *apix.Error) {
-	p, issues := pageQuery(in)
-	completed, completionIssues := queryBool(in, "completed")
-	q := taskRequest{Page: p, Completed: completed,
-		ConversationID: queryValue(in, "conversation_id"), start: value(in, "start_date"), end: value(in, "end_date"),
-		dueStart: value(in, "due_start_date"), dueEnd: value(in, "due_end_date")}
-	return appInput(in, q, append(issues, completionIssues...))
-}
-
-func appInput[T any](in apix.Input, q T, issues []apix.Issue) (appRequest[T], *apix.Error) {
-	if len(issues) != 0 {
-		return appRequest[T]{}, apix.Invalid(issues...)
-	}
-	return appRequest[T]{appID: in.Path("app_id"), query: q}, nil
 }

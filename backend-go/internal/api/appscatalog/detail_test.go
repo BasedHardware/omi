@@ -29,7 +29,6 @@ func TestDetailServesAPublicAppWithItsSignals(t *testing.T) {
 	})
 	b.reviews["a"] = []rules.ReviewEntry{entry(stranger, 4, "good"), entry(viewer, 2, ""), entry("uid-test-3", 9, "great")}
 	b.installs["a"], b.enabled, b.paid = 41, []string{"a"}, true
-	b.usage = appscatalog.Usage{MoneyMade: 12.5, Count: 300}
 	_, body, err := b.do(detailOf("a", viewer))
 	if err != nil {
 		t.Fatal(err)
@@ -38,9 +37,9 @@ func TestDetailServesAPublicAppWithItsSignals(t *testing.T) {
 		`"rating_avg":3.6666666666666665,"rating_count":3,"enabled":true`, `"installs":41`,
 		`"payment_link":"https://buy.example.test/a?client_reference_id=uid_uid-test-viewer"`, `"is_user_paid":true`,
 		`"thumbnail_urls":["https://storage.googleapis.com/thumbs-test/t1.jpg"]`, `"chat_prompt":"be helpful"`,
-		`"reviews":[{"uid":"uid-test-stranger","rated_at":"2026-12-01T10:00:00Z","score":4.0,"review":"good","username":"","response":"","responded_at":null},{"uid":"uid-test-3"`,
+		`"reviews":[{"uid":"anon_f1009699d4fe4fea","rated_at":"2026-12-01T10:00:00Z","score":4.0,"review":"good","username":"","response":"","responded_at":null},{"uid":"anon_e36fc1d2d2657a0e"`,
 		`"user_review":{"uid":"uid-test-viewer","rated_at":"2026-12-01T10:00:00Z","score":2.0,"review":""`,
-		`"money_made":12.5,"usage_count":300`,
+		`"money_made":null,"usage_count":null`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("detail lacks %s:\n%s", want, body)
@@ -55,7 +54,6 @@ func TestDetailOfAPrivateAppHasNoUsageAndNeedsItsOwner(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	b.byID["p"] = stored("p", private(creator))
-	b.usageErr = appscatalog.ErrSignalsUnavailable
 	_, body, err := b.do(detailOf("p", creator))
 	if err != nil || !strings.Contains(body, `"money_made":null,"usage_count":null`) || !strings.Contains(body, `"user_review":null`) {
 		t.Fatalf("the owner sees their private app without usage counters: %s, %v", body, err)
@@ -86,7 +84,7 @@ func TestDetailRefusals(t *testing.T) {
 		detail   string
 	}{
 		{"an unknown id", "nope", 404, "App not found"},
-		{"a tester asking for an approved private app", "approved-private", 403, "You are not authorized to view this app"},
+		{"a tester asking for an approved private app", "approved-private", 404, "App not found"},
 		{"another user's unapproved app", "pending", 404, "App not found"},
 		{"a document the model refuses", "malformed", 404, "App not found"},
 		{"an app whose creator is being deleted", "orphaned", 404, "App not found"},
@@ -97,17 +95,6 @@ func TestDetailRefusals(t *testing.T) {
 		if refusal := refusalOf(t, err); refusal.Status != c.status || refusal.Detail != c.detail {
 			t.Fatalf("%s: refusal = %+v", c.name, refusal)
 		}
-	}
-}
-
-func TestDetailNeedsCountedUsageForAPublicApp(t *testing.T) {
-	t.Parallel()
-	b := open(t)
-	b.byID["a"] = stored("a", nil)
-	b.usageErr = appscatalog.ErrSignalsUnavailable
-	_, _, err := b.do(detailOf("a", viewer))
-	if refusal := refusalOf(t, err); refusal.Status != 500 || refusal.Reason != appscatalog.ReasonCountersUnavailable {
-		t.Fatalf("refusal = %+v", refusal)
 	}
 }
 
@@ -127,12 +114,14 @@ func TestDetailTreatsAMarketplaceReviewerAsPaidAndHidesTheLinkFromPlay(t *testin
 func TestReviewsListsOnlyReviewsWithText(t *testing.T) {
 	t.Parallel()
 	b := open(t)
+	b.byID["a"] = stored("a", nil)
+	b.byID["bad"] = stored("bad", nil)
 	b.reviews["a"] = []rules.ReviewEntry{entry(stranger, 4, "good"), entry(viewer, 2, "")}
 	reviewsOf := func(id string) request {
 		return request{pattern: "/v1/apps/{app_id}/reviews", path: map[string]string{"app_id": id}}
 	}
 	_, body, err := b.do(reviewsOf("a"))
-	want := `[{"uid":"uid-test-stranger","rated_at":"2026-12-01T10:00:00Z","score":4.0,"review":"good","username":"","response":"","responded_at":null}]`
+	want := `[{"uid":"anon_f1009699d4fe4fea","rated_at":"2026-12-01T10:00:00Z","score":4.0,"review":"good","username":"","response":"","responded_at":null}]`
 	if err != nil || body != want {
 		t.Fatalf("reviews = %s, %v", body, err)
 	}
@@ -142,7 +131,7 @@ func TestReviewsListsOnlyReviewsWithText(t *testing.T) {
 	}
 	b.reviews["bad"] = []rules.ReviewEntry{{Reviewer: stranger, Fields: map[string]any{"review": "text", "score": 4.0}}}
 	_, _, err = b.do(reviewsOf("bad"))
-	if refusal := refusalOf(t, err); refusal.Status != 500 || refusal.Reason != appscatalog.ReasonReviewMalformed {
+	if refusal := refusalOf(t, err); refusal.Status != 500 || refusal.Reason != appscatalog.ReasonRecordMalformed {
 		t.Fatalf("a listed review the model refuses is a 500: %+v", refusal)
 	}
 }

@@ -1,16 +1,14 @@
 # Slice 1a integration reads
 
-`Bind` supplies typed handlers to `internal/api/integrations`. The store checks the app key before
-the HTTP shell checks the account-deletion marker. Owner queries run with a Firestore
+`Bind` supplies typed handlers to `internal/api/integrations`. The shell checks
+the account-deletion marker. Owner queries run with a Firestore
 fence. Shared views and entitlement reads come through owner ports.
 
 | Contract | Test |
 | --- | --- |
 | Connection responses, calendar reads, X ordering, messaging seats and import ownership | `TestSlice1aHTTPParity` |
-| Developer app key, enablement, capabilities, pagination, filters and locked previews | `TestSlice1aHTTPParity` |
 | Deletion rejection, fail-closed authority, Firestore read counts and zero writes | `TestSlice1aHTTPParity` |
 | Transaction-local channel switch and subscription reads | `TestMessagingSharedReads` |
-| Search request speaker validation | `TestSearchSpeakerType` |
 
 ## Messaging
 
@@ -28,3 +26,6 @@ targets plus grants on capacity, placements, waitlists and proofs.
 Leave unlink on Python until fenced recursive deletion is available
 for both chat sessions and identities. Keep webhooks there with their
 provider authentication and durable gateway workers.
+
+`TestIntegrationState` replays the Python documents and responses for create,
+merge, disconnect, deletion refusal and device sync using the Firestore emulator.

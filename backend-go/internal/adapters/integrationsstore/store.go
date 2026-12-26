@@ -1,4 +1,4 @@
-// Package integrationsstore provides projected Firestore reads and shared developer views.
+// Package integrationsstore provides projected Firestore reads for first-party integrations.
 package integrationsstore
 
 import (
@@ -12,21 +12,19 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
-	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
 // Store owns integration-specific reads.
 type Store struct {
-	docs  *docstore.Store
-	redis *redisx.Client
+	docs *docstore.Store
 }
 
-// New builds an integration store over Firestore and Redis.
-func New(docs *docstore.Store, redis *redisx.Client) (*Store, error) {
+// New builds an integration store over Firestore.
+func New(docs *docstore.Store) (*Store, error) {
 	if docs == nil {
 		return nil, errors.New("integrationsstore: a Firestore store is required")
 	}
-	return &Store{docs: docs, redis: redis}, nil
+	return &Store{docs: docs}, nil
 }
 
 func responseError(status int, reason apix.Reason, detail any) *apix.Error {
@@ -58,18 +56,18 @@ func failedRead(err error) error {
 }
 
 func (s *Store) fenced(ctx context.Context, call apix.Call, fn func(*docstore.Tx) error) error {
-	return s.transactRead(ctx, call, s.docs.FencedRead, fn)
+	return s.transact(ctx, call, s.docs.FencedRead, fn)
 }
 
-type readTransaction func(context.Context, docstore.Live, string, func(*docstore.Tx) error) error
+type transactionFn func(context.Context, docstore.Live, string, func(*docstore.Tx) error) error
 
-func (s *Store) transactRead(ctx context.Context, call apix.Call, transaction readTransaction, fn func(*docstore.Tx) error) error {
+func (s *Store) transact(ctx context.Context, call apix.Call, transaction transactionFn, fn func(*docstore.Tx) error) error {
 	allowed := false
 	err := transaction(ctx, call, call.Tenant(), func(tx *docstore.Tx) error {
 		allowed = true
 		return fn(tx)
 	})
-	return s.readResult(ctx, call, allowed, err)
+	return s.transactionResult(ctx, call, allowed, err)
 }
 
 func (s *Store) readTenant(ctx context.Context, call apix.Call, fn func(docstore.TenantReadTx) error) error {
@@ -78,10 +76,10 @@ func (s *Store) readTenant(ctx context.Context, call apix.Call, fn func(docstore
 		allowed = true
 		return fn(tx)
 	})
-	return s.readResult(ctx, call, allowed, err)
+	return s.transactionResult(ctx, call, allowed, err)
 }
 
-func (s *Store) readResult(ctx context.Context, call apix.Call, allowed bool, err error) error {
+func (s *Store) transactionResult(ctx context.Context, call apix.Call, allowed bool, err error) error {
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
 		return s.deletionRefusal(ctx, call.Tenant(), err)
 	}
