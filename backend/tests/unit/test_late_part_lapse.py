@@ -252,7 +252,7 @@ async def test_open_page_during_a_lapse(batch, source, minutes, monkeypatch, mod
         with monkeypatch.context() as patch:
             patch.setattr(late_part, 'renew_mark', race)
             await w.pass_(at(1))
-        assert 'minutes' not in pending(source)['partial_run']
+        assert pending(source)['partial_run']['minutes'] == {'checked_at': at(1)}
         return
     for h in range(1, 21):
         run = (await w.pass_(at(h)))['partial_run']

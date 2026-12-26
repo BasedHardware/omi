@@ -47,7 +47,7 @@ def rearmed_run(run, now):
     bill its audio twice, so the run goes on and lists again when it is done.
     """
     run = {key: value for key, value in run.items() if key != 'retired_at'}
-    if not minutes_unbroken(run.get('minutes'), now):
+    if (run.get('minutes') or {}).get('generation') and not minutes_unbroken(run['minutes'], now):
         run.pop('minutes', None)
     if run.get('complete') is False:
         return {**run, 'rescan_pending': True}
