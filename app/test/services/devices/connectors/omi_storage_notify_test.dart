@@ -60,6 +60,7 @@ class _StorageHost extends BleHostApi {
 
   /// Older firmware answers the same command byte with its file list instead of the ring INFO.
   bool multiFile = false;
+  final writes = <List<int>>[];
   bool _notifying = false;
 
   @override
@@ -80,6 +81,7 @@ class _StorageHost extends BleHostApi {
 
   @override
   Future<void> writeCharacteristic(String uuid, String service, String characteristic, Uint8List data) async {
+    writes.add(data);
     if (!_notifying) return;
     final reply = multiFile
         ? Uint8List.fromList([0x01, 0x65, 0x00, 0x00, 0x10, 0x00, 0x00, 0x04, 0x00])
@@ -155,6 +157,10 @@ void main() {
     expect(await connection.getRingInfo(), isNotNull);
     host.multiFile = true;
     expect(await connection.listStorageFiles(), hasLength(1));
+    expect(host.writes, [
+      [0x10],
+      [0x10],
+    ]);
     expect(host.subscribes, 2);
   });
 }

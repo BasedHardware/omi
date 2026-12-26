@@ -640,7 +640,7 @@ class SiriIntegration extends SiriEventsApi {
 
   /// Runs outside UI pagination and only reconciles an authoritative, complete
   /// traversal. A capped, truncated, decoded-partial, or failed page is additive.
-  /// Whether the server answered every page it was asked for; a capped traversal still counts.
+  /// Whether the server answered every page it was asked for in full; a capped traversal still counts.
   Future<bool> refreshOwnerWideIndex() async {
     final uid = _uid;
     final generation = _accountGeneration;
@@ -688,7 +688,8 @@ class SiriIntegration extends SiriEventsApi {
           break;
         }
         final data = result.data;
-        if (result.rejectedRows > 0 || result.truncated || data.truncated) break;
+        if (result.truncated || data.truncated) answered = false;
+        if (result.rejectedRows > 0 || !answered) break;
         rows.addAll(data.actionItems);
         if (!data.hasMore) {
           sectionComplete = true;
@@ -744,7 +745,8 @@ class SiriIntegration extends SiriEventsApi {
         answered = false;
         break;
       }
-      if (result.rejectedRows > 0 || result.truncated) break;
+      if (result.truncated) answered = false;
+      if (result.rejectedRows > 0 || !answered) break;
       rows.addAll(result.data);
       if (rows.where((row) => siriConversationIsIndexable(row, DateTime.now())).length >= maxEligible) break;
       if (result.data.length < limit) {
@@ -940,8 +942,8 @@ class SiriIntegration extends SiriEventsApi {
                     getMemoriesResult(limit: limit, offset: cursor == null ? offset : 0, cursor: cursor))
                 .timeout(const Duration(seconds: 10));
         if (_uid != uid || _accountGeneration != generation) return false;
-        answered = result.ok;
-        if (!result.ok || result.truncated) break;
+        answered = result.ok && !result.truncated;
+        if (!answered) break;
         rows.addAll(result.memories.where((row) => seen.add(row.id)));
         if (result.nextCursor != null) {
           if (result.nextCursor == cursor) break;
