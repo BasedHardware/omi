@@ -26,6 +26,7 @@ class AppSubscriptionsSection extends StatefulWidget {
 
 class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
   List<GeneratedPaidAppSubscription> _rows = const [];
+  int _generation = 0;
   bool _unread = false;
   String? _cancelling;
 
@@ -35,15 +36,16 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<bool> _load() async {
+    final generation = ++_generation;
     final ApiResult<List<GeneratedPaidAppSubscription>> result;
     try {
       result = await widget.load();
     } on Exception {
-      if (mounted) setState(() => _unread = true);
-      return;
+      if (mounted && generation == _generation) setState(() => _unread = true);
+      return false;
     }
-    if (!mounted) return;
+    if (!mounted || generation != _generation) return false;
     setState(() {
       switch (result) {
         case ApiSuccess(:final data):
@@ -54,6 +56,12 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
           _unread = problem.kind != ApiProblemKind.notFound;
       }
     });
+    return result is ApiSuccess;
+  }
+
+  String _name(GeneratedPaidAppSubscription row) {
+    final duplicate = _rows.any((other) => other.appId != row.appId && other.name == row.name);
+    return duplicate ? '${row.name} · ${row.appId}' : row.name;
   }
 
   Future<void> _cancel(List<GeneratedPaidAppSubscription> purchases) async {
@@ -61,9 +69,9 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
     final l10n = context.l10n;
     final confirmed = await showOmiConfirm(
       context,
-      title: l10n.cancelAllAppSubscriptions(row.name),
+      title: l10n.cancelAllAppSubscriptions(_name(row)),
       message: purchases.length == 1
-          ? _endsOn(row.currentPeriodEnd)
+          ? _endsOn(row.currentPeriodEnd) ?? formatBillingPrice(row.amount, row.currency)
           : purchases.map((p) => _detail(p, showEnd: true)).join('\n'),
       confirmLabel: l10n.cancelSubscriptionButton,
       cancelLabel: l10n.keepSubscription,
@@ -78,7 +86,9 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
       if (result?['status'] != 'success' || scheduled is! bool) {
         throw const FormatException('Unconfirmed app cancellation');
       }
-      // The response gives one end date for the whole app. Keep each currency's own date.
+      // Ignore reads started before confirmation. DELETE has one date for the whole app and
+      // can include an unpaid renewal, so keep only dates confirmed by the purchase list.
+      _generation++;
       final updated = [
         for (final other in _rows)
           if (other.appId != row.appId)
@@ -87,15 +97,19 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
             GeneratedPaidAppSubscription.fromJson({
               ...other.toJson(),
               'ends': true,
-              if (purchases.length == 1) 'current_period_end': result?['current_period_end'] ?? other.currentPeriodEnd,
             }),
       ];
       setState(() => _rows = updated);
       OmiFeedback.confirm(context, l10n.cancelled);
     } on Exception {
       if (!mounted) return;
-      OmiFeedback.error(context, l10n.failedToCancelSubscription);
-      await _load();
+      final refreshed = await _load();
+      if (!mounted) return;
+      if (refreshed && !_rows.any((other) => other.appId == row.appId && !other.ends)) {
+        OmiFeedback.confirm(context, l10n.cancelled);
+      } else {
+        OmiFeedback.error(context, l10n.failedToCancelSubscription);
+      }
     } finally {
       if (mounted) setState(() => _cancelling = null);
     }
@@ -141,6 +155,7 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
     final price = formatBillingPrice(row.amount, row.currency);
     final end = showEnd ? _endsOn(row.currentPeriodEnd) : null;
     if (end != null) return '$price · $end';
+    if (row.ends) return '$price · ${context.l10n.cancelled}';
     return row.interval == 'month' ? '$price ${context.l10n.perMonthLabel}' : price;
   }
 
@@ -159,7 +174,7 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(row.name, style: OmiType.headline),
+          Text(_name(row), style: OmiType.headline),
           const SizedBox(height: OmiSpacing.xxs),
           for (final purchase in purchases)
             Text(

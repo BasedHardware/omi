@@ -135,7 +135,7 @@ void main() {
     expect(find.text('Cancelled'), findsOneWidget);
     expect(find.textContaining('access'), findsNothing);
     expect(find.textContaining('remain active'), findsNothing);
-    expect(find.text('Ends Feb 3, 2027'), findsOneWidget);
+    expect(find.text('Ends Jan 12, 2027'), findsNWidgets(2));
     expect(reads, 1);
     await tester.pump(const Duration(seconds: 10));
   });
@@ -239,6 +239,117 @@ void main() {
     expect(find.text('Failed to cancel subscription. Please try again.'), findsOneWidget);
     expect(buttons(), hasLength(2));
     expect(buttons().every((b) => !b.isLoading && b.onPressed != null), isTrue);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  Future<void> confirm(WidgetTester tester) async {
+    await tester.tap(find.text('Cancel Subscription').first);
+    await settle(tester);
+    await tester.tap(find.text('Cancel Subscription').last);
+    await settle(tester);
+  }
+
+  testWidgets('equal names and prices identify the same target in card and question', (tester) async {
+    final cancelled = <String>[];
+    await pump(
+        tester,
+        AppSubscriptionsSection(
+            load: () async => ApiSuccess([
+                  for (final id in ['one', 'two'])
+                    GeneratedPaidAppSubscription.fromJson(
+                        {...row('a').toJson(), 'app_id': id, 'name': 'App subscription'}),
+                ]),
+            cancel: (id) async {
+              cancelled.add(id);
+              return {'status': 'success', 'cancel_at_period_end': true};
+            }));
+    for (final id in ['one', 'two']) {
+      expect(find.text('App subscription · $id'), findsOneWidget);
+      await tester.tap(find.descendant(of: find.byKey(Key('app_subscription_$id')), matching: find.byType(OmiButton)));
+      await settle(tester);
+      expect(find.text('Cancel all subscriptions for App subscription · $id?'), findsOneWidget);
+      await tester.tap(find.text(id == 'one' ? 'Keep Subscription' : 'Cancel Subscription').last);
+      await settle(tester);
+    }
+    expect(cancelled, ['two']);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('only the renewing purchase contributes a monthly price', (tester) async {
+    final paid = row('a');
+    await pump(
+        tester,
+        AppSubscriptionsSection(
+            load: () async => ApiSuccess([
+                  paid,
+                  GeneratedPaidAppSubscription.fromJson(
+                      {...paid.toJson(), 'ends': true, 'current_period_end': paid.currentPeriodEnd! + 86400}),
+                ])));
+    expect(find.textContaining('1.00 / month'), findsOneWidget);
+    expect(find.textContaining('1.00 · Ends Jan 13, 2027'), findsOneWidget);
+    expect(find.byType(OmiButton), findsOneWidget);
+  });
+
+  testWidgets('draft renewal never promises a month from the legacy cancellation reply', (tester) async {
+    final draft = GeneratedPaidAppSubscription.fromJson({...row('a').toJson(), 'current_period_end': null});
+    await pump(
+        tester,
+        AppSubscriptionsSection(
+            load: () async => ApiSuccess([draft]),
+            cancel: (_) async => {
+                  'status': 'success',
+                  'cancel_at_period_end': true,
+                  'current_period_end': 1900000000,
+                }));
+    await tester.tap(find.byType(OmiButton));
+    await settle(tester);
+    expect(find.textContaining('Ends '), findsNothing);
+    await tester.tap(find.text('Cancel Subscription').last);
+    await settle(tester);
+    expect(find.textContaining('Ends '), findsNothing);
+    expect(find.textContaining('1.00 · Cancelled'), findsOneWidget);
+    expect(find.byType(OmiButton), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('a stale retry cannot restore a confirmed cancellation button', (tester) async {
+    var reads = 0, calls = 0;
+    final stale = Completer<ApiResult<Rows>>();
+    await pump(
+        tester,
+        AppSubscriptionsSection(
+            load: () async {
+              if (++reads == 1) return ApiSuccess([row('a')]);
+              if (reads == 2) return failure;
+              return stale.future;
+            },
+            cancel: (_) async => ++calls == 1 ? null : {'status': 'success', 'cancel_at_period_end': true}));
+    await confirm(tester);
+    await tester.pump(const Duration(seconds: 10));
+    await settle(tester);
+    await tester.tap(find.text('Try Again'));
+    await settle(tester);
+    await confirm(tester);
+    stale.complete(ApiSuccess([row('a')]));
+    await settle(tester);
+    expect(reads, 3);
+    expect(calls, 2);
+    expect(find.text('Ends Jan 12, 2027'), findsOneWidget);
+    expect(find.text('Cancel Subscription'), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('lost cancellation reply followed by confirmed end shows success', (tester) async {
+    var reads = 0;
+    await pump(
+        tester,
+        AppSubscriptionsSection(
+            load: () async => ApiSuccess([row('a', ends: reads++ > 0)]), cancel: (_) async => null));
+    await confirm(tester);
+    expect(find.text('Ends Jan 12, 2027'), findsOneWidget);
+    expect(find.text('Cancelled'), findsOneWidget);
+    expect(find.text('Failed to cancel subscription. Please try again.'), findsNothing);
+    expect(find.byType(OmiButton), findsNothing);
     await tester.pump(const Duration(seconds: 10));
   });
 
