@@ -98,12 +98,13 @@ func (r *DeletionReader) loadBindings(ctx context.Context, uid string, groups []
 	if len(missing) == 0 {
 		return paths, nil
 	}
-	return paths, r.read(ctx, slices.Collect(maps.Keys(missing)), docs)
+	return paths, r.read(ctx, slices.Collect(maps.Keys(missing)), docs,
+		"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans")
 }
 
-func (r *DeletionReader) read(ctx context.Context, paths []string, docs map[string]*pb.Document) error {
+func (r *DeletionReader) read(ctx context.Context, paths []string, docs map[string]*pb.Document, fields ...string) error {
 	stream, err := r.client.BatchGetDocuments(ctx, &pb.BatchGetDocumentsRequest{
-		Database: r.database, Documents: paths, Mask: &pb.DocumentMask{FieldPaths: []string{"deleted", "sync_merged_into", "v3_audio_purge_pending", "v3_audio_erased", "deleted_spans"}},
+		Database: r.database, Documents: paths, Mask: &pb.DocumentMask{FieldPaths: fields},
 	})
 	if err != nil {
 		return classify(err)

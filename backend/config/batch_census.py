@@ -84,7 +84,7 @@ PRIVACY_REASONS = (
 # The spend-gate subset of ``utils.observability.reasons.AdmissionHoldReason``:
 # a refusal that lasts until the owner's plan or budget changes. Fair use, the
 # daily ceiling, privacy and consent holds stay in ``batch:ready_parked``.
-ALLOWANCE_HOLD_REASONS = ('allowance_exhausted', 'allowance_unavailable', 'budget_exhausted')
+ALLOWANCE_HOLD_REASONS = ('allowance_exhausted', 'allowance_unavailable', 'budget_exhausted', 'server_text_off')
 
 # States that represent an unpublished unit in the deep-backlog band. Terminal
 # and delivered states are excluded: an old ``dead`` row is not a backlog.

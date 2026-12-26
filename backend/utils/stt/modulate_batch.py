@@ -19,6 +19,7 @@ from config.prerecorded_vendor import vendor_fail_fast_enabled
 from config.stt_provider_policy import modulate_language_hint
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import FallbackReason
+from utils.stt import server_text
 from utils.stt.modulate_terms import modulate_config
 from utils.stt.stream_close import MODULATE_BUDGET_MARKERS
 from utils.stt.vendor_guard import (
@@ -126,6 +127,10 @@ async def modulate_batch_async(
     from utils.http_client import get_batch_vendor_client
     from utils.stt.pre_recorded import modulate_batch_words
 
+    try:
+        await server_text.require_async('modulate')
+    except server_text.ServerTextOff:
+        raise ModulateBatchError('admission_refused') from None
     require_provider_environment(PrerecordedSTTService.MODULATE)
     api_key = os.environ['MODULATE_API_KEY']
     fail_fast = vendor_fail_fast_enabled()

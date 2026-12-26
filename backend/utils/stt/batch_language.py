@@ -28,7 +28,7 @@ from utils.batch_pipeline.vendor_admission import AudioDispatch
 from utils.stt.prerecorded_deadline import probe_timeout
 from utils.stt import language_gate
 from utils.stt.prerecorded_health import CREDIT_AUTH, PROVIDER_ERROR, note_provider_failure
-from utils.stt import long_finish_metrics
+from utils.stt import long_finish_metrics, server_text
 from utils.stt.vendor_guard import (
     ENDPOINT_LID,
     breaker_allows,
@@ -155,6 +155,7 @@ def detect(audio: bytes, *, before_probe=None, outcome_sink: list | None = None,
 
 
 def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[LanguageDecision, str]:
+    server_text.require('modulate')  # Raised to the caller: no other recognizer gets this audio either.
     outcome, seconds, sent, guard = 'error', 0.0, False, AudioDispatch()
     decision = LanguageDecision('und', 0.0, 'unavailable')
     try:

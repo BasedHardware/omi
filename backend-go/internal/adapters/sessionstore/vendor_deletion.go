@@ -112,7 +112,10 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 	}
 	deleted := errors.Is(cause, session.ErrDeleted)
 	longest := 100.0
-	if UnsettledDeletion(cause) {
+	switch {
+	case errors.Is(cause, ErrServerTextOff):
+		longest = serverTextPause.Seconds()
+	case UnsettledDeletion(cause):
 		longest = 750
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks SET
@@ -180,6 +183,10 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 	}
 	if s.ObserveDeletion != nil {
 		s.ObserveDeletion(string(stage), outcome)
+	}
+	if err == nil && stage != AfterReply {
+		// Sound already sent cannot be called back. Before a send, it waits.
+		err = s.CheckServerText(ctx, a, "vendor")
 	}
 	if err != nil && !deleted {
 		return errors.Join(session.ErrPrivacyPending, err)

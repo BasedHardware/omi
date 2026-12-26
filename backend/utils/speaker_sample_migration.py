@@ -22,6 +22,7 @@ from utils.speaker_sample import (
     verify_and_transcribe_sample,
 )
 from utils.executors import db_executor, storage_executor, sync_executor, run_blocking
+from utils.stt import server_text
 from utils.stt.speaker_embedding import extract_embedding_from_bytes
 import logging
 
@@ -127,7 +128,8 @@ async def migrate_person_samples_v1_to_v2(uid: str, person: Dict[str, Any]) -> D
                     has_transient_failures = True
                     continue
 
-                transcript, is_valid, reason = await verify_and_transcribe_sample(audio_bytes, 16000)
+                with server_text.sound_of(uid):
+                    transcript, is_valid, reason = await verify_and_transcribe_sample(audio_bytes, 16000)
 
                 if is_valid:
                     valid_samples.append(sample_path)

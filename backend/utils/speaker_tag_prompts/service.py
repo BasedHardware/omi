@@ -84,6 +84,7 @@ from utils.speaker_tag_prompts.selection import (
     speaker_id_of,
     select_prompts,
 )
+from utils.stt import server_text
 from utils.stt.speaker_embedding import extract_embedding_from_bytes
 from utils.speaker_permissions import named_speaker_prompts_allowed
 from utils.speakers.name_evidence import enabled as speaker_name_evidence_enabled
@@ -201,16 +202,21 @@ def verified_clip_pcm(
         if cached.get('valid') is True:
             return pcm
     try:
-        if verification_deadline is None:
-            _transcript, valid, reason = asyncio.run(
-                verify_and_transcribe_sample(
-                    pcm_to_wav(pcm), CLIP_SAMPLE_RATE, expected_text, language=conversation.get('language')
+        with server_text.sound_of(uid):
+            if verification_deadline is None:
+                _transcript, valid, reason = asyncio.run(
+                    verify_and_transcribe_sample(
+                        pcm_to_wav(pcm), CLIP_SAMPLE_RATE, expected_text, language=conversation.get('language')
+                    )
                 )
-            )
-        else:
-            _transcript, valid, reason = verify_and_transcribe_sample_in_worker(
-                pcm_to_wav(pcm), CLIP_SAMPLE_RATE, expected_text, conversation.get('language'), verification_deadline
-            )
+            else:
+                _transcript, valid, reason = verify_and_transcribe_sample_in_worker(
+                    pcm_to_wav(pcm),
+                    CLIP_SAMPLE_RATE,
+                    expected_text,
+                    conversation.get('language'),
+                    verification_deadline,
+                )
     except Exception:
         SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason='verify_error').inc()
         redis_db.set_generic_cache(
@@ -1141,9 +1147,10 @@ async def store_owner_voice_sample(
             if len(pcm) < int(MIN_CLIP_SECONDS * CLIP_SAMPLE_RATE) * 2:
                 return 'clip_not_clean', b'', ''
             clip_wav = pcm_to_wav(pcm)
-            _, clip_valid, clip_reason = await verify_and_transcribe_sample(
-                clip_wav, CLIP_SAMPLE_RATE, text, language=language
-            )
+            with server_text.sound_of(uid):
+                _, clip_valid, clip_reason = await verify_and_transcribe_sample(
+                    clip_wav, CLIP_SAMPLE_RATE, text, language=language
+                )
             if clip_valid:
                 return '', clip_wav, clip_reason
             failed = 'transient_failure' if clip_reason.startswith('transcription_failed') else 'rejected_quality'

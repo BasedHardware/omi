@@ -33,7 +33,7 @@ from utils.executors import db_executor, storage_executor, run_blocking
 from utils.subscription import resolve_transcription_allowance, TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
 from utils.observability.fallback import record_fallback
 from utils.async_tasks import create_named_task
-from utils.stt import duration_probe
+from utils.stt import duration_probe, server_text
 from utils.stt.parakeet_request_metrics import observe_parakeet_request
 
 logger = logging.getLogger(__name__)
@@ -150,6 +150,8 @@ async def stt_transcribe(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "stt:transcribe", fail_closed=True)),
 ):
     """Transcribe an uploaded audio file via parakeet. Per-user rate limited."""
+    if await server_text.refused_async(uid):
+        raise HTTPException(status_code=503, detail=server_text.OFF_MESSAGE)
     retired = gpu_fleet_off()
     provider = 'modulate' if retired else 'parakeet'
     api_url = os.getenv('HOSTED_PARAKEET_API_URL')
@@ -230,12 +232,13 @@ async def stt_transcribe(
             await observe_async(uid, 'one_shot', provider, seconds)
         if retired:
             try:
-                payload = await vendor_proxy_payload(
-                    audio_bytes,
-                    diarize=diarize,
-                    filename=_safe_upstream_filename(file.filename),
-                    content_type=file.content_type or 'audio/wav',
-                )
+                with server_text.sound_of(uid):
+                    payload = await vendor_proxy_payload(
+                        audio_bytes,
+                        diarize=diarize,
+                        filename=_safe_upstream_filename(file.filename),
+                        content_type=file.content_type or 'audio/wav',
+                    )
             except ModulateBatchError as error:
                 status = 503 if error.kind in {'credit_refusal', 'rate_limited', 'breaker_open', 'timeout'} else 502
                 raise HTTPException(status_code=status, detail='Transcription upstream unavailable') from None

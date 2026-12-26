@@ -323,6 +323,12 @@ conversation are spaced by how long it has waited, from 30 seconds to 15
 minutes. This applies to external uploads. A shutdown starts no new attempt and
 lets the current one finish within its four seconds.
 
+An owner in the `no-server-text` cohort gets no recogniser, neither the GPU nor a vendor
+([rules](../../../backend/docs/stt-cap-dispatch.md#owners-without-server-text)). The owner's membership is
+read after a GPU claim and before each vendor send. The chunk then returns to `pending` with its attempt, for
+up to an hour, or about 30 seconds on the GPU when the membership cannot be read. A reply to sound that had
+already left is kept. `omi_session_server_text_checks_total{recogniser,outcome}` counts the checks.
+
 Settlement refuses a result publication could not read. A stored one is left out
 of its session, keeps its row in Postgres and counts on
 `omi_session_firestore_operations_total{path="flush",operation="skipped_result"}`,

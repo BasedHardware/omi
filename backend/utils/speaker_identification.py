@@ -44,6 +44,7 @@ from utils.speaker_sample import verify_and_transcribe_sample, delete_sample_fro
 from utils.speaker_audio import legacy_speaker_clip_pcm
 from utils.other.audio_chunks import AudioChunkReadSession
 from utils.speaker_tag_prompts.clips import v2_relevant_timestamps
+from utils.stt import server_text
 from utils.stt.speaker_embedding import extract_embedding_from_bytes
 from database import speaker_auto_enroll as auto_enroll_db
 from utils.speakers import auto_enroll
@@ -1120,9 +1121,10 @@ async def extract_speaker_samples(
 
             wav_bytes = _pcm_to_wav_bytes(sample_audio, sample_rate)
 
-            transcript, is_valid, reason = await verify_and_transcribe_sample(
-                wav_bytes, sample_rate, expected_text, language=sample_language
-            )
+            with server_text.sound_of(uid):
+                transcript, is_valid, reason = await verify_and_transcribe_sample(
+                    wav_bytes, sample_rate, expected_text, language=sample_language
+                )
             if not is_valid or transcript is None:
                 # Bounded text search belongs to the legacy cut and runs before the capture retry.
                 if (

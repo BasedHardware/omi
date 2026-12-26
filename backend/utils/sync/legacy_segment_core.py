@@ -60,6 +60,7 @@ from database.auth import get_user_name
 from database.conversations import get_closest_conversation_to_timestamps
 from database.sync_jobs import delete_sync_job_run_lock_epoch, fenced_mark_job_failed, mark_job_failed, try_mark_once
 from database.sync_ledger import release_sync_content_claim_after_job_retired, release_sync_content_claim
+from utils.stt import server_text
 from utils.stt.transcript_admission import admit_segments
 from models.conversation import Conversation, CreateConversation
 from models.conversation_enums import ConversationSource
@@ -1054,6 +1055,8 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
         if ambiguous_binding_pending(uid, lineage_binding):
             phase = 'persistence'
             raise SyncAssignmentConflict('sync lineage ambiguous', subtype=Conflict.LINEAGE_OWNERSHIP_AMBIGUOUS)
+        if server_text.refused(uid):
+            return hold_for_cap()
         if cap_enforced():
             if not sync_allowed(uid, lane=cap_dispatch_lane):
                 return hold_for_cap()

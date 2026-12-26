@@ -83,7 +83,7 @@ are `sync_v1`, `sync_v2`, `sync_segment`, `sync_language_probe`, `sync_empty_ret
 `sync_multilingual`, `batch_gpu`, `batch_intake`, `batch_provider`,
 `batch_speech_redrive`, and `batch_quarantine`. Outcomes are `allowed|held`;
 reasons are `scope_disabled`, `consent_denied`, `allowance_exhausted`, `budget_exhausted`,
-`allowance_unavailable`, `access_denied`, `entitled`, and `byok`. These count
+`allowance_unavailable`, `access_denied`, `server_text_off`, `entitled`, and `byok`. These count
 boundary decisions, not unique uploads, saved dollars or additional usage.
 No owner, session, content or raw error labels are accepted.
 
@@ -94,6 +94,26 @@ Watch the held/decision ratio, existing `omi_stt_cap_provider_audio_seconds_tota
 sync/provider errors and queue age against the preceding comparable window.
 Unexpected entitlement denials, lost custody, a stuck funded backlog or elevated
 errors trigger rollback and investigation before the release is accepted.
+
+## Owners without server text
+
+The `no-server-text` cohort names owners whose sound no recogniser may get: neither our own models nor another
+company's, live, from an upload, on a retry or from the queue. It defaults to empty and is independent of the
+enforcement switches, the plan, minutes and own keys. `utils/stt/server_text.py` reads the whole list about once a
+minute per process and keeps the last good answer; the Go queue reads the owner's membership with each claim. The
+sound itself is kept:
+
+| Sound | What happens |
+|---|---|
+| Upload | `POST /v2/sync-local-files` answers the capacity pause (429, `backfill_capacity`, `Retry-After: 3600`) before it stores anything. The phone keeps the file. |
+| Live session | Nothing is sent to a recogniser. The sound goes to the held store, as past a spent allowance, and no release sends it on while the owner is listed. A session whose sound goes to the queue is closed with 1013 and reconnects into the held store. |
+| Piece already in the Python queue | Waits with `server_text_off`; its attempt is given back. |
+| Piece already in the Go queue | Goes back to `pending` for an hour with its attempt. Its copy in `session-staging/` is still deleted 14 days after the upload, so decide before then. |
+| Voice message, dictation, realtime voice | The request is refused (503, or WebSocket close 1008). |
+
+A process in production that has not read the list yet holds every owner's sound until its first good read.
+Right before each request with sound, the sender checks the owner once more. `omi_server_text_unnamed_total` counts
+requests that name no owner; it must stay 0 before anyone is listed. Steps: [rollout cohorts](runbooks/rollout-cohorts.md#no-server-text).
 
 ## Cohort and lane rollout (David 2026-10-18)
 

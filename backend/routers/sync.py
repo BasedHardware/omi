@@ -244,6 +244,7 @@ from utils.sync.receipt_clock import (
     require_future_upload,
     retained_source_offsets,
 )
+from utils.stt import server_text
 from utils.stt.outcomes import TranscriptionOutcome, sync_failure_from_exception
 from utils.sync.rate_limit import (
     FAIR_USE_RATE_LIMIT_CODE,
@@ -997,6 +998,18 @@ async def sync_local_files_v2(
         if stored := await pre_connection_gate.answer(uid, files, supplied_conversation_id, capture_received_at):
             future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
             return stored
+    if await server_text.refused_async(uid):
+        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+        # Every app that sends this route keeps its files and pauses the account's uploads for Retry-After.
+        # A 503 would also start the released apps' per-file wait, which some builds end after three days.
+        return JSONResponse(
+            status_code=429,
+            headers={'Retry-After': '3600', 'X-Omi-Rate-Limit-Reason': 'backfill_capacity'},
+            content={
+                'code': 'backfill_capacity',
+                'detail': 'Server transcription is off for this account; local audio was not consumed',
+            },
+        )
 
     # Browser/mobile clients carry capture provenance in these request headers.
     # It must survive both the inline and Cloud Tasks pipeline branches.

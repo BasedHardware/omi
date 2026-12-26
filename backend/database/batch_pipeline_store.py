@@ -1226,6 +1226,8 @@ def due_page(
 # beyond the bound. The observer and pager report that incomplete scan as
 # blindness; retiring holds themselves stays with the custody track.
 OLDEST_POLICY_HOLD_SCAN_LIMIT = 500
+# A hold that lasts until the plan or the no-server-text list changes.
+PARKED_REASONS = frozenset({'allowance_exhausted', 'server_text_off'})
 
 
 def allowance_held_count(client: Any, namespace: str) -> int:
@@ -1248,8 +1250,8 @@ def is_allowance_policy_hold(job: dict[str, Any]) -> bool:
     """
     decision = job.get('compute_decision')
     if not decision:
-        return (job.get('last_policy_hold') or {}).get('reason') == 'allowance_exhausted'
-    return decision.get('outcome') == 'held' and decision.get('reason') == 'allowance_exhausted'
+        return (job.get('last_policy_hold') or {}).get('reason') in PARKED_REASONS
+    return decision.get('outcome') == 'held' and decision.get('reason') in PARKED_REASONS
 
 
 def is_policy_hold(job: dict[str, Any], now: float | None = None) -> bool:

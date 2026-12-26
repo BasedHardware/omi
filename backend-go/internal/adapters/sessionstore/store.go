@@ -35,10 +35,14 @@ type CopyLookup interface {
 type Store struct {
 	ObserveDeletion func(stage, outcome string)
 	ReadDeletion    func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error)
-	NativeDocs      *docstore.Store
-	pool            *pgxpool.Pool
-	queue           *queue.Store
-	Plans           *PlanReader
+	// ReadServerTextOff reports an owner whose sound no recogniser may get. Nil asks nobody.
+	ReadServerTextOff func(context.Context, docstore.Live) (bool, error)
+	// ObserveServerText counts those checks by recogniser and outcome.
+	ObserveServerText func(recogniser, outcome string)
+	NativeDocs        *docstore.Store
+	pool              *pgxpool.Pool
+	queue             *queue.Store
+	Plans             *PlanReader
 	// Copies answers ReleasePaid whether expired chunks still have their audio.
 	Copies CopyLookup
 	// DisableAmbientIdleOnly restores the legacy lane-only claim order.

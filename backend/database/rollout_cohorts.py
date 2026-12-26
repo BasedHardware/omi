@@ -74,7 +74,7 @@ def _read_memberships(uid: str, client: Any) -> dict[str, dict[str, bool]]:
     return members
 
 
-def read_cohort_members(name: str, *, firestore_client: Any | None = None) -> tuple[str, ...]:
+def read_cohort_members(name: str, *, firestore_client: Any | None = None, timeout: float = 1.0) -> tuple[str, ...]:
     client = firestore_client or get_data_plane_firestore_client()
     environment, name = name.split(':', 1)
     if environment not in {'prod', 'dev', 'local', 'offline'} or name not in COHORT_ENVS:
@@ -83,7 +83,7 @@ def read_cohort_members(name: str, *, firestore_client: Any | None = None) -> tu
         client.collection(COLLECTION)
         .where(f'cohorts.{environment}.`{name}`', '==', True)
         .limit(500)
-        .stream(timeout=1.0, retry=None)
+        .stream(timeout=timeout, retry=None)
     )
     if len(rows) >= 500:
         raise ValueError('cohort discovery limit exceeded')

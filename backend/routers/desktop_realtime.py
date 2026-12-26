@@ -16,6 +16,7 @@ from utils.executors import db_executor, run_blocking
 from utils.generated_compute import require_generated_compute, generated_compute_configured
 from utils.llm.realtime_usage import client_reported_cost_usd, client_reported_turn
 from utils.other.endpoints import get_current_user_uid
+from utils.stt import server_text
 from utils.subscription import enforce_desktop_chat_quota
 
 router = APIRouter()
@@ -176,6 +177,8 @@ async def _persist_session(uid: str, token: str, provider: str, model: str, expi
 
 @router.post("/v2/realtime/session")
 async def mint_session(request: MintRequest, uid: str = Depends(get_current_user_uid)) -> JSONResponse:
+    if await server_text.refused_async(uid):
+        return _error(503, 'server_transcription_off', server_text.OFF_MESSAGE)
     # The hub only ever mints Omi's own provider token, so a user's BYOK key
     # (Anthropic, for desktop chat) must not exempt them from the cap here.
     await run_blocking(db_executor, enforce_desktop_chat_quota, uid, "desktop", byok_exempt=False)

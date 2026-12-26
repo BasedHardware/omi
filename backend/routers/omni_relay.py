@@ -35,6 +35,7 @@ import database.user_usage as user_usage_db
 import database.users as users_db
 from config.plan_catalog import plan_uses_overage
 from database._client import get_customer_firestore_client
+from utils.stt import server_text
 from utils.subscription import get_chat_quota_snapshot
 
 router = APIRouter()
@@ -256,6 +257,9 @@ async def omni_relay(websocket: WebSocket):
 
 async def _relay_entitled(websocket: WebSocket, uid: str, provider: str, validated_byok: dict[str, str]) -> None:
     """The relay past auth: quota admission, then the pumps."""
+    if await server_text.refused_async(uid):
+        await websocket.close(code=1008, reason=server_text.OFF_MESSAGE)
+        return
 
     # Monthly free-tier chat quota: realtime turns count as questions, so they
     # must also be blocked past the cap. Exempt only when THIS session will

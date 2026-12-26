@@ -37,6 +37,7 @@ import time
 import uuid
 from concurrent.futures import FIRST_COMPLETED, wait
 from contextlib import nullcontext
+from contextvars import copy_context
 from datetime import datetime, timezone
 from typing import Any, NamedTuple
 
@@ -48,7 +49,7 @@ from config.rollout_cohorts import in_rollout_cohort
 from database import redis_db
 from utils.conversations.v3 import fast_finish_soniox
 from utils.executors import FAST_FINISH_CHUNK_WORKERS, get_fast_finish_chunk_executor, get_fast_finish_io_executor
-from utils.stt import long_finish_metrics, pre_recorded
+from utils.stt import long_finish_metrics, pre_recorded, server_text
 from utils.stt.batch_language import MAX_PROBE_SECONDS
 from utils.stt.prerecorded_deadline import verification_stt_deadline
 
@@ -954,22 +955,23 @@ def run(
     if deadline is None:
         deadline = time.monotonic() + PASS_DEADLINE_SECONDS
     try:
-        outcome = _run(
-            uid,
-            conversation_id,
-            row,
-            units,
-            read,
-            write=write,
-            transcribe=transcribe or _transcribe,
-            transcribe_words=transcribe_words,
-            refresh=refresh,
-            cut=cut,
-            authorize=authorize or funded,
-            privacy=privacy,
-            fence=fence,
-            deadline=deadline,
-        )
+        with server_text.sound_of(uid):
+            outcome = _run(
+                uid,
+                conversation_id,
+                row,
+                units,
+                read,
+                write=write,
+                transcribe=transcribe or _transcribe,
+                transcribe_words=transcribe_words,
+                refresh=refresh,
+                cut=cut,
+                authorize=authorize or funded,
+                privacy=privacy,
+                fence=fence,
+                deadline=deadline,
+            )
     except _Late:
         outcome = 'deadline'
     except Exception as error:
@@ -1267,7 +1269,17 @@ def _chunked_segments(
             while batch:
                 holder = [batch.pop(0)]
                 future = pool.submit(
-                    _chunk_job, call, holder, language, privacy, deadline, time.monotonic(), path, sent, stop
+                    copy_context().run,
+                    _chunk_job,
+                    call,
+                    holder,
+                    language,
+                    privacy,
+                    deadline,
+                    time.monotonic(),
+                    path,
+                    sent,
+                    stop,
                 )
                 in_flight[future] = (position, holder)
                 del holder
