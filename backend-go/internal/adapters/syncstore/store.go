@@ -50,6 +50,9 @@ func (s Store[R, T]) Claim(tx T, owner, id, expected string, row map[string]any)
 		Token string `firestore:"token"`
 	}
 	exists, err := tx.Get(ref, &prior)
+	if err == nil && prior.Token == token {
+		return true, nil // The claim's commit landed and its reply was lost.
+	}
 	if err != nil || exists != (expected != "") || prior.Token != expected {
 		return false, err
 	}

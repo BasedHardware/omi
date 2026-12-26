@@ -12,12 +12,15 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Iterator
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
+import fakeredis
 import pytest
+import redis
 
 from database import redis_db
 from testing.import_isolation import load_module_fresh, stub_modules
+from tests.support.lost_reply import lose_reply
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -241,7 +244,7 @@ class TestTryAcquireDailySummaryLock:
     def test_lock_acquired_returns_true(self):
         mock_r.set.return_value = True
         assert try_acquire_daily_summary_lock('uid1', '2026-02-07') is True
-        mock_r.set.assert_called_with('users:uid1:daily_summary_lock:2026-02-07', '1', ex=7200, nx=True)
+        mock_r.set.assert_called_with('users:uid1:daily_summary_lock:2026-02-07', ANY, ex=7200, nx=True)
 
     def test_lock_already_held_returns_false(self):
         mock_r.set.return_value = None  # SETNX returns None when key exists
@@ -250,7 +253,7 @@ class TestTryAcquireDailySummaryLock:
     def test_custom_ttl(self):
         mock_r.set.return_value = True
         try_acquire_daily_summary_lock('uid1', '2026-02-07', ttl=3600)
-        mock_r.set.assert_called_with('users:uid1:daily_summary_lock:2026-02-07', '1', ex=3600, nx=True)
+        mock_r.set.assert_called_with('users:uid1:daily_summary_lock:2026-02-07', ANY, ex=3600, nx=True)
 
     def test_different_users_get_separate_locks(self):
         mock_r.set.return_value = True
@@ -365,6 +368,19 @@ class TestSendSummaryNotificationLockIntegration:
         gen_mock.assert_called_once()
         daily_db.create_daily_summary.assert_called_once()
         send_mock.assert_called_once()
+
+    def test_a_lost_lock_reply_still_writes_and_sends_the_recap(self, notification_harness, monkeypatch):
+        client = fakeredis.FakeRedis()
+        monkeypatch.setattr(redis_db, 'r', client)
+        notification_harness.conversations_db.get_conversations = MagicMock(return_value=[{'id': 'c1'}])
+        notification_harness.generate_summary.return_value = {'day_emoji': '!', 'headline': 'T', 'overview': 'S'}
+        daily_db = notification_harness.daily_summaries_db
+
+        with lose_reply(client, 'execute_command', error=redis.TimeoutError('no reply')):
+            notification_harness.send_summary(('uid1', ['token1'], 'America/New_York'))
+
+        daily_db.create_daily_summary.assert_called_once()
+        notification_harness.send_notification.assert_called_once()
 
     def test_skips_when_summary_already_exists(self, notification_harness):
         """#4608: if a summary already exists for the date (lock lost on a later tick), skip before

@@ -262,3 +262,12 @@ def test_answer_maps_destructive_gate_to_account_gate_busy(monkeypatch, error_ty
     assert response.status_code == 503
     assert response.json() == {'detail': 'account_gate_busy'}
     assert response.headers['Retry-After'] == '2'
+
+
+def test_a_lost_write_race_keeps_the_card_for_another_try(monkeypatch):
+    def contended(*args, **kwargs):
+        raise ValueError('Failed to commit transaction in 5 attempts.')
+
+    monkeypatch.setattr(router_module.service, 'apply_answer', contended)
+    res = _client(monkeypatch).post('/v1/speaker-tag-prompts/answer', json=_answer_body())
+    assert res.status_code == 503 and res.headers['Retry-After']

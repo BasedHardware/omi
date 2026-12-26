@@ -35,6 +35,7 @@ from typing import Any, Dict, Optional, Set, cast
 
 from config.home_processing import ownership_enabled
 from config.sync_telemetry import bounded_correlation_ref, bounded_exception_class, bounded_sync_phase
+from database.redis_claims import claim_key
 from database.redis_db import r
 from utils.observability.fallback import record_fallback
 from utils.sync import stage as sync_stage
@@ -1100,7 +1101,12 @@ def fenced_mark_job_failed(
 
 
 _ACQUIRE_LOCK_WITH_EPOCH_SCRIPT = """
-if redis.call('get', KEYS[1]) ~= false then
+local held = redis.call('get', KEYS[1])
+if held then
+    -- The reply of this very attempt was lost: it already holds the lock.
+    if string.sub(held, -#ARGV[1] - 1) == ':' .. ARGV[1] then
+        return {1, held}
+    end
     return {0}
 end
 local epoch = redis.call('incr', KEYS[2])
@@ -1138,7 +1144,7 @@ def try_acquire_job_run_lock(job_id: str, lease_seconds: int = RUN_LOCK_TTL_SECO
     durable lease epoch.
     """
     token = str(uuid.uuid4())
-    acquired = r.set(_key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), token, nx=True, ex=lease_seconds)
+    acquired = claim_key(r, _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), lease_seconds, value=token)
     return token if acquired else None
 
 
@@ -1150,7 +1156,7 @@ def try_acquire_sync_job_run_lock(job_id: str) -> Optional[str]:
     a delayed old bind to win a durable ownership race. Existing callers keep
     using the opaque token for renew/release/fenced job mutations.
     """
-    response = r.eval(
+    args = (
         _ACQUIRE_LOCK_WITH_EPOCH_SCRIPT,
         2,
         _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'),
@@ -1158,6 +1164,13 @@ def try_acquire_sync_job_run_lock(job_id: str) -> Optional[str]:
         str(uuid.uuid4()),
         RUN_LOCK_TTL_SECONDS,
     )
+    try:
+        response = r.eval(*args)
+    except Exception as error:
+        try:
+            response = r.eval(*args)
+        except Exception:
+            raise error from None
     if not isinstance(response, (list, tuple)) or not response:
         raise RuntimeError('sync job run-lock acquisition returned an invalid Redis response')
     acquired = _as_redis_text(response[0])

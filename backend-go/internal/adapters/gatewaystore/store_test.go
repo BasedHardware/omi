@@ -459,3 +459,20 @@ func TestConcurrentRequestsWithOneKeyProduceOneClaim(t *testing.T) {
 		t.Fatalf("%d requests hold the claim, want exactly 1", holders)
 	}
 }
+
+// The refusal would last for ClaimTTL: 30 days for a request that never ran.
+func TestAClaimWhoseCommitReplyWasLostIsNotRefusedByItself(t *testing.T) {
+	b, lost := docstoretest.OpenLossy(t, "claim_token")
+	store, err := New(b.Store, Config{Secret: testSecret}, &movable{now: testStart}, bytes.NewReader(bytes.Repeat([]byte{7}, 1<<12)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call, op := callFor(t, testOwner), operation("op-lost")
+	claimed, err := store.Claim(t.Context(), call, op, "mine", []byte("c"))
+	if err != nil || claimed.Token != "mine" || claimed.HasReplay || lost() != 1 {
+		t.Fatalf("claim = %+v, %v after %d lost replies", claimed, err, lost())
+	}
+	if _, err = store.Claim(t.Context(), call, op, "other", []byte("c")); keyedCode(t, err) != rules.KeyedPending {
+		t.Fatal(err)
+	}
+}

@@ -166,10 +166,13 @@ def add_message(
         message_data['server_input_source'] = 'voice_upload'
     user_ref = db.collection('users').document(uid)
     messages = user_ref.collection('messages')
-    if document_id:
-        messages.document(document_id).create(message_data)
-    else:
-        messages.add(message_data)
+    message_ref = messages.document(document_id) if document_id else messages.document()
+    try:
+        message_ref.create(message_data)
+    except AlreadyExists:
+        # The client sends an unanswered create again. An id made for this call can only be our own row.
+        if document_id and (message_ref.get().to_dict() or {}).get('id') != message_data.get('id'):
+            raise
     if message_data.get('sender') == 'human' and message_data.get('plugin_id', message_data.get('app_id')) == 'mentor':
         from database.proactivity_producers import record_mentor_reply
 

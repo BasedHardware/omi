@@ -67,6 +67,9 @@ def claim_event(event: dict[str, Any], token: str, *, now: datetime | None = Non
         existing = (snapshot.to_dict() or {}) if snapshot.exists else {}
         if existing.get('outcome') == 'acknowledged' and existing.get('expires_at', now) > now:
             return Claim('duplicate')
+        if existing.get('token') == token:
+            # The commit landed and its reply was lost: this claim is ours.
+            return Claim('claimed', token, bool(existing.get('out_of_order')))
         if existing.get('outcome') == 'processing' and existing.get('lease_until', now) > now:
             return Claim('busy')
         order_snapshot = watermark.get(transaction=transaction) if watermark else None
