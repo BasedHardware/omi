@@ -46,6 +46,10 @@ class _Rows:
         self._store, self._read, self._name = store, read, name
         self._state = dict(filters=(), order=(), fields=None, after=None, offset=0, limit=None) | state
 
+    @property
+    def _limit(self):
+        return self._state['limit']
+
     def _with(self, **state):
         return _Rows(self._store, self._read, self._name, **{**self._state, **state})
 
@@ -668,3 +672,38 @@ def test_word_search_moves_past_a_hidden_conversation(store):
     result = mcp_sse.execute_tool(UID, 'search_transcripts', dict(query='visible speech'))
     assert result['complete'] and result['examined'] == len(store._rows)
     assert [match['conversation']['id'] for match in result['matches']] == ['visible']
+
+
+def test_list_uses_the_same_deletion_state_for_the_title_and_lines(store, read, monkeypatch):
+    _add(store, 'card', sources=['source'])['structured'] = WHOLE
+    _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)])
+    get = handlers.CardTranscripts.get
+
+    def after_delete(self, index):
+        store.tombstones.add('neighbor')
+        return get(self, index)
+
+    monkeypatch.setattr(handlers.CardTranscripts, 'get', after_delete)
+    result = read('tool_lines')
+    assert 'withdrawn' not in json.dumps(result.cards['card'], default=str)
+    assert _title(result.cards['card']) == '' and _lines(result.cards['card']) == ['retained']
+
+
+def test_word_search_charges_sources_and_resumes_at_first_unchecked_card(store):
+    store._rows.clear()
+    for i in range(25):
+        cid = f'card{i:02}'
+        _add(store, cid, sources=[f'source{i}'], minutes=60 - i)
+        _source(store, f'source{i}', [_claim(cid)])
+    cursor, seen = None, []
+    for _ in range(12):
+        store.queries.clear()
+        store.points.clear()
+        result = mcp_sse.execute_tool(UID, 'search_transcripts', dict(query='retained', cursor=cursor))
+        assert sum(max(1, size) for _, size in store.queries) + sum(store.points) <= 50
+        seen.extend(hit['conversation']['id'] for hit in result['matches'])
+        if result['complete']:
+            break
+        cursor = result['next_cursor']
+        assert cursor
+    assert result['complete'] and seen == [f'card{i:02}' for i in range(25)]

@@ -505,9 +505,9 @@ def _render_conversation_cards(uid, page, arguments, zone, transcript_filters, b
     budget.check()
     if budget.truncated:
         raise ListReadBudgetExhausted('documents')
-    cards = [select_card_fields(conversation_card(conversation), arguments.get("fields")) for conversation in page]
     if transcript_filters is not None:
-        return _attach_list_transcripts(uid, cards, transcript_filters, zone, budget)
+        return _attach_list_transcripts(uid, page, transcript_filters, zone, budget, fields=arguments.get("fields"))
+    cards = [select_card_fields(conversation_card(conversation), arguments.get("fields")) for conversation in page]
     return _admit_list_cards(cards, zone)
 
 
@@ -648,7 +648,13 @@ def _list_transcript_filters(arguments: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _attach_list_transcripts(
-    uid: str, cards: List[Dict[str, Any]], filters: Dict[str, Any], zone: Any, read_budget: ListReadBudget
+    uid: str,
+    cards: List[Dict[str, Any]],
+    filters: Dict[str, Any],
+    zone: Any,
+    read_budget: ListReadBudget,
+    *,
+    fields: Any = None,
 ) -> tuple[List[Dict[str, Any]], Optional[int]]:
     """Add each card's bounded transcript page, admitting cards in order under the response budget.
 
@@ -693,10 +699,12 @@ def _attach_list_transcripts(
     admitted: List[Dict[str, Any]] = []
     counted: List[bool] = []
     stopped_after: Optional[int] = None
-    for index, card in enumerate(cards):
+    for index in range(len(cards)):
         conversation = transcripts.get(index)
         if conversation is None:
             continue
+        # A deletion between the list and this read can also revoke the title and overview.
+        card = select_card_fields(conversation_card(conversation), fields)
         item, truncated = build(card, conversation)
         if not fits(admitted + [item]):
             if admitted:

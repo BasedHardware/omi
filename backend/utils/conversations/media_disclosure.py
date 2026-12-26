@@ -20,6 +20,7 @@ from database.conversation_markers import (
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils.conversations import pre_pairing_quarantine as pairing
+from utils.other.list_budget import ListReadBudget
 
 # A read that failed. It never means that the conversation is gone.
 READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
@@ -49,6 +50,7 @@ def pairing_allows(
     firestore_client: Any = None,
     strict: bool = False,
     anchors: dict[Any, datetime | None] | None = None,
+    budget: ListReadBudget | None = None,
 ) -> bool:
     """Old untrusted captures may predate the stored quarantine marker. ``strict`` raises a failed read.
 
@@ -68,6 +70,7 @@ def pairing_allows(
                 device_key=device[0],
                 firestore_client=firestore_client,
                 strict=strict,
+                budget=budget,
             )
         anchor = anchors[device]
         if anchor is None or not any(pairing.utc_datetime(row.get(key)) for key in ('started_at', 'finished_at')):
@@ -411,16 +414,22 @@ def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _S
     return {rid: (row, marker is not None and (marker.get('sync_merged_into') or True)) for rid, row, marker in found}
 
 
-def _load_page(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
+def _load_page(client: Any, user: Any, ids: list[str], budget: ListReadBudget | None = None) -> dict[str, _Source]:
     """A hundred ids at a time. Each batch has the time limit of a marker read and two attempts."""
     limits = dict(retry=None, timeout=BATCH_READ_SECONDS)
     sources: dict[str, _Source] = {}
     for start in range(0, len(ids), 100):
         batch = ids[start : start + 100]
-        try:
-            sources.update(_load(client, user, batch, **limits))
-        except READ_ERRORS:
-            sources.update(_load(client, user, batch, **limits))
+        for attempt in range(2):
+            if budget is not None:
+                limits['timeout'] = min(BATCH_READ_SECONDS, budget.rpc_timeout())
+                budget.charge(2 * len(batch))
+            try:
+                sources.update(_load(client, user, batch, **limits))
+                break
+            except READ_ERRORS:
+                if attempt:
+                    raise
     return sources
 
 
@@ -698,6 +707,7 @@ def visible_cards(
     *,
     owner: bool = False,
     load: Callable[[list[str]], list[dict[str, Any]]] | None = None,
+    budget: ListReadBudget | None = None,
 ) -> list[dict[str, Any]]:
     """What a reader may see of a page: ``is_visible``, then ``project_card``, with the reads of the page in batches.
 
@@ -750,14 +760,14 @@ def visible_cards(
         return view
 
     try:
-        if len(listed) == len(rows) and not has_markers(uid, client=client):
+        if budget is None and len(listed) == len(rows) and not has_markers(uid, client=client):
             # Every deletion leaves a marker, so nothing was cut from these cards.
             return [row for row in rows if is_visible(uid, row.get('id'), row, marked=False, anchors=anchors)]
         wanted = set[str]().union(*(_ids(row.get('v3_recording_ids')) for row in rows))
         # What was merged into a card or its recordings. The owner's view does not ask.
         wanted.update(*(_ids(_merged_from(row)) for row in rows if not owner))
         while wanted := wanted - sources.keys():
-            loaded = _load_page(client, user, [*wanted])
+            loaded = _load_page(client, user, [*wanted], budget)
             if owner:
                 # The plan is asked on the card. A locked recording under an open card takes nothing from its owner.
                 loaded = {
@@ -769,7 +779,11 @@ def visible_cards(
         found = [source for source, _ in sources.values() if source]
         cids = _ids(rows, 'id').union(*(_ids(source.get('claims'), 'conversation_id') for source in found))
         cids.update(*(_ids(item.get('sync_merged_from')) for item in [*rows, *found] if not owner))
-        deleted = deleted_ids(uid, cids, client=client)
+        deleted = deleted_ids(uid, cids, client=client, budget=budget)
+        if budget is not None:
+            # Fill the same per-device cache used below under the search deadline.
+            for item in [*rows, *found]:
+                pairing_allows(uid, item, firestore_client=client, strict=True, anchors=anchors, budget=budget)
         page = sources, {markers.document(cid).path: cid in deleted for cid in cids}, anchors
         shown = [
             row

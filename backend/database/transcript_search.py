@@ -14,9 +14,10 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database import transcript_multipart
 from database._client import get_firestore_client
-from database.conversation_markers import deleted_ids
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from database.conversations import document_data_with_revision, is_visible_conversation, prepare_conversation_for_read
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
+from utils.conversations import media_disclosure
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_iter
 
@@ -52,6 +53,7 @@ def read_transcript_search_page(
     end_date: datetime | None = None,
     budget: ListReadBudget,
     firestore_client: Any = None,
+    owner_view: bool = False,
 ) -> TranscriptScanPage:
     """Reserve half the read budget for visibility checks; signing is independent of rollout levers."""
     scope = query_scope(dict(surface='transcript-search-v1', uid=uid, query=query, start=start_date, end=end_date))
@@ -108,6 +110,35 @@ def read_transcript_search_page(
         close = getattr(stream, 'close', None)
         if callable(close):
             close()
+    if owner_view:
+        # The projection checks the card's own marker too. Only advance past fully checked rows.
+        checked: list[TranscriptScanRow] = []
+        while len(checked) < len(rows):
+            # Check the first row alone so a costly later card cannot stall the cursor.
+            batch = rows[len(checked) : len(checked) + (4 if checked else 1)]
+            candidates = [entry.conversation for entry in batch if entry.conversation]
+            try:
+                visible = media_disclosure.visible_cards(uid, candidates, owner=True, budget=budget)
+                budget.check()
+            except (ListReadBudgetExhausted, ConversationMarkersUnavailable) as exc:
+                if isinstance(exc, ConversationMarkersUnavailable) and not isinstance(
+                    exc.__cause__, ListReadBudgetExhausted
+                ):
+                    raise
+                record_fallback(
+                    component='firestore_read',
+                    from_mode='transcript_search',
+                    to_mode='partial_page',
+                    reason='capacity_full',
+                    outcome='degraded',
+                    log=logger,
+                )
+                return TranscriptScanPage(checked, exhausted=False, unreadable=unreadable)
+            cards = {row['id']: row for row in visible}
+            checked.extend(
+                TranscriptScanRow(cards.get((entry.conversation or {}).get('id')), entry.cursor) for entry in batch
+            )
+        return TranscriptScanPage(checked, exhausted=exhausted, unreadable=unreadable)
     # Keep the bookmark for every examined row, including a truncated prefix.
     removed = deleted_ids(
         uid, [entry.conversation['id'] for entry in rows if entry.conversation], client=client, budget=budget
