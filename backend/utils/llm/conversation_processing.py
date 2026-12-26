@@ -88,6 +88,7 @@ from utils.conversations.processing_trigger import held_summary_active
 from config.held_backlog import MAX_DISCARD_OUTPUT_TOKENS as HELD_SUMMARY_MAX_DISCARD_OUTPUT_TOKENS
 from config.held_backlog import MAX_OUTPUT_TOKENS as HELD_SUMMARY_MAX_OUTPUT_TOKENS
 from utils.llm.notes_effort import bind_notes_effort
+from utils.llm.notes_language_repair import repaired_notes_steps
 
 try:
     from utils.llm.notes_agent_serving import (
@@ -751,6 +752,14 @@ def _shaped_conversation_notes_steps(
     )
     output_schema = _notes_output_schema(uid)
     validated_output = output_schema.model_validate(result.value)
+    # A pinned job and a charged held attempt each own exactly one provider call.
+    if not managed_one_shot and not held_summary:
+        validated_output = yield from repaired_notes_steps(
+            validated_output,
+            language=legacy_packet['response_language'],
+            model=model,
+            parse=lambda text: _parse_notes_model_output(extraction_parser, text),
+        )
     capture_into_sink(validated_output, open_loop_out)
     structured = validated_output.to_structured()
     return _finish_shaped_notes(structured, prefix, rich_mode, kwargs['tz'], uid=uid, words=words, inputs=kwargs)
