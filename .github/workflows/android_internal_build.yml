@@ -40,7 +40,6 @@ jobs:
     env:
       OMI_RELEASE_SOURCE_SHA: ${{ inputs.source_sha }}
       OMI_RELEASE_PLATFORM: android
-      JAVA_TOOL_OPTIONS: '-Xmx8g'
 
     steps:
       - name: Checkout code
@@ -277,6 +276,24 @@ jobs:
           unset ANDROID_UPLOAD_KEYSTORE_BASE64
           PROVENANCE_ARGS="$(scripts/build_provenance_dart_defines.sh)"
           mapfile -t provenance <<< "$PROVENANCE_ARGS"
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_home/init.d"
+          printf '\ncom.google.firebase.crashlytics.breakpadBinary=%s\n' \
+            "${{ github.workspace }}/app/scripts/crashlytics_dump_syms_wrapper.sh" >> "$gradle_home/gradle.properties"
+          export CRASHLYTICS_DUMP_SYMS_LOG="$RUNNER_TEMP/dump_syms.log"
+          cat > "$gradle_home/init.d/task-timing.gradle" <<'GRADLE'
+          def starts = new java.util.concurrent.ConcurrentHashMap()
+          gradle.taskGraph.beforeTask { task ->
+              starts[task] = System.nanoTime()
+          }
+          gradle.taskGraph.afterTask { task, state ->
+              def seconds = (System.nanoTime() - starts.remove(task)).intdiv(1_000_000_000L)
+              if (seconds >= 10 || task.name =~ /bundleProdRelease|Crashlytics/) {
+                  def outcome = state.failure ? 'FAILED' : (state.skipMessage ?: 'SUCCESS')
+                  println "[gradle] ${task.path} ${outcome} (${seconds}s)"
+              }
+          }
+          GRADLE
           flutter build appbundle --release --flavor prod \
             --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" "${provenance[@]}"
 
@@ -296,6 +313,16 @@ jobs:
             echo "::error::The bundle is not signed with the Play upload key. Nothing was uploaded."
             exit 1
           fi
+
+      - name: Report Android build diagnostics
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [[ -f "$RUNNER_TEMP/dump_syms.log" ]]; then
+            cat "$RUNNER_TEMP/dump_syms.log"
+          fi
+          free -h
+          df -h /
 
       - name: Publish to Google Play internal
         id: publish

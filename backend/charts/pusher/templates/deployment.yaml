@@ -79,6 +79,15 @@ spec:
                 name: {{ $runtimeConfigMapName | quote }}
           {{- if or .Values.env $v3StartupEnv }}
           env:
+            {{- if .Values.recordRepairHold.enabled }}
+            - name: RECORD_REPAIR_HOLD_REVISION
+              value: {{ required "recordRepairHold.revision required" .Values.recordRepairHold.revision | quote }}
+            - name: RECORD_REPAIR_HOLD_MANIFEST_JSON
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "recordRepairHold.secretName required" .Values.recordRepairHold.secretName | quote }}
+                  key: RECORD_REPAIR_HOLD_MANIFEST_JSON
+            {{- end }}
             # Immutable rollout exporter identity, including supervised GPU children.
             - name: ROLLOUT_POD_TEMPLATE_HASH
               valueFrom:
