@@ -116,7 +116,7 @@ abstract final class LegacyPauseWindowStore {
   static final Map<String, int> _pendingStartSeqs = <String, int>{};
   static final Map<String, int> _pendingEndSeqs = <String, int>{};
 
-  static int _nowSeconds() => clock().millisecondsSinceEpoch ~/ 1000;
+  static int nowSeconds() => clock().millisecondsSinceEpoch ~/ 1000;
 
   static List<LegacyPauseWindow> loadWindows(SharedPreferences? prefs) {
     if (prefs == null) return const [];
@@ -203,7 +203,7 @@ abstract final class LegacyPauseWindowStore {
     _pendingStartSeqs.clear();
     _pendingEndSeqs.clear();
     if (prefs == null) return;
-    final nowSec = _nowSeconds();
+    final nowSec = nowSeconds();
     final windows = loadWindows(prefs);
     if (muted) {
       if (windows.any((w) => w.end == null)) return;
@@ -231,7 +231,7 @@ abstract final class LegacyPauseWindowStore {
   /// Must run serialized on `_capturePolicyQueue`.
   static Future<void> recordPolicyTransition(SharedPreferences? prefs, {required bool muted}) async {
     if (prefs == null) return;
-    final nowSec = _nowSeconds();
+    final nowSec = nowSeconds();
     final windows = List<LegacyPauseWindow>.of(loadWindows(prefs));
     if (muted) {
       _pendingEndSeqs.clear();
@@ -320,7 +320,7 @@ abstract final class LegacyPauseWindowStore {
       final merged = Map<String, LegacyPauseSeqRange>.of(open.seqRanges)
         ..[deviceId] = LegacyPauseSeqRange(start: writeSeq);
       windows[openIdx] = open.copyWith(seqRanges: merged);
-      await _saveWindows(prefs, windows, _nowSeconds());
+      await _saveWindows(prefs, windows, nowSeconds());
     } else {
       _pendingStartSeqs[deviceId] = writeSeq;
     }
@@ -342,7 +342,7 @@ abstract final class LegacyPauseWindowStore {
       return;
     }
     if (_sealOpenSeqRanges(windows, deviceId, writeSeq, closedWindowsOnly: true)) {
-      await _saveWindows(prefs, windows, _nowSeconds());
+      await _saveWindows(prefs, windows, nowSeconds());
     }
   }
 
@@ -358,7 +358,7 @@ abstract final class LegacyPauseWindowStore {
     if (prefs == null || deviceId.isEmpty || writeSeq < 0) return;
     final windows = List<LegacyPauseWindow>.of(loadWindows(prefs));
     if (_sealOpenSeqRanges(windows, deviceId, writeSeq, closedWindowsOnly: true)) {
-      await _saveWindows(prefs, windows, _nowSeconds());
+      await _saveWindows(prefs, windows, nowSeconds());
     }
   }
 

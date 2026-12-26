@@ -94,11 +94,13 @@ class PaymentMethodCard extends StatelessWidget {
                               Icon(Icons.circle, color: OmiColors.textSecondary, size: 16),
                               const SizedBox(width: 4),
                             ],
-                            Text(
-                              subtitle,
-                              style: OmiType.footnote.copyWith(
-                                color: isActive ? OmiColors.success : OmiColors.textSecondary,
-                                fontWeight: isActive ? FontWeight.w500 : FontWeight.w400,
+                            Flexible(
+                              child: Text(
+                                subtitle,
+                                style: OmiType.footnote.copyWith(
+                                  color: isActive ? OmiColors.success : OmiColors.textSecondary,
+                                  fontWeight: isActive ? FontWeight.w500 : FontWeight.w400,
+                                ),
                               ),
                             ),
                           ],

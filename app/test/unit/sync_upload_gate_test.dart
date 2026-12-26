@@ -13,7 +13,6 @@ import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
-import 'package:omi/utils/reliability_experiments.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 SyncRateLimiter get limiter => SyncRateLimiter.instance;
@@ -95,14 +94,8 @@ void main() {
     expect(limiter.activeRetryAfterSeconds, 60);
   });
 
-  for (final on in [false, true]) {
-    test(
-        on
-            ? 'keep_cooldown_after_upload on: upload success preserves a receipt poll cooldown installed while sending'
-            : 'keep_cooldown_after_upload off (baseline): upload success clears a non-edge cooldown installed while sending',
-        () async {
-      ReliabilityExperiments.overrideForTesting(on ? {'keep_cooldown_after_upload'} : {});
-      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+  for (final reason in [RateLimitReason.backendBusy, RateLimitReason.edgeThrottle]) {
+    test('upload success keeps a ${reason.name} cooldown installed while sending', () async {
       final gate = SyncUploadGate(
         limiter: limiter,
         fairUseStatusLoader: () async => null,
@@ -115,39 +108,13 @@ void main() {
             audioEndSeconds,
             claimLiveCapture = false,
             geolocation}) async {
-          limiter.markLimited(retryAfterSeconds: 60, reason: RateLimitReason.backendBusy);
+          limiter.markLimited(retryAfterSeconds: 60, reason: reason);
           return UploadFilesResult.queued('accepted');
         },
       );
       expect((await gate.upload([])).jobId, 'accepted');
-      expect(limiter.isLimited, on);
-      expect(limiter.reason, on ? RateLimitReason.backendBusy : isNull);
-      limiter.clear();
-    });
-
-    test(
-        'keep_cooldown_after_upload ${on ? 'on' : 'off (baseline)'}: an edge throttle installed while sending survives',
-        () async {
-      ReliabilityExperiments.overrideForTesting(on ? {'keep_cooldown_after_upload'} : {});
-      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
-      final gate = SyncUploadGate(
-        limiter: limiter,
-        fairUseStatusLoader: () async => null,
-        uploader: (files,
-            {onUploadProgress,
-            conversationId,
-            captureEvidence,
-            recordingSessionId,
-            audioStartSeconds,
-            audioEndSeconds,
-            claimLiveCapture = false,
-            geolocation}) async {
-          limiter.markLimited(retryAfterSeconds: 60, reason: RateLimitReason.edgeThrottle);
-          return UploadFilesResult.queued('accepted');
-        },
-      );
-      expect((await gate.upload([])).jobId, 'accepted');
-      expect(limiter.reason, RateLimitReason.edgeThrottle);
+      expect(limiter.isLimited, isTrue);
+      expect(limiter.reason, reason);
       limiter.clear();
     });
   }

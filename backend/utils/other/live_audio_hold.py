@@ -99,9 +99,45 @@ for _event in (
     'deleted',
     'merged',
     'expired',
+    'close_wait_warning',
     'limit',
 ):
     HOLD_EVENTS.labels(_event).inc(0)
+
+
+CLOSE_WARNING_SECONDS = 180.0
+# A timer per disconnected queue, never a reference to the archive or its frames.
+_closing: dict[asyncio.TimerHandle, float] = {}
+CLOSE_AGE = Gauge(
+    'omi_listen_audio_hold_after_close_oldest_seconds',
+    'Age of the oldest unfinished Listen audio queue since its receiver left',
+)
+
+
+def _oldest_close_age() -> float:
+    # Scrapes can run on another thread.
+    started = min(_closing.copy().values(), default=None)
+    return max(0.0, time.monotonic() - started) if started is not None else 0.0
+
+
+CLOSE_AGE.set_function(_oldest_close_age)
+
+
+def watch_close() -> asyncio.TimerHandle:
+    started = time.monotonic()
+
+    def warn() -> None:
+        HOLD_EVENTS.labels('close_wait_warning').inc()
+        logger.warning('event=live_audio_hold outcome=waiting_after_close age_seconds=%.1f', time.monotonic() - started)
+
+    timer = asyncio.get_running_loop().call_later(CLOSE_WARNING_SECONDS, warn)
+    _closing[timer] = started
+    return timer
+
+
+def finish_close(timer: asyncio.TimerHandle) -> None:
+    _closing.pop(timer, None)
+    timer.cancel()
 
 
 def refusal_kind(error: BaseException) -> str:
