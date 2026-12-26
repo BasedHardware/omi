@@ -189,7 +189,9 @@ def test_a_delete_can_leave_an_original_that_other_conversations_are_linked_to(d
     for path, ids in links.items():
         items[path] = blob(path)
         items[path].metadata = (
-            {} if ids is None else {'conversation_id': 'multiple', 'conversation_ids': json.dumps(ids)}
+            {}
+            if ids is None
+            else {'conversation_id': ids[0] if len(ids) == 1 else 'multiple', 'conversation_ids': json.dumps(ids)}
         )
     bucket = Mock()
     bucket.name = 'private'
@@ -206,6 +208,34 @@ def test_a_delete_can_leave_an_original_that_other_conversations_are_linked_to(d
     assert erased == {'chunks/owner/c/pack', 'raw-sync/owner/own'} | (set() if kept else shared)
     # What a kept original still owes can be read from its own links.
     assert all(json.loads(items[path].metadata['conversation_ids']) == ['c', 'other'] for path in shared)
+
+
+@pytest.mark.parametrize(
+    'metadata, shared',
+    [
+        ({'conversation_id': 'c'}, False),
+        ({'conversation_id': 'c', 'conversation_ids': '["c"]'}, False),
+        ({'conversation_ids': '["c"]'}, False),
+        ({'conversation_id': 'other', 'conversation_ids': '["c"]'}, True),
+        ({'conversation_id': 'c', 'conversation_ids': '["other"]'}, True),
+        ({'conversation_id': 'c', 'conversation_ids': 'not json'}, True),
+        ({'conversation_id': 'c', 'conversation_ids': ''}, True),
+        ({'conversation_id': 'c', 'conversation_ids': '"c"'}, True),
+        ({'conversation_id': 'c', 'conversation_ids': '{"c": 1}'}, True),
+        ({'conversation_id': 'c', 'conversation_ids': 'null'}, True),
+        ({'conversation_id': 'c', 'conversation_ids': '["c", 1]'}, True),
+    ],
+)
+@pytest.mark.parametrize('keep_shared', [True, False])
+def test_an_original_is_only_left_when_another_conversation_may_need_it(metadata, shared, keep_shared):
+    item = blob('raw-sync/owner/original')
+    item.metadata = metadata
+    bucket = Mock()
+    bucket.list_blobs.side_effect = lambda prefix, **_: [item] if prefix.startswith('raw-sync/') else []
+
+    audio_purge.delete_linked_originals(bucket, UID, 'c', real_gcs=False, keep_shared=keep_shared)
+
+    assert item.delete.called is not (shared and keep_shared)
 
 
 def test_stale_scan_cannot_send_next_delete_or_finish_successor(db):
