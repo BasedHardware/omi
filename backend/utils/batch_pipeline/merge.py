@@ -1085,11 +1085,9 @@ class OrderedMerge:
                 )
                 if reason:
                     backlog['refusal'] = reason
-                    free_ready.step_back(owner, key, candidate)
                     return None
                 if backlog_release.projection_refusal(tx, owner, depth, owner_key=key, owner_id=owner_id):
                     backlog['refusal'] = 'projection'
-                    free_ready.step_back(owner, key, candidate)
                     return None
                 backlog['gate'] = open_gate
             aged_gpu_release = False
@@ -1186,7 +1184,6 @@ class OrderedMerge:
             if (open_gate := backlog.get('gate')) is not None:
                 backlog['refusal'] = backlog_release.spend(tx, open_gate)
                 if backlog['refusal']:
-                    free_ready.step_back(owner, key, candidate)
                     return None
             backlog_release.mark(entry, owner, job, backlog.get('gate'), now)
             if aged_gpu_release:
