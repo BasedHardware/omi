@@ -8,83 +8,10 @@ back to the default.
 """
 
 import asyncio
-import sys
-import types
 import unittest
+from datetime import datetime, timedelta, timezone
 
-
-class DummyState:
-    def __init__(self):
-        self.http_client = None
-
-
-class DummyFastAPI:
-    def __init__(self, **_kwargs):
-        self.routes = []
-        self.state = DummyState()
-
-    def get(self, path, **_kwargs):
-        return self._route("GET", path)
-
-    def post(self, path, **_kwargs):
-        return self._route("POST", path)
-
-    def _route(self, method, path):
-        def decorator(func):
-            self.routes.append((method, path, func))
-            return func
-
-        return decorator
-
-
-class DummyBaseModel:
-    def __init__(self, **kwargs):
-        for key, value in kwargs.items():
-            setattr(self, key, value)
-
-
-class DummyRequest:
-    def __init__(self, payload=None, json_error=None):
-        self.payload = payload
-        self.json_error = json_error
-
-    async def json(self):
-        if self.json_error:
-            raise self.json_error
-        return self.payload
-
-
-def install_dependency_stubs():
-    fastapi = types.ModuleType("fastapi")
-    fastapi.FastAPI = DummyFastAPI
-    fastapi.Request = object
-    sys.modules.setdefault("fastapi", fastapi)
-
-    pydantic = types.ModuleType("pydantic")
-    pydantic.BaseModel = DummyBaseModel
-
-    def field_stub(default=None, **_kwargs):
-        return default
-
-    pydantic.Field = field_stub
-    sys.modules.setdefault("pydantic", pydantic)
-
-    httpx = types.ModuleType("httpx")
-    httpx.HTTPError = Exception
-
-    class DummyAsyncClient:
-        def __init__(self, *args, **kwargs):
-            self.is_closed = False
-
-        async def get(self, *args, **kwargs):
-            raise AssertionError("network must not be touched by hermetic tests")
-
-        async def aclose(self):
-            self.is_closed = True
-
-    httpx.AsyncClient = DummyAsyncClient
-    sys.modules.setdefault("httpx", httpx)
-
+from test_main import DummyRequest, install_dependency_stubs
 
 install_dependency_stubs()
 import main
@@ -131,6 +58,17 @@ class CoordinateAndTypeGuardTest(unittest.TestCase):
         self.assertFalse(response.success)
         self.assertEqual(response.message, "event_id is required")
 
+    def test_earthquake_details_rejects_falsy_event_ids(self):
+        # 0, 0.0, [] and {} are falsy: str(x or "") is empty, so the tool must
+        # answer "event_id is required" without touching USGS (the hermetic
+        # httpx stub raises AssertionError if a request is ever made).
+        for event_id in (0, 0.0, [], {}):
+            response = asyncio.run(
+                main.tool_earthquake_details(DummyRequest({"event_id": event_id}))
+            )
+            self.assertFalse(response.success)
+            self.assertEqual(response.message, "event_id is required")
+
     def test_guards_treat_none_as_missing(self):
         self.assertIsNone(main._parse_float(None))
         self.assertEqual(main._safe_int(None, default=24, minimum=1, maximum=168), 24)
@@ -168,7 +106,11 @@ class CoordinateAndTypeGuardTest(unittest.TestCase):
         # False/True must fall back to defaults, not clamp int(False)==0 to minimum.
         self.assertEqual(captured["limit"], 5)
         self.assertEqual(captured["minmagnitude"], 2.5)
-        self.assertIn("starttime", captured)
+        # hours=False must resolve to the 24h default, not clamp int(False)==0
+        # to the minimum: pin the captured window to about 24h before now.
+        start = datetime.fromisoformat(captured["starttime"].replace("Z", "+00:00"))
+        expected = datetime.now(timezone.utc) - timedelta(hours=24)
+        self.assertLess(abs((start - expected).total_seconds()), 300)
 
     def test_nearby_earthquakes_boolean_radius_falls_back_to_default(self):
         captured = {}

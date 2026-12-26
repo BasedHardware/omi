@@ -482,7 +482,7 @@ async def tool_earthquake_details(request: Request):
     if error:
         return error
     raw_event_id = body.get("event_id")
-    if raw_event_id is None or isinstance(raw_event_id, bool) or not str(raw_event_id).strip():
+    if isinstance(raw_event_id, bool) or not str(raw_event_id or "").strip():
         return ChatToolResponse(
             success=False,
             message="event_id is required",
