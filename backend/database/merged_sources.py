@@ -39,6 +39,7 @@ SOURCES = Counter(
 )
 SOURCES.labels('kept', 'moved')
 SOURCES.labels('waiting', 'held_merge')
+SOURCES.labels('waiting', 'hop_limit')
 for _outcome in ('erased', 'listed', 'passed_on', 'waiting'):
     for _reason in BROKEN:
         SOURCES.labels(_outcome, _reason)
@@ -200,6 +201,8 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
         try:
             answer = _client.run_transactional(client, decide, source, transient=True)
         except (tombstones.SourcesUndecided, GoogleAPICallError, RetryError) as error:
+            if isinstance(error, tombstones.MergeDepthExceeded):
+                broken = 'hop_limit'
             if broken is None:
                 raise
             if isinstance(error, _HeldMerge):

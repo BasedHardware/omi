@@ -47,6 +47,10 @@ class SourcesUndecided(RuntimeError):
     """It is not known yet whether a merged source goes with its conversation. Nothing was decided for it; repeat."""
 
 
+class MergeDepthExceeded(SourcesUndecided):
+    """The rest of the redirect chain is unknown."""
+
+
 class RecordingCutOwed(RuntimeError):
     """The card is hidden, but one of its recordings is too full to take the cut. Nothing is erased yet."""
 

@@ -103,8 +103,12 @@ def follow_merge(conversation_id, row, read, *, stop=None):
         conversation_id = row.get('sync_merged_into')
         if not isinstance(conversation_id, str) or not conversation_id or '/' in conversation_id:
             return None, 'dead_end' if len(seen) > 1 else 'no_pointer' if row else 'no_row'
-        if conversation_id in seen or len(seen) > MAX_MERGE_HOPS:
+        if conversation_id in seen:
             return None, 'loop'
+        if len(seen) > MAX_MERGE_HOPS:
+            from database.conversation_tombstones import MergeDepthExceeded
+
+            raise MergeDepthExceeded('merge chain exceeds the read limit')
         row = {} if conversation_id == stop else read(conversation_id)
     return stop, None
 

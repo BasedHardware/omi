@@ -770,3 +770,12 @@ def test_a_mark_without_a_destination_does_not_decide_the_source(world, block):
         with pytest.raises(conversation_tombstones.SourcesUndecided):
             merged_sources.claim('u', 's', ['d'])
     assert db.rows[mark_of('d')] == {'kept_by_merge': True}
+
+
+def test_a_long_chain_waits_without_claiming_a_source(world):
+    chain = {f'd{i}': into(f'd{i + 1}') for i in range(go_conversation_purge.MAX_MERGE_HOPS + 1)}
+    db = world(s={'sync_merged_from': ['d0']}, **chain)
+    before = counted('waiting', 'hop_limit')
+    with pytest.raises(conversation_tombstones.SourcesUndecided):
+        merged_sources.claim('u', 's', ['d0'])
+    assert mark_of('d0') not in db.rows and counted('waiting', 'hop_limit') == before + 1

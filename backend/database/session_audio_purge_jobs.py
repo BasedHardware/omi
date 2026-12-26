@@ -102,7 +102,14 @@ def split_sources(
         if not source:
             mark = user.collection(TOMBSTONES).document(cid).get(transaction=transaction)
             source = moved_by_its_mark(mark)
-        if follow_merge(cid, source, read, stop=conversation_id)[0] is None:
+        from database.conversation_tombstones import MergeDepthExceeded
+
+        try:
+            end = follow_merge(cid, source, read, stop=conversation_id)[0]
+        except MergeDepthExceeded:
+            unresolved.append(cid)
+            continue
+        if end is None:
             mark = mark or user.collection(TOMBSTONES).document(cid).get(transaction=transaction)
             if (mark.to_dict() or {}).get(ERASED_WITH) != conversation_id:
                 unresolved.append(cid)
