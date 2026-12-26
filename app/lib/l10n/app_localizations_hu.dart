@@ -3253,6 +3253,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get public => 'Nyilvános';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Ez az átirat elérte a szerkesztési korlátot. A módosításod nem lett mentve.';
+
+  @override
   String get failedToSaveCheckConnection => 'Sikertelen mentés. Ellenőrizd a kapcsolatot.';
 
   @override

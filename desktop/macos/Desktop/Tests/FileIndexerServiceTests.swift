@@ -120,6 +120,7 @@ final class FileIndexerServiceTests: XCTestCase {
   func testAScanEndsWithItsSession() async throws {
     let owner = RuntimeOwnerAuthorityTestFixture()
     await owner.establish(authOwnerID: "file-scan-owner")
+    addTeardownBlock { await owner.restore() }
     let root = temporaryRoot.appendingPathComponent("Documents", isDirectory: true)
     for name in ["one.md", "two.md", "three.md"] {
       _ = try writeFile("text", at: root.appendingPathComponent(name))
@@ -134,7 +135,6 @@ final class FileIndexerServiceTests: XCTestCase {
         if !gate.shouldContinue() { RuntimeOwnerAuthorizationAuthority.shared.beginTransition() }
         return true
       })
-    await owner.restore()
 
     XCTAssertEqual(count, 0)
     XCTAssertLessThan(try fetchIndexedRecords().count, 3)
@@ -163,6 +163,56 @@ final class FileIndexerServiceTests: XCTestCase {
     let records = try fetchIndexedRecords()
     XCTAssertNotNil(records.first { $0.path == privateIndexedPath })
     XCTAssertNil(records.first { $0.filename == deletedFile.lastPathComponent })
+  }
+
+  @MainActor
+  func testABackgroundScanReportsWhetherItRanToItsEnd() async {
+    let owner = RuntimeOwnerAuthorityTestFixture()
+    addTeardownBlock { await owner.restore() }
+    await owner.establish(authOwnerID: "file-scan-owner")
+    let service = FileIndexerService(databasePool: databasePool, scanPolicy: FileIndexScanPolicy(maxDepth: 0))
+
+    let ranToItsEnd = await service.backgroundRescan(home: temporaryRoot)
+    let duringAnAccountChange = await RuntimeOwnerIdentity.withEffectiveOwnerTransitionForTests {
+      await service.backgroundRescan(home: temporaryRoot)
+    }
+
+    XCTAssertTrue(ranToItsEnd)
+    XCTAssertFalse(duringAnAccountChange)
+  }
+
+  @MainActor
+  func testAScanThatEndedEarlyStaysDueAndTheNextSessionFinishesIt() async throws {
+    let documents = temporaryRoot.appendingPathComponent("Documents", isDirectory: true)
+    let names = ["one.md", "two.md", "three.md"]
+    for name in names { _ = try writeFile("text", at: documents.appendingPathComponent(name)) }
+    func indexedNames() throws -> [String] {
+      try fetchIndexedRecords().map(\.filename).filter(names.contains).sorted()
+    }
+    let service = FileIndexerService(
+      databasePool: databasePool, scanPolicy: FileIndexScanPolicy(maxDepth: 0), batchSize: 1)
+    let owner = RuntimeOwnerAuthorityTestFixture()
+    addTeardownBlock { await owner.restore() }
+    var backfill = DelayedFileIndexingBackfillState()
+
+    await owner.establish(authOwnerID: "file-scan-owner")
+    XCTAssertTrue(backfill.reserveIfNeeded(hasCompletedBackfill: backfill.shouldMarkComplete))
+    let endOfSession = FirstCommitObserver { RuntimeOwnerAuthorizationAuthority.shared.beginTransition() }
+    databasePool.add(transactionObserver: endOfSession, extent: .databaseLifetime)
+    var ranToItsEnd = await service.backgroundRescan(home: temporaryRoot)
+    backfill.recordScan(ranToItsEnd: ranToItsEnd, sessionIsCurrent: true)
+    let doneAfterTheFirstSession = backfill.shouldMarkComplete
+    let indexedInTheFirstSession = try indexedNames()
+
+    await owner.establish(authOwnerID: "file-scan-owner")
+    XCTAssertTrue(backfill.reserveIfNeeded(hasCompletedBackfill: backfill.shouldMarkComplete))
+    ranToItsEnd = await service.backgroundRescan(home: temporaryRoot)
+    backfill.recordScan(ranToItsEnd: ranToItsEnd, sessionIsCurrent: true)
+
+    XCTAssertFalse(doneAfterTheFirstSession)
+    XCTAssertEqual(indexedInTheFirstSession.count, 1)
+    XCTAssertTrue(backfill.shouldMarkComplete)
+    XCTAssertEqual(try indexedNames(), names.sorted())
   }
 
   private func writeFile(_ contents: String, at url: URL) throws -> URL {
@@ -197,5 +247,23 @@ private final class ScanContinuationGate: @unchecked Sendable {
       remainingChecks -= 1
       return true
     }
+  }
+}
+
+/// Runs its action once, right after the first committed write.
+private final class FirstCommitObserver: TransactionObserver, @unchecked Sendable {
+  private var action: (() -> Void)?
+
+  init(_ action: @escaping () -> Void) {
+    self.action = action
+  }
+
+  func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool { true }
+  func databaseDidChange(with event: DatabaseEvent) {}
+  func databaseDidRollback(_ db: Database) {}
+
+  func databaseDidCommit(_ db: Database) {
+    action?()
+    action = nil
   }
 }
