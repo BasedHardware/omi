@@ -18,6 +18,7 @@ from routers import conversations_v3_tasks as task_routes
 from utils.conversations.v3 import service, triggers
 from utils.conversations import process_conversation as process_pipeline
 from utils.conversations import merge_conversations as merger
+from utils.conversations.media_disclosure import CardRead
 from utils import entity_pages
 from database import conversations as conversations_db, mcp_conversation_pages
 from utils.mcp_server.handlers import conversations as mcp_handlers
@@ -158,6 +159,9 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
     monkeypatch.setattr(conversation_routes, 'live_recap_enabled', lambda uid: False)
     monkeypatch.setattr(conversation_routes.transcribing_hold, 'read_admissions', lambda *a: {})
     monkeypatch.setattr(conversations_db, 'get_mcp_conversations_by_id', lambda *a, **kw: [deepcopy(fallback)])
+    monkeypatch.setattr(
+        conversation_routes.v3_summary.media_disclosure, 'read_card', lambda uid, cid, row, **kwargs: CardRead(row)
+    )
     prepare = AsyncMock(return_value=None)
     monkeypatch.setattr(conversation_routes.v3_summary, 'prepare', prepare)
     create_task = Mock(return_value=True)

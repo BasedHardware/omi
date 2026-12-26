@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any, TypeGuard
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
@@ -630,6 +631,30 @@ def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[An
             raise ProcessingPersistenceFenced('deletion_state_unreadable' if card.releasing else PIECE_DELETED)
 
     return check
+
+
+def keeps_notes(card: CardRead, row: dict[str, Any]) -> bool:
+    """A reader gets the card's own notes, so no line of ``row`` is left out of what it shows."""
+    return card.view is not None and card.view.get('structured') is row.get('structured')
+
+
+class _ReadsIn:
+    """The same reads, inside a transaction: a delete that commits first makes it run again."""
+
+    def __init__(self, client: Any, transaction: Any) -> None:
+        self.collection = client.collection
+        self.get_all = partial(client.get_all, transaction=transaction)
+
+
+def refuse_reduced_card(uid: str, row: dict[str, Any], *, client: Any = None, transaction: Any = None) -> None:
+    """Notes are made from every line of ``row``, so they need a card nothing is left out of."""
+    reads = _ReadsIn(client, transaction) if transaction is not None else client
+    try:
+        card = read_card(uid, row['id'], row, firestore_client=reads, owner=True)
+    except CardUnreadable as error:
+        raise ProcessingPersistenceFenced('deletion_state_unreadable') from error
+    if not keeps_notes(card, row):
+        raise ProcessingPersistenceFenced(PIECE_DELETED)
 
 
 def is_visible(

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 import pytest
 
+from utils.conversations.media_disclosure import CardRead
 from utils.conversations.v3 import summary
 from utils.conversations import process_conversation as process
 from utils.conversations import llm_input_dedupe as dedupe
@@ -780,6 +781,8 @@ def catchup(strict, monkeypatch):
     monkeypatch.setattr(routes, 'run_blocking', blocking)
     monkeypatch.setattr(summary, 'run_blocking', blocking)
     monkeypatch.setattr(summary.store, 'get_firestore_client', lambda: strict)
+    # Deleted pieces: test_summary_open_cut_card.py.
+    monkeypatch.setattr(summary.media_disclosure, 'read_card', lambda uid, cid, row, **kwargs: CardRead(row))
     monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snapshot: snapshot.to_dict())
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', exact_row)
     monkeypatch.setattr(routes, 'require_generated_compute', lambda *a: None)
