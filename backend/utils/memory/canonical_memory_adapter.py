@@ -2753,6 +2753,28 @@ def replace_conversation_sourced_memories(
             writes.append(write)
             planning_control = preview.control_state
         try:
+            preserved_evidence_ids: set[str] = set()
+            if not items:
+                expected_source_ids = {item.memory_id for item in expected_source_items}
+                candidate_by_source: dict[str, set[str]] = {}
+                for item in expected_source_items:
+                    for ev in item.evidence:
+                        if ev.source_type == "agent_conclusion" and ev.source_id and ev.source_id != conversation_id:
+                            candidate_by_source.setdefault(ev.source_id, set()).add(ev.evidence_id)
+                for source_id, candidate_ids in sorted(candidate_by_source.items()):
+                    for other_item in fetch_authoritative_product_memory_items_for_source(
+                        uid,
+                        source_id,
+                        db_client=client,
+                    ):
+                        if (
+                            other_item.status == MemoryItemStatus.tombstoned
+                            or other_item.memory_id in expected_source_ids
+                        ):
+                            continue
+                        for ev in other_item.evidence:
+                            if ev.evidence_id in candidate_ids:
+                                preserved_evidence_ids.add(ev.evidence_id)
             result = replace_conversation_source_firestore(
                 uid=uid,
                 conversation_id=conversation_id,
@@ -2770,6 +2792,7 @@ def replace_conversation_sourced_memories(
                 ),
                 require_deletion_gate=bool(not items and claim_destructive_gate),
                 effect_source=effect_source,
+                preserved_evidence_ids=sorted(preserved_evidence_ids),
                 db_client=client,
             )
             break

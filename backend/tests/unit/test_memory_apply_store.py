@@ -196,6 +196,9 @@ class _FakeReceiptQuery:
         self._cutoff = None
         self._limit = 128
 
+    def document(self, doc_id):
+        return _FakeDocumentRef(f"{self._path}/{doc_id}", self._db)
+
     def where(self, field, operator, value):
         assert field == "expires_at" and operator == "<="
         self._cutoff = value

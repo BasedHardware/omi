@@ -913,12 +913,17 @@ class HistoricalMemoryAdapter:
             payload["content"] = _truncate_locked_preview_text(payload["content"])
         # Older legacy rows stored the origin conversation id in ``memory_id``
         # without setting ``conversation_id``. Preserve it before ``MemoryDB``
-        # normalizes ``memory_id`` back to ``id``.
+        # normalizes ``memory_id`` back to ``id``, except on user-edited,
+        # manually added, or already-sourced rows.
         raw_conversation_id = payload.get("conversation_id")
         raw_memory_id = payload.get("memory_id")
         candidate_conversation_id = raw_memory_id.strip() if isinstance(raw_memory_id, str) else ""
+        existing_sources = {cid for cid in memory_conversation_ids(payload) if isinstance(cid, str) and cid.strip()}
         if (
-            (not isinstance(raw_conversation_id, str) or not raw_conversation_id.strip())
+            payload.get("edited") is not True
+            and payload.get("manually_added") is not True
+            and not existing_sources
+            and (not isinstance(raw_conversation_id, str) or not raw_conversation_id.strip())
             and candidate_conversation_id
             and candidate_conversation_id != payload.get("id")
             and names_a_document(candidate_conversation_id)
