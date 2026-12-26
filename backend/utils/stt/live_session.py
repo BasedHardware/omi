@@ -16,7 +16,7 @@ from utils.ws_drain import listen_restart_started
 from utils.observability.fallback import FirstTextDeadlineDiagnostics, ReplayLagDiagnostics, record_fallback
 from utils.observability.transcription import record_live_stt_audio_seconds
 from utils.observability.routing_cohort import current_routing_cohort
-from utils.observability.demand_cohort import current_transport_origin
+from utils.observability.demand_cohort import current_transport_origin, telemetry_call
 from utils.stt_cap_dispatch import CapSocket, session_admission, suppress_socket_audio, set_cap_capture
 from utils.stt import streaming as st
 from utils.dream_vocabulary import enabled as vocabulary_stt_enabled, keyterms
@@ -1139,6 +1139,8 @@ class LiveLegSocket(STTSocket):
                 self.gate.mode = 'off'
                 self.gate = None
                 self.session.vad_mode = 'off'
+        if output is not None and not self._replaying:
+            telemetry_call(self.session.receiver.host, 'recording_stt', 'score', len(data) // 2, output.is_speech)
         observe = getattr(self.raw, 'observe_vad', None)
         if (
             getattr(self.raw, 'idle_close_enabled', False) is True

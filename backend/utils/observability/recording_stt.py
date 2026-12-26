@@ -1,0 +1,155 @@
+"""One observation per recording left by this socket. No persistence or billing reads."""
+
+import json
+import logging
+from hashlib import sha256
+from itertools import product
+
+from prometheus_client import Counter
+
+from utils.product_metrics import sanitize_app_build
+
+logger = logging.getLogger(__name__)
+PROVIDERS = ('deepgram', 'modulate', 'parakeet', 'soniox', 'none', 'other')
+PLATFORMS = ('ios', 'android', 'desktop', 'other')
+OUTCOMES = ('words', 'speech_no_words', 'no_speech', 'not_attached', 'uncertain')
+RECORDINGS = Counter(
+    'omi_live_recording_transcript_outcome_total',
+    'Recording exits per listen socket, including reconnects',
+    ['provider', 'platform', 'outcome'],
+)
+for labels in product(PROVIDERS, PLATFORMS, OUTCOMES):
+    RECORDINGS.labels(*labels)
+
+
+class RecordingSTT:
+    """All entry points run via telemetry_call. Only retain counts and bounded categories."""
+
+    def __init__(self, host):
+        self.host = host
+        self.provider = 'none'
+        self.finished = False
+        self._reset(False)
+
+    def _reset(self, uncertain):
+        self.samples = self.words = self.speech_samples = 0
+        self.changed = self.error = self.scored = self.speaking = False
+        self.uncertain = uncertain
+
+    def audio(self, samples):
+        self.samples += samples
+
+    def score(self, samples, speech):
+        self.scored = True
+        self.speaking = speech
+        if speech:
+            self.speech_samples += samples
+
+    def connected(self, provider):
+        provider = provider if provider in PROVIDERS else 'other'
+        self.changed |= self.provider not in ('none', provider)
+        self.provider = provider
+
+    def failed(self):
+        self.error = True
+
+    def committed(self, cid, segments):
+        if isinstance(cid, dict):
+            cid = cid.get('id')
+        if cid == self.host.state.current_conversation_id:
+            self.words += sum(len((segment.text or '').split()) for segment in segments)
+        else:
+            self.uncertain = True
+
+    def finish(self):
+        if not self.finished:
+            self.finished = True
+            self.leave(self.host.state.current_conversation_id)
+
+    def leave(self, cid):
+        if not cid:
+            return
+        host = self.host
+        receiver = getattr(host, 'receiver', None)
+        transcripts = getattr(host, 'transcripts', None)
+        socket = getattr(receiver, 'stt_socket', None)
+        pending = getattr(socket, 'has_untranscribed_speech', None)
+        buffered = not self.finished and bool(
+            self.speaking
+            or getattr(getattr(receiver, 'live_hold', None), 'paused', False)
+            or getattr(socket, '_tail_bytes', 0)
+            or (callable(pending) and pending())
+            or getattr(receiver, '_recording_buffer', None)
+            or getattr(receiver, '_replay_tail_bytes', 0)
+            or getattr(receiver, '_replay_ingesting', False)
+            or getattr(transcripts, 'segment_buffer', None)
+            or getattr(transcripts, 'unsaved_segments', None)
+        )
+        try:
+            self._emit(cid, receiver, buffered)
+        finally:
+            self._reset(buffered)
+            if getattr(receiver, 'stt_socket', None) is None and not any(getattr(receiver, 'stt_sockets_multi', ())):
+                self.provider = 'none'
+
+    def _emit(self, cid, receiver, buffered):
+        host = self.host
+        context = getattr(host, 'client_device_context', None)
+        platform = str(getattr(context, 'platform', '')).lower()
+        if platform in ('macos', 'windows', 'linux', 'mac'):
+            platform = 'desktop'
+        if platform not in PLATFORMS:
+            platform = 'other'
+        rate = host.request.sample_rate
+        speech_ms = round(self.speech_samples * 1000 / rate) if self.scored else None
+        clock = getattr(receiver, 'speech_clock', None)
+        if clock is not None and not clock.failed:
+            speech_ms = clock.detected_ms - getattr(self, '_batch_baseline', 0)
+            self._batch_baseline = clock.detected_ms
+        error = self.error or getattr(host.state, 'stt_terminal_failure', False)
+        attached = self.provider != 'none'
+        reason = None
+        if not attached:
+            if getattr(host, 'use_custom_stt', False) or getattr(host, 'local_preview_batch', False):
+                reason = 'own_speech_engine'
+            elif getattr(host, 'server_batch_only', False):
+                reason = 'batch'
+            elif getattr(receiver, 'cap_paused', False) or getattr(host.state, 'fair_use_dg_budget_exhausted', False):
+                reason = 'limit'
+            elif error:
+                reason = 'provider_error'
+            elif getattr(receiver, 'cloud_live_suppressed', False):
+                reason = 'speech_gate'
+            else:
+                reason = 'unknown'
+        uncertain = buffered or self.uncertain
+        if uncertain:
+            outcome = 'uncertain'
+        elif self.words:
+            outcome = 'words'
+        elif not attached:
+            outcome = 'not_attached'
+        elif speech_ms is None:
+            outcome = 'uncertain'
+        else:
+            outcome = 'speech_no_words' if speech_ms else 'no_speech'
+        event = dict(
+            event='live_recording_transcript',
+            recording_correlation_id=sha256(cid.encode()).hexdigest()[:16],
+            platform=platform,
+            app_build=sanitize_app_build(getattr(context, 'app_version', None)),
+            audio_ms=round(self.samples * 1000 / rate),
+            speech_ms=speech_ms,
+            words=self.words,
+            attached=attached,
+            reason=reason,
+            provider=self.provider,
+            provider_changed=self.changed,
+            provider_error=error,
+            rollover_uncertain=uncertain,
+            outcome=outcome,
+        )
+        try:
+            logger.info(json.dumps(event))
+        finally:
+            RECORDINGS.labels(self.provider, platform, outcome).inc()

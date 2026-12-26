@@ -30,6 +30,7 @@ from config.server_batch import continuation_language as server_batch_continuati
 from config.sync_lineage import sync_lineage_resolve_enabled
 from database.firestore_read_metrics import FirestoreReadSite
 from database.stale_conversation_recovery import get_stale_recovery_page
+from utils.observability.demand_cohort import telemetry_call
 from utils.observability.stale_recovery import record_stale_recovery_outcome
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource, ConversationStatus
@@ -165,6 +166,8 @@ class LiveConversationController:
         previous = self.host.state.current_conversation_id
         self.host.state.current_conversation_id = cid
         # Explicit rotations already fence and seal the old recording in _rotate_recording.
+        if previous and previous != cid and (not rotating or getattr(self, '_rotation_pointer_confirmed', False)):
+            telemetry_call(self.host, 'recording_stt', 'leave', previous)
         if previous and previous != cid and not rotating:
             archive = self._writer_archive()
             if archive is not None:
@@ -948,7 +951,10 @@ class LiveConversationController:
                     await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
                     return
                 await self._persist_policy_and_arm_quiet_check(conversation_id)
+                previous = self.host.state.current_conversation_id
                 self.host.state.current_conversation_id = conversation_id
+                if previous and previous != conversation_id and not supersede:
+                    telemetry_call(self.host, 'recording_stt', 'leave', previous)
                 self._adopt_capture_timeline(conversation_id, existing.get('started_at'))
                 # Persist the custom-STT marker on resume so a conversation that
                 # started under normal STT but continues under custom STT keeps
