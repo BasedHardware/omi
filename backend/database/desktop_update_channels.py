@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import re
 from typing import Any, cast
 
 from google.api_core.exceptions import AlreadyExists
 from google.cloud.firestore import transactional
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database._client import get_firestore_client
 from desktop_release_manifest import ManifestError, validate_manifest
@@ -14,7 +15,10 @@ CHANNELS_COLLECTION = "desktop_update_channels"
 MANIFESTS_COLLECTION = "desktop_release_manifests"
 VALID_CHANNELS = frozenset({"stable", "beta"})
 BETA_ADMISSION_COLLECTION = "desktop_beta_admission"
+BETA_BREAKGLASS_AUDITS_COLLECTION = "desktop_beta_breakglass_audits"
 BETA_ADMISSION_DOCUMENT = "control"
+#: How long ago an earlier Beta must have become the Beta before Stable may take it.
+PAST_BETA_MIN_AGE = timedelta(hours=24)
 _BETA_TAG_RE = re.compile(r"^v(?P<version>[0-9]+\.[0-9]+(?:\.[0-9]+)?)\+(?P<build>[1-9][0-9]*)-macos$")
 _BETA_ADMISSION_FIELDS = frozenset(
     {
@@ -398,12 +402,39 @@ def _build_pointer(
     return pointer
 
 
+def _require_untroubled_past_beta(
+    transaction: Any, client: Any, admitted_at: object, build_number: int, beta_generation: int
+) -> None:
+    """Refuse a release unless every Beta since ``beta_generation``, its own, was an ordinary newer one.
+
+    Each ordinary admission creates one manifest and adds one generation. A rollback adds only the generation, so
+    the two counts then differ for good. These reads belong to the transaction that writes Stable: a rollback in
+    between changes the Beta pointer and the write is retried or refused. Both times are the database's own.
+    """
+    beta_snapshot = client.collection(CHANNELS_COLLECTION).document("macos-beta").get(transaction=transaction)
+    read_at = beta_snapshot.read_time
+    if not isinstance(read_at, datetime) or not isinstance(admitted_at, datetime):
+        raise ValueError("the age of the earlier Beta is unknown")
+    if read_at - admitted_at < PAST_BETA_MIN_AGE:
+        raise ValueError("the earlier Beta was admitted less than 24 hours ago")
+    beta = beta_snapshot.to_dict() or {}
+    newer = client.collection(MANIFESTS_COLLECTION).where(filter=FieldFilter("build_number", ">", build_number))
+    newer_count = sum(1 for _ in newer.select(["build_number"]).stream(transaction=transaction))
+    if _generation(beta.get("generation")) != beta_generation + newer_count:
+        raise ValueError("Beta did not only move forward since the earlier Beta")
+    for audit in client.collection(BETA_BREAKGLASS_AUDITS_COLLECTION).stream(transaction=transaction):
+        if _generation((audit.to_dict() or {}).get("resulting_generation")) >= beta_generation:
+            raise ValueError("a Beta rollback or emergency Beta was recorded since the earlier Beta")
+
+
 @transactional
 def _promote_channel_transaction(
     transaction: Any,
     pointer_ref: Any,
     manifest_ref: Any,
     *,
+    client: Any,
+    past_beta_generation: int | None,
     transition: str,
     platform: str,
     channel: str,
@@ -418,6 +449,10 @@ def _promote_channel_transaction(
     raw_manifest: object = manifest_snapshot.to_dict()
     manifest_data = cast(dict[str, Any], raw_manifest) if isinstance(raw_manifest, dict) else {}
     manifest = normalize_release_manifest(manifest_data)
+    if past_beta_generation is not None:
+        _require_untroubled_past_beta(
+            transaction, client, manifest_snapshot.create_time, manifest["build_number"], past_beta_generation
+        )
 
     pointer_snapshot = pointer_ref.get(transaction=transaction)
     current_raw: object = pointer_snapshot.to_dict() if getattr(pointer_snapshot, "exists", False) else {}
@@ -447,9 +482,14 @@ def promote_channel(
     expected_current_release_id: str | None = None,
     operation: str = "promote",
     serving_backends: dict[str, Any] | None = None,
+    past_beta_generation: int | None = None,
     firestore_client: Any = None,
 ) -> dict[str, Any]:
-    """Advance or explicitly repoint a channel pointer to a qualified manifest."""
+    """Advance or explicitly repoint a channel pointer to a qualified manifest.
+
+    ``past_beta_generation`` is the generation the Beta pointer had when it named this release. It makes the
+    write prove that the release is an earlier Beta that nothing has gone wrong after.
+    """
     platform = platform.strip().lower()
     channel = channel.strip().lower()
     release_id = release_id.strip()
@@ -465,6 +505,8 @@ def promote_channel(
         raise ValueError("invalid pointer operation")
     if operation == "repoint" and (expected_current_release_id is None or expected_generation is None):
         raise ValueError("repoint requires expected_current_release_id and expected_generation")
+    if operation == "repoint" and past_beta_generation is not None:
+        raise ValueError("past_beta_generation applies to promote only")
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
     pointer_ref = client.collection(CHANNELS_COLLECTION).document(f"{platform}-{channel}")
@@ -474,6 +516,8 @@ def promote_channel(
         transaction,
         pointer_ref,
         manifest_ref,
+        client=client,
+        past_beta_generation=past_beta_generation,
         transition=operation,
         platform=platform,
         channel=channel,

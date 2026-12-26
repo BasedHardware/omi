@@ -137,8 +137,10 @@ jobs:
           curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" "$BASE/macos-beta" > /tmp/macos-beta-pointer.json
           curl -sS -H "Authorization: Bearer $ACCESS_TOKEN" "$BASE/macos-stable" > /tmp/macos-stable-pointer.json
           if [[ "$PAST_BETA" == true ]]; then
-            ACCESS_TOKEN="$ACCESS_TOKEN" python3 .github/scripts/desktop_past_beta_proof.py \
-              --project "$PROJECT_ID" --database "$FIRESTORE_DATABASE_ID" --release-tag "$RELEASE_TAG"
+            # The server checks this generation again inside the write that changes Stable.
+            PAST_BETA_GENERATION=$(ACCESS_TOKEN="$ACCESS_TOKEN" python3 .github/scripts/desktop_past_beta_proof.py \
+              --project "$PROJECT_ID" --database "$FIRESTORE_DATABASE_ID" --release-tag "$RELEASE_TAG")
+            echo "PAST_BETA_GENERATION=$PAST_BETA_GENERATION" >> "$GITHUB_ENV"
           fi
           python3 - <<'PY' >> "$GITHUB_ENV"
           import json
@@ -178,6 +180,7 @@ jobs:
 
       - name: Advance explicit stable pointer
         env:
+          PAST_BETA: ${{ inputs.past_beta }}
           PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
@@ -206,6 +209,8 @@ jobs:
                      "expected_generation": int(os.environ["EXPECTED_GENERATION"])}
           if os.environ["EXPECTED_RELEASE_ID"]:
               payload["expected_current_release_id"] = os.environ["EXPECTED_RELEASE_ID"]
+          if os.environ["PAST_BETA"] == "true":
+              payload["past_beta_generation"] = int(os.environ["PAST_BETA_GENERATION"])
           payload["serving_backends"] = {
               "desktop_backend": {
                   "release_sha": sha(desktop),

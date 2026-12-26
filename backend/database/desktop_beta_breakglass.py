@@ -15,6 +15,7 @@ from database.desktop_update_cache import fence_beta_pointer
 from database.desktop_update_channels import (
     BETA_ADMISSION_COLLECTION,
     BETA_ADMISSION_DOCUMENT,
+    BETA_BREAKGLASS_AUDITS_COLLECTION,
     CHANNELS_COLLECTION,
     MANIFESTS_COLLECTION,
     build_channel_pointer,
@@ -23,7 +24,6 @@ from database.desktop_update_channels import (
     validate_beta_admission_control,
 )
 
-BETA_BREAKGLASS_AUDITS_COLLECTION = "desktop_beta_breakglass_audits"
 _INCIDENT_URL = re.compile(r"^https://github\.com/BasedHardware/omi/(?:issues|discussions)/[1-9][0-9]*(?:[/?#].*)?$")
 _REQUEST_ID = re.compile(r"^https://github\.com/BasedHardware/omi/actions/runs/[1-9][0-9]*/attempts/[1-9][0-9]*$")
 

@@ -754,10 +754,10 @@ checks:
     reason: "issue #11936: hourly freshness must age the oldest unshipped macOS update so continuous merges cannot reset and auto-close the alarm"
   - id: desktop-beta-admission-firestore-contention
     command: ["bash", "backend/testing/desktop_beta_admission/run.sh"]
-    triggers: ["backend/database/desktop_update_channels.py", "backend/testing/desktop_beta_admission/**", "package.json", "package-lock.json", ".github/checks-manifest.yaml"]
+    triggers: ["backend/database/desktop_update_channels.py", "backend/database/desktop_beta_breakglass.py", "backend/testing/desktop_beta_admission/**", "package.json", "package-lock.json", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["macos"]
-    reason: "real Firestore transaction serialization must fence stale qualified Beta admissions after reservation, pause, and generation transitions"
+    reason: "real Firestore transaction serialization must fence stale qualified Beta admissions after reservation, pause, and generation transitions, and an earlier Beta after a rollback"
   - id: desktop-beta-admission-supervisor
     command: ["node", "--test", "backend/testing/desktop_beta_admission/test_supervise.mjs"]
     triggers: ["backend/testing/desktop_beta_admission/**", ".github/checks-manifest.yaml"]
@@ -2263,7 +2263,7 @@ checks:
     command: ["python3", ".github/scripts/test_desktop_past_beta_proof.py"]
     triggers: [".github/workflows/desktop_promote_prod.yml", ".github/scripts/desktop_past_beta_proof.py", ".github/scripts/test_desktop_past_beta_proof.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "an earlier Beta becomes Stable only when the database proves its age, its place on Beta, and no rollback since; anything unreadable refuses"
+    reason: "an earlier Beta reaches the server with the generation the database recorded for it, and the default stays the exact current Beta"
   - id: desktop-backend-drift-cli
     command: ["python3", ".github/scripts/check_desktop_backend_drift.py", "--self-test"]
     triggers: [".github/workflows/desktop_promote_prod.yml", ".github/scripts/check_desktop_backend_drift.py", ".github/scripts/test_check_desktop_backend_drift.py", ".github/checks-manifest.yaml"]

@@ -149,6 +149,7 @@ class DesktopChannelPromotionRequest(BaseModel):
     expected_current_release_id: Optional[str] = None
     operation: Literal["promote", "repoint"] = "promote"
     serving_backends: Optional[ServingBackendsObservation] = None
+    past_beta_generation: Optional[int] = Field(default=None, ge=1, strict=True)
 
 
 class BetaCandidatePromotionRequest(BaseModel):
@@ -1333,6 +1334,7 @@ async def promote_desktop_channel(request: DesktopChannelPromotionRequest, secre
             serving_backends=(
                 None if request.serving_backends is None else request.serving_backends.model_dump(mode="json")
             ),
+            past_beta_generation=request.past_beta_generation,
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=_sanitize_update_error(exc)) from exc

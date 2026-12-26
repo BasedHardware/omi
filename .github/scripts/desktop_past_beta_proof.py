@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
-"""Prove that a release was the macOS Beta at least a day ago and that no Beta was rolled back since.
+"""Print the generation the macOS Beta pointer had when it named a release, or refuse.
 
-Stable promotion takes the current Beta. A newer Beta can replace it within hours, so a named
-earlier one is accepted when the production database proves all of this:
-
-- its manifest, written in the transaction that made it the Beta, is at least MIN_AGE old;
-- the Beta pointer of that time, read back from the database's own history, names it;
-- no rollback or emergency Beta was recorded since then, and Beta serves no older build now.
-
-Anything missing, unreadable, or past the history the database keeps refuses the promotion.
+Stable promotion takes the current Beta. A newer Beta can replace it within hours, so the caller may
+name an earlier one. The database keeps the pointer's own history: this reads the pointer as it was just
+after the release's manifest was written, which happens in the transaction that makes it the Beta. The
+server then checks this generation inside the write that changes Stable, together with the release's age
+and everything that happened to Beta since. Anything missing, unreadable, or past the kept history refuses.
 """
 
 from __future__ import annotations
@@ -19,73 +16,43 @@ import os
 import re
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Callable
 
-MIN_AGE = timedelta(hours=24)
-AUDITS = "desktop_beta_breakglass_audits"
 Fetch = Callable[[str, dict[str, str]], dict[str, Any]]
 
 
 class NotProven(ValueError):
-    """The release cannot be shown to qualify."""
+    """The release cannot be shown to have been the Beta."""
 
 
-def _time(value: object, what: str) -> datetime:
-    # Firestore writes up to nine decimals; Python reads six.
-    text = re.sub(r"(\.\d{6})\d+", r"\1", value) if isinstance(value, str) else ""
-    try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    except ValueError:
-        parsed = None
-    if parsed is None or parsed.tzinfo is None:
-        raise NotProven(f"{what} has no readable time")
-    return parsed
+def _values(document: dict[str, Any], release_tag: str, what: str) -> dict[str, Any]:
+    """The document's fields, if it names exactly this release and its build."""
+    fields = document.get("fields")
+    build = release_tag.partition("+")[2].partition("-")[0]
+    if (
+        not isinstance(fields, dict)
+        or fields.get("release_id") != {"stringValue": release_tag}
+        or fields.get("build_number") != {"integerValue": build}
+    ):
+        raise NotProven(f"{what} does not name {release_tag}")
+    return fields
 
 
-def _field(document: dict[str, Any], name: str, kind: str) -> Any:
-    return ((document.get("fields") or {}).get(name) or {}).get(kind)
-
-
-def _build(document: dict[str, Any], what: str) -> int:
-    value = _field(document, "build_number", "integerValue")
-    if not isinstance(value, str) or not value.isdigit():
-        raise NotProven(f"{what} has no build number")
-    return int(value)
-
-
-def _audits(fetch: Fetch) -> list[dict[str, Any]]:
-    documents: list[dict[str, Any]] = []
-    token = ""
-    while True:
-        page = fetch(AUDITS, {"pageSize": "300", **({"pageToken": token} if token else {})})
-        documents += page.get("documents") or []
-        token = page.get("nextPageToken") or ""
-        if not token:
-            return documents
-
-
-def prove(release_tag: str, *, fetch: Fetch, now: datetime) -> datetime:
-    """Return when the release was seen as the Beta, or raise NotProven."""
+def beta_generation(release_tag: str, *, fetch: Fetch) -> int:
     manifest = fetch(f"desktop_release_manifests/{urllib.parse.quote(release_tag, safe='')}", {})
-    if _field(manifest, "release_id", "stringValue") != release_tag:
-        raise NotProven(f"{release_tag} has no Beta manifest")
-    admitted = _time(manifest.get("createTime"), "the manifest")
+    _values(manifest, release_tag, "the manifest")
+    written = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d):\d\d(?:\.\d+)?Z", str(manifest.get("createTime")))
+    if written is None:
+        raise NotProven("the manifest has no readable time")
     # Reads of the past take whole minutes, so this is the first one after the Beta changed.
-    seen = admitted.replace(second=0, microsecond=0) + timedelta(minutes=1)
-    if now - seen < MIN_AGE:
-        raise NotProven(f"{release_tag} reached Beta less than {MIN_AGE.total_seconds() / 3600:.0f} hours ago")
-    past = fetch("desktop_update_channels/macos-beta", {"readTime": seen.strftime("%Y-%m-%dT%H:%M:%SZ")})
-    if _field(past, "release_id", "stringValue") != release_tag:
-        raise NotProven(f"{release_tag} was not the Beta at {seen:%Y-%m-%d %H:%M}Z")
-    for audit in _audits(fetch):
-        recorded = _time(_field(audit, "created_at", "stringValue"), "a rollback record")
-        if recorded >= admitted or _field(audit, "current_release_id", "stringValue") == release_tag:
-            raise NotProven(f"a rollback or emergency Beta was recorded at {recorded:%Y-%m-%d %H:%M}Z")
-    current = fetch("desktop_update_channels/macos-beta", {})
-    if _build(current, "the current Beta") < _build(manifest, release_tag):
-        raise NotProven("Beta serves an older build now")
-    return seen
+    seen = datetime.strptime(written[1], "%Y-%m-%dT%H:%M") + timedelta(minutes=1)
+    past = fetch("desktop_update_channels/macos-beta", {"readTime": f"{seen:%Y-%m-%dT%H:%M}:00Z"})
+    generation = _values(past, release_tag, f"Beta at {seen:%Y-%m-%d %H:%M}Z").get("generation")
+    value = generation.get("integerValue") if isinstance(generation, dict) else None
+    if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]*", value):
+        raise NotProven("the Beta pointer of that time has no generation")
+    return int(value)
 
 
 def _firestore(project: str, database: str, token: str) -> Fetch:
@@ -109,12 +76,10 @@ def main() -> int:
     parser.add_argument("--database", required=True)
     parser.add_argument("--release-tag", required=True)
     args = parser.parse_args()
-    fetch = _firestore(args.project, args.database, os.environ["ACCESS_TOKEN"])
     try:
-        seen = prove(args.release_tag, fetch=fetch, now=datetime.now(timezone.utc))
+        print(beta_generation(args.release_tag, fetch=_firestore(args.project, args.database, os.environ["ACCESS_TOKEN"])))
     except (NotProven, OSError, ValueError) as exc:
         raise SystemExit(f"Stable promotion refused: {exc}") from exc
-    print(f"{args.release_tag} was the Beta at {seen:%Y-%m-%d %H:%M}Z, and no Beta was rolled back since.")
     return 0
 
 

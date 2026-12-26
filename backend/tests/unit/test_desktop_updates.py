@@ -1800,8 +1800,33 @@ class TestDesktopUpdateAdminEndpoints:
             expected_current_release_id="v0.12.86+12086-macos",
             operation="repoint",
             serving_backends=None,
+            past_beta_generation=None,
         )
         delete_cache.assert_called_once_with("desktop_update_pointer:macos:stable")
+
+    @pytest.mark.asyncio
+    async def test_past_beta_generation_reaches_the_stable_write_and_only_as_a_real_number(self):
+        body = {"platform": "macos", "channel": "stable", "release_id": "v0.12.73+12073-macos"}
+        with (
+            patch.dict("os.environ", {"ADMIN_KEY": "real-secret"}),
+            patch("routers.updates.promote_channel", return_value={"generation": 10}) as promote,
+            patch("routers.updates.delete_generic_cache"),
+        ):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                codes = [
+                    (
+                        await client.post(
+                            "/v2/desktop/channels/promote",
+                            headers={"secret-key": "real-secret"},
+                            json={**body, "past_beta_generation": value},
+                        )
+                    ).status_code
+                    for value in (426, 0, "426", True, 426.0)
+                ]
+
+        assert codes == [200, 422, 422, 422, 422]
+        assert promote.call_args.kwargs["past_beta_generation"] == 426
+        promote.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_promote_rejects_unknown_serving_backend_keys_and_malformed_shas(self):
