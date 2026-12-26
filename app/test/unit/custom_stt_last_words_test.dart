@@ -166,6 +166,61 @@ void main() {
       });
     });
 
+    /// Stop reached Omi, the provider is done, and the connection breaks before Omi took the words.
+    _Session brokenWhileStopWaits(FakeAsync async) {
+      final run = dropped(async);
+      run.omi.reachable = true;
+      run.stop();
+      run.provider.requests[1].answer('Omi was away');
+      async.elapse(const Duration(seconds: 1));
+      expect(run.stopped, isFalse);
+      run.omi.drop();
+      async.flushMicrotasks();
+      expect(run.stopped, isFalse, reason: 'the words are waiting again, and there is time left');
+      return run;
+    }
+
+    test('words put back by a second break are sent by the next try', () {
+      fakeAsync((async) {
+        final run = brokenWhileStopWaits(async);
+        run.omi.words.clear();
+        async.elapse(const Duration(seconds: 1));
+        run.omi.reachable = true;
+        async.elapse(const Duration(milliseconds: 3900));
+        expect(run.omi.words, isEmpty, reason: 'the back-off is kept');
+        async.elapse(const Duration(milliseconds: 200));
+        expect(run.omi.words, ['said while', 'Omi was away']);
+        expect(run.stopped, isFalse);
+        run.omi.echo();
+        async.flushMicrotasks();
+        expect(run.stopped, isTrue);
+        expect(_lostCounts(), isEmpty);
+      });
+    });
+
+    test('a second break does not make Stop longer', () {
+      fakeAsync((async) {
+        final run = brokenWhileStopWaits(async);
+        run.omi.reachable = true;
+        async.elapse(const Duration(milliseconds: 8900));
+        expect(run.stopped, isFalse, reason: 'sent again, not answered yet');
+        async.elapse(const Duration(milliseconds: 200));
+        expect(run.stopped, isTrue);
+        expect(_lostCounts(), [2]);
+      });
+    });
+
+    test('Stop ends early when no try can come within its limit', () {
+      fakeAsync((async) {
+        final run = dropped(async);
+        run.stop();
+        run.provider.requests[1].answer('Omi was away');
+        async.elapse(const Duration(seconds: 1));
+        expect(run.stopped, isTrue);
+        expect(_lostCounts(), [2]);
+      });
+    });
+
     test('a connection that is made and lost again before Omi answers does not count as delivered', () {
       fakeAsync((async) {
         final run = dropped(async);

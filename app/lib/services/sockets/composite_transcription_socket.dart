@@ -3,6 +3,8 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
+
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/custom_stt_log_service.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
@@ -40,6 +42,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
   bool _secondaryDegraded = false;
   Timer? _secondaryRetryTimer;
+  DateTime? _secondaryRetryAt;
   late Duration _nextSecondaryRetryDelay;
   int _secondaryRetryAttempts = 0;
   Future<void>? _secondaryRetry;
@@ -74,8 +77,10 @@ class CompositeTranscriptionSocket implements IPureSocket {
   /// set-up is done, so this counts as taken once it answers with a transcript, or once the
   /// connection has lasted [_settle].
   final List<String> _unconfirmed = [];
-  Completer<void>? _confirmed;
   Timer? _settled;
+
+  /// Wakes [stop] when waiting text was taken, put back, or could not be sent.
+  Completer<void>? _stopWake;
   static const _settle = Duration(seconds: 10);
 
   CompositeTranscriptionSocket({
@@ -241,6 +246,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
     _drainingPrimary = _keepsUnsentText || secondarySocket.status == PureSocketStatus.connected;
     if (!_keepsUnsentText) _clearDegraded();
     final deadline = Completer<void>();
+    final deadlineAt = clock.now().add(stopDrainLimit);
     final limit = Timer(stopDrainLimit, deadline.complete);
     if (_secondaryDegraded) unawaited(_retrySecondary());
     try {
@@ -248,11 +254,15 @@ class CompositeTranscriptionSocket implements IPureSocket {
     } catch (e) {
       CustomSttLogService.instance.warning('Composite', 'Primary did not stop cleanly: $e');
     }
-    // One more try for the words that are left, within the same limit.
-    if (_secondaryDegraded && _pendingSuggestedTranscripts.isNotEmpty) {
-      await Future.any([_retrySecondary(), deadline.future]);
+    // One more try for the words that are left, within the same limit. A connection that is lost
+    // again puts its words back, so look again after each wake, for as long as a try can still come.
+    if (_secondaryDegraded && _pendingSuggestedTranscripts.isNotEmpty) unawaited(_retrySecondary());
+    while (!deadline.isCompleted && (_unconfirmed.isNotEmpty || _pendingSuggestedTranscripts.isNotEmpty)) {
+      final nextTryIsTooLate = _secondaryDegraded && _secondaryRetry == null && _secondaryRetryAt!.isAfter(deadlineAt);
+      if (nextTryIsTooLate) break;
+      final wake = _stopWake = Completer<void>();
+      await Future.any([wake.future, deadline.future]);
     }
-    if (_confirmed != null) await Future.any([_confirmed!.future, deadline.future]);
     limit.cancel();
     _drainingPrimary = false;
     _clearDegraded();
@@ -293,6 +303,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
     final delay = _nextSecondaryRetryDelay;
     final doubled = delay * 2;
     _nextSecondaryRetryDelay = doubled > secondaryRetryMaxDelay ? secondaryRetryMaxDelay : doubled;
+    _secondaryRetryAt = clock.now().add(delay);
     _secondaryRetryTimer = Timer(delay, () => unawaited(_retrySecondary()));
   }
 
@@ -334,6 +345,12 @@ class CompositeTranscriptionSocket implements IPureSocket {
       return;
     }
     _scheduleSecondaryRetry();
+    _wakeStop();
+  }
+
+  void _wakeStop() {
+    _stopWake?.complete();
+    _stopWake = null;
   }
 
   /// Called when either socket closes unexpectedly
@@ -508,16 +525,14 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
   void _awaitConfirmation(String message) {
     _unconfirmed.add(message);
-    if (_confirmed != null) return;
-    _confirmed = Completer<void>();
-    _settled = Timer(_settle, _confirm);
+    _settled ??= Timer(_settle, _confirm);
   }
 
   void _confirm() {
     _unconfirmed.clear();
     _settled?.cancel();
-    _confirmed?.complete();
-    _confirmed = null;
+    _settled = null;
+    _wakeStop();
   }
 
   void _onSecondaryMessage(dynamic message) {
