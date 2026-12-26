@@ -34,7 +34,8 @@ and the lineage fingerprint, the new parts are written beside it, and a part
 the manifest stops naming is queued on the retirement marker for Python's
 sweep. Unchanged parts keep their IDs. Below the budget nothing changes. Only an
 owner `PartsEnabled` admits is promoted into parts (workerd:
-`CONVERSATIONS_V3_MULTIPART_WRITES` with its cohort). A conversation already in
+`CONVERSATIONS_V3_MULTIPART_WRITES` with its cohort), and only an `enhanced`
+conversation: readers of `standard` rows open the inline field. A conversation already in
 parts is always read and keeps taking words in parts with the switch off, Go-
 or Python-written. Locked rows, backfill lineage and recurring-voice links
 stay inline, as in Python. An empty placeholder with parts is never deleted by
