@@ -284,7 +284,9 @@ def test_reprocess_retry_of_user_kept_row_runs_restore_registration_again(restor
 def test_reprocess_surfaces_registration_refusal_as_retryable_http(restore_store, monkeypatch):
     restore_store.rows[('users', UID)]['private_cloud_sync_enabled'] = False
     before = deepcopy(restore_store.rows[ROW_PATH])
-    monkeypatch.setattr(conversations_router, '_get_valid_conversation_by_id', lambda *_: {'discarded': True})
+    monkeypatch.setattr(
+        conversations_router, '_get_valid_conversation_by_id', lambda *_: {'id': CID, 'discarded': True}
+    )
     monkeypatch.setattr(conversations_router, 'deserialize_conversation', lambda _: SimpleNamespace(language='en'))
     monkeypatch.setattr(attention_db, 'generation', lambda _: 'generation')
     monkeypatch.setattr(attention_db, 'claim', lambda *args, **kwargs: ('operation', True))
