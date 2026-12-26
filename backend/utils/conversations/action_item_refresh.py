@@ -52,8 +52,16 @@ def count_left_alone(uid: str, conversation: Any, items: list[dict]) -> None:
         logger.warning('event=action_item_identity mode=late_count outcome=error type=%s', type(error).__name__)
 
 
+_REFRESHING = (ProcessingTrigger.SMART_MERGE, ProcessingTrigger.SYNC_UPDATE)
+
+
+def found_no_record(trigger: Any) -> bool:
+    """Once ``preserve`` left the tasks to the caller: it has seen that there are none, and no record of any."""
+    return trigger in _REFRESHING and action_item_refresh_preserve_enabled()
+
+
 def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vectors: Callable) -> bool:
-    if trigger not in (ProcessingTrigger.SMART_MERGE, ProcessingTrigger.SYNC_UPDATE, ProcessingTrigger.MERGE):
+    if trigger not in (*_REFRESHING, ProcessingTrigger.MERGE):
         return False
     # Always on for a manual merge: the other writer would repeat the tasks its owner brought along.
     merged = trigger is ProcessingTrigger.MERGE

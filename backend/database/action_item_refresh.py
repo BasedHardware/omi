@@ -248,7 +248,7 @@ def replaceable(uid: str, conversation_id: str) -> dict[str, list[str]] | None:
     try:
         conversation, rows = _membership(uid, conversation_id, rows=True)
     except RefreshBudgetExceeded:
-        return None  # No refresh reads this record.
+        return None  # Too many to read. The record then says that their owner removed these.
     if not conversation.get(RECEIPT):
         return None
     wordings: dict[str, list[str]] = {task_id: [] for task_id, row in rows.items() if not dropped(row)}

@@ -192,8 +192,6 @@ def carry(
     equal one of the same source that its owner has on another day.
     """
     read = reader()
-    there = {task_id: row for task_id, row in there.items() if not dropped(row)}
-    own = {task_id: row for task_id, row in own.items() if task_id in there}
     keys = kept_wordings(rows, kept, listed, receipt)
     keys.update(rewordings(kept, list(own.values()), keys, read))
     copies = {task_id: row for task_id, row in own.items() if repeats(row, keys, kept, read)}
@@ -207,9 +205,10 @@ def carry(
         for identity, task_ids in ledger.items()
     }
     written = set[str]().union(*again.values())
-    removed = written - there.keys()
+    removed = written - {task_id for task_id, row in there.items() if not dropped(row)}
     moving = dict(kept)
-    known = {**there, **{task_id: {**row, 'deleted': True} for task_id, row in copies.items()}, **kept}
+    known = {task_id: row for task_id, row in there.items() if task_id not in removed}
+    known |= {task_id: {**row, 'deleted': True} for task_id, row in copies.items()} | kept
     for task_id, row in sorted(rows.items()):
         identity = key(row.get('description'))
         said_by = ledger.get(identity, [])

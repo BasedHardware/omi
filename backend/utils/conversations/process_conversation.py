@@ -283,7 +283,8 @@ from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.export_marker import deleted_after_wait, known_deleted, may_send_tasks
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
-from utils.conversations.action_item_refresh import count_left_alone, drop_known, preserve as preserve_refresh_tasks
+from utils.conversations.action_item_refresh import count_left_alone, drop_known, found_no_record
+from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import ReplacementPlan, plan_replacement
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
@@ -2347,7 +2348,7 @@ def _write_action_items(
     if old_ids and deleted_after_wait(uid, conversation.id):
         return
     # So does an unreadable record. It counts without old tasks too: their owner may have removed them all.
-    again = trigger is not None and PROCESSING_MODES[trigger].reprocess
+    again = trigger is not None and PROCESSING_MODES[trigger].reprocess and not found_no_record(trigger)
     replaced = replaceable(uid, conversation.id) if old_ids or again else None
     if old_ids:
         delete_action_item_vectors_batch(uid, old_ids)
@@ -2388,7 +2389,7 @@ def _record_replaced(
     try:
         record_replaced(uid, conversation_id, replaced, written)
     except Exception as e:
-        # The tasks themselves are right. The record of what their owner removed is off by these until it is rebuilt.
+        # The tasks themselves are right. The record of what their owner removed is off by these.
         logger.error(f"Error recording replaced tasks for {conversation_id}: {type(e).__name__}")
 
 

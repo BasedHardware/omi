@@ -947,6 +947,19 @@ def test_what_its_owner_does_with_a_moved_task_counts_for_an_equal_one(world, mo
     assert [row['completed'] for row in _tasks(user, target.id).values()] == ([True] if act == 'done' else [])
 
 
+@pytest.mark.parametrize('noted', [[], ['Book the room']])
+def test_a_task_removed_in_the_chat_does_not_take_an_open_one_of_another_source(world, monkeypatch, noted):
+    client, owner, user, target = _merged_world(world, monkeypatch, listed=['Send the final sales report to Ann'])
+    _notes_write(owner, 'a', 'Send the final sales report to Ann')
+    _act(owner, _task_id(user, 'Send the final sales report to Ann'), 'removed in the chat')
+    _notes_write(owner, 'b', 'Send the sales report to Ann')
+    for cid in ('a', 'b') * 2:
+        worker._keep_touched_tasks(owner, cid, target.id)
+    _notes_write(owner, target.id, *noted)
+    _clean_up(owner, target)
+    assert _living(user, target.id) == [*noted, 'Send the sales report to Ann']
+
+
 @pytest.mark.parametrize('said', ['Call the plumber', 'Book the room'])
 def test_a_new_task_that_stood_for_an_old_one_is_up_to_the_next_merge(world, monkeypatch, said):
     client, owner, user, target = _merged_world(world, monkeypatch, listed=['Call the plumber'])
@@ -1048,15 +1061,17 @@ def test_the_record_of_a_reprocess(world, monkeypatch):
     ids = {text: _task_id(user, text) for text in ('Call the plumber', 'Water the plants', 'Pay the rent')}
     recorded = receipt.get().to_dict()['action_item_refresh']
     keys = {**recorded['keys'], 'older wording': [ids['Call the plumber']], 'other wording': [ids['Water the plants']]}
+    keys['shared wording'] = [ids['Call the plumber'], ids['Pay the rent']]
     receipt.update({'action_item_refresh': {**recorded, 'keys': keys}})
     _act(owner, ids['Pay the rent'], 'removed in the chat')
     action_items.update_action_item(owner, _task_id(user, 'Order 3 lamps'), {'status': 'cancelled'})
     found = action_item_refresh.replaceable(owner, target.id)
     assert found.keys() == {ids['Call the plumber'], ids['Water the plants']}
-    assert 'older wording' in found[ids['Call the plumber']] and len(found[ids['Call the plumber']]) == 2
+    assert 'older wording' in found[ids['Call the plumber']] and len(found[ids['Call the plumber']]) == 3
     _notes_write(owner, target.id, 'Call the plumber', 'Book the room', trigger=ProcessingTrigger.USER_REPROCESS)
     left = receipt.get().to_dict()['action_item_refresh']['keys']
     assert left['older wording'] == [ids['Call the plumber']] == [_task_id(user, 'Call the plumber')]
+    assert left['shared wording'] == [ids['Call the plumber'], ids['Pay the rent']]
     assert 'other wording' not in left and ids['Water the plants'] not in sum(left.values(), [])
     assert [ids['Pay the rent']] in left.values() and [_task_id(user, 'Book the room')] in left.values()
 

@@ -350,6 +350,19 @@ def test_which_tasks_of_a_source_go_on(source, kept, receipt, own, moving, copie
     assert (sorted(found[1]), sorted(found[2])) == (moving, copies)
 
 
+@pytest.mark.parametrize('gone', [{'deleted': True, 'deleted_at': NOW}, {'status': 'cancelled'}])
+@pytest.mark.parametrize('noted, moving', [(False, ['b']), (True, [])])
+def test_a_task_its_owner_removed_takes_only_what_the_merged_notes_wrote_for_it(gone, noted, moving):
+    """The one of another source is another task, unless the notes wrote one for both and its owner removed that."""
+    said = lambda text, **more: {'description': text, 'source': 'conversation', **more}
+    removed = said('Send the final sales report to Ann', **gone)
+    rows = {'b': said('Send the sales report to Ann')}
+    ledger = {key(removed['description']): ['a']}
+    named = lambda _identity, _number: 'a' if noted else 'new'
+    found = carry(rows, {}, ['Send the sales report to Ann'], {}, {'a': removed}, {}, ledger, named)
+    assert list(found[1]) == moving
+
+
 @pytest.mark.parametrize('mine, its, moving', [(None, 3, 2), (3, None, 2), (2, 3, 2), (3, 3, 1), (None, None, 1)])
 def test_an_equal_task_on_another_day_goes_on_too(mine, its, moving):
     due = lambda day: day and datetime(2027, 1, day, tzinfo=timezone.utc)
