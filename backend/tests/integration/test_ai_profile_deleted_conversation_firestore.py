@@ -93,6 +93,13 @@ def test_every_reader_drops_the_profile_with_a_deletion(db, read):  # noqa: F811
     assert user(db).get().to_dict()['ai_user_profile']['profile_text'] == TEXT  # Reading changes nothing.
 
 
+def test_every_reader_drops_a_text_made_from_the_persons_own(db, read):  # noqa: F811
+    store(db, profile(user_text='Likes tea'))
+    assert read()
+    delete(db, 'later')
+    assert not read()
+
+
 def test_every_reader_keeps_what_the_person_wrote(db, read):  # noqa: F811
     store(db, profile('user_edit'))
     delete(db, 'gone')
@@ -394,6 +401,31 @@ def test_file_insights_after_an_old_deletion(db, before, text, used):  # noqa: F
         store(db, before)
     answer = users_db.update_ai_user_profile(UID, profile_text=text, source='exploration')
     assert (answer.get('profile_text') == text) is used
+
+
+def test_file_insights_keep_the_earlier_read_time(db):  # noqa: F811
+    """A deletion that concerns the text they were added to must still end the new one."""
+    read = datetime.now(timezone.utc) - timedelta(days=2)
+    store(db, profile(sources_read_at=read.isoformat()))
+    users_db.update_ai_user_profile(UID, profile_text=TEXT + FILES, source='exploration')
+    assert user(db).get().to_dict()['ai_user_profile']['sources_read_at'] == read.isoformat()
+
+
+def test_a_deletion_of_one_owner_leaves_the_others_profile(db):  # noqa: F811
+    same = profile(sources_read_at=NOW.isoformat())
+    delete(db, 'gone')
+    assert ai_profile_current.current_profile(UID, same, client=db) is None
+    assert ai_profile_current.current_profile('somebody else', same, client=db) == same
+
+
+def test_a_deletion_stored_with_an_old_time_counts_within_the_hour(db):  # noqa: F811
+    same = profile(sources_read_at=(NOW - timedelta(hours=2)).isoformat())
+    assert ai_profile_current.current_profile(UID, same, client=db)
+    delete(db, 'gone', at=NOW - timedelta(hours=1))
+    assert ai_profile_current.current_profile(UID, same, client=db)
+    ((key, (client, full, last, retired)),) = ai_profile_current._checked.items()
+    ai_profile_current._checked[key] = (client, full - timedelta(hours=1), last, retired)
+    assert ai_profile_current.current_profile(UID, same, client=db) is None
 
 
 def test_a_check_reads_each_deletion_record_once(db):  # noqa: F811
