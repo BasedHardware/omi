@@ -24,8 +24,7 @@ func (s Store) verify(ctx context.Context, tx pgx.Tx, e *slice, uid, conversatio
 	case VerdictMissing:
 		// Seven days is the shortest bucket rule. Longer rules, replacement
 		// copies and delayed lifecycle runs are respected by checking every prefix.
-		if !checkStorage {
-			_, err = tx.Exec(ctx, waitRangeSQL, uid, conversation)
+		if _, err = tx.Exec(ctx, waitRangeSQL, uid, conversation); err != nil || !checkStorage {
 			return errMissing, err
 		}
 		e.expiryOnly = true
@@ -66,15 +65,4 @@ func expireAudioLink(ctx context.Context, tx pgx.Tx, uid, key string) (bool, err
 	err := tx.QueryRow(ctx, `UPDATE session_chunks SET object_uri=NULL,object_generation=NULL
    WHERE uid=$1 AND chunk_key=$2 RETURNING result IS NOT NULL`, uid, key).Scan(&keep)
 	return keep, err
-}
-
-func checkRetained(ctx context.Context, tx pgx.Tx, uid, conversation string) (bool, error) {
-	var retained bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM sessions s JOIN session_chunks c USING(uid,session_id) WHERE s.`+matchesPurge+`)`, uid, conversation).Scan(&retained); err != nil {
-		return false, err
-	}
-	if retained {
-		return false, errMissing
-	}
-	return true, nil
 }

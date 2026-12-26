@@ -83,7 +83,6 @@ func TestMissingConversationWaitsForEvidence(t *testing.T) {
 				return
 			case "expiry", "expired account", "mixed", "held":
 				exec("UPDATE session_privacy_purges SET enqueued_at=now()-interval '15 days'")
-				pass()
 				held = tc == "held"
 				pass()
 				if removals != 0 || f.count("SELECT count(*) FROM session_chunks") != 2 || held != (probes == 0) || metricValue(t, p.missing) != 1 {
@@ -126,6 +125,7 @@ func TestMissingConversationWaitsForEvidence(t *testing.T) {
 				checkMissingResults(t, f, p, want)
 				if tc != "expired account" {
 					f.writeTombstone(f.sid)
+					pass()
 					pass()
 					f.checkErased(f.sid)
 					checkMissingResults(t, f, p, 0)

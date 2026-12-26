@@ -51,7 +51,10 @@ A terminal deletion marker or soft deletion permits cleanup. A missing card
 without a marker, or a marker with only `kept_by_merge`, leaves publication
 closed and enters `missing`. The worker checks again hourly. An explicit
 notice wakes it immediately. After seven days from enqueue, the shortest
-supported staging lifetime, it also checks for natural expiry. Once all staged
+supported staging lifetime, it also checks for natural expiry on the retired
+session bound to this card. It leaves provisional sessions, active leases and
+unfinished uploads alone. Only confirmation widens the capture range and
+cancels overlapping staged uploads. Once all staged
 versions are gone, the worker clears the expired object reference. Only a
 chunk without a result can then be removed. A retained result may be the last
 copy of someone's words. Its row stays fenced in `missing` with no age limit

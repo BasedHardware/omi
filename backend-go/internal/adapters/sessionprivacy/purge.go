@@ -208,10 +208,12 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 			WHERE uid=$1 AND conversation_id=$2`, uid, conversation)
 		return nil, err
 	}
-	if !fenced {
+	// Only confirmed deletion may widen the capture range and cancel unfinished
+	// uploads. Leave the fence pending so a later notice still performs both.
+	if !fenced && !work.expiryOnly {
 		return nil, fencePurge(ctx, tx, uid, conversation)
 	}
-	if conversation != "" {
+	if conversation != "" && !work.expiryOnly {
 		// Python sends a notice for every conversation its owner deletes. Without audio here there is
 		// nothing to erase, so do not take the account's erase gate.
 		var known bool
@@ -324,38 +326,42 @@ func fencePurge(ctx context.Context, tx pgx.Tx, uid, conversation string) error 
 // purgeChunksSQL lists one page of a conversation's chunks. Each branch is
 // keyed by the owner, so neither joins nor sorts the whole chunk table; an OR
 // across a LEFT JOIN did both and spilled to disk on every page.
-const purgeChunksSQL = boundChunks + silentChunks
-
-// An expired link with a retained result must not take a slot on every page.
-const expiredChunksSQL = boundChunks + ` AND (c.result IS NULL OR c.object_uri IS NOT NULL)` + silentChunks
-const boundChunks = `SELECT chunk_key FROM (
- SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING (uid,session_id) WHERE s.` + matchesPurge
-const silentChunks = `
+const purgeChunksSQL = `SELECT chunk_key FROM (
+ SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING (uid,session_id) WHERE s.` + matchesPurge + `
 	UNION
 	SELECT c.chunk_key FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
 		AND c.metadata->>'conversation_id'=$2
 ) page ORDER BY chunk_key LIMIT $3`
+
+// Only the already retired, bound session proves which chunks belonged to the
+// missing card. Do not touch provisional sessions or an outstanding lease.
+const expiredChunksSQL = `SELECT c.chunk_key FROM sessions s JOIN session_chunks c USING(uid,session_id)
+ WHERE s.uid=$1 AND s.conversation_id=$2 AND s.deleted_at IS NOT NULL
+ AND (c.lease_until IS NULL OR c.lease_until<=statement_timestamp())
+ AND (c.result IS NULL OR c.object_uri IS NOT NULL) ORDER BY c.chunk_key LIMIT $3`
 
 const knownPurgeSQL = `SELECT EXISTS(SELECT FROM sessions WHERE ` + matchesPurge + `)
 	OR EXISTS(SELECT FROM session_chunks WHERE uid=$1 AND session_id IS NULL AND state='silent' AND metadata->>'conversation_id'=$2)
 	OR EXISTS(SELECT FROM session_record_retention WHERE uid=$1 AND conversation_id=$2)`
 
 // Save the debit in the same transaction that removes its only evidence.
-// The session is already fenced, so use its last flushed revision here.
+// The session is retired, so use its last flushed revision here. Natural expiry
+// updates accounting on committed receipts only. It cannot cancel a receipt:
+// a fresh upload may name the same key and a sealed receipt is already final.
 const savePurgeReceiptSQL = `WITH part AS (
  SELECT c.metadata,c.speech_seconds,c.upload_ids,
  c.state='silent' OR (c.state='complete' AND (c.result IS NULL OR
  (s.conversation_id IS NOT NULL AND c.backfill_revision IS DISTINCT FROM 0 AND s.flushed >= COALESCE(c.backfill_revision,s.revision)))) AS projected
  FROM session_chunks c LEFT JOIN sessions s USING(uid,session_id)
  WHERE c.uid=$1 AND c.chunk_key=$2)
- UPDATE session_external_receipts r SET cancelled=r.cancelled OR NOT (` + onlyCovers + `),
+ UPDATE session_external_receipts r SET cancelled=r.cancelled OR ($3 AND NOT (` + onlyCovers + `)),
  purged_count=COALESCE(purged_count,0)+1,
  purged_unprojected=COALESCE(purged_unprojected,false) OR NOT part.projected,
  purged_journal_seconds=COALESCE(purged_journal_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
  AND part.metadata->>'journal_content'=r.content_id THEN part.speech_seconds ELSE 0 END,
  purged_hold_seconds=COALESCE(purged_hold_seconds,0)+CASE WHEN part.projected AND r.handle=ANY(part.upload_ids)
  AND part.metadata->>'hold_content'=r.content_id THEN part.speech_seconds ELSE 0 END
- FROM part WHERE r.uid=$1 AND $2=ANY(r.keys)`
+ FROM part WHERE r.uid=$1 AND $2=ANY(r.keys) AND ($3 OR r.committed)`
 
 // A chunk row is the only evidence of what its month's reservation holds for it
 // (sessionstore's settleReservedSQL), so the row that goes gives back what it did
@@ -413,7 +419,8 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, work
 		return false, nil
 	}
 	if work.expiryOnly {
-		return checkRetained(ctx, tx, uid, conversation)
+		// Preserve the deletion request and its range for later confirmation.
+		return false, errMissing
 	}
 	return true, nil
 }
@@ -425,7 +432,7 @@ func (w *slice) retireChunk(ctx context.Context, tx pgx.Tx, uid, conversation, k
 			return err
 		}
 	}
-	if _, err := tx.Exec(ctx, savePurgeReceiptSQL, uid, key); err != nil {
+	if _, err := tx.Exec(ctx, savePurgeReceiptSQL, uid, key, !w.expiryOnly); err != nil {
 		return err
 	}
 	// The standalone ID fences only the initiating chunk. Preserve exact
