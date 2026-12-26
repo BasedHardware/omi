@@ -4,6 +4,7 @@ from .clients import get_llm
 from .usage_tracker import track_usage, Features
 from database._client import db as firestore_db
 from utils.executors import db_executor, run_blocking
+from utils.log_sanitizer import error_type
 from utils.memory.memory_service import MemoryService
 import logging
 
@@ -114,7 +115,7 @@ async def generate_notification_message(uid: str, name: str, plan_type: str = "b
         return "omi", body.strip()
 
     except Exception as e:
-        logger.error(f"Error generating notification message: {e}")
+        logger.error(f"Error generating notification message: {error_type(e)}")
 
     # Improved fallback messages with more personality
     return ("omi", f"Hey {name}! 👋 Thanks for being part of the Omi family! ✨")
@@ -172,7 +173,7 @@ async def generate_credit_limit_notification(uid: str, name: str) -> Tuple[str, 
         return "omi", body.strip()
 
     except Exception as e:
-        logger.error(f"Error generating credit limit notification: {e}")
+        logger.error(f"Error generating credit limit notification: {error_type(e)}")
 
     # Fallback message
     return (

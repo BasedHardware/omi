@@ -16,6 +16,7 @@ from utils.executors import db_executor, run_blocking
 from utils.llm.clients import get_llm
 from utils.llm.model_config import get_model, get_provider
 from utils.llm.usage_tracker import Features, track_usage
+from utils.log_sanitizer import error_type
 
 logger = logging.getLogger(__name__)
 
@@ -261,8 +262,8 @@ Respond with ONLY the JSON output, no other text."""
         return result
 
     except json.JSONDecodeError as e:
-        logger.error(f'fair_use: classifier JSON parse error for {uid}: {e}')
+        logger.error(f'fair_use: classifier JSON parse error for {uid}: {error_type(e)}')
         return default_result
     except Exception as e:
-        logger.error(f'fair_use: classifier error for {uid}: {e}')
+        logger.error(f'fair_use: classifier error for {uid}: {error_type(e)}')
         return default_result

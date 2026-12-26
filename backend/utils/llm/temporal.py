@@ -20,6 +20,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Iterable, List, Optional
 from zoneinfo import ZoneInfo
 
+from utils.log_sanitizer import error_type
+
 logger = logging.getLogger(__name__)
 
 
@@ -76,7 +78,7 @@ def normalize_extracted_dates(dates: Optional[Iterable[str]], reference_date: st
         try:
             parsed = datetime.strptime(raw, '%Y-%m-%d')
         except (TypeError, ValueError) as e:
-            logger.warning(f'normalize_extracted_dates - dropping unparseable date: {e}')
+            logger.warning(f'normalize_extracted_dates - dropping unparseable date: {error_type(e)}')
             continue
         if cutoff is not None and parsed > cutoff:
             continue

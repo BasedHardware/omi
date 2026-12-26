@@ -113,6 +113,7 @@ from utils.llm.conversation_prompt_context import ConversationPromptPrefix
 from utils.llm.conversation_prompt_prefix import shared_conversation_cache_supported
 from utils.open_loops.extraction import capture_into_sink
 from utils.open_loops.prompts import OPEN_LOOP_EXTRACTION_RULES
+from utils.log_sanitizer import error_type
 
 try:
     from utils.llm.gateway_client import should_route_features_through_gateway
@@ -299,7 +300,7 @@ Content:
         return response.discard
 
     except Exception as e:
-        logger.error(f'Error determining memory discard: {e}')
+        logger.error(f'Error determining memory discard: {error_type(e)}')
         if on_error is not None:
             on_error(e)
         return False

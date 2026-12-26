@@ -18,6 +18,7 @@ from models.conversation_photo import ConversationPhoto
 from utils.llms.memory import get_prompt_memories
 from utils.llm.usage_tracker import track_usage, Features
 from utils.llm.temporal import MAX_EXTRACTED_DATE_LOOKAHEAD_DAYS, date_in_tz, normalize_extracted_dates
+from utils.log_sanitizer import error_type
 from utils.model_text import DisplayClock, format_instant
 
 from .clients import get_llm
@@ -451,7 +452,7 @@ Keep these goals in mind when giving advice or suggestions.
         return base_prompt.strip() + platform_section + selected_app_section
 
     except Exception as e:
-        logger.error(f"⚠️  Error fetching/rendering LangSmith prompt, using inline fallback: {e}")
+        logger.error(f"⚠️  Error fetching/rendering LangSmith prompt, using inline fallback: {error_type(e)}")
 
     # Inline fallback prompt - used when LangSmith is unavailable
     #
@@ -770,7 +771,7 @@ def retrieve_metadata_fields_from_transcript(
             structured = get_llm('chat_extraction').with_structured_output(ExtractedInformation)
             result = cast(ExtractedInformation, with_cache_write_opt_out(structured).invoke(prompt))
     except Exception as e:
-        logger.error(f'e {e}')
+        logger.error(f'e {error_type(e)}')
         return {'people': [], 'topics': [], 'entities': [], 'dates': []}
 
     metadata = ConversationMetadata(
@@ -877,7 +878,7 @@ def _process_extracted_metadata(uid: str, prompt: str, reference_date: str) -> d
             structured = get_llm('chat_extraction').with_structured_output(ExtractedInformation)
             result = cast(ExtractedInformation, with_cache_write_opt_out(structured).invoke(prompt))
     except Exception as e:
-        logger.error(f'Error extracting metadata: {e}')
+        logger.error(f'Error extracting metadata: {error_type(e)}')
         return {'people': [], 'topics': [], 'entities': [], 'dates': []}
 
     metadata = ConversationMetadata(

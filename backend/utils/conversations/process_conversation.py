@@ -1223,7 +1223,7 @@ def update_goal_progress(
             redis_db.release_conversation_goal_lock(uid, conversation.id)
         return False
     except Exception as e:
-        logger.error(f"[GOAL] Error updating progress: {e}")
+        logger.error(f"[GOAL] Error updating progress: {type(e).__name__}")
         if idempotency_key_prefix is None:
             redis_db.release_conversation_goal_lock(uid, conversation.id)
         return False
@@ -3603,7 +3603,7 @@ def _process_conversation_steps(
                 if user_folders and conversation.structured and auto_folder_enabled():
                     cat = conversation.structured.category.value if conversation.structured.category else 'other'
                     with track_usage(uid, Features.CONVERSATION_FOLDER):
-                        folder_id, confidence, reasoning = assign_conversation_to_folder(
+                        folder_id, confidence, _ = assign_conversation_to_folder(
                             title=conversation.structured.title or '',
                             overview=conversation.structured.overview or '',
                             category=cat,
@@ -3616,10 +3616,10 @@ def _process_conversation_steps(
                         conversation.folder_id = folder_id
                         assigned_folder_id = folder_id
                         logger.info(
-                            f"AI assigned conversation {conversation.id} to folder {folder_id} (confidence: {confidence:.2f}): {reasoning}"
+                            f"AI assigned conversation {conversation.id} to folder {folder_id} (confidence: {confidence:.2f})"
                         )
             except Exception as e:
-                logger.error(f"Error during folder assignment for conversation {conversation.id}: {e}")
+                logger.error(f"Error during folder assignment for conversation {conversation.id}: {type(e).__name__}")
 
         yield
         if not discarded:

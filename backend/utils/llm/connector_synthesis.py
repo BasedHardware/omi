@@ -15,6 +15,7 @@ from utils.llm.temporal import current_date_for_uid
 from utils.llm.usage_tracker import Features, track_usage
 from .clients import get_llm
 from .gateway_error_contract import is_byok_quota_error, is_byok_rate_limit_gateway_error
+from utils.log_sanitizer import error_type
 import logging
 
 logger = logging.getLogger(__name__)
@@ -138,7 +139,7 @@ def synthesize_connector_items(
     except Exception as e:
         if is_byok_quota_error(e) or is_byok_rate_limit_gateway_error(e):
             raise
-        logger.exception("Error synthesizing connector items for uid=%s source=%s", uid, source)
+        logger.error("Error synthesizing connector items for uid=%s source=%s: %s", uid, source, error_type(e))
         return None
 
     seen = {m.lower() for m in existing}
