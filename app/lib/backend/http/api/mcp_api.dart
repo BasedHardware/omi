@@ -163,7 +163,7 @@ class McpApi {
     final response = await makeApiCall(url: '$_baseUrl/keys/$keyId', headers: {}, body: '{}', method: 'DELETE');
 
     if (response == null || response.statusCode != 204) {
-      throw Exception('Failed to delete API key: ${response?.body}');
+      throw Exception('Failed to delete API key: ${response?.statusCode}');
     }
   }
 }

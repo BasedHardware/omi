@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from database import review_store as store
 from database.read_boundary import parse_payload_strict
 from database.review_journal_erasure import stored_ids
+from models.pre_pairing_quarantine import is_withheld
 from models.review import ReviewChange
 
 
@@ -80,6 +81,7 @@ def record_memory_change(
         subject_entity_id=source.subject_entity_id,
         curation_weight=source.curation_weight,
         visibility=source.visibility,
+        sensitivity_labels=source.sensitivity_labels,
         db_client=store.client(),
         required_source_item=source,
     )
@@ -107,9 +109,10 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
             return current, False
         active = store.user(uid).collection('memory_items').document(current['active_memory_id']).get(transaction=tx)
         if current['phase'] == 'applied':
-            if not active.exists or active.to_dict().get('status') != 'active':
+            row = active.to_dict() or {}
+            if row.get('status') != 'active' or is_withheld(row):
                 raise store.ReviewConflict('Memory has a newer edit')
-            current['source'] = active.to_dict()
+            current['source'] = row
         revision = current.get('revision', 0) + (1 if current.get('phase') == 'applied' else 0)
         current.update(phase=desired, revision=revision)
         tx.update(ref, store.encode_doc(uid, {'phase': desired, 'revision': revision, 'source': current['source']}))
@@ -139,6 +142,7 @@ def set_memory_undone(uid: str, change_id: str, undone: bool, data: dict) -> Rev
             subject_entity_id=source.subject_entity_id,
             curation_weight=source.curation_weight,
             visibility=source.visibility,
+            sensitivity_labels=source.sensitivity_labels,
             db_client=store.client(),
             required_source_item=source,
         )

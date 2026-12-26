@@ -35,6 +35,7 @@ func claimWindow(claim map[string]any) (window, error) {
 
 // claims is what a card's recordings say about its time.
 type claims struct {
+	latest    time.Time                   // resolved recording and neighbouring deletion marker revisions
 	allowed   []window                    // the card's own time, and its owner's live neighbours'
 	removed   []window                    // deleted time
 	reach     []window                    // per recording, from its first claim of the card to its last
@@ -44,12 +45,19 @@ type claims struct {
 	uncertain bool                        // a recording is gone, or does not name the card
 }
 
+func (c *claims) observe(at time.Time) {
+	if at.After(c.latest) {
+		c.latest = at.UTC().Truncate(time.Microsecond)
+	}
+}
+
 // add reads one resolved recording: nil fields are a recording that is gone.
 func (c *claims) add(cid string, src map[string]any, blocked bool) error {
 	if src == nil {
 		c.uncertain = true
 		return nil
 	}
+	c.observe(as[time.Time](src["updated_at"]))
 	if blocked {
 		// An unavailable recording can only be cut out by its own bounds.
 		span, err := interval(src["started_at"], src["finished_at"])
@@ -134,7 +142,7 @@ func (c *claims) neighbour(held []map[string]any, deleted bool) error {
 func (c *claims) ownerText(row readmodel.Row) (readmodel.Row, error) {
 	if len(c.removed) > 0 {
 		card, ok := bounds(row)
-		if c.withheld || !ok || slices.ContainsFunc(c.removed, card.overlaps) {
+		if c.withheld || !ok || slices.ContainsFunc(c.removed, func(w window) bool { return reaches(row, card, w) }) {
 			return nil, ErrHidden
 		}
 	}
@@ -158,7 +166,7 @@ func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 	}
 	var cuts []window
 	for _, cut := range c.removed {
-		if cut.overlaps(card) {
+		if reaches(row, card, cut) {
 			cuts = append(cuts, cut)
 		}
 	}
@@ -170,6 +178,16 @@ func (c *claims) project(row readmodel.Row) (readmodel.Row, bool, error) {
 		return row, false, nil
 	}
 	reduced, err := cut(row, cuts, owned)
+	if err == nil {
+		// A transient claim boundary must not outrank the complete card when the claim
+		// catches up. A deletion must replace an already cached copy of the full card.
+		if at, ok := instant(row["updated_at"]); ok {
+			if len(cuts) > 0 && c.latest.After(at) {
+				at = c.latest
+			}
+			reduced["updated_at"] = at
+		}
+	}
 	return reduced, true, err
 }
 

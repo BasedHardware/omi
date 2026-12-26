@@ -1250,6 +1250,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_soniox_connected_seconds_total{fallback_reason=\"display_only\"}[1h]))",
+      "file": "alerts/display-only-live-words.json",
+      "issues": [],
+      "metrics": [
+        "omi_soniox_connected_seconds_total"
+      ],
+      "owner_title": "Display-only live words exceeded hourly provider budget",
+      "owner_uid": "omi-display-only-live-words",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "time() - max(omi_error_class_last_fired_timestamp_seconds) < 900",
       "file": "alerts/error-classes.json",
       "issues": [],
@@ -2572,6 +2585,19 @@
       ],
       "owner_title": "Live audio - received but never stored",
       "owner_uid": "omi-live-audio-not-stored",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_listen_audio_hold_after_close_oldest_seconds{job=\"backend-listen-metrics\"}) >= bool 180 or vector(0)",
+      "file": "alerts/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_listen_audio_hold_after_close_oldest_seconds"
+      ],
+      "owner_title": "Live audio - save still pending after disconnect",
+      "owner_uid": "omi-listen-audio-after-close",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -7709,7 +7735,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 500
+    "query_consumers": 501
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

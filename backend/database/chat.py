@@ -26,6 +26,7 @@ from database.firestore_index_registry import (
 CURRENT_CHAT_SESSION_SCAN_LIMIT = 200
 
 from models.chat import Message
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import encryption
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_list
 from utils.other.portability_read import (
@@ -199,7 +200,12 @@ def add_message(
     user_ref = db.collection('users').document(uid)
     messages = user_ref.collection('messages')
     message_ref = messages.document(document_id) if document_id else messages.document()
-    set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
+    try:
+        set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
+    except AlreadyExists:
+        # The client sends an unanswered create again. An id made for this call can only be our own row.
+        if document_id and (message_ref.get().to_dict() or {}).get('id') != message_data.get('id'):
+            raise
     if message_data.get('sender') == 'human' and message_data.get('plugin_id', message_data.get('app_id')) == 'mentor':
         from database.proactivity_producers import record_mentor_reply
 
@@ -220,10 +226,13 @@ def add_app_message(
     request_id: Optional[str] = None,
     owner_token: Optional[str] = None,
     owner_epoch: Optional[int] = None,
+    delivery_key: Optional[str] = None,
 ) -> Message:
     """Add a chat message an app posted for the user, linking it to that app's chat session so it
     appears in the chat feed. get_messages filters by chat_session_id whenever a session exists, so
-    a message stored without one is never returned on that path."""
+    a message stored without one is never returned on that path.
+
+    `delivery_key` names the delivery the app answered: storing its message again changes nothing."""
     document_id = None
     claim = None
     if request_id is not None or owner_token is not None or owner_epoch is not None:
@@ -232,6 +241,8 @@ def add_app_message(
         claim = Claim(uid, request_id, owner_token, owner_epoch)
         check_live(claim)
         document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-message:{uid}:{request_id}:{app_id}'))
+    elif delivery_key:
+        document_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'omi-app-delivery:{uid}:{delivery_key}:{app_id}'))
     client = get_data_plane_firestore_client() if claim is not None else db
 
     if claim is None:
@@ -265,7 +276,10 @@ def add_app_message(
             firestore_client=client,
         )
     else:
-        add_message(uid, payload)
+        try:
+            add_message(uid, payload, document_id=document_id)
+        except AlreadyExists:
+            pass  # An earlier attempt at this delivery stored it.
     if chat_session_id and claim is None:
         add_message_to_chat_session(uid, chat_session_id, ai_message.id)
     return ai_message
@@ -423,8 +437,7 @@ def get_app_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
             conversations[doc.id] = conversation
 
     # Attach conversations to messages
@@ -535,8 +548,7 @@ def get_messages(
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversations_id]
     docs = db.get_all(doc_refs)
     for doc in docs:
-        if doc.exists:
-            conversation: Dict[str, Any] = typed_message_document(doc)
+        if doc.exists and not is_pre_pairing_quarantined(conversation := typed_message_document(doc)):
             conversations[doc.id] = conversation
 
     # Attach conversations to messages

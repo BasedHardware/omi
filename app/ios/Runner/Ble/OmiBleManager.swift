@@ -197,6 +197,7 @@ final class OmiBleManager: NSObject {
     private var diagnosticScanStarted: Set<String> = []
     private var savedScanTasks: [String: DispatchWorkItem] = [:]
     private var pausedSavedScanTargets: Set<String> = []
+    private var knownPendantScanIsUnfiltered = false
     // Cache misses scan for five seconds per minute; known targets keep an OS connect.
     private static let reconnectServices = ["19B10000-E8F2-537E-4F6C-D104768A1214", "632DE001-604C-446B-A80F-7963E950F3FB", "00001910-0000-1000-8000-00805F9B34FB", "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "D5C4", "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", "1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA"]
     private var savedRetryAttempts: [String: Int] = [:]
@@ -400,7 +401,7 @@ final class OmiBleManager: NSObject {
         guard savedScanTargets.contains(uuid) else { return }
         pausedSavedScanTargets.remove(uuid)
         scanObservations[uuid] = 0
-        logBle(uuid: uuid, event: "reconnect_scan_started", detail: "cache_miss:service_filtered:5s_per_minute")
+        logBle(uuid: uuid, event: "reconnect_scan_started", detail: "cache_miss:\(needsUnfilteredScan(uuid) ? "unfiltered" : "service_filtered"):5s_per_minute")
         updateReconnectScan()
         let task = DispatchWorkItem { [weak self] in
             guard let self, self.savedScanTargets.contains(uuid) else { return }
@@ -428,15 +429,44 @@ final class OmiBleManager: NSObject {
     }
 
     private func updateReconnectScan() {
-        // A presence probe owns the scan until it ends; it scans the same services, so saved
-        // reconnects still see their targets meanwhile.
-        guard centralManager?.state == .poweredOn, !isScanning, presenceProbe == nil else { return }
-        if savedScanTargets.subtracting(pausedSavedScanTargets).isEmpty && diagnosticScanTargets.isEmpty {
+        guard centralManager?.state == .poweredOn, !isScanning else { return }
+        if presenceProbe != nil {
+            // A presence probe owns the scan until it ends. Saved reconnects see their targets in it
+            // too, so it restarts only when they need the other filter.
+            if knownPendantsNeedUnfilteredScan != knownPendantScanIsUnfiltered { scanForKnownPendants() }
+        } else if savedScanTargets.subtracting(pausedSavedScanTargets).isEmpty && diagnosticScanTargets.isEmpty {
             centralManager?.stopScan()
         } else {
-            centralManager?.scanForPeripherals(withServices: Self.reconnectServices.map { CBUUID(string: $0) },
-                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            scanForKnownPendants()
         }
+    }
+
+    /// Starts the scan that looks for pendants this phone already knows. Some Limitless Pendants
+    /// advertise their name and no service, so a service filter never returns them: a window that looks
+    /// for one asks for everything, and `isStranger` drops every device this phone does not know.
+    private func scanForKnownPendants() {
+        knownPendantScanIsUnfiltered = knownPendantsNeedUnfilteredScan
+        centralManager?.scanForPeripherals(
+            withServices: knownPendantScanIsUnfiltered ? nil : Self.reconnectServices.map { CBUUID(string: $0) },
+            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+    }
+
+    private var knownPendantsNeedUnfilteredScan: Bool {
+        savedScanTargets.subtracting(pausedSavedScanTargets).union(presenceProbe?.ids ?? [])
+            .contains(where: needsUnfilteredScan)
+    }
+
+    /// iOS returns nothing for an unfiltered scan in the background, so that keeps the filter.
+    private func needsUnfilteredScan(_ uuid: String) -> Bool {
+        OmiAccessoryMigrationStore.classification(for: uuid)?.deviceType == "limitless"
+            && UIApplication.shared.applicationState != .background
+    }
+
+    /// True for a device an unfiltered known-pendant scan brings in that is neither saved nor one of
+    /// the set-up accessories the presence probe asked about, whatever service it advertises.
+    private func isStranger(_ uuid: String) -> Bool {
+        knownPendantScanIsUnfiltered && !isScanning && !savedReconnect.contains(uuid)
+            && presenceProbe?.ids.contains(uuid) != true
     }
 
     /// Characteristic discovery callbacks arrive once per service and may overlap.
@@ -817,15 +847,14 @@ final class OmiBleManager: NSObject {
             probe.ids.formUnion(wanted)
             probe.seen.merge(seen) { max($0, $1) }
             presenceProbe = probe
+            updateReconnectScan()
             presenceProbeWaiters.append { all in completion(all.filter { wanted.contains($0.key) }) }
             return
         }
         presenceProbe = (wanted, seen)
         presenceProbeWaiters = [{ all in completion(all.filter { wanted.contains($0.key) }) }]
         NSLog("[OmiBle] presence probe start: ids=\(wanted.count) connected=\(seen.count) duration=\(duration)")
-        if !isScanning {
-            central.scanForPeripherals(withServices: services, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
-        }
+        if !isScanning { scanForKnownPendants() }
         DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
             guard let self, let probe = self.presenceProbe else { return }
             self.presenceProbe = nil
@@ -847,9 +876,8 @@ final class OmiBleManager: NSObject {
         scanTimer?.invalidate()
         scanTimer = nil
         if presenceProbe != nil {
-            // A presence probe is still listening; keep its scan (same services) running.
-            centralManager?.scanForPeripherals(withServices: Self.reconnectServices.map { CBUUID(string: $0) },
-                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+            // A presence probe is still listening; keep its scan running.
+            scanForKnownPendants()
             return
         }
         centralManager?.stopScan()
@@ -2374,6 +2402,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral, advertisementData: [String: Any], rssi RSSI: NSNumber) {
         let uuid = peripheralUuidString(peripheral)
+        guard !isStranger(uuid) else { return }
         peripheral.delegate = self
         peripherals[uuid] = peripheral
         if var probe = presenceProbe, probe.ids.contains(uuid) {

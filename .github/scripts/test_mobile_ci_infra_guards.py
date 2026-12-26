@@ -49,6 +49,7 @@ Infrastructure failures on mobile-app-checks.yml:
   commit SHA, which GitHub resolves without a moving ref.
 """
 
+import json
 import os
 import re
 import shutil
@@ -79,7 +80,7 @@ NDK_JOBS = ("android-compile-smoke", "android-unit-tests", "android-emulator-che
 NDK_CACHE_WRITER = "android-emulator-checks"
 GRADLE_CACHE_WRITER = "android-unit-tests"
 RESTORE_FLUTTER_CACHE_PATH = REPO_ROOT / ".github/actions/restore-flutter-cache/action.yml"
-PR_FLUTTER_JOBS = ("generated-files", "analyze-and-test", "journeys-hermetic", "android-unit-tests", "ios-compile-check")
+PR_FLUTTER_JOBS = ("generated-files", "dart-shards", "journeys-hermetic", "android-unit-tests", "ios-compile-check")
 MAPFILE_SHIM = 'mapfile() { while IFS= read -r line; do selected+=("$line"); done; }\n'
 PR_ANDROID_CLAUSE = (
     " || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')"
@@ -243,32 +244,47 @@ class MobileCIInfraGuardTests(unittest.TestCase):
                 self.assertLess(steps.index(gradle[0]), first_gradle)
 
     def test_pull_requests_run_selected_dart_tests_and_every_other_event_runs_all(self) -> None:
-        listing = next(step for step in self.jobs["changes"]["steps"] if step.get("id") == "dart_files")
-        self.assertTrue(listing["if"].startswith("github.event_name == 'pull_request' && "))
-        steps = {step.get("name"): step for step in self.jobs["analyze-and-test"]["steps"]}
-        select = steps["Select the Dart tests this pull request can affect"]
-        self.assertEqual(select["if"], "github.event_name == 'pull_request' && vars.DART_PR_SELECTION != 'off'")
+        plan = next(step for step in self.jobs["changes"]["steps"] if step.get("id") == "dart_plan")
+        self.assertEqual(plan["if"], "github.event_name == 'pull_request' && steps.changes.outputs.has_app_dart == 'true'")
+        for switch in ("DART_PR_SELECTION", "DART_PR_SHARDING"):
+            self.assertEqual(plan["env"][switch], "${{ vars." + switch + " }}")
+        self.assertIn('--base "$DIFF_BASE"', plan["run"])
+        shards = self.jobs["dart-shards"]
+        self.assertEqual(shards["needs"], "changes")
+        self.assertNotIn("concurrency", shards)
+        self.assertEqual(shards["strategy"]["max-parallel"], 4)
+        self.assertFalse(shards["strategy"]["fail-fast"])
+        self.assertIn("fromJSON(needs.changes.outputs.dart_shards", shards["strategy"]["matrix"]["shard"])
+        steps = {step.get("name"): step for step in shards["steps"]}
+        for name in ("Exercise live WAL receipt kill switch", "Run analyzer ratchet",
+                     "Verify Home local-day boundaries in non-UTC zones"):
+            self.assertEqual(steps[name]["if"], "matrix.shard.id == 1")
+        self.assertIn("matrix.shard.id", steps["Upload Flutter test diagnostics"]["with"]["name"])
 
-        # Run the real step with a stand-in test.sh that prints its arguments.
+        # Exercise both commands. Only the first shard runs test.sh's fixed checks.
         run = steps["Run Flutter tests"]["run"]
-        for selection, expected in ((None, []), ("", []), ("test/a_test.dart\ntest/b_test.dart\n", ["test/a_test.dart", "test/b_test.dart"])):
-            with self.subTest(selection=selection), tempfile.TemporaryDirectory() as temp:
-                Path(temp, "test.sh").write_text('printf "ARG %s\\n" "$@"\n', encoding="utf-8")
-                if selection is not None:
-                    Path(temp, "dart-tests").write_text(selection, encoding="utf-8")
-                # macOS bash 3.2 has no mapfile; hosted runners have bash 5.
+        for event, shard, files, ok in (
+            ("push", 1, "", True), ("schedule", 1, "", True), ("workflow_dispatch", 1, "", True),
+            ("pull_request", 1, "", False), ("pull_request", 2, "", False),
+            ("pull_request", 1, "test/a_test.dart\ntest/b_test.dart", True),
+            ("pull_request", 4, "test/space name_test.dart", True),
+        ):
+            with self.subTest(event=event, shard=shard, files=files), tempfile.TemporaryDirectory() as temp:
+                stub = 'printf "ARG %s\\n" "$@"\n'
+                Path(temp, "test.sh").write_text("echo wrapper\n" + stub, encoding="utf-8")
                 shim = "" if shutil.which("bash") != "/bin/bash" else MAPFILE_SHIM
                 done = subprocess.run(
-                    ["bash", "-e", "-c", shim + run],
+                    ["bash", "-e", "-c", shim + "flutter() { " + stub + "}\n" + run],
                     cwd=temp,
-                    env=dict(os.environ, RUNNER_TEMP=temp, GITHUB_WORKSPACE=temp),
-                    capture_output=True,
-                    text=True,
-                    timeout=15,
+                    env=dict(os.environ, EVENT=event, SHARD=str(shard), FILES=files, GITHUB_WORKSPACE=temp),
+                    capture_output=True, text=True, timeout=15,
                 )
-                arguments = [line[4:] for line in done.stdout.splitlines() if line.startswith("ARG ")]
-                self.assertIn("--reporter", arguments, done.stdout + done.stderr)
-                self.assertEqual([item for item in arguments if item.endswith("_test.dart")], expected)
+                self.assertEqual(done.returncode == 0, ok, done.stdout + done.stderr)
+                if ok:
+                    self.assertEqual("wrapper" in done.stdout, shard == 1)
+                    arguments = [line[4:] for line in done.stdout.splitlines() if line.startswith("ARG ")]
+                    self.assertIn("--reporter", arguments)
+                    self.assertEqual([item for item in arguments if item.endswith("_test.dart")], files.splitlines())
 
         # Here and not in test.sh, whose suite command the spine contract pins.
         runs = [
@@ -280,6 +296,73 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         self.assertEqual(len(runs), 3)
         for command in runs:
             self.assertRegex(command.replace("\\\n", " "), r"test\.sh\s+-j 4\b")
+
+    def test_dart_plan_reads_the_same_graph_from_full_and_sparse_checkouts(self):
+        plan = next(step for step in self.jobs["changes"]["steps"] if step.get("id") == "dart_plan")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args],
+                               cwd=root, capture_output=True, check=True, timeout=15)
+
+            git("init", "-q")
+            for name in ("scripts/changed-files", ".github/scripts/select_dart_tests.py"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(REPO_ROOT / name, root / name)
+            files = {
+                "app/lib/l10n/app_en.arb": '{"welcome":"hello"}',
+                "app/lib/home.dart": "context.l10n.welcome",
+                "app/test/home_test.dart": "import 'package:omi/home.dart';",
+                "app/test/perf/app_budget_test.dart": "",
+                "app/test/unit/unrelated_test.dart": "",
+            }
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            git("add", ".")
+            git("commit", "-qm", "base")
+            (root / "app/lib/l10n/app_en.arb").write_text('{"welcome":"hi"}')
+            git("commit", "-qam", "change")
+            for sparse in (False, True):
+                if sparse:
+                    git("sparse-checkout", "set", "--no-cone", "/scripts/changed-files")
+                    self.assertFalse((root / "app/test/home_test.dart").exists())
+                output = root / f"output-{sparse}"
+                subprocess.run(
+                    ["bash", "-e", "-c", plan["run"]], cwd=root, capture_output=True, check=True, timeout=20,
+                    env=dict(os.environ, RUNNER_TEMP=temp, GITHUB_OUTPUT=str(output), DIFF_BASE="HEAD^",
+                             DART_PR_SELECTION="", DART_PR_SHARDING="", GITHUB_STEP_SUMMARY=""),
+                )
+                fields = dict(line.split("=", 1) for line in output.read_text().splitlines())
+                self.assertEqual(fields["shard_count"], "1")
+                self.assertEqual(json.loads(fields["shards"]), [
+                    {"id": 1, "files": "test/home_test.dart\ntest/perf/app_budget_test.dart"}
+                ])
+
+    def test_dart_gate_requires_success_and_each_planned_receipt(self):
+        gate = self.jobs["analyze-and-test"]
+        self.assertEqual(gate["name"], "Dart Analyze & Tests")
+        self.assertEqual(gate["needs"], ["changes", "dart-shards"])
+        self.assertEqual(gate["if"], self.jobs["dart-shards"]["if"])
+        step = gate["steps"][0]
+        eligibility = self.jobs["mobile-release-eligibility"]
+        self.assertIn("analyze-and-test", eligibility["needs"])
+        self.assertEqual(eligibility["steps"][0]["env"]["ANALYZE_AND_TEST_RESULT"], "${{ needs.analyze-and-test.result }}")
+        keys = ["FIRST", "SECOND", "THIRD", "FOURTH"]
+        for index, key in enumerate(keys, 1):
+            output = f"shard_{index}"
+            self.assertIn(output, self.jobs["dart-shards"]["outputs"])
+            self.assertIn("needs.dart-shards.outputs." + output, step["env"][key])
+        for count in ("", "1", "2", "4"):
+            for result in ("success", "failure", "cancelled", "timed_out", "skipped", ""):
+                for missing in [None, *keys]:
+                    env = {key: "success" if key != missing else "" for key in keys}
+                    ok = result == "success" and ((count == "1" and missing != "FIRST") or (count == "4" and not missing))
+                    with self.subTest(count=count, result=result, missing=missing):
+                        done = subprocess.run(["bash", "-c", step["run"]], capture_output=True,
+                                              env=dict(os.environ, **env, RESULT=result, COUNT=count), timeout=5)
+                        self.assertEqual(done.returncode == 0, ok)
 
     def test_mobile_merge_group_scope_resolves_from_a_depth_one_checkout(self) -> None:
         def git(cwd: Path, *args: str) -> str:
@@ -582,7 +665,7 @@ class MobileCIInfraGuardTests(unittest.TestCase):
         )
 
     def test_analyze_and_test_timeout_covers_the_measured_ceiling(self) -> None:
-        timeout = self.jobs["analyze-and-test"]["timeout-minutes"]
+        timeout = self.jobs["dart-shards"]["timeout-minutes"]
         self.assertEqual(
             ANALYZE_AND_TEST_TIMEOUT_MINUTES,
             timeout,

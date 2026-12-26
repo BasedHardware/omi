@@ -1,10 +1,17 @@
 from abc import ABC, abstractmethod
+import asyncio
+import logging
 import threading
 from typing import Any
 from typing import Optional
 
 from utils.metrics import OMI_LIVE_STT_OPEN_STREAMS
 from utils.stt.stream_close import bounded_stream_close_provider
+
+logger = logging.getLogger(__name__)
+
+# Nothing is owed once a supplier's receive side has ended, so its close needs no longer than this.
+SUPPLIER_CLOSE_SECONDS = 2.0
 
 _LIVE_SOCKET_LEASES: dict[int, str] = {}
 _LIVE_SOCKET_LEASES_LOCK = threading.Lock()
@@ -34,6 +41,28 @@ def release_live_stt_socket(socket: Any) -> None:
         provider = _LIVE_SOCKET_LEASES.pop(id(socket), None)
         if provider is not None:
             record_live_stt_socket_closed(provider)
+
+
+async def close_supplier(ws: Any) -> None:
+    """Close a supplier whose receive side has ended, dropping the connection at the limit.
+
+    The pinned websockets ``close()`` swallows cancellation, so a timeout around it does not end it.
+    """
+    closing = asyncio.ensure_future(ws.close())
+    closed = False
+    try:
+        await asyncio.wait({closing}, timeout=SUPPLIER_CLOSE_SECONDS)
+        if closing.done() and not closing.cancelled():
+            error = closing.exception()
+            if error is not None:
+                logger.warning('supplier close failed: %s', type(error).__name__)
+            closed = error is None
+    finally:
+        if not closed:
+            abort = getattr(getattr(ws, 'transport', None), 'abort', None)
+            if callable(abort):
+                abort()
+            closing.cancel()
 
 
 class STTSocket(ABC):

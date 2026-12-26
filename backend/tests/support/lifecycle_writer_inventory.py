@@ -30,27 +30,6 @@ FIELD_SITES = {
             ('finalization_status', 'status', 'summary_retryable', 'v3_quiet_repair'),
         ),
     ],
-    # These are ephemeral transport outcomes. No socket reply writes a conversation lifecycle.
-    'utils/batch_pipeline/pendant_journal_routes.py': [
-        ('routes.answer', 'status', "'conflict'", ('status', 'version')),
-        ('routes.answer', 'status', "'held'", ('status', 'version')),
-        ('routes.answer', 'status', "'invalid'", ('status', 'version')),
-        ('routes.answer', 'status', "'retry'", ('status', 'version')),
-        ('routes.answer', 'status', "'retry'", ('status', 'version')),
-        ('routes.upload', 'status', "'retry'", ('status', 'version')),
-        ('routes.upload', 'status', "'too_large'", ('status', 'version')),
-    ],
-    # Epoch registration opens the owner generation; admission completes a journal dispatch obligation.
-    'utils/batch_pipeline/pendant_journal_service.py': [
-        ('capability.lookup', 'state', "'open'", ('generation', 'registrations', 'state')),
-    ],
-    'utils/batch_pipeline/pendant_journal_worker.py': [
-        ('process.complete', 'state', "'admitted'", ('batch_job', 'state')),
-    ],
-    # Each returned state describes a source range in the response payload.
-    'utils/batch_pipeline/pendant_journal_transport.py': [
-        ('handle', 'state', 's', ('state',)),
-    ],
     # Plugin Transport v2 scope TTL map; unrelated to conversation or job status.
     'utils/plugin_transport_wire.py': [
         ('<module>', 'status', '600', ('audio', 'delivery', 'setup', 'status')),
@@ -1523,6 +1502,7 @@ FIELD_SITES = {
             'status',
             "'leased'",
             (
+                'lease_claim_id',
                 'lease_counts_worker_attempt',
                 'lease_epoch',
                 'lease_expires_at',
@@ -1734,16 +1714,20 @@ FIELD_SITES = {
         ),
         (
             '_dead_letter_finalization_job',
+            'finalization_status',
+            "'completed'",
+            ('finalization_status', 'summary_retryable'),
+        ),
+        (
+            '_dead_letter_finalization_job',
             'status',
             "'dead_letter'",
             (
-                'attempt_count',
                 'expires_at',
                 'last_failure_code',
                 'lease_expires_at',
                 'reconcile_after_at',
                 'status',
-                'task_retry_count',
                 'terminal_at',
                 'terminal_outcome',
                 'updated_at',
@@ -1936,21 +1920,6 @@ FIELD_SITES = {
             ),
         ),
         ('_resume_blocked_byok_job_txn', 'status', "'queued'", ('status',)),
-        (
-            '_terminalize_exhausted_requeued_job_txn',
-            'status',
-            "'dead_letter'",
-            (
-                'expires_at',
-                'last_failure_code',
-                'lease_expires_at',
-                'reconcile_after_at',
-                'status',
-                'terminal_at',
-                'terminal_outcome',
-                'updated_at',
-            ),
-        ),
         (
             'get_finalization_job_summary',
             'status',
@@ -4480,6 +4449,7 @@ FIELD_SITES = {
             'REQUIRED_PROMOTION_STATUS_PENDING',
             (
                 'attempt_count',
+                'person_edited',
                 'processing_history',
                 'processing_status',
                 'processor_id',
@@ -4499,6 +4469,7 @@ FIELD_SITES = {
             'REQUIRED_PROMOTION_STATUS_PENDING',
             (
                 'attempt_count',
+                'person_edited',
                 'processing_history',
                 'processing_status',
                 'processor_id',
@@ -5163,10 +5134,6 @@ KNOWN_TERMINAL_WRITERS = {
             'database/conversation_finalization_jobs.py',
             '_dead_letter_finalization_job',
         ): 'known_extra_writer: dead_letter',
-        (
-            'database/conversation_finalization_jobs.py',
-            '_terminalize_exhausted_requeued_job_txn',
-        ): 'known_extra_writer: dead_letter',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
         ('database/conversation_tombstones.py', 'accept_deletion.body'): 'known_extra_writer: deletion_tombstone',
         # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
@@ -5231,7 +5198,6 @@ KNOWN_TERMINAL_WRITERS = {
             'database/conversation_finalization_jobs.py',
             '_record_meeting_receipt_txn',
         ): 'known_extra_writer: meeting_receipt',
-        ('database/conversation_finalization_jobs.py', '_terminalize_exhausted_requeued_job_txn'): 'owner',
         ('database/conversation_merge_jobs.py', 'begin_recovery.commit'): 'unclassified',
         ('database/conversation_merge_jobs.py', 'finish.commit'): 'unclassified',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',

@@ -26,6 +26,7 @@ from utils.observability.stt_cap_dispatch import (
 from utils.byok import get_byok_key
 from utils.executors import db_executor, run_blocking
 from utils import backfill_hours_cap
+from utils.stt import server_text, server_text_send
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +116,11 @@ def sync_admission(
     if lane not in LANES:
         raise ValueError('unknown cap dispatch lane')
     path = path or (DispatchPath.BATCH_GPU if lane == 'batch' else DispatchPath.SYNC_SEGMENT)
+    # Before every funding answer: the owner's own keys and an uncapped plan do not lift it.
+    stopped = server_text.refusal(uid)
+    if stopped is not None:
+        record_decision(path, False, stopped)
+        return False, stopped.value
     # The backfill day cap is independent of the legacy/offline dispatch scope:
     # when it is on, a backfill admission still resolves the allowance so the
     # cap can answer even on a host that has the older scope switched off.
@@ -164,6 +170,9 @@ class LiveAdmission:
         self.remaining = 0
         self.reason = 'allowance_unavailable'
         self.managed = False
+        self.owed_seconds = 0
+        self.unflushed_seconds = 0.0
+        self.ran_out = False  # The balance reached 0 since the last refresh.
         self.held = []
         self.omi_selected = False
         self.capture_observer: Callable[[bytes, int, int, bool], None] | None = None
@@ -176,6 +185,12 @@ class LiveAdmission:
     async def refresh(self, *, force=True, subscription=_UNRESOLVED):
         allowance = await run_blocking(db_executor, funded_allowance, self.uid, self.source, lane='live')
         self.remaining, self.reason, self.managed = allowance.remaining_seconds, allowance.reason, allowance.managed
+        # Every refresh, including a provider reopen, must honor unpaid intervals and newer packets.
+        if self.managed and self.remaining is not None:
+            self.remaining = max(0, self.remaining - self.owed_seconds - self.unflushed_seconds)
+            if self.remaining == 0:
+                self.managed, self.reason = False, 'plan_allowance_exhausted'
+        self.ran_out = False
         if self.managed:
             for socket in list(self.held):
                 try:
@@ -186,10 +201,19 @@ class LiveAdmission:
                     )
 
     @property
+    def text_off(self) -> bool:
+        """Read on every packet: a session that is already open stops within about a minute of the listing."""
+        return server_text.refused(self.uid)
+
+    @property
     def funded_paused(self) -> bool:
-        return self.omi_selected and not (self.managed and (self.remaining is None or self.remaining > 0))
+        return (
+            self.text_off or self.omi_selected and not (self.managed and (self.remaining is None or self.remaining > 0))
+        )
 
     def allowed(self, provider):
+        if self.text_off:
+            return False
         return customer_funded(provider) or self.managed and (self.remaining is None or self.remaining > 0)
 
     def packet_allowed(self, data, provider, rate):
@@ -239,9 +263,11 @@ class LiveAdmission:
             seconds = len(data) / (2 * rate)
             record_audio('live', 'accepted', provider, seconds, self.reason == 'plan_allowance_exhausted')
             if self.remaining is not None:
+                self.unflushed_seconds += seconds
                 self.remaining = max(0, self.remaining - seconds)
                 if self.remaining == 0:
                     self.reason = 'plan_allowance_exhausted'
+                    self.ran_out = True
         return accepted
 
     def observe_capture(self, admitted):
@@ -387,9 +413,14 @@ def live_provider(provider, rate_index):
                     provider,
                     customer_funded=customer_funded(provider),
                 )
-            if admission is not None and not execution_admission_enabled(admission.uid, 'live'):
+            if (
+                admission is not None
+                and not execution_admission_enabled(admission.uid, 'live')
+                and not admission.text_off
+            ):
                 admission = None
             if admission is None:
+                await server_text_send.require_async(provider)
                 return await fn(*args, **kwargs)
             rate = kwargs.get('sample_rate') or args[rate_index]
             target = connecting_target.get()

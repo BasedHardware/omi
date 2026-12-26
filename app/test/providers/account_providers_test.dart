@@ -11,14 +11,19 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/main.dart' show AccountProviders, appProviders;
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
+import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
 import 'package:omi/pages/settings/restore_account.dart';
 import 'package:omi/providers/announcement_provider.dart';
 import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/providers/conversation_provider.dart' show conversationLocalDayKey;
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/providers/user_provider.dart';
@@ -28,6 +33,7 @@ import 'package:omi/ui/ui.dart';
 
 import '../helpers/account_sign_in_fixture.dart';
 import '../helpers/known_account_auth.dart';
+import '../helpers/transcription_hold_wire.dart' show initHeldWireEnv;
 
 // Only the retained services need a policy. All descendants of the keyed
 // account boundary are disposed together, including lazy and proxy providers.
@@ -60,6 +66,8 @@ class _Auth extends AccountSignInFixture {
 }
 
 void main() {
+  setUpAll(initHeldWireEnv);
+
   test('every app provider is account scoped, explicitly cleared or exempt with a reason', () {
     // Never allow a new sibling to bypass the audited list in MyApp.
     expect(File('lib/main.dart').readAsStringSync(),
@@ -237,6 +245,16 @@ void main() {
       final folder = root().read<FolderProvider>()..selectFolder('private-folder');
       final payment = root().read<PaymentMethodProvider>()..updateSearchQuery('private-query');
       final draft = root().read<AddAppProvider>()..appNameController.text = 'private-draft';
+      final detail = root().read<ConversationDetailProvider>();
+      final edited = ServerConversation(
+          id: 'private-conversation', createdAt: DateTime.utc(2026), structured: Structured('Private', 'Overview'));
+      detail.selectedDate = conversationLocalDayKey(edited.createdAt);
+      detail.setCachedConversation(edited);
+      // A summary that changed under the editor: the text is kept without a request.
+      await detail.saveEditingSummarySelection(
+          const ConversationSummarySelection(content: 'Before', kind: ConversationSummaryKind.overview),
+          'private rewrite');
+      expect(detail.hasUnsavedSummaryEdit('private-conversation'), isTrue);
       final announcements = root().read<AnnouncementProvider>();
       final channels = root().read<MessagingChannelsProvider>();
       globalNavigatorKey.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Text('Private detail')));
@@ -280,6 +298,8 @@ void main() {
       expect(root().read<AddAppProvider>(), isNot(same(draft)));
       expect(root().read<AddAppProvider>().appNameController.text, isEmpty);
       expect(root().read<AnnouncementProvider>(), isNot(same(announcements)));
+      expect(root().read<ConversationDetailProvider>(), isNot(same(detail)));
+      expect(root().read<ConversationDetailProvider>().hasUnsavedSummaryEdit('private-conversation'), isFalse);
       expect(root().read<MessagingChannelsProvider>(), isNot(same(channels)));
       expect(() => folder.addListener(() {}), throwsFlutterError);
       await tester.pumpWidget(const SizedBox());
