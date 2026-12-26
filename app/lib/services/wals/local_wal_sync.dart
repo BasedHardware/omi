@@ -88,6 +88,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_job_policy.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/on_device/on_device_overflow_intake.dart';
 import 'package:omi/services/wals/recording_wait_deferrals.dart';
@@ -3943,9 +3944,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// transcription returns to the ordinary upload path, whatever mode is selected now (so audio
   /// drained under on-device STT is never stranded after a mode change). Only that explicit
   /// action calls this; a mode switch never rewrites custody. Phone-captured on-device audio
-  /// (overflow, live capture) and WALs the runner is transcribing are never released here.
-  Future<int> releaseDrainedDeviceAudioForUpload() =>
-      _releasePhoneRows(_wals.where((w) => w.processing == WalProcessing.phoneDrain), _sessionGeneration);
+  /// (overflow, live capture) and WALs the runner is transcribing are never released here. Audio recorded
+  /// for the cloud that [KeptOnPhoneRecordings.keepRecordedWhileOn] took over is: nothing else sends it.
+  Future<int> releaseDrainedDeviceAudioForUpload() => _releasePhoneRows(
+      _wals.where((w) =>
+          w.processing == WalProcessing.phoneDrain ||
+          (w.processing == WalProcessing.phoneCapture || w.processing == WalProcessing.phoneBackup) &&
+              w.capturedOnDeviceOnly == false &&
+              !w.keptForAllowance &&
+              KeepOnPhone.fromBefore(w)),
+      _sessionGeneration);
 
   List<Wal>? _publishedWals;
   WalTrackedList? _publishedSource;
@@ -4419,6 +4427,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     notePreamble('discard_started');
     await _dropDiscardedWals(generation);
     notePreamble('discard_finished');
+    await keepRecordedWhileOn(generation);
     if (!_isCurrent(generation) || passCancelled()) return null;
     _accumulatedResponse = null;
 
@@ -5202,6 +5211,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     IWalSyncProgressListener? progress,
   }) async {
     if (wal.onDeviceOnly) return null;
+    if (KeepOnPhone.on) return null;
     // Home's Process now may retry a held refusal after a server fix. It never
     // releases the hold or the automatic drain's consent fence. Deterministic
     // byte/part limits keep their existing no-retry guard.

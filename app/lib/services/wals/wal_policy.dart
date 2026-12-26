@@ -321,6 +321,14 @@ bool canClaimLiveCapture(List<Wal> batch, List<Wal> pendingForConversation, int 
     isLiveCaptureWal(batch.first, nowSeconds) &&
     pendingForConversation.length <= batch.length;
 
+/// Recorded while "Keep everything on this phone" was on, but reached the phone since, or was recorded for the
+/// cloud by an app without this rule. One that a person sent is marked [Wal.capturedOnDeviceOnly].
+bool _recordedToStay(Wal wal) => switch (wal.capturedOnDeviceOnly) {
+      null => KeepOnPhone.staysHere(wal),
+      false => KeepOnPhone.fromBefore(wal),
+      true => false,
+    };
+
 /// A recording the automatic drain may still upload.
 ///
 /// Spending [walMaxAutoRetries] takes it out of the current auto loop. A later
@@ -331,6 +339,7 @@ bool canClaimLiveCapture(List<Wal> batch, List<Wal> pendingForConversation, int 
 bool isAutoUploadEligible(Wal wal, {int? nowSeconds}) =>
     // A manual refusal never releases user-held audio into a later auto drain.
     wal.canAttemptCloudUpload &&
+    !_recordedToStay(wal) &&
     ((wal.status == WalStatus.uploadRejected &&
             wal.refusalRetryDue(nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000)) ||
         (wal.status == WalStatus.miss && wal.retryCount < walMaxAutoRetries));

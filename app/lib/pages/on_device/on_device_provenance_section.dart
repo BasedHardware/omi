@@ -140,7 +140,8 @@ class OnDeviceProvenanceSection extends StatelessWidget {
               ),
             ),
           ),
-          if (cloudSummary) ...[
+          // Also while it is on, so it can be turned off again.
+          if (cloudSummary || settings.keepEverythingOnDevice) ...[
             const SizedBox(height: OmiSpacing.sm),
             OmiSettingsGroup(
               children: [

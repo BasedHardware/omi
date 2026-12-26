@@ -506,11 +506,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
   }
 
   bool _cloudUploadNeedsHold(SharedPreferences prefs) {
-    const localKeys = [
-      'onDeviceTranscription.keepEverythingOnDevice',
-      'onDeviceTranscription.saveLiveHours',
-      'onDeviceOverflowActive'
-    ];
+    const localKeys = ['onDeviceTranscription.saveLiveHours', 'onDeviceOverflowActive'];
     final consentKeys = ['customSttConfig', 'autoSyncOfflineRecordings', ...localKeys];
     if (prefs.getKeys().any((k) => consentKeys.any((name) => k.startsWith('$name.corrupt-')))) return true;
     final auto = prefs.get('autoSyncOfflineRecordings');

@@ -1,11 +1,14 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
 import 'package:omi/services/live_preview/live_words_coordinator.dart';
 import 'package:omi/services/live_preview/vendor_live_words.dart';
+import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../../support/live_preview_fakes.dart';
@@ -120,6 +123,38 @@ void main() {
     expect(capture.seals, 0);
     expect(capture.shown, [false]);
     expect(logged, isEmpty);
+  });
+
+  test('"Keep everything on this phone": no stream opens, and an open one closes', () async {
+    Future<void> keep(bool on) async {
+      SharedPreferences.setMockInitialValues({OnDeviceSettingsStore.keepOnDeviceKey: on});
+      await SharedPreferencesUtil.init();
+    }
+
+    addTearDown(() => keep(false));
+    await keep(true);
+    build();
+    capture.set(state: RecordingState.deviceRecord);
+    speak(50);
+    await pumpEventQueue();
+    expect(sockets, isEmpty);
+
+    await keep(false);
+    capture.set();
+    speak(50);
+    await pumpEventQueue();
+    speak(10);
+    final open = sockets.single;
+    expect(open.sent, isNotEmpty);
+
+    // Switched on in the middle: not one more frame, and then the connection closes.
+    await keep(true);
+    final before = open.sent.length;
+    speak(50);
+    expect(open.sent, hasLength(before));
+    capture.set();
+    expect(open.stops, greaterThan(0));
+    expect(sockets, hasLength(1));
   });
 
   test('capture active in front: the phone\'s recogniser starts without a grant and the stream opens', () async {

@@ -18,7 +18,6 @@ import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/widgets/footer_glass.dart';
 import 'package:omi/widgets/top_bar_glass.dart';
 import 'package:omi/backend/http/api/conversations.dart';
-import 'package:omi/backend/http/api/messages.dart' show ChatPageContext;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
@@ -1543,7 +1542,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     openChatSheet(
       context,
       ChatPage(
-        initialChatContext: ChatPageContext(type: 'conversation', id: convo.id, title: convo.structured.title),
+        initialChatContext: provider.askContext,
       ),
     );
   }

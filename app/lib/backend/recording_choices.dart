@@ -2,12 +2,12 @@
 // A missing value means "record" and "send", so losing one would undo the choice unasked.
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/capture/capture_policy.dart';
-import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/utils/logger.dart';
 
 /// The keys [SharedPreferencesUtil.clear] must leave in place, for the next account too: a paused
-/// Omi stays paused and "Keep everything on this phone" stays on until someone changes it.
+/// Omi stays paused until someone changes it. "Keep everything on this phone" belongs to the account that
+/// chose it instead (`keep_on_phone.dart`).
 Future<Set<String>> recordingChoicesToKeep() async {
   final util = SharedPreferencesUtil();
   final prefs = SharedPreferencesUtil.rawPreferences;
@@ -24,8 +24,6 @@ Future<Set<String>> recordingChoicesToKeep() async {
     }
   }
 
-  // Unreadable counts as on, as it does wherever the choice is enforced.
-  final keep = prefs.get(OnDeviceSettingsStore.keepOnDeviceKey);
   return {
     if (util.capturePolicy.muted) SharedPreferencesUtil.capturePolicyKey,
     // Without it a kept pause would look like one no pendant was told about, and go to the next one.
@@ -33,11 +31,5 @@ Future<Set<String>> recordingChoicesToKeep() async {
     // Older pendants keep recording while paused; these say which of their sound to drop.
     LegacyPauseWindowStore.windowsPrefsKey,
     LegacyPauseWindowStore.knownLegacyDevicesPrefsKey,
-    // The other two decide whether new audio stays here, and whether the switch shows at all.
-    if (keep != null && keep != false) ...{
-      OnDeviceSettingsStore.keepOnDeviceKey,
-      OnDeviceSettingsStore.enabledKey,
-      OnDeviceSettingsStore.saveLiveHoursKey,
-    },
   };
 }

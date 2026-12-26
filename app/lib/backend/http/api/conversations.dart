@@ -45,6 +45,7 @@ import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/services/wals/wal_backlog_telemetry.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'sync_job_fetch.dart';
@@ -1533,6 +1534,9 @@ UploadFilesResult? syncContentInProgressResult(http.Response response) {
 
 String get _syncFilesEndpoint => '${Env.apiBaseUrl}v2/sync-local-files';
 
+const _keptOnPhone = SyncUploadHttpException(503, 'Recording is kept on the phone',
+    reasonCode: recordCapturePending, recordingWaitSeconds: 30);
+
 /// Upload-only: POST files and return as soon as the server acknowledges
 /// (HTTP 202 with a job_id, or the 200 fast-path with a finished result).
 /// Does NOT wait for server-side processing — the caller marks the WAL
@@ -1554,6 +1558,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
 }) async {
   final work = lagWork.begin(LagWork.upload);
   try {
+    if (KeepOnPhone.on) throw _keptOnPhone;
     assertWalSyncFilesAreFramedBins(files.map((file) => file.path));
     var url = _syncFilesEndpoint;
     // A batch file sealed at an End names it, so the server finalizes that conversation once the
@@ -1617,6 +1622,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
             ...PhoneFirst.headers(),
           },
           headersAtSend: () {
+            if (KeepOnPhone.on) throw _keptOnPhone;
             if (SharedPreferencesUtil().uid != owner) {
               throw const SyncUploadHttpException(401, 'Upload account changed');
             }

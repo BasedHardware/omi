@@ -161,19 +161,21 @@ class OnDeviceQueueBannerView extends StatelessWidget {
     if (!controller.isActive || pendingSeconds <= 0) return const SizedBox.shrink();
     final settings = controller.settings;
     final status = controller.model.status;
+    // With "Keep everything on this phone" these recordings have no other way to become text.
+    final keep = settings.keepEverythingOnDevice;
     if (controller.model.detectionFailed) {
-      return settings.enabled || atCap ? _engineUnavailable(context) : const SizedBox.shrink();
+      return settings.enabled || keep || atCap ? _engineUnavailable(context) : const SizedBox.shrink();
     }
     if (!status.isSupported) {
       return atCap ? _unsupported(context) : const SizedBox.shrink();
     }
     if (!status.isInstalled) {
       if (controller.model.isOsManaged) {
-        return settings.enabled || atCap ? _OsAssetProgress(controller: controller) : const SizedBox.shrink();
+        return settings.enabled || keep || atCap ? _OsAssetProgress(controller: controller) : const SizedBox.shrink();
       }
-      return settings.enabled || atCap ? _finishSetup(context, status) : const SizedBox.shrink();
+      return settings.enabled || keep || atCap ? _finishSetup(context, status) : const SizedBox.shrink();
     }
-    return settings.enabled ? _waiting(context, settings) : const SizedBox.shrink();
+    return settings.enabled || keep ? _waiting(context, settings) : const SizedBox.shrink();
   }
 
   String _duration(BuildContext context) => OmiDuration.compact(pendingSeconds, context.l10n);

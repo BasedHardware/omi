@@ -2,11 +2,15 @@
 // The upload coordinator, the sync pages and the diagnostics export all read it here,
 // so the wording can never claim a wait the coordinator will not end.
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
 /// Why recordings on the phone do not upload by themselves.
 enum AutoUploadOff {
+  /// "Keep everything on this phone" is on: nothing uploads, not even by a manual Sync.
+  keptOnPhone('kept_on_phone'),
+
   /// A transcription provider other than Omi is selected: uploads wait for a manual Sync.
   customStt('custom_transcription_provider'),
 
@@ -21,6 +25,7 @@ enum AutoUploadOff {
 /// Null while uploads start by themselves. The transfer coordinator's `autoUploadEnabled` and the
 /// sync screens read this one answer, so a status never promises an upload the app will not start.
 AutoUploadOff? autoUploadOff() {
+  if (KeepOnPhone.on) return AutoUploadOff.keptOnPhone;
   final prefs = SharedPreferencesUtil();
   if (prefs.useCustomStt) return AutoUploadOff.customStt;
   if (!prefs.autoSyncOfflineRecordings) return AutoUploadOff.autoSyncOff;

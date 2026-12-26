@@ -523,6 +523,15 @@ extension _CaptureUplinkPolicy on CaptureController {
     );
   }
 
+  /// "Keep everything on this phone" went on during a recording. The recording goes on; the keep-alive
+  /// opens the socket again once the switch is off.
+  Future<void> _closeSocketForKeptAudio() async {
+    await _abandonTranscriptionSocket(reason: 'kept on phone');
+    if (_captureControllerDisposed) return;
+    _startKeepAliveServices();
+    _publishCaptureChange();
+  }
+
   /// Closes the live socket as an intentional stop (its late close event is fenced by the socket
   /// generation, so no outage or recovery follows) and stops every reconnect. INV-CAP-1: the BLE
   /// subscription remains live through native handoff and on Dart fallback.

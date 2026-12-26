@@ -2,6 +2,22 @@
 // Each caller supplies its own eligible rows. Only the ledger commits a handoff.
 part of 'local_wal_sync.dart';
 
+extension KeptOnPhoneRecordings on LocalWalSyncImpl {
+  /// Recordings made while "Keep everything on this phone" was on can reach this list later: from the
+  /// pendant's storage, a Watch or a native file. They stay too, and only a person can send them.
+  Future<void> keepRecordedWhileOn(int generation) async {
+    final kept = _wals.where((w) => w.processing == WalProcessing.cloud && _recordedToStay(w)).toList();
+    if (kept.isEmpty || !_isCurrent(generation)) return;
+    for (final w in kept) {
+      w
+        ..onDeviceOnly = true
+        ..capturedOnDeviceOnly ??= true;
+    }
+    await _saveWalsToFile(generation);
+    _notifyUpdated(generation);
+  }
+}
+
 extension _PhoneRecordingHandoff on LocalWalSyncImpl {
   /// The settings write waits for the old cut to reach both disk and index.
   /// The microphone keeps admitting frames during fsync. The next route
@@ -43,7 +59,7 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
     final before = <Wal, ({bool? captured, bool kept, int retries, String? reclaimedJobId})>{};
 
     bool prepare() {
-      if (owner != _currentWalOwnerUid() || validate?.call() == false) return false;
+      if (KeepOnPhone.on || owner != _currentWalOwnerUid() || validate?.call() == false) return false;
       final active = _wals.toSet();
       for (final entry in selected.entries) {
         final w = entry.key;
@@ -57,7 +73,11 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
           reclaimedJobId: w.reclaimedServerJobId,
         );
         w.stageCloudRelease();
-        if (selected[w] == WalProcessing.phoneDrain) w.capturedOnDeviceOnly = false;
+        if (KeepOnPhone.fromBefore(w)) {
+          w.capturedOnDeviceOnly = true;
+        } else if (selected[w] == WalProcessing.phoneDrain) {
+          w.capturedOnDeviceOnly = false;
+        }
         if (selected[w] == WalProcessing.phoneAllowance || selected[w] == WalProcessing.phoneBackup) {
           w.keptForAllowance = false;
           w.reclaimedServerJobId = null;

@@ -210,13 +210,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
   static const String _liveOnDevicePhoneAnchorPrefsKey = 'liveOnDevicePhoneAnchorV1';
   static const int _maxLiveOnDevicePhoneAnchors = 64;
 
-  bool _keepEverythingOnDeviceEnabled() {
-    if (OnDeviceTranscriptionController.instance.settings.keepEverythingOnDevice) return true;
-    // Use raw get() instead of getBool() so a corrupt/quarantined non-bool preference
-    // fails closed without throwing TypeError during WAL initialization.
-    final raw = SharedPreferencesUtil.rawPreferences?.get('onDeviceTranscription.keepEverythingOnDevice');
-    return raw != null && raw != false;
-  }
+  bool _keepEverythingOnDeviceEnabled() => KeepOnPhone.on;
 
   Map<String, int> _loadLiveOnDevicePhoneAnchors() {
     final raw = SharedPreferencesUtil.rawPreferences?.get(_liveOnDevicePhoneAnchorPrefsKey);

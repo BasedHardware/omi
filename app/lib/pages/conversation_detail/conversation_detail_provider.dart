@@ -21,6 +21,7 @@ import 'package:omi/backend/http/api/conversations.dart'
     hide unlinkCalendarEvent, autoLinkCalendarEvent, linkCalendarEvent;
 import 'package:omi/backend/http/api/conversations.dart' as conv_api
     show unlinkCalendarEvent, autoLinkCalendarEvent, linkCalendarEvent;
+import 'package:omi/backend/http/api/messages.dart' show ChatPageContext;
 import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
@@ -905,11 +906,33 @@ class ConversationDetailProvider extends ChangeNotifier
     notifyListeners();
   }
 
+  /// Made on this phone and never sent. The server does not know it, so edits are saved here.
+  bool get phoneOnly => conversation.id.startsWith('ondevice-');
+
+  /// What Ask Omi is told about the open conversation. The title of a phone-only one stays here too.
+  ChatPageContext? get askContext => phoneOnly
+      ? null
+      : ChatPageContext(type: 'conversation', id: conversation.id, title: conversation.structured.title);
+
+  Future<bool> _saveOnPhone() async =>
+      await OnDeviceTranscriptionController.instance.saveLocalConversation?.call(conversation) ?? false;
+
+  Future<void> _editSegmentOnPhone(TranscriptSegment segment, String text) async {
+    final oldText = segment.text;
+    segment.text = text;
+    notifyListeners();
+    if (await _saveOnPhone() || _isDisposed) return;
+    segment.text = oldText;
+    notifyError('SEGMENT_EDIT_FAILED');
+    notifyListeners();
+  }
+
   Future<void> saveEditingSegmentText(int segmentIndex, String newText) async {
     final segment = conversation.transcriptSegments[segmentIndex];
     final oldText = segment.text;
 
     if (newText.trim().isEmpty || newText.trim() == oldText) return;
+    if (phoneOnly) return _editSegmentOnPhone(segment, newText.trim());
 
     // Optimistic update
     segment.text = newText.trim();
@@ -990,6 +1013,7 @@ class ConversationDetailProvider extends ChangeNotifier
   /// sending a request. Production delegates to the summary PATCH endpoint.
   @visibleForTesting
   Future<bool> persistSummaryEdit(String conversationId, String? appId, String content) {
+    if (phoneOnly) return _saveOnPhone();
     return updateConversationSummary(conversationId, appId, content);
   }
 
@@ -1108,7 +1132,8 @@ class ConversationDetailProvider extends ChangeNotifier
   }
 
   @visibleForTesting
-  Future<bool> persistTitleEdit(String conversationId, String title) => updateConversationTitle(conversationId, title);
+  Future<bool> persistTitleEdit(String conversationId, String title) =>
+      phoneOnly ? _saveOnPhone() : updateConversationTitle(conversationId, title);
 
   /// Folds an edit made in the shared task editor back into this conversation's task list.
   void applyTaskEdit(ActionItem item, {String? description, bool? completed, bool deleted = false}) {

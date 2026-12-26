@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/on_device/asr_model_catalog.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 
 /// When recordings waiting on the phone get transcribed.
 enum OnDeviceSchedule {
@@ -118,7 +119,7 @@ class OnDeviceSettingsStore {
       saveLiveHours: _prefs.getBool(saveLiveHoursKey, defaultValue: _defaults.saveLiveHours),
       schedule: OnDeviceSchedule.fromStorage(_prefs.getString(scheduleKey)),
       wifiOnlyDownload: _prefs.getBool(wifiOnlyKey, defaultValue: _defaults.wifiOnlyDownload),
-      keepEverythingOnDevice: _prefs.getBool(keepOnDeviceKey, defaultValue: _defaults.keepEverythingOnDevice),
+      keepEverythingOnDevice: KeepOnPhone.on,
       chargingOnlyDownload: _prefs.getBool(chargingOnlyKey, defaultValue: _defaults.chargingOnlyDownload),
       asrModel: _prefs.getString(asrModelKey, defaultValue: _defaults.asrModel),
     );
@@ -130,7 +131,7 @@ class OnDeviceSettingsStore {
       _prefs.saveBool(saveLiveHoursKey, settings.saveLiveHours),
       _prefs.saveString(scheduleKey, settings.schedule.storageId),
       _prefs.saveBool(wifiOnlyKey, settings.wifiOnlyDownload),
-      _prefs.saveBool(keepOnDeviceKey, settings.keepEverythingOnDevice),
+      _prefs.saveBool(keepOnDeviceKey, settings.keepEverythingOnDevice || KeepOnPhone.onForAnyone),
       _prefs.saveBool(chargingOnlyKey, settings.chargingOnlyDownload),
       _prefs.saveString(asrModelKey, settings.asrModel),
     ]);

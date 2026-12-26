@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_projection.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -91,6 +92,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   /// this phone. The last two give readers whose audio is transcribed here the schedule and Remove
   /// model without the storefront flag; the overflow opt-in stays behind [storefrontActive].
   bool get settingsEntryVisible {
+    if (KeepOnPhone.on) return true; // So it can be turned off.
     if (!_runnerOn) return false;
     if (_storefront || SharedPreferencesUtil().onDeviceSttSelected) return true;
     if (!_phoneFirst) return false;
@@ -104,6 +106,8 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   bool canSummarizeOnPhone;
   Future<void> Function(bool now)? runPending;
   Future<bool> Function(String id)? deleteLocalConversation;
+  Future<bool> Function(ServerConversation row)? saveLocalConversation;
+  Future<void> Function()? cancelRun;
   final completedRecordingNames = <String>{};
   int pendingSeconds = 0;
   double progress = 0;
@@ -156,7 +160,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     await SharedPreferencesUtil().saveBool(
         'onDeviceOverflowConfigured',
         _runnerOn &&
-            ((_storefront && _settings.enabled) || SharedPreferencesUtil().onDeviceSttSelected || _phoneFirst));
+            ((_storefront && _settings.enabled) ||
+                KeepOnPhone.on ||
+                SharedPreferencesUtil().onDeviceSttSelected ||
+                _phoneFirst));
     final active = shouldKeepAudioLocal;
     await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', active);
     if (active && !_overflowActive) {
@@ -175,10 +182,10 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   }
 
   bool get shouldKeepAudioLocal =>
-      storefrontActive && _settings.enabled && (_atCap || (_paid && _settings.saveLiveHours));
+      KeepOnPhone.on || (storefrontActive && _settings.enabled && (_atCap || (_paid && _settings.saveLiveHours)));
   ServerConversation displayConversation(ServerConversation row) => applyOnDeviceProjection(row, enabled: isActive);
   bool get runnerEnabled => _runnerOn;
-  bool get isActive => _runnerOn && (_storefront || SharedPreferencesUtil().onDeviceSttSelected);
+  bool get isActive => _runnerOn && (_storefront || KeepOnPhone.on || SharedPreferencesUtil().onDeviceSttSelected);
 
   /// The runner saw the kill switch after this controller loaded: every surface and the native
   /// overflow configuration turn off now. Phone-only audio is untouched.
@@ -188,7 +195,7 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     notifyListeners();
     if (manageNativeCustody) {
       await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', false);
-      await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', false);
+      await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', shouldKeepAudioLocal);
       PhoneFirst.update(active: false, capable: false);
     }
   }
@@ -202,14 +209,26 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
   /// surface's initState.
   Future<void> ensureLoaded() async {
     await (_loading ??= _load());
+    await _followSwitch();
     await _syncPhoneFirstCapability();
+  }
+
+  /// Another account, or a sign-out that cleared the settings, can change the switch after the load.
+  Future<void> _followSwitch() async {
+    final keep = KeepOnPhone.on;
+    await KeepOnPhone.note(keep);
+    if (_settings.keepEverythingOnDevice != keep) {
+      _settings = (_store ??= OnDeviceSettingsStore()).load();
+      notifyListeners();
+    }
+    if (shouldKeepAudioLocal != SharedPreferencesUtil().getBool('onDeviceOverflowActive')) await _syncNativeCustody();
   }
 
   Future<void> _load() async {
     if (!await _readGate()) {
       if (manageNativeCustody) {
         await SharedPreferencesUtil().saveBool('onDeviceOverflowConfigured', false);
-        await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', false);
+        await SharedPreferencesUtil().saveBool('onDeviceOverflowActive', shouldKeepAudioLocal);
         PhoneFirst.update(active: false, capable: false);
       }
       return;
@@ -248,9 +267,15 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
 
   Future<void> updateSettings(OnDeviceSettings settings) async {
     if (settings == _settings) return;
+    // A text on its way out stops here. The next pass starts by itself.
+    if (settings.keepEverythingOnDevice && !_settings.keepEverythingOnDevice) unawaited(cancelRun?.call());
     _settings = settings;
+    // Stored before anyone is told: listeners read [KeepOnPhone.on].
+    final noted = KeepOnPhone.turn(settings.keepEverythingOnDevice);
+    final saved = (_store ??= OnDeviceSettingsStore()).save(settings);
     notifyListeners();
-    await (_store ??= OnDeviceSettingsStore()).save(settings);
+    await noted;
+    await saved;
     await _syncNativeCustody();
   }
 

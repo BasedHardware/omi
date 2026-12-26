@@ -51,7 +51,9 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
     if (prefs == null || _cloudUploadNeedsHold(prefs)) return 0;
     var rows = _wals
         .where((wal) =>
-            (wal.isLinkedAudioKept || includeUnlinked && isPhoneKeptWaiting(wal)) && _upgradeReleases[wal] != true)
+            (wal.isLinkedAudioKept || includeUnlinked && isPhoneKeptWaiting(wal)) &&
+            _upgradeReleases[wal] != true &&
+            !KeepOnPhone.staysHere(wal))
         .toList()
       ..sort((a, b) => b.timerStart.compareTo(a.timerStart));
     if (maxSeconds != null) {

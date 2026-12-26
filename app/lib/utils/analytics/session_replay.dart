@@ -9,6 +9,8 @@ import 'package:provider/provider.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/experiments/session_replay_gate.dart';
+import 'package:omi/services/on_device/keep_on_phone.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
@@ -20,8 +22,9 @@ import 'package:omi/utils/platform/platform_service.dart';
 /// "Record user sessions" on, so that switch would record every user from launch. Recording starts
 /// through the SDK's start API once the flag resolves true for the settled analytics identity, and
 /// stops when product analytics is turned off, the identity changes, the app leaves the foreground,
-/// or the server hides subscription UI (App Review, also BYOK and reviewer accounts). Frames are not
-/// masked: a recording shows the screen as the user sees it.
+/// or the server hides subscription UI (App Review, also BYOK and reviewer accounts). It never runs
+/// while "Keep everything on this phone" is on. Frames are not masked: a recording shows the screen as
+/// the user sees it.
 class SessionReplay {
   SessionReplay({
     ValueListenable<bool>? consent,
@@ -106,6 +109,7 @@ class SessionReplay {
     _attached = true;
     _consent.addListener(_apply);
     _identity.addListener(_onIdentity);
+    OnDeviceTranscriptionController.instance.addListener(_apply);
     _onIdentity();
   }
 
@@ -114,6 +118,7 @@ class SessionReplay {
     _attached = false;
     _consent.removeListener(_apply);
     _identity.removeListener(_onIdentity);
+    OnDeviceTranscriptionController.instance.removeListener(_apply);
     _identityGeneration++;
     _flag = false;
     if (_recording) _stopRecording();
@@ -161,7 +166,7 @@ class SessionReplay {
         _foreground &&
         SessionReplayGate.allowed(
           trackingEnabled: _consent.value,
-          flagEnabled: _flag && _identity.value != null,
+          flagEnabled: _flag && _identity.value != null && !KeepOnPhone.on,
           appReview: _appReview,
           sandboxInstall: _sandboxInstall(),
         );
