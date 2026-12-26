@@ -33,3 +33,30 @@
 {{- end -}}
 {{- $kind -}}
 {{- end -}}
+
+{{/* Prod upgrades keep every worker valueFrom in place of any chart default.
+     Copy only references, including live-only keys such as the dispatch cohort. */}}
+{{- define "batch-pipeline-worker.keepReferences" -}}
+{{- $refs := dict -}}
+{{- range .deployment.spec.template.spec.containers -}}
+  {{- if eq .name "worker" -}}
+    {{- range .env -}}
+      {{- if and (eq .name "STT_CAP_DISPATCH_COHORT") .value -}}
+        {{- fail (printf "Deployment %s has a literal live cohort; bind a reference first" $.deployment.metadata.name) -}}
+      {{- end -}}
+      {{- if .valueFrom -}}
+        {{- $_ := set $refs .name (pick . "name" "valueFrom") -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $env := list -}}
+{{- range .env -}}
+  {{- $env = append $env (get $refs .name | default .) -}}
+  {{- $_ := unset $refs .name -}}
+{{- end -}}
+{{- range $refs -}}
+  {{- $env = append $env . -}}
+{{- end -}}
+{{- toYaml $env -}}
+{{- end -}}

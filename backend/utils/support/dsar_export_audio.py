@@ -53,6 +53,10 @@ _JOB_FIELD_PATHS = [
     "unit_kind",
     "conversation_id",
     "conversation_ids",
+    "capture_source_conversation_id",
+    "source_conversation_ids",
+    "source_alias_fallback.prior_dependencies",
+    "projection_binding.target_conversation_id",
     "privacy_generation",
     "shadow",
 ]
@@ -62,6 +66,7 @@ _ARTIFACT_FIELD_PATHS = [
     "capture_at",
     "duration_seconds",
     "conversation_ids",
+    "source_conversation_ids",
     "privacy_generation",
     "kind",
 ]
