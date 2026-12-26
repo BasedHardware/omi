@@ -106,7 +106,11 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     # A manual merge names its sources in merge_metadata. Its own times come
     # from one source and cannot exclude the others.
     external = row.get('external_data')
-    if row.get('sync_merged_from') or (isinstance(external, dict) and external.get('merge_metadata')):
+    if (
+        row.get('sync_merged_from')
+        or row.get('smart_merge')
+        or (isinstance(external, dict) and external.get('merge_metadata'))
+    ):
         marker['has_merged_sources'] = True
     elif isinstance(row.get('finished_at'), datetime):
         marker['finished_at'] = row['finished_at']
@@ -171,6 +175,7 @@ def accept_deletion(
                 'created_at',
                 'started_at',
                 'deleted',
+                'smart_merge',
                 'sync_merged_from',
                 'sync_merged_into',
                 'status',
