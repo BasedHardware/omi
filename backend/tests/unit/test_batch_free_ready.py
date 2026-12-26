@@ -16,7 +16,6 @@ from utils.batch_pipeline import free_ready
 from utils.batch_pipeline import free_ready_unpaid as unpaid
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.scheduler import owner_key
-from utils.sync import cap_hold_reservations
 
 OWNER, KEY = 'synthetic', owner_key('synthetic')
 MINUTE = 60.0
@@ -70,7 +69,7 @@ class World:
             ),
         )
         self.over_cap_in_go = False
-        monkeypatch.setattr(cap_hold_reservations, 'open_in_go', lambda _: self.over_cap_in_go)
+        monkeypatch.setattr(unpaid, 'open_in_go', lambda *_: self.over_cap_in_go)
         self.refused, self.over = Mock(), Mock()
         monkeypatch.setattr(gate, 'REFUSED', self.refused)
         monkeypatch.setattr(checks, 'PASSED_OVER', self.over)
@@ -285,10 +284,10 @@ def test_a_long_piece_reaches_over_short_ones_inside_it(world):
 
 def test_a_piece_without_a_length_stops_the_account(world):
     """No worker makes one. How much it would take cannot be told."""
-    for missing in ('duration_seconds', 'projection_binding'):
+    for field, value in (('duration_seconds', None), ('duration_seconds', -600.0), ('projection_binding', None)):
         world.piece('a', DEC, 10)
         world.piece('b', DEC + 11 * MINUTE, 10, upload='u2')
-        world.store.rows['jobs', 'b'][missing] = None
+        world.store.rows['jobs', 'b'][field] = value
         assert world.drain() == [] and world.refusal() == 'free_uncounted' and world.passed() == []
 
 

@@ -26,7 +26,7 @@ from tests.unit.test_batch_free_ready import (
 from tests.unit.test_batch_pipeline_merge_deleted_head import DeletionStore
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, MemoryTransaction
 from utils.batch_pipeline import backlog_release_checks as checks
-from utils.batch_pipeline import free_ready, go_usage
+from utils.batch_pipeline import free_ready, go_uncounted
 from utils.batch_pipeline import free_ready_unpaid as unpaid
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.batch_pipeline.merge import GPU_DEPTH_HOLD_AGE_SECONDS, OrderedMerge
@@ -528,7 +528,7 @@ def go(asks, monkeypatch):
     """The owner's uploads go through Go, except what Python already has."""
     asks.store.rows['owners', KEY] = {'batch_engine': 'to_go', 'batch_engine_epoch': 1}
     answers = SimpleNamespace(uncounted=Mock(return_value={}))
-    monkeypatch.setattr(go_usage, 'uncounted', answers.uncounted)
+    monkeypatch.setattr(unpaid, 'uncounted', answers.uncounted)
     return answers
 
 
@@ -541,7 +541,7 @@ def test_what_go_has_not_charged_yet_counts(asks, go):
     go.uncounted.assert_called_with(OWNER)
 
 
-@pytest.mark.parametrize('error', [go_usage.UsageUnknown, TimeoutError])
+@pytest.mark.parametrize('error', [go_uncounted.UsageUnknown, TimeoutError])
 def test_nothing_is_given_out_while_go_does_not_say(asks, go, error):
     go.uncounted.side_effect = error
     assert asks.drain() == [] and asks.refusal() == free_ready.UNREAD

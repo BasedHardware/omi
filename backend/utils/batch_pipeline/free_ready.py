@@ -78,11 +78,11 @@ def judge(
         return 'free_uncounted', None
     if not whole or (parked and _parked(tx, store, rows)):
         return reason or 'free_unfinished', place(rows[-1])
-    reason = _no_room(tx, owner, job, rows, owed, now)
+    reason = _no_room(tx, owner, job, rows, owed.uploads, owed.waiting, now)
     return reason, place(rows[-1] if reason else job)
 
 
-def _no_room(tx, owner: dict, job: dict, rows: list[dict], owed: unpaid.Unpaid, now: float) -> str | None:
+def _no_room(tx, owner: dict, job: dict, rows: list[dict], unpaid_uploads: dict, coming, now: float) -> str | None:
     """Why the recording does not fit its month, or None with the grant written."""
     client, owner_id = get_data_plane_firestore_client(), job['owner_id']
     uploads = {row['projection_binding']['content_id']: row['projection_binding']['segment_ids'] for row in rows}
@@ -98,14 +98,14 @@ def _no_room(tx, owner: dict, job: dict, rows: list[dict], owed: unpaid.Unpaid, 
     limit = allocation_limit(FREE_PLAN, 'transcription')
     if limit is None:
         return 'free_minutes'
-    others = [months for content, months in owed.uploads.items() if content not in uploads]
+    others = [months for content, months in unpaid_uploads.items() if content not in uploads]
     for month, seconds in unpaid.by_month(tx, own, now).items():
         room = limit - _used(client, owner_id, month)  # Read last: a charge is in the rows above or in this.
         if seconds > room:
             return 'free_minutes'
         if seconds + sum(months.get(month, 0.0) for months in others) > room:
             return 'free_uncharged'
-    waiting = {place(row) for row, _ in own if row['state'] != 'committed'} | set(owed.waiting)
+    waiting = {place(row) for row, _ in own if row['state'] != 'committed'} | set(coming)
     owner[FIELD] = {'at': now, 'pieces': [piece for _, piece in sorted(waiting) if piece != job['segment_id']]}
     return None
 

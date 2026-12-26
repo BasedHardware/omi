@@ -7,10 +7,9 @@ from google.cloud import firestore
 import pytest
 
 from database import batch_pipeline_backfill_usage as backfill_usage
-from database import llm_usage, monthly_usage_totals
+from database import cap_hold_reservations, llm_usage, monthly_usage_totals
 from utils import subscription
-from utils.batch_pipeline import go_usage, go_session_intake
-from utils.sync import cap_hold_reservations
+from utils.batch_pipeline import go_uncounted, go_usage, go_session_intake
 
 NOW = datetime(2026, 12, 15, 12, 30, tzinfo=timezone.utc)
 LOCK = threading.RLock()
@@ -363,7 +362,7 @@ def test_what_go_has_not_charged_is_read_in_the_order_it_moves(ledger, monkeypat
     monkeypatch.setattr(go_usage.go_session, 'usage', usage)
     ledger.data['users/u/go_usage_cursor/2026-12'] = {'seconds': 400}
     ledger.data['users/u/go_usage_cursor/2026-10'] = {'seconds': 90}  # Never less than nothing.
-    assert go_usage.uncounted('u', client=ledger) == {'2026-12': 300.5, '2026-11': 7.5, '2026-10': 0}
+    assert go_uncounted.uncounted('u', client=ledger) == {'2026-12': 300.5, '2026-11': 7.5, '2026-10': 0}
     assert read == ['waiting', 'usage']
 
 
@@ -371,8 +370,8 @@ def test_what_go_has_not_charged_is_read_in_the_order_it_moves(ledger, monkeypat
 def test_an_owner_go_does_not_answer_for_is_not_nothing(ledger, monkeypatch, silent):
     monkeypatch.setattr(go_usage.go_session, 'waiting', lambda _: None if silent == 'waiting' else {})
     monkeypatch.setattr(go_usage.go_session, 'usage', lambda _: None if silent == 'usage' else {'periods': {}})
-    with pytest.raises(go_usage.UsageUnknown):
-        go_usage.uncounted('u', client=ledger)
+    with pytest.raises(go_uncounted.UsageUnknown):
+        go_uncounted.uncounted('u', client=ledger)
 
 
 @pytest.mark.parametrize(
@@ -404,4 +403,4 @@ def test_audio_over_the_cap_that_go_has_is_known(entries, open_there):
     store = Store()
     if entries is not None:
         store.data['users/u/stt_cap_hold_reservations/current'] = {'entries': entries}
-    assert cap_hold_reservations.open_in_go('u', firestore_client=store) is open_there
+    assert cap_hold_reservations.open_in_go('u', store) is open_there
