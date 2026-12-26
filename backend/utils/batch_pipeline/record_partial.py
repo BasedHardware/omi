@@ -4,6 +4,8 @@ from dataclasses import replace
 from enum import StrEnum
 import json
 import logging
+from typing import Any
+
 from prometheus_client import Counter
 
 from config import record_partial as config
@@ -242,9 +244,9 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
         return {'outcome': 'partial'}
     if late_part.mark_due(run.get('minutes'), now):
         minutes = await run_blocking(
-            db_executor, late_part.renew_mark, store.client, pending['owner_id'], run.get('minutes'), now
+            db_executor, late_part.renew_mark, store.client, str(pending['owner_id']), run.get('minutes'), now
         )
-        marked = {**run, 'minutes': minutes}
+        marked: dict[str, Any] = {**run, 'minutes': minutes}
         if not await run_blocking(db_executor, update_run, store, pending, barrier, run, marked, now=now):
             event('state_changed', late=run['generation'] > 1)
             return {'outcome': 'partial'}
@@ -429,8 +431,7 @@ async def admit_page(
     }
     # A plan staged before this field existed has no arrival times, so its pages are charged.
     received_at = plan['page_received_at'][run['page']] if 'page_received_at' in plan else None
-    if wait := late_part.page_wait(run.get('minutes'), received_at):
-        intake['record_partial_wait'] = wait
+    intake['record_partial_wait'] = late_part.page_wait(run.get('minutes'), received_at)
     live_receipt_proof = None
     if live_receipt_overlap.enabled() and live_receipt_overlap.live_candidate(row, binding):
         staged, live_receipt_proof = await run_blocking(

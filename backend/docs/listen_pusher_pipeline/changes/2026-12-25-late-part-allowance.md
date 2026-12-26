@@ -11,12 +11,21 @@
      `{generation, since, checked_at}`. `generation` is the one of the allowance holds (plan, support credit, usage month).
      Usage only grows within a month, so the same generation with minutes left at the charge means they were left all the
      time. A new plan, credit or month starts the mark again. An open run checks it once an hour.
-- The intake of a page carries both as `record_partial_wait: {since, generation}`. `since` is the later of the two.
+- The intake of a page carries both as `record_partial_wait: {received_at, minutes_since, generation}`.
 - Marks start with this change. No page is free during the first 72 hours after it is live, nor in the first 72 hours of a month.
 - What a page charged on time stays charged. If the rest settles after the limit, only the rest is free. If the owner runs
   out of minutes between two steps, only the rest is charged. A free page stays out of the live fair-use windows, like
   every late unit.
 - Unchanged: the minutes check before transcription, complete recordings and uploads. `usage_committed_seconds` still holds the
   full speech of the page, `allowance_billed_seconds` what was charged.
-- Uncharged seconds per day: `sum(increase(omi_batch_late_part_unbilled_seconds_total[1d]))`. Each commit also logs
-  `event=batch_late_part_unbilled seconds=<n>`, without identities.
+- Two counters, both increased once per committed charge and without identities. Read them with `max_over_time`, not
+  `increase`: an instance often has a single step, and `increase` leaves the first one of each series out. Production logs
+  keep only a tenth of the info lines, so do not count from `event=batch_late_part_unbilled`.
+  - Not charged: `omi_batch_late_part_unbilled_seconds_total`.
+  - Charged for lack of proof: `omi_batch_late_part_charged_seconds_total{reason,plan}`. Minutes in the first week after this
+    is live: `sum by (reason, plan) (max_over_time(omi_batch_late_part_charged_seconds_total[7d])) / 60`.
+- `reason` for sound that is more than 72 hours old:
+  - `unproven`: the owner had minutes, but the mark is too young or belongs to another plan, credit or month. This is the
+    most that should have been free. Leave out plans without a limit, which lose nothing.
+  - `no_minutes`: none were left (or could be read) when the page was admitted. `used_up`: none were left at the charge.
+- `reason="unknown_arrival"`: the age of the sound is unknown, for a page planned before this change. Most of it is new sound.

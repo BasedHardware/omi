@@ -83,13 +83,7 @@ from database.batch_pipeline_projection_usage import (
     usage_stamp,
     billing_parts,
 )
-from database.batch_pipeline_legacy_period import (
-    LATE_SECONDS,
-    bill_late,
-    late_period,
-    legacy_period,
-    stamped_period,
-)
+from database.batch_pipeline_legacy_period import bill_late, late_period, legacy_period, stamped_period
 from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCK_TYPE,
     PROJECTION_HEAD_BLOCKED_SINCE,
@@ -762,18 +756,16 @@ class ProjectionStore:
                 break
         return entries
 
-    def late_part(self, binding: ProjectionBinding, intake: dict, now: float) -> bool:
+    def late_part(self, binding: ProjectionBinding, intake: dict, now: float) -> str | None:
         """Whether this page charges nothing: for over 72 h its sound was here and its owner had minutes left.
 
         A partial recording admits its pages one after another, so a page's own units look new however long it waited.
-        Anything unproven is charged as before (``utils/batch_pipeline/late_part.py``).
         """
-        wait = intake.get('record_partial_wait') or {}
-        if not binding.partial_record or not wait.get('generation') or now - wait['since'] <= LATE_SECONDS:
-            return False
-        from utils.batch_pipeline.late_part import minutes_left
+        if not binding.partial_record:
+            return None
+        from utils.batch_pipeline.late_part import verdict
 
-        return minutes_left(self.client, binding.owner_id, now) == wait['generation']
+        return verdict(self.client, binding.owner_id, intake.get('record_partial_wait'), now)
 
     def prepare_accounting(
         self, binding: ProjectionBinding, now: float, *, held: bool = False, result_entries: dict | None = None
@@ -899,7 +891,8 @@ class ProjectionStore:
             ledger.get('usage_committed_seconds_idle', {}) if ledger.get('status') == BATCH_PARTIAL_STATUS else {}
         )
         previous_nonidle = ledger.get('usage_committed_nonidle_periods') if charged else None
-        late_part = self.late_part(binding, intake, now)
+        verdict = self.late_part(binding, intake, now)
+        late_part = verdict == 'free'
         if late_part:
             idle_execution_seconds = seconds
         if intake.get('usage_period'):  # The owner chose the month that pays; a late close keeps it.
@@ -923,11 +916,13 @@ class ProjectionStore:
         by_hour = {}
         billing_delta = 0
         idle_billed = {}
+        late_charged = None
         if ledger.get('status') != 'completed' and deltas:
             from database.llm_usage import resolve_usage_plan_id
             from database.hourly_usage_updates import prepare_hourly_usage_updates
 
             plan = resolve_usage_plan_id(binding.owner_id, firestore_client=self.client)
+            late_charged = (verdict, plan or 'unknown') if verdict else None
             for hour, (delta, idle_delta) in deltas.items():
                 key = hour.strftime('%Y-%m-%d-%H')
                 updates = prepare_hourly_usage_updates(
@@ -951,6 +946,7 @@ class ProjectionStore:
             'billing_hours': by_hour,
             'billing_delta': billing_delta,
             'idle_billed': idle_billed,
+            'late_part_charged': late_charged,
             'late_part_seconds': max(0, int(seconds) - int(charged)) if late_part else 0,
             'idle_seconds': idle_seconds,
             'previous_idle': previous_idle,

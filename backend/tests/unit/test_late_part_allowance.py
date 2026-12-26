@@ -57,7 +57,11 @@ def page(monkeypatch, minutes):
             'owner_id': 'owner',
             'server_batch_only': True,
             'record_partial_parent': 'recording',
-            'record_partial_wait': {'since': NOW - 240 * HOUR, 'generation': late_part.generation(owner, NOW)},
+            'record_partial_wait': {
+                'received_at': NOW - 240 * HOUR,
+                'minutes_since': NOW - 240 * HOUR,
+                'generation': late_part.generation(owner, NOW),
+            },
         },
         LEDGER: {'status': 'processing', 'job_id': 'bp_content'},
     }
@@ -92,20 +96,33 @@ def test_a_late_part_is_not_charged(page):
     assert ledger['usage_committed_seconds'] == 60 and ledger['allowance_billed_seconds'] == 0
 
 
+@pytest.mark.parametrize('fact,why', [('received_at', None), ('minutes_since', ('unproven', 'plan'))])
 @pytest.mark.parametrize('hours,charged', [(1, 60), (72, 60), (72.01, 0)])
-def test_the_limit_is_72_hours_with_sound_and_minutes(page, hours, charged):
-    page.wait['record_partial_wait']['since'] = NOW - hours * HOUR
+def test_the_limit_is_72_hours_for_the_sound_and_for_the_minutes(page, hours, charged, fact, why):
+    page.wait['record_partial_wait'][fact] = NOW - hours * HOUR
     accounting = page.store.prepare_accounting(page.binding, NOW)
     assert (accounting['billing_delta'], accounting['late_part_seconds']) == (charged, 60 - charged)
+    assert accounting['late_part_charged'] == (why if charged else None)  # New sound is charged as ever, not counted.
     assert accounting['fair_use_seconds'] == charged
 
 
-@pytest.mark.parametrize('case', ['no proof', 'no generation', 'intake gone', 'not a partial recording'])
-def test_everything_unproven_is_charged_as_before(page, case):
+@pytest.mark.parametrize(
+    'case,why',
+    [
+        ('no proof', 'unknown_arrival'),
+        ('unknown sound', 'unknown_arrival'),
+        ('no generation', 'no_minutes'),
+        ('intake gone', 'unknown_arrival'),
+        ('not a partial recording', None),
+    ],
+)
+def test_everything_unproven_is_charged_as_before(page, case, why):
     binding = page.binding
     if case == 'no proof':  # An old recording alone is no reason: its parent's age is not looked at.
         del page.wait['record_partial_wait']
         page.rows[JOBS, 'recording'] = {'enqueued_at': NOW - 240 * HOUR}
+    elif case == 'unknown sound':
+        page.wait['record_partial_wait']['received_at'] = None
     elif case == 'no generation':
         page.wait['record_partial_wait']['generation'] = None
     elif case == 'intake gone':
@@ -115,6 +132,7 @@ def test_everything_unproven_is_charged_as_before(page, case):
         binding = replace(binding, partial_record=False)
     accounting = page.store.prepare_accounting(binding, NOW)
     assert accounting['billing_delta'] == 60 and accounting['late_part_seconds'] == 0
+    assert accounting['late_part_charged'] == (why and (why, 'plan'))
 
 
 @pytest.mark.parametrize('case', ['used up', 'bought more', 'new month', 'support credit', 'check off', 'pairing'])
@@ -133,10 +151,13 @@ def test_a_page_whose_owner_may_have_waited_for_minutes_is_charged(page, minutes
         minutes.answer = allowance('dispatch_scope_disabled' if case == 'check off' else 'first_pairing_window')
     accounting = page.store.prepare_accounting(page.binding, now)
     assert accounting['billing_delta'] == 60 and accounting['late_part_seconds'] == 0
+    why = 'unproven' if case in {'bought more', 'new month', 'support credit'} else 'used_up'
+    assert accounting['late_part_charged'] == (why, 'plan')
 
 
-def test_an_ordinary_page_asks_for_no_allowance(page, minutes):
-    page.wait['record_partial_wait']['since'] = NOW - HOUR
+@pytest.mark.parametrize('fact', ['received_at', 'minutes_since'])
+def test_an_ordinary_page_asks_for_no_allowance(page, minutes, fact):
+    page.wait['record_partial_wait'][fact] = NOW - HOUR
     page.store.prepare_accounting(page.binding, NOW)
     assert minutes.reads == 0
 
@@ -195,7 +216,7 @@ def test_no_mark_while_there_are_no_minutes(page, minutes):
     minutes.answer = allowance('plan_allowance_exhausted')
     page.rows['users', 'owner']['subscription']['plan'] = 'basic'
     spent = renew(page, mark, NOW + HOUR)
-    assert spent == {'checked_at': NOW + HOUR} and late_part.page_wait(spent, NOW) is None
+    assert spent == {'checked_at': NOW + HOUR} and late_part.page_wait(spent, NOW)['generation'] is None
     minutes.answer = allowance()
     assert renew(page, spent, NOW + 2 * HOUR)['since'] == NOW + 2 * HOUR
 
@@ -207,7 +228,7 @@ def test_an_unreadable_owner_keeps_the_mark_and_starts_none(page):
     assert renew(page, None, NOW) == {'checked_at': NOW}
 
 
-def test_the_newest_sound_of_a_page_counts_and_an_unknown_one_ends_the_proof():
+def test_the_newest_sound_of_a_page_counts_and_one_unknown_makes_it_unknown():
     received = late_part.received_times(
         [
             {'path': 'old', 'generation': 1, 'created_at': 10},
@@ -222,10 +243,6 @@ def test_the_newest_sound_of_a_page_counts_and_an_unknown_one_ends_the_proof():
     assert late_part.newest_received([unit(('old', 1)), unit(('pack', 2), ('old', 1))], received) == 30
     assert late_part.newest_received([unit(('old', 1)), unit(('undated', 3))], received) is None
     assert late_part.newest_received([unit(('old', 2))], received) is None  # Another version of the same object.
-    mark = {'generation': 'g', 'since': 20, 'checked_at': 40}
-    assert late_part.page_wait(mark, 30) == {'since': 30, 'generation': 'g'}
-    assert late_part.page_wait(mark, 10) == {'since': 20, 'generation': 'g'}
-    assert late_part.page_wait(mark, None) is None and late_part.page_wait(None, 10) is None
 
 
 def test_the_listing_reports_the_storage_servers_clock():
@@ -395,6 +412,32 @@ async def test_a_run_planned_before_this_rule_is_charged_and_gets_its_mark(recor
     await recording.audio.drain(now=START)
     assert pending(recording.source)['partial_run']['minutes']['since'] == START
     assert charge(recording, START + 100 * HOUR) == (30, 30)
+
+
+def charged_late(reason):
+    return idle_metrics.LATE_PART_CHARGED.labels(reason, 'plan')._value.get()
+
+
+def test_charged_seconds_are_counted_by_missing_proof_and_plan(page):
+    page.wait['record_partial_wait']['minutes_since'] = NOW - HOUR
+    first = page.store.prepare_accounting(replace(page.binding, segment_ids=('a',)), NOW, held=True)
+    before = charged_late('unproven')
+    commit(page, first, BATCH_PARTIAL_STATUS)
+    idle_metrics.observe_billing(first, NOW)
+    assert charged_late('unproven') == before + 30
+    rest = page.store.prepare_accounting(page.binding, NOW + 60)  # Only what this step charges.
+    commit(page, rest, 'completed', NOW + 60)
+    idle_metrics.observe_billing(rest, NOW)
+    assert charged_late('unproven') == before + 60
+    idle_metrics.observe_billing(
+        page.store.prepare_accounting(page.binding, NOW + 120), NOW
+    )  # A replay charges nothing.
+    assert charged_late('unproven') == before + 60
+
+
+def test_a_free_page_is_not_counted_as_charged(page):
+    accounting = page.store.prepare_accounting(page.binding, NOW)
+    assert accounting['late_part_charged'] is None
 
 
 def test_uncharged_seconds_are_counted_without_identities(page, caplog):

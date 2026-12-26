@@ -11,6 +11,11 @@ LATE_PART = Counter(
     'omi_batch_late_part_unbilled_seconds_total',
     'Committed speech seconds of late partial-recording pages, not charged',
 )
+LATE_PART_CHARGED = Counter(
+    'omi_batch_late_part_charged_seconds_total',
+    'Charged speech seconds of partial-recording pages that are late or may be, by missing proof',
+    ['reason', 'plan'],
+)
 
 
 def observe_billing(accounting, now):
@@ -23,3 +28,6 @@ def observe_billing(accounting, now):
     if accounting.get('late_part_seconds'):
         LATE_PART.inc(accounting['late_part_seconds'])
         logger.info('event=batch_late_part_unbilled seconds=%d', accounting['late_part_seconds'])
+    if accounting.get('late_part_charged'):
+        reason, plan = accounting['late_part_charged']
+        LATE_PART_CHARGED.labels(reason, plan).inc(accounting['billing_delta'])

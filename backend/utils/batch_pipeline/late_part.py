@@ -4,13 +4,15 @@ Two facts must hold for more than 72 h up to the moment of the charge: this very
 had minutes left. Nothing else records the second one, so the coordinator keeps a mark of when it was first seen.
 ``generation`` names the plan, the support credit and the usage month. Usage only grows within a month, so the same
 generation with minutes left now means there were minutes left all the time since the mark. A plan change, a new month
-or a missing fact starts the proof again, and an unproven page is charged as ever.
+or a missing fact starts the proof again, and an unproven page is charged as ever. ``verdict`` says why, so that what the
+missing proof costs people can be counted.
 """
 
 import logging
 
 from config.record_partial import INVENTORY_POLL_SECONDS
 from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD
+from database.batch_pipeline_legacy_period import LATE_SECONDS
 from utils.batch_pipeline.allowance_hold import generation
 from utils.stt_cap_dispatch import funded_allowance
 
@@ -66,13 +68,34 @@ def received_times(chunks: list[dict]) -> dict:
 
 def newest_received(units: list, received: dict) -> float | None:
     """When the last sound of these units arrived. None if it is unknown for any of them."""
-    times = [received.get((ref.get('path'), str(ref.get('generation')))) for _, _, refs in units for ref in refs]
-    return max(times) if times and all(times) else None
+    newest = 0.0
+    for _, _, refs in units:
+        for ref in refs:
+            created = received.get((ref.get('path'), str(ref.get('generation'))))
+            if not created:
+                return None
+            newest = max(newest, created)
+    return newest or None
 
 
-def page_wait(mark: dict | None, received_at: float | None) -> dict | None:
-    """Both facts for the intake of a page, or None when one of them is unknown."""
+def page_wait(mark: dict | None, received_at: float | None) -> dict:
+    """Both facts for the intake of a page. An unknown one is None."""
     mark = mark or {}
-    if not received_at or not mark.get('generation'):
+    return {'received_at': received_at, 'minutes_since': mark.get('since'), 'generation': mark.get('generation')}
+
+
+def verdict(client, uid: str, wait: dict | None, now: float) -> str | None:
+    """``free``, why late sound is charged all the same, or None for sound that is not late."""
+    wait = wait or {}
+    if not wait.get('received_at'):
+        return 'unknown_arrival'
+    if now - wait['received_at'] <= LATE_SECONDS:
         return None
-    return {'since': max(received_at, mark['since']), 'generation': mark['generation']}
+    if not wait.get('generation'):
+        return 'no_minutes'
+    if now - wait['minutes_since'] <= LATE_SECONDS:
+        return 'unproven'
+    current = minutes_left(client, uid, now)
+    if current is None:
+        return 'used_up'
+    return 'free' if current == wait['generation'] else 'unproven'
