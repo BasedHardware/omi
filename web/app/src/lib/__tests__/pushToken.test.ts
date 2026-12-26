@@ -23,6 +23,21 @@ describe('push token ownership', () => {
     expect(push.registeredPushToken('second')).toBeNull();
   });
 
+  it('is due again after a day, or when the clock went back', async () => {
+    const push = await load();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1e12);
+    push.storePushToken('first', 'token');
+    for (const [hours, token] of [
+      [23, 'token'],
+      [24, null],
+      [-1, null],
+    ] as const) {
+      now.mockReturnValue(1e12 + hours * 60 * 60 * 1000);
+      expect(push.registeredPushToken('first')).toBe(token);
+    }
+    now.mockRestore();
+  });
+
   it.each([null, 'second'])(
     'deletes the token when the account becomes %s',
     async (next) => {
