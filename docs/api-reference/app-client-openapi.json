@@ -42981,6 +42981,45 @@
             ],
             "title": "Export Complete"
           },
+          "export_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Error"
+          },
+          "export_issues": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Issues"
+          },
+          "export_omissions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Export Omissions"
+          },
           "frame_requests": {
             "items": {
               "additionalProperties": true,
@@ -43050,6 +43089,17 @@
             "additionalProperties": true,
             "title": "Profile",
             "type": "object"
+          },
+          "retry_after_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After Seconds"
           },
           "task_data": {
             "additionalProperties": {
@@ -85407,7 +85457,7 @@
     },
     "/v1/users/export": {
       "get": {
-        "description": "Export all user data for GDPR/CCPA compliance.",
+        "description": "Export all user data for GDPR/CCPA compliance.\n\nA complete stream ends with export_complete=true. A successful non-streaming file may omit that\nfield. export_omissions counts deliberate exclusions. With export_complete=false, export_issues\ncounts unverified conversations by reason. Never silently treat this as a complete download.\nIf export_error is present, discard the file and retry after retry_after_seconds.",
         "operationId": "export_all_user_data_v1_users_export_get",
         "parameters": [
           {

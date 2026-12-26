@@ -242,10 +242,19 @@ def test_export_restricts_source_intervals(export_env, monkeypatch, path, case):
         stream=data_export.iter_user_data_export_streaming,
         dsar=dsar_export._export_chunks,
     )[path]
+    if case == 'timeout' and path != 'stream':
+        with pytest.raises(data_export.ExportReadUnavailable):
+            ''.join(read('owner-synth'))
+        return
     body = ''.join(read('owner-synth'))
     result = json.loads(body)
     assert result['conversations'][0]['transcript_segments'] == ordinary['transcript_segments']
     assert result.get('export_complete', True) == (case in ('clean', 'partial', 'full'))
+    if case == 'timeout':
+        assert result['export_error'] == 'temporary_read_failure'
+        assert result['retry_after_seconds'] == 5
+        assert 'erased' not in body and len(result['conversations']) == 1
+        return
     if case == 'clean':
         assert result['conversations'][1]['transcript_segments'] == row['transcript_segments']
         assert 'recording_redactions' not in result
@@ -254,6 +263,62 @@ def test_export_restricts_source_intervals(export_env, monkeypatch, path, case):
     assert ('surviving sentence' in body) == (case in ('partial', 'pending'))
     assert result['recording_redactions']['applied']
     assert len(row['transcript_segments']) == 3
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
+@pytest.mark.parametrize('reverse', [False, True])
+def test_export_explains_unverified_conversations_once_without_naming_them(export_env, path, reverse):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('live', started_at=start, quarantined=False)
+    links = ['missing-source', 'no-claim', 'locked']
+    bad = [
+        dict(row, id='missing-one', v3_recording_ids=links[::-1] if reverse else links),
+        dict(row, id='missing-two', v3_recording_ids=['missing-source']),
+        dict(row, id='self-reference', v3_recording_ids=['self-reference']),
+        dict(row, id='no-owner', v3_recording_ids=['no-claim']),
+        dict(row, id='blocked-card', v3_recording_ids=['locked']),
+    ]
+    source = dict(row, recording=True, capture_time_trust='trusted', claims=[])
+    docs = {'locked': dict(source, id='locked', is_locked=True), 'no-claim': dict(source, id='no-claim')}
+    export_env(start - timedelta(days=1), docs, [row, *bad])
+    read = dict(
+        app=data_export.iter_user_data_export,
+        stream=data_export.iter_user_data_export_streaming,
+        dsar=dsar_export._export_chunks,
+    )[path]
+    body = ''.join(read('owner-synth'))
+    result = json.loads(body)
+    assert result['export_complete'] is False
+    assert 'export_error' not in result
+    assert [entry['id'] for entry in result['conversations']] == ['live']
+    assert result['export_issues'] == {
+        'A source recording could not be found.': 2,
+        'A recording link was invalid.': 1,
+        'The link between the conversation and its recording could not be verified.': 1,
+    }
+    assert sum(result['export_omissions'].values()) == 1
+    assert all(entry['id'] not in body for entry in bad)
+
+
+@pytest.mark.parametrize('flag', ['deleted', 'is_locked', 'all_cut'])
+def test_confirmed_recording_exclusion_keeps_the_completion_suffix(export_env, flag):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('live', started_at=start, quarantined=False)
+    excluded = dict(row, id='blocked-card', v3_recording_ids=['blocked-source'])
+    source = dict(row, id='blocked-source', recording=True, capture_time_trust='trusted')
+    if flag == 'all_cut':
+        span = dict(start=start, end=row['finished_at'])
+        source.update(claims=[dict(conversation_id='blocked-card', **span)], deleted_spans=[span])
+    else:
+        source[flag] = True
+    export_env(start - timedelta(days=1), {'blocked-source': source}, [row, excluded])
+    body = ''.join(data_export.iter_user_data_export_streaming('owner-synth'))
+    assert body.endswith(',\n  "export_complete": true\n}\n')
+    result = json.loads(body)
+    assert sum(result['export_omissions'].values()) == 1
+    assert 'export_issues' not in result
+    assert 'blocked-card' not in body and 'blocked-source' not in body
+    assert [entry['id'] for entry in result['conversations']] == ['live']
 
 
 @pytest.mark.parametrize('include_staging', [False, True])

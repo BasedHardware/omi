@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, TypeGuard
+from typing import Any, Literal, TypeGuard
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
@@ -132,6 +132,9 @@ class CardUnreadable(RuntimeError):
     """What was deleted from a card could not be read now. Ask again, and do not use its text until then."""
 
 
+CardOmission = Literal['withheld', 'missing', 'claims', 'intervals', 'invalid']
+
+
 @dataclass(frozen=True)
 class CardRead:
     # What may be shown. None: nothing, and asking again does not change that.
@@ -143,6 +146,17 @@ class CardRead:
     holds_deleted: bool = False
     # A delete is still releasing its claims. Until then it also seems to reach lines that stay.
     releasing: bool = False
+    # Explanation only. Never use it to decide visibility. Invalid input wins, then missing
+    # sources, then unverified claims. Only a proven exclusion can outrank unknown timing.
+    omission: CardOmission | None = None
+
+
+def _all_lines_deleted(row: dict[str, Any], deleted: list[_Window]) -> bool:
+    """Only count a known deletion when it explains every missing line, even without claim filtering."""
+    if not deleted or not row.get('transcript_segments'):
+        return False
+    result = project_intervals(row, [dict(start=a, end=b) for a, b in deleted])
+    return result.row is None and not result.incomplete
 
 
 def _windows(
@@ -539,13 +553,16 @@ def read_card(
     if ids is None or ids == []:
         return CardRead(row)
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
-        return CardRead(None, holds_deleted=True)
+        return CardRead(None, holds_deleted=True, omission='invalid')
     releasing = False
     try:
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
         sources = page[0] if page else _load(client, user, ids)
+        if not page and all(sources[rid] == (None, True) for rid in ids):
+            # A deletion marker can outlive every recording linked to the card.
+            return CardRead(None, holds_deleted=True, omission='withheld')
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
         deleted: list[_Window] = []
@@ -556,12 +573,14 @@ def read_card(
         redirects: dict[str, str] = {}
         reads: list[datetime | None] = []
         withheld = uncertain = missing = withdrawn = False
+        all_excluded = True
         for rid in dict.fromkeys(ids):
             source, blocked, gone = _resolve_source(uid, rid, client, user, sources)
             if source is None:
                 uncertain = missing = True
                 continue
             if blocked:
+                all_excluded &= gone or source.get('is_locked') is True
                 # An unavailable source can only be isolated with authoritative bounds.
                 bounds = _interval(dict(start=source.get('started_at'), end=source.get('finished_at')))
                 (deleted if gone else unavailable).append(bounds)
@@ -572,10 +591,12 @@ def read_card(
                     _windows(source, cid, others, [], deleted, [])
                 else:
                     withdrawn = True
-            elif not _windows(source, cid, others, allowed, deleted, reach):
-                uncertain = True
-            elif _valid_id(target := source.get('id')) and target != rid:
-                redirects[rid] = target
+            else:
+                all_excluded = False
+                if not _windows(source, cid, others, allowed, deleted, reach):
+                    uncertain = True
+                elif _valid_id(target := source.get('id')) and target != rid:
+                    redirects[rid] = target
             reads.append(source['updated_at'])
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
@@ -611,11 +632,21 @@ def read_card(
             _stamp(view, row, reads)
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
-        return CardRead(view, bool(cuts), holds_deleted, releasing)
+        omission: CardOmission | None = None
+        if view is None:
+            if missing:
+                omission = 'missing'
+            elif uncertain:
+                omission = 'claims'
+            elif all_excluded or (not releasing and _all_lines_deleted(row, deleted)):
+                omission = 'withheld'
+            else:
+                omission = 'intervals'
+        return CardRead(view, bool(cuts), holds_deleted, releasing, omission)
     except (*READ_ERRORS, KeyError) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
-        return CardRead(None, holds_deleted=True, releasing=releasing)
+        return CardRead(None, holds_deleted=True, releasing=releasing, omission='invalid')
 
 
 def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[Any], None]:

@@ -28,6 +28,7 @@ from database import memories as memories_db
 from routers import users as users_router
 from services.users import data_export
 from services.users import data_export_registry as registry
+from utils.conversations.media_disclosure import CardRead, CardUnreadable
 from utils import encryption
 from utils.memory import memory_service as memory_service_module
 from utils.memory.memory_service import MemoryService
@@ -590,7 +591,7 @@ def _seed_sources(db: _FakeDb, monkeypatch) -> None:
     ]
     marked = {row['id'] for row in db.collections['deleted_conversations']}
     monkeypatch.setattr(conversation_disclosure.conversation_tombstones, 'is_deleted', lambda _uid, cid: cid in marked)
-    monkeypatch.setattr(data_export, 'project_card', lambda _uid, cid, *_args, **_kwargs: {'id': cid})
+    monkeypatch.setattr(data_export, 'read_card', lambda _uid, cid, *_args, **_kwargs: CardRead({'id': cid}))
     monkeypatch.setattr(data_export, '_list_user_collections', lambda uid: list(db.collections))
 
 
@@ -603,6 +604,120 @@ def _get_export(stream: str, *, complete: bool = True) -> tuple[Dict[str, Any], 
     payload = response.json()
     assert payload.get('export_complete', True) is complete
     return payload, response.text
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
+@pytest.mark.parametrize('recovers', [True, False])
+def test_export_visibility_read_retries_once_before_a_retryable_response(fake_db, monkeypatch, stream, recovers):
+    row = {
+        'id': 'hidden-until-verified',
+        'created_at': NOW,
+        'v3_recording_ids': ['rec'],
+        'transcript_segments': SEGMENTS,
+    }
+    fake_db.collections['conversations'] = [row]
+    read = MagicMock(side_effect=[CardUnreadable(), CardRead(row) if recovers else CardUnreadable()])
+    monkeypatch.setattr(data_export, 'read_card', read)
+    app = FastAPI()
+    app.include_router(users_router.router)
+    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: UID
+    response = TestClient(app).get(f'/v1/users/export?stream={stream}')
+    assert read.call_count == 2
+    if recovers:
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload.get('export_complete', True) is True
+        assert [c['id'] for c in payload['conversations']] == [row['id']]
+        assert 'export_error' not in payload
+        return
+    assert row['id'] not in response.text and SEGMENTS[0]['text'] not in response.text
+    if stream == 'true':
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload['export_error'] == 'temporary_read_failure'
+        assert payload['retry_after_seconds'] == 5
+        assert payload['export_complete'] is False
+        assert 'memories' not in payload
+    else:
+        assert response.status_code == 503
+        assert response.headers['Retry-After'] == '5'
+        assert 'content-disposition' not in response.headers
+
+
+@pytest.mark.parametrize('streaming', [False, True])
+@pytest.mark.parametrize('stage', ['profile', 'markers'])
+def test_export_visibility_stops_at_a_record_boundary_on_read_failure(fake_db, monkeypatch, streaming, stage):
+    attempts = 0
+
+    def fail(*args):
+        nonlocal attempts
+        attempts += 1
+        raise TimeoutError('private-path')
+
+    if stage == 'profile':
+        monkeypatch.setattr(data_export, 'get_user_profile', fail)
+    else:
+        monkeypatch.setattr(data_export, '_iter_user_subcollection', fail)
+    if streaming:
+        body = _export_body(True)
+        result = json.loads(body)
+        assert result['export_complete'] is False
+        assert result['export_error'] == 'temporary_read_failure'
+        assert result['retry_after_seconds'] == 5
+        assert 'private-path' not in body and 'memories' not in result
+        assert ('conversations' in result) == (stage == 'markers')
+    else:
+        with pytest.raises(data_export.ExportReadUnavailable):
+            _export_body(False)
+    assert attempts == 2
+
+
+@pytest.mark.parametrize('error', [data_export.MultipartReadExpired, data_export.MultipartPointerReadExpired])
+def test_export_stream_keeps_verified_prefix_when_multipart_retry_expires(fake_db, monkeypatch, error):
+    def rows(*args, **kwargs):
+        yield {'id': 'verified'}
+        raise error('internal')
+
+    monkeypatch.setattr(conversations_db, 'iter_all_conversations', rows)
+    payload = json.loads(_export_body(True))
+    assert payload['conversations'] == [{'id': 'verified'}]
+    assert payload['export_error'] == 'temporary_read_failure'
+    assert payload['export_complete'] is False
+    assert 'memories' not in payload
+
+
+def test_export_marker_retry_keeps_deletions_observed_before_the_failed_page(fake_db, monkeypatch):
+    original = data_export._iter_user_subcollection
+    attempts = 0
+
+    def rows(uid, section):
+        nonlocal attempts
+        if section != 'deleted_conversations':
+            yield from original(uid, section)
+            return
+        attempts += 1
+        if attempts == 1:
+            yield {'id': 'removed'}
+            raise TimeoutError
+
+    monkeypatch.setattr(data_export, '_iter_user_subcollection', rows)
+    rows_with_evidence = [
+        {
+            'id': f'mem-{source}',
+            'content': f'memory from {source}',
+            'evidence': [dict(MEMORY_EVIDENCE[0], source_id=source)],
+            'category': 'interesting',
+            'visibility': 'private',
+            'created_at': NOW,
+            'updated_at': NOW,
+        }
+        for source in ('live', 'removed')
+    ]
+    _install_memory_history(monkeypatch, rows_with_evidence)
+    payload = json.loads(_export_body(True))
+    assert attempts == 2
+    assert [row['id'] for row in payload['memories']] == ['mem-live']
+    assert payload['export_complete'] is True
 
 
 def _exported(payload: Dict[str, Any], path: str) -> List[Dict[str, Any]]:

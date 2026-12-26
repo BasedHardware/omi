@@ -6888,6 +6888,9 @@ export interface UserDataExportResponse {
   conversation_photo_manifest?: Array<Record<string, unknown>>;
   conversations?: Array<Record<string, unknown>>;
   export_complete?: boolean | null;
+  export_error?: string | null;
+  export_issues?: Record<string, number> | null;
+  export_omissions?: Record<string, number> | null;
   frame_requests?: Array<Record<string, unknown>>;
   frame_vision_receipts?: Array<Record<string, unknown>>;
   jit_data?: Record<string, Array<Record<string, unknown>>>;
@@ -6896,6 +6899,7 @@ export interface UserDataExportResponse {
   memory_review_data?: Record<string, Array<Record<string, unknown>>>;
   people?: Array<Record<string, unknown>>;
   profile?: Record<string, unknown>;
+  retry_after_seconds?: number | null;
   task_data?: Record<string, Array<Record<string, unknown>>>;
 }
 
