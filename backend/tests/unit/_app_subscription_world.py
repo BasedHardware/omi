@@ -10,6 +10,7 @@ from types import SimpleNamespace
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
 
+import fakeredis  # noqa: E402
 import pytest  # noqa: E402
 import stripe  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
@@ -19,6 +20,7 @@ from google.cloud.firestore_v1 import DELETE_FIELD  # noqa: E402
 
 import database.app_subscription_stops as stops_db  # noqa: E402
 import database.apps as apps_db  # noqa: E402
+import database.redis_db as redis_db  # noqa: E402
 import routers.app_subscriptions as app_subscriptions  # noqa: E402
 import routers.payment as payment_routes  # noqa: E402
 import utils.app_subscription_stops as stops  # noqa: E402
@@ -166,6 +168,9 @@ def paid(**charge):
 class Row(dict):
     id = property(lambda self: self['id'])
 
+    def to_dict(self):
+        return dict(self)
+
 
 class FakeStripe:
     """Keeps state like Stripe does. ``before[name]`` runs once right before that call reads or writes."""
@@ -231,10 +236,13 @@ class FakeStripe:
             rows = [s for s in rows if s['metadata'].get(field.split("'")[1]) == wanted]
         return self._page([] if self.search_blind else rows)
 
-    def list(self, price, limit=None):
+    def list(self, price=None, customer=None, limit=None, status=None):
         self._call('list')
-        live = [s for s in self.subs.values() if s['status'] != 'canceled']
-        return self._page([s for s in live if s['items']['data'][0]['price']['id'] == price])
+        rows = [
+            s for s in self.subs.values() if status == 'all' or s['status'] == (status or s['status']) != 'canceled'
+        ]
+        rows = [s for s in rows if price in (None, s['items']['data'][0]['price']['id'])]
+        return self._page([s for s in rows if customer in (None, s.get('customer'))])
 
     def prices(self, product, limit=None):
         self._call('prices')
@@ -385,8 +393,7 @@ def client(world, monkeypatch):
     app.dependency_overrides[auth.get_current_user_uid] = lambda: UID
     limited = []
     monkeypatch.setattr(auth, '_enforce_rate_limit', lambda uid, policy, **k: limited.append((uid, policy)))
-    monkeypatch.setattr(apps_utils, 'get_user_app_subscription_customer_id', lambda *a: None)
-    monkeypatch.setattr(apps_utils.stripe, 'find_app_subscription_by_metadata', lambda *a: None)
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeStrictRedis())
     test_client = TestClient(app, raise_server_exceptions=False)
     test_client.limited = limited
     return test_client
