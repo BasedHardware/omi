@@ -60,7 +60,7 @@ typedef ChatReplyStreamer = Stream<ServerMessageChunk> Function(
   String? chatSessionId,
 });
 typedef VoiceReplyStreamer = Stream<ServerMessageChunk> Function(List<File> files,
-    {String? language, String? source, Future<void>? abort});
+    {String? language, String? source, String? questionId, Future<void>? abort});
 typedef VoiceAudioFileSaver = Future<File> Function(List<List<int>> bytes, int startTime, int frameSize);
 
 class _ChatTelemetryAttempt {
@@ -115,6 +115,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   void resetChatDraft() {
     _readAloud.revoke();
     _failedReplies.clear();
+    _unansweredVoice.clear();
     clearSelectedFiles();
     clearUploadedFiles();
   }
@@ -669,6 +670,9 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
 
   bool _voiceSendInFlight = false;
 
+  /// The reply row of a kept question whose last send brought no answer. The next send takes its place.
+  final Map<String, ServerMessage> _unansweredVoice = {};
+
   void _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason reason) {
     Logger.warning('Pendant voice question dropped: ${reason.wireName}');
     const TypedEvents().emit(PendantVoiceQuestionDropped(reason: reason));
@@ -678,9 +682,11 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
   // question pending forever. The deadline aborts the HTTP request and settles at
   // once: it never waits for upstream cleanup, which can be stalled on body I/O,
   // and nothing the request produces afterwards is read.
-  Stream<ServerMessageChunk> _voiceReplyWithDeadline(File file, String? source) async* {
+  Stream<ServerMessageChunk> _voiceReplyWithDeadline(File file, String? source, String questionId) async* {
     final abort = Completer<void>();
-    final iterator = StreamIterator(_voiceReplyStreamer([file], source: source, abort: abort.future));
+    final iterator = StreamIterator(
+      _voiceReplyStreamer([file], source: source, questionId: questionId, abort: abort.future),
+    );
     final deadline = Completer<bool>();
     final timer = Timer(_voiceReplyTimeout, () {
       if (!abort.isCompleted) abort.complete();
@@ -697,6 +703,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     }
   }
 
+  /// A caller that keeps its question to send it again gives the same [questionId] every time.
   Future<VoiceQuestionResult> sendVoiceMessageStreamToServer(
     List<List<int>> audioBytes, {
     Function? onFirstChunkRecived,
@@ -704,9 +711,11 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     BleAudioCodec? codec,
     bool playResponseAudio = false,
     String? source,
+    String? questionId,
   }) async {
     // A Lead Agent question uses no Omi chat quota; the server still enforces the cap if none is set.
-    if (chatAtCap != null && !(source == 'pendant' && LeadAgentState.instance.isActive)) {
+    // A kept question may be the counted one that reached the cap: only the server knows.
+    if (chatAtCap != null && questionId == null && !(source == 'pendant' && LeadAgentState.instance.isActive)) {
       _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.chatQuota);
       return const VoiceQuestionResult.failed(VoiceQuestionFailure.quota);
     }
@@ -778,6 +787,11 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
 
     if (visibleVoice) setShowTypingIndicator(true);
     var message = ServerMessage.empty();
+    if (questionId != null) {
+      final unanswered = _unansweredVoice[questionId];
+      voiceMessages.removeWhere((row) => identical(row, unanswered));
+      _unansweredVoice[questionId] = message;
+    }
     voiceMessages.add(message);
     var aiIndex = voiceMessages.length - 1;
     responseMessageId = message.id;
@@ -802,6 +816,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     }
 
     String? question;
+    String? questionRowId;
     try {
       if (playResponseAudio) {
         await OmiVoicePlaybackService.instance
@@ -809,7 +824,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
             .timeout(_voiceReplyTimeout);
       }
       bool firstChunkRecieved = false;
-      await for (var chunk in _voiceReplyWithDeadline(file, source)) {
+      await for (var chunk in _voiceReplyWithDeadline(file, source, questionId ?? const Uuid().v4())) {
         // A question for the Lead Agent gets no Omi reply; its confirmation is the routed result.
         if (!firstChunkRecieved &&
             chunk.message?.routedToAgentName == null &&
@@ -853,7 +868,17 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         if (chunk.type == MessageChunkType.done) {
           chunk.message!.memoryAction = message.memoryAction;
           message = chunk.message!;
-          voiceMessages[aiIndex] = message;
+          final unanswered = questionId != null && message.answerFailed;
+          _unansweredVoice.remove(questionId);
+          if (unanswered) _unansweredVoice[questionId] = message;
+          // The chat may already have loaded this answer from the server.
+          final shown = voiceMessages.indexWhere((row) => row.id == message.id);
+          if (shown < 0) {
+            voiceMessages[aiIndex] = message;
+          } else {
+            voiceMessages[shown] = message;
+            voiceMessages.removeAt(aiIndex);
+          }
           _transferChatTelemetryAttempt(responseMessageId, message.id);
           _finishChatTelemetryAttempt(message.id, ProductOutcome.success);
           chatAttemptCompleted = true;
@@ -868,6 +893,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
             unawaited(_readAloud.readFinalReply(message.text, generation: readAloudGeneration));
           }
           notifyListeners();
+          if (unanswered) return const VoiceQuestionResult.failed(VoiceQuestionFailure.unanswered);
           return message.text.trim().isEmpty
               ? const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable)
               : VoiceQuestionResult.answered(message.text, question: question);
@@ -876,6 +902,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         if (chunk.type == MessageChunkType.routedToAgent) {
           // The agent replies in its own chat: take back the row held for Omi's answer.
           voiceMessages.remove(message);
+          _unansweredVoice.remove(questionId);
           stopPlayback(VoiceReplyPlaybackInterruptSource.none);
           // Complete it here: no answer will ever be laid out to do so.
           chatAttemptCompleted = true;
@@ -885,14 +912,33 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
         }
 
         if (chunk.type == MessageChunkType.message) {
-          if (chunk.message?.sender == MessageSender.human) question = chunk.message!.text;
-          voiceMessages.insert(aiIndex, chunk.message!);
-          aiIndex++;
+          if (chunk.message?.sender == MessageSender.human) {
+            question = chunk.message!.text;
+            questionRowId = chunk.message!.id;
+          }
+          final shown = voiceMessages.indexWhere((row) => row.id == chunk.message!.id);
+          if (shown < 0) {
+            voiceMessages.insert(aiIndex, chunk.message!);
+            aiIndex++;
+          } else {
+            voiceMessages[shown] = chunk.message!;
+          }
           notifyListeners();
           continue;
         }
 
         if (chunk.type == MessageChunkType.error) {
+          if (chunk.errorCode == 'question_in_progress' || chunk.errorCode == 'question_deleted') {
+            // Nothing went wrong: an earlier send is still being answered, or the owner deleted the question.
+            final deleted = chunk.errorCode == 'question_deleted';
+            voiceMessages.remove(message);
+            if (deleted) voiceMessages.removeWhere((row) => row.id == questionRowId);
+            _unansweredVoice.remove(questionId);
+            stopPlayback(VoiceReplyPlaybackInterruptSource.none);
+            completeChat(ProductOutcome.cancelled);
+            notifyListeners();
+            return VoiceQuestionResult.failed(deleted ? VoiceQuestionFailure.closed : VoiceQuestionFailure.busy);
+          }
           if (chunk.errorCode == 'no_speech') {
             final l10n = globalNavigatorKey.currentContext?.l10n;
             message.text = l10n?.voiceQuestionNoSpeech ?? "Didn't catch that — try again";
@@ -921,7 +967,9 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
           stopPlayback(VoiceReplyPlaybackInterruptSource.streamError);
           completeChat(ProductOutcome.failure, failure: _productFailureFor(failure));
           notifyListeners();
-          return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+          return VoiceQuestionResult.failed(
+            chunk.errorCode == 'question_failed' ? VoiceQuestionFailure.closed : VoiceQuestionFailure.unavailable,
+          );
         }
       }
     } catch (e) {

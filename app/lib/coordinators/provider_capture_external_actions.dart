@@ -77,6 +77,7 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    String? questionId,
   }) {
     return messageProvider.sendVoiceMessageStreamToServer(
       data,
@@ -85,6 +86,7 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
       codec: codec,
       playResponseAudio: playResponseAudio,
       source: source,
+      questionId: questionId,
     );
   }
 

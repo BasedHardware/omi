@@ -74,11 +74,21 @@ extension _CaptureVoiceQuestions on CaptureController {
           codec: codec,
           playResponseAudio: false,
           source: leadAgentVoice?.uploadSource,
+          // Native names the file once, so every send of it is the same question, also after a restart.
+          questionId: file.uri.pathSegments.last.replaceFirst(RegExp(r'\.json$'), ''),
         );
-        if (result.failure == VoiceQuestionFailure.unavailable || result.failure == VoiceQuestionFailure.busy) return;
-        // Not asked, and its account has left. One that was asked goes, so it is never asked twice.
-        if (_preferences.uid != owner && result.failure == VoiceQuestionFailure.quota) return;
-        await file.delete();
+        // The recording goes only after an answer or a final refusal.
+        switch (result.failure) {
+          case VoiceQuestionFailure.unavailable || VoiceQuestionFailure.busy:
+            return;
+          case VoiceQuestionFailure.unanswered:
+            continue;
+          // Not asked, and its account has left. One that was asked goes, so it is never asked twice.
+          case VoiceQuestionFailure.quota when _preferences.uid != owner:
+            return;
+          case null || VoiceQuestionFailure.noSpeech || VoiceQuestionFailure.quota || VoiceQuestionFailure.closed:
+            await file.delete();
+        }
       }
     } catch (error) {
       Logger.warning('Native voice questions not sent: ${error.runtimeType}');

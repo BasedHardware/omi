@@ -38,6 +38,7 @@ class _Asked extends NoopCaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    String? questionId,
   }) async {
     sources.add(source);
     firstChunk = onFirstChunkRecived;

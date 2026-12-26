@@ -26,7 +26,7 @@ class _ButtonPendant extends ScriptedDeviceConnection {
 }
 
 class _Asked extends NoopCaptureExternalActions {
-  final sent = <({List<List<int>> frames, BleAudioCodec codec, bool spoken})>[];
+  final sent = <({List<List<int>> frames, BleAudioCodec codec, bool spoken, String? questionId})>[];
   VoiceQuestionResult reply = const VoiceQuestionResult.answered('answer');
   Completer<VoiceQuestionResult>? pending;
 
@@ -38,8 +38,9 @@ class _Asked extends NoopCaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    String? questionId,
   }) async {
-    sent.add((frames: data, codec: codec, spoken: playResponseAudio));
+    sent.add((frames: data, codec: codec, spoken: playResponseAudio, questionId: questionId));
     return pending == null ? reply : await pending!.future;
   }
 }
@@ -255,4 +256,35 @@ void main() {
     expect(asked.sent, hasLength(1));
     expect(next.existsSync(), isTrue);
   });
+
+  test('every send of a saved question carries the name of its file', () async {
+    final question = save('1000-a');
+    save('2000-b');
+    asked.reply = const VoiceQuestionResult.failed(VoiceQuestionFailure.busy);
+    await connect();
+    expect(question.existsSync(), isTrue);
+
+    asked.reply = const VoiceQuestionResult.answered('answer');
+    await world.controller.streamButton(pendant.id);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await world.settle();
+    expect([for (final sent in asked.sent) sent.questionId], ['1000-a', '1000-a', '2000-b']);
+  });
+
+  // Exhaustive on purpose: a new outcome has to say here what becomes of the recording.
+  for (final failure in VoiceQuestionFailure.values) {
+    final (stays, nextIsSent) = switch (failure) {
+      VoiceQuestionFailure.noSpeech || VoiceQuestionFailure.quota || VoiceQuestionFailure.closed => (false, true),
+      VoiceQuestionFailure.busy || VoiceQuestionFailure.unavailable => (true, false),
+      VoiceQuestionFailure.unanswered => (true, true),
+    };
+    test('after "${failure.name}" the recording ${stays ? 'stays' : 'is removed'}', () async {
+      final question = save('1000-a');
+      save('2000-b');
+      asked.reply = VoiceQuestionResult.failed(failure);
+      await connect();
+      expect(question.existsSync(), stays);
+      expect(asked.sent, hasLength(nextIsSent ? 2 : 1));
+    });
+  }
 }

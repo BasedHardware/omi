@@ -98,7 +98,7 @@ void main() {
       var sends = 0;
       final provider = MessageProvider(
         voiceAudioFileSaver: (_, __, ___) => saved.future,
-        voiceReplyStreamer: (_, {language, source, abort}) {
+        voiceReplyStreamer: (_, {language, source, questionId, abort}) {
           sends++;
           return _answeredVoiceQuestion();
         },
@@ -129,7 +129,7 @@ void main() {
     var failureHaptics = 0;
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) async* {
+      voiceReplyStreamer: (_, {language, source, questionId, abort}) async* {
         yield ServerMessageChunk(
           'voice-message-id',
           'No speech was detected.',
@@ -157,7 +157,7 @@ void main() {
   test('pendant reply cannot append to an explicitly selected past thread', () async {
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) async* {
+      voiceReplyStreamer: (_, {language, source, questionId, abort}) async* {
         yield ServerMessageChunk('voice', 'Pendant answer', MessageChunkType.data);
       },
     );
@@ -181,7 +181,7 @@ void main() {
     appProvider.setSelectedChatAppId('mentor');
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) => _answeredVoiceQuestion(),
+      voiceReplyStreamer: (_, {language, source, questionId, abort}) => _answeredVoiceQuestion(),
     );
     addTearDown(provider.dispose);
     provider.updateAppProvider(appProvider);
@@ -204,7 +204,7 @@ void main() {
     appProvider.setSelectedChatAppId('no_selected');
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) => _answeredVoiceQuestion(),
+      voiceReplyStreamer: (_, {language, source, questionId, abort}) => _answeredVoiceQuestion(),
     );
     addTearDown(provider.dispose);
     provider.updateAppProvider(appProvider);
@@ -226,7 +226,7 @@ void main() {
     var firstChunks = 0;
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) async* {
+      voiceReplyStreamer: (_, {language, source, questionId, abort}) async* {
         sentSource = source;
         yield ServerMessageChunk('question', '', MessageChunkType.message,
             message: _voiceRow('question', MessageSender.human, 'Book the flight')..routedToAgentName = 'OpenClaw');
@@ -261,7 +261,7 @@ void main() {
     var streamCalls = 0;
     final provider = MessageProvider(
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) {
+      voiceReplyStreamer: (_, {language, source, questionId, abort}) {
         streamCalls++;
         return Stream.value(ServerMessageChunk('question', 'OpenClaw', MessageChunkType.routedToAgent));
       },
@@ -288,7 +288,7 @@ void main() {
     final provider = MessageProvider(
       voiceReplyTimeout: const Duration(milliseconds: 10),
       voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
-      voiceReplyStreamer: (_, {language, source, abort}) {
+      voiceReplyStreamer: (_, {language, source, questionId, abort}) {
         streamCalls++;
         if (streamCalls == 1) return stalled.stream;
         return Stream.value(ServerMessageChunk('reply', 'Done.', MessageChunkType.data));
@@ -306,5 +306,140 @@ void main() {
     expect(provider.showTypingIndicator, isFalse);
     await stalled.close();
     provider.dispose();
+  });
+
+  group('a kept question sent again', () {
+    ServerMessageChunk error(String code) =>
+        ServerMessageChunk('error', 'Server text', MessageChunkType.error, errorCode: code);
+    ServerMessageChunk asked() => ServerMessageChunk('question', '', MessageChunkType.message,
+        message: _voiceRow('question', MessageSender.human, 'What did I promise Sam?'));
+
+    late List<Stream<ServerMessageChunk> Function()> replies;
+    late List<String?> ids;
+    late MessageProvider provider;
+
+    setUp(() {
+      replies = [];
+      ids = [];
+      provider = MessageProvider(
+        voiceAudioFileSaver: (_, __, ___) async => File('/tmp/unused-voice-question.opus'),
+        voiceReplyStreamer: (_, {language, source, questionId, abort}) {
+          ids.add(questionId);
+          return replies.removeAt(0)();
+        },
+      );
+      addTearDown(provider.dispose);
+    });
+
+    Future<VoiceQuestionResult> send([String? questionId = 'kept-question']) =>
+        provider.sendVoiceMessageStreamToServer([
+          <int>[1]
+        ], codec: BleAudioCodec.opus, questionId: questionId);
+    List<String> rows() => [for (final row in provider.messages) row.id];
+
+    Stream<ServerMessageChunk> dropped({required bool afterQuestion, String text = ''}) async* {
+      if (afterQuestion) yield asked();
+      if (text.isNotEmpty) yield ServerMessageChunk('answer', text, MessageChunkType.data);
+      throw const SocketException('Connection reset');
+    }
+
+    for (final (drop, first) in [
+      ('before the question', () => dropped(afterQuestion: false)),
+      ('after the question', () => dropped(afterQuestion: true)),
+      ('in the middle of the answer', () => dropped(afterQuestion: true, text: 'Call him')),
+      ('without an error', () => Stream.fromIterable([asked()])),
+    ]) {
+      test('shows one question and one answer after a drop $drop', () async {
+        replies = [first, first, _answeredVoiceQuestion];
+        expect((await send()).failure, VoiceQuestionFailure.unavailable);
+        expect((await send()).failure, VoiceQuestionFailure.unavailable);
+        expect((await send()).answer, 'Call him on Friday.');
+        expect(rows(), ['question', 'answer']);
+        expect(provider.messages.any(provider.isReplyFailed), isFalse);
+        expect(ids, ['kept-question', 'kept-question', 'kept-question']);
+      });
+    }
+
+    ServerMessage saved(String id, String text, {bool? answerFailed}) => ServerMessage.fromResponseJson({
+          'id': id,
+          'created_at': '2026-12-26T12:00:00Z',
+          'text': text,
+          'sender': 'ai',
+          'type': 'text',
+          if (answerFailed != null) 'answer_failed': answerFailed,
+        });
+    Stream<ServerMessageChunk> Function() done(ServerMessage message) => () =>
+        Stream.fromIterable([asked(), ServerMessageChunk(message.id, '', MessageChunkType.done, message: message)]);
+
+    // `other-row`: the server could not save its failure reply, so the answer comes under another id.
+    for (final failedId in ['answer', 'other-row']) {
+      test('is not answered by a reply that only reports a failure ($failedId)', () async {
+        replies = [
+          done(saved(failedId, 'Something went wrong', answerFailed: true)),
+          done(saved('answer', 'Call him on Friday.')),
+        ];
+        expect((await send()).failure, VoiceQuestionFailure.unanswered);
+        expect(provider.messages.map((row) => row.text), ['What did I promise Sam?', 'Something went wrong']);
+        expect((await send()).answer, 'Call him on Friday.');
+        expect(provider.messages.map((row) => row.text), ['What did I promise Sam?', 'Call him on Friday.']);
+      });
+    }
+
+    test('nobody keeps ends with the failure reply, as before', () async {
+      replies = [done(saved('answer', 'Something went wrong', answerFailed: true))];
+      expect((await send(null)).answer, 'Something went wrong');
+    });
+
+    test('adds no second row when the chat already loaded the exchange', () async {
+      provider.messages = [
+        _voiceRow('question', MessageSender.human, 'What did I promise Sam?'),
+        _voiceRow('answer', MessageSender.ai, 'Call him on Friday.'),
+        _voiceRow('later', MessageSender.human, 'Thanks'),
+      ];
+      replies = [_answeredVoiceQuestion];
+      expect((await send()).answer, 'Call him on Friday.');
+      expect(rows(), ['question', 'answer', 'later']);
+    });
+
+    test('is kept without a failure on screen while the server still answers it', () async {
+      replies = [() => Stream.value(error('question_in_progress'))];
+      expect((await send()).failure, VoiceQuestionFailure.busy);
+      expect(provider.messages, isEmpty);
+      expect(provider.showTypingIndicator, isFalse);
+    });
+
+    test('leaves nothing in the chat once its owner deleted it', () async {
+      replies = [
+        () => Stream.fromIterable([asked(), error('question_deleted')])
+      ];
+      expect((await send()).failure, VoiceQuestionFailure.closed);
+      expect(provider.messages, isEmpty);
+    });
+
+    test('is closed with a visible failure when the server gave up on it', () async {
+      replies = [() => Stream.value(error('question_failed'))];
+      expect((await send()).failure, VoiceQuestionFailure.closed);
+      expect(provider.isReplyFailed(provider.messages.single), isTrue);
+    });
+
+    test('reaches the server at the monthly limit, a new question does not', () async {
+      provider.applyChatAtCap(ChatAtCap(
+          title: 'Paused',
+          body: 'Budget used',
+          resetLine: 'Soon',
+          resetAt: DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600));
+      replies = [_answeredVoiceQuestion];
+      expect((await send(null)).failure, VoiceQuestionFailure.quota);
+      expect(ids, isEmpty);
+      expect((await send()).answer, 'Call him on Friday.');
+    });
+
+    test('a question nobody keeps still gets its own id', () async {
+      replies = [_answeredVoiceQuestion, _answeredVoiceQuestion];
+      await send(null);
+      await send(null);
+      expect(ids.toSet(), hasLength(2));
+      expect(ids, everyElement(isNotNull));
+    });
   });
 }

@@ -18,6 +18,7 @@ abstract interface class CaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    String? questionId,
   });
 
   void addProcessingConversation(ServerConversation conversation);
@@ -100,6 +101,7 @@ class NoopCaptureExternalActions implements CaptureExternalActions {
     required BleAudioCodec codec,
     required bool playResponseAudio,
     String? source,
+    String? questionId,
   }) async =>
       const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
 
