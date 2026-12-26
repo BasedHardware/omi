@@ -637,9 +637,9 @@ INVENTORY: dict[str, Writer] = {
         'A pure builder, but its donor patch sets deleted and discarded to True (smart_merge_policy.py:617-621). Committed in a transaction that has no in_progress fence on the donor. The survivor patch has no watched keys.',
         'backend/database/smart_merge.py::absorb_conversation',
     ),
-    'backend/utils/conversations/typesense_index.py::delete_conversation_index_doc': _writer(
+    'backend/utils/conversations/typesense_index.py::_delete_index_entry': _writer(
         NOT_LIVE,
-        'Deletes a Typesense search doc (typesense_index.py:335).',
+        'Deletes a Typesense search doc, never a Firestore row.',
     ),
     'backend/utils/conversations/typesense_index.py::purge_user_conversation_index': _writer(
         NOT_LIVE,

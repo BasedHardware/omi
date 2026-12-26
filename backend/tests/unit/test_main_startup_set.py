@@ -35,6 +35,7 @@ FULL_TASKS = [
     'auto_monthly_reconcile',
     'startup_conversation_batch_purge_reconcile',
     'periodic_conversation_batch_purge_reconcile',
+    'conversation_search_index_retry',
     'periodic_durable_queue_age_publish',
     'proactive_message_dispatcher',
 ]
@@ -84,6 +85,8 @@ def startup(monkeypatch):
     monkeypatch.setattr(main, 'run_blocking', calls['run_blocking'])
     monkeypatch.setattr(main, 'proactive_message_dispatcher', calls['proactive_message_dispatcher'])
     monkeypatch.setattr(main, 'OMI_APP_ROLE', AppRole.ALL)
+    monkeypatch.setenv('TYPESENSE_HOST', 'localhost')
+    monkeypatch.setenv('TYPESENSE_API_KEY', 'synthetic-key')
     for name in (SERVING_FLAG, 'MCP_DAILY_ROLLUP_ENABLED'):
         monkeypatch.delenv(name, raising=False)
 
@@ -101,6 +104,11 @@ def test_startup_starts_todays_full_set_in_order(startup):
     assert startup.calls['run_blocking'].call_count == 6
     assert main.app.state.batch_pipeline_serving is None
     assert main.app.state.messaging_runtime is None
+
+
+def test_index_retry_starts_only_where_the_index_is_configured(startup, monkeypatch):
+    monkeypatch.delenv('TYPESENSE_HOST')
+    assert startup.run() == [task for task in FULL_TASKS if task != 'conversation_search_index_retry']
 
 
 @pytest.mark.parametrize(
