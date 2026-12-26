@@ -766,6 +766,8 @@ void main() {
             ]
           }));
           await inStore(0, change);
+          // A row SQLite took in after the import is in no other copy.
+          if (sqlite) await File('${dir.path}/wals_backup.json').copy('${dir.path}/wals.json');
           await withoutList();
           SharedPreferencesUtil().uid = second == 'next' ? 'next' : 'owner';
           online = true;
@@ -1202,71 +1204,82 @@ void main() {
     expect(await phone.recordingsReadable(limit: const Duration(milliseconds: 50)), isFalse);
   });
 
-  test('damaged rows in the history of SQLite, also at a sign-out', () async {
-    addTearDown(() => WalFileManager.warmTerminalRows = walWarmTerminalRows);
-    WalFileManager.warmTerminalRows = 1;
-    Map<String, Object?> synced(int second, [Map<String, Object?> more = const {}]) =>
-        row(second, {'status': 'synced', 'synced_at': start + second + 60, 'conversation_id': 'conversation', ...more});
-    await seed([
-      synced(0, {'recovered_orphan': true, 'owner_uid': null}),
-      synced(5, {'file_path': name(0)}),
-      synced(20),
-      synced(400),
-      synced(500),
-    ], true);
-    final db = sqlite3.open('${dir.path}/wal_index.sqlite');
-    db.execute(
-        "UPDATE wals SET resident = 0, payload_json = replace(payload_json, '\"seconds\":1', '\"seconds\":\"x\"') "
-        "WHERE owner_uid IS NULL");
-    expect(db.updatedRows, 1);
-    db.dispose();
-    await withoutList();
-    var phone = await launch();
-    expect(waitingNames(), {name(0)});
-    expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
-    await WalFileManager.stampOwnerlessCold('owner', everywhere: true);
-    phone = await launch(phone);
-    expect(waitingNames(), {name(0)});
-    expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
-    expect(await audio(0).exists(), isTrue);
-  });
+  for (final worker in [true, false]) {
+    test('damaged rows in the history of SQLite, also at a sign-out (worker $worker)', () async {
+      workerOff = !worker;
+      addTearDown(() => WalFileManager.warmTerminalRows = walWarmTerminalRows);
+      WalFileManager.warmTerminalRows = 1;
+      Map<String, Object?> synced(int second, [Map<String, Object?> more = const {}]) => row(
+          second, {'status': 'synced', 'synced_at': start + second + 60, 'conversation_id': 'conversation', ...more});
+      await seed([
+        synced(0, {'recovered_orphan': true, 'owner_uid': null}),
+        synced(5, {'file_path': name(0)}),
+        synced(20),
+        synced(400),
+        synced(500),
+      ], true);
+      final db = sqlite3.open('${dir.path}/wal_index.sqlite');
+      db.execute(
+          "UPDATE wals SET resident = 0, payload_json = replace(payload_json, '\"seconds\":1', '\"seconds\":\"x\"') "
+          "WHERE owner_uid IS NULL");
+      expect(db.updatedRows, 1);
+      db.dispose();
+      await withoutList();
+      var phone = await launch();
+      expect(waitingNames(), {name(0)});
+      expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
+      await WalFileManager.stampOwnerlessCold('owner', everywhere: true);
+      phone = await launch(phone);
+      expect(waitingNames(), {name(0)});
+      expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
+      expect(await audio(0).exists(), isTrue);
+    });
 
-  test('history that stays in SQLite hides the file too', () async {
-    addTearDown(() => WalFileManager.warmTerminalRows = walWarmTerminalRows);
-    WalFileManager.warmTerminalRows = 1;
-    Map<String, Object?> synced(int second, [Map<String, Object?> more = const {}]) =>
-        row(second, {'status': 'synced', 'synced_at': start + second + 60, 'conversation_id': 'conversation', ...more});
-    await seed([
-      synced(0, {'recovered_orphan': true}),
-      synced(5, {'file_path': name(0)}),
-      synced(20),
-      synced(400),
-      synced(500),
-    ], true);
-    // As 1.0.621 stored it: a finished recovered row is history like any other.
-    final db = sqlite3.open('${dir.path}/wal_index.sqlite');
-    db.execute('UPDATE wals SET resident = 0');
-    db.dispose();
-    await withoutList();
-    WalFileManager.waitingScansForTesting = 0;
-    var phone = await launch();
-    expect(WalFileManager.waitingScansForTesting, 1, reason: 'the index is read through once');
-    expect(phone.testForeignWals, isEmpty, reason: 'its row is not in memory');
-    expect(waitingNames(), {name(0)});
-    expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
-    expect(await phone.coldHistorySummary((rows) => rows.length), 2);
-    expect(
-        files(
-            await phone.coldPlaybackCandidates('conversation', 'owner', startSeconds: start, endSeconds: start + 500)),
-        {name(20), name(400)});
+    test('history that stays in SQLite hides the file too (worker $worker)', () async {
+      workerOff = !worker;
+      addTearDown(() => WalFileManager.warmTerminalRows = walWarmTerminalRows);
+      WalFileManager.warmTerminalRows = 1;
+      Map<String, Object?> synced(int second, [Map<String, Object?> more = const {}]) => row(
+          second, {'status': 'synced', 'synced_at': start + second + 60, 'conversation_id': 'conversation', ...more});
+      await seed([
+        synced(0, {'recovered_orphan': true}),
+        synced(5, {'file_path': name(0)}),
+        synced(20),
+        synced(400),
+        synced(500),
+      ], true);
+      // As 1.0.621 stored it: a finished recovered row is history like any other.
+      final db = sqlite3.open('${dir.path}/wal_index.sqlite');
+      db.execute('UPDATE wals SET resident = 0');
+      db.dispose();
+      await withoutList();
+      WalFileManager.waitingScansForTesting = 0;
+      var phone = await launch();
+      expect(WalFileManager.waitingScansForTesting, 1, reason: 'the index is read through once');
+      expect(phone.testForeignWals, isEmpty, reason: 'its row is not in memory');
+      expect(waitingNames(), {name(0)});
+      expect(files((await phone.coldHistoryPage(limit: 100)).rows), {name(20), name(400)});
+      expect((await phone.coldHistorySummary()).rows, 2);
+      Future<Set<String>> playable() async => files(await phone.coldPlaybackCandidates('conversation', 'owner',
+          startSeconds: start, endSeconds: start + 500, window: (start: start - 1.0, end: start + 501.0)));
+      expect(await playable(), {name(20), name(400)});
+      final list = await waitingList().rename('${dir.path}/aside');
+      final wall = await Directory(waitingList().path).create();
+      await expectLater(phone.loadWaitingAudio(), throwsA(isA<FileSystemException>()));
+      expect([(await phone.coldHistoryPage(limit: 100)).rows, await playable()], [isEmpty, isEmpty]);
+      await wall.delete();
+      await list.rename(waitingList().path);
+      await phone.loadWaitingAudio();
+      expect(await playable(), {name(20), name(400)});
 
-    await phone.purgeAccountWals('owner');
-    expect(await WalFileManager.loadIndexedWals(), isEmpty);
-    expect(await audio(0).exists(), isTrue);
-    expect(await audio(20).exists(), isFalse);
-    phone = await launch(phone);
-    expect(phone.waitingAudioForTesting, {name(0)});
-  });
+      await phone.purgeAccountWals('owner');
+      expect(await WalFileManager.loadIndexedWals(), isEmpty);
+      expect(await audio(0).exists(), isTrue);
+      expect(await audio(20).exists(), isFalse);
+      phone = await launch(phone);
+      expect(phone.waitingAudioForTesting, {name(0)});
+    });
+  }
 }
 
 extension on File {

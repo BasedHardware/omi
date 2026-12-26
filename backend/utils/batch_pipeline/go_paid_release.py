@@ -130,6 +130,82 @@ def _answer_intent(uid: str, key: str) -> dict | None:
     return None if claim is None else _release(uid, key, claim)
 
 
+# The intent step owns its reservation. A pending booking can ask Go again
+# under the same key. A settled booking only owes the Firestore write.
+RESERVE_STEP = """
+local saved = redis.call('GET', KEYS[2])
+if saved == KEYS[1] then return 'reserved' end
+if saved and not string.find(saved, '^go_cover_released:') then return saved end
+if tonumber(redis.call('GET', KEYS[1]) or '0') >= tonumber(ARGV[1]) then return 'full' end
+-- A pending key may never have reached Go. Move its reservation under
+-- today's cap before asking. Supply the previous counter explicitly.
+if saved and saved ~= KEYS[3] then return saved end
+if saved and redis.call('EXISTS', saved) == 1 then
+    redis.call('DECRBY', KEYS[3], ARGV[2])
+end
+redis.call('INCRBY', KEYS[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], 172800)
+redis.call('SET', KEYS[2], KEYS[1], 'EX', ARGV[3])
+return saved and 'moved' or 'reserved'
+"""
+
+# Refund and receipt are one operation. Retrying an unacknowledged write
+# cannot refund twice. An unanswered call leaves no receipt.
+SETTLE_STEP = """
+if redis.call('GET', KEYS[2]) ~= KEYS[1] then return 0 end
+if ARGV[2] == '' then
+    redis.call('DEL', KEYS[2])
+else
+    redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
+end
+-- A count-free repeat belongs to the original day. Do not recreate expired counters.
+if KEYS[3] then
+    redis.call('DECRBY', KEYS[1], ARGV[4])
+    if redis.call('EXISTS', KEYS[3]) == 1 then redis.call('INCRBY', KEYS[3], ARGV[4]) end
+else
+    redis.call('INCRBY', KEYS[1], ARGV[1])
+end
+return 1
+"""
+
+
+def _schedule(now: float, attempts: int, reply: dict | None) -> tuple[float, int] | None:
+    seconds = _released_seconds(reply)
+    if reply and reply.get('retry_comparison') is True:
+        wait = max(seconds / RELEASE_RATE, min(RETRY_AFTER_SECONDS * 2**attempts, MAX_RETRY_WAIT_SECONDS))
+        return now + wait, attempts
+    if reply and (seconds > 0 or reply.get('already_recorded')) and (reply.get('over_limit') or _repeated(reply)):
+        return now + seconds / RELEASE_RATE, 0
+    return None
+
+
+def _reserve_step(day: str, step: str) -> tuple[str, str | None]:
+    args = (DAILY_SECONDS, CALL_SECONDS, GIVE_UP_SECONDS)
+    saved = redis_db.r.eval(RESERVE_STEP, 2, day, step, *args)
+    if isinstance(saved, bytes):
+        saved = saved.decode()
+    if not saved.startswith('go_cover_released:'):
+        return saved, None
+    result = redis_db.r.eval(RESERVE_STEP, 3, day, step, saved, *args)
+    if isinstance(result, bytes):
+        result = result.decode()
+    return ('reserved', saved) if result == 'moved' else (result, None)
+
+
+def _settle_step(day: str, step: str, seconds: float, receipt: str, repeat_day: str | None = None) -> None:
+    keys = (day, step, repeat_day) if repeat_day else (day, step)
+    for attempt in range(2):
+        try:
+            redis_db.r.eval(
+                SETTLE_STEP, len(keys), *keys, int(seconds) - CALL_SECONDS, receipt, GIVE_UP_SECONDS, CALL_SECONDS
+            )
+            return
+        except Exception as error:  # noqa: BLE001 - keep the reservation and still attempt Firestore
+            if not attempt:
+                logger.warning('event=go_paid_release outcome=continuation_unavailable error=%s', type(error).__name__)
+                _fallback('reconcile', 'unavailable', 'degraded')
+
+
 def reconcile(limit: int = 4) -> int:
     """Answer owed releases that are due, then review one page of owners. Returns how many intents were answered."""
     if not session_log_configured():
@@ -145,11 +221,30 @@ def reconcile(limit: int = 4) -> int:
             _fallback('none', 'delivery_expired', 'exhausted')
             store.finish(snapshot)
             continue
+        day = _released_key(now)
+        step = f'go_cover_continue:{key}'
         try:
-            if not _day_open(now, DAILY_SECONDS):
+            saved, previous_day = _reserve_step(day, step)
+            if saved == 'full':
                 store.defer(snapshot, due_at=now + MAX_RETRY_WAIT_SECONDS, attempts=attempts - 1)
                 continue
-            reply = _booked(now, partial(_answer_intent, uid, key))
+            if saved == 'reserved':
+                try:
+                    reply = _answer_intent(uid, key)
+                except Exception:
+                    if not previous_day:
+                        _settle_step(day, step, 0, '')
+                    raise
+                schedule = _schedule(now, attempts, reply)
+                repeat_day = previous_day if reply and _repeated(reply) else None
+                _settle_step(day, step, _released_seconds(reply), json.dumps(schedule), repeat_day)
+                state = reply['state'] if reply else 'nothing_owed'
+                logger.info('event=go_paid_release outcome=%s chunks=%d', state, reply['chunks'] if reply else 0)
+            else:
+                # Older ordinary continuations stored just the due time.
+                schedule = json.loads(saved)
+                if isinstance(schedule, (int, float)):
+                    schedule = (schedule, 0)
         except Exception as error:  # noqa: BLE001 - one owner must not stop the rest; the intent stays
             logger.warning('event=go_paid_release outcome=unavailable uid=%s error=%s', uid, type(error).__name__)
             if attempts == 1:
@@ -158,15 +253,11 @@ def reconcile(limit: int = 4) -> int:
             store.defer(snapshot, due_at=now + wait, attempts=attempts)
             continue
         answered += 1
-        state = reply['state'] if reply else 'nothing_owed'
-        logger.info('event=go_paid_release outcome=%s uid=%s chunks=%d', state, uid, reply['chunks'] if reply else 0)
-        seconds = _released_seconds(reply)
-        if reply and (seconds > 0 or reply.get('already_recorded')) and (reply.get('over_limit') or _repeated(reply)):
-            # One call releases 8 h and reads 800 conversations at most. Ask for the rest when workerd
-            # has worked through these.
-            store.defer(snapshot, due_at=now + seconds / RELEASE_RATE, attempts=0, key=store.new_key())
-        else:
+        if schedule is None:
             store.finish(snapshot)
+        else:
+            due_at, next_attempts = schedule
+            store.defer(snapshot, due_at=due_at, attempts=next_attempts, key=store.new_key())
     try:
         review(now)
     except Exception as error:  # noqa: BLE001 - the next tick resumes at the same owner
@@ -216,7 +307,7 @@ def review(now: float) -> None:
                 release = partial(_release, uid, f'cover-review:{state["started"]}', claim, dry_run=not enabled)
                 reply = _booked(now, release) if enabled else release()
         except Exception as error:  # noqa: BLE001 - one owner must not stop the rest for long
-            logger.warning('event=go_cover_review outcome=owner_failed uid=%s error=%s', uid, type(error).__name__)
+            logger.warning('event=go_cover_review outcome=owner_failed error=%s', type(error).__name__)
             totals['failed'] += 1
             state['in_a_row'] = state.get('in_a_row', 0) + 1
             if state['tries'] == 0 and state['in_a_row'] < REVIEW_TRIES:
@@ -237,6 +328,7 @@ def review(now: float) -> None:
     if not state['owners'] and state['failed'] and state['tries'] < REVIEW_TRIES:
         state.update(owners=state['failed'], failed=[], tries=state['tries'] + 1)
     elif not state['owners']:
+        totals['failed_remaining'] = len(state['failed'])
         mode = 'release' if enabled else 'dry_run'
         logger.info(
             'event=go_cover_review outcome=complete mode=%s totals=%s', mode, json.dumps(totals, sort_keys=True)

@@ -262,10 +262,13 @@ always loads every row. `wal_working_set.dart` owns it.
 - **Row keys.** Each row keeps its `walRowKey`, rebuilt only when an identity field changes; the
   working-set load and cold reads build it on the SQLite worker. The shadow-key set is rebuilt
   only when a row joins, leaves or changes.
-- **Readers.** Local playback falls back to SQLite for rows stamped with the conversation or
-  overlapping its window. Offline Sync lists cold rows in pages of 100 below the working set, loaded
-  when the list end becomes visible, with totals and Manage Storage amounts from one summary pass
-  off the UI isolate (`SyncedHistoryPager`).
+- **Readers.** The read-only worker returns Offline Sync history and eligible playback files
+  in detached, read-only pages of at most 100, ordered by descending start and row key. Playback
+  combines all pages for the signed-in account before choosing a device and checking coverage.
+  Grouped totals and Manage Storage amounts share one cursor pass. The paced census worker
+  streams all owners' rows into reference metadata on its own read-only snapshot, keeping its
+  cancellation and directory fences. A cached true for `wal_worker_mutations_off` restores the
+  previous list reads as well as cleanup. Neither path admits history pages into custody.
 
 ## Synced retention policy
 
@@ -836,8 +839,8 @@ names it is listed, played, exported, polled or uploaded, and nothing erases the
 a deleted account. The names are in `Documents/waiting_audio.txt` (`WalWaitingAudio`), without an account, only ever
 appended (`WaitingAudioFile`), so it outlives the index and the settings. A name is on disk before its row may go, also
 in `WalFileManager.clearAll`; if it cannot be written the row stays. The names are taken from the stored text of the
-index, not from decoded rows (`utils/waiting_audio_scan.dart`): once per process, before anything reads, repairs, imports or
-rewrites it, from wal_index.sqlite and every JSON copy (current, backup, journal, `.tmp`, set aside as damaged). So a row
+index, not from decoded rows (`utils/waiting_audio_scan.dart`): once per process, before anything reads, repairs or
+rewrites it (the import into SQLite changes no JSON file and may come first), from wal_index.sqlite and every JSON copy (current, backup, journal, `.tmp`, set aside as damaged). So a row
 that cannot be decoded, or a broken file around it, costs no name, and the other rows load as before. If one of these
 files cannot be read at all, no index loads and the next call tries again. While the list cannot
 be read every file waits, ordinary ones too: nothing is listed, sent or erased, rows already listed go out of sight, and
@@ -846,7 +849,7 @@ A pull, a return to the app, an index save (so every upload pass) or an export r
 failed; the first good read lists and
 uploads the ordinary files again. A pull ends within `recordingsReadable`'s limit and says it could not refresh.
 `_walAdmittedAtLoad` asks the list at load, when recovery adds a row
-and again right before every upload; retention, orphan reclaim, export and the account purge ask it before they touch
+and again right before every upload; the readers of older history leave out what waits when their answer arrives; retention, orphan reclaim, export and the account purge ask it before they touch
 a file. Merging rows of one file in SQLite keeps the unproven one, which also stays resident instead of cold. An older
 app version ignores the list. Guard: `test/services/wals/recovered_rows_wait_test.dart`.
 A capture journal's owner hash must match the current UID. No inference from
