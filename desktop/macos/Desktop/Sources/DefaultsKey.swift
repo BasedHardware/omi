@@ -106,6 +106,8 @@ enum DefaultsKey: String {
   /// System-audio process taps have no preflight API. Preserve an onboarding
   /// skip separately so later microphone sessions do not test the tap anyway.
   case onboardingSystemAudioSkipped = "onboardingSystemAudioSkipped"
+  /// When the notice about an ended session was last shown while recording was on.
+  case signedOutRecordingNoticeShownAt = "signedOutRecordingNoticeShownAt"
   case screenAnalysisEnabled = "screenAnalysisEnabled"
   /// This Mac's user turned screen capture off. Account sync must not turn it back on.
   case screenAnalysisHeldOffByUser = "screenAnalysisHeldOffByUser"

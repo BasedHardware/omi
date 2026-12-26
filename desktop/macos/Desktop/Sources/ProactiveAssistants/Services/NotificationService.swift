@@ -291,6 +291,12 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
       else {
         self.notificationMetadata.removeValue(forKey: notificationId)
         self.notificationMetadataOrder.removeAll { $0 == notificationId }
+        // This one may outlive the app run that posted it, and only opens the window.
+        if notificationId == SignedOutRecordingNotice.notificationID.uuidString,
+          response.actionIdentifier == UNNotificationDefaultActionIdentifier
+        {
+          SignedOutRecordingNotice.openSignIn()
+        }
         return
       }
       let title = metadata.title
@@ -321,6 +327,8 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
           // "Continue in Omi" affordance uses; the chat transcript there
           // carries the meeting-notes card with the conversation link.
           AppDelegate.summonWindowTarget()?.openMainAppChat()
+        case .openSignIn:
+          SignedOutRecordingNotice.openSignIn()
         case .none:
           break
         }
@@ -377,6 +385,8 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     /// The main-window chat surface, where the meeting-notes card (with its
     /// conversation link) was materialized.
     case openMainChat
+    /// The main window, which asks for a new sign-in while the session is over.
+    case openSignIn
   }
 
   /// Resolve the tap destination from the notification's provenance.
@@ -391,6 +401,7 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     if title == screenCaptureResetTitle { return .resetScreenCapture }
     if title == screenCaptureConsentTitle { return .resumeScreenCapture }
     if assistantId == MeetingActionItemBannerPolicy.assistantID { return .openMainChat }
+    if assistantId == SignedOutRecordingNotice.assistantID { return .openSignIn }
     return .none
   }
 

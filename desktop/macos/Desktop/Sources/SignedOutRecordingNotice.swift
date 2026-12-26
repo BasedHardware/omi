@@ -1,0 +1,79 @@
+import Foundation
+@preconcurrency import UserNotifications
+
+/// Says that Omi is signed out while recording goes on.
+///
+/// An expired or revoked session leaves recording running on purpose, but only the main window
+/// asks for a new sign-in, and it is usually closed. A sign-out the person chose never notifies.
+@MainActor
+final class SignedOutRecordingNotice {
+  static let shared = SignedOutRecordingNotice()
+
+  static let assistantID = "signed_out_recording"
+  /// One fixed ID, so a repeated notice replaces the one still in Notification Center.
+  nonisolated static let notificationID = UUID(uuidString: "5D1C7A54-1B0E-4B52-9A35-6C1E0B7F2A10")!
+  static let title = "Omi is signed out"
+  static let message = "Your recordings stay on this Mac until you sign in again."
+  static let repeatInterval: TimeInterval = 24 * 60 * 60
+
+  private let defaults: UserDefaults
+  private let deliver: @MainActor () -> Void
+  private let withdraw: @MainActor () -> Void
+
+  init(
+    defaults: UserDefaults = .standard,
+    deliver: @escaping @MainActor () -> Void = SignedOutRecordingNotice.deliverNotification,
+    withdraw: @escaping @MainActor () -> Void = SignedOutRecordingNotice.withdrawNotification
+  ) {
+    self.defaults = defaults
+    self.deliver = deliver
+    self.withdraw = withdraw
+  }
+
+  /// Called on every pass of the upload retry timer, which keeps running while signed out.
+  func check(
+    phase: AuthSessionPhase = AuthState.shared.sessionPhase,
+    isRecording: Bool = AppState.current?.isTranscribing ?? false,
+    now: Date = Date()
+  ) {
+    let lastShown = defaults.object(forKey: .signedOutRecordingNoticeShownAt) as? Date
+    if phase == .authenticated {
+      guard lastShown != nil else { return }
+      defaults.removeObject(forKey: .signedOutRecordingNoticeShownAt)
+      withdraw()
+      return
+    }
+    guard phase == .needsReauth, isRecording else { return }
+    if let lastShown, abs(now.timeIntervalSince(lastShown)) < Self.repeatInterval { return }
+    defaults.set(now, forKey: .signedOutRecordingNoticeShownAt)
+    deliver()
+  }
+
+  /// The main window shows the sign-in screen for as long as the session is over.
+  static func openSignIn() {
+    AppDelegate.summonWindowTarget()?.openMainAppWindow()
+  }
+
+  /// A banner stays in Notification Center until it is seen. Without macOS permission the
+  /// floating bar's own card is the only surface left.
+  private static func deliverNotification() {
+    guard let ownerID = RuntimeOwnerIdentity.currentOwnerId() else { return }
+    UserNotificationCallbackBridge.authorizationStatus { status in
+      NotificationService.shared.sendNotification(
+        ownerID: ownerID,
+        title: title,
+        message: message,
+        assistantId: assistantID,
+        sound: .none,
+        action: .openSignIn,
+        deliveryMode: NotificationPermissionPolicy.isGranted(status) ? .systemBannerOnly : .standard,
+        respectFrequency: false,
+        notificationID: notificationID)
+    }
+  }
+
+  private static func withdrawNotification() {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(
+      withIdentifiers: [notificationID.uuidString])
+  }
+}

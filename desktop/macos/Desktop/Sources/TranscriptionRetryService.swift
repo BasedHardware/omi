@@ -212,6 +212,7 @@ class TranscriptionRetryService: @unchecked Sendable {
 
   /// Process the retry queue (called periodically by timer)
   private func processRetryQueue() async {
+    await SignedOutRecordingNotice.shared.check()
     // Skip if user is signed out (tokens are cleared)
     guard await AuthState.shared.isSignedIn else { return }
     guard await AccountCutoverOfflineUploadAdmission.allowsUploadOffMainActor() else {
