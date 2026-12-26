@@ -38,7 +38,8 @@ class AppLocalizationsTl extends AppLocalizations {
       'Mabubura ang mga kopya sa cloud mula sa iyong account at sa lahat ng naka-sync na device. Permanente na ang pagbura kapag lumipas ang oras para sa Undo.';
 
   @override
-  String get deleteConversationMessage => 'Tatanggalin din nito ang mga nauugnay na alaala, gawain, at audio file.';
+  String get deleteConversationMessage =>
+      'Mabubura rin ang mga kaugnay na gawain, audio at alaala. Mananatili ang mga alaalang isinulat o inedit mo.';
 
   @override
   String get confirm => 'Kumpirma';
@@ -10119,7 +10120,8 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Mabubura din ang kanilang mga alaala, gawain, at audio file.';
+  String get deleteConversationsMessage =>
+      'Mabubura rin ang mga kaugnay na gawain, audio at alaala. Mananatili ang mga alaalang isinulat o inedit mo.';
 
   @override
   String conversationsDeletedCount(int count) {

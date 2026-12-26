@@ -5216,10 +5216,13 @@ _add(
             'name': [
                 'prod:batch-pipeline-recovery',
                 'prod:dream-agent',
+                'prod:no-server-text',
                 'dev:batch-pipeline-recovery',
                 'dev:dream-agent',
+                'dev:no-server-text',
             ]
         },
+        neutrals={'timeout': (10.0, 'per-RPC budget; does not change the query shape')},
     )
 )
 
