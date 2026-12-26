@@ -77,7 +77,7 @@ const releaseCoveredSQL = `WITH picked AS (
  WHERE uid=$1 AND session_id IN (SELECT session_id FROM picked WHERE expired))
  UPDATE session_chunks c SET state='pending',settled_at=NULL,allowance_deadline=NULL,
  ready_at=statement_timestamp()+p.after*interval '1 second',
- metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')
+ metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh'-'free_settled'-'free_period'-'free_reserved')
   ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
   ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END
  FROM picked p WHERE c.uid=$1 AND c.chunk_key=p.chunk_key AND c.state IN ('pending','failed')`

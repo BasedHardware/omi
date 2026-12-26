@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -18,54 +19,88 @@ var errReadTaken = errors.New("recordings already read this minute")
 
 // Like the claim clock, this receipt is excluded from reservation sums, even
 // on old pods. Commit before Firestore, so failures also spend the minute.
-func (s *Store) takeRecordingRead(ctx context.Context, uid string) error {
-	tag, err := s.pool.Exec(ctx, `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
- VALUES($1,'claimat:recordings','','none',extract(epoch FROM statement_timestamp()))
- ON CONFLICT(uid,request_key) DO UPDATE SET seconds=excluded.seconds
- WHERE session_audio_reservations.seconds<=excluded.seconds-60`, uid)
-	if err == nil && tag.RowsAffected() == 0 {
-		return errReadTaken
+// The clock has no billing period. Its period column stores an ordinal for
+// usage passes so another replica can continue rotating the starting window.
+// An automatic release shares the minute but does not advance that ordinal.
+func (s *Store) takeRecordingRead(ctx context.Context, uid string, usage bool) (int, error) {
+	var turn int
+	err := s.pool.QueryRow(ctx, `INSERT INTO session_audio_reservations AS r(uid,request_key,period,state,seconds)
+ VALUES($1,'claimat:recordings',CASE WHEN $2 THEN '1' ELSE '' END,'none',extract(epoch FROM statement_timestamp()))
+ ON CONFLICT(uid,request_key) DO UPDATE SET seconds=excluded.seconds,
+ period=CASE WHEN $2 THEN (COALESCE(NULLIF(r.period,''),'0')::bigint+1)::text ELSE r.period END
+ WHERE r.seconds<=excluded.seconds-60 RETURNING COALESCE(NULLIF(period,''),'0')::bigint`, uid, usage).Scan(&turn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errReadTaken
 	}
-	return err
+	return turn, err
 }
 
 type dueFile struct {
 	coveredChunk
-	settled                 time.Time
-	period                  string
-	pastGrace, expiredProof bool
+	settled   time.Time
+	period    string
+	pastGrace bool
 }
 
 const dueSQL = `SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),c.metadata->>'client_device_id',
- c.settled_at,c.metadata->>'free_period',c.settled_at<=statement_timestamp()-interval '2 hours',
- c.settled_at<=statement_timestamp()-interval '24 hours'
+ c.settled_at,c.metadata->>'free_period',c.settled_at<=statement_timestamp()-interval '2 hours'
  FROM session_chunks c WHERE c.uid=$1 AND c.state='complete' AND c.metadata ? 'speech_due'` + oldestFirst
+
+// A monthly reservation is required for speech_due. Keep the scan clock
+// separate from the recording read shared with held audio. Both clocks
+// live with the owner and are excluded from every allowance sum.
+const takeScanSQL = `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
+ SELECT $1,'claimat:speech_due','','none',extract(epoch FROM statement_timestamp())
+ WHERE EXISTS(SELECT FROM session_audio_reservations WHERE uid=$1 AND request_key LIKE 'monthly:%')
+ ON CONFLICT(uid,request_key) DO UPDATE SET seconds=excluded.seconds
+ WHERE session_audio_reservations.seconds<=excluded.seconds-60`
 
 // resolveSpeech is best effort. Leave time for the receipt read even if the
 // conversation query times out, and keep the owner erasure fence across both stores.
 func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 	ctx, cancel := context.WithTimeout(ctx, heldReleaseTime)
 	defer cancel()
-	return s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
-		rows, err := s.pool.Query(ctx, dueSQL, uid)
+	// Reserve the erasure barrier first. A busy replica returns committed
+	// receipts without borrowing either the worker or the vendor pool for the scan.
+	pool := cmp.Or(s.DueReads, s.pool)
+	run := func(sc *queue.Scope) error {
+		tag, err := pool.Exec(ctx, takeScanSQL, uid)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		rows, err := pool.Query(ctx, dueSQL, uid)
 		if err != nil {
 			return err
 		}
 		due, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (d dueFile, err error) {
-			d.dated, d.due = true, true
-			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace, &d.expiredProof)
+			d.dated = true
+			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace)
 		})
 		if err != nil || len(due) == 0 {
 			return err
 		}
-		recorded, err := s.compareDue(ctx, sc.Admitting(), due)
+		// Keep the held-file query and any subsequent decisions off the
+		// vendor pool as well. Only the erasure barrier spans Firestore.
+		scan := New(pool, s.queue)
+		scan.Plans, scan.observeRepeat = s.Plans, s.observeRepeat
+		recorded, err := scan.compareDue(ctx, sc.Admitting(), due)
 		if errors.Is(err, errReadTaken) {
 			return nil
 		}
-		// After any other failure the 24-hour fallback still counts.
-		return s.applyDue(ctx, uid, due, recorded)
-	})
+		if err != nil {
+			return err
+		}
+		return scan.applyDue(ctx, uid, due, recorded)
+	}
+	if s.DueTenants == nil {
+		return s.queue.Tenant(ctx, uid, run)
+	}
+	err := s.DueTenants.Tenant(ctx, 100*time.Millisecond, uid, run)
+	if errors.Is(err, queue.ErrDeferred) {
+		return nil
+	}
+	return err
 }
 
 func (d dueFile) outcome(repeat float64, checked bool) string {
@@ -74,8 +109,6 @@ func (d dueFile) outcome(repeat float64, checked bool) string {
 		return "repeat"
 	case checked && d.pastGrace:
 		return "counted"
-	case d.expiredProof:
-		return "counted_unproven_old"
 	default:
 		return "waiting"
 	}
@@ -108,23 +141,54 @@ func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorde
 	if len(recorded) == 0 {
 		return nil
 	}
+	// A publication can win the shared read just before a settlement.
+	// Let already available seconds fund checked holds in that case too.
+	if len(freed) == 0 && s.Plans.Clock != nil {
+		freed[s.Plans.Clock.Now().UTC().Format("2006-01")] = true
+	}
 	for period := range freed {
 		if err := s.releaseCompared(ctx, uid, period, recorded); err != nil {
 			return err
 		}
 	}
 	return nil
-
 }
 
-// Reserve part of the publication budget for the 24-hour fallback on read failure.
+// Give overdue files first turn, then alternate with newer files and
+// held audio when there is competing work. All share one read per minute.
 func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile) (map[session.IdempotencyKey]float64, error) {
 	if s.Plans == nil || s.Plans.Docs == nil {
 		return map[session.IdempotencyKey]float64{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	return s.recordedSeconds(ctx, a, nil, due...)
+	turn, err := s.takeRecordingRead(ctx, a.Tenant(), true)
+	if err != nil {
+		return nil, err
+	}
+	var old, other []coveredChunk
+	for _, d := range due {
+		if d.pastGrace {
+			old = append(old, d.coveredChunk)
+		} else {
+			other = append(other, d.coveredChunk)
+		}
+	}
+	if len(old) == 0 || turn%2 == 0 {
+		held, err := s.coveredChunks(ctx, a.Tenant())
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range held {
+			if !c.expired {
+				other = append(other, c)
+			}
+		}
+		if len(other) > 0 {
+			return s.comparePending(ctx, a, other, turn/2)
+		}
+	}
+	return s.comparePending(ctx, a, old, (turn-1)/2)
 }
 
 // While due, edge allowance minus Go reservations is exactly as for a file

@@ -253,3 +253,8 @@ func assignStampEmpty(current, result AssignmentRow, span AssignmentReplacement)
 	result[field] = AssignmentRow{"version": 1, "projection_revision": result["record_projection_revision"],
 		"pending_generation": generation, "spans": merged}
 }
+
+// StampSilentRecord adds an empty projection receipt without replacing text.
+func StampSilentRecord(row AssignmentRow, start, end float64) {
+	assignStampEmpty(row, row, AssignmentReplacement{Start: start, End: end, TerminalEmptyOutcome: "no_recoverable_speech"})
+}

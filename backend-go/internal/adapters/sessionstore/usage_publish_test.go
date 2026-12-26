@@ -152,18 +152,18 @@ func TestPublishedSpeechIgnoresTheStoredDecision(t *testing.T) {
 	s.Plans.Clock = clock.System{}
 	speech := session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)}
 	admitWithMetadata(t, s, "o", 1000, 100, `{}`, &session.AllowanceClaim{Seconds: 600, Period: thisMonth()})
-	// Nothing has settled: the stored decision (an allowance and a clock time) is the only thing
-	// in the table and none of it is speech.
+	// Neither the stored decision nor the pending-file scan clock is speech.
 	if all, fresh, tagged, err := s.OwnerSpeech(t.Context(), "o"); err != nil || len(all) != 0 || len(fresh) != 0 || len(tagged) != 0 {
 		t.Fatalf("published before any speech settled: all %v fresh %v tagged %v: %v", all, fresh, tagged, err)
 	}
 	settleNext(t, s, "o", speech)
 	// A later admission rewrites the decision rows, so they are the newest tuples in the table.
 	admitWithMetadata(t, s, "o", 2000, 10, `{}`, &session.AllowanceClaim{Seconds: 600, Period: thisMonth()})
-	var stored int
-	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM session_audio_reservations
- WHERE uid='o' AND request_key ~ '^claim(at)?:'`).Scan(&stored); err != nil || stored != 2 {
-		t.Fatalf("stored decision rows = %d, %v", stored, err)
+	var stored, scans int
+	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE period=$1),
+ count(*) FILTER (WHERE request_key='claimat:speech_due' AND period='')
+ FROM session_audio_reservations WHERE uid='o' AND request_key ~ '^claim(at)?:'`, thisMonth()).Scan(&stored, &scans); err != nil || stored != 2 || scans != 1 {
+		t.Fatalf("stored decision rows = %d, scan clocks = %d, %v", stored, scans, err)
 	}
 	all, fresh, tagged, err := s.OwnerSpeech(t.Context(), "o")
 	if err != nil || all[thisMonth()] != 30 || tagged[thisMonth()] != 30 || len(all) != 1 || len(fresh) != 0 || len(tagged) != 1 {

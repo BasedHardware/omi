@@ -173,7 +173,7 @@ func TestRepeatChecksDefaultOn(t *testing.T) {
 func (f *resendFixture) publishPendingSpeech() {
 	f.t.Helper()
 	// The replay leaves the completed file pending exactly once. With no
-	// recording lookup available, the next day's publish must count it.
+	// recording lookup available, the next day's publish must keep its reservation.
 	if f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'speech_due'") != 1 || f.reserved() != 4 {
 		f.t.Fatal("completed resend did not keep its pending charge")
 	}

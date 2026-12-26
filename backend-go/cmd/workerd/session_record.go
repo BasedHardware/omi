@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"maps"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionprivacy"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
@@ -162,4 +164,44 @@ func (s *sessionRuntime) observeHandoff() {
 	if s.records.logger != nil {
 		s.records.logger.Warn("native record publication needs a rollover; session parked", "operation", "publish")
 	}
+}
+
+// Start replicas at different points in the owner index so frequent restarts
+// do not keep revisiting the first page. The normal scan wraps at the end.
+func initialFinishCursor() sessionstore.FinishCursor {
+	const alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	var prefix [5]byte
+	rand.Read(prefix[:])
+	for i := range prefix {
+		prefix[i] = alphabet[int(prefix[i])%len(alphabet)]
+	}
+	return sessionstore.FinishCursor{UID: string(prefix[:])}
+}
+
+// Take the same subject lock and privacy checks as ordinary publication.
+func (s *sessionRuntime) repairFinishes(ctx context.Context) error {
+	targets, next, err := s.store.FinishPage(ctx, s.finishCursor)
+	if err != nil {
+		return err
+	}
+	s.finishCursor = next
+	var passErr error
+	for _, target := range targets {
+		work, cancel := context.WithTimeout(ctx, 4*time.Second)
+		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
+			if err := scope.TrySubject(work, "session.publish", target.ID); err != nil {
+				return err
+			}
+			refused, err := s.privacy.PublicationRefused(work, target.UID, target.ID)
+			if err != nil || refused {
+				return err
+			}
+			return s.store.RepairFinish(work, scope.Admitting(), target.ID, s.records.writer)
+		})
+		cancel()
+		if !errors.Is(err, queue.ErrDeferred) && !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) && !errors.Is(err, session.ErrRetained) {
+			passErr = errors.Join(passErr, err)
+		}
+	}
+	return passErr
 }
