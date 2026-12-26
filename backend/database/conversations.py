@@ -1077,6 +1077,12 @@ def _delete_conversation_search_index(uid: str, conversation_id: str) -> None:
 # *****************************
 
 
+def keep_task_lists(structured: dict[str, Any], existing: dict[str, Any]) -> None:
+    """Notes written again beside a deletion: the owner's tasks and events stay as they are stored."""
+    stored = existing.get('structured') or {}
+    structured.update({key: stored.get(key) or [] for key in ('action_items', 'events')})
+
+
 def _reapply_current_manual_assignments(uid: str, write_data: dict, existing: dict) -> None:
     """A processor owns content, never the receipt read in its commit transaction."""
     write_data.pop('manual_speaker_assignments', None)
@@ -2475,6 +2481,12 @@ def persist_processing_result_with_lifecycle(
         if late.get('keep_tasks') and isinstance(write_data.get('structured'), dict):
             # The notes list the same tasks as before, because the rebuild makes no rows for new ones.
             write_data['structured']['action_items'] = (existing.get('structured') or {}).get('action_items') or []
+        if (
+            existing.get(v3_policy.REWRITE_WAS_QUIET) is not None
+            and write_data.get('v3_quiet_repair') is not False
+            and isinstance(write_data.get('structured'), dict)
+        ):
+            keep_task_lists(write_data['structured'], existing)
         if late.get('quiet'):
             write_data['go_late_quiet'] = True  # Read by the summary-ready push.
 

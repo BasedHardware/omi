@@ -14,7 +14,7 @@ MEMBERS = [{'id': 'current', 'started_at': FROZEN_NOW, 'finished_at': FROZEN_LAT
 
 
 def entries():
-    budget = lambda: (ReadBudget(10**30), 'fixed 48-read allowance and deadline affect RPC/window only')
+    budget = lambda: (ReadBudget(10**30), 'fixed read allowance and deadline affect RPC/window only')
     return [
         DriverEntry(PREFIX + 'calendar', base={'uid': SHAPE_UID, 'members': MEMBERS}, neutrals={'budget': budget()}),
         DriverEntry(
@@ -31,7 +31,10 @@ def entries():
                 'prior_rows': [{'conversation_id': 'prior'}],
             },
             domains={'member_ids': [[], ['current'], [f'member-{i}' for i in range(65)]]},
-            neutrals={'budget': budget()},
+            neutrals={
+                'budget': budget(),
+                'withheld': (['current'], 'filters returned rows; no query reads it'),
+            },
         ),
         CoveredByEntry(
             PREFIX + '_query',

@@ -93,6 +93,7 @@ def deleted_ids(
     client=None,
     budget=None,
     batch_get: bool = False,
+    group_small_batches: bool = False,
     read_deadline=None,
     timeout_limit: float = 2.0,
 ) -> set[str]:
@@ -118,7 +119,7 @@ def deleted_ids(
     probe = not batch_get and len(keys) >= 10 and (budget is None or budget.remaining_documents > len(keys))
     # For a full Home page with historical deletions, point misses would
     # double billed reads. Query document IDs in groups of at most 30.
-    grouped = not batch_get and budget is not None and len(keys) >= 10
+    grouped = not batch_get and budget is not None and len(keys) >= (2 if group_small_batches else 10)
     large_page_budget = budget if budget is not None and budget.large_conversation_page else None
     if large_page_budget is not None and large_page_budget.remaining_seconds <= BATCH_READ_SECONDS:
         probe = False

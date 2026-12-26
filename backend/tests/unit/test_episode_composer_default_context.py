@@ -16,7 +16,7 @@ from google.cloud.firestore_v1 import Client, DocumentReference, DocumentSnapsho
 from utils import encryption
 from utils.summary_context import composer_default_context as context
 from utils.summary_context import composer_default_context_io as sources
-from utils.summary_context import composer_context_budget
+from utils.summary_context import composer_context, composer_context_budget
 from utils import executors
 
 UID = 'synthetic-owner'
@@ -96,8 +96,16 @@ def store():
             selected = projected
         return iter(snapshot(key, data) for key, data in selected[: query._limit])
 
-    with patch.object(DocumentReference, 'get', autospec=True, side_effect=get), patch.object(
-        Query, 'stream', autospec=True, side_effect=stream
+    def get_all(_client, references, field_paths=None, transaction=None, retry=None, timeout=None):
+        assert timeout and timeout <= 8
+        assert retry is None
+        calls.extend(('batch', ref.path) for ref in references)
+        return iter([snapshot(ref.path, rows.get(ref.path)) for ref in references])
+
+    with (
+        patch.object(DocumentReference, 'get', autospec=True, side_effect=get),
+        patch.object(Query, 'stream', autospec=True, side_effect=stream),
+        patch.object(Client, 'get_all', autospec=True, side_effect=get_all),
     ):
         yield client, rows, calls
 
@@ -329,7 +337,7 @@ def test_prior_uses_manual_overrides_and_never_fetches_transcript_pointer(store)
     }
     result = sources.prior(UID, MEMBERS, ['p1'], budget(), firestore_client=client)
     assert len(result) == 1 and result[0]['conversation_id'] == 'prior'
-    assert all(kind == 'query' for kind, _ in calls)
+    assert [kind for kind, _ in calls] == ['query', 'batch']
 
 
 def test_unrelated_closed_and_deleted_actions_are_excluded(store):
@@ -392,7 +400,8 @@ def test_full_candidate_windows_stay_under_read_cap(store, monkeypatch):
     read_budget = budget()
     sections = context.collect(UID, members, read_budget, sources=sources)
     assert len(sections) == 4
-    assert read_budget.reads == context.MAX_READS == 48
+    assert read_budget.reads == 49 <= context.MAX_READS  # one of them asks for a deletion marker
+    read_budget.reads = context.MAX_READS
     with pytest.raises(RuntimeError, match='read cap'):
         read_budget.reserve(1)
 
@@ -500,7 +509,7 @@ def test_memory_keeps_full_budget_and_defaults_use_only_remaining_time(store, mo
 
     def people(uid, ids, budget, *, firestore_client=None):
         assert deadlines and budget.deadline == deadlines[0]
-        assert budget.reads == 0 and budget.maximum == 48
+        assert budget.reads == 0 and budget.maximum == context.MAX_READS
         return original_people(uid, ids, budget, firestore_client=firestore_client)
 
     def memory(deadline):
@@ -570,3 +579,49 @@ def test_prior_deadline_reserves_actions_time(monkeypatch):
     sections = context.collect(UID, MEMBERS, context.ReadBudget(time.monotonic() + 2), sources=fake)
     assert 0.9 <= seen[0] <= 1.0
     assert context.HEADINGS[3] in sections
+
+
+def test_a_deleted_conversation_gives_no_title_task_or_loop_while_its_row_still_exists(store):
+    client, rows, _ = store
+    populate(rows)
+    prior = sources.prior(UID, MEMBERS, ['p1'], budget(), firestore_client=client)
+    assert [row['title'] for row in prior] == ['Garden design']
+    assert len(sources.actions(UID, ['p1'], [], prior, budget(), firestore_client=client)) == 2
+    rows[path('deleted_conversations', 'previous')] = {'conversation_id': 'previous'}
+    assert sources.prior(UID, MEMBERS, ['p1'], budget(), firestore_client=client) == []
+    assert sources.actions(UID, ['p1'], [], prior, budget(), firestore_client=client) == []
+
+
+def test_a_marker_that_cannot_be_read_counts_as_deleted(store):
+    client, rows, _ = store
+    populate(rows)
+    with patch.object(Client, 'get_all', side_effect=RuntimeError):
+        with pytest.raises(RuntimeError):
+            sources.prior(UID, MEMBERS, ['p1'], budget(), firestore_client=client)
+    with patch.object(Client, 'get_all', return_value=iter([])):
+        assert sources.prior(UID, MEMBERS, ['p1'], budget(), firestore_client=client) == []
+
+
+def test_a_conversation_beyond_the_check_counts_as_deleted(store):
+    client, _, _ = store
+    ids = {f'c{number:02}' for number in range(26)}
+    assert sources._deleted(UID, ids, budget(), client) == {'c24', 'c25'}
+
+
+def test_notes_written_again_get_nothing_taken_from_the_same_conversation(store, monkeypatch):
+    client, rows, _ = store
+    populate(rows)
+    rows[path('action_items', 'own')] = {
+        'completed': False,
+        'conversation_id': 'current',
+        'description': 'A task from a line that is gone',
+        'created_at': AT,
+    }
+    monkeypatch.setattr(
+        sources, 'get_firestore_client', create_autospec(sources.get_firestore_client, return_value=client)
+    )
+    seen = context.render(context.collect(UID, MEMBERS, budget(), sources=sources))
+    assert 'a line that is gone' in seen
+    again = [{**MEMBERS[0], composer_context.OWN_BACKGROUND_WITHHELD: True}]
+    seen = context.render(context.collect(UID, again, budget(), sources=sources))
+    assert 'a line that is gone' not in seen and 'Send the plan to Avery' in seen

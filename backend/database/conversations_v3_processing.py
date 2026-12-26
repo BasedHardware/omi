@@ -31,6 +31,7 @@ from database.conversation_effect_fence import (
     require_conversation_not_tombstoned,
 )
 from database.conversation_processing_result import cleared_native_visibility
+from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
@@ -211,7 +212,18 @@ def admit_native_summary(uid, cid, token, revision, *, firestore_client=None):
     return result
 
 
-def store_summary(uid, cid, token, revision, structured, covers, *, live_input=None, firestore_client=None):
+def _same_summary_input(before: dict, current: dict) -> bool:
+    """A rewrite can change the ciphertext without changing the transcript."""
+    missing = object()
+    return all(
+        before.get(key, missing) == current.get(key, missing)
+        for key in ('transcript_segments', 'sync_content_revision', 'v3_clean_of_deletions')
+    )
+
+
+def store_summary(
+    uid, cid, token, revision, structured, covers, *, summary_input=None, live_input=None, firestore_client=None
+):
     client = firestore_client or store.get_firestore_client()
     ref, held = store.user_conversations(client, uid).document(cid), leases.lease_ref(client, uid, 'summary-' + cid)
     live_cache = None
@@ -268,15 +280,37 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
             return False
         if snapshot.update_time != revision:
-            raise Conflict('summary_source_changed')
+            if summary_input is None:
+                raise Conflict('summary_source_changed')
+            decoded = store.decode_row(uid, snapshot)
+            if decoded is None or not _same_summary_input(summary_input, decoded):
+                raise Conflict('summary_source_changed')
         end_repair = conversations.end_record_repair(uid, current)
         if end_repair is None:
             raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
+        # The owner can edit these lists while notes are being generated, including clearing the last item.
+        stored = current.get('structured') or {}
+        original = (summary_input or {}).get('structured') or {}
+        # Accepting a task adds its link without advancing the list's edit revision.
+        if (
+            current.get(ACTION_ITEMS_EDIT_REVISION)
+            or (summary_input is not None and stored.get('action_items') != original.get('action_items'))
+            or any(isinstance(item, dict) and item.get('target_task_id') for item in stored.get('action_items') or [])
+        ):
+            patch['structured']['action_items'] = stored.get('action_items', [])
+        if (
+            current.get(EVENTS_EDIT_REVISION)
+            or conversations.has_created_calendar_events(stored)
+            or (summary_input is not None and stored.get('events') != original.get('events'))
+        ):
+            patch['structured']['events'] = stored.get('events', [])
         if current.get('user_overview'):
             # The user's own summary stands alone: shared pages show sections first.
             patch['structured'].update(overview=current['user_overview'], sections=[])
+        if current.get(policy.REWRITE_WAS_QUIET) is not None:
+            conversations.keep_task_lists(patch['structured'], current)
         if current.get('title_locked'):
             # A stale or compound locked title may take the first settling notes title (retitle.polishes).
             patch['structured']['title'] = quality_levers.synthesized_title(
@@ -286,6 +320,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
                 overview=patch['structured'].get('overview') or '',
             )
             patch['structured']['emoji'] = (current.get('structured') or {}).get('emoji', '')
+        if owner_title := conversations.effective_user_title(current.get('user_title')):
+            patch['structured']['title'] = owner_title
         # The scoped reconcile may time out while its outline is still running.
         # A successful scoped reconcile can also have locked the card before notes are written.
         # Finish either explicit Open path here while retaining any other owed processing.
@@ -365,6 +401,11 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
 
 
 PROCESS_DECLINE_BACKOFF = timedelta(minutes=15)
+
+
+def _notes_void(row, revision) -> bool:
+    """A deletion took the notes of this pass away. The transcript alone does not show that: it can be the same."""
+    return int(row.get(policy.NOTES_VOID_BEFORE) or 0) > int(revision or 0)
 
 
 def settle_processing(
@@ -449,6 +490,8 @@ def settle_processing(
         if not skipped and not row.get('deleted') and not permits_native_source(tx, client, uid, row, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         absorbed_landing = False
+        if (not skipped or content_hash) and not row.get('deleted') and _notes_void(row, revision):
+            raise Conflict('processing_source_changed')
         if (not skipped or content_hash) and not row.get('deleted') and row.get('sync_content_revision') != revision:
             decoded = store.decode_row(uid, snapshot)
             if not content_hash or processing_hash(decoded) != content_hash:
@@ -456,6 +499,7 @@ def settle_processing(
                     raise Conflict('processing_source_changed')
                 absorbed_landing = True
         written = bool(notes and not skipped and not row.get('deleted'))
+        rewrite = row.get(policy.REWRITE_WAS_QUIET) is not None
         armed = written and policy.created_eligible(
             {**row, 'v3_notes_written': True, 'v3_process_failed': False, 'v3_process_pending': False}
         )
@@ -519,7 +563,13 @@ def settle_processing(
                     else {}
                 ),
                 # A quiet repair writes only notes. Its memories come from their own stage, which sends nothing.
-                **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') else {}),
+                **(memory_patch(content_hash) if written and row.get('v3_quiet_repair') and not rewrite else {}),
+                # Notes written again beside a deletion leave memories as they are, and end the quiet with themselves.
+                **(
+                    {'v3_quiet_repair': row[policy.REWRITE_WAS_QUIET], policy.REWRITE_WAS_QUIET: firestore.DELETE_FIELD}
+                    if rewrite and not skipped and not row.get('deleted')
+                    else {}
+                ),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
                 **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
@@ -708,6 +758,8 @@ def claim_created(uid, cid, *, firestore_client=None):
         row = snapshot.to_dict() or {}
         if not snapshot.exists or not python_owns_finalization(row) or not row.get('v3_created_pending'):
             return None
+        if row.get(policy.REWRITE_WAS_QUIET) is not None:
+            return None  # Still owed once the notes beside a deletion are written again.
         now = datetime.now(timezone.utc)
         if not policy.created_eligible(row):
             tx.update(ref, {'v3_created_pending': False, 'v3_created_claim_until': None})
@@ -1238,6 +1290,8 @@ def fail_processing(uid, cid, token, revision, *, content_hash=None, retryable=T
             return False
         if not permits_native_source(tx, client, uid, row, repairs=repairs):
             return _STALE_NATIVE_SOURCE
+        if _notes_void(row, revision):
+            raise Conflict('processing_source_changed')
         if row.get('sync_content_revision') != revision:
             if not content_hash or processing_hash(store.decode_row(uid, snapshot)) != content_hash:
                 raise Conflict('processing_source_changed')

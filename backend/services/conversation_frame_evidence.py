@@ -86,6 +86,11 @@ def delete_conversation_and_frame_evidence(
             continue
         frame_requests_db.acknowledge_conversation_frame_deletion(uid, conversation_id, storage_id)
     frame_requests_db.delete_frame_requests_for_conversation(uid, conversation_id)
+    if conversation.get('v3_derived') or conversation.get('recording_pieces'):
+        # Everything of it is erased: the conversations beside it may write their notes.
+        from database.conversations_v3_beside_deletion import wake_neighbours
+
+        wake_neighbours(uid, [conversation_id])
 
 
 __all__ = ["delete_conversation_and_frame_evidence", "read_conversation_frame"]

@@ -18,6 +18,8 @@ from config.conversations_v3 import (
     sitdown_at_default_enabled,
     surgical_cohesion_enabled,
 )
+from database import conversations_v3_unread_lines as unread_lines
+from database.conversation_disclosure import UNREAD
 from utils.conversations import quality_text
 from utils.conversations.v3 import pending_hold, policy, receipt_copy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
@@ -516,6 +518,7 @@ def stretches(
         origin = utc(row.get('started_at')) or utc(row.get('recorded_start'))
         if origin is None:
             continue
+        unread = unread_lines.matcher(row)
         for segment in row.get('transcript_segments') or []:
             text = str(segment.get('text') or '').strip()
             if not text:
@@ -557,7 +560,10 @@ def stretches(
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
             if dedupe_sync_repeats and not independent_copy and sync_repeats.covers(segment, row):
                 covering.append((start, end, text))
-            if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
+            deleted = [*(row.get('deleted_spans') or ()), *(row.get(UNREAD) or ())]
+            if any(start < utc(span['end']) and end > utc(span['start']) for span in deleted) or unread(
+                segment, start, end
+            ):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}

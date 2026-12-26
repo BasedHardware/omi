@@ -3015,7 +3015,9 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         **memory_args,
         **end_request,
     )
-    if notes and row.get('v3_quiet_repair'):  # The settle above armed its memories. A lost wake is redriven.
+    if (
+        notes and row.get('v3_quiet_repair') and row.get(policy.REWRITE_WAS_QUIET) is None
+    ):  # The settle above armed its memories. A lost wake is redriven.
         try:
             enqueue_memory(uid)
         except Exception as error:

@@ -17,6 +17,13 @@ from utils.summary_quality import content_units
 ROTATION_PAUSE_SECONDS = 1.5
 LIVE_SUMMARY_FIELD = 'v3_live_summary'
 LIVE_TITLE_STATE = 'v3_live_title_state'
+# The deletions whose erasure the notes of the conversation beside them wait for (conversations_v3_beside_deletion).
+NOTES_AFTER_ERASURE = 'v3_notes_after_erasure'
+# These notes replace earlier ones after such a deletion: a ``v3_quiet_repair`` that ends with the settle. Holds the
+# value ``v3_quiet_repair`` had before.
+REWRITE_WAS_QUIET = 'v3_rewrite_was_quiet'
+# The revision at which such a deletion took the notes away. A pass that read an older one can neither settle nor fail.
+NOTES_VOID_BEFORE = 'v3_notes_void_before'
 # Reliability experiment end_open_conversation: True on a user-ended conversation the builder wrote from
 # its End's live words alone (utils/conversations/v3/end_record.py), until its first stored speech lands.
 END_RECORD = 'v3_end_record'
@@ -450,5 +457,7 @@ def awaiting_end_transcript(row):
 
 
 def processing_due(row, now):
+    if row.get(NOTES_AFTER_ERASURE):
+        return False
     retry_at = row.get('v3_process_retry_after')
     return not isinstance(retry_at, datetime) or retry_at <= now

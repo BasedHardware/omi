@@ -37,7 +37,7 @@ def fresh(row):
 
 
 def summary_eligible(row):
-    if is_pre_pairing_quarantined(row) or policy.awaiting_end_transcript(row):
+    if is_pre_pairing_quarantined(row) or policy.awaiting_end_transcript(row) or row.get(policy.NOTES_AFTER_ERASURE):
         return False
     if row.get('processing_tier') == 'historical':
         # Historical rows summarize only through POST .../summary/open (its caps and gates).
@@ -339,7 +339,7 @@ async def stream(
             snapshot.update_time,
             structured,
             row.get('finished_at'),
-            **({'live_input': row} if live else {}),
+            **({'live_input': row} if live else {'summary_input': row}),
         )
         if live and not live_recap_enabled(uid):
             _record(observation, 'cohort_revoked')

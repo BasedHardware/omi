@@ -143,6 +143,10 @@
     "policy": "storage",
     "reason": "Transaction-fenced builder, summary and recording claims; all data is owner scoped."
   },
+  "backend/database/conversations_v3_beside_deletion.py:collection": {
+    "policy": "storage",
+    "reason": "After a deletion: one owner's conversations named by its marker, each in its own transaction, to let their notes start. No row or text is returned to a client."
+  },
   "backend/database/conversations_v3_context.py:collection": {
     "policy": "conversations",
     "reason": "Owner-scoped bounded title projection excludes recordings, hidden, deleted, locked and absorbed rows before decoding."

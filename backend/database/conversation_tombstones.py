@@ -476,11 +476,12 @@ def record_deletion(
             post_window_job(db, uid, conversation_id),
         )
 
-    uncut = None
+    uncut = beside = None
     row = {} if expected_exists or deferred is not None else conversation_ref.get().to_dict() or {}
     if expected_exists or deferred is not None or _is_card(row):
 
         def body(transaction, write_recordings):
+            nonlocal beside
             row_snapshot = conversation_ref.get(transaction=transaction)
             row = row_snapshot.to_dict() or {}
             if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
@@ -496,8 +497,18 @@ def record_deletion(
             # The caller's gate keeps a hold out. A caller without one must not cut a held account.
             held = _is_card(row) and _held(transaction, db, uid)
             recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
+            if write_recordings and _is_card(row) and not held:
+                from database.conversations_v3_beside_deletion import read_deleted
+
+                beside = read_deleted(db, uid, row_snapshot, beside)
+                recordings = beside.marked(conversation_id, recordings)
+            else:
+                beside = None
+            unchecked = beside.unchecked() if beside is not None else {}
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                transaction.create(tombstone_ref, {**_tombstone_payload(conversation_id, row), **unchecked})
+            elif unchecked:
+                transaction.update(tombstone_ref, unchecked)
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
             for reference, fields in obligations:
@@ -507,6 +518,10 @@ def record_deletion(
             _write_recordings(transaction, db, recordings)
 
         uncut = _commit_delete(db, body, path='delete')
+        if beside is not None:
+            from database.conversations_v3_beside_deletion import clean_neighbours
+
+            clean_neighbours(db, uid, conversation_id, beside)
     else:
         tombstone_payload = _tombstone_payload(conversation_id, row)
         if row.get(GO_SESSION_BINDING) or not kept_by_merge and workerd_url():

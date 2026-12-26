@@ -68,6 +68,21 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
             _assert_storable(item)
 
 
+# conversations_v3_beside_deletion: the notes of the conversations beside a deleted one, without their transcript.
+_BESIDE_DELETION_FIELDS = [
+    'started_at',
+    'finished_at',
+    'deleted',
+    'structured',
+    'user_title',
+    'user_overview',
+    'apps_results',
+    'plugins_results',
+    'live_summary',
+    'v3_live_summary',
+    'open_loop_extractions',
+    'open_loop_extractions_compressed',
+]
 _STT_DISPATCH_FIELDS = [
     'wipe_status',
     'deleted',
@@ -235,6 +250,9 @@ class StrictFirestoreDocument:
                 ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
+                ['claims', 'v3_beside_deleted_spans'],
+                ['v3_notes_beside'],
+                ['v3_beside_unchecked'],
                 ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
                 [
                     'v3_process_pending',
@@ -379,6 +397,7 @@ class StrictFirestoreDocument:
                     'structured',
                 ],
                 ['started_at', 'finished_at', 'discarded', 'deleted', 'sync_merged_into'],
+                _BESIDE_DELETION_FIELDS,
                 [
                     'started_at',
                     'finished_at',
@@ -422,13 +441,22 @@ class StrictFirestoreDocument:
                     "are supported"
                 )
             data = _field_mask(data, field_paths)
-        return StrictFirestoreSnapshot(data)
+        snapshot = StrictFirestoreSnapshot(data)
+        snapshot.reference = self
+        return snapshot
 
     def create(self, data: dict[str, Any]) -> None:
         _assert_storable(data)
         if self.path in self._database.rows:
             raise RuntimeError('document already exists')
         self._database.rows[self.path] = deepcopy(data)
+
+    def update(self, patch: dict[str, Any]) -> None:
+        """Whole top-level fields of an existing document."""
+        _assert_storable(patch)
+        if self.path not in self._database.rows:
+            raise RuntimeError('missing row')
+        self._database.rows[self.path].update(deepcopy(patch))
 
     def delete(self, *args: Any, **kwargs: Any) -> None:
         raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
@@ -841,6 +869,7 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
+            _BESIDE_DELETION_FIELDS,
             ['id'],
             _CUT_FIELDS,
         ):

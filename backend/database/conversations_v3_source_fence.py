@@ -2,6 +2,7 @@
 
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.refactor_modes import default_on
+from database.conversation_disclosure import UNREAD, UNREAD_LINES
 from utils.conversations.v3 import planner, policy
 from utils.conversations.v3.outline import device_sync_landing
 
@@ -13,6 +14,9 @@ SOURCE_FENCE_FIELDS = (
     'deleted',
     'discarded',
     'deleted_spans',
+    # A pass that read the lines before a deletion marked them must not store them.
+    UNREAD,
+    UNREAD_LINES,
     'sync_merged_into',
     'data_protection_level',
     'processing_tier',

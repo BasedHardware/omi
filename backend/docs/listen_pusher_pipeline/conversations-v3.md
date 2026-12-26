@@ -10,6 +10,7 @@ Python `FIRESTORE_READ_LEVERS` default to 100. Use 0 to revert. Only when `conve
 Exports omit deleted spans, require claims for pending sources and set `export_complete: false` for unknown bounds. [Rules](changes/2026-12-23-interval-disclosure.md).
 Installed apps read only what an owner kept of a recording. [Rules](changes/2026-12-24-app-reads-deleted-pieces.md).
 A card's delete mark commits with `deleted_spans` on its recordings, or with `send_blocked_spans` while its erasure waits. [Rules](changes/2026-12-24-card-delete-one-commit.md).
+After that commit each living card beside the deleted one is looked at once: lines in deleted time go, and a title and summary that hold its words are written again. [Rules](changes/2026-12-25-neighbour-keeps-title.md).
 
 ## Correcting an early title from the first notes
 

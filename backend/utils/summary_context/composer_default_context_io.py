@@ -10,7 +10,7 @@ import json
 import re
 import zlib
 from datetime import timedelta
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 
 from google.cloud.firestore_v1 import FieldFilter
 
@@ -40,6 +40,20 @@ def _get(ref: Any, budget: ReadBudget) -> dict[str, Any]:
     doc = ref.get(timeout=budget.reserve(1), retry=None)
     budget.check()
     return {**(doc.to_dict() or {}), 'id': doc.id} if doc.exists else {}
+
+
+def _deleted(uid: str, ids: set[str], budget: ReadBudget, firestore_client: Any = None) -> set[str]:
+    """Those of ``ids`` with a deletion marker, whose row can outlive it. More than 24 are too many to check."""
+    known = sorted(cid for cid in ids if safe_id(cid))
+    if not known:
+        return set()
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    checked = known[:24]
+    refs = [_root(uid, client).collection('deleted_conversations').document(cid) for cid in checked]
+    found = client.get_all(refs, field_paths=['id'], retry=None, timeout=budget.reserve(len(refs)))
+    clear = {doc.id for doc in found if not doc.exists}
+    budget.check()
+    return set(known) - clear
 
 
 def _json(value: Any, uid: str, compressed: bool = False) -> Any:
@@ -196,9 +210,8 @@ def prior(
                 'existing_summary': text(structured.get('overview'), 700),
             }
         )
-        if len(result) == 2:
-            break
-    return result
+    gone = _deleted(uid, {row['conversation_id'] for row in result}, budget, firestore_client)
+    return [row for row in result if row['conversation_id'] not in gone][:2]
 
 
 def actions(
@@ -209,6 +222,7 @@ def actions(
     budget: ReadBudget,
     *,
     member_ids: Sequence[str] = (),
+    withheld: Collection[str] = (),
     firestore_client: Any = None,
 ) -> list[dict]:
     if not ids and not prior_rows and not member_ids:
@@ -226,8 +240,11 @@ def actions(
     }
     result = []
 
+    def sources(row) -> set[str]:
+        return {cid for cid in [*(row.get('source_conversation_ids') or []), row.get('conversation_id')] if cid}
+
     def related(row):
-        references = set(row.get('source_conversation_ids') or []) | {row.get('conversation_id')}
+        references = sources(row)
         bound_people = set(row.get('person_ids') or []) | {row.get('person_id'), row.get('assignee_person_id')}
         description = (text(row.get('description') or row.get('what'), 1500) + ' ' + text(row.get('who'))).casefold()
         return bool(
@@ -269,13 +286,12 @@ def actions(
             and row.get('status') not in {'completed', 'cancelled', 'done'}
             and related(row)
         ):
-            result.append(
-                {
-                    'source': f'stored open action: action_items/{row["id"]}',
-                    'description': text(row.get('description'), 240),
-                    'due': text(row.get('due_at'), 60),
-                }
-            )
+            found = {
+                'source': f'stored open action: action_items/{row["id"]}',
+                'description': text(row.get('description'), 240),
+                'due': text(row.get('due_at'), 60),
+            }
+            result.append((sources(row), found))
     for raw in _query(
         root.collection('open_loops')
         .where(filter=FieldFilter('status', 'in', sorted(OPEN_STATUSES)))
@@ -285,12 +301,14 @@ def actions(
     ):
         row = _json(raw.get('data'), uid, bool(raw.get('data_compressed')))
         if isinstance(row, Mapping) and live(raw) and live(row) and row.get('status') in OPEN_STATUSES and related(row):
-            result.append(
-                {
-                    'source': f'stored open loop: open_loops/{raw["id"]}',
-                    'description': text(row.get('what'), 240),
-                    'who': text(row.get('who'), 100),
-                    'due': text(row.get('by_when'), 60),
-                }
-            )
-    return result[:6]
+            found = {
+                'source': f'stored open loop: open_loops/{raw["id"]}',
+                'description': text(row.get('what'), 240),
+                'who': text(row.get('who'), 100),
+                'due': text(row.get('by_when'), 60),
+            }
+            result.append((sources(row), found))
+    result = [(linked, found) for linked, found in result if linked.isdisjoint(withheld)]
+    named = {cid for linked, _ in result for cid in linked}
+    gone = _deleted(uid, named, budget, firestore_client)
+    return [found for linked, found in result if linked.isdisjoint(gone)][:6]

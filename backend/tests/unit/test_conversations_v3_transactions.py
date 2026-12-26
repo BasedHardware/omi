@@ -1536,9 +1536,9 @@ async def test_summary_holder_stores_before_releasing_lease_and_detail_sees_resu
     )
     original = writers.store_summary
 
-    def persist(*args):
+    def persist(*args, **kwargs):
         assert leases.acquire('synthetic', 'summary-c', firestore_client=strict) is None
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(writers, 'store_summary', persist)
     token = await summary.prepare('synthetic', row)
@@ -1547,6 +1547,15 @@ async def test_summary_holder_stores_before_releasing_lease_and_detail_sees_resu
     assert strict.rows[cid]['structured']['sections'][0]['body_markdown'] == 'Full notes.'
     assert strict.rows[cid]['summary_covers_through'] == AT
     assert leases.acquire('synthetic', 'summary-c', firestore_client=strict) is not None
+
+
+@pytest.mark.parametrize('field', ['transcript_segments', 'sync_content_revision', 'v3_clean_of_deletions'])
+def test_summary_input_compares_missing_fields_by_presence(field):
+    assert writers._same_summary_input({}, {})
+    assert writers._same_summary_input({field: 1}, {field: 1, 'updated_at': AT})
+    assert not writers._same_summary_input({field: 1}, {field: 2})
+    assert not writers._same_summary_input({}, {field: None})
+    assert not writers._same_summary_input({field: None}, {})
 
 
 def test_on_open_projection_keeps_background_pending_obligation(strict):
@@ -1780,6 +1789,102 @@ def test_full_builder_prunes_stale_provisional_lease_ids(strict):
     store.commit_projection('synthetic', token, {}, existing, [new], [], firestore_client=strict)
     assert strict.rows[L]['unlocked_ids'] == ['new']
     assert strict.rows[live]['v3_unlocked']
+
+
+@pytest.mark.parametrize(
+    'field, revision, kept',
+    [
+        ('action_items', 'user_action_items_revision', [{'description': 'Edited'}]),
+        ('events', 'user_events_revision', []),
+        ('events', None, [{'created': True}]),
+    ],
+)
+def test_summary_refresh_preserves_owner_lists(strict, monkeypatch, field, revision, kept):
+    card = R[:-1] + ('card',)
+    before = {'id': 'card', 'status': 'processing', 'v3_derived': True, 'transcript_segments': [{'text': 'same'}]}
+    strict.rows[card] = {**before, 'structured': {field: kept}}
+    if revision:
+        strict.rows[card][revision] = 'edited'
+    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
+    token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    writers.store_summary(
+        'synthetic',
+        'card',
+        token,
+        'earlier',
+        {'title': 'New notes', field: [{'description': 'Generated'}]},
+        AT,
+        summary_input=before,
+        firestore_client=strict,
+    )
+    assert strict.rows[card]['structured'][field] == kept
+    assert strict.rows[card]['structured']['title'] == 'New notes'
+
+
+def test_owner_ticks_a_task_and_renames_the_conversation_during_summary(strict, monkeypatch):
+    card = R[:-1] + ('card',)
+    before = {
+        'id': 'card',
+        'status': 'processing',
+        'v3_derived': True,
+        'transcript_segments': [{'text': 'same'}],
+        'structured': {'title': 'Original', 'action_items': [{'description': 'Check', 'completed': False}]},
+    }
+    strict.rows[card] = deepcopy(before)
+    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
+    monkeypatch.setattr(writers.conversations, 'db', strict)
+    monkeypatch.setattr(writers.conversations, 'invalidate_people_stats_cache', lambda uid: None)
+    monkeypatch.setattr(writers.conversations, '_sync_conversation_search_index', lambda uid, cid: None)
+    token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    assert writers.conversations.set_task_completion_on_action_items('synthetic', 'card', 'task', 'Check', True)
+    strict.rows[card]['structured']['title'] = strict.rows[card]['user_title'] = 'Renamed'
+    writers.store_summary(
+        'synthetic',
+        'card',
+        token,
+        'earlier',
+        {**before['structured'], 'overview': 'New notes'},
+        AT,
+        summary_input=before,
+        firestore_client=strict,
+    )
+    saved = strict.rows[card]['structured']
+    assert saved['action_items'][0]['completed'] is True
+    assert saved['title'] == 'Renamed'
+    assert saved['overview'] == 'New notes'
+
+
+def test_summary_refresh_keeps_a_task_accepted_during_generation(strict, monkeypatch):
+    from database.summary_task_links import read_summary_task_row
+    from models.candidate import SummaryTaskReference
+
+    card = R[:-1] + ('card',)
+    before = {
+        'id': 'card',
+        'status': 'processing',
+        'v3_derived': True,
+        'user_title': '  ',
+        'structured': {'action_items': [{'description': 'Check', 'completed': False}]},
+    }
+    strict.rows[card] = deepcopy(before)
+    monkeypatch.setattr(store, 'decode_row', lambda uid, snap: snap.to_dict())
+    token = leases.acquire('synthetic', 'summary-card', firestore_client=strict)
+    selected = SummaryTaskReference(conversation_id='card', action_item_index=0, expected_description='Check')
+    tx = strict.transaction()
+    accepted = read_summary_task_row('synthetic', selected, transaction=tx, firestore_client=strict)
+    tx.update(accepted.reference, accepted.linked_patch('task-1'))
+    writers.store_summary(
+        'synthetic',
+        'card',
+        token,
+        'earlier',
+        {**before['structured'], 'title': 'New title'},
+        AT,
+        summary_input=before,
+        firestore_client=strict,
+    )
+    assert strict.rows[card]['structured']['title'] == 'New title'
+    assert read_summary_task_row('synthetic', selected, firestore_client=strict).item.target_task_id == 'task-1'
 
 
 @pytest.mark.parametrize('wipe_status', ['cancelled', 'billing_failed', 'pending'])

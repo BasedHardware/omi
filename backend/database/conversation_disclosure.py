@@ -13,6 +13,17 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 # The title of the row a Finish without speech leaves (utils/conversations/v3/silent_finish.py).
 NO_SPEECH_TITLE = 'No speech detected'
+# On a conversation: the deletions whose words are proven to be in none of its text (conversations_v3_beside_deletion).
+CLEAN_OF = 'v3_clean_of_deletions'
+# On another recording of that conversation: what it heard in the deleted time. No builder pass reads it again.
+UNREAD = 'v3_beside_deleted_spans'
+# On a recording: deleted lines inside time another conversation owns, which no deleted span covers
+# (conversations_v3_unread_lines).
+UNREAD_LINES = 'v3_deleted_lines'
+# On a deletion marker: the conversations whose notes wait until that deletion has erased everything.
+WAITING_NOTES = 'v3_notes_beside'
+# On a deletion marker: the conversations beside the deleted one still have to be looked at, all or those ``left``.
+UNCHECKED = 'v3_beside_unchecked'
 
 
 @dataclass(frozen=True)
