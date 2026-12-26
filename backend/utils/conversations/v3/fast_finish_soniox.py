@@ -10,7 +10,7 @@ Constraints it upholds:
 - Only where the pass's default route is Modulate and Soniox accepts the row's language as a hint
   (or there is none).
 - A pass's first Soniox failure moves the rest of that pass to the default provider, the failed
-  chunk's one retry included. A local refusal posts nothing.
+  chunk's one retry included. A spend gate refusal instead stops the pass.
 - The request ends with the pass's deadline. The caller keeps privacy, budget and the retry.
 """
 
@@ -40,6 +40,10 @@ for _outcome in OUTCOMES:
     REQUESTS.labels('soniox', _outcome)
 
 
+class AdmissionDeferred(Exception):
+    """The shared spend gate declined this pass. Leave transcription to batch."""
+
+
 def first(uid: str) -> bool:
     """Whether this owner's chunks go to Soniox first: a salted uid bucket below the percent."""
     try:
@@ -61,10 +65,18 @@ def _wav(pcm: bytes, sample_rate: int) -> bytes:
     return buffer.getvalue()
 
 
-def words(pcm: bytes, language: str | None, route, deadline: float, failed: threading.Event, sample_rate: int):
+def words(
+    pcm: bytes,
+    language: str | None,
+    route,
+    deadline: float,
+    failed: threading.Event,
+    deferred: threading.Event,
+    sample_rate: int,
+):
     """One chunk through Soniox's file API, or None when this chunk must use the default provider.
 
-    A local refusal sends nothing and answers None. Any other failure marks the pass (``failed``)
+    A route refusal answers None. A spend refusal raises AdmissionDeferred. Any other failure marks the pass (``failed``)
     and raises: the chunk's one retry, and every later chunk, use the default provider.
     """
     from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
@@ -86,8 +98,11 @@ def words(pcm: bytes, language: str | None, route, deadline: float, failed: thre
             retry_rate_limits=False,
             until=deadline,
             poll_seconds=POLL_SECONDS,
+            on_admission_refused=deferred.set,
         )
     except soniox_batch.SonioxBatchError as error:
+        if error.kind == 'admission_refused':
+            raise AdmissionDeferred() from error
         failed.set()
         REQUESTS.labels('soniox', error.kind if error.kind in OUTCOMES else 'error').inc()
         if error.kind == 'refused':
@@ -107,12 +122,22 @@ def words(pcm: bytes, language: str | None, route, deadline: float, failed: thre
 def first_then(default, route, deadline: float, sample_rate: int):
     """A pass's chunk call: Soniox until its first failure in this pass, then ``default(pcm, language)``."""
     failed = threading.Event()
+    deferred = threading.Event()
 
     def call(pcm: bytes, language: str | None):
+        if deferred.is_set():
+            raise AdmissionDeferred()
         if not failed.is_set():
-            result = words(pcm, language, route, deadline, failed, sample_rate)
+            try:
+                result = words(pcm, language, route, deadline, failed, deferred, sample_rate)
+            except AdmissionDeferred:
+                deferred.set()
+                raise
             if result is not None:
                 return result
+        # Another chunk may have hit the spend gate during this request.
+        if deferred.is_set():
+            raise AdmissionDeferred()
         if failed.is_set():
             with long_finish_metrics.fallback_scope():
                 return default(pcm, language)

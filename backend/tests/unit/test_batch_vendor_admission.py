@@ -226,3 +226,42 @@ async def test_soniox_create_retry_and_local_refusal(fleet, monkeypatch, refused
                 await call
                 assert creates == ['POST', 'POST']
                 assert int(fleet.shared.client.hget(gate.PREFIX + 'ledger', 'daily')) == 10000
+
+
+@pytest.mark.parametrize('stop', ['funds', 'slots', 'cap', None])
+def test_language_probe_has_its_own_modulate_ticket(fleet, monkeypatch, stop):
+    from unittest.mock import Mock
+    from utils.stt import batch_language as lid
+
+    monkeypatch.setenv('MODULATE_API_KEY', 'synthetic')
+    monkeypatch.setattr(fleet, 'allows', lambda service: (True, None))
+    monkeypatch.setattr(vh, '_admitted', lambda service: True)
+    monkeypatch.setattr(lid, 'breaker_allows', lambda endpoint: True)
+    monkeypatch.setattr(lid, 'probe_wav', lambda audio: (b'probe', 2.5))
+    post, burn, failure = Mock(), Mock(), Mock()
+    post.return_value.json.return_value = {'predicted_language_code': 'en', 'confidence': 0.99}
+    monkeypatch.setattr(lid.httpx.Client, 'post', post)
+    monkeypatch.setattr(lid, 'record_vendor_burn', burn)
+    monkeypatch.setattr(lid, 'note_provider_failure', failure)
+    client = fleet.shared.client
+    assert fleet.shared.reserve('modulate', 5, 0, None, None, token='stt') == vh.RESERVED
+    if stop == 'funds':
+        gate.feedback(client, 'modulate', funds=True)
+    elif stop == 'slots':
+        client.hset(gate.policy_key('modulate'), 'slots', 0)
+    elif stop == 'cap':
+        client.hset(gate.policy_key('modulate'), 'daily_micros', 5000)
+    outcomes = []
+    with gate.attempt('stt'):
+        lid.detect(b'audio', outcome_sink=outcomes)
+    assert float(client.get(gate.ticket_key('modulate', 'stt'))) == 5
+    assert int(client.hget(gate.PREFIX + 'ledger', 'daily')) == (5000 if stop else 7500)
+    failure.assert_not_called()
+    if stop:
+        assert outcomes == ['skipped']
+        post.assert_not_called()
+        burn.assert_not_called()
+    else:
+        assert outcomes == ['accepted']
+        post.assert_called_once()
+        burn.assert_called_once_with(lid.ENDPOINT_LID, 'ok', 2.5)
