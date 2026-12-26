@@ -303,6 +303,12 @@ def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_clien
         pass  # Gone already (an account wipe or another delete): nothing left to reconcile.
 
 
+def marked_by_merge(uid: str, conversation_id: str) -> bool:
+    """A merge removed this card with the one that had absorbed it. The owner did not delete it."""
+    mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
+    return bool((mark.to_dict() or {}).get('sync_merged_into'))
+
+
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:
     """Record an audio cleanup blocked by a hold after the conversation was deleted."""
     from database._client import get_firestore_client

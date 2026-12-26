@@ -35,6 +35,8 @@ from utils.conversations.v3.live import (
     FINISH_RECORDING_FIELD,
     FINISH_SOURCE_FIELDS,
 )
+from utils.batch_pipeline import go_usage
+from utils.executors import postprocess_executor
 from utils.batch_pipeline.empty_transcription import EMPTY_OUTCOMES
 from database.batch_pipeline_policy import load_stage_policy
 from database.batch_pipeline_delivered_share import delivery_stamp
@@ -957,10 +959,12 @@ class ProjectionStore:
         completion_upload = {}
         finish_resolution: list[tuple[str, str]] = []
         finish_receipt = committed_transaction = None
+        landed = False
 
         @track_queue_transaction(firestore.transactional)
         def commit(transaction):
-            nonlocal completion_accounting, finish_receipt, committed_transaction
+            nonlocal completion_accounting, finish_receipt, committed_transaction, landed
+            landed = False
             finish_receipt = committed_transaction = None
             finish_resolution.clear()
             coalescing_receipts.clear()
@@ -1539,6 +1543,7 @@ class ProjectionStore:
                 # written after this commit, is best-effort. Last in the transaction: the row was read above.
                 recording = self.client.collection('users').document(binding.owner_id).collection('conversations')
                 transaction.update(recording.document(cid), {capture_end.UNITS_LANDED_FIELD: sealed_at})
+                landed = True
             return result, True, captured_seconds
 
         with (
@@ -1547,6 +1552,12 @@ class ProjectionStore:
             else writing('usage_month_cache', binding.owner_id)
         ):
             result, changed, seconds = self.run(commit, policy=policy)
+        if landed:
+            # Only the committed seal can prove a repeat. Never wait for usage on the notes path.
+            try:
+                postprocess_executor.submit(go_usage.publish_quietly, binding.owner_id)
+            except Exception:
+                logger.warning('event=go_usage_publish outcome=submit_failed')
         if changed and completion_accounting.get('idle_seconds'):
             from utils.batch_pipeline.idle_metrics import observe_billing
 

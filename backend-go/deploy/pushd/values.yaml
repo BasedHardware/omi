@@ -91,3 +91,6 @@ resources:
   limits: {memory: 512Mi}
 # Pod affinity, rendered as given (SCA-5987: values-prod.yaml excludes us-central1-f).
 affinity: {}
+
+# Enable only with matching pinned Cloud Run and repair writer bindings.
+recordRepairHold: {enabled: false, revision: "", secretName: ""}

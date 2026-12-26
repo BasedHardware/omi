@@ -32,9 +32,13 @@ final class RuntimeOwnerAuthorizationAuthority: @unchecked Sendable {
   private var ownerID: String?
   private var revoked = false
   private var bootstrapped = false
+  /// Counts both edges of every transition. An owner read before an edge says
+  /// nothing about the owner after it.
+  private var transitionEdges: UInt64 = 0
 
   func beginTransition() {
     lock.withLock {
+      transitionEdges &+= 1
       generation &+= 1
       ownerID = nil
       revoked = true
@@ -44,14 +48,18 @@ final class RuntimeOwnerAuthorizationAuthority: @unchecked Sendable {
   func endTransition(ownerID: String?) {
     let normalized = Self.normalize(ownerID)
     lock.withLock {
+      transitionEdges &+= 1
       self.ownerID = normalized
       revoked = false
       bootstrapped = true
     }
   }
 
-  func capture(ownerID: String?, expectedOwnerID: String?) -> RuntimeOwnerAuthorizationSnapshot? {
-    let normalized = Self.normalize(ownerID)
+  func capture(
+    ownerID: @autoclosure () -> String?, expectedOwnerID: String?
+  ) -> RuntimeOwnerAuthorizationSnapshot? {
+    let edges = lock.withLock { transitionEdges }
+    let normalized = Self.normalize(ownerID())
     let normalizedExpectedOwnerID = Self.normalize(expectedOwnerID)
     return lock.withLock {
       if !bootstrapped {
@@ -61,7 +69,7 @@ final class RuntimeOwnerAuthorizationAuthority: @unchecked Sendable {
         self.ownerID = normalized
         bootstrapped = true
       } else if self.ownerID != normalized {
-        revokeUnexpectedOwnerMismatch()
+        if edges == transitionEdges { revokeUnexpectedOwnerMismatch() }
         return nil
       }
       guard let normalized, !revoked else { return nil }
@@ -73,13 +81,14 @@ final class RuntimeOwnerAuthorizationAuthority: @unchecked Sendable {
 
   func isCurrent(
     _ snapshot: RuntimeOwnerAuthorizationSnapshot,
-    ownerID: String?
+    ownerID: @autoclosure () -> String?
   ) -> Bool {
-    let normalized = Self.normalize(ownerID)
+    let edges = lock.withLock { transitionEdges }
+    let normalized = Self.normalize(ownerID())
     return lock.withLock {
       guard bootstrapped else { return false }
       guard self.ownerID == normalized else {
-        revokeUnexpectedOwnerMismatch()
+        if edges == transitionEdges { revokeUnexpectedOwnerMismatch() }
         return false
       }
       return !revoked
@@ -292,6 +301,9 @@ enum RuntimeOwnerIdentity {
       @escaping @Sendable (
         _ defaults: UserDefaults, _ previousOwner: String?
       ) -> String?,
+    quiesceCapture: @escaping @Sendable () async -> Void = {
+      await RuntimeOwnerIdentity.quiesceProductionCapture()
+    },
     quiesceVoice:
       @escaping @Sendable (
         _ previousOwner: String?, _ cleanupCapability: RuntimeOwnerTransitionCleanupCapability
@@ -355,11 +367,13 @@ enum RuntimeOwnerIdentity {
         } else {
           assertionFailure("Effective-owner cleanup capability was not installed")
         }
+        // The next owner becomes readable before its authorization opens: a read
+        // in between finds nothing to revoke, so the authorization stays open.
+        EffectiveOwnerAuthorizationRevocation.shared.end()
         RuntimeOwnerAuthorizationAuthority.shared.endTransition(
           ownerID: persistedOwnerId(
             defaults: defaultsReference.value,
             allowAutomationOverride: allowAutomationOverride))
-        EffectiveOwnerAuthorizationRevocation.shared.end()
       },
       quiescePreviousOwner: { previousOwner, _ in
         guard let cleanupCapability = cleanupCapabilitySlot.load(),
@@ -370,6 +384,9 @@ enum RuntimeOwnerIdentity {
           assertionFailure("Effective-owner cleanup capability was revoked before quiescence")
           return
         }
+        // Capture first, while the previous owner's database is still open: the
+        // stopped recording's last writes belong there.
+        await quiesceCapture()
         await quiesceVoice(previousOwner, cleanupCapability)
         guard let previousOwner else { return }
         if let revokeKernelOwner {
@@ -389,6 +406,15 @@ enum RuntimeOwnerIdentity {
       },
       retargetLocalStorage: retargetLocalStorage,
       ownerDidChange: ownerDidChange)
+  }
+
+  /// Every recording ends with the session it belongs to, whichever way the
+  /// effective owner changes.
+  @MainActor
+  private static func quiesceProductionCapture() async {
+    guard let appState = AppState.current else { return }
+    ProactiveAssistantsPlugin.shared.stopMonitoring(reason: .signOut)
+    await appState.quiesceCaptureForOwnerTransition()
   }
 
   /// Capture the current owner plus the authenticated-session generation.

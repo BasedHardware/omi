@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, Mock
 from google.api_core.exceptions import ServiceUnavailable
 import pytest
 
+from config.conversation_purge_switches import DELAYED_CEILING
 from config.record_wal_duplicate import MERGE_TARGET_FIELD
 from database import conversation_batch_purge_jobs, conversation_tombstones, session_audio_purge_jobs as jobs
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive
@@ -667,13 +668,15 @@ def test_twice_the_busiest_hour_drains_in_an_hour_and_every_other_kind_is_sent_f
     }
     late = [
         SimpleNamespace(id=f'late-{n}', to_dict=lambda n=n: {'uid': f'owner-{n}', 'post_window': True})
-        for n in range(50)
+        for n in range(DELAYED_CEILING)
     ]
 
-    def due(limit, collection=None, post_window=False):
-        return (late if post_window else waiting if collection == audio else others[collection])[:limit]
+    def due(limit, collection=None):
+        return (waiting if collection == audio else others[collection])[:limit]
 
     monkeypatch.setattr(conversation_batch_purge_jobs, 'due_jobs', due)
+    # Delayed runs go last, and never more than their ceiling.
+    monkeypatch.setattr(deletion_batch_purge, '_choose_delayed', lambda *_args: (late, {}))
     monkeypatch.setattr(conversation_batch_purge_jobs, 'claim_dispatch', lambda *_args, **_options: (1, 1))
     passes = 0
     while waiting:
@@ -681,7 +684,7 @@ def test_twice_the_busiest_hour_drains_in_an_hour_and_every_other_kind_is_sent_f
         deletion_batch_purge.reconcile_conversation_batch_purges()
         kinds = [next((kind for kind in ('erasure', 'session_audio') if kind in task), 'purge') for task in dispatch]
         sent = kinds.count('session_audio')
-        assert kinds == ['purge'] * 100 + ['erasure'] * 50 + ['session_audio'] * sent
+        assert kinds == ['purge'] * 50 + ['erasure'] * 50 + ['session_audio'] * sent + ['purge'] * DELAYED_CEILING
         assert len(kinds) <= 5 * 60  # What the queue starts in the minute until the next pass.
         del waiting[:sent]
         passes += 1

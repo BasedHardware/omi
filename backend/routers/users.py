@@ -46,7 +46,6 @@ from services.users.go_queue_erase import go_queue_erase_required
 from database.sync_jobs import release_job_run_lock, try_acquire_job_run_lock
 from services.users.data_export import iter_user_data_export, iter_user_data_export_streaming
 from services.users.data_export_response import DataExportStreamingResponse
-from database.account_deletion_policy import ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 from services.users.account_deletion import run_deletion_wipe_with_lease
 from routers.account_deletion import router as account_deletion_router
 from database.app_review_config import should_hide_subscription_ui
@@ -283,10 +282,6 @@ class UserDataExportResponse(BaseModel):
     export_complete: Optional[bool] = None
 
 
-class PrivateCloudSyncResponse(BaseModel):
-    private_cloud_sync_enabled: bool
-
-
 class OnboardingStateResponse(BaseModel):
     completed: bool = False
     acquisition_source: str = ''
@@ -426,14 +421,10 @@ async def run_account_deletion_wipe(
             outcome = await run_deletion_wipe_with_lease(
                 uid, task_authentication.retry_count, terminal, lock_token, *erase_args
             )
-        if outcome == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
-            if receipt is not None:
-                await run_blocking(db_executor, evidence_verification.complete_task, receipt)
-            return JSONResponse(status_code=200, content={'status': outcome})
         if outcome:
             if receipt is not None:
                 await run_blocking(db_executor, evidence_verification.complete_task, receipt)
-            return JSONResponse(status_code=200, content={'status': 'done'})
+            return JSONResponse(status_code=200, content={'status': 'done' if outcome is True else outcome})
 
         if terminal:
             logger.error(
@@ -746,11 +737,6 @@ def resume_recurring_voice_privacy(_retry_count: int = Depends(verify_cloud_task
         return recurring_voice_privacy.resume_pending_scrubs()
     except (rpc_deadline.RpcDeadlineExceeded, DeadlineExceeded, ServiceUnavailable):
         raise HTTPException(status_code=503, detail='Privacy sweep temporarily unavailable') from None
-
-
-@router.get('/v1/users/private-cloud-sync', tags=['v1'], response_model=PrivateCloudSyncResponse)
-def get_private_cloud_sync(uid: str = Depends(auth.get_current_user_uid)):
-    return {'private_cloud_sync_enabled': get_user_private_cloud_sync_enabled(uid)}
 
 
 # ****************************************
@@ -1241,12 +1227,6 @@ def set_training_data_opt_in_status(enable_cloud_sync: bool = False, uid: str = 
     send_training_data_submitted_notification(uid)
 
     return {'status': 'ok', 'message': 'Your request has been submitted for review. We will let you know soon.'}
-
-
-@router.get('/v1/users/location-context-consent', tags=['v1'], response_model=LocationContextConsentResponse)
-def get_location_context_consent(uid: str = Depends(auth.get_current_user_uid)):
-    """Return the current city-context disclosure and active server-side consent state."""
-    return _location_context_consent_response(users_db.get_user_location_context_consent(uid))
 
 
 @router.put('/v1/users/location-context-consent', tags=['v1'], response_model=LocationContextConsentResponse)
@@ -1898,20 +1878,6 @@ def get_user_chat_usage_quota(
         chat_at_cap=snapshot.get('chat_at_cap'),
         uses_shared_budget=snapshot.get('uses_shared_budget', False),
     )
-
-
-class PaywallStatusResponse(BaseModel):
-    paywalled: bool
-
-
-@router.get('/v1/users/me/paywall', tags=['users'], response_model=PaywallStatusResponse)
-def get_user_paywall_status(
-    uid: str = Depends(auth.get_current_user_uid),
-    x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
-    platform: Optional[str] = Query(None),
-):
-    """Released desktop middleware still reads this permanently disabled gate."""
-    return PaywallStatusResponse(paywalled=False)
 
 
 # **************************************
@@ -2621,56 +2587,8 @@ def update_mentor_notification_settings(
 # LLM Usage Tracking Endpoints
 
 
-class LlmUsageFeatureResponse(BaseModel):
-    feature: str
-    input_tokens: int = 0
-    output_tokens: int = 0
-    total_tokens: int = 0
-    call_count: int = 0
-
-
-class LlmUsageResponse(BaseModel):
-    summary: Dict[str, Any] = Field(default_factory=dict)
-    top_features: List[LlmUsageFeatureResponse] = Field(default_factory=list)
-    period_days: int
-
-
 class LlmUsageRecordResponse(BaseModel):
     status: str
-
-
-@router.get('/v1/users/me/llm-usage', tags=['users'], response_model=LlmUsageResponse)
-def get_llm_usage(
-    days: int = Query(default=30, ge=1, le=365),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """
-    Get LLM token usage summary for the current user.
-
-    Returns usage breakdown by feature for the specified time period.
-    """
-    summary = llm_usage_db.get_usage_summary(uid, days=days)
-    top_features = llm_usage_db.get_top_features(uid, days=days, limit=5)
-
-    return {
-        'summary': summary,
-        'top_features': top_features,
-        'period_days': days,
-    }
-
-
-@router.get('/v1/users/me/llm-usage/top-features', tags=['users'], response_model=List[LlmUsageFeatureResponse])
-def get_llm_top_features(
-    days: int = Query(default=30, ge=1, le=365),
-    limit: int = Query(default=3, ge=1, le=10),
-    uid: str = Depends(auth.get_current_user_uid),
-):
-    """
-    Get top features by LLM token usage for the current user.
-
-    Returns the top N features sorted by total token consumption.
-    """
-    return llm_usage_db.get_top_features(uid, days=days, limit=limit)
 
 
 # response_model omitted: this streams a chunked JSON document via StreamingResponse (not a single JSON object);

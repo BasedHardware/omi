@@ -113,6 +113,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_conversation_purge_coalescing_emulator.py",
     "backend/tests/integration/test_conversation_purge_mixed_version_emulator.py",
     "backend/tests/integration/test_conversations_v3_finish_emulator.py",
+    "backend/tests/integration/test_delayed_purge_emulator.py",
     "backend/tests/integration/test_firestore_read_budget_batch_unit.py",
     "backend/tests/integration/test_firestore_read_budget_conversation_page.py",
     "backend/tests/integration/test_firestore_read_budget_idle.py",
