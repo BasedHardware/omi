@@ -1,10 +1,13 @@
 """Archive delivery leadership and gauge ownership."""
 
 import asyncio
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import yaml
 
 from utils.batch_pipeline import archive_followup as follow, serving
 
@@ -53,3 +56,19 @@ async def test_losing_lease_or_disabling_revokes_published_counts(monkeypatch, e
     monkeypatch.setattr(stop, 'wait', check)
     await serving._supervise_archive_followup(stop)
     assert leader.acquire.called is enabled
+
+
+@pytest.mark.parametrize('profile', ['sync', 'backend_sync', 'backend_integration'])
+def test_archive_metrics_survive_scrape_rules(profile):
+    config = Path(__file__).resolve().parents[2] / 'deploy' / f'cloud_run_gmp_{profile}.yaml'
+    rules = yaml.safe_load(config.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    assert any(rule['action'] == 'keep' for rule in rules)
+    for suffix in ('waiting_rows', 'oldest_seconds', 'overdue_rows', 'deleted_total'):
+        name = f'omi_sync_archive_{suffix}'
+        for rule in rules:
+            if rule['action'] in ('keep', 'drop'):
+                value = rule.get('separator', ';').join(
+                    name if key == '__name__' else '' for key in rule['sourceLabels']
+                )
+                matched = re.fullmatch(rule['regex'], value) is not None
+                assert matched == (rule['action'] == 'keep'), (profile, name, rule['action'])
