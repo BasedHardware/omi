@@ -37,6 +37,7 @@ from ._client import db, get_data_plane_firestore_client, get_firestore_client
 from .helpers import prepare_for_read, prepare_for_write, set_data_protection_level
 from database.read_boundary import parse_snapshot_or_none
 from database.chat_context_mutations import invalidate_sessions, invalidation_fields
+from database.live_account_writes import set_for_account
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.pushd_app_integration_claims import Claim, assert_transaction_owner, check_live
 
@@ -167,10 +168,8 @@ def add_message(
         message_data['server_input_source'] = 'voice_upload'
     user_ref = db.collection('users').document(uid)
     messages = user_ref.collection('messages')
-    if document_id:
-        messages.document(document_id).create(message_data)
-    else:
-        messages.add(message_data)
+    message_ref = messages.document(document_id) if document_id else messages.document()
+    set_for_account(uid, message_ref, message_data, client=db, create=True, during_grace=True)
     if message_data.get('sender') == 'human' and message_data.get('plugin_id', message_data.get('app_id')) == 'mentor':
         from database.proactivity_producers import record_mentor_reply
 
@@ -626,23 +625,6 @@ def get_messages_reconcile_page(
         next_cursor = None
     filter_chat_sources(uid, messages, client=db)
     return messages, next_cursor, has_more
-
-
-def get_message_count(uid: str) -> int:
-    """Return the number of chat messages visible to the user.
-
-    Reported messages are hidden from every chat view (``get_messages`` and ``get_app_messages``
-    skip ``reported == True``), so this stat excludes them too; otherwise it would exceed the number
-    of messages the user can actually see anywhere. Uses count() aggregation (total minus the
-    reported subset) rather than streaming every message. A ``reported == False`` count would be
-    wrong because legacy messages may omit the field.
-    """
-    messages_ref = db.collection('users').document(uid).collection('messages')
-    total_res = messages_ref.count().get()
-    total = int(total_res[0][0].value) if total_res and total_res[0] else 0
-    reported_res = messages_ref.where(filter=FieldFilter('reported', '==', True)).count().get()
-    reported = int(reported_res[0][0].value) if reported_res and reported_res[0] else 0
-    return max(0, total - reported)
 
 
 def iter_all_messages(uid: str, batch_size: int = 1000) -> Iterator[Dict[str, Any]]:

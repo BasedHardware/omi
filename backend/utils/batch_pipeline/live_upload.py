@@ -158,6 +158,7 @@ class _WaitResponse(JSONResponse):
     retry_conversation: str | None = None
     retry_coverage: tuple[str, str, int] | None = None
     coverage_wait: bool = False
+    coverage_checked: bool = False
     coverage_wait_conversation: str | None = None
     handoff_held: bool = False
     awaiting_recovery: bool = False
@@ -232,6 +233,7 @@ def _pending(
         response.headers['X-Omi-Record-Retry'] = 'missing-jobs-v1'
     response.wait_reason = reason
     response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
+    response.coverage_checked = response.coverage_wait and path == 'coverage'
     return response
 
 
@@ -1274,6 +1276,9 @@ async def _registered_record_response(
             recovery_tmpdir = None
             recovery_paths = paths
             recovery_settle_ready = False
+    # The coverage check removes the staged files. No await between here and the ``finally`` that drops the links.
+    # A recovery grant can still settle the upload below, so it is not counted.
+    kept = refused_speech.keep(content_id, paths) if expired and jobs and not coverage_recovery else None
     try:
         response = await _answer_registered_upload(
             store,
@@ -1337,6 +1342,24 @@ async def _registered_record_response(
                 # A missing observation can delay parking, never issue a grant.
                 response.awaiting_recovery = time() < coverage_recovery_park_at(first, oldest_capture)
         handoff_held = getattr(response, 'handoff_held', False)
+        if (
+            kept
+            and isinstance(response, _WaitResponse)
+            and response.coverage_checked
+            and not (response.awaiting_recovery or handoff_held)
+        ):
+            refused_speech.launch(
+                clock=measurement_clock,
+                store=store,
+                uid=uid,
+                sid=recording_session_id,
+                cid=conversation_id,
+                source=source,
+                device=client_device_id,
+                content_id=content_id,
+                go=refused_speech.UNPROVEN,
+                links=kept,
+            )
         if coverage_recovery and isinstance(response, _WaitResponse) and response.coverage_wait and not handoff_held:
             # A valid grant still works after the unsigned retry window. Only
             # extension-eligible records get the capture cutoff and paced retries.
@@ -1409,6 +1432,8 @@ async def _registered_record_response(
         if replay_pin is not None and response.status_code == 503:
             go_session_intake.count_record_refusal(OWNER)
     finally:
+        if kept:
+            kept.drop()
         if recovery_tmpdir is not None:
             await run_blocking(sync_executor, recovery_tmpdir.cleanup)
     if response.status_code == 503 and not prior and not handoff_held:

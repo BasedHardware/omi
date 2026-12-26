@@ -11,21 +11,23 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/developer/rules"
 	mcpscopes "github.com/BasedHardware/omi/backend-go/internal/api/mcpoauth/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
 // Store reads Developer API metadata and content.
 type Store struct {
 	docs        *docstore.Store
+	now         clock.Clock
 	recapBudget int
 }
 
 // New uses Python's list budget default unless the caller supplies a positive override.
-func New(docs *docstore.Store, recapBudget int) *Store {
+func New(docs *docstore.Store, now clock.Clock, recapBudget int) *Store {
 	if recapBudget <= 0 {
 		recapBudget = 25_000
 	}
-	return &Store{docs: docs, recapBudget: recapBudget}
+	return &Store{docs: docs, now: now, recapBudget: recapBudget}
 }
 
 // CallingKey reads metadata for the authenticated credential alone.
@@ -41,7 +43,7 @@ func (s *Store) CallingKey(ctx context.Context, call apix.Call) (developer.Docum
 	if len(rows) != 1 {
 		return nil, unauthenticated("Invalid API Key")
 	}
-	result := keyMetadata(id, rows[0].Fields, false)
+	result := keyMetadata(id, rows[0].Fields, false, s.now.Now())
 	scopes := call.Principal().Scopes
 	if scopes == nil {
 		scopes = rules.ReadOnly()
@@ -63,7 +65,7 @@ func (s *Store) ListKeys(ctx context.Context, call apix.Call, mcp bool) ([]devel
 			return nil, err
 		}
 		for _, row := range rows {
-			result = append(result, keyMetadata(rowID(row.Path), row.Fields, mcp))
+			result = append(result, keyMetadata(rowID(row.Path), row.Fields, mcp, s.now.Now()))
 		}
 		if len(rows) < 500 {
 			break
@@ -83,7 +85,7 @@ func (s *Store) ListKeys(ctx context.Context, call apix.Call, mcp bool) ([]devel
 	return result, nil
 }
 
-func keyMetadata(id string, fields developer.Document, mcp bool) developer.Document {
+func keyMetadata(id string, fields developer.Document, mcp bool, now time.Time) developer.Document {
 	family, legacyName := prefix, "Legacy Developer API key"
 	if mcp {
 		family, legacyName = "omi_mcp_", "Legacy MCP API key"
@@ -108,10 +110,40 @@ func keyMetadata(id string, fields developer.Document, mcp bool) developer.Docum
 	if mcp {
 		result["app_id"] = mcpApp(fields)
 		result["scopes"] = mcpScopes(fields)
+		result["voice_inbox"] = voiceInboxSummary(fields, now)
 	} else {
 		result["scopes"], _ = rules.Scopes(fields["scopes"])
 	}
 	return result
+}
+
+// listeningWindow is LISTENING_WINDOW in backend/database/lead_agent.py.
+const listeningWindow = 90 * time.Second
+
+// voiceInboxSummary mirrors Python's voice_inbox_summary: nil when the agent never set up its
+// inbox, and never the webhook URL or secret.
+func voiceInboxSummary(fields developer.Document, now time.Time) any {
+	config, ok := fields["voice_inbox"].(map[string]any)
+	if !ok || len(config) == 0 {
+		return nil
+	}
+	var mode any
+	stored := textField(config, "mode")
+	if stored == "webhook" || stored == "long_poll" {
+		mode = stored
+	}
+	var seen *time.Time
+	if at, ok := config["last_seen_at"].(time.Time); ok {
+		at = at.UTC()
+		seen = &at
+	}
+	webhook := stored == "webhook" && textField(config, "webhook_url") != ""
+	return developer.Document{
+		"mode":         mode,
+		"ready":        webhook || (stored == "long_poll" && seen != nil),
+		"listening":    webhook || (seen != nil && now.Sub(*seen) <= listeningWindow),
+		"last_seen_at": seen,
+	}
 }
 
 func mcpApp(fields developer.Document) string {
