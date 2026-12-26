@@ -287,7 +287,8 @@ const (
 	waitingLate = time.Hour
 	// waitingHold is how long after its transcript a file that was over the cap stays in the answer.
 	// Python writes its reservation for the hold right after handing it over. When that fails, a
-	// later sweep does it.
+	// later sweep does it, unless the plan or the month ended: then the file waits for its owner to
+	// ask again and is in neither.
 	waitingHold = 24 * time.Hour
 )
 
