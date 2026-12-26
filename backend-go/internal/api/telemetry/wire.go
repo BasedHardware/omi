@@ -111,6 +111,15 @@ func invalidTelemetry(message string) *rules.ContractError {
 	return &rules.ContractError{Status: 422, Code: "telemetry_invalid", Message: message}
 }
 
+// announcementsForApp encodes the routes an app calls. announcementList and announcementOne are for administrators.
+func announcementsForApp(items []rules.Announcement) apix.Output {
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		out = append(out, rules.AnnouncementForApp(item))
+	}
+	return apix.Output{Body: out}
+}
+
 func announcementList(items []rules.Announcement) apix.Output {
 	out := make([]map[string]any, 0, len(items))
 	for _, item := range items {

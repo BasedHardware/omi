@@ -73,6 +73,9 @@ window. Repeating a large offset cannot advance past the same budget boundary.
 
 List results may be up to 10 seconds stale after any write. Response bodies remain arrays.
 
+If the user deleted part of a recording, the conversation holds only the remaining words, and its `title` and
+`overview` are empty. A `503` means deletions cannot be checked right now: retry shortly.
+
 <Tabs>
   <Tab title="cURL">
     ```bash

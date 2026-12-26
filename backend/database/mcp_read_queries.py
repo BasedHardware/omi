@@ -11,7 +11,20 @@ def _desc(path: str) -> FirestoreIndexField:
     return FirestoreIndexField(path, order='DESCENDING')
 
 
+# What the deletion rule reads from a card (utils/conversations/media_disclosure.py). No response carries these.
+MCP_DELETION_RULE_FIELD_PATHS = (
+    'v3_recording_ids',
+    'v3_audio_erased',
+    'v3_audio_purge_pending',
+    'v3_derived',
+    'capture_time_trust',
+    'manual_end',
+    'client_device_id',
+    'device_key',
+    'capture_device_key',
+)
 MCP_CONVERSATION_CARD_FIELD_PATHS = (
+    *MCP_DELETION_RULE_FIELD_PATHS,
     'recording',
     'id',
     'status',

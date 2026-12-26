@@ -18,6 +18,8 @@ from utils.mcp_server.handlers import memories as handlers
 from utils.mcp_server.errors import ToolExecutionError
 from utils.other.list_budget import ListReadBudget
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 
 class Snapshot:
     def __init__(self, path, data):

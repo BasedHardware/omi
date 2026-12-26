@@ -54,9 +54,6 @@ LEGIT_NON_JSON: dict[tuple[str, str], str] = {
     # --- Binary / non-JSON content ---
     ("metrics.py", "metrics"): "Prometheus text/plain exposition",
     ("phone_calls.py", "twiml_voice_webhook"): "TwiML XML (voice webhook)",
-    ("updates.py", "get_desktop_appcast_xml"): "XML appcast (Sparkle update feed)",
-    ("updates.py", "download_latest_desktop_release"): "binary file download (StreamingResponse)",
-    ("updates.py", "download_beta_desktop_release"): "binary file download (StreamingResponse)",
     ("tts.py", "tts_synthesize"): "binary audio stream (StreamingResponse)",
     ("sync.py", "download_audio_file_endpoint"): "binary audio file download (StreamingResponse)",
     ("users.py", "export_all_user_data"): "StreamingResponse data-export download",
