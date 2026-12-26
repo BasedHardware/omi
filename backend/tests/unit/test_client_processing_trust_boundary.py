@@ -168,7 +168,6 @@ _SCAN_FILES: tuple[str, ...] = (
     'utils/retrieval/graph.py',
     'utils/retrieval/safety.py',
     'utils/retrieval/tool_result_boundaries.py',
-    'utils/retrieval/web_search_gate.py',
     'utils/retrieval/keyframe_policy.py',
     'utils/retrieval/frame_request_storage.py',
     'utils/retrieval/frame_request_policy.py',

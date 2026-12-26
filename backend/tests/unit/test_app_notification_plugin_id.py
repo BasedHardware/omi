@@ -4,7 +4,7 @@ NotificationMessage has a `plugin_id` field but no `app_id`, and pydantic silent
 drops unknown kwargs, so building the message with `app_id=...` left plugin_id at its
 None default; get_message_as_dict then deletes the None plugin_id, so the FCM data
 payload carried no app attribution at all (the client reads `plugin_id` into the
-message's app id). The sibling send_chat_message_notification builds the same message
+message's app id). The sibling send_chat_message_notification_async builds the same message
 with plugin_id correctly. These tests guard the caller against regressing to the wrong
 key and document why the wrong key drops the attribution.
 """

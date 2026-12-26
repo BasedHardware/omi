@@ -91,7 +91,6 @@ DIRECT_PROVIDER_ALLOWLIST = {
     # and paid checkpoints stay unchanged (#25340). Both branches are exercised by
     # tests/unit/test_episode_summary_provider_bounds.py.
     DirectUse('utils/llm/summary_embeddings.py', 'AsyncOpenAI'),
-    DirectUse('utils/retrieval/agentic.py', 'anthropic_client.messages'),
     DirectUse('routers/omni_relay.py', 'GEMINI_API_KEY'),
     DirectUse('routers/omni_relay.py', 'OPENAI_API_KEY'),
 }
