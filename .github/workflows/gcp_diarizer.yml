@@ -69,6 +69,7 @@ on:
           - worker-env-primary
           - worker-t4-repin
           - record-seal-image-only
+          - record-seal-cronjob-plan
           - worker-env-only
           - worker-env-fixture-inverse
           - publish-only
@@ -237,7 +238,7 @@ jobs:
   # this job's digest and source, so the admitted image is exactly the one deployed.
   batch-worker-provenance:
     if: >-
-      inputs.mode != 'record-seal-image-only' &&
+      inputs.mode != 'record-seal-image-only' && inputs.mode != 'record-seal-cronjob-plan' &&
       github.event.inputs.environment == 'prod' && github.event.inputs.service == 'batch-pipeline-worker'
       && inputs.mode != 'worker-depth-only' && inputs.mode != 'worker-env-primary'
       && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse' && inputs.mode != 'worker-t4-repin'
@@ -410,7 +411,7 @@ jobs:
 
   deploy:
     if: >-
-      inputs.mode != 'record-seal-image-only' &&
+      inputs.mode != 'record-seal-image-only' && inputs.mode != 'record-seal-cronjob-plan' &&
       !cancelled()
       && inputs.mode != 'worker-env-only' && inputs.mode != 'worker-env-fixture-inverse'
       && (needs.batch-worker-provenance.result == 'success' || needs.batch-worker-provenance.result == 'skipped')
@@ -1202,3 +1203,50 @@ jobs:
         with:
           enabled: ${{ vars.RECORD_SEAL_IMAGE_ENABLED }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+
+  record-seal-cronjob-plan:
+    if: inputs.mode == 'record-seal-cronjob-plan' && github.ref == 'refs/heads/main'
+    environment: prod
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+      id-token: write
+    env:
+      WORKER_IMAGE_ONLY_DRY_RUN: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/record_seal_plan.py
+            /.github/scripts/worker_image_only.py
+            /.github/scripts/admit_producer_proof.py
+      - name: Require reviewed plan and live Release controls
+        id: controls
+        env:
+          RELEASE_CONTROL_URL: ${{ secrets.RECORD_SEAL_PLAN_CONTROL_URL }}
+        run: python3 .github/scripts/record_seal_plan.py check
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github
+          service_account: omi-ci-deployer-prod@based-hardware.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: gcloud auth configure-docker gcr.io --quiet
+      - uses: google-github-actions/get-gke-credentials@v3
+        with:
+          project_id: based-hardware
+          location: us-central1
+          cluster_name: prod-omi-gke
+      - name: Verify pinned build and rehearse three templates
+        env:
+          CONTROL_BINDING: ${{ steps.controls.outputs.binding }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_CONTROL_URL: ${{ secrets.RECORD_SEAL_PLAN_CONTROL_URL }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/record_seal_plan.py plan | tee -a "$GITHUB_STEP_SUMMARY"
