@@ -118,6 +118,20 @@ export const TASK_TABLES_SCHEMA = `
     INSERT INTO action_items_fts(rowid, description) VALUES (new.id, new.description);
   END;
 
+  -- Task edits the server has not confirmed, one row per field. Values are JSON.
+  -- base: the last value the server is known to have held. sent: a value that went out
+  -- and got no answer, with the task's server updated_at read just before (sent_after).
+  CREATE TABLE IF NOT EXISTS task_pending_edits (
+    backend_id TEXT NOT NULL,
+    field TEXT NOT NULL,
+    uid TEXT NOT NULL,
+    value TEXT NOT NULL,
+    base TEXT NOT NULL,
+    sent TEXT,
+    sent_after INTEGER,
+    PRIMARY KEY (backend_id, field)
+  );
+
   CREATE TABLE IF NOT EXISTS staged_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     backend_id TEXT UNIQUE,
@@ -618,15 +632,115 @@ export function updateActionItemFieldsOn(
   d.prepare(`UPDATE action_items SET ${sets.join(', ')} WHERE backend_id = ?`).run(...params)
 }
 
+// --- Edits waiting for the server --------------------------------------------
+
+/** The task fields a person can edit that the server also holds. */
+export type TaskEdit = { description?: string; dueAt?: number | null }
+export type PendingEdit = {
+  backendId: string
+  field: keyof TaskEdit
+  value: string | number | null
+  base: string | number | null
+  /** Set while a sent value has no answer: it may or may not have arrived. */
+  inDoubt: { value: string | number | null; serverUpdatedAt: number } | null
+}
+
+/** Remember an edit until the server confirms it. Call before the edit is applied: the
+ *  first edit of a field takes its base from the row. A second one keeps that base. */
+export function savePendingEditsOn(
+  d: TaskStoreDb,
+  uid: string,
+  backendId: string,
+  edits: TaskEdit
+): void {
+  const row = cachedStmt(
+    d,
+    'SELECT description, due_at AS dueAt FROM action_items WHERE backend_id = ?'
+  ).get(backendId) as Required<TaskEdit> | undefined
+  if (!row) return
+  for (const [field, value] of Object.entries(edits) as [keyof TaskEdit, unknown][]) {
+    if (value === undefined) continue
+    cachedStmt(
+      d,
+      `INSERT INTO task_pending_edits (backend_id, field, uid, value, base) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (backend_id, field) DO UPDATE SET uid = excluded.uid, value = excluded.value`
+    ).run(backendId, field, uid, JSON.stringify(value), JSON.stringify(row[field]))
+  }
+}
+
+/** This account's waiting edits, oldest first; of one task when `backendId` is given. */
+export function getPendingEditsOn(d: TaskStoreDb, uid: string, backendId?: string): PendingEdit[] {
+  const rows = cachedStmt(
+    d,
+    `SELECT backend_id AS backendId, field, value, base, sent, sent_after AS sentAfter
+       FROM task_pending_edits WHERE uid = ? AND (? IS NULL OR backend_id = ?) ORDER BY rowid`
+  ).all(uid, backendId ?? null, backendId ?? null) as {
+    backendId: string
+    field: keyof TaskEdit
+    value: string
+    base: string
+    sent: string | null
+    sentAfter: number
+  }[]
+  return rows.map(({ sent, sentAfter, ...r }) => ({
+    ...r,
+    value: JSON.parse(r.value),
+    base: JSON.parse(r.base),
+    inDoubt: sent === null ? null : { value: JSON.parse(sent), serverUpdatedAt: sentAfter }
+  }))
+}
+
+/** `edit.value` is about to go out over the server's `base`. Written first, so a crash or a
+ *  lost answer leaves the field in doubt. */
+export function markEditSentOn(
+  d: TaskStoreDb,
+  edit: PendingEdit,
+  base: string | number | null,
+  serverUpdatedAt: number
+): void {
+  cachedStmt(
+    d,
+    `UPDATE task_pending_edits SET base = ?, sent = ?, sent_after = ?
+       WHERE backend_id = ? AND field = ?`
+  ).run(
+    JSON.stringify(base),
+    JSON.stringify(edit.value),
+    serverUpdatedAt,
+    edit.backendId,
+    edit.field
+  )
+}
+
+/** The server answered. An accepted value is the new base and settles the edit, unless a
+ *  newer value was typed meanwhile; a refused one never changed the server. */
+export function answerEditOn(d: TaskStoreDb, edit: PendingEdit, accepted: boolean): void {
+  cachedStmt(
+    d,
+    `UPDATE task_pending_edits
+       SET base = CASE WHEN ? THEN sent ELSE base END, sent = NULL, sent_after = NULL
+       WHERE backend_id = ? AND field = ?`
+  ).run(accepted ? 1 : 0, edit.backendId, edit.field)
+  if (accepted) dropPendingEditOn(d, edit)
+}
+
+/** Forget an edit, unless a newer value was typed since `edit` was read. */
+export function dropPendingEditOn(d: TaskStoreDb, edit: PendingEdit): void {
+  cachedStmt(
+    d,
+    'DELETE FROM task_pending_edits WHERE backend_id = ? AND field = ? AND value = ?'
+  ).run(edit.backendId, edit.field, JSON.stringify(edit.value))
+}
+
 /** HARD-delete an action item by backend_id (Mac's "delete" is a raw DELETE, not a
  *  soft flag). FIX (ii): returns the deleted local ids so the caller can evict them
  *  from the in-memory embedding index. `deletedBy` is accepted for call-site parity
- *  but unused (a hard delete keeps no tombstone). */
+ *  but unused (a hard delete keeps no tombstone). Also cancels the task's waiting edits. */
 export function deleteActionItemByBackendIdOn(
   d: TaskStoreDb,
   backendId: string,
   _deletedBy?: string | null
 ): number[] {
+  cachedStmt(d, 'DELETE FROM task_pending_edits WHERE backend_id = ?').run(backendId)
   return deleteByBackendIdOn(d, 'action_items', backendId)
 }
 
@@ -654,8 +768,14 @@ export function markSyncedActionItemOn(
 function applyActionUpdateFrom(
   d: TaskStoreDb,
   existing: ActionItemRow,
-  item: SyncActionItem
+  incomingItem: SyncActionItem
 ): void {
+  // A field whose edit has not reached the server yet keeps the edited value.
+  const waiting = cachedStmt(d, 'SELECT field FROM task_pending_edits WHERE backend_id = ?').all(
+    incomingItem.backendId
+  ) as { field: keyof TaskEdit }[]
+  const item = { ...incomingItem }
+  for (const { field } of waiting) Object.assign(item, { [field]: existing[field] })
   const incoming = item.updatedAt ?? item.createdAt
   const updatedAt = Math.max(existing.updatedAt, incoming)
   const relevanceScore =
@@ -717,6 +837,8 @@ export function syncTaskActionItemsOn(
      *  the user hard-deleted locally whose DELETE is still resolving. Consulted only
      *  on the fresh-insert path (a tombstoned id has no local row to update). */
     isTombstoned?: (backendId: string) => boolean
+    /** Update rows only: an item with no local row was deleted here meanwhile. */
+    onlyExisting?: boolean
   }
 ): { skipped: number; adopted: number; inserted: number; updated: number } {
   const overrideStagedDeletions = opts.overrideStagedDeletions ?? false
@@ -747,7 +869,7 @@ export function syncTaskActionItemsOn(
       // DELETE is still resolving. A stale/racing hydrate list must not resurrect it
       // via a fresh insert (or orphan-adoption) — skip until the engine clears the
       // tombstone (delete confirmed, or the row honestly restored).
-      if (opts.isTombstoned?.(item.backendId)) {
+      if (opts.onlyExisting || opts.isTombstoned?.(item.backendId)) {
         skipped++
         continue
       }
@@ -811,63 +933,6 @@ export function syncTaskActionItemsOn(
       inserted++
     }
     return { skipped, adopted, inserted, updated }
-  })
-}
-
-/** Hard-delete synced, active local tasks whose backend_id is NOT in `apiIds`
- *  (cleans up tasks deleted / moved to staged on the backend). GUARD: an EMPTY
- *  `apiIds` is a NO-OP — never wipe all local data on an empty-200 response. FIX
- *  (ii): returns the deleted local ids for embedding-index eviction. */
-export function hardDeleteAbsentTasksOn(d: TaskStoreDb, apiIds: string[]): number[] {
-  if (apiIds.length === 0) return []
-  return tx(d, () => {
-    const candidates = cachedStmt(
-      d,
-      `SELECT id, backend_id AS backendId FROM action_items
-           WHERE completed = 0 AND deleted = 0 AND backend_id IS NOT NULL AND backend_synced = 1`
-    ).all() as { id: number; backendId: string | null }[]
-    const keep = new Set(apiIds)
-    const toDelete = candidates
-      .filter((c) => c.backendId && !keep.has(c.backendId))
-      .map((c) => c.id)
-    for (const id of toDelete) cachedStmt(d, 'DELETE FROM action_items WHERE id = ?').run(id)
-    return toDelete
-  })
-}
-
-/** Hard-delete synced, COMPLETED local tasks whose backend_id is NOT in `apiIds`
- *  (the backend's full completed listing). This is the completed-row twin of
- *  hardDeleteAbsentTasks: it removes a locally-completed row whose backend
- *  counterpart is gone (deleted on another surface), the one divergence the
- *  incomplete reconcile can never reach because it only scans `completed = 0`.
- *  Three guards make delete-by-absence safe (see the gauntlet data-loss lesson):
- *    - EMPTY `apiIds` is a NO-OP — never wipe on an empty/failed completed listing;
- *    - only synced rows (backend_synced = 1 AND backend_id set) are candidates, so
- *      an unsynced local-completed create is never dropped (that is retry's job);
- *    - a `recencyMs` window spares a just-toggled row whose completion PATCH is
- *      still in flight (its backend_id has not yet appeared in the completed list),
- *      mirroring syncTaskActionItems' 60s conflict window.
- *  FIX (ii): returns the deleted local ids for embedding-index eviction. */
-export function hardDeleteAbsentCompletedTasksOn(
-  d: TaskStoreDb,
-  apiIds: string[],
-  now: number,
-  recencyMs = 60_000
-): number[] {
-  if (apiIds.length === 0) return []
-  return tx(d, () => {
-    const candidates = cachedStmt(
-      d,
-      `SELECT id, backend_id AS backendId FROM action_items
-           WHERE completed = 1 AND deleted = 0 AND backend_id IS NOT NULL
-             AND backend_synced = 1 AND updated_at < ?`
-    ).all(now - recencyMs) as { id: number; backendId: string | null }[]
-    const keep = new Set(apiIds)
-    const toDelete = candidates
-      .filter((c) => c.backendId && !keep.has(c.backendId))
-      .map((c) => c.id)
-    for (const id of toDelete) cachedStmt(d, 'DELETE FROM action_items WHERE id = ?').run(id)
-    return toDelete
   })
 }
 

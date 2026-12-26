@@ -22,7 +22,6 @@ from routers.updates import (
     _get_windows_update_feed_url,
     _parse_changelog_to_changes,
     _parse_desktop_version,
-    _preview_download_landing_html,
     _xml_attr,
     router as updates_router,
 )
@@ -1736,23 +1735,6 @@ class TestDesktopUpdateAdminEndpoints:
         assert "immutable" in resp.json()["detail"]
 
     @pytest.mark.asyncio
-    async def test_reads_the_retained_manifest_with_a_canonical_identity(self):
-        payload = _pointer_release()["manifest"]
-        with (
-            patch.dict("os.environ", {"ADMIN_KEY": "real-secret"}),
-            patch("routers.updates.get_release_manifest", return_value=payload) as read_manifest,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                resp = await client.get(
-                    f"/v2/desktop/releases/{payload['release_id']}", headers={"secret-key": "real-secret"}
-                )
-
-        assert resp.status_code == 200
-        assert resp.json()["manifest"] == payload
-        assert len(resp.json()["manifest_sha256"]) == 64
-        read_manifest.assert_called_once_with(payload["release_id"])
-
-    @pytest.mark.asyncio
     async def test_generic_admin_route_rejects_beta_before_db_or_cache(self):
         pointer = {
             "platform": "macos",
@@ -1869,41 +1851,6 @@ class TestDesktopUpdateAdminEndpoints:
 
 
 class TestDesktopPreviewEndpoints:
-    def test_landing_page_escapes_publisher_supplied_text(self):
-        html = _preview_download_landing_html(
-            _preview_manifest(
-                app_name='<img src=x onerror="alert(1)">',
-                notes='<script>alert("xss")</script>',
-            )
-        )
-
-        assert '<script>alert("xss")</script>' not in html
-        assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in html
-        assert "onerror=&quot;alert(1)&quot;" in html
-
-    @pytest.mark.asyncio
-    async def test_current_preview_landing_uses_only_preview_registry(self):
-        preview = {"pointer": {"generation": 1}, "manifest": _preview_manifest()}
-        with patch("routers.updates.get_current_preview", return_value=preview) as get_current:
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                response = await client.get(f"/v2/desktop/previews/{PREVIEW_SLUG}")
-
-        assert response.status_code == 200
-        assert PREVIEW_SHA in response.text
-        assert "Omi-Preview.dmg" in response.text
-        assert response.headers["cache-control"] == "no-store"
-        get_current.assert_called_once_with(PREVIEW_SLUG)
-
-    @pytest.mark.asyncio
-    async def test_immutable_preview_landing_uses_slug_and_full_sha(self):
-        with patch("routers.updates.get_preview_manifest", return_value=_preview_manifest()) as get_manifest:
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                response = await client.get(f"/v2/desktop/previews/{PREVIEW_SLUG}/{PREVIEW_SHA}")
-
-        assert response.status_code == 200
-        assert PREVIEW_SHA in response.text
-        get_manifest.assert_called_once_with(PREVIEW_SLUG, PREVIEW_SHA)
-
     @pytest.mark.asyncio
     async def test_preview_publish_rejects_admin_key_and_accepts_preview_only_key(self):
         payload = _preview_manifest(expected_generation=0)

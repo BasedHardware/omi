@@ -51,6 +51,7 @@ func TestSessionAllowanceIsSignedToTheRequestOwnerAndProof(t *testing.T) {
 		want    *session.AllowanceClaim
 	}{
 		"funded":         {build(sessionAdmissionPath, subject, signAllowance(subject, "funded:2026-12")), &session.AllowanceClaim{Funded: true, Period: "2026-12"}},
+		"recording":      {build(sessionAdmissionPath, subject, signAllowance(subject, "recording:2026-12")), &session.AllowanceClaim{Funded: true, Period: "2026-12"}},
 		"signed":         {build(sessionAdmissionPath, subject, good), &session.AllowanceClaim{Seconds: 600, Period: "2026-12"}},
 		"absent":         {build(sessionAdmissionPath, subject, ""), nil},
 		"other seconds":  {build(sessionAdmissionPath, subject, "6000:2026-12"+good[len("600:2026-12"):]), nil},
@@ -150,5 +151,34 @@ func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 		if got := claimable(uid); got != 0 {
 			t.Fatalf("%s claimable = %v, want 0", uid, got)
 		}
+	}
+}
+
+func TestRepeatChecksDefaultOn(t *testing.T) {
+	env := fixtureEnv()
+	var cfg sessionConfig
+	if err := cfg.read(envLookup(env)); err != nil || cfg.disableRepeatCheck {
+		t.Fatalf("default: %v, %v", cfg.disableRepeatCheck, err)
+	}
+	env["GO_BATCH_REPEAT_CHECK_ENABLED"] = "off"
+	if err := cfg.read(envLookup(env)); err != nil || !cfg.disableRepeatCheck {
+		t.Fatalf("disabled: %v, %v", cfg.disableRepeatCheck, err)
+	}
+	env["GO_BATCH_REPEAT_CHECK_ENABLED"] = "false"
+	if err := cfg.read(envLookup(env)); err == nil {
+		t.Fatal("a value that is neither on nor off was accepted")
+	}
+}
+
+func (f *resendFixture) publishPendingSpeech() {
+	f.t.Helper()
+	// The replay leaves the completed file pending exactly once. With no
+	// recording lookup available, the next day's publish must count it.
+	if f.one("SELECT count(*) FROM session_chunks WHERE metadata ? 'speech_due'") != 1 || f.reserved() != 4 {
+		f.t.Fatal("completed resend did not keep its pending charge")
+	}
+	f.exec("UPDATE session_chunks SET settled_at=now()-interval '24 hours'")
+	if _, _, _, err := f.gpu.store.OwnerSpeech(f.t.Context(), "owner"); err != nil {
+		f.t.Fatal(err)
 	}
 }

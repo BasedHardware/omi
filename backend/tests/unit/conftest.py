@@ -43,7 +43,7 @@ snapshot_guarded_protobuf_modules(origin="tests/unit/conftest.py")
 def _use_libyaml_for_safe_loads():
     """Parse ``yaml.safe_load``/``safe_load_all`` with libyaml when PyYAML was built with it.
 
-    Pure-Python tokenization of ``deploy/runtime_env.yaml`` alone costs about a third of the
+    Pure-Python tokenization of the runtime manifest alone costs about a third of the
     1.0 s per-test CPU limit. ``CSafeLoader`` shares SafeLoader's resolver and constructor and
     raises the same ``yaml.YAMLError`` subclasses; only message wording and end-of-file marks differ.
     """

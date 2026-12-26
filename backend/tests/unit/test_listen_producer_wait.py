@@ -662,6 +662,55 @@ async def test_the_real_receive_loop_stores_early_sound_once_at_the_time_it_came
         stack.restore()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('released', [True, False])
+async def test_every_second_around_midnight_is_stored_once(batch, clock, monkeypatch, released):
+    """The phone sent seconds 0-2 on the old connection and 3-5 on the waiting one, and midnight fell in between."""
+    seconds = [bytes([second + 1, 0]) * 16000 for second in range(6)]
+    batch.rows[ROW].update(
+        started_at=NOW - timedelta(seconds=60),
+        server_batch_audio_start=NOW.timestamp() - 23,
+        server_batch_audio_end=NOW.timestamp() - 20,
+    )
+    assert claim(batch, 'old', NOW - timedelta(seconds=30)) == 'claimed'
+    clock.now = -5.0
+    if released:
+        clock.at(0.2, lambda: release(batch, clock, -20))
+    first, phone, stored = Phone(), Phone(), []
+    for sound in seconds[:3]:
+        first.speaks(sound)
+    for sound in seconds[3:]:
+        phone.speaks(sound)
+    new = returning(batch, clock, phone=phone)
+    if not released:
+        await refused(new, batch)
+        # Its seconds are still unread, and the phone was told nothing: it brings them from its own file.
+        assert phone.sent == [] and [(await phone.websocket.receive())['bytes'] for _ in range(3)] == seconds[3:]
+        await new.host.early_packets.close()
+        return
+
+    assert not await new._claim_batch_producer('old', deepcopy(batch.rows[ROW]))
+    early = new.host.early_packets
+    # The caller now opens the next recording. Each connection's sound goes through the real receive loop.
+    try:
+        for name, device, waited in (('old', first, None), (CONV1, phone, early)):
+            stack = _Stack(monkeypatch, v2=True, conversation_id=name)
+            try:
+                stack.host.request.websocket, stack.host.early_packets = device.websocket, waited
+
+                async def append(raw, conversation_id, *_args, **_kwargs):
+                    stored.append((conversation_id, raw))
+
+                monkeypatch.setattr(stack.receiver.raw_archive, 'append', append)
+                device.leaves()
+                await asyncio.wait_for(asyncio.create_task(stack.receiver.receive_data()), 5)
+            finally:
+                stack.restore()
+        assert stored == [('old', sound) for sound in seconds[:3]] + [(CONV1, sound) for sound in seconds[3:]]
+    finally:
+        await early.close()
+
+
 @pytest.mark.parametrize('awaiting,ago,silence', [(True, 6, 6), (False, 60, 0)])
 def test_a_busy_receive_loop_is_not_a_silent_phone(awaiting, ago, silence):
     receiver = object.__new__(ListenReceiver)

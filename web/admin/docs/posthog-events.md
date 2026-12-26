@@ -169,6 +169,12 @@ default, warehouse syncs, the budget and price tiers, and one entry per event
 with its measured `est_events_per_day`, `identified`, `purpose` and `reader`.
 It is the source of truth; this page does not repeat its rates.
 
+The repository is public. An event that counts users, sign-ins, onboarding or
+subscriptions, and every event kept at 100%, carries one of the two group
+averages in `measured.private_counts` instead of its own count. The groups add
+up to the measured total, so the cost estimate holds. Read real counts in
+PostHog and keep them out of the file, its notes and the pull request.
+
 To change sampling:
 
 1. Edit `contracts/analytics/posthog.json` in a pull request. Never PATCH a Hog
@@ -228,11 +234,7 @@ containing `onboard`, `paywall`, `subscri`, `purchase`, `checkout`, `trial`,
   Every value is a bounded count; no event carries identifiers or names. Use the
   [discovery query](../../../contracts/analytics/consumers/ios-accessory-picker-discovery.sql).
 
-SCA-6563 keeps `Connect Accessory Picker` in full. A read-only HogQL
-aggregate on PostHog project 302298, run at 04:26 UTC on Dec 8, 2026,
-counted 99 retained events in the complete UTC days Dec 1 through Dec 7.
-Weighting by `100 / omi_sample_pct` gave 4,950 events, rounded up to
-708 per day for the contract.
+SCA-6563 keeps `Connect Accessory Picker` in full.
 
 The [HogQL outcomes query](../../../contracts/analytics/consumers/ios-accessory-setup-outcomes.sql)
 groups the four events by app namespace, build, and their outcome fields.

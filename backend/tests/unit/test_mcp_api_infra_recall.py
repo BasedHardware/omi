@@ -88,7 +88,7 @@ def test_empty_vectors_recover_keyword_matches(core):
     telemetry.assert_called_once()
 
 
-def test_developer_search_keeps_sdk_retries_and_omits_mcp_event(core, caplog):
+def test_developer_search_asks_the_keyword_index_once_and_omits_mcp_event(core, caplog):
     handler, _, _, search, _ = core
     search.keyword_search_conversation_ids.side_effect = TimeoutError()
     with pytest.raises(handler.ToolExecutionError) as exc:
@@ -97,7 +97,8 @@ def test_developer_search_keeps_sdk_retries_and_omits_mcp_event(core, caplog):
         )
     assert exc.value.http_status == 503
     search.keyword_search_conversation_ids.assert_called_once()
-    assert search.keyword_search_conversation_ids.call_args.kwargs.get('read_budget') is None
+    # No budget of its own: the reader then applies its single five-second attempt (test_lexical_recall).
+    assert search.keyword_search_conversation_ids.call_args.kwargs['read_budget'] is None
     assert not any(getattr(record, 'event', None) == 'mcp_conversation_search_503' for record in caplog.records)
 
 

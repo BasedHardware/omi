@@ -6,9 +6,9 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-import database.apps as apps_db
 import database.conversations as conversations_db
 import utils.apps as apps_utils
+from utils.app_account_access import require_account_open_to_apps
 from utils.apps import verify_api_key
 import database.redis_db as redis_db
 from database._client import db as firestore_db
@@ -114,7 +114,7 @@ async def create_conversation_via_integration(
     await run_blocking(critical_executor, check_rate_limit_inline, f"{app_id}:{uid}", "integration:conversations")
 
     # Verify if the app exists
-    app = await run_blocking(db_executor, apps_db.get_app_by_id_db, app_id)
+    app = await run_blocking(db_executor, apps_utils.get_available_app_by_id, app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -122,6 +122,7 @@ async def create_conversation_via_integration(
     enabled_plugins = await run_blocking(db_executor, redis_db.get_enabled_apps, uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    await run_blocking(db_executor, require_account_open_to_apps, uid)
 
     # Check if the app has the capability external_integration > action > create_conversation
     if not apps_utils.app_can_create_conversation(app):
@@ -190,7 +191,7 @@ def create_memories_via_integration(
     check_rate_limit_inline(f"{app_id}:{uid}", "integration:memories")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -198,6 +199,7 @@ def create_memories_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability external_integration > action > create_memories / create_facts
     if not apps_utils.app_can_create_memories(app):
@@ -251,7 +253,7 @@ def get_memories_via_integration(
         raise HTTPException(status_code=403, detail="Invalid integrationAPI key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -259,6 +261,7 @@ def get_memories_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read memories
     if not apps_utils.app_can_read_memories(app):
@@ -327,7 +330,7 @@ def get_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -335,6 +338,7 @@ def get_conversations_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read conversations
     if not apps_utils.app_can_read_conversations(app):
@@ -451,7 +455,7 @@ def search_conversations_via_integration(
         raise HTTPException(status_code=403, detail="Invalid API key")
 
     # Verify if the app exists
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
@@ -459,6 +463,7 @@ def search_conversations_via_integration(
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     # Check if the app has the capability to read conversations
     if not apps_utils.app_can_read_conversations(app):
@@ -583,6 +588,7 @@ def send_notification_via_integration(
     user_enabled = set(get_enabled_apps(uid))
     if app_id not in user_enabled:
         raise HTTPException(status_code=403, detail='User does not have this app installed')
+    require_account_open_to_apps(uid, 'User does not have this app installed')
 
     outcome = dispatch_notification(
         NotificationIntent.app_integration(
@@ -655,13 +661,14 @@ def get_tasks_via_integration(
     if not verify_api_key(app_id, api_key):
         raise HTTPException(status_code=403, detail="Invalid API key")
 
-    app = apps_db.get_app_by_id_db(app_id)
+    app = apps_utils.get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
     enabled_plugins = redis_db.get_enabled_apps(uid)
     if app_id not in enabled_plugins:
         raise HTTPException(status_code=403, detail="App is not enabled for this user")
+    require_account_open_to_apps(uid)
 
     if not apps_utils.app_can_read_tasks(app):
         raise HTTPException(status_code=403, detail="App does not have the capability to read tasks")
