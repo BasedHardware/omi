@@ -117,8 +117,6 @@ def update_meeting(uid: str, meeting_id: str, meeting_data: Dict[str, Any]) -> b
     meeting_data['synced_at'] = datetime.now(timezone.utc)
 
     doc_ref = _get_meetings_collection(uid).document(meeting_id)
-    if not getattr(doc_ref.get(), "exists", False):
-        return False
     try:
         doc_ref.update(meeting_data)
         return True
@@ -230,11 +228,8 @@ def mark_device_meetings_removed(
 
 
 def delete_meeting(uid: str, meeting_id: str) -> bool:
-    """Delete a calendar meeting. Returns True if deleted, False if document not found."""
-    doc_ref = _get_meetings_collection(uid).document(meeting_id)
-    if not getattr(doc_ref.get(), "exists", False):
-        return False
-    doc_ref.delete()
+    """Delete a calendar meeting (Firestore delete is a no-op if missing)."""
+    _get_meetings_collection(uid).document(meeting_id).delete()
     return True
 
 
