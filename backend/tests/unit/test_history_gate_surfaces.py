@@ -364,9 +364,13 @@ def developer_ask(world):
 
 def integration_access(world):
     world.patch(integration, verify_api_key=lambda *_a: True)
-    world.patch(integration.apps_db, get_app_by_id_db=lambda _app: {'id': 'app'})
     world.patch(integration.redis_db, get_enabled_apps=lambda _uid: ['app'])
-    world.patch(integration.apps_utils, app_can_read_conversations=lambda _app: True)
+    world.patch(
+        integration.apps_utils,
+        get_available_app_by_id=lambda _app, _uid, fresh=False: {'id': 'app'},
+        app_can_read_conversations=lambda _app: True,
+    )
+    world.patch(integration, require_account_open_to_apps=lambda _uid: None)
     world.patch(integration.media_disclosure, visible_cards=lambda _uid, rows: rows)
 
 
