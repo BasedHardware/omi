@@ -29,6 +29,51 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
+  for (final (route, reset) in [
+    ('sign out', clearPreferencesForSignOut),
+    ('use a different account', () => SharedPreferencesUtil().clear()),
+  ]) {
+    for (final (label, choice) in <(String, Map<String, Object>)>[
+      ('Always', {'unlimitedLocalStorageEnabled': true, 'localAudioRetention': 'recent'}),
+      ('Until you delete it', {'autoRemoveSyncedCopies': false}),
+      ('recent', {'localAudioRetention': 'recent', 'unlimitedLocalStorageEnabled': false}),
+      ('custom', {'autoRemoveSyncedCopies': true, 'autoRemoveSyncedCopiesDays': 21}),
+      ('unset', {}),
+    ]) {
+      test('$route keeps $label across return and startup', () async {
+        final saved = {
+          ...choice,
+          if (label != 'unset') ...{
+            'autoRemoveSyncedCopiesDefaultMigrated': true,
+            'localAudioRetentionDefaultMigrated': true,
+          },
+        };
+        SharedPreferences.setMockInitialValues({...saved, 'uid': 'returning', 'accountOnly': true});
+        await SharedPreferencesUtil.init();
+        final store = await SharedPreferences.getInstance();
+        void verify() {
+          for (final key in SharedPreferencesUtil.phoneAudioRetentionKeys) {
+            expect(store.get(key), saved[key], reason: key);
+          }
+        }
+
+        await reset();
+        await store.reload();
+        expect(store.containsKey('accountOnly'), isFalse);
+        expect(store.containsKey('uid'), isFalse);
+        verify();
+        await store.setString('uid', 'returning');
+        await SharedPreferencesUtil.init();
+        verify();
+        if (label == 'unset') return;
+        await SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault();
+        await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
+        await store.reload();
+        verify();
+      });
+    }
+  }
+
   test('sign out keeps the paired device and display preferences', () async {
     await clearPreferencesForSignOut();
     final prefs = await SharedPreferences.getInstance();

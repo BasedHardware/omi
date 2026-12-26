@@ -3110,6 +3110,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         !_appBackground &&
         _audioExportHolds == 0 &&
         !prefs.unlimitedLocalStorageEnabled &&
+        prefs.autoRemoveSyncedCopies &&
         prefs.localAudioRetention.isEmpty;
     if (!allowed()) return 0;
     final documents = (await getApplicationDocumentsDirectory()).path;

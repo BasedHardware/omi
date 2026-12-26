@@ -52,6 +52,16 @@ typedef CapturePolicyBridge = Future<Object?> Function(String method, Map<String
 typedef SavedDeviceOwnership = ({String uid, String id, bool? paired, BtDevice? omi});
 
 class SharedPreferencesUtil {
+  // The policy belongs to this phone's recordings, including while signed out.
+  static const phoneAudioRetentionKeys = {
+    'unlimitedLocalStorageEnabled',
+    'localAudioRetention',
+    'autoRemoveSyncedCopies',
+    'autoRemoveSyncedCopiesDays',
+    'autoRemoveSyncedCopiesDefaultMigrated',
+    'localAudioRetentionDefaultMigrated',
+  };
+
   static final SharedPreferencesUtil _instance = SharedPreferencesUtil._internal();
   static SharedPreferences? _preferences;
   static SharedPreferences? get rawPreferences => _preferences;
@@ -2153,6 +2163,7 @@ class SharedPreferencesUtil {
     final kept = {
       walServerCancelTombstonesKey,
       ...keep,
+      ...phoneAudioRetentionKeys,
       ownerStampPendingKey,
       deviceIdHashKey,
       deviceIdHashPinnedKey,

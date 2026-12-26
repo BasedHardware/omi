@@ -169,6 +169,26 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  for (final always in [true, false]) {
+    for (final upgrade in [true, false]) {
+      test('signed-out due copy stays with Always=$always, upgrade=$upgrade', () async {
+        final row = _row(1);
+        await seed([row], files: true);
+        final sync = await startLedger(now: () => _sweepDay, existingRetentionOff: () async => !upgrade);
+        final prefs = SharedPreferencesUtil();
+        prefs.autoRemoveSyncedCopies = always;
+        prefs.unlimitedLocalStorageEnabled = always;
+        await clearPreferencesForSignOut();
+        expect(await sync.applySyncedCopyRetention(), 0);
+        expect(onDisk(row), isTrue);
+        expect(stored(row), isTrue);
+        prefs.uid = _owner;
+        expect(await sync.applySyncedCopyRetention(), 0);
+        expect(onDisk(row), isTrue);
+      });
+    }
+  }
+
   group('battery-RC1 1/2', () {
     void autoRemove() {
       SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
@@ -1282,7 +1302,7 @@ void main() {
   group('confirmed-copy reclaim and cold rows', () {
     setUp(() async {
       WalFileManager.warmTerminalRows = 10;
-      SharedPreferences.setMockInitialValues({'uid': _owner, 'autoRemoveSyncedCopies': false});
+      SharedPreferences.setMockInitialValues({'uid': _owner, 'unlimitedLocalStorageEnabled': true});
       await SharedPreferencesUtil.init();
     });
 
@@ -1303,6 +1323,8 @@ void main() {
         return !enabled;
       });
       expect(sync.testWals, hasLength(10));
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
       enabled = true;
       final removed = await sync.applySyncedCopyRetention();
       expect(hydrate, isNotNull, reason: 'the hydrate started mid-pass');
@@ -1330,6 +1352,8 @@ void main() {
       await seed(rows, files: true);
       var enabled = false;
       final sync = await startLedger(existingRetentionOff: () async => !enabled);
+      await sync.applySyncedCopyRetention();
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
       enabled = true;
       expect(await sync.applySyncedCopyRetention(), rows.length);
       final cold = (await WalFileManager.readColdRows(const WalColdQuery())).rows.map((r) => r.$2).toList();

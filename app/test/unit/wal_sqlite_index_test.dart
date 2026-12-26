@@ -196,7 +196,7 @@ void main() {
         file(row.filePath!).writeAsBytesSync([7]);
       }
       var enabled = false;
-      SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final sync = LocalWalSyncImpl(_Listener(),
           existingRetentionOff: () async => !enabled, now: () => DateTime.fromMillisecondsSinceEpoch(now * 1000));
       sync.start();
