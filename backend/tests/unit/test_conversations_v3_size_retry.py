@@ -76,6 +76,7 @@ async def test_no_indirect_run_when_unproven(indirect, switched_on, monkeypatch,
         rows[C + 'a']['deleted_spans'] = [claim('da', AT, 5)]
     elif condition == 'open':
         rows[LEASE]['open_id'] = 'dx'
+        rows[C + 'dx']['status'] = 'in_progress'
     else:
         rows[C + 'b']['v3_pending'] = True
     await backoffs(rows)
