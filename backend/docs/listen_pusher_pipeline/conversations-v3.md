@@ -284,7 +284,7 @@ stretch](./changes/2026-11-30-v3-older-stretch-settles-on-landing.md), [sync
 window](./changes/2026-12-01-v3-older-sync-window-ten-minutes.md).
 
 `CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS` defaults to empty (off). It lists owner tags (`sha256(uid)[:12]`, the `owner=` tag of the blocked
-log) or `*`. This repository is public, so the list never goes in Git: every loader binds it from the Secret Manager secret of the same
+log) or `*`; the empty `v3-locked-closure` cohort grants the same without a roll. This repository is public, so the list never goes in Git: every loader binds it from the Secret Manager secret of the same
 name, pinned to one version. Every runtime that runs `store.load()` reads it (`backend`, `backend-integration`, `backend-sync`,
 `backend-sync-backfill`), and the sizes, cap and daily budget must have one value on all four (`deploy/activation/conversations-v3.yaml`,
 `v3-locked-closure-*`). `pusher` and `backend-listen` only mark pending and enqueue. Only builder passes get the allowance; derive and

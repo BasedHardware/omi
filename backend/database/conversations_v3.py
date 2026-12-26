@@ -9,7 +9,7 @@ import logging
 import os
 import time
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from itertools import islice
@@ -115,7 +115,12 @@ from config.conversations_v3 import (
     stretch_cohesion_enabled,
     transcript_size_cap_enabled,
 )
-from config.rollout_cohorts import V3_FULL_CARDS_COHORT, RolloutCohortUnavailable, in_rollout_cohort
+from config.rollout_cohorts import (
+    V3_FULL_CARDS_COHORT,
+    V3_LOCKED_CLOSURE_COHORT,
+    RolloutCohortUnavailable,
+    in_rollout_cohort,
+)
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
@@ -191,16 +196,17 @@ def _env_allowance(name, default):
 # Old moving cap cuts left a long recording owning up to ~1,000 locked one-line windows (2026-11-26: 21
 # owners, a single seed's closure 1,026-1,994 rows, median row 8 s). The locked rows may use this
 # extra room. Rewritable rows keep DERIVED_LIMIT and DERIVED_BYTES.
-# Off by default. Only owners listed in CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS get the allowance: the
-# list holds comma-separated owner tags (sha256(uid)[:12], the `owner=` tag of the blocked log), or `*`
-# for every owner. Every commit batch rereads the whole loaded closure to fence revisions, so a pass costs
+# Off by default. Only members of the v3-locked-closure cohort (empty by default) and owners listed in
+# CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS get the allowance: that list holds comma-separated owner tags
+# (sha256(uid)[:12], the `owner=` tag of the blocked log), or `*` for every owner. Every commit batch rereads
+# the whole loaded closure to fence revisions, so a pass costs
 # about (batches x closure) reads: 6.5k to 15k measured. The cost is bounded by the commit itself. A listed
 # owner's closure past the origin bound may need at most LOCKED_MAX_BATCHES batches; otherwise it parks before
 # any transaction. load() never admits more rows than those batches can hold for its sources and the lease
 # (_committable_rows; other fixed writes and prepared-byte splits can still park at the cap, the backstop), and it
 # reads at most LOCKED_FETCH_FACTOR x its row bound + 1 of derived documents, repeats included. The bytes allowance stays
 # small (8 MiB) because stored speech is what splits batches (BATCH_ROW_BYTES).
-# An empty list, or a size, the batch cap or the daily passes set to 0, is the kill switch: the origin bound
+# No list and no member, or a size, the batch cap or the daily passes set to 0, is the kill switch: the origin bound
 # applies to every row.
 LOCKED_DERIVED_ALLOWANCE = _env_allowance('CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE', 2048)
 LOCKED_DERIVED_BYTES = _env_allowance('CONVERSATIONS_V3_LOCKED_DERIVED_BYTES', 8 * 1024 * 1024)
@@ -1248,10 +1254,13 @@ def _is_discarded_or_deleted(row):
 
 
 def locked_closure_owner(uid):
-    """The owner is on the locked-claimant allowlist (read per pass, so an env edit applies on the next one)."""
+    """The owner is on the locked-claimant allowlist (read per pass, so an env edit applies on the next one), or in the
+    runtime cohort, which needs no deploy: a change applies within a minute, and an unreadable membership is a no."""
     listed = {tag.strip().lower() for tag in os.getenv('CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS', '').split(',')}
     listed.discard('')
-    return '*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed
+    if '*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed:
+        return True
+    return in_rollout_cohort(uid, V3_LOCKED_CLOSURE_COHORT)
 
 
 def _locked_passes_today(lease, now=None):
@@ -1348,9 +1357,21 @@ def _preload_batch_pointers(uid, batch_prepared):
         raise
 
 
-def _past_origin_bound(uid, existing, *, key='builder'):
-    """The closure used the locked-claimant allowance: a listed owner past DERIVED_LIMIT or DERIVED_BYTES."""
-    if _locked_allowance(uid, key=key) == (0, 0):
+# Lease tokens of the latest passes that loaded with the allowance. A pass loads and saves in one process.
+_allowed_passes: deque[str] = deque(maxlen=256)
+
+
+def _saves_within_allowance(uid, key, token):
+    """The allowance's bounds hold for this save: the owner has it, or this very pass loaded with it. A pass can
+    outlive its owner's membership (removed, or unreadable), and its closure may already be past the origin bound."""
+    if token and token in tuple(_allowed_passes):
+        return True
+    return _locked_allowance(uid, key=key) != (0, 0)
+
+
+def _past_origin_bound(uid, existing, *, key='builder', token=None):
+    """The closure used the locked-claimant allowance: past DERIVED_LIMIT or DERIVED_BYTES in a pass that may be."""
+    if not _saves_within_allowance(uid, key, token):
         return False
     if len(existing) > DERIVED_LIMIT:
         return True
@@ -1582,6 +1603,8 @@ def load(
     allowed = _locked_allowance(uid, key='builder')
     if allowed != (0, 0) and not _charge_locked_attempt(client, uid, lease_token):
         allowed = (0, 0)
+    if allowed != (0, 0) and lease_token:
+        _allowed_passes.append(lease_token)
     coll = user_conversations(client, uid)
     silence_seconds, lock_seconds = boundary_seconds(cohesion=stretch_cohesion_enabled())
     silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
@@ -3206,7 +3229,7 @@ def commit_projection(
             neighbours=neighbours,
         )
 
-    heavy = _past_origin_bound(uid, existing, key=key)
+    heavy = _past_origin_bound(uid, existing, key=key, token=token)
     executions = [0]
     if heavy:
         # Each batch rereads the whole closure: a locked-closure commit may not buy an unbounded one. Decide the cap,
@@ -3227,7 +3250,7 @@ def commit_projection(
         prepared = [prepare(row) for row in rows]
     # Charge pointer preloads to the listed owner even inside the origin bound.
     guarded = heavy or (
-        _locked_allowance(uid, key=key) != (0, 0)
+        _saves_within_allowance(uid, key, token)
         and any(isinstance(row.get('transcript_segments'), dict) for row in prepared)
     )
     batches = partition(prepared)
