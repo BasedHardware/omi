@@ -42,6 +42,42 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "android_upload_key_copy.yml/approve": {
+      "budget_p50_minutes": 1,
+      "display_name": "Approve like a production deploy",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 0,
+      "if": "github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Release",
+      "rationale": "Manual, one run in total. Only waits for the production reviewers; the wait itself uses no runner.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
+    "android_upload_key_copy.yml/copy": {
+      "budget_p50_minutes": 2,
+      "display_name": "Check and copy the key",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 0,
+      "if": "github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": "approve",
+      "owner": "Release",
+      "rationale": "Manual, one run in total: a checkout, one signature on a small file and four API calls.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "backend-checks.yml/changes": {
       "budget_p50_minutes": 2,
       "display_name": "Detect Changes",
@@ -4701,6 +4737,14 @@
             }
           }
         }
+      }
+    },
+    "android_upload_key_copy.yml": {
+      "name": "Copy the Android upload key",
+      "owner": "Release",
+      "rationale": "Manual only, removed after its single run. Checks the Play upload key and copies it for the store builds.",
+      "triggers": {
+        "workflow_dispatch": ""
       }
     },
     "backend-checks.yml": {

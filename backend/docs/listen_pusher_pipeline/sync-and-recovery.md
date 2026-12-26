@@ -417,6 +417,13 @@ An old progress timestamp alone cannot fail an active worker, override standby, 
 completed result. Inline coordinators retain terminal-write authority. See the
 [two-lane sync runbook](../runbooks/sync-two-lane.md) for recovery and retained-audio limits.
 
+On the Python route, authentication and Python batch status reads share
+`SYNC_STATUS_READ_DEADLINE_SECONDS` from request arrival (default 8 seconds, 0 disables both limits).
+An auth timeout returns 503 with `auth_deadline_exceeded` and `Retry-After: 1`.
+After authentication, an expired batch read returns 200 with `processing` and a 3-second poll hint.
+A transient Firestore transport failure during the status transaction returns 503 with
+`Retry-After: 10`. None of these responses acknowledges audio custody.
+
 ### Sync backfill handler-budget deferral (Cloud Run request timeout)
 
 `backend-sync-backfill` runs each Cloud Tasks sync job inside one `POST /v2/sync-jobs/run` request. Stale sequencer epochs and no-op
