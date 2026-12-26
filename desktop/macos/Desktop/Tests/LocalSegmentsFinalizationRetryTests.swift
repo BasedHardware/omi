@@ -12,7 +12,7 @@ private enum LocalUploadStubMode: Sendable {
   case unrelatedDeletion
 }
 
-/// Scripted `/v1/conversations/from-segments`: success returns `backend-<client_conversation_id>`, and
+/// Scripted `/v1/conversations/from-segments`: success returns the canonical upload ID, and
 /// every other path is a 404 so hydration fails open, unless `setServerCopy` scripted that conversation.
 private final class LocalUploadRetryURLStub: URLProtocol, @unchecked Sendable {
   private static let lock = NSLock()
@@ -179,10 +179,8 @@ private final class LocalUploadRetryURLStub: URLProtocol, @unchecked Sendable {
       let json = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
       let clientConversationId = json?["client_conversation_id"] as? String ?? "unknown"
       let response: [String: Any] = [
-        "id": Self.isDeleted
-          ? ConversationDeletionIdentity.fromSegmentsID(
-            uid: RewindDatabase.currentUserId ?? "", clientSessionID: clientConversationId)
-          : "backend-\(clientConversationId)",
+        "id": ConversationDeletionIdentity.fromSegmentsID(
+          uid: RewindDatabase.currentUserId ?? "", clientSessionID: clientConversationId),
         "status": Self.isDeleted ? "deleted" : "processing",
         "discarded": false,
       ]
@@ -290,6 +288,85 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     try await super.tearDown()
   }
 
+  private func canonical(_ key: String) -> String {
+    ConversationDeletionIdentity.fromSegmentsID(uid: RewindDatabase.currentUserId ?? "", clientSessionID: key)
+  }
+
+  func testWrongUploadIdentityCannotBindOrDeleteLocalSegments() async throws {
+    let storage = TranscriptionStorage.shared
+    let id = try await makeFinishedLocalSession(clientConversationId: "mine")
+    try LocalUploadRetryURLStub.setDetail("another", words: ["on-device transcript for mine also"])
+    LocalUploadRetryURLStub.setMode(.receipt(id: "another", session: nil))
+    await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    let session = try await requireSession(id)
+    XCTAssertNil(session.backendId)
+    XCTAssertFalse(session.backendSynced)
+    XCTAssertTrue(LocalUploadRetryURLStub.detailRequests.isEmpty)
+    try await storage.deleteByBackendId("another")
+    let words = try await storage.getSegments(sessionId: id)
+    XCTAssertEqual(words.map(\.text), ["on-device transcript for mine"])
+
+    let stale = try await makeFinishedLocalSession(clientConversationId: "mine-too")
+    try await storage.bindBackendConversation(id: stale, backendId: "another")
+    LocalUploadRetryURLStub.setMode(.unrelatedDeletion)
+    await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    try await storage.deleteByBackendId("another")
+    let kept = try await storage.getSegments(sessionId: stale)
+    XCTAssertEqual(kept.map(\.text), ["on-device transcript for mine-too"])
+  }
+
+  func testCloudFallbackSurvivesLostReplyAndShorterListenDetail() async throws {
+    let storage = TranscriptionStorage.shared
+    let id = try await makeExhaustedCloudSession(clientConversationId: "listen", failures: 7)
+    try await storage.bindBackendConversation(id: id, backendId: "listen")
+    LocalUploadRetryURLStub.setMode(.offline)
+    clock.setElapsed(7200)
+    await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    XCTAssertEqual(LocalUploadRetryURLStub.uploadBodies.count, 1)
+    try await reopenDatabase()
+    try LocalUploadRetryURLStub.setDetail("listen", words: ["saved"])
+    let api = try XCTUnwrap(reader)
+    let detail = try await api.getConversation(id: "listen", polling: true)
+    try await storage.syncServerConversation(detail)
+    let saved = try await storage.getSegments(sessionId: id)
+    XCTAssertEqual(saved.map(\.text), ["saved text for listen"])
+    let session = try await requireSession(id)
+    XCTAssertFalse(session.backendSynced)
+    await ConversationFinalizationService.shared.recoverPendingFinalizations()
+    let after = try await storage.getSegments(sessionId: id)
+    XCTAssertEqual(after.map(\.text), ["saved text for listen"])
+  }
+
+  func testRecoveredAndPendingWordsCannotMaskANewerCorrection() async throws {
+    let storage = TranscriptionStorage.shared
+    let api = try XCTUnwrap(reader)
+    for recovery in [true, false] {
+      let key = recovery ? "restored" : "unverified"
+      let target = recovery ? "copy" : canonical(key)
+      let id = try await makeFinishedLocalSession(clientConversationId: key)
+      LocalUploadRetryURLStub.setMode(.receipt(id: target, session: recovery ? key : nil))
+      if recovery { try LocalUploadRetryURLStub.setDetail(target, words: ["on-device transcript for restored"]) }
+      await ConversationFinalizationService.shared.recoverPendingFinalizations()
+      try LocalUploadRetryURLStub.setDetail(target, words: ["corrected"])
+      let edited = try await api.getConversation(id: target, polling: true)
+      try await storage.syncServerConversation(edited)
+      try await reopenDatabase()
+      let cache = try await storage.getCachedConversation(id: target)
+      XCTAssertEqual(cache?.transcriptSegments.map(\.text), ["corrected"])
+      if recovery {
+        try LocalUploadRetryURLStub.setDetail(target, words: [])
+        let redacted = try await api.getConversation(id: target, polling: true)
+        try await storage.syncServerConversation(redacted)
+        try await reopenDatabase()
+        let cleared = try await storage.getCachedConversation(id: target)
+        XCTAssertEqual(cleared?.transcriptSegments.map(\.text), [])
+      } else {
+        let pending = try await storage.getSegments(sessionId: id)
+        XCTAssertEqual(pending.map(\.text), ["on-device transcript for unverified"])
+      }
+    }
+  }
+
   func testTombstoneAcknowledgementPurgesSessionAndStopsRetrying() async throws {
     let id = try await makeFinishedLocalSession(clientConversationId: "deleted-session")
     LocalUploadRetryURLStub.setMode(.deleted)
@@ -324,16 +401,18 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     let replies: [[String]?] = [["on-device"], ["other words replace everything"], [], nil]
     for (index, words) in replies.enumerated() {
       let key = "saved-\(index)"
-      let target = "backend-\(key)"
+      let target = canonical(key)
       let id = try await makeFinishedLocalSession(clientConversationId: key)
       if let words { try LocalUploadRetryURLStub.setDetail(target, words: words) }
       await ConversationFinalizationService.shared.recoverPendingFinalizations()
       let initial = try await requireSession(id)
-      XCTAssertEqual(initial.localUploadGuard, .awaitingWords)
-      XCTAssertEqual(initial.backendId, target)
+      XCTAssertEqual(initial.localUploadGuard, words == nil ? .awaitingWords : .held)
+      XCTAssertEqual(initial.backendId, words == nil ? target : nil)
       try await reopenDatabase()
       let cached = try await storage.getCachedConversation(id: target)
-      XCTAssertEqual(cached?.transcriptSegments.map(\.text), ["on-device transcript for \(key)"])
+      XCTAssertEqual(cached?.transcriptSegments.map(\.text), words)
+      let retained = try await storage.getSegments(sessionId: id)
+      XCTAssertEqual(retained.map(\.text), ["on-device transcript for \(key)"])
       try LocalUploadRetryURLStub.setDetail(target, words: ["different"])
       let client = try XCTUnwrap(reader)
       let shorter = try await client.getConversation(id: target, polling: true)
@@ -457,7 +536,7 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
   func testCompleteReadbackCanChangeBoundariesAndAppendWords() async throws {
     let id = try await makeFinishedLocalSession(clientConversationId: "whole")
     let expected = ["on-device transcript", "for whole", "continued"]
-    try LocalUploadRetryURLStub.setDetail("backend-whole", words: expected)
+    try LocalUploadRetryURLStub.setDetail(canonical("whole"), words: expected)
     await ConversationFinalizationService.shared.recoverPendingFinalizations()
     let session = try await requireSession(id)
     XCTAssertNil(session.localUploadGuard)
@@ -573,7 +652,7 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     session = try await requireSession(sessionId)
     XCTAssertEqual(session.status, .completed)
     XCTAssertTrue(session.backendSynced)
-    XCTAssertEqual(session.backendId, "backend-local-retry-recording")
+    XCTAssertEqual(session.backendId, canonical("local-retry-recording"))
     XCTAssertEqual(session.retryCount, 0)
     XCTAssertNil(session.lastError)
 
@@ -656,9 +735,9 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     let strandedLocal = try await requireSession(strandedLocalId)
     let legacy = try await requireSession(legacyNullStrategyId)
     XCTAssertEqual(strandedLocal.status, .completed)
-    XCTAssertEqual(strandedLocal.backendId, "backend-stranded-local")
+    XCTAssertEqual(strandedLocal.backendId, canonical("stranded-local"))
     XCTAssertEqual(legacy.status, .completed)
-    XCTAssertEqual(legacy.backendId, "backend-stranded-legacy")
+    XCTAssertEqual(legacy.backendId, canonical("stranded-legacy"))
     XCTAssertEqual(LocalUploadRetryURLStub.uploadBodies.count, 2)
   }
 
@@ -682,7 +761,7 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     await service.recoverPendingFinalizations()
     session = try await requireSession(sessionId)
     XCTAssertEqual(session.status, .completed)
-    XCTAssertEqual(session.backendId, "backend-given-up-cloud")
+    XCTAssertEqual(session.backendId, canonical("given-up-cloud"))
   }
 
   func testCloudRecordingAlreadyOnTheServerIsNotUploadedAgain() async throws {
@@ -709,7 +788,7 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
       let sessionId = try await makeExhaustedCloudSession(clientConversationId: "wordless", failures: 5)
       await ConversationFinalizationService.shared.recoverPendingFinalizations()
       let session = try await requireSession(sessionId)
-      XCTAssertEqual(session.backendId, "backend-wordless", status)
+      XCTAssertEqual(session.backendId, canonical("wordless"), status)
       XCTAssertEqual(LocalUploadRetryURLStub.uploadBodies.count, 1, status)
       try await TranscriptionStorage.shared.deleteSession(id: sessionId)
     }
@@ -750,7 +829,7 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
 
     await service.recoverPendingFinalizations()
     session = try await requireSession(sessionId)
-    XCTAssertEqual(session.backendId, "backend-wordless", "the last attempt sends the text")
+    XCTAssertEqual(session.backendId, canonical("wordless"), "the last attempt sends the text")
     XCTAssertEqual(LocalUploadRetryURLStub.uploadBodies.count, 1)
   }
 
@@ -783,7 +862,7 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     let sessionId = try await makeExhaustedCloudSession(clientConversationId: "own-key", failures: 5)
     await ConversationFinalizationService.shared.recoverPendingFinalizations()
     let session = try await requireSession(sessionId)
-    XCTAssertEqual(session.backendId, "backend-own-key")
+    XCTAssertEqual(session.backendId, canonical("own-key"))
     XCTAssertEqual(LocalUploadRetryURLStub.uploadBodies.count, 1)
   }
 

@@ -280,7 +280,7 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
   }
 
   var protectsLocalWords: Bool {
-    localUploadGuard != nil
+    (localUploadGuard != nil && localUploadGuard != .recovered)
       || (!backendSynced && (status == .uploading || effectiveFinalizationStrategy == .localSegments))
   }
 
@@ -326,6 +326,7 @@ struct TranscriptionSessionRecord: Codable, FetchableRecord, PersistableRecord, 
 
 /// Persisted with the session. A list refresh or a restart cannot clear a pending comparison.
 enum LocalUploadGuard: String, Codable {
+  case fallback
   case awaitingWords
   case held
   case recovered
@@ -333,6 +334,7 @@ enum LocalUploadGuard: String, Codable {
 
 struct LocalUploadReceipt {
   let generation: Int
+  let owner: String
   let conversationID: String
   let sent: TranscriptionSessionWithSegments
   let protection: LocalUploadGuard?
@@ -341,11 +343,18 @@ struct LocalUploadReceipt {
     generation: Int, sent: TranscriptionSessionWithSegments,
     clientSessionID: String?,
     response: APIClient.CreateConversationFromSegmentsResponse,
-    detail: ServerConversation?, cloudFallback: Bool
+    detail: ServerConversation?, cloudFallback: Bool, owner: String = RecordingOwnerScope.binding
   ) {
     self.generation = generation
+    self.owner = owner
     self.conversationID = response.id
     self.sent = sent
+    guard !owner.isEmpty, owner != "anonymous", let id = sent.session.id,
+      clientSessionID == ConversationFinalizationService.localClientConversationId(session: sent.session, sessionId: id)
+    else {
+      protection = .held
+      return
+    }
     let alternate = !sent.session.canAcceptCompletion(backendId: response.id)
     let recovery = response.recoveredFromSessionID != nil
     let verified =
@@ -361,16 +370,18 @@ struct LocalUploadReceipt {
         verified && response.status == "completed" && detail?.status == .completed
           && response.recoveredFromSessionID == clientSessionID
         ? .recovered : .held
-    } else if alternate && !(cloudFallback && verified) {
+    } else if !Self.matchesCanonicalUpload(sent.session, conversationID: response.id, uid: owner)
+      || (alternate && !(cloudFallback && verified))
+    {
       protection = .held
     } else {
       protection = verified ? nil : .awaitingWords
     }
   }
 
-  static func matchesDeletion(_ session: TranscriptionSessionRecord, conversationID: String, uid: String) -> Bool {
-    guard !conversationID.isEmpty, let id = session.id else { return false }
-    if session.backendId == conversationID { return true }
+  static func matchesCanonicalUpload(_ session: TranscriptionSessionRecord, conversationID: String, uid: String) -> Bool
+  {
+    guard !uid.isEmpty, uid != "anonymous", !conversationID.isEmpty, let id = session.id else { return false }
     // Even a cloud fallback can be bound to the listen ID. The upload endpoint returns
     // the canonical from-segments ID for the submitted session when acknowledging deletion.
     let key = ConversationFinalizationService.localClientConversationId(session: session, sessionId: id)
@@ -391,6 +402,15 @@ struct LocalUploadReceipt {
   }
 
   func checkCurrent(_ record: TranscriptionSessionRecord, in database: Database) throws {
+    try RecordingOwnerScope.requireCurrentOwner()
+    try RecordingOwnerScope.requireAuthorization()
+    guard owner == RecordingOwnerScope.binding else { throw CancellationError() }
+    try Self.checkCurrent(sent, record: record, in: database)
+  }
+
+  static func checkCurrent(
+    _ sent: TranscriptionSessionWithSegments, record: TranscriptionSessionRecord, in database: Database
+  ) throws {
     let original = sent.session
     guard let id = original.id, record.id == id, !record.deleted, !record.backendSynced,
       record.status == .uploading, record.finalizationStartedAt == original.finalizationStartedAt,

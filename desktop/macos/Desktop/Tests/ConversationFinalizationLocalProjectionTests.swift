@@ -76,11 +76,12 @@ private final class LocalProjectionURLStub: URLProtocol, @unchecked Sendable {
 
   override func startLoading() {
     guard let url = request.url else { return }
+    let body = Self.bodyData(from: request)
     Self.record(
       LocalProjectionRequest(
         url: url,
         method: request.httpMethod ?? "GET",
-        body: Self.bodyData(from: request)
+        body: body
       ))
 
     let path = url.path
@@ -98,11 +99,14 @@ private final class LocalProjectionURLStub: URLProtocol, @unchecked Sendable {
         return
       }
       client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+      let json = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+      let identity = ConversationDeletionIdentity.fromSegmentsID(
+        uid: RewindDatabase.currentUserId ?? "", clientSessionID: json?["client_conversation_id"] as? String ?? "")
       client?.urlProtocol(
         self,
-        didLoad: Data(#"{"id":"s11-conversation","status":"processing","discarded":false}"#.utf8)
+        didLoad: Data(#"{"id":"\#(identity)","status":"processing","discarded":false}"#.utf8)
       )
-    } else if path == "/v1/conversations/s11-conversation" {
+    } else if path.hasPrefix("/v1/conversations/"), UUID(uuidString: url.lastPathComponent) != nil {
       guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil) else {
         return
       }
@@ -112,7 +116,7 @@ private final class LocalProjectionURLStub: URLProtocol, @unchecked Sendable {
         didLoad: Data(
           """
           {
-            "id": "s11-conversation",
+            "id": "\(url.lastPathComponent)",
             "created_at": "2026-09-06T10:00:00Z",
             "started_at": "2026-09-06T10:00:00Z",
             "finished_at": "2026-09-06T10:01:00Z",

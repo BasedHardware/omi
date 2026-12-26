@@ -316,6 +316,23 @@ actor TranscriptionStorage {
     return claimed
   }
 
+  /// A lost POST response must not let a subsequent listen sync spend the only local copy.
+  func protectFallback(_ sent: TranscriptionSessionWithSegments, generation: Int) async throws {
+    let db = try await ensureInitialized()
+    let snapshot = await RewindDatabase.shared.getDatabaseQueueWithGeneration()
+    guard snapshot.generation == generation, snapshot.pool === db, let id = sent.session.id else {
+      throw CancellationError()
+    }
+    try await db.write { database in
+      guard var record = try TranscriptionSessionRecord.fetchOne(database, key: id) else {
+        throw TranscriptionStorageError.sessionNotFound
+      }
+      try LocalUploadReceipt.checkCurrent(sent, record: record, in: database)
+      record.localUploadGuard = .fallback
+      try record.update(database)
+    }
+  }
+
   /// Mark session as completed (uploaded successfully)
   @discardableResult
   func markSessionCompleted(
@@ -337,7 +354,9 @@ actor TranscriptionStorage {
       guard var record = try TranscriptionSessionRecord.fetchOne(database, key: id) else {
         throw TranscriptionStorageError.sessionNotFound
       }
-      guard !record.deleted, record.localUploadGuard != .held else { return (false, nil) }
+      guard !record.deleted, record.localUploadGuard != .held,
+        record.localUploadGuard != .fallback || upload != nil
+      else { return (false, nil) }
 
       if record.status == .completed, record.backendSynced, record.backendId == backendId {
         log("TranscriptionStorage: Skipping duplicate completion for session \(id)")
@@ -458,7 +477,10 @@ actor TranscriptionStorage {
   }
 
   /// Delete a session and its segments
-  func deleteSession(id: Int64, expectedGeneration: Int? = nil, expectedIdentity: String? = nil) async throws {
+  func deleteSession(
+    id: Int64, expectedGeneration: Int? = nil, expectedIdentity: String? = nil,
+    expectedUpload: TranscriptionSessionWithSegments? = nil
+  ) async throws {
     let db = try await ensureInitialized()
 
     if let expectedGeneration {
@@ -470,9 +492,12 @@ actor TranscriptionStorage {
     let backendId = try await db.write { database in
       let session = try TranscriptionSessionRecord.fetchOne(database, key: id)
       if let expectedIdentity {
-        guard let session, session.status == .uploading, !session.backendSynced,
-          LocalUploadReceipt.matchesDeletion(session, conversationID: expectedIdentity, uid: owner)
+        try RecordingOwnerScope.requireCurrentOwner()
+        try RecordingOwnerScope.requireAuthorization()
+        guard let session, let expectedUpload,
+          LocalUploadReceipt.matchesCanonicalUpload(session, conversationID: expectedIdentity, uid: owner)
         else { throw CancellationError() }
+        try LocalUploadReceipt.checkCurrent(expectedUpload, record: session, in: database)
       }
       let backendId = session?.backendId
       try database.execute(
@@ -551,6 +576,12 @@ actor TranscriptionStorage {
           .fetchAll(database)
         for session in candidates
         where ConversationDeletionIdentity.matches(session, conversationID: backendId, uid: uid) {
+          if session.protectsLocalWords,
+            session.clientConversationId != backendId,
+            !LocalUploadReceipt.matchesCanonicalUpload(session, conversationID: backendId, uid: uid ?? "")
+          {
+            continue
+          }
           guard let id = session.id else { continue }
           try database.execute(
             sql:
@@ -1117,6 +1148,24 @@ actor TranscriptionStorage {
           if existingSession.protectsLocalWords, !existingSession.backendSynced, let id = existingSession.id {
             return (id, false)
           }
+          // Keep the unconfirmed upload outside the displayed cache. An edit must never be
+          // hidden by the retained local words, even on the next offline open.
+          if existingSession.localUploadGuard == .awaitingWords, let id = existingSession.id,
+            !conversation.isFromCache, conversation.transcriptSegmentsIncluded
+          {
+            let local = try TranscriptionSegmentRecord.filter(Column("sessionId") == id)
+              .order(Column("segmentOrder").asc).fetchAll(database)
+            if !LocalUploadReceipt.covers(local, with: conversation) {
+              existingSession.backendId = nil
+              existingSession.backendSynced = false
+              existingSession.localUploadGuard = .held
+              existingSession.status = .failed
+              try existingSession.update(database)
+              let cached = try TranscriptionSessionRecord.from(conversation).inserted(database)
+              guard let cacheId = cached.id else { throw TranscriptionStorageError.invalidState("Missing cache ID") }
+              return (cacheId, true)
+            }
+          }
           // Firestore update_time is the only server freshness authority.
           // Local cache-write time and recording timestamps are unrelated clocks.
           let incomingIsOlder: Bool
@@ -1182,7 +1231,7 @@ actor TranscriptionStorage {
 
     // Detail responses can carry backend segment ids, speaker assignments, or translations even
     // when session metadata is skipped by the local-newer timestamp guard.
-    if changed || conversation.transcriptPresenceState == .includedNonEmpty {
+    if changed || conversation.transcriptSegmentsIncluded || conversation.isLocked {
       try await upsertSegmentsFromServerConversation(
         conversation,
         sessionId: sessionId,
@@ -1334,7 +1383,8 @@ actor TranscriptionStorage {
 
   /// Read the richest cached projection for a detail screen.
   func getCachedConversation(id: String) async throws -> ServerConversation? {
-    guard let session = try await getSessionByBackendId(id), let sessionId = session.id else {
+    guard let session = try await getSessionByBackendId(id), !session.protectsLocalWords, let sessionId = session.id
+    else {
       return nil
     }
     let segments = try await getSegments(sessionId: sessionId)

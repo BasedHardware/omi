@@ -234,6 +234,8 @@ actor ConversationFinalizationService {
   /// match it and would store the conversation twice. Only a definite "not here", or a copy that
   /// can't get its words any more, allows the upload; an outage throws, and the next attempt asks again.
   private func completeFromServerCopy(session: TranscriptionSessionRecord) async throws -> Bool {
+    // Once a fallback has been posted, only its receipt can retire that upload.
+    guard session.localUploadGuard != .fallback else { return false }
     let serverIds = [session.clientConversationId, session.backendId].compactMap { $0 }.filter { !$0.isEmpty }
     guard let sessionId = session.id, let serverId = serverIds.first else { return false }
     let copy: ServerConversation
@@ -362,6 +364,7 @@ actor ConversationFinalizationService {
   }
 
   private func uploadLocalSegments(sessionId: Int64, allowBackendIdOverride: Bool = false) async throws -> Bool {
+    let owner = RecordingOwnerScope.binding
     let uploadGeneration = await RewindDatabase.shared.poolGeneration()
     guard let bundle = try await TranscriptionStorage.shared.getSessionWithSegments(id: sessionId) else {
       throw TranscriptionStorageError.sessionNotFound
@@ -418,19 +421,26 @@ actor ConversationFinalizationService {
       client_processing: clientProcessing,
       captureEvidence: nil
     )
+    if bundle.session.effectiveFinalizationStrategy == .cloudReconcile {
+      try await TranscriptionStorage.shared.protectFallback(bundle, generation: uploadGeneration)
+    }
+    try RecordingOwnerScope.requireCurrentOwner()
+    try RecordingOwnerScope.requireAuthorization()
+    guard owner == RecordingOwnerScope.binding else { throw CancellationError() }
     let response = try await apiClient.createConversationFromSegments(request)
-    if response.status == "deleted", response.recoveredFromSessionID == nil,
-      LocalUploadReceipt.matchesDeletion(
-        bundle.session, conversationID: response.id, uid: RecordingOwnerScope.binding)
-    {
+    try RecordingOwnerScope.requireCurrentOwner()
+    try RecordingOwnerScope.requireAuthorization()
+    let canonical = LocalUploadReceipt.matchesCanonicalUpload(bundle.session, conversationID: response.id, uid: owner)
+    if response.status == "deleted", response.recoveredFromSessionID == nil, canonical {
       // A terminal deletion ack resolves this exact upload; never hydrate or retry it.
       try await TranscriptionStorage.shared.deleteSession(
-        id: sessionId, expectedGeneration: uploadGeneration, expectedIdentity: response.id)
+        id: sessionId, expectedGeneration: uploadGeneration, expectedIdentity: response.id, expectedUpload: bundle)
       return false
     }
     // A background receipt check must not start first-open processing.
     let detail: ServerConversation?
-    let acceptsIdentity = allowBackendIdOverride || bundle.session.canAcceptCompletion(backendId: response.id)
+    let acceptsIdentity =
+      canonical && (allowBackendIdOverride || bundle.session.canAcceptCompletion(backendId: response.id))
     let matchesRecovery = response.recoveredFromSessionID == request.client_conversation_id
     if response.status == "deleted" || response.id.isEmpty
       || !(response.recoveredFromSessionID == nil ? acceptsIdentity : matchesRecovery)
@@ -442,7 +452,7 @@ actor ConversationFinalizationService {
     let upload = LocalUploadReceipt(
       generation: uploadGeneration, sent: bundle, clientSessionID: request.client_conversation_id, response: response,
       detail: detail,
-      cloudFallback: allowBackendIdOverride)
+      cloudFallback: allowBackendIdOverride, owner: owner)
     let completed = try await TranscriptionStorage.shared.markSessionCompleted(
       id: sessionId,
       backendId: response.id,
@@ -450,13 +460,14 @@ actor ConversationFinalizationService {
       allowBackendIdOverride: allowBackendIdOverride,
       upload: upload
     )
-    guard completed, upload.protection == nil, let detail else { return false }
+    guard completed, let detail, detail.id == response.id else { return false }
     do {
       _ = try await TranscriptionStorage.shared.syncServerConversation(detail)
     } catch {
       logError("ConversationFinalization: Failed to cache verified upload", error: error)
       return false
     }
+    guard upload.protection == nil else { return false }
     if bundle.session.conversationRole == .meeting {
       let pass = screenEvidencePass
       Task { _ = await pass.afterCreation(conversation: detail) }
