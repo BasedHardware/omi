@@ -165,11 +165,18 @@ def test_the_path_without_a_job_deletes_only_its_own_copies(lost_reply, monkeypa
     monkeypatch.setattr(storage.audio_purge, 'delete_linked_originals', lambda *a, **kw: None)
     monkeypatch.setattr(action_item_refresh, 'undo_merge', lambda *a, **kw: [])
     monkeypatch.setattr(action_items, 'delete_action_items_for_conversation', lambda *a: None)
-    for name in ('MemoryService', '_says_deleted_words', '_forget_deleted_tasks', 'delete_vector'):
+    for name in (
+        'MemoryService',
+        '_says_deleted_words',
+        '_forget_deleted_tasks',
+        'delete_vector',
+        'delete_screen_frames',
+    ):
         monkeypatch.setattr(merge, name, MagicMock())
     for name in ('delete_conversation_photos', 'delete_conversation'):
         monkeypatch.setattr(merge.conversations_db, name, MagicMock())
     assert merge.perform_merge_async(UID, ['a', 'b'], reprocess=False) is None
+    merge.delete_screen_frames.assert_called_once_with(UID, lost_reply.target_id)
     assert lost_reply.stored(lost_reply.target_id) == {}
     assert lost_reply.stored() == lost_reply.originals
     assert heard('a') == lost_reply.sound and kept(lost_reply.bucket, 'a') == [noise[0] + noise[1]]
