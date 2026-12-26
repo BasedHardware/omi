@@ -57,13 +57,14 @@ arch: deps
 # when set and otherwise starts a private one for the run. A run with no Postgres fails: it is
 # never reported as a pass with the database tests skipped. Firestore tests skip with a notice
 # on a machine without the emulator; CI always runs them. The first command covers the packages
-# that use no service, so it starts none.
+# that use no service, so it starts none. cmd/workerd alone takes 5 to 9 minutes on a CI runner,
+# too near to go test's own limit of 10.
 test: deps
 	packages=$$(python3 scripts/package_sets.py cached) && \
 		$(GO) test -race $(GO_TEST_COUNT) $$packages
 	packages=$$(python3 scripts/package_sets.py fresh) && \
 		./scripts/with-postgres.sh ./scripts/with-firestore.sh ./scripts/with-redis.sh \
-			$(GO) test -race -count=1 $$packages
+			$(GO) test -race -count=1 -timeout=20m $$packages
 
 # The tests that need no database, for a fast loop while editing pure code. Not a
 # substitute for `make check`.
