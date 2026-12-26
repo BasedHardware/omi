@@ -298,14 +298,15 @@ def test_lost_gate_cannot_prove_silence(events, speech, outcome):
     assert (events[0]['speech_ms'] is None) == (outcome == 'uncertain')
 
 
-@pytest.mark.parametrize('managed', [True, False])
-def test_failing_gate_reports_the_loss(monkeypatch, managed):
+@pytest.mark.parametrize('kind', ['managed', 'windowed', 'plain'])
+def test_failing_gate_reports_the_loss(monkeypatch, kind):
     scorer(monkeypatch, Mock(side_effect=RuntimeError()))
     gate = vad_gate.VADStreamingGate(sample_rate=16000, channels=1, mode='shadow')
-    if managed:
+    if kind != 'plain':
         leg = _leg(gate)
+        leg.window = kind == 'windowed'
         tracker = attach(leg.session.receiver.host)
-        assert leg.send(bytes(960))
+        assert leg.send(bytes(960)) is (kind == 'managed')
     else:
         tracker = gate.recording_stt = session().recording_stt
         raw = Mock(is_connection_dead=False, idle_close_enabled=False)

@@ -1117,6 +1117,7 @@ class LiveLegSocket(STTSocket):
                 # copy; pre-roll and audio_to_send stay original-level.
                 output = self.gate.process_audio(data, 1.0 + self._seconds, score_pcm, start_sample=start_sample)
             except Exception:
+                telemetry_call(self.session.receiver.host, 'recording_stt', 'gate_lost')
                 if self.window:
                     self._local_death_reason = 'vad_failed'
                     self._dead = True
@@ -1138,7 +1139,6 @@ class LiveLegSocket(STTSocket):
                 )
                 self.gate.mode = 'off'
                 self.gate = None
-                telemetry_call(self.session.receiver.host, 'recording_stt', 'gate_lost')
                 self.session.vad_mode = 'off'
         if output is not None and not self._replaying:
             telemetry_call(self.session.receiver.host, 'recording_stt', 'score', len(data) // 2, output.is_speech)
