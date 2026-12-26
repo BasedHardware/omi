@@ -10,20 +10,28 @@ python -m evals.notes_quality check                       # load every conversat
 python -m evals.notes_quality selftest [--quick]          # score built right, wrong and empty answers; free
 python -m evals.notes_quality estimate                    # calls, tokens and price of a real run; free
 
-export OMI_LLM_GATEWAY_URL=... OMI_LLM_GATEWAY_SERVICE_TOKEN=...
-python -m evals.notes_quality record base.jsonl --budget-usd 3             # about $1.64 at most
-python -m evals.notes_quality score base.jsonl --budget-usd 3 --problems   # judge: at most $1.63
-python -m evals.notes_quality record new.jsonl --model omi:auto:<lane> --budget-usd 3
-python -m evals.notes_quality score base.jsonl new.jsonl --budget-usd 5    # exit 1 when the second is worse
+python -m evals.notes_quality score base.jsonl            # judged by words, without a model; free
+
+export OMI_LLM_GATEWAY_URL=http://127.0.0.1:<port>        # a port-forward to the gateway
+python -m evals.notes_quality record base.jsonl --token-file <file> --budget-usd 3      # about $1.91
+python -m evals.notes_quality score base.jsonl --judge model --token-file <file> --budget-usd 3 --problems   # $1.75
+python -m evals.notes_quality record new.jsonl --model omi:auto:<lane> --token-file <file> --budget-usd 3
+# exit 1 when the second is worse
+python -m evals.notes_quality score base.jsonl new.jsonl --judge model --token-file <file> --budget-usd 5
 ```
+
+The token file is yours alone (mode 0600). `OMI_LLM_GATEWAY_SERVICE_TOKEN` is used without a file only when
+`OMI_LLM_GATEWAY_URL` is an HTTPS address, and it is never sent to another one.
 
 The gateway answers on lanes, not bare model names. By default each step uses the lane the product uses for it, so the
 model and its reasoning setting are the ones people get; `--model` puts every step on one other lane.
 
-So one run costs at most about **$3.30** (852 calls to record, at most 892 to judge). The first real run, on 2026-12-25,
-was charged $2.15 (857 and 846 calls). The estimate uses the dearest band of the gateway's rate cards; `--budget-usd` stops a run before it passes the cap, and the same command goes on from there. Judge
-answers are kept, so scoring again is free. `--only ja ru-zarema` takes a part. `--judge anchors` needs no model: it looks
-for the words in `match`, which is coarse, so use it for development and not to compare models.
+So one run is estimated at about **$3.70** (858 calls to record, at most 892 to judge), without calls that are asked
+again. The first real run, on 2026-12-25, was charged $2.15 (857 and 846 calls). The estimate uses the dearest band of the
+gateway's rate cards. `--budget-usd` is the limit for one command: a call is sent only when its worst case still fits, and
+the same command goes on from there. Judge answers are kept, so scoring again is free. `--only ja ru-zarema` takes a part.
+The default judge (`--judge anchors`) looks for the words in `match`, which is coarse, so use it for development and not
+to compare models.
 
 ## What is in it
 

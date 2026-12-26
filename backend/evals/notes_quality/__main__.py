@@ -118,10 +118,10 @@ def run_estimate(args: argparse.Namespace) -> int:
 
 
 def run_record(args: argparse.Namespace) -> int:
+    rates = _rates(args.model, args)
+    gateway.Budget(args.budget_usd, *rates)  # refuse a bad limit or price here, not inside a worker
     endpoint = gateway.resolve_endpoint(args.provider, args.model, base_url=args.base_url, token_file=args.token_file)
-    if args.budget_usd <= 0:
-        raise gateway.ClientConfigError('--budget-usd must be positive')
-    live = record.Live(endpoint, args.model, _rates(args.model, args), args.budget_usd)
+    live = record.Live(endpoint, args.model, rates, args.budget_usd)
     result = record.record(dataset.load().only(args.only), args.out, live, args.workers)
     print(json.dumps(result, ensure_ascii=False))
     return 3 if result['over_budget'] else 1 if result['stopped'] else 0
@@ -186,8 +186,10 @@ def run_score(args: argparse.Namespace) -> int:
 def _live(parser: argparse.ArgumentParser, budget: float) -> None:
     parser.add_argument('--provider', choices=gateway.PROVIDERS, default='gateway')
     parser.add_argument('--base-url', help='gateway base URL (default: OMI_LLM_GATEWAY_URL)')
-    parser.add_argument('--token-file', type=Path, help='owner-only 0600 file (default: OMI_LLM_GATEWAY_SERVICE_TOKEN)')
-    parser.add_argument('--budget-usd', type=float, default=budget, help='hard cap; the run stops before passing it')
+    parser.add_argument(
+        '--token-file', type=Path, help='owner-only 0600 file; needed for any --base-url of another origin'
+    )
+    parser.add_argument('--budget-usd', type=float, default=budget, help='limit; a call that could pass it is not sent')
     _prices(parser)
 
 
@@ -218,7 +220,9 @@ def _parser() -> argparse.ArgumentParser:
     _live(live, gateway.DEFAULT_BUDGET_USD)
     scoring = commands.add_parser('score', help='score one recording, or compare two')
     scoring.add_argument('recordings', nargs='+', type=Path)
-    scoring.add_argument('--judge', choices=('model', 'anchors'), default='model', help='anchors is free but coarse')
+    scoring.add_argument(
+        '--judge', choices=('model', 'anchors'), default='anchors', help='anchors is free but coarse; model costs money'
+    )
     scoring.add_argument('--judge-model', default=gateway.JUDGE_LANE)
     scoring.add_argument('--judge-calls', type=int, default=8, help='judge calls at the same time')
     scoring.add_argument('--verdicts', type=Path, default=Path('verdicts.jsonl'), help='judge answers, reused')

@@ -162,9 +162,19 @@ def test_record_keeps_answers_retries_resumes_and_scores_them(data, tmp_path):
     c = next(c for c in data.conversations if c.id == 'zh-03')
     server = FakeGateway(c, fail_first=True)
     out = tmp_path / 'run.jsonl'
+    token = tmp_path / 'token'
+    token.write_text('invented-local-token')
+    token.chmod(0o600)
     args = ('record', out, '--only', c.id, '--workers', '1', '--base-url', server.url)
-    env = {'OMI_LLM_GATEWAY_SERVICE_TOKEN': 'test-token'}
+    env = {'OMI_LLM_GATEWAY_SERVICE_TOKEN': 'invented-service-token', 'OMI_LLM_GATEWAY_URL': 'https://gateway.invalid'}
     try:
+        for command_args in (args, ('score', out, '--judge', 'model', *args[2:])):
+            out.write_text('')
+            unsent = command(*command_args, **env)  # the service token is not for this address
+            assert unsent.returncode == 2 and '--token-file' in unsent.stderr and server.calls == 0
+        args = (*args, '--token-file', token)
+        for bad in ('nan', 'inf', '-1', '0'):
+            assert command(*args, f'--budget-usd={bad}', **env).returncode == 2 and server.calls == 0
         refused = command(*args, '--budget-usd', '0.0001', **env)
         assert refused.returncode == 3 and server.calls == 0 and not out.read_text()
         first = command(*args, **env)
@@ -176,11 +186,11 @@ def test_record_keeps_answers_retries_resumes_and_scores_them(data, tmp_path):
     finally:
         server.server.shutdown()
         server.server.server_close()
-    scored = command(
-        'score', out, '--judge', 'anchors', '--only', c.id, '--workers', '1', '--out', tmp_path / 's.json', **env
-    )
+    # Without --judge model no model is asked, whatever credentials are set.
+    scored = command('score', out, '--only', c.id, '--workers', '1', '--out', tmp_path / 's.json', **env)
     assert scored.returncode == 0, scored.stdout + scored.stderr[-2000:]
     numbers = json.loads((tmp_path / 's.json').read_text())[0]
+    assert numbers['judge'] == 'anchors'
     assert numbers['answered']['total']['all'] == 100.0 and numbers['saved']['total']['all'] == 100.0
 
 
@@ -202,37 +212,88 @@ MESSAGES = [{'role': 'system', 'content': 's' * 300}, {'role': 'user', 'content'
 
 
 def test_rate_cards_price_the_baseline_at_its_dearest_band():
-    assert gateway.card_rates('gpt-6-luna') == pytest.approx((0.2, 0.9))
-    assert gateway.card_rates(gateway.SERVING) == pytest.approx((0.2, 0.9))
-    assert gateway.card_rates('omi:auto:memory-l1') == pytest.approx((0.2, 0.9))
-    assert gateway.card_rates('omi:auto:public-shared-conversation-chat') == pytest.approx((0.2, 0.9))
+    # The dearest input price is the one for writing the cache.
+    assert gateway.card_rates('gpt-6-luna') == pytest.approx((0.25, 0.9))
+    assert gateway.card_rates(gateway.SERVING) == pytest.approx((0.25, 0.9))
+    assert gateway.card_rates('omi:auto:memory-l1') == pytest.approx((0.25, 0.9))
+    assert gateway.card_rates('omi:auto:public-shared-conversation-chat') == pytest.approx((0.25, 0.9))
     assert gateway.card_rates('omi:auto:dream-verify') is not None
     assert gateway.card_rates('no-such-model') is None
 
 
+# 3000 characters and their JSON framing, one token a byte, and the whole output, at $1 per million.
+WORST_USD = (len(json.dumps(MESSAGES)) + gateway.MAX_OUTPUT_TOKENS) / 1e6
+
+
 def test_budget_reserves_worst_case_settles_usage_and_fails_closed():
-    budget = gateway.Budget(cap_usd=0.01, rate_in=1.0, rate_out=1.0)
+    budget = gateway.Budget(cap_usd=0.012, rate_in=1.0, rate_out=1.0)
     chat = FakeChat(usage={'input_tokens': 1000, 'output_tokens': 100})
     client = gateway.BudgetedChat(None, 'm', budget, chat=chat)
-    # Worst case: 3000 chars / 3 = 1000 input tokens + 8192 output tokens at $1/M = $0.009192.
     client.invoke(MESSAGES)
     assert budget.spent_usd == pytest.approx(0.0011) and budget.reserved_usd == pytest.approx(0.0)
     with pytest.raises(gateway.BudgetExceeded):
-        client.invoke(MESSAGES)  # 0.0011 + 0.009192 > 0.01: refused before sending
+        client.invoke(MESSAGES)  # 0.0011 + 0.011 > 0.012: refused before sending
     assert chat.calls == 1 and budget.summary()['refused_calls'] == 1
 
     failing = gateway.Budget(cap_usd=1.0, rate_in=1.0, rate_out=1.0)
     with pytest.raises(RuntimeError):
         gateway.BudgetedChat(None, 'm', failing, chat=FakeChat(fail=True)).invoke(MESSAGES)
-    assert (
-        failing.spent_usd == pytest.approx(0.009192) and failing.unpriced_calls == 1
-    )  # no usage: charged the reservation
+    assert failing.spent_usd == pytest.approx(WORST_USD) and failing.unpriced_calls == 1
 
 
-def test_the_reservation_counts_bytes_so_other_scripts_are_not_underpriced():
-    budget = gateway.Budget(cap_usd=1.0, rate_in=1.0, rate_out=0.0)
-    gateway.BudgetedChat(None, 'm', budget, chat=FakeChat()).invoke([{'role': 'user', 'content': '花' * 3000}])
-    assert budget.spent_usd == pytest.approx(0.003)
+@pytest.mark.parametrize(
+    'usage',
+    [
+        None,
+        {'input_tokens': 1000, 'output_tokens': None},
+        {'input_tokens': None, 'output_tokens': 100},
+        {'input_tokens': 0, 'output_tokens': 0},
+        {'input_tokens': 1000, 'output_tokens': -100},
+    ],
+)
+def test_a_reply_without_both_counts_keeps_the_whole_reservation(usage):
+    budget = gateway.Budget(cap_usd=1.0, rate_in=1.0, rate_out=1.0)
+    gateway.BudgetedChat(None, 'm', budget, chat=FakeChat(usage=usage)).invoke(MESSAGES)
+    assert budget.spent_usd == pytest.approx(WORST_USD) and budget.unpriced_calls == 1
+
+
+def test_calls_at_the_same_time_cannot_pass_the_limit_with_one_token_a_byte():
+    messages = [{'role': 'user', 'content': '花' * 3000}]
+    worst = len(messages[0]['content'].encode()) + 10  # what a server could count: every byte, and its framing
+    budget = gateway.Budget(cap_usd=0.05, rate_in=1.0, rate_out=1.0)
+    waiting = threading.Barrier(9)  # nobody settles until all eight have asked
+    sent = []
+
+    class DenseChat:
+        def invoke(self, _messages):
+            sent.append(1)
+            waiting.wait(30)
+            return SimpleNamespace(
+                content='', usage_metadata={'input_tokens': worst, 'output_tokens': gateway.MAX_OUTPUT_TOKENS}
+            )
+
+    def one():
+        try:
+            gateway.BudgetedChat(None, 'm', budget, chat=DenseChat()).invoke(messages)
+        except gateway.BudgetExceeded:
+            waiting.wait(30)
+
+    threads = [threading.Thread(target=one) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    waiting.wait(30)
+    for thread in threads:
+        thread.join(30)
+    assert len(sent) == 2 and budget.refused == 6
+    assert budget.spent_usd == pytest.approx(2 * (worst + gateway.MAX_OUTPUT_TOKENS) / 1e6)
+    assert budget.spent_usd <= budget.cap_usd and budget.reserved_usd == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize('bad', [float('nan'), float('inf'), -1.0])
+def test_a_limit_or_price_that_is_not_a_number_is_refused(bad):
+    for values in ((bad, 1.0, 1.0), (1.0, bad, 1.0), (1.0, 1.0, bad)):
+        with pytest.raises(gateway.ClientConfigError):
+            gateway.Budget(*values)
 
 
 def test_over_budget_is_found_behind_the_products_own_errors():
@@ -246,10 +307,10 @@ def test_endpoints(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(gateway.ClientConfigError):
         gateway.resolve_endpoint('gateway', 'gpt-6-luna')
-    monkeypatch.setenv('OMI_LLM_GATEWAY_URL', 'http://gateway.local:9080/')
+    monkeypatch.setenv('OMI_LLM_GATEWAY_URL', 'https://gateway.local:9080/')
     monkeypatch.setenv('OMI_LLM_GATEWAY_SERVICE_TOKEN', 'env-token')
     endpoint = gateway.resolve_endpoint('gateway', 'gpt-6-luna')
-    assert endpoint.base_url == 'http://gateway.local:9080/v1' and endpoint.api_key == 'env-token'
+    assert endpoint.base_url == 'https://gateway.local:9080/v1' and endpoint.api_key == 'env-token'
     assert gateway.resolve_endpoint('vertex', 'gemini-3.8-flash').base_url.endswith('/v1')
     assert gateway.resolve_endpoint('vertex', 'omi:auto:dream-verify').base_url.endswith('/v1')
     with pytest.raises(gateway.ClientConfigError):
@@ -272,6 +333,37 @@ def test_endpoints(tmp_path, monkeypatch):
         gateway.resolve_endpoint('unknown', 'gpt-6-luna')
 
 
+@pytest.mark.parametrize(
+    'address',
+    [
+        'http://gateway.local',
+        'https://gateway.local:8443',
+        'https://other.local',
+        'https://gateway.local.other.local',
+        'https://gateway.local@other.local',
+        'http://127.0.0.1:9080',
+    ],
+)
+def test_the_service_token_goes_only_to_the_gateway_over_https(tmp_path, monkeypatch, address):
+    monkeypatch.setenv('OMI_LLM_GATEWAY_URL', 'https://gateway.local')
+    monkeypatch.setenv('OMI_LLM_GATEWAY_SERVICE_TOKEN', 'invented-service-token')
+    assert gateway.resolve_endpoint('gateway', 'm', base_url='https://GATEWAY.local:443/v1').api_key
+    with pytest.raises(gateway.ClientConfigError):
+        gateway.resolve_endpoint('gateway', 'm', base_url=address)
+    token = tmp_path / 'token'
+    token.write_text('invented-own-token')
+    token.chmod(0o600)
+    if address == 'http://gateway.local':
+        with pytest.raises(gateway.ClientConfigError):
+            gateway.resolve_endpoint('gateway', 'm', base_url=address, token_file=token)
+        monkeypatch.setenv('OMI_LLM_GATEWAY_URL', address)
+        with pytest.raises(gateway.ClientConfigError):
+            gateway.resolve_endpoint('gateway', 'm')
+    else:
+        own = gateway.resolve_endpoint('gateway', 'm', base_url=address, token_file=token)
+        assert own.api_key == 'invented-own-token'
+
+
 def test_gateway_http_chat_wire_format_and_usage(monkeypatch):
     seen = {}
 
@@ -285,8 +377,8 @@ def test_gateway_http_chat_wire_format_and_usage(monkeypatch):
                 'usage': {'prompt_tokens': 420, 'completion_tokens': 35},
             }
 
-    def fake_post(url, *, headers, json, timeout):
-        seen.update(url=url, headers=headers, json=json, timeout=timeout)
+    def fake_post(url, *, headers, json, timeout, trust_env):
+        seen.update(url=url, headers=headers, json=json, timeout=timeout, trust_env=trust_env)
         return FakeResponse()
 
     monkeypatch.setattr(gateway.httpx, 'post', fake_post)
@@ -294,7 +386,7 @@ def test_gateway_http_chat_wire_format_and_usage(monkeypatch):
     client = gateway._GatewayHttpChat(endpoint, 'gpt-6-luna', timeout=30.0)
     resp = client.invoke([SimpleNamespace(type='system', content='sys'), SimpleNamespace(type='human', content='hi')])
     assert seen['url'] == 'http://gateway.local:9080/v1/chat/completions'
-    assert seen['headers']['Authorization'] == 'Bearer tok'
+    assert seen['headers']['Authorization'] == 'Bearer tok' and seen['trust_env'] is False
     assert seen['headers']['X-Omi-Service-Caller'] == 'backend'
     assert seen['json']['messages'] == [{'role': 'system', 'content': 'sys'}, {'role': 'user', 'content': 'hi'}]
     assert seen['json']['max_completion_tokens'] == gateway.MAX_OUTPUT_TOKENS
