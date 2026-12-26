@@ -366,7 +366,7 @@ void main() {
   });
 
   test('the deletion screen holds back an older answer until it is finished', () async {
-    final finished = clearFinishedDeletion(_LeftScreen());
+    final finished = clearFinishedDeletion(_LeftScreen(), _owner);
     expect(finishingDeletionUid, _owner);
     await finished;
     expect(finishingDeletionUid, isNull);
