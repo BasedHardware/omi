@@ -1180,21 +1180,24 @@ def fill_capture_gap(rows, bq_fn):
     if span == 1:
         return rows
     amounts = {r["plan"]: float(r["mrr_usd"]) for r in prior}
-    if set(amounts) != {r["plan"] for r in rows} or len(amounts) != len(prior):
-        raise ValueError("inconsistent plans across capture gap")
+    current = {r["plan"]: float(r["mrr_usd"]) for r in rows}
+    if len(amounts) != len(prior) or len(current) != len(rows):
+        raise ValueError("duplicate plan in capture")
+    # summarize_book emits a plan only when it has counted subscriptions.
+    # An absent plan at a complete endpoint contributes zero to that total.
     result = list(rows)
     for offset in range(1, span):
         day = (start + dt.timedelta(days=offset)).isoformat()
-        for row in rows:
-            left = amounts[row["plan"]]
+        for plan in dict.fromkeys([*current, *amounts]):
+            left, right = amounts.get(plan, 0.0), current.get(plan, 0.0)
             result.append(
                 dict(
                     date=day,
-                    plan=row["plan"],
+                    plan=plan,
                     snapshot_date=None,
-                    run_id="estimate_" + row["run_id"],
-                    computed_at=row["computed_at"],
-                    mrr_usd=left + (float(row["mrr_usd"]) - left) * offset / span,
+                    run_id="estimate_" + rows[0]["run_id"],
+                    computed_at=rows[0]["computed_at"],
+                    mrr_usd=left + (right - left) * offset / span,
                 )
             )
     return result

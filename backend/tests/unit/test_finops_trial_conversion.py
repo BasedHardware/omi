@@ -782,3 +782,13 @@ def test_missing_receipt_uses_previous_measurement_only():
     assert '2026-12-05' in rows[0]['note']
     with pytest.raises(ValueError):
         loader.apply_receipts(rows, {})
+
+
+def test_capture_survives_plan_entry_and_exit_across_gap():
+    loader = load('load_bigquery')
+    prior = [dict(date='2026-12-15', plan='leaving', mrr_usd=12)]
+    capture = dict(date='2026-12-17', plan='new', mrr_usd=8, run_id='r', computed_at='t')
+    rows = loader.fill_capture_gap([capture], lambda *a, **kw: json.dumps(prior))
+    assert rows[0] == capture
+    assert {r['plan']: r['mrr_usd'] for r in rows[1:]} == {'new': 4, 'leaving': 6}
+    assert all(r['date'] == '2026-12-16' and r.get('paying_subs') is None for r in rows[1:])
