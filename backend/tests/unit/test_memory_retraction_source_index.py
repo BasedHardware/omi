@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition
+from google.cloud import firestore
 from google.cloud.firestore_v1.transforms import Increment
 
 from database import memories
@@ -67,7 +68,13 @@ class _Ref:
             raise memories.FirestoreNotFound('missing')
         if option is not None and option.last_update_time != self.db.update_times.get(self.path):
             raise FailedPrecondition('stale')
-        self._commit({**self.db.docs[self.path], **data})
+        merged = dict(self.db.docs[self.path])
+        for key, value in data.items():
+            if value is firestore.DELETE_FIELD:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
+        self._commit(merged)
 
     def create(self, data):
         if self.path in self.db.docs:
@@ -188,10 +195,10 @@ def test_first_retraction_scans_and_indexes_then_fresh_donors_skip_the_scan(worl
     assert _ids(world, 'donor-1') == []
     assert world.history.scans == 1
     stored = world.db.docs[INDEX_PATH]
-    assert stored['indexed_epoch'] == stored['epoch'] == 0
-    assert stored['key_count'] == 2
+    assert stored['indexed_epoch_v2'] == stored['epoch'] == 0
+    assert stored['key_count_v2'] == 2
     # Content-free: short hashes only, never the conversation ids themselves.
-    assert 'conv-old' not in stored['keys'] and 'chat-1' not in stored['keys']
+    assert 'conv-old' not in stored['keys_v2'] and 'chat-1' not in stored['keys_v2']
 
     for donor in ('donor-2', 'donor-3', 'donor-4'):
         assert _ids(world, donor) == []
@@ -324,7 +331,7 @@ def test_a_write_that_can_add_a_source_invalidates_the_index(world):
 
     assert _ids(world, 'conv-new') == ['legacy-4']
     assert world.history.scans == 2
-    assert world.db.docs[INDEX_PATH]['indexed_epoch'] == 2
+    assert world.db.docs[INDEX_PATH]['indexed_epoch_v2'] == 2
     assert _ids(world, 'donor-2') == []
     assert world.history.scans == 2
 
@@ -364,7 +371,7 @@ def test_first_build_loses_to_a_writer_that_created_the_document(world):
 
     assert _ids(world, 'donor-1') == []
     assert _events('build', 'raced') - raced == 1
-    assert 'keys' not in world.db.docs[INDEX_PATH]
+    assert 'keys_v2' not in world.db.docs[INDEX_PATH]
 
 
 def test_kill_switch_scans_every_time_without_touching_the_index(world, monkeypatch):
@@ -399,7 +406,7 @@ def test_scan_during_an_in_flight_writer_is_never_stored(world):
 
     assert _ids(world, 'donor-1') == []
     assert _events('build', 'writer_active') - writer_active == 1
-    assert 'keys' not in world.db.docs[INDEX_PATH]
+    assert 'keys_v2' not in world.db.docs[INDEX_PATH]
 
 
 def test_lost_writer_release_keeps_the_owner_on_the_full_scan(world):

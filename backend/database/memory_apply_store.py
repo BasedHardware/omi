@@ -11,7 +11,7 @@ import hashlib
 import hmac
 import logging
 import os
-from typing import Any, Callable, Dict, Iterable, List, Optional, TypeVar, TypedDict, cast
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, TypeVar, TypedDict, cast
 
 from pydantic import BaseModel
 
@@ -26,7 +26,13 @@ from database._client import data_plane_db as db
 from database.firestore_transaction_retry import run_with_transaction_contention_retry, transaction_with_safe_rollback
 from database.dream_effect_fence import assert_active as assert_dream_effect_active
 from database.required_intake_fence import assert_current as assert_required_intake_sources_current
-from database.conversation_effect_fence import ConversationEffectSource, require_active_account
+from database.conversation_sources import names_a_document
+from database.conversation_effect_fence import (
+    TOMBSTONES as CONVERSATION_TOMBSTONES_COLLECTION,
+    ConversationEffectSource,
+    ConversationEffectSourceChanged,
+    require_active_account,
+)
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.legal_holds import (
     DestructiveGateTakeover,
@@ -57,6 +63,7 @@ from models.memory_apply import (
     MemoryOutboxEventType,
     WriterAdmissionError,
     apply_long_term_patch_transaction,
+    memory_content_hash,
     require_writer_admitted,
 )
 from models.memory_operations import (
@@ -565,6 +572,103 @@ def apply_direct_user_long_term_patch_firestore(
 _MAX_FIRESTORE_TRANSACTION_MUTATIONS = 500
 
 
+def _canonical_target_id(item: MemoryItem) -> str:
+    return (item.canonical_memory_id or item.superseded_by or "").strip()
+
+
+def _evidence_from_conversation(evidence: MemoryEvidence, conversation_id: str) -> bool:
+    return evidence.source_id == conversation_id or evidence.conversation_id == conversation_id
+
+
+def _evidence_conversation_id(evidence: MemoryEvidence) -> Optional[str]:
+    if evidence.conversation_id:
+        return evidence.conversation_id
+    if evidence.source_type == "conversation" and evidence.source_id:
+        return evidence.source_id
+    return None
+
+
+def _independent_evidence_support(
+    evidence_list: Iterable[MemoryEvidence],
+    *,
+    deleted_conversation_ids: set[str],
+) -> tuple[set[str], set[str]]:
+    living_convs: set[str] = set()
+    direct_user_ev_ids: set[str] = set()
+    for ev in evidence_list:
+        cid = _evidence_conversation_id(ev)
+        if cid is not None:
+            if cid not in deleted_conversation_ids:
+                living_convs.add(cid)
+        elif ev.source_type != "agent_conclusion":
+            direct_user_ev_ids.add(ev.evidence_id)
+    return living_convs, direct_user_ev_ids
+
+
+def _lineage_descendant_ids(
+    root_ids: Iterable[str],
+    items_by_id: Mapping[str, MemoryItem],
+    *,
+    excluded_ids: Iterable[str] = (),
+) -> set[str]:
+    excluded = set(excluded_ids)
+    reachable = {rid for rid in root_ids if rid not in excluded}
+    changed = True
+    while changed:
+        changed = False
+        for item in items_by_id.values():
+            if item.memory_id in reachable or item.memory_id in excluded or item.status != MemoryItemStatus.superseded:
+                continue
+            if _canonical_target_id(item) in reachable:
+                reachable.add(item.memory_id)
+                changed = True
+    return reachable
+
+
+def _reactivation_source_deleted(item: MemoryItem, deleted_conversation_ids: set[str]) -> bool:
+    return any((cid := _evidence_conversation_id(ev)) and cid in deleted_conversation_ids for ev in item.evidence)
+
+
+def _strip_conversation_evidence_from_item(
+    item: MemoryItem,
+    *,
+    remaining_evidence: List[MemoryEvidence],
+    now: datetime,
+    commit_id: str,
+    commit_sequence: int,
+    account_generation: int,
+) -> MemoryItem:
+    return item.model_copy(
+        update={
+            "evidence": remaining_evidence,
+            "content_hash": memory_content_hash(
+                content=item.content or "",
+                evidence_ids=[ev.evidence_id for ev in remaining_evidence],
+            ),
+            "updated_at": max(now, item.updated_at),
+            "version": item.version + 1,
+            "item_revision": item.item_revision + 1,
+            "ledger_commit_id": commit_id,
+            "ledger_sequence": commit_sequence,
+            "account_generation": account_generation,
+        }
+    )
+
+
+def retracted_lineage_target_ids(
+    items_by_id: Mapping[str, MemoryItem],
+    *,
+    excluded_ids: Iterable[str] = (),
+) -> set[str]:
+    excluded = set(excluded_ids)
+    roots = {
+        item.memory_id
+        for item in items_by_id.values()
+        if item.status == MemoryItemStatus.active and not _canonical_target_id(item) and item.memory_id not in excluded
+    }
+    return _lineage_descendant_ids(roots, items_by_id, excluded_ids=excluded)
+
+
 def replace_conversation_source_firestore(
     *,
     uid: str,
@@ -579,6 +683,7 @@ def replace_conversation_source_firestore(
     deletion_gate_token: str | None = None,
     require_deletion_gate: bool = True,
     effect_source: ConversationEffectSource | None = None,
+    preserved_evidence_ids: Iterable[str] = (),
     db_client: Any = db,
 ) -> ConversationSourceReplacementResult:
     """Atomically replace every active item sourced from one conversation.
@@ -606,6 +711,7 @@ def replace_conversation_source_firestore(
         deletion_gate_token,
         require_deletion_gate,
         effect_source,
+        tuple(preserved_evidence_ids),
     )
 
 
@@ -1283,66 +1389,149 @@ def _replacement_reactivation_events(
     return events
 
 
+def _replacement_strip_events(
+    *,
+    uid: str,
+    item: MemoryItem,
+    parent_control: MemoryControlState,
+    replacement_control: MemoryControlState,
+    operation_id: str,
+    now: datetime,
+) -> List[MemoryOutboxEvent]:
+    has_restricted_sensitivity = bool(set(item.sensitivity_labels).intersection(RESTRICTED_SENSITIVITY_LABELS))
+    projection_eligible = (
+        item.status == MemoryItemStatus.active
+        and item.processing_state.value == "processed"
+        and (item.promotion or {}).get("user_review") is not False
+        and not has_restricted_sensitivity
+    )
+    action = "upsert" if projection_eligible else "delete"
+    events: List[MemoryOutboxEvent] = []
+    for event_type in (MemoryOutboxEventType.projection_sync, MemoryOutboxEventType.vector_sync):
+        event_id = (
+            "evt_"
+            + deterministic_contract_id(
+                "memory-outbox",
+                {
+                    "event_type": event_type.value,
+                    "commit_id": replacement_control.head_commit_id,
+                    "memory_id": item.memory_id,
+                    "operation_id": operation_id,
+                    "reason": "conversation_source_evidence_stripped",
+                },
+            )[:32]
+        )
+        events.append(
+            MemoryOutboxEvent(
+                event_id=event_id,
+                uid=uid,
+                event_type=event_type,
+                commit_id=replacement_control.head_commit_id,
+                parent_commit_id=parent_control.head_commit_id,
+                commit_sequence=replacement_control.commit_sequence,
+                memory_id=item.memory_id,
+                operation_id=operation_id,
+                account_generation=replacement_control.account_generation,
+                source_generation=replacement_control.source_generation,
+                payload={
+                    "memory_id": item.memory_id,
+                    "tier": item.tier.value,
+                    "action": action,
+                    "item_revision": item.item_revision,
+                    "content_hash": item.content_hash,
+                    "reason": "conversation_source_evidence_stripped",
+                },
+                available_at=now,
+            )
+        )
+    return events
+
+
 def _reactivate_replacement_lineage_item(
     *,
     item: MemoryItem,
     item_snapshot: Any,
     replacement_control: MemoryControlState,
     now: datetime,
-) -> tuple[MemoryItem, MemoryGraphAssertion]:
-    raw_graph_plan = (item.promotion or {}).get("graph_plan")
-    if not isinstance(raw_graph_plan, dict):
-        raise ConversationSourceReplacementConflict(
-            f"superseded lineage item has no restorable graph plan: {item.memory_id}"
+    remaining_evidence: Optional[List[MemoryEvidence]] = None,
+) -> tuple[MemoryItem, Optional[MemoryGraphAssertion]]:
+    next_evidence = remaining_evidence if remaining_evidence is not None else list(item.evidence)
+    content_hash = (
+        memory_content_hash(
+            content=item.content or "",
+            evidence_ids=[evidence.evidence_id for evidence in next_evidence],
         )
-    try:
-        graph_plan = parse_snapshot_strict(
-            PromotionGraphPlan,
-            item_snapshot,
-            payload_from_snapshot=lambda _snapshot: raw_graph_plan,
-        )
-    except Exception as exc:
-        raise ConversationSourceReplacementConflict(
-            f"superseded lineage item has an invalid graph plan: {item.memory_id}"
-        ) from exc
-    if not item.content_hash:
+        if remaining_evidence is not None
+        else item.content_hash
+    )
+    if not content_hash:
         raise ConversationSourceReplacementConflict(
             f"superseded lineage item has no restorable content hash: {item.memory_id}"
         )
 
+    promotion = item.promotion or {}
+    raw_graph_plan = promotion.get("graph_plan")
+    graph_plan: Optional[PromotionGraphPlan] = None
+    if raw_graph_plan is None:
+        if promotion.get("admission_receipt") is not None:
+            raise ConversationSourceReplacementConflict(
+                f"superseded lineage item has no restorable graph plan: {item.memory_id}"
+            )
+    else:
+        if not isinstance(raw_graph_plan, dict):
+            raise ConversationSourceReplacementConflict(
+                f"superseded lineage item has an invalid graph plan: {item.memory_id}"
+            )
+        try:
+            graph_plan = parse_snapshot_strict(
+                PromotionGraphPlan,
+                item_snapshot,
+                payload_from_snapshot=lambda _snapshot: cast(Dict[str, Any], raw_graph_plan),
+            )
+        except Exception as exc:
+            raise ConversationSourceReplacementConflict(
+                f"superseded lineage item has an invalid graph plan: {item.memory_id}"
+            ) from exc
+
     item_revision = item.item_revision + 1
-    assertion = build_memory_graph_assertion(
-        uid=item.uid,
-        memory_id=item.memory_id,
-        item_revision=item_revision,
-        content_hash=item.content_hash,
-        evidence_ids=[evidence.evidence_id for evidence in item.evidence],
-        graph_plan=graph_plan,
-        commit_id=replacement_control.head_commit_id,
-        commit_sequence=replacement_control.commit_sequence,
-        created_at=now,
-    )
+    assertion: Optional[MemoryGraphAssertion] = None
+    if graph_plan is not None:
+        assertion = build_memory_graph_assertion(
+            uid=item.uid,
+            memory_id=item.memory_id,
+            item_revision=item_revision,
+            content_hash=content_hash,
+            evidence_ids=[evidence.evidence_id for evidence in next_evidence],
+            graph_plan=graph_plan,
+            commit_id=replacement_control.head_commit_id,
+            commit_sequence=replacement_control.commit_sequence,
+            created_at=now,
+        )
     payload = item.model_dump(mode="python")
     payload.update(
         {
             "canonical_memory_id": None,
             "status": MemoryItemStatus.active,
             "superseded_by": None,
+            "valid_to": None,
             "updated_at": max(now, item.updated_at),
             "ledger_commit_id": replacement_control.head_commit_id,
             "ledger_sequence": replacement_control.commit_sequence,
             "version": item.version + 1,
             "item_revision": item_revision,
             "account_generation": replacement_control.account_generation,
-            "subject_entity_id": graph_plan.subject_entity_id,
-            "predicate": graph_plan.predicate,
-            "arguments": graph_plan.arguments,
-            "graph_ready": True,
-            "graph_assertion_id": assertion.assertion_id,
-            "graph_plan_hash": graph_plan.plan_hash,
-            "kg_extracted": True,
+            "subject_entity_id": graph_plan.subject_entity_id if graph_plan is not None else item.subject_entity_id,
+            "predicate": graph_plan.predicate if graph_plan is not None else item.predicate,
+            "arguments": graph_plan.arguments if graph_plan is not None else item.arguments,
+            "graph_ready": graph_plan is not None,
+            "graph_assertion_id": assertion.assertion_id if assertion is not None else None,
+            "graph_plan_hash": graph_plan.plan_hash if graph_plan is not None else None,
+            "kg_extracted": graph_plan is not None,
         }
     )
+    if remaining_evidence is not None:
+        payload["evidence"] = next_evidence
+        payload["content_hash"] = content_hash
     reactivated = parse_snapshot_strict(
         MemoryItem,
         item_snapshot,
@@ -1510,6 +1699,7 @@ def _replace_conversation_source_firestore_transaction(
     deletion_gate_token: str | None,
     require_deletion_gate: bool,
     effect_source: ConversationEffectSource | None = None,
+    preserved_evidence_ids: Iterable[str] = (),
 ) -> ConversationSourceReplacementResult:
     collections = MemoryCollections(uid=uid)
     if effect_source is not None:
@@ -1517,6 +1707,13 @@ def _replace_conversation_source_firestore_transaction(
             raise ValueError("replacement effect source must match the conversation")
         require_active_account(transaction, db_client, uid)
         effect_source.validate(transaction, db_client, uid)
+    elif writes:
+        require_active_account(transaction, db_client, uid)
+        tombstone_snapshot = db_client.document(
+            f"users/{uid}/{CONVERSATION_TOMBSTONES_COLLECTION}/{conversation_id}"
+        ).get(transaction=transaction)
+        if getattr(tombstone_snapshot, "exists", False) is True:
+            raise ConversationEffectSourceChanged("conversation effect source unavailable")
     if writes or not require_deletion_gate:
         assert_no_destructive_operation_transaction(transaction, db_client, uid=uid)
     else:
@@ -1607,32 +1804,24 @@ def _replace_conversation_source_firestore_transaction(
 
     if _control_fence(control) != _control_fence(observed_control):
         raise ConversationSourceReplacementConflict("memory control changed during conversation replacement")
-    replacement_writer_classes = {
-        (
-            MemoryWriterClass.ledger
-            if write.patch_payload.get("ledger_schema_version") == "knowledge_ledger.v1"
-            else MemoryWriterClass.compatibility
-        )
-        for write in writes
-    }
-    if not replacement_writer_classes:
+    if writes:
         replacement_writer_classes = {
             (
                 MemoryWriterClass.ledger
-                if item.ledger_schema_version == "knowledge_ledger.v1"
+                if write.patch_payload.get("ledger_schema_version") == "knowledge_ledger.v1"
                 else MemoryWriterClass.compatibility
             )
-            for item in expected_source_items
+            for write in writes
         }
-    if len(replacement_writer_classes) > 1:
-        raise ConversationSourceReplacementConflict("conversation replacement mixes writer authorities")
-    try:
-        require_writer_admitted(
-            control,
-            next(iter(replacement_writer_classes), MemoryWriterClass.compatibility),
-        )
-    except WriterAdmissionError as exc:
-        raise ConversationSourceReplacementConflict(str(exc)) from exc
+        if len(replacement_writer_classes) > 1:
+            raise ConversationSourceReplacementConflict("conversation replacement mixes writer authorities")
+        try:
+            require_writer_admitted(
+                control,
+                next(iter(replacement_writer_classes), MemoryWriterClass.compatibility),
+            )
+        except WriterAdmissionError as exc:
+            raise ConversationSourceReplacementConflict(str(exc)) from exc
     if (
         replacement_operation.uid != uid
         or replacement_operation.operation_type != MemoryOperationType.source_replacement
@@ -1655,6 +1844,7 @@ def _replace_conversation_source_firestore_transaction(
         raise ConversationSourceReplacementConflict("duplicate expected source memory id")
 
     authoritative_by_id: Dict[str, MemoryItem] = {}
+    authoritative_snapshots_by_id: Dict[str, Any] = {}
     evidence_by_old_item: Dict[str, List[MemoryEvidence]] = {}
     old_evidence_ids: set[str] = set()
     for memory_id in sorted(expected_by_id):
@@ -1676,6 +1866,7 @@ def _replace_conversation_source_firestore_transaction(
         ):
             raise ConversationSourceReplacementConflict(f"source memory changed: {memory_id}")
         authoritative_by_id[memory_id] = item
+        authoritative_snapshots_by_id[memory_id] = item_snapshot
         item_evidence: List[MemoryEvidence] = []
         for embedded in item.evidence:
             evidence_ref = db_client.document(f"{collections.memory_evidence}/{embedded.evidence_id}")
@@ -1687,22 +1878,25 @@ def _replace_conversation_source_firestore_transaction(
                 evidence_snapshot,
                 payload_from_snapshot=_typed_doc,
             )
-            if evidence.source_id != conversation_id and evidence.conversation_id != conversation_id:
+            if writes:
+                if evidence.source_id != conversation_id and evidence.conversation_id != conversation_id:
+                    raise ConversationSourceReplacementConflict(f"source evidence changed: {embedded.evidence_id}")
+            elif evidence.source_id != embedded.source_id or evidence.conversation_id != embedded.conversation_id:
                 raise ConversationSourceReplacementConflict(f"source evidence changed: {embedded.evidence_id}")
             item_evidence.append(evidence)
-            old_evidence_ids.add(evidence.evidence_id)
+            if evidence.source_id == conversation_id or evidence.conversation_id == conversation_id:
+                old_evidence_ids.add(evidence.evidence_id)
         evidence_by_old_item[memory_id] = item_evidence
 
-    terminal_source_ids = {
-        item.memory_id
-        for item in authoritative_by_id.values()
-        if item.status == MemoryItemStatus.active and not (item.canonical_memory_id or item.superseded_by or "").strip()
-    }
+    terminal_source_ids = retracted_lineage_target_ids(authoritative_by_id)
     expected_reactivation_by_id = {item.memory_id: item for item in expected_reactivation_items}
     if len(expected_reactivation_by_id) != len(expected_reactivation_items):
         raise ConversationSourceReplacementConflict("duplicate expected lineage reactivation id")
     if set(expected_reactivation_by_id).intersection(authoritative_by_id):
         raise ConversationSourceReplacementConflict("source item cannot also be a lineage reactivation")
+    valid_reactivation_targets = (
+        terminal_source_ids if writes else (set(authoritative_by_id) | set(expected_reactivation_by_id))
+    )
 
     authoritative_reactivation_by_id: Dict[str, tuple[MemoryItem, Any]] = {}
     for memory_id in sorted(expected_reactivation_by_id):
@@ -1723,7 +1917,7 @@ def _replace_conversation_source_firestore_transaction(
             or item.content_hash != expected.content_hash
             or item.canonical_memory_id != expected.canonical_memory_id
             or item.superseded_by != expected.superseded_by
-            or canonical_target not in terminal_source_ids
+            or canonical_target not in valid_reactivation_targets
             or _item_has_conversation_source(item, conversation_id)
             or not item.evidence
         ):
@@ -1864,14 +2058,251 @@ def _replace_conversation_source_firestore_transaction(
     tombstoned_evidence: Dict[str, MemoryEvidence] = {}
     delete_events: List[MemoryOutboxEvent] = []
     scrub_source_identity = not writes
+    new_memory_id_set = set(new_memory_ids)
+    deleted_other_conversation_ids: set[str] = set()
+    kept_ids: set[str] = set()
+    reactivated_source_ids: set[str] = set()
+    reactivated_non_source_ids: set[str] = set()
+    if not writes:
+        other_cids = {
+            cid
+            for ev_list in evidence_by_old_item.values()
+            for ev in ev_list
+            if (cid := _evidence_conversation_id(ev)) and cid != conversation_id and names_a_document(cid)
+        } | {
+            cid
+            for r_item, _ in authoritative_reactivation_by_id.values()
+            for ev in r_item.evidence
+            if (cid := _evidence_conversation_id(ev)) and cid != conversation_id and names_a_document(cid)
+        }
+        for cid in sorted(other_cids):
+            other_snap = db_client.document(f"users/{uid}/{CONVERSATION_TOMBSTONES_COLLECTION}/{cid}").get(
+                transaction=transaction
+            )
+            if getattr(other_snap, "exists", False) is True:
+                deleted_other_conversation_ids.add(cid)
+
+        all_items: Dict[str, MemoryItem] = {
+            **authoritative_by_id,
+            **{mid: r_item for mid, (r_item, _) in authoritative_reactivation_by_id.items()},
+        }
+        evidence_by_id: Dict[str, List[MemoryEvidence]] = {
+            **evidence_by_old_item,
+            **{mid: list(r_item.evidence) for mid, (r_item, _) in authoritative_reactivation_by_id.items()},
+        }
+        children_of: Dict[str, List[str]] = {}
+        for mid, item in sorted(all_items.items()):
+            if item.status == MemoryItemStatus.superseded:
+                parent = _canonical_target_id(item)
+                if parent in all_items:
+                    children_of.setdefault(parent, []).append(mid)
+
+        def _survives_empty_deletion(mid: str) -> bool:
+            if mid not in authoritative_by_id:
+                if _reactivation_source_deleted(all_items[mid], deleted_other_conversation_ids):
+                    return False
+                living_convs, user_ev_ids = _independent_evidence_support(
+                    evidence_by_id[mid],
+                    deleted_conversation_ids=deleted_other_conversation_ids,
+                )
+                return bool(living_convs or user_ev_ids)
+            kids = children_of.get(mid, [])
+            if len(kids) >= 2:
+                # Merged text combines wording from multiple facts; remove it
+                # as soon as one of its sources is deleted.
+                return False
+            if len(kids) == 1:
+                inherited_ids = {ev.evidence_id for ev in evidence_by_id[kids[0]]}
+                candidate_ev = [
+                    ev
+                    for ev in evidence_by_id[mid]
+                    if ev.evidence_id not in inherited_ids and not _evidence_from_conversation(ev, conversation_id)
+                ]
+            else:
+                candidate_ev = [
+                    ev for ev in evidence_by_id[mid] if not _evidence_from_conversation(ev, conversation_id)
+                ]
+            rem_convs, rem_user_ev_ids = _independent_evidence_support(
+                candidate_ev,
+                deleted_conversation_ids=deleted_other_conversation_ids,
+            )
+            return bool(rem_convs or rem_user_ev_ids)
+
+        survives = {mid: _survives_empty_deletion(mid) for mid in all_items}
+        reactivate_ids: set[str] = set()
+        visited_exposed: set[str] = set()
+        stack: List[str] = []
+        for mid, item in sorted(authoritative_by_id.items()):
+            if item.status == MemoryItemStatus.active and not _canonical_target_id(item) and not survives[mid]:
+                stack.extend(children_of.get(mid, []))
+        while stack:
+            exposed_id = stack.pop()
+            if exposed_id in visited_exposed:
+                continue
+            visited_exposed.add(exposed_id)
+            if survives[exposed_id]:
+                reactivate_ids.add(exposed_id)
+            else:
+                stack.extend(children_of.get(exposed_id, []))
+
+        reactivated_source_ids = reactivate_ids & set(authoritative_by_id)
+        reactivated_non_source_ids = reactivate_ids & set(authoritative_reactivation_by_id)
+        kept_ids = {mid for mid in authoritative_by_id if survives[mid] and mid not in reactivated_source_ids}
+
+    reactivated_items: List[MemoryItem] = []
+    reactivated_assertions: List[MemoryGraphAssertion] = []
+    reactivation_events: List[MemoryOutboxEvent] = []
+    if writes:
+        active_reactivation_target_ids = retracted_lineage_target_ids(
+            authoritative_by_id,
+            excluded_ids=new_memory_id_set,
+        )
+        for item, item_snapshot in authoritative_reactivation_by_id.values():
+            if _canonical_target_id(item) not in active_reactivation_target_ids:
+                continue
+            reactivated, assertion = _reactivate_replacement_lineage_item(
+                item=item,
+                item_snapshot=item_snapshot,
+                replacement_control=replacement_control,
+                now=now,
+            )
+            reactivated_items.append(reactivated)
+            if assertion is not None:
+                reactivated_assertions.append(assertion)
+            reactivation_events.extend(
+                _replacement_reactivation_events(
+                    uid=uid,
+                    item=reactivated,
+                    parent_control=control,
+                    replacement_control=replacement_control,
+                    operation_id=replacement_operation.operation_id,
+                    now=now,
+                )
+            )
+    else:
+        for memory_id in sorted(reactivated_non_source_ids | reactivated_source_ids):
+            if memory_id in reactivated_source_ids:
+                remaining_ev = [
+                    ev for ev in evidence_by_old_item[memory_id] if not _evidence_from_conversation(ev, conversation_id)
+                ]
+                reactivated, assertion = _reactivate_replacement_lineage_item(
+                    item=authoritative_by_id[memory_id],
+                    item_snapshot=authoritative_snapshots_by_id[memory_id],
+                    replacement_control=replacement_control,
+                    now=now,
+                    remaining_evidence=remaining_ev,
+                )
+            else:
+                r_item, r_snapshot = authoritative_reactivation_by_id[memory_id]
+                reactivated, assertion = _reactivate_replacement_lineage_item(
+                    item=r_item,
+                    item_snapshot=r_snapshot,
+                    replacement_control=replacement_control,
+                    now=now,
+                )
+            reactivated_items.append(reactivated)
+            if assertion is not None:
+                reactivated_assertions.append(assertion)
+            reactivation_events.extend(
+                _replacement_reactivation_events(
+                    uid=uid,
+                    item=reactivated,
+                    parent_control=control,
+                    replacement_control=replacement_control,
+                    operation_id=replacement_operation.operation_id,
+                    now=now,
+                )
+            )
+
+    stripped_items: Dict[str, MemoryItem] = {}
+    stripped_assertions: Dict[str, MemoryGraphAssertion] = {}
+    strip_events: List[MemoryOutboxEvent] = []
+    for memory_id in sorted(kept_ids):
+        item = authoritative_by_id[memory_id]
+        remaining_ev = [
+            ev for ev in evidence_by_old_item[memory_id] if not _evidence_from_conversation(ev, conversation_id)
+        ]
+        stripped = _strip_conversation_evidence_from_item(
+            item,
+            remaining_evidence=remaining_ev,
+            now=now,
+            commit_id=replacement_control.head_commit_id,
+            commit_sequence=replacement_control.commit_sequence,
+            account_generation=replacement_control.account_generation,
+        )
+        stripped_items[memory_id] = stripped
+        if stripped.status == MemoryItemStatus.active:
+            raw_graph_plan = (stripped.promotion or {}).get("graph_plan")
+            if stripped.graph_ready and isinstance(raw_graph_plan, dict) and stripped.content_hash:
+                try:
+                    graph_plan = parse_snapshot_strict(
+                        PromotionGraphPlan,
+                        authoritative_snapshots_by_id[memory_id],
+                        payload_from_snapshot=lambda _snapshot: cast(Dict[str, Any], raw_graph_plan),
+                    )
+                except Exception as exc:
+                    raise ConversationSourceReplacementConflict(
+                        f"stripped source item has an invalid graph plan: {memory_id}"
+                    ) from exc
+                assertion = build_memory_graph_assertion(
+                    uid=stripped.uid,
+                    memory_id=stripped.memory_id,
+                    item_revision=stripped.item_revision,
+                    content_hash=stripped.content_hash,
+                    evidence_ids=[ev.evidence_id for ev in stripped.evidence],
+                    graph_plan=graph_plan,
+                    commit_id=replacement_control.head_commit_id,
+                    commit_sequence=replacement_control.commit_sequence,
+                    created_at=now,
+                )
+                stripped_assertions[memory_id] = assertion
+                stripped = stripped.model_copy(
+                    update={
+                        "graph_assertion_id": assertion.assertion_id,
+                        "graph_plan_hash": graph_plan.plan_hash,
+                    }
+                )
+                stripped_items[memory_id] = stripped
+            strip_events.extend(
+                _replacement_strip_events(
+                    uid=uid,
+                    item=stripped,
+                    parent_control=control,
+                    replacement_control=replacement_control,
+                    operation_id=replacement_operation.operation_id,
+                    now=now,
+                )
+            )
+
+    protected_evidence_ids = (
+        set(preserved_evidence_ids)
+        | {ev.evidence_id for item in stripped_items.values() for ev in item.evidence}
+        | {ev.evidence_id for item in reactivated_items for ev in item.evidence}
+        | {ev.evidence_id for item, _ in authoritative_reactivation_by_id.values() for ev in item.evidence}
+        | {ev.evidence_id for write in writes for ev in write.evidence}
+    )
     for memory_id, item in authoritative_by_id.items():
+        if memory_id in kept_ids or memory_id in reactivated_source_ids:
+            for evidence in evidence_by_old_item[memory_id]:
+                if (
+                    _evidence_from_conversation(evidence, conversation_id)
+                    and evidence.evidence_id not in protected_evidence_ids
+                ):
+                    tombstoned_evidence[evidence.evidence_id] = _privacy_tombstoned_evidence(
+                        evidence,
+                        scrub_source_identity=scrub_source_identity,
+                    )
+            continue
         next_evidence: List[MemoryEvidence] = []
         for evidence in evidence_by_old_item[memory_id]:
             scrubbed = _privacy_tombstoned_evidence(
                 evidence,
                 scrub_source_identity=scrub_source_identity,
             )
-            tombstoned_evidence[scrubbed.evidence_id] = scrubbed
+            if evidence.evidence_id not in protected_evidence_ids and (
+                _evidence_from_conversation(evidence, conversation_id) or evidence.source_type == "agent_conclusion"
+            ):
+                tombstoned_evidence[scrubbed.evidence_id] = scrubbed
             next_evidence.append(scrubbed)
         tombstoned = _privacy_tombstoned_memory_item(
             item,
@@ -1893,33 +2324,6 @@ def _replace_conversation_source_firestore_transaction(
             )
         )
 
-    reactivated_items: List[MemoryItem] = []
-    reactivated_assertions: List[MemoryGraphAssertion] = []
-    reactivation_events: List[MemoryOutboxEvent] = []
-    new_memory_id_set = set(new_memory_ids)
-    for item, item_snapshot in authoritative_reactivation_by_id.values():
-        canonical_target = (item.canonical_memory_id or item.superseded_by or "").strip()
-        if canonical_target in new_memory_id_set:
-            continue
-        reactivated, assertion = _reactivate_replacement_lineage_item(
-            item=item,
-            item_snapshot=item_snapshot,
-            replacement_control=replacement_control,
-            now=now,
-        )
-        reactivated_items.append(reactivated)
-        reactivated_assertions.append(assertion)
-        reactivation_events.extend(
-            _replacement_reactivation_events(
-                uid=uid,
-                item=reactivated,
-                parent_control=control,
-                replacement_control=replacement_control,
-                operation_id=replacement_operation.operation_id,
-                now=now,
-            )
-        )
-
     barrier_events = _replacement_barrier_events(
         uid=uid,
         parent_control=control,
@@ -1927,12 +2331,15 @@ def _replace_conversation_source_firestore_transaction(
         operation_id=replacement_operation.operation_id,
         now=now,
     )
-    replacement_outbox_events = [*barrier_events, *delete_events, *reactivation_events]
+    replacement_outbox_events = [*barrier_events, *delete_events, *strip_events, *reactivation_events]
     committed_replacement_operation = replacement_operation.mark_committed(
         replacement_control.head_commit_id,
         committed_sequence=replacement_control.commit_sequence,
         committed_memory_item_ids=sorted(
-            set(tombstoned_items).union(new_memory_ids).union(item.memory_id for item in reactivated_items)
+            set(tombstoned_items)
+            .union(stripped_items)
+            .union(new_memory_ids)
+            .union(item.memory_id for item in reactivated_items)
         ),
         committed_outbox_event_ids=[event.event_id for event in replacement_outbox_events],
     )
@@ -1952,6 +2359,7 @@ def _replace_conversation_source_firestore_transaction(
         new_evidence_count=sum(len(write.evidence) for write in writes),
         results=[replacement_apply_result, *results],
     )
+    mutation_count += len(stripped_items) + len(stripped_assertions)
     mutation_count += 1  # committed replacement receipt
     if not writes:
         mutation_count += len(tombstoned_items)  # opaque anti-resurrection receipts
@@ -1969,6 +2377,13 @@ def _replace_conversation_source_firestore_transaction(
         for evidence in write.evidence:
             evidence_ref = db_client.document(f"{collections.memory_evidence}/{evidence.evidence_id}")
             transaction.set(evidence_ref, firestore_data(evidence))
+    for memory_id, item in stripped_items.items():
+        transaction.set(db_client.document(f"{collections.memory_items}/{memory_id}"), firestore_data(item))
+    for memory_id, assertion in stripped_assertions.items():
+        transaction.set(
+            db_client.document(f"{collections.memory_graph_assertions}/{memory_id}"),
+            firestore_data(assertion),
+        )
     for memory_id, item in tombstoned_items.items():
         if memory_id not in new_memory_ids:
             item_ref = db_client.document(f"{collections.memory_items}/{memory_id}")
@@ -2007,7 +2422,7 @@ def _replace_conversation_source_firestore_transaction(
         retracted_memory_ids=sorted(tombstoned_items),
         committed_memory_ids=new_memory_ids,
         reactivated_memory_ids=sorted(item.memory_id for item in reactivated_items),
-        tombstoned_evidence_ids=sorted(old_evidence_ids),
+        tombstoned_evidence_ids=sorted(tombstoned_evidence),
         committed_at=now,
     )
     transaction.set(replacement_ref, firestore_data(receipt))
@@ -2017,7 +2432,7 @@ def _replace_conversation_source_firestore_transaction(
         retracted_memory_ids=sorted(tombstoned_items),
         committed_memory_ids=new_memory_ids,
         reactivated_memory_ids=sorted(item.memory_id for item in reactivated_items),
-        tombstoned_evidence_ids=sorted(old_evidence_ids),
+        tombstoned_evidence_ids=sorted(tombstoned_evidence),
     )
 
 

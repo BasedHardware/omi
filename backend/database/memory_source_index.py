@@ -9,7 +9,7 @@ when the donor is absent.
 Every write that could add a reference, or move a live row in the scan's keyset
 order, holds ``fence``: it bumps ``epoch`` and holds ``writers`` above zero for its
 duration (``database/memories.py`` decorators, ``entities.reassign_fact_subject``).
-An index is trusted only when ``indexed_epoch == epoch`` and no writer is in flight,
+An index is trusted only when ``indexed_epoch_v2 == epoch`` and no writer is in flight,
 and is stored only under a last-update-time precondition from before its scan. A
 writer that dies or fails to release leaves ``writers`` raised; that owner then keeps
 the full scan (the pre-index behaviour) until an operator deletes the document,
@@ -47,6 +47,10 @@ logger = logging.getLogger(__name__)
 
 ENV = 'MEMORY_HISTORICAL_SOURCE_INDEX'
 DOC = 'historical_source_index'
+KEYS_FIELD = 'keys_v2'
+INDEXED_EPOCH_FIELD = 'indexed_epoch_v2'
+KEY_COUNT_FIELD = 'key_count_v2'
+BUILT_AT_FIELD = 'built_at_v2'
 MAX_KEYS = 40_000
 _OFF_VALUES = frozenset({'off', 'false', '0', 'no', 'disabled'})
 
@@ -132,8 +136,8 @@ def read(uid: str, *, firestore_client: Any = None) -> Snapshot:
     # An unreadable counter counts as a writer in flight.
     writers = raw_writers if isinstance(raw_writers, int) and not isinstance(raw_writers, bool) else 1
     keys: Optional[frozenset[str]] = None
-    encoded = data.get('keys')
-    if isinstance(encoded, str) and data.get('indexed_epoch') == epoch and writers <= 0:
+    encoded = data.get(KEYS_FIELD)
+    if isinstance(encoded, str) and data.get(INDEXED_EPOCH_FIELD) == epoch and writers <= 0:
         keys = frozenset(key for key in encoded.split(',') if key)
     return Snapshot(exists=True, update_time=snapshot.update_time, epoch=epoch, keys=keys, writers=writers)
 
@@ -154,16 +158,16 @@ def store(uid: str, observed: Snapshot, conversation_ids: Iterable[str], *, fire
     else:
         database = _db(firestore_client)
         ref = _ref(database, uid)
-        payload = {'keys': ','.join(keys), 'key_count': len(keys), 'built_at': now}
+        payload = {KEYS_FIELD: ','.join(keys), KEY_COUNT_FIELD: len(keys), BUILT_AT_FIELD: now}
         try:
             if observed.exists:
                 # A bump since ``observed`` moves update_time and fails this.
                 ref.update(
-                    {**payload, 'indexed_epoch': observed.epoch},
+                    {**payload, INDEXED_EPOCH_FIELD: observed.epoch, 'keys': firestore.DELETE_FIELD},
                     option=database.write_option(last_update_time=observed.update_time),
                 )
             else:
-                ref.create({**payload, 'epoch': 0, 'indexed_epoch': 0, 'writers': 0})
+                ref.create({**payload, 'epoch': 0, INDEXED_EPOCH_FIELD: 0, 'writers': 0})
             outcome = 'stored'
         except (AlreadyExists, FailedPrecondition):
             outcome = 'raced'

@@ -1,5 +1,5 @@
 import threading
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from cachetools import TTLCache
 
@@ -28,15 +28,22 @@ _prompt_data_cache: TTLCache[str, Tuple[Optional[str], List[MemoryDB], List[Memo
     maxsize=_PROMPT_DATA_CACHE_MAX_SIZE, ttl=_PROMPT_DATA_CACHE_TTL_SECONDS
 )
 _prompt_data_cache_lock = threading.Lock()
+_prompt_data_cache_clear_all_epoch = 0
+_prompt_data_cache_uid_epoch: Dict[str, int] = {}
+_prompt_data_cache_inflight: Dict[str, int] = {}
 
 
 def clear_prompt_data_cache(uid: Optional[str] = None) -> None:
     """Drop cached prompt context for one user (or all users when uid is None)."""
+    global _prompt_data_cache_clear_all_epoch
     with _prompt_data_cache_lock:
         if uid is None:
             _prompt_data_cache.clear()
+            _prompt_data_cache_clear_all_epoch += 1
         else:
             _prompt_data_cache.pop(uid, None)
+            if _prompt_data_cache_inflight.get(uid, 0) > 0:
+                _prompt_data_cache_uid_epoch[uid] = _prompt_data_cache_uid_epoch.get(uid, 0) + 1
 
 
 def get_prompt_memories(uid: str) -> Tuple[Any, str]:
@@ -105,38 +112,55 @@ def get_prompt_data(
 ) -> Tuple[Optional[str], List[MemoryDB], List[MemoryDB], List[MemoryDB]]:
     with _prompt_data_cache_lock:
         cached = _prompt_data_cache.get(uid)
-    if cached is not None:
-        user_name, baseline, user_made, generated = cached
-        return user_name, list(baseline), list(user_made), list(generated)
+        if cached is not None:
+            user_name, baseline, user_made, generated = cached
+            return user_name, list(baseline), list(user_made), list(generated)
+        start_clear_all_epoch = _prompt_data_cache_clear_all_epoch
+        start_uid_epoch = _prompt_data_cache_uid_epoch.get(uid, 0)
+        _prompt_data_cache_inflight[uid] = _prompt_data_cache_inflight.get(uid, 0) + 1
 
-    # Use the default-visible list surface (processed, non-archive) with a hard
-    # page cap. Account export is intentionally not used for prompt intake.
-    existing_memories = MemoryService(db_client=firestore_db).read(
-        uid,
-        limit=PROMPT_MEMORY_LIMIT,
-        offset=0,
-        include_pending_processing=False,
-    )
+    result: Optional[Tuple[Optional[str], List[MemoryDB], List[MemoryDB], List[MemoryDB]]] = None
+    try:
+        # Use the default-visible list surface (processed, non-archive) with a hard
+        # page cap. Account export is intentionally not used for prompt intake.
+        existing_memories = MemoryService(db_client=firestore_db).read(
+            uid,
+            limit=PROMPT_MEMORY_LIMIT,
+            offset=0,
+            include_pending_processing=False,
+        )
 
-    baseline: List[MemoryDB] = []
-    user_made: List[MemoryDB] = []
-    generated: List[MemoryDB] = []
+        baseline: List[MemoryDB] = []
+        user_made: List[MemoryDB] = []
+        generated: List[MemoryDB] = []
 
-    for memory_obj in existing_memories:
-        try:
-            if not _is_prompt_visible(memory_obj):
-                continue
-            if memory_obj.is_baseline:
-                baseline.append(memory_obj)
-            elif memory_obj.manually_added:
-                user_made.append(memory_obj)
+        for memory_obj in existing_memories:
+            try:
+                if not _is_prompt_visible(memory_obj):
+                    continue
+                if memory_obj.is_baseline:
+                    baseline.append(memory_obj)
+                elif memory_obj.manually_added:
+                    user_made.append(memory_obj)
+                else:
+                    generated.append(memory_obj)
+            except Exception as e:
+                logger.error(f"Error routing memory into prompt buckets: {e}")
+
+        user_name = get_user_name(uid)
+        result = (user_name, baseline, user_made, generated)
+    finally:
+        with _prompt_data_cache_lock:
+            if (
+                result is not None
+                and _prompt_data_cache_clear_all_epoch == start_clear_all_epoch
+                and _prompt_data_cache_uid_epoch.get(uid, 0) == start_uid_epoch
+            ):
+                _prompt_data_cache[uid] = result
+            remaining = _prompt_data_cache_inflight.get(uid, 0) - 1
+            if remaining > 0:
+                _prompt_data_cache_inflight[uid] = remaining
             else:
-                generated.append(memory_obj)
-        except Exception as e:
-            logger.error(f"Error routing memory into prompt buckets: {e}")
-
-    user_name = get_user_name(uid)
-    result = (user_name, baseline, user_made, generated)
-    with _prompt_data_cache_lock:
-        _prompt_data_cache[uid] = result
-    return result
+                _prompt_data_cache_inflight.pop(uid, None)
+                _prompt_data_cache_uid_epoch.pop(uid, None)
+    return user_name, list(baseline), list(user_made), list(generated)
