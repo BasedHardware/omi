@@ -141,7 +141,7 @@ export function ConversationPreviewPanel({
             <div className="flex-1 space-y-2 overflow-y-auto p-3">
               {failedIds.length > 0 && !loading && (
                 <LoadError
-                  what="Some conversations"
+                  what="some conversations"
                   onRetry={() => void retry()}
                   retrying={retrying}
                 />

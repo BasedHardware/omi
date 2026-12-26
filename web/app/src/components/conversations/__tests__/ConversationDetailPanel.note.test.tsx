@@ -267,13 +267,13 @@ describe('ConversationDetailPanel structured note', () => {
       } as unknown as Partial<Conversation>),
     );
     fireEvent.click(screen.getByText('Transcript'));
-    await screen.findByText('The recording couldn’t load. Try again.');
+    await screen.findByText('Couldn’t load the recording');
     list.mockResolvedValueOnce([
       { id: 'part', status: 'cached', signed_url: 'https://example.test/part' },
     ]);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByTestId('player')).toHaveTextContent('cached');
-    expect(screen.queryByText(/couldn’t load/)).toBeNull();
+    expect(screen.queryByText(/couldn’t load/i)).toBeNull();
   });
 
   it('revokes the phone file on lock and needs a fresh response on unlock', async () => {

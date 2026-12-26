@@ -1095,7 +1095,7 @@ export function ConversationDetailPanel({
                 )}
                 {audioFailed && (
                   <LoadError
-                    what="The recording"
+                    what="the recording"
                     onRetry={() => setAudioAttempt((n) => n + 1)}
                   />
                 )}

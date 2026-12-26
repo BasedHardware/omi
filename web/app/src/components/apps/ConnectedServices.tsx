@@ -230,7 +230,7 @@ export function ConnectedServices() {
           <Loader2 className="h-6 w-6 animate-spin text-text-tertiary" />
         </div>
       ) : loadFailed ? (
-        <LoadError what="External services" onRetry={load} />
+        <LoadError what="external services" onRetry={load} />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {integrations.map((integration) => (

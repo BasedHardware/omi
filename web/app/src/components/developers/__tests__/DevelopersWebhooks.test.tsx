@@ -104,7 +104,7 @@ describe('Developers > webhooks that could not be read', () => {
     fail();
     render(<DevelopersPage />);
     expect((await screen.findByRole('alert')).textContent).toContain(
-      'Webhooks couldn’t load.',
+      'Couldn’t load your webhooks',
     );
     expect(switches()).toHaveLength(0);
 

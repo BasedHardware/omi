@@ -289,9 +289,9 @@ describe('ConversationSplitView review regressions', () => {
     harness.recapsError = 'API error: 500';
     render(<ConversationSplitView />);
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'Daily Recaps couldn’t load. Try again.',
+      'Couldn’t load your daily recaps',
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Retry recaps' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(harness.refreshRecaps).toHaveBeenCalledOnce();
     expect(screen.queryByText('No conversations yet')).not.toBeInTheDocument();
   });
@@ -450,10 +450,10 @@ describe('ConversationSplitView review regressions', () => {
     fireEvent.change(input, { target: { value: 'first' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
     fireEvent.change(input, { target: { value: 'draft' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('Search couldn’t load');
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t load your search');
     expect(screen.queryByText('No conversations found')).not.toBeInTheDocument();
     expect(screen.queryByText('0 results')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(harness.performSearch).toHaveBeenCalledTimes(2);
     expect(harness.performSearch).toHaveBeenLastCalledWith('first');
   });
@@ -465,7 +465,9 @@ describe('ConversationSplitView review regressions', () => {
     const input = screen.getByRole('textbox', { name: 'Search conversations...' });
     fireEvent.change(input, { target: { value: 'offline' } });
     fireEvent.click(screen.getByRole('button', { name: 'Submit search' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('Showing previous results');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Couldn’t load your search. Showing previous results',
+    );
     expect(screen.getByTestId('conversation-gallery')).toHaveTextContent('Alpha');
   });
 

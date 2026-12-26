@@ -981,31 +981,21 @@ export function ConversationSplitView() {
 
           {/* Error state */}
           {isSearching && searchError && (
-            <div
-              role="alert"
-              className="m-5 flex items-center justify-between gap-3 rounded-section border border-stroke p-4 text-sm text-text-secondary"
-            >
-              <span>
-                Search couldn’t load.
-                {searchResults.length > 0 && ' Showing previous results.'}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={searchLoading}
-                onClick={() => void performSearch(submittedSearchQuery)}
-              >
-                Retry search
-              </Button>
-            </div>
+            <LoadError
+              className="m-5"
+              what="your search"
+              note={searchResults.length > 0 ? 'Showing previous results' : undefined}
+              retrying={searchLoading}
+              onRetry={() => void performSearch(submittedSearchQuery)}
+            />
           )}
           {foldersError && (
-            <LoadError className="m-5" what="Folders" onRetry={refreshFolders} />
+            <LoadError className="m-5" what="your folders" onRetry={refreshFolders} />
           )}
           {listError && !isSearching && (
             <LoadError
               className="m-5"
-              what="Conversations"
+              what="your conversations"
               retrying={listLoading}
               onRetry={refresh}
             />
@@ -1028,20 +1018,12 @@ export function ConversationSplitView() {
             !isSearching &&
             !filterDate &&
             selectedFolderId === FOLDER_ALL && (
-              <div
-                role="alert"
-                className="m-5 flex items-center justify-between gap-3 rounded-section border border-stroke p-4 text-sm text-text-secondary"
-              >
-                <span>Daily Recaps couldn’t load. Try again.</span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={recapsLoading}
-                  onClick={() => void refreshRecaps()}
-                >
-                  Retry recaps
-                </Button>
-              </div>
+              <LoadError
+                className="m-5"
+                what="your daily recaps"
+                retrying={recapsLoading}
+                onRetry={() => void refreshRecaps()}
+              />
             )}
           {isSearching &&
             !searchError &&

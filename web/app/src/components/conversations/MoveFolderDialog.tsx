@@ -90,7 +90,7 @@ export function MoveFolderDialog({
             {/* Folder list */}
             <div className="mb-4 max-h-64 space-y-2 overflow-y-auto">
               {folders.length === 0 && loadError ? (
-                <LoadError what="Folders" onRetry={onRetry} />
+                <LoadError what="your folders" onRetry={onRetry} />
               ) : folders.length === 0 ? (
                 <p className="py-4 text-center text-sm text-text-tertiary">
                   No folders yet. Create one to organize your conversations.

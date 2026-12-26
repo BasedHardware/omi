@@ -442,7 +442,7 @@ export function DeveloperSection({
           </a>
         </div>
         {webhooksError ? (
-          <LoadError what="Webhooks" onRetry={onRetryWebhooks} />
+          <LoadError what="your webhooks" onRetry={onRetryWebhooks} />
         ) : (
           <Card>
             <div className="space-y-1">

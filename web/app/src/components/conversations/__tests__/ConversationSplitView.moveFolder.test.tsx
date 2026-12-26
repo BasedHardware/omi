@@ -220,10 +220,10 @@ describe('ConversationSplitView move to folder', () => {
 it('says that folders could not be read, on the page and in Move, and reads them again', async () => {
   harness.getFolders.mockRejectedValue(new Error('offline'));
   render(<ConversationSplitView />);
-  await screen.findByText('Folders couldn’t load. Try again.');
+  await screen.findByText('Couldn’t load your folders');
   fireEvent.doubleClick(screen.getByRole('button', { name: 'team-sync' }));
   fireEvent.click(screen.getByRole('button', { name: 'Move' }));
-  expect(screen.getAllByText('Folders couldn’t load. Try again.')).toHaveLength(2);
+  expect(screen.getAllByText('Couldn’t load your folders')).toHaveLength(2);
   expect(screen.queryByText(/No folders yet/)).toBeNull();
 
   harness.getFolders.mockResolvedValue([workFolder]);
@@ -231,7 +231,7 @@ it('says that folders could not be read, on the page and in Move, and reads them
   expect((await screen.findAllByRole('button', { name: /Work/ })).length).toBeGreaterThan(
     0,
   );
-  expect(screen.queryByText(/couldn’t load/)).toBeNull();
+  expect(screen.queryByText(/couldn’t load/i)).toBeNull();
 });
 
 const row = (id: string) => conversation(id, '2026-08-11T12:00:00Z');
@@ -377,7 +377,7 @@ it('distinguishes failed search from no hits and retries the same query', async 
   });
   render(<ConversationSplitView />);
   search();
-  const retry = await screen.findByRole('button', { name: 'Retry search' });
+  const retry = await screen.findByRole('button', { name: 'Retry' });
   expect(screen.queryByText('No conversations found')).toBeNull();
   fireEvent.click(retry);
   expect(await screen.findByText('hit')).toBeVisible();
@@ -401,7 +401,7 @@ it('keeps earlier results when the next page fails and retries the search', asyn
   search();
   await screen.findByText('first');
   fireEvent.scroll(screen.getByTestId('conversation-gallery-scroller'));
-  const retry = await screen.findByRole('button', { name: 'Retry search' });
+  const retry = await screen.findByRole('button', { name: 'Retry' });
   expect(button('first')).toBeVisible();
   fireEvent.click(retry);
   expect(await screen.findByText('next')).toBeVisible();

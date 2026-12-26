@@ -616,7 +616,7 @@ export function MemoriesPage() {
                     {unknown ? (
                       <LoadError
                         key="memory-list-error"
-                        what="Memories"
+                        what="your memories"
                         onRetry={() => void refresh()}
                         className="self-start"
                       />

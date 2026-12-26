@@ -570,7 +570,7 @@ export function AppForm({ mode, app }: AppFormProps) {
       <div className="flex h-full flex-col">
         {header}
         <LoadError
-          what="The app options"
+          what="the app options"
           onRetry={() => setLoadAttempt((n) => n + 1)}
           className="mx-auto mt-6 w-full max-w-2xl"
         />
