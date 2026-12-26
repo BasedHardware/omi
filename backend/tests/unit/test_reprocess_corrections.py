@@ -259,3 +259,24 @@ def test_a_transaction_retry_reconsiders_a_removed_task_link(store):
     assert save(payload)
     assert 'action_items' not in source.retained
     assert store.rows[PATH]['structured']['action_items'] == [{'description': 'New'}]
+
+
+@pytest.mark.parametrize('change', ['append', 'replace'])
+def test_unedited_speech_without_a_revision_or_speaker_receipt_is_still_fenced(store, change):
+    row = store.rows[PATH]
+    for key in ('has_transcript_corrections', 'transcript_correction_overlay', 'sync_content_revision'):
+        row.pop(key, None)
+    payload = prepare(store)
+    payload.pop('speaker_resolution')
+    payload.pop('sync_content_revision')
+    original = deepcopy(row['transcript_segments'])
+    if change == 'append':
+        original.append(dict(id='two', start=7, end=9, text='fresh words', is_user=False))
+    else:
+        original[0]['text'] = 'fresh words'
+    assert db.update_conversation_segments(UID, 'card', original, firestore_client=store, return_segments=True)
+    before = deepcopy(store.rows[PATH])
+    assert not before.get('sync_content_revision')
+    with pytest.raises(ProcessingPersistenceFenced, match='reprocess_input_changed'):
+        save(payload)
+    assert store.rows[PATH] == before

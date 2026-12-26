@@ -178,7 +178,7 @@ from utils.llm.conversation_processing import SummaryProviderError, generate_sum
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
-    changed_reprocess_response,
+    reprocess_input_error,
     retryable_processing_response,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
@@ -1489,7 +1489,7 @@ def _prepare_reprocess(
             attention_db.finish(uid, operation, 'failed')
             retry_response = error
             if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
-                retry_response = changed_reprocess_response(error) or reprocess_not_completed_http_exception(error)
+                retry_response = reprocess_input_error(error) or reprocess_not_completed_http_exception(error)
             elif isinstance(error, V3Conflict) and str(error) == 'account_deletion':
                 retry_response = HTTPException(status_code=403, detail='account_deletion_in_progress')
             elif isinstance(error, RequestDeadlineExceeded):

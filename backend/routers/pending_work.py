@@ -21,7 +21,7 @@ from database import sync_jobs
 from database._client import db, run_transactional
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils.conversations.processing_retry import ProcessingNotCompleted
-from utils.llm.gateway_error_contract import changed_reprocess_response
+from utils.llm.gateway_error_contract import reprocess_input_error
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
     request_deadline_absolute,
@@ -274,9 +274,9 @@ def retry(
         try:
             run_claimed_retry(uid, item_id, operation, background_tasks)
         except (ProcessingNotCompleted, ProcessingPersistenceFenced) as error:
-            conflict = changed_reprocess_response(error)
-            if conflict is not None:
-                raise conflict from error
+            response = reprocess_input_error(error)
+            if response is not None:
+                raise response from error
             raise
     return _operation_response(operation)
 

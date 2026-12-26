@@ -585,7 +585,9 @@ def conversation_processing_http_exception(
     return HTTPException(status_code=500, detail=GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL)
 
 
-def changed_reprocess_response(error: BaseException) -> HTTPException | None:
+def reprocess_input_error(error: BaseException) -> HTTPException | None:
+    if getattr(error, 'stage', None) == 'transcript_edits_unavailable':
+        return retryable_processing_response('transcript_edits_unavailable')
     if getattr(error, 'stage', None) != 'reprocess_input_changed':
         return None
     return HTTPException(

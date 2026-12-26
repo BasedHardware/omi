@@ -2485,7 +2485,7 @@ def persist_processing_result_with_lifecycle(
         _quality_processing_notes(uid, write_data, existing)
 
         structured = write_data.get('structured')
-        corrected_retry = reprocess_input is not None and reprocess_input.captured is not None
+        corrected_retry = reprocess_input is not None and reprocess_input.projected is not None
         if (existing.get('v3_rederive_live_run') or corrected_retry) and isinstance(structured, dict):
             # Late repairs and corrected notes must retain the owner's current embedded state.
             stored = existing.get('structured')

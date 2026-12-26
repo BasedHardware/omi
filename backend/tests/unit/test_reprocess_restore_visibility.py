@@ -260,7 +260,7 @@ def test_reprocess_app_result_failure_keeps_the_row_hidden(
     assert JOB_PATH not in reprocess.rows
 
 
-def _corrected_request(reprocess, monkeypatch, source, stream, tasks):
+def _corrected_request(reprocess, monkeypatch, source, stream, tasks, *, outage=False):
     row = reprocess.rows[ROW_PATH]
     old = [{'description': 'Send the budget', 'target_task_id': 'accepted'}, {'description': 'Book a room'}]
     row.update(
@@ -289,6 +289,18 @@ def _corrected_request(reprocess, monkeypatch, source, stream, tasks):
         },
         user_events_revision='cleared',
     )
+    if outage:
+        from google.api_core.exceptions import ServiceUnavailable
+        from utils.agent_capabilities import transcripts
+
+        overlay = row.pop('transcript_correction_overlay')
+
+        def read(uid, cid, *, transaction=None, **kwargs):
+            if transaction is not None:
+                raise ServiceUnavailable('synthetic outage')
+            return deepcopy(overlay)
+
+        monkeypatch.setattr(transcripts, 'load_overlay_document', read)
     reprocess.rows[('users', UID)]['data_protection_level'] = 'standard'
     monkeypatch.setattr(conv_router, '_get_valid_conversation_by_id', lambda *a: project(UID, deepcopy(row)))
     generated = Structured(
@@ -385,3 +397,18 @@ def test_delayed_task_writer_respects_a_corrected_link(monkeypatch, corrected, l
     monkeypatch.setattr(processor, 'extract_memories', MagicMock())
     processor.apply_settled_enrichment(UID, card, include_vector=False, people=[])
     assert writer.call_count == expected_calls
+
+
+@pytest.mark.parametrize('stream', [True, False])
+def test_legacy_edit_read_outage_at_save_is_retryable(reprocess, monkeypatch, stream):
+    response, writes = _corrected_request(reprocess, monkeypatch, 'omi', stream, [], outage=True)
+    if stream:
+        last = response.text.strip().split('\n\n')[-1]
+        assert last.startswith('error: ')
+        assert json.loads(last[7:])['status_code'] == 503
+    else:
+        assert response.status_code == 503
+        assert response.headers['Retry-After'] == '2'
+    assert 'conversation_processing_retryable' in response.text
+    assert reprocess.rows[ROW_PATH]['structured']['overview'] == 'Friday'
+    writes.assert_not_called()
