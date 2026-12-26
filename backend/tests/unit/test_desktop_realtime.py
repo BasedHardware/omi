@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from routers import desktop_realtime
+from utils.other import endpoints as auth
 
 
 class _Client:
@@ -111,6 +112,7 @@ def test_gemini_mint_never_returns_upstream_details(monkeypatch, failure):
         "AsyncClient",
         lambda **kwargs: client_class(transport=httpx.MockTransport(handle), **kwargs),
     )
+    monkeypatch.setattr(auth, "check_rate_limit", lambda *args: (True, 1, 0))
     app = FastAPI()
     app.include_router(desktop_realtime.router)
     app.dependency_overrides[desktop_realtime.get_current_user_uid] = lambda: "synthetic-owner"
