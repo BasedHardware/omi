@@ -26,6 +26,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import BackgroundTasks
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition
+from google.cloud import firestore
 from google.cloud.firestore_v1.transforms import Increment
 from langchain_core.runnables import RunnableConfig
 
@@ -102,7 +103,13 @@ class _DocRef:
             raise memories_db.FirestoreNotFound("missing")
         if option is not None and option.last_update_time != self._db.update_times.get(self.path):
             raise FailedPrecondition("stale")
-        self._write({**self._db.docs[self.path], **data})
+        merged = dict(self._db.docs[self.path])
+        for key, value in data.items():
+            if value is firestore.DELETE_FIELD:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
+        self._write(merged)
 
     def create(self, data):
         if self.path in self._db.docs:
@@ -452,6 +459,7 @@ def test_stale_unversioned_source_index_rebuilds_and_retracts_legacy_memory_id_r
     rebuilt = db.docs[("users", UID, "memory_state", msi.DOC)]
     assert rebuilt[msi.INDEXED_EPOCH_FIELD] == 0
     assert msi.source_key(CONV_ID) in rebuilt[msi.KEYS_FIELD].split(",")
+    assert "keys" not in rebuilt
 
     # Once rebuilt under v2 fields, unrelated deletes skip the scan.
     assert (
@@ -1389,6 +1397,7 @@ def test_rolling_deploy_old_index_rebuild_does_not_skip_legacy_memory_id_scan(mo
     service.retract_conversation_memories(UID, CONV_ID, claim_destructive_gate=False)
     assert ("users", UID, "memories", "mem-legacy-conv") not in db.docs
     assert db.docs[index_path]["indexed_epoch_v2"] == 2
+    assert "keys" not in db.docs[index_path]
 
 
 def test_malformed_legacy_memory_id_with_slash_does_not_break_memory_list(monkeypatch):
@@ -1477,3 +1486,102 @@ def test_non_empty_reextraction_still_conflicts_on_merged_multi_conversation_row
     assert "ev-compat-b" in str(exc_info.value.__cause__)
 
     assert db.docs[f"users/{UID}/memory_items/mem-merged-user"]["status"] == "active"
+
+
+def test_reextraction_returning_intermediate_fact_keeps_replaced_fact_superseded(monkeypatch):
+    from tests.unit.fixtures.canonical_memory_fakes import _sample_memory_payload
+
+    monkeypatch.setenv("MEMORY_MODE", "write")
+    db = _wire_canonical_store(monkeypatch)
+    first_payload = _sample_memory_payload(uid=UID, conversation_id=CONV_ID, content="User likes espresso")
+    first_id = first_payload["id"]
+
+    ev_b = MemoryEvidence(
+        evidence_id="ev-reextract-b",
+        source_type="conversation",
+        source_id=OTHER_CONV_ID,
+        source_version="source_generation:1",
+        conversation_id=OTHER_CONV_ID,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    ev_a1 = MemoryEvidence(
+        evidence_id="ev-reextract-a1",
+        source_type="conversation",
+        source_id=CONV_ID,
+        source_version="source_generation:1",
+        conversation_id=CONV_ID,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+    ev_a2 = MemoryEvidence(
+        evidence_id="ev-reextract-a2",
+        source_type="conversation",
+        source_id=CONV_ID,
+        source_version="source_generation:1",
+        conversation_id=CONV_ID,
+        artifact_preservation=ArtifactPreservationState.preserved,
+    )
+
+    def _item(
+        memory_id: str,
+        content: str,
+        evidence: list[MemoryEvidence],
+        *,
+        status: MemoryItemStatus,
+        superseded_by: str | None = None,
+        predicate: str = "fact",
+    ) -> MemoryItem:
+        plan = PromotionGraphPlan(subject_entity_id="user", predicate=predicate, arguments={"id": memory_id})
+        return MemoryItem(
+            memory_id=memory_id,
+            uid=UID,
+            version=1,
+            tier=MemoryTier.long_term,
+            status=status,
+            processing_state=ProcessingState.processed,
+            content=content,
+            evidence=evidence,
+            source_state=SourceState.active,
+            captured_at=NOW,
+            updated_at=NOW,
+            ledger_commit_id="commit_1",
+            ledger_sequence=1,
+            source_commit_id="commit_1",
+            source_commit_sequence=1,
+            content_hash=memory_content_hash(content=content, evidence_ids=[ev.evidence_id for ev in evidence]),
+            account_generation=1,
+            ledger_schema_version=None,
+            canonical_memory_id=superseded_by,
+            superseded_by=superseded_by,
+            promotion={"graph_plan": plan.model_dump(mode="json")},
+            sensitivity_labels=[],
+            visibility="private",
+            user_asserted=False,
+        )
+
+    for ev in (ev_b, ev_a1, ev_a2):
+        db.docs[f"users/{UID}/memory_evidence/{ev.evidence_id}"] = ev.model_dump(mode="json")
+    for item in (
+        _item("mem-old-b", "Old fact from B", [ev_b], status=MemoryItemStatus.superseded, superseded_by=first_id),
+        _item(
+            first_id,
+            "User likes espresso",
+            [ev_a1],
+            status=MemoryItemStatus.superseded,
+            superseded_by="mem-second-a",
+        ),
+        _item("mem-second-a", "Second fact from A", [ev_a2], status=MemoryItemStatus.active),
+    ):
+        db.docs[f"users/{UID}/memory_items/{item.memory_id}"] = item.model_dump(mode="json")
+
+    result = canonical_adapter.replace_conversation_sourced_memories(
+        UID,
+        CONV_ID,
+        [first_payload],
+        db_client=db,
+        empty_set_intent="extraction",
+    )
+    assert result["reactivated_memory_ids"] == []
+    assert db.docs[f"users/{UID}/memory_items/{first_id}"]["status"] == "active"
+    assert db.docs[f"users/{UID}/memory_items/mem-second-a"]["status"] == "tombstoned"
+    assert db.docs[f"users/{UID}/memory_items/mem-old-b"]["status"] == "superseded"
+    assert [m.content for m in canonical_adapter.read_canonical_memories(UID, db_client=db)] == ["User likes espresso"]

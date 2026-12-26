@@ -37,7 +37,7 @@ from pydantic import ValidationError
 import database.memories as memories_db
 from database import memory_source_index, rpc_deadline
 from database.conversation_markers import ConversationMarkersUnavailable, has_markers
-from database.conversation_sources import _names_a_document, memory_conversation_ids, visible_records
+from database.conversation_sources import memory_conversation_ids, names_a_document, visible_records
 from database.pinecone_query_metrics import HISTORICAL_KEYWORD_SEARCHES
 import database.vector_db as vector_db
 from utils.mcp_memory_reads import collect_filtered_mcp_memories
@@ -921,7 +921,7 @@ class HistoricalMemoryAdapter:
             (not isinstance(raw_conversation_id, str) or not raw_conversation_id.strip())
             and candidate_conversation_id
             and candidate_conversation_id != payload.get("id")
-            and _names_a_document(candidate_conversation_id)
+            and names_a_document(candidate_conversation_id)
         ):
             payload["conversation_id"] = candidate_conversation_id
         memory = MemoryDB.model_validate(payload)

@@ -163,7 +163,7 @@ def store(uid: str, observed: Snapshot, conversation_ids: Iterable[str], *, fire
             if observed.exists:
                 # A bump since ``observed`` moves update_time and fails this.
                 ref.update(
-                    {**payload, INDEXED_EPOCH_FIELD: observed.epoch},
+                    {**payload, INDEXED_EPOCH_FIELD: observed.epoch, 'keys': firestore.DELETE_FIELD},
                     option=database.write_option(last_update_time=observed.update_time),
                 )
             else:

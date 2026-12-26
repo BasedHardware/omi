@@ -573,9 +573,9 @@ _MAX_FIRESTORE_TRANSACTION_MUTATIONS = 500
 def retracted_lineage_target_ids(
     items_by_id: Mapping[str, MemoryItem],
     *,
-    excluded_root_ids: Iterable[str] = (),
+    excluded_ids: Iterable[str] = (),
 ) -> set[str]:
-    excluded = set(excluded_root_ids)
+    excluded = set(excluded_ids)
     reachable = {
         item.memory_id
         for item in items_by_id.values()
@@ -587,7 +587,7 @@ def retracted_lineage_target_ids(
     while changed:
         changed = False
         for item in items_by_id.values():
-            if item.memory_id in reachable or item.status != MemoryItemStatus.superseded:
+            if item.memory_id in reachable or item.memory_id in excluded or item.status != MemoryItemStatus.superseded:
                 continue
             target = (item.canonical_memory_id or item.superseded_by or "").strip()
             if target in reachable:
@@ -1891,7 +1891,7 @@ def _replace_conversation_source_firestore_transaction(
     new_memory_id_set = set(new_memory_ids)
     active_reactivation_target_ids = retracted_lineage_target_ids(
         authoritative_by_id,
-        excluded_root_ids=new_memory_id_set,
+        excluded_ids=new_memory_id_set,
     )
     reactivated_evidence_ids = {
         ev.evidence_id

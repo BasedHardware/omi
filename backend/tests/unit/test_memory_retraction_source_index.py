@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition
+from google.cloud import firestore
 from google.cloud.firestore_v1.transforms import Increment
 
 from database import memories
@@ -65,7 +66,13 @@ class _Ref:
             raise memories.FirestoreNotFound('missing')
         if option is not None and option.last_update_time != self.db.update_times.get(self.path):
             raise FailedPrecondition('stale')
-        self._commit({**self.db.docs[self.path], **data})
+        merged = dict(self.db.docs[self.path])
+        for key, value in data.items():
+            if value is firestore.DELETE_FIELD:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
+        self._commit(merged)
 
     def create(self, data):
         if self.path in self.db.docs:
