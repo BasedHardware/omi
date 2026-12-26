@@ -1,3 +1,0 @@
-{
-  "change": "Fixed recordings ending without a word when the network dropped for a few seconds, for people whose language is transcribed in the cloud"
-}

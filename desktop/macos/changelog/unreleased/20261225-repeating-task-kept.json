@@ -1,3 +1,0 @@
-{
-  "change": "Fixed a repeating task ending for good, or getting two next repeats, when Omi was closed, offline or still saving it, and finishing one through Siri, chat or a reminder now makes its next repeat"
-}
