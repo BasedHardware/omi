@@ -1,4 +1,5 @@
 import { ipcMain, type WebContents } from 'electron'
+import type { LocalConversation } from '../../shared/types'
 import { withKgGraphCleared } from '../ipc/kg'
 import {
   clearAccountData,
@@ -8,7 +9,15 @@ import {
 } from './accountData'
 import { finishErase } from './eraseHistory'
 import { reason } from './heldFile'
-import { getRewindAccount, getRewindAccountEpoch, setRewindAccount } from './rewindAccount'
+import {
+  getLocalDataId,
+  getRewindAccount,
+  getRewindAccountEpoch,
+  handLocalDataTo,
+  setRewindAccount,
+  startNewLocalData,
+  takesRecording
+} from './rewindAccount'
 
 const RETRY_MS = 60_000
 
@@ -39,7 +48,10 @@ async function restore(uid: string): Promise<void> {
 }
 
 /** `mainContents` is the main window, the only one that may change the account. */
-export function registerRewindAccountHandlers(mainContents: () => WebContents | undefined): void {
+export function registerRewindAccountHandlers(
+  mainContents: () => WebContents | undefined,
+  insert: (c: LocalConversation) => void
+): void {
   // Sign-out teardown: clear every user-scoped table so a second account on this
   // machine can't see the prior user's local data (renderer authTeardown.ts).
   // Capture and graph writes stop first so neither can add rows after the wipe.
@@ -48,15 +60,27 @@ export function registerRewindAccountHandlers(mainContents: () => WebContents | 
       throw new Error('account change refused')
     }
     const leaving = uid ?? getRewindAccount()
+    startNewLocalData()
     setRewindAccount(null)
     await withKgGraphCleared(() => clearAccountData(leaving, change)).catch((err) => {
       throw new Error(reason(err)) // the message of a file error names a path
     })
   })
+  // A recording that names the local data it started in is saved into no other.
+  ipcMain.handle('db:localDataId', async () => getLocalDataId())
+  ipcMain.handle(
+    'db:insertLocalConversation',
+    async (_e, c: LocalConversation, startedIn?: number, owner?: string) => {
+      if (takesRecording(startedIn, owner)) insert(c)
+    }
+  )
   // The signed-in account, sent by the main window once its local data is ready.
   ipcMain.handle('rewind:setAccount', async (e, uid: string | null) => {
+    if (e.sender !== mainContents()) return
     if (!uid) return setRewindAccount(null)
-    if (e.sender !== mainContents() || uid === getRewindAccount()) return
+    if (uid === getRewindAccount()) return
+    setRewindAccount(null)
+    handLocalDataTo(uid)
     await openAccount(uid)
   })
 }

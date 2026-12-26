@@ -9,7 +9,7 @@ from google.api_core.exceptions import FailedPrecondition
 from tests.unit.test_batch_pipeline_merge_head_wait import admitted, complete
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.merge import OrderedMerge
-from tests.unit.test_batch_pipeline_scheduler import item
+from tests.unit.test_batch_pipeline_scheduler import item, with_read_only
 from utils.batch_pipeline.scheduler import Scheduler, owner_key
 
 
@@ -106,7 +106,7 @@ def test_gpu_behind_dead_head_and_provider_hold_commits_in_existing_log():
 
 
 def test_no_gpu_behind_dead_head_and_provider_hold_opens_no_gpu_transaction(monkeypatch):
-    store = dead_owner(gpu=False)
+    store = with_read_only(dead_owner(gpu=False))
     run = Mock(wraps=store.run)
     monkeypatch.setattr(store, 'run', run)
     merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=1)
@@ -195,7 +195,7 @@ def test_gpu_bypass_refuses_unready_row_at_pending_index_35():
 
 @pytest.mark.parametrize('providers, pages', [(161, 2), (1280, 8)])
 def test_multi_page_gpu_probe_miss_opens_no_gpu_transaction(monkeypatch, providers, pages):
-    store = wide_held_prefix(providers, gpu=False)
+    store = with_read_only(wide_held_prefix(providers, gpu=False))
     run = Mock(wraps=store.run)
     probe = Mock(wraps=store.ready_pending)
     monkeypatch.setattr(store, 'run', run)

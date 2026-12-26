@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   stopAttempt2: vi.fn(async () => {})
 }))
 
+vi.mock('../lib/firebase', () => ({ auth: { currentUser: null } }))
 vi.mock('./meetingSession', () => ({
   startMeetingSession: vi.fn(
     (args: { signal: AbortSignal; onError: (message: string) => void }) =>

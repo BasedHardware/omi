@@ -15,7 +15,7 @@ const h = vi.hoisted(() => ({
 const lanes = h.lanes as { mic: Lane[]; system: Lane[] }
 
 vi.mock('../lib/firebase', () => ({
-  auth: { currentUser: null },
+  auth: { currentUser: { uid: 'a' } },
   onAuthStateChanged: () => () => {}
 }))
 vi.mock('../lib/ownerGuard', () => ({ captureOwner: () => () => true }))
@@ -72,7 +72,13 @@ beforeEach(() => {
   h.offline = false
   h.health = 'ready'
   insertLocalConversation.mockClear()
-  vi.stubGlobal('window', { omi: { insertLocalConversation, notifyConversationsChanged: vi.fn() } })
+  vi.stubGlobal('window', {
+    omi: {
+      insertLocalConversation,
+      localDataId: async () => 0,
+      notifyConversationsChanged: vi.fn()
+    }
+  })
 })
 afterEach(() => {
   vi.useRealTimers()

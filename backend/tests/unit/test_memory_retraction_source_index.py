@@ -339,6 +339,7 @@ def test_account_wipe_drops_a_late_index_document(monkeypatch):
 
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
     monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_drafts', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
     monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
@@ -374,6 +375,7 @@ def test_account_wipe_erases_head_recreated_after_state_collection(monkeypatch, 
     monkeypatch.setenv('BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'false')
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
     monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_drafts', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'reviewed_app_ids_by_uid', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
     monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())

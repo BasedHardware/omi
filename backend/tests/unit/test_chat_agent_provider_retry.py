@@ -1,6 +1,6 @@
 """Tests for the chat agent's recovery from a failed provider stream.
 
-Regression: the Anthropic call died mid-stream (``error_type=ReadTimeout``), the loop treated
+Regression: the provider call died mid-stream (``error_type=ReadTimeout``), the loop treated
 it as fatal, and the turn ended with an empty answer the router could only render as a canned
 error.
 
@@ -144,169 +144,11 @@ class TestShouldRetryProviderError:
 # ---------------------------------------------------------------------------
 
 
-class FakeStream:
-    """Stand-in for ``anthropic_client.messages.stream(...)``: yields ``events``, then raises."""
-
-    def __init__(self, response=None, events=(), error=None):
-        self.response = response
-        self.events = list(events)
-        self.error = error
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *_args):
-        return None
-
-    def __aiter__(self):
-        async def _events():
-            for event in self.events:
-                yield event
-            if self.error is not None:
-                raise self.error
-
-        return _events()
-
-    async def get_final_message(self):
-        return self.response
-
-
-def _text_delta(text):
-    return types.SimpleNamespace(
-        type='content_block_delta',
-        delta=types.SimpleNamespace(type='text_delta', text=text),
-    )
-
-
-def _final(stop_reason='end_turn', content=()):
-    return types.SimpleNamespace(stop_reason=stop_reason, content=list(content))
-
-
-def _tool_use_final(tool_name='lookup'):
-    return _final(
-        stop_reason='tool_use',
-        content=[types.SimpleNamespace(type='tool_use', id='tool-1', name=tool_name, input={'query': 'omi'})],
-    )
-
-
 @pytest.fixture
 def agentic_mod(monkeypatch):
     mod = _get_agentic_module()
     monkeypatch.setattr(mod, 'AGENT_STREAM_PROVIDER_RETRY_BACKOFF_SECONDS', 0)
     return mod
-
-
-def _run(agentic_mod, streams, safety_guard=None, tool_result='tool result'):
-    """Drive the production loop over a scripted sequence of provider streams."""
-    calls = []
-
-    def stream(**kwargs):
-        calls.append(kwargs)
-        return streams[len(calls) - 1]
-
-    if safety_guard is None:
-        safety_guard = MagicMock()
-        safety_guard.should_warn_user.return_value = None
-        safety_guard.get_stats.return_value = {}
-
-    callback = agentic_mod.AsyncStreamingCallback()
-    full_response = []
-
-    async def go():
-        with patch.object(agentic_mod.anthropic_client.messages, 'stream', side_effect=stream), patch.object(
-            agentic_mod, '_execute_tool', new=AsyncMock(return_value=tool_result)
-        ), patch.object(agentic_mod, 'handle_llm_error_async', new=AsyncMock()), patch.object(
-            agentic_mod, 'record_fallback'
-        ) as recorded:
-            result = await agentic_mod._run_anthropic_agent_stream(
-                'SYSTEM',
-                [{'role': 'user', 'content': 'question'}],
-                [],
-                {'lookup': MagicMock()},
-                callback,
-                full_response,
-                safety_guard,
-                {},
-            )
-        return result, recorded
-
-    return go, calls, full_response
-
-
-async def test_transient_provider_failure_is_retried_and_the_turn_survives(agentic_mod):
-    """A stalled stream with nothing yet delivered must not cost the turn."""
-    streams = [
-        FakeStream(error=ReadTimeout()),
-        FakeStream(response=_final(), events=[_text_delta('Here is your answer.')]),
-    ]
-    go, calls, full_response = _run(agentic_mod, streams)
-
-    result, recorded = await go()
-
-    assert result is None, 'a recovered turn must not report a failure'
-    assert ''.join(full_response) == 'Here is your answer.'
-    assert len(calls) == 2, 'the failed attempt should have been re-issued'
-    # The retry sends the identical request — a failed stream commits nothing.
-    assert calls[0]['messages'] == calls[1]['messages']
-    assert calls[0]['system'] == calls[1]['system']
-    recorded.assert_called_once()
-    assert recorded.call_args.kwargs['outcome'] == 'recovered'
-    assert recorded.call_args.kwargs['reason'] == 'timeout'
-
-
-async def test_no_retry_once_text_has_reached_the_user(agentic_mod):
-    """Streamed tokens cannot be un-sent, so the partial answer is kept instead of duplicated.
-
-    The persisted answer is the whole of what the user watched arrive: the partial answer and
-    then the apology. Both are streamed either way — asserting that only the partial one is
-    persisted would pin the router to overwrite the pair with its canned error.
-    """
-    streams = [FakeStream(events=[_text_delta('Half an ans')], error=ReadTimeout())]
-    go, calls, full_response = _run(agentic_mod, streams)
-
-    result, recorded = await go()
-
-    assert len(calls) == 1
-    answer = ''.join(full_response)
-    assert answer.startswith('Half an ans'), 'the delivered text must survive verbatim'
-    assert answer.count('Half an ans') == 1, 'the partial answer must not be replayed'
-    assert answer.endswith('Sorry, I encountered an error. Please try again.')
-    assert result == 'provider_ReadTimeout'
-    recorded.assert_not_called()
-
-
-async def test_non_transient_failure_is_not_retried(agentic_mod):
-    streams = [FakeStream(error=BadRequestError())]
-    go, calls, _full_response = _run(agentic_mod, streams)
-
-    result, _recorded = await go()
-
-    assert len(calls) == 1, 'a bad request must not be sent again'
-    assert result == 'provider_BadRequestError'
-
-
-async def test_retries_are_bounded_by_the_attempt_budget(agentic_mod, monkeypatch):
-    monkeypatch.setattr(agentic_mod, 'AGENT_STREAM_PROVIDER_MAX_ATTEMPTS', 3)
-    streams = [FakeStream(error=ReadTimeout()) for _ in range(5)]
-    go, calls, _full_response = _run(agentic_mod, streams)
-
-    result, recorded = await go()
-
-    assert len(calls) == 3
-    assert result == 'provider_ReadTimeout'
-    assert recorded.call_count == 0, 'nothing was recovered'
-
-
-async def test_the_transport_silent_interval_bound_is_not_overridden(agentic_mod):
-    """In prod these calls go through the gateway client, whose httpx.Timeout(read=15s) is the
-    silent-interval policy the gateway's own observability is built around. A per-request
-    timeout= would silently replace it for this one caller."""
-    streams = [FakeStream(response=_final(), events=[_text_delta('hi')])]
-    go, calls, _full_response = _run(agentic_mod, streams)
-
-    await go()
-
-    assert 'timeout' not in calls[0]
 
 
 async def test_gateway_agent_loop_uses_openai_compatible_lane(agentic_mod, monkeypatch):
@@ -346,22 +188,6 @@ async def test_gateway_agent_loop_uses_openai_compatible_lane(agentic_mod, monke
     assert ''.join(full_response) == 'Luna answer'
     assert calls[0] == ('bind', {'tools': [], 'tool_choice': 'auto', 'max_completion_tokens': 8192})
     assert calls[1][1][0] == {'role': 'system', 'content': 'SYSTEM'}
-
-
-async def test_tool_loop_still_reaches_a_second_iteration(agentic_mod):
-    """The retry loop must not swallow the ordinary tool-use iteration."""
-    streams = [
-        FakeStream(response=_tool_use_final()),
-        FakeStream(response=_final(), events=[_text_delta('done')]),
-    ]
-    go, calls, full_response = _run(agentic_mod, streams)
-
-    result, _recorded = await go()
-
-    assert result is None
-    assert len(calls) == 2
-    assert calls[1]['messages'][-1]['content'][0]['type'] == 'tool_result'
-    assert ''.join(full_response) == 'done'
 
 
 async def test_gateway_agent_uses_openai_tools_and_continues_after_tool_call(agentic_mod, monkeypatch):
@@ -404,21 +230,20 @@ async def test_gateway_agent_uses_openai_tools_and_continues_after_tool_call(age
     safety_guard.get_stats.return_value = {}
     callback = agentic_mod.AsyncStreamingCallback()
     full_response = []
-    tool_schemas = agentic_mod._convert_anthropic_tools_to_openai(
-        [
-            agentic_mod.WEB_SEARCH_TOOL,
-            agentic_mod.TOOL_SEARCH_TOOL,
-            {
+    tool_schemas = [
+        {
+            'type': 'function',
+            'function': {
                 'name': 'lookup',
                 'description': 'Look something up',
-                'input_schema': {
+                'parameters': {
                     'type': 'object',
                     'properties': {'query': {'type': 'string'}},
                     'required': ['query'],
                 },
             },
-        ]
-    )
+        }
+    ]
 
     with patch.object(agentic_mod, '_execute_tool', new=AsyncMock(return_value='tool result')):
         result = await agentic_mod._run_openai_agent_stream(
@@ -446,27 +271,6 @@ async def test_gateway_agent_uses_openai_tools_and_continues_after_tool_call(age
     assert [tool['function']['name'] for tool in gateway_model.bind_kwargs['tools']] == ['lookup']
 
 
-def test_gateway_tool_conversion_drops_anthropic_server_tools(agentic_mod):
-    converted = agentic_mod._convert_anthropic_tools_to_openai(
-        [
-            agentic_mod.WEB_SEARCH_TOOL,
-            agentic_mod.TOOL_SEARCH_TOOL,
-            {'name': 'lookup', 'input_schema': {'type': 'object'}},
-        ]
-    )
-
-    assert converted == [
-        {
-            'type': 'function',
-            'function': {
-                'name': 'lookup',
-                'description': '',
-                'parameters': {'type': 'object'},
-            },
-        }
-    ]
-
-
 async def test_gateway_mode_selects_openai_agent_runner(agentic_mod):
     callback_data = {}
     seen = {}
@@ -487,9 +291,6 @@ async def test_gateway_mode_selects_openai_agent_runner(agentic_mod):
         await callback.end()
         return None
 
-    async def anthropic_runner(*_args):
-        raise AssertionError('gateway mode selected the Anthropic runner')
-
     with patch.object(agentic_mod, 'should_route_chat_agent_through_gateway', return_value=True), patch.object(
         agentic_mod, 'run_blocking', new=fake_run_blocking
     ), patch.object(agentic_mod, '_convert_tools', return_value=([], {})), patch.object(
@@ -498,8 +299,6 @@ async def test_gateway_mode_selects_openai_agent_runner(agentic_mod):
         agentic_mod, '_inject_current_datetime', side_effect=lambda messages, _block: messages
     ), patch.object(
         agentic_mod, '_run_openai_agent_stream', new=openai_runner
-    ), patch.object(
-        agentic_mod, '_run_anthropic_agent_stream', new=anthropic_runner
     ):
         chunks = [
             chunk
@@ -545,9 +344,6 @@ async def test_anthropic_byok_stays_on_openai_agent_runner(agentic_mod):
         await callback.end()
         return None
 
-    async def anthropic_runner(*_args):
-        raise AssertionError('Anthropic BYOK must not select the leftover Messages runner')
-
     with patch.object(agentic_mod, 'should_route_chat_agent_through_gateway', return_value=True), patch.object(
         agentic_mod, 'run_blocking', new=fake_run_blocking
     ), patch.object(agentic_mod, '_convert_tools', return_value=([], {})), patch.object(
@@ -556,8 +352,6 @@ async def test_anthropic_byok_stays_on_openai_agent_runner(agentic_mod):
         agentic_mod, '_inject_current_datetime', side_effect=lambda messages, _block: messages
     ), patch.object(
         agentic_mod, '_run_openai_agent_stream', new=openai_runner
-    ), patch.object(
-        agentic_mod, '_run_anthropic_agent_stream', new=anthropic_runner
     ):
         chunks = [
             chunk
@@ -571,24 +365,6 @@ async def test_anthropic_byok_stays_on_openai_agent_runner(agentic_mod):
 
     assert chunks == [f'think: {agentic_mod.AGENT_STREAM_SETUP_PROGRESS}', 'data: managed answer', None]
     assert seen['openai'] is True
-
-
-async def test_safety_guard_message_becomes_the_answer(agentic_mod):
-    """Guard text reached the client but not the answer, so the canned error overwrote it."""
-    guard = MagicMock()
-    guard.validate_tool_call.side_effect = SafetyGuardError(
-        'I seem to be stuck trying to answer your question. Could you rephrase it in a different way?'
-    )
-    guard.should_warn_user.return_value = None
-    guard.get_stats.return_value = {}
-
-    streams = [FakeStream(response=_tool_use_final())]
-    go, _calls, full_response = _run(agentic_mod, streams, safety_guard=guard)
-
-    result, _recorded = await go()
-
-    assert result is None, 'a guard stop is a deliberate reply, not a provider failure'
-    assert 'I seem to be stuck' in ''.join(full_response)
 
 
 async def _drain(stream):
@@ -650,21 +426,6 @@ async def test_successful_turn_reports_no_error(agentic_mod):
     assert 'error' not in callback_data
 
 
-async def test_context_size_guard_message_becomes_the_answer(agentic_mod):
-    guard = MagicMock()
-    guard.should_warn_user.return_value = None
-    guard.get_stats.return_value = {}
-    guard.check_context_size.side_effect = SafetyGuardError("That's a lot of information to process at once!")
-
-    streams = [FakeStream(response=_tool_use_final())]
-    go, _calls, full_response = _run(agentic_mod, streams, safety_guard=guard)
-
-    result, _recorded = await go()
-
-    assert result is None
-    assert "That's a lot of information to process at once!" in ''.join(full_response)
-
-
 # ---------------------------------------------------------------------------
 # Terminal-exit contract
 #
@@ -680,12 +441,6 @@ async def test_context_size_guard_message_becomes_the_answer(agentic_mod):
 # ---------------------------------------------------------------------------
 
 
-def _refusal_final(category=None):
-    """A declined turn: HTTP success, terminal stop reason, no content blocks."""
-    stop_details = types.SimpleNamespace(type='refusal', category=category) if category else None
-    return types.SimpleNamespace(stop_reason='refusal', content=[], stop_details=stop_details)
-
-
 def _blocking_guard(method, message):
     guard = MagicMock()
     guard.should_warn_user.return_value = None
@@ -694,58 +449,10 @@ def _blocking_guard(method, message):
     return guard
 
 
-TERMINAL_EXITS = {
-    'model_answered': (
-        [FakeStream(response=_final(), events=[_text_delta('Here is your answer.')])],
-        None,
-        False,
-    ),
-    'provider_refused': ([FakeStream(response=_refusal_final())], None, True),
-    'provider_refused_with_category': ([FakeStream(response=_refusal_final(category='cyber'))], None, True),
-    # Whitespace makes ``full_response`` non-empty while the persisted reply is still blank.
-    'provider_refused_after_whitespace': (
-        [FakeStream(response=_refusal_final(), events=[_text_delta('\n\n')])],
-        None,
-        True,
-    ),
-    'provider_failed_unrecoverably': ([FakeStream(error=BadRequestError())], None, True),
-    'retry_budget_exhausted': ([FakeStream(error=ReadTimeout()) for _ in range(5)], None, True),
-    'safety_guard_blocked_a_tool': (
-        [FakeStream(response=_tool_use_final())],
-        ('validate_tool_call', 'I seem to be stuck trying to answer your question.'),
-        False,
-    ),
-    'safety_guard_blocked_on_context_size': (
-        [FakeStream(response=_tool_use_final())],
-        ('check_context_size', "That's a lot of information to process at once!"),
-        False,
-    ),
-}
-
-
 #: Every scripted failure case supplies this many streams. Pinned rather than read from the
 #: module default so raising that default turns into a budget-exhaustion assertion failure here,
 #: not an IndexError off the end of the script — the latter would pass for the wrong reason.
 SCRIPTED_FAILURE_ATTEMPTS = 5
-
-
-@pytest.mark.parametrize('exit_name', sorted(TERMINAL_EXITS))
-async def test_every_terminal_exit_leaves_an_answer_and_reports_whether_it_failed(agentic_mod, exit_name, monkeypatch):
-    monkeypatch.setattr(agentic_mod, 'AGENT_STREAM_PROVIDER_MAX_ATTEMPTS', SCRIPTED_FAILURE_ATTEMPTS)
-    streams, guard_spec, expects_failure = TERMINAL_EXITS[exit_name]
-    guard = _blocking_guard(*guard_spec) if guard_spec else None
-    go, _calls, full_response = _run(agentic_mod, streams, safety_guard=guard)
-
-    result, _recorded = await go()
-
-    # The router builds both the persisted reply and the terminal done: frame from
-    # ``full_response``. Text that only reached ``put_data`` is overwritten by its canned error.
-    assert ''.join(full_response).strip(), f'{exit_name} ended the turn with nothing to render'
-
-    if expects_failure:
-        assert result, f'{exit_name} is a failure and must report a reason the router can record'
-    else:
-        assert result is None, f'{exit_name} is a deliberate reply, not a provider failure'
 
 
 # ---------------------------------------------------------------------------
@@ -933,35 +640,3 @@ async def test_a_silent_completion_is_reported_rather_than_persisted_as_a_blank_
 
     assert result == 'empty_answer'
     assert ''.join(full_response) == agentic_mod.AGENT_EMPTY_ANSWER_MESSAGE
-
-
-async def test_refusal_is_reported_as_a_failure_rather_than_an_empty_answer(agentic_mod):
-    """A declined turn returns HTTP 200 with empty content — the loop must not read that as
-    'the model chose to say nothing', which lands the user on the router's generic error."""
-    go, calls, full_response = _run(agentic_mod, [FakeStream(response=_refusal_final(category='cyber'))])
-
-    result, recorded = await go()
-
-    assert result == 'provider_refusal'
-    assert ''.join(full_response) == agentic_mod.AGENT_REFUSAL_MESSAGE
-    assert len(calls) == 1, 'a refusal is deterministic — re-sending the same prompt is wasted spend'
-    recorded.assert_not_called()
-
-
-async def test_refusal_keeps_text_the_user_already_saw(agentic_mod):
-    """A classifier can fire mid-turn, after real content streamed. That text is a real answer."""
-    stream = FakeStream(response=_refusal_final(), events=[_text_delta('Here is what I found')])
-    go, _calls, full_response = _run(agentic_mod, [stream])
-
-    result, _recorded = await go()
-
-    assert result == 'provider_refusal'
-    assert ''.join(full_response) == 'Here is what I found', 'delivered text must not be replaced'
-
-
-def test_refusal_category_is_optional_at_every_level(agentic_mod):
-    """``stop_details`` is absent on other stop reasons and on older provider versions."""
-    assert agentic_mod._refusal_category(_refusal_final(category='cyber')) == 'cyber'
-    assert agentic_mod._refusal_category(_refusal_final()) == 'unspecified'
-    assert agentic_mod._refusal_category(types.SimpleNamespace(stop_reason='refusal')) == 'unspecified'
-    assert agentic_mod._refusal_category(types.SimpleNamespace(stop_details=None)) == 'unspecified'

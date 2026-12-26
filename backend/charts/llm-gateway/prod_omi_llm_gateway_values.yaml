@@ -187,10 +187,6 @@ env:
     value: "us-central1"
   - name: DD_SERVICE
     value: "llm-gateway"
-  - name: DD_ENV
-    value: "prod"
-  - name: DD_TRACE_ENABLED
-    value: "true"
   - name: LLM_GATEWAY_ACCOUNTING_ENABLED
     value: "true"
   - name: LLM_GATEWAY_ACCOUNTING_WRITE_TIMEOUT_SECONDS

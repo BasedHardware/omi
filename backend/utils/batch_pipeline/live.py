@@ -42,7 +42,13 @@ from config.record_audio import (
     record_identity,
     require_record_audio_barrier,
 )
-from config.record_partial import UNIT_SECONDS, UNIT_REFERENCES, INVENTORY_IDLE_SECONDS, INVENTORY_POLL_SECONDS
+from config.record_partial import (
+    INVENTORY_IDLE_SECONDS,
+    INVENTORY_POLL_SECONDS,
+    UNIT_REFERENCES,
+    UNIT_SECONDS,
+    enabled as partial_records_enabled,
+)
 from config.record_latency import record_seal_wake_preserved_enabled
 from config.record_drain import (
     record_drain_batch,
@@ -53,6 +59,7 @@ from config.record_drain import (
     barrier_retry_delay,
     PYTHON_SERVING_OFF,
     RAW_CAPTURE_NO_MANIFEST,
+    RAW_GAP_NOT_SETTLED,
     UNCOVERED_RAW_INVALID,
     deterministic_record_admission_refusal,
     failure_backs_off,
@@ -97,6 +104,8 @@ from utils.batch_pipeline.record_tail_refusal import listed_end, tail_labels
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
 from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
+from database.record_partial import admit_with_gaps
+from utils.batch_pipeline import record_raw_gaps
 from utils.batch_pipeline.record_partial import drain_partial, record_failure as record_partial_failure
 from config.record_seal_rules import overlap_trim_enabled
 from config.record_seal_repair import fresh_enabled as fresh_seal_repair_enabled
@@ -144,6 +153,7 @@ _RETRY_REASONS = frozenset(
         'retained source has no aligned audio',
         RAW_CAPTURE_NO_MANIFEST,
         UNCOVERED_RAW_INVALID,
+        RAW_GAP_NOT_SETTLED,
         'truncated encrypted audio length',
         'unit has no capture end',
         'work identity must match projection binding',
@@ -931,13 +941,27 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # admitting a recording whose later packs are silently missing.
     _admission_stage.set('discovery')
 
+    raw_gaps: list[dict[str, Any]] = []
+
     # Keep the workload on the worker stack for HTTP read attribution.
     def list_admission_chunks():
         return list_audio_chunks(
-            uid, conversation_id, max_count=4096, require_archive=True, source_metadata=True, strict_raw=True
+            uid,
+            conversation_id,
+            max_count=4096,
+            require_archive=True,
+            source_metadata=True,
+            strict_raw=True,
+            raw_gaps=raw_gaps,
         )
 
     chunks = await run_blocking(storage_executor, list_admission_chunks)
+    if raw_gaps:
+        # Only Python continues a partial recording, and only one that Go never took.
+        if not python_admission or handback is not None or go_terminal or not partial_records_enabled():
+            raise record_raw_gaps.refusal(raw_gaps)
+        finishes = (row.get('finished_at'), current.get('finished_at'))
+        record_raw_gaps.require_settled(pending, finishes, chunks, raw_gaps, now=now)
     if not chunks:
         raise ValueError('retained capture not durable yet')
     seed = WorkItem(
@@ -959,8 +983,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
     finishes = row.get('finished_at'), current.get('finished_at')
-    tail_fingerprint = _tail_refusal_fingerprint(chunks, *finishes)
-    if default_on('RECORD_READ_CUT_ENABLED'):
+    tail_fingerprint = _tail_refusal_fingerprint(chunks, *finishes, *raw_gaps)
+    if default_on('RECORD_READ_CUT_ENABLED') and not raw_gaps:
         _admission_stage.set('tail')
         try:
             precheck_fragment_tail(chunks, *finishes)
@@ -1010,13 +1034,20 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Never claim a successful record whose final recognized speech is missing
     # from the durable upload. The pending obligation has no TTL.
     _admission_stage.set('tail')
+    proven = record_raw_gaps.proven_to(units, raw_gaps)
     try:
-        validate_record_tail(units, row.get('finished_at'))
-        validate_record_tail(units, current.get('finished_at'))
+        validate_record_tail(proven, row.get('finished_at'))
+        validate_record_tail(proven, current.get('finished_at'))
     except ValueError as error:
-        end = units[-1][0] + units[-1][1] if units else None
+        end = proven[-1][0] + proven[-1][1] if proven else None
         _tail_tagged(error, tail_fingerprint, tail_labels(current, end, *finishes))
         raise
+    if raw_gaps:
+        refused = await run_blocking(db_executor, admit_with_gaps, store, pending, record_barrier, now=now)
+        if refused:
+            raise record_raw_gaps.refusal(raw_gaps, code=refused)
+        record_raw_gaps.admitted(raw_gaps)
+        return {'outcome': 'partial'}
     if handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
@@ -1367,6 +1398,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                     state='dead',
                     merge_pending=False,
                     dead_letter_reason='record_admission_refused',
+                    record_refusal_code=getattr(barrier_error, 'refusal_code', None) or str(barrier_error),
                     record_dead_letter_at=now,
                 )
                 tx.put('jobs', segment, latest)
@@ -1398,6 +1430,8 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             else:
                 latest.pop('record_tail_refusal_fingerprint', None)
                 latest.pop('record_tail_refusals', None)
+            if (raw_gap := getattr(barrier_error, 'raw_gap', None)) is not None:
+                latest['record_raw_gap'] = raw_gap
             delay = 60
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS

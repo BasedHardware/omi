@@ -16,7 +16,7 @@ from database.announcements import (
     update_announcement,
 )
 from models.announcement import Announcement, AnnouncementType, Display, Targeting
-from utils import maintenance_notice
+from utils import free_history_notice, maintenance_notice
 from utils.admin_key import has_valid_admin_key
 from utils.other import endpoints as auth_endpoints
 
@@ -82,6 +82,9 @@ def get_pending_announcements_endpoint(
     notice = maintenance_notice.notice_for_uid(uid)
     if notice is not None and not is_announcement_dismissed(uid, notice.id):
         announcements = [maintenance_notice.as_announcement(notice), *announcements]
+    history_notice = free_history_notice.notice_for(uid, platform, app_version)
+    if history_notice is not None:
+        announcements = [*announcements, history_notice]
     return announcements
 
 
@@ -112,6 +115,10 @@ def dismiss_announcement_endpoint(
     This prevents the announcement from being shown again if show_once is True.
     The cta_clicked field can be used to track whether the user engaged with the call-to-action.
     """
+    if announcement_id.strip() == free_history_notice.NOTICE_ID:
+        # Hiding old notes waits for this date; when it cannot be stored, the notice is shown again.
+        return {"success": free_history_notice.record_shown(uid), "message": "Announcement dismissed"}
+
     # Verify announcement exists
     announcement = get_announcement_by_id(announcement_id)
     if not announcement and announcement_id.strip() not in maintenance_notice.notice_ids():

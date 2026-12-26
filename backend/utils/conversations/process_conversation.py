@@ -986,7 +986,7 @@ def trigger_conversation_apps(
         )
 
     # User's installed apps (only used for preferred app lookup and reprocessing)
-    apps: List[App] = get_available_apps(uid)
+    apps: List[App] = get_available_apps(uid, enabled_only=True)
     conversation_apps = [app for app in apps if app.works_with_memories() and app.enabled]
 
     # Dict for looking up preferred apps or specific app_id requests
@@ -3603,7 +3603,7 @@ def _process_conversation_steps(
                 if user_folders and conversation.structured and auto_folder_enabled():
                     cat = conversation.structured.category.value if conversation.structured.category else 'other'
                     with track_usage(uid, Features.CONVERSATION_FOLDER):
-                        folder_id, confidence, reasoning = assign_conversation_to_folder(
+                        folder_id, confidence, _reasoning = assign_conversation_to_folder(
                             title=conversation.structured.title or '',
                             overview=conversation.structured.overview or '',
                             category=cat,
@@ -3616,7 +3616,7 @@ def _process_conversation_steps(
                         conversation.folder_id = folder_id
                         assigned_folder_id = folder_id
                         logger.info(
-                            f"AI assigned conversation {conversation.id} to folder {folder_id} (confidence: {confidence:.2f}): {reasoning}"
+                            f"AI assigned conversation {conversation.id} to folder {folder_id} (confidence: {confidence:.2f})"
                         )
             except Exception as e:
                 logger.error(f"Error during folder assignment for conversation {conversation.id}: {e}")

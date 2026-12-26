@@ -121,6 +121,7 @@ from utils.conversations.mcp_transcript_search import (
 )
 from models.conversation_enums import ConversationStatus, ConversationVisibility
 from utils.conversations import media_disclosure
+from utils.conversations.retry_unreadable import retry_if_unreadable
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
@@ -176,8 +177,6 @@ from utils.llm.conversation_processing import SummaryProviderError, generate_sum
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
-    RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
-    RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -223,7 +222,7 @@ from utils.retrieval.tools.google_utils import refresh_google_token
 from utils.conversations.location import resolve_geolocation
 from utils.conversations.transcript_hash import transcript_sha256_for_binding
 from utils.observability.fallback import record_fallback
-from utils.conversations import paid_lock_recovery
+from utils.conversations import history_gate, paid_lock_recovery
 from utils.conversations import enrichment_owed_log
 import logging
 
@@ -331,7 +330,12 @@ def _heal_locked_conversations_if_eligible(uid: str, conversations: List[Dict[st
 
 
 def _get_valid_conversation_by_id(
-    uid: str, conversation_id: str, *, follow_sync_bridge: bool = False, allow_recording: bool = False
+    uid: str,
+    conversation_id: str,
+    *,
+    follow_sync_bridge: bool = False,
+    allow_recording: bool = False,
+    allow_hidden_history: bool = False,
 ) -> dict:
     conversation = conversations_db.get_conversation(
         uid, conversation_id, read_site=FirestoreReadSite.CONVERSATIONS_VALID_BY_ID
@@ -348,28 +352,33 @@ def _get_valid_conversation_by_id(
         if not conversation or conversations_db.is_soft_deleted(conversation):
             raise HTTPException(status_code=404, detail="Conversation not found")
 
+    # Finalization can return a source on a retry, including after losing the admission race.
+    if conversation.get('recording') and not allow_recording:
+        raise HTTPException(status_code=404, detail="Conversation not found")
     if not follow_sync_bridge:
         _require_shareable_conversation(uid, conversation_id)
-    visible = (
-        media_disclosure.is_visible(uid, conversation.get('id'), conversation)
-        if follow_sync_bridge
-        else media_disclosure.pairing_allows(uid, conversation)
-    )
+    with retry_if_unreadable('conversation_visibility'):
+        visible = (
+            media_disclosure.is_visible(uid, conversation.get('id'), conversation, strict=True)
+            if follow_sync_bridge
+            else media_disclosure.pairing_allows(uid, conversation, strict=True)
+        )
     if not visible:
         raise HTTPException(status_code=404, detail="Conversation not found")
 
-    # Finalization can return a source on a retry, including after losing the admission race.
     # A reduced transcript is output-only and cannot authorize a new projection.
-    if (conversation.get('recording') and not allow_recording) or (
-        allow_recording and disclose(uid, conversation, capture=True).row is not conversation
-    ):
-        raise HTTPException(status_code=404, detail="Conversation not found")
+    with retry_if_unreadable('recording_claims'):
+        if allow_recording and disclose(uid, conversation, capture=True, strict=True).row is not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found")
     _heal_locked_conversations_if_eligible(uid, [conversation])
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+    # Finalization (allow_recording) is work on the stored row, not a read of the owner's history.
+    if not allow_recording and not allow_hidden_history:
+        history_gate.require_readable(uid, conversation)
 
     if follow_sync_bridge:
-        card = media_disclosure.project_card(uid, conversation['id'], conversation, owner=True)
+        card = read_card(uid, conversation['id'], conversation).view
         if card is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         if card is not conversation:
@@ -378,16 +387,10 @@ def _get_valid_conversation_by_id(
     return conversation
 
 
-def read_card(uid: str, conversation_id: str, conversation: dict) -> media_disclosure.CardRead:
+def read_card(uid: str, cid: str, conversation: dict, *, owner: bool = True) -> media_disclosure.CardRead:
     """What its owner may see of a card. When that cannot be read now: the retryable 503, never the text."""
-    try:
-        return media_disclosure.read_card(uid, conversation_id, conversation, owner=True)
-    except media_disclosure.CardUnreadable as error:
-        raise HTTPException(
-            status_code=503,
-            detail=RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
-            headers={'Retry-After': RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS},
-        ) from error
+    with retry_if_unreadable('card_sources'):
+        return media_disclosure.read_card(uid, cid, conversation, owner=owner)
 
 
 def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
@@ -855,19 +858,13 @@ def process_in_progress_conversation(
     else:
         cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time, live_tail=live_tail)
     owner = (checkpoint or {}).get('conversation_id')
-    try:
+    # The cut above is stored; the app sends the same End again on a 503.
+    with retry_if_unreadable('conversation_visibility'):
         conversation = (
             _get_valid_conversation_by_id(uid, owner, allow_recording=True)
             if owner
             else retrieve_in_progress_conversation(uid)
         )
-    except ConversationMarkersUnavailable as exc:
-        # The cut above is stored; the app sends the same End again on this answer.
-        raise HTTPException(
-            status_code=503,
-            detail=RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
-            headers={'Retry-After': RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS},
-        ) from exc
     # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
     # built with, so the builder can write the ended conversation before any stored text lands
     # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
@@ -1351,7 +1348,12 @@ def _prepare_reprocess(
     first_party_only = source == FIRST_PARTY_SUMMARY_SOURCE
     if first_party_only and app_id:
         raise HTTPException(status_code=400, detail='app_id and source=omi are mutually exclusive')
-    conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    try:
+        conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    except HTTPException as error:
+        if error.status_code == 503:
+            _release_reprocess_slot(uid, rate_limit_expiry)
+        raise
     # Reprocess force-processes a *discarded* conversation to revive it, but a
     # soft-deleted tombstone is invisible to the user and must not be reprocessed:
     # process_conversation would regenerate structured data, action items, memories
@@ -1956,13 +1958,16 @@ def get_conversations(
                 )
         check_finish_deadline()
         admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
+        history = history_gate.HistoryGate(uid)
         for row in rows:
             check_finish_deadline()
-            projected = historical_projection.project(
-                transcribing_hold.project(
-                    home_step.project(row, show_held=show_held),
-                    home_list=True,
-                    admission=admissions.get(row.get('id')),
+            projected = history.row(
+                historical_projection.project(
+                    transcribing_hold.project(
+                        home_step.project(row, show_held=show_held),
+                        home_list=True,
+                        admission=admissions.get(row.get('id')),
+                    )
                 )
             )
             if wall_budget:
@@ -3371,7 +3376,8 @@ def set_conversation_visibility(
     conversation_id: str, value: ConversationVisibility, uid: str = Depends(auth.get_current_user_uid)
 ):
     logger.info(f'update_conversation_visibility {conversation_id} {value} {uid}')
-    _get_valid_conversation_by_id(uid, conversation_id)
+    # Taking a link down must stay possible for a note the free plan no longer shows.
+    _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=value == ConversationVisibility.private)
     conversations_db.set_conversation_visibility(uid, conversation_id, value)
     if value == ConversationVisibility.private:
         redis_db.remove_conversation_to_uid(conversation_id)
@@ -3401,11 +3407,9 @@ class SendShareEmailResponse(BaseModel):
 
 
 def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
-    try:
+    with retry_if_unreadable('conversation_visibility'):
         if deleted_ids(uid, [conversation_id]):
             raise HTTPException(status_code=404, detail='Conversation not found')
-    except ConversationMarkersUnavailable as exc:
-        raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
 
 
 @router.get(
@@ -3600,26 +3604,22 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
         raise HTTPException(status_code=404, detail="Conversation is private")
 
     # A deletion marker revokes the link even while the card still exists.
-    try:
+    with retry_if_unreadable('conversation_visibility', (Exception,)):
         revoked = account_deletion_blocks_user_work(uid) or conversation_tombstones.is_deleted(uid, conversation_id)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
     if revoked:
         raise HTTPException(status_code=404, detail="Conversation is private")
 
     try:
-        conversation = _get_valid_conversation_by_id(uid, conversation_id)
-        conversation = media_disclosure.project_card(uid, conversation_id, conversation)
+        with retry_if_unreadable('conversation', (Exception,)):
+            # The free-history rule is for the owner's own reads; a link they gave out keeps working.
+            conversation = _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=True)
+            conversation = read_card(uid, conversation_id, conversation, owner=False).view
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
     except HTTPException as exc:
         if exc.status_code == 404:
             raise HTTPException(status_code=404, detail="Conversation is private") from exc
         raise
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail='Shared conversation unavailable') from exc
     visibility = conversation.get('visibility', ConversationVisibility.private)
     if not visibility or visibility == ConversationVisibility.private:
         raise HTTPException(status_code=404, detail="Conversation is private")
@@ -4004,6 +4004,8 @@ async def _search_conversation_page(
         start_timestamp, end_timestamp = parse_search_date_range(search_request.start_date, search_request.end_date)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    # Every path below filters the hydrated rows by this start, so hidden notes neither show nor use up a page.
+    start_timestamp = await run_blocking(db_executor, history_gate.HistoryGate(uid).floor_timestamp, start_timestamp)
 
     exact_conversation_id = parse_exact_conversation_reference(search_request.query)
     if exact_conversation_id:

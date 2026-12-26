@@ -22,6 +22,7 @@ from models.pre_pairing_quarantine import (
 )
 
 __all__ = [
+    'AccountDateUnavailable',
     'DEVICE_KEY_HASH_LENGTH',
     'QUARANTINE_EXPIRES_FIELD',
     'QUARANTINE_FIELD',
@@ -40,6 +41,10 @@ __all__ = [
     'stamp_quarantine',
     'utc_datetime',
 ]
+
+
+class AccountDateUnavailable(TimeoutError):
+    """The account service did not say when the account was created. That says nothing about the account."""
 
 
 def _iter_recordings(
@@ -157,7 +162,7 @@ def resolve_pairing_anchor(
         auth_ts = sync_capture_clock.account_created_at(uid)
     except Exception as exc:
         if strict and not isinstance(exc, (ValueError, sync_capture_clock.auth.UserNotFoundError)):
-            raise TimeoutError('Account creation time unavailable') from exc
+            raise AccountDateUnavailable from exc
         return None
     return utc_datetime(auth_ts)
 

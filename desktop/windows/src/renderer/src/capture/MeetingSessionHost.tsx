@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { auth } from '../lib/firebase'
 import { startMeetingSession, type MeetingSessionHandle } from './meetingSession'
 
 // Services 'meeting-capture-start' / 'meeting-capture-stop' commands from
@@ -11,6 +12,7 @@ import { startMeetingSession, type MeetingSessionHandle } from './meetingSession
 
 type Slot = {
   meetingId: string
+  owner: string | undefined
   attemptId: number
   handle: MeetingSessionHandle | null
   abort: AbortController
@@ -21,8 +23,7 @@ type Slot = {
 const sessions = new Map<number, Slot>()
 
 function emitStatus(
-  meetingId: string,
-  attemptId: number,
+  { meetingId, attemptId, owner }: Slot,
   status: 'started' | 'startup-error' | 'runtime-error' | 'saved' | 'save-error',
   message?: string
 ): void {
@@ -31,7 +32,8 @@ function emitStatus(
     meetingId,
     attemptId,
     status,
-    ...(message ? { message } : {})
+    ...(message ? { message } : {}),
+    ...(owner ? { owner } : {})
   })
 }
 
@@ -39,6 +41,7 @@ async function start(meetingId: string, attemptId: number, appName: string): Pro
   if (sessions.has(attemptId)) return // duplicate command
   const slot: Slot = {
     meetingId,
+    owner: auth.currentUser?.uid,
     attemptId,
     handle: null,
     abort: new AbortController(),
@@ -50,7 +53,7 @@ async function start(meetingId: string, attemptId: number, appName: string): Pro
   const reportRuntimeError = (message: string): void => {
     if (slot.stopped || slot.errorReported || sessions.get(attemptId) !== slot) return
     slot.errorReported = true
-    emitStatus(meetingId, attemptId, 'runtime-error', message)
+    emitStatus(slot, 'runtime-error', message)
   }
   try {
     const handle = await startMeetingSession({
@@ -79,14 +82,14 @@ async function start(meetingId: string, attemptId: number, appName: string): Pro
         /* the original startup failure remains the actionable error */
       }
       sessions.delete(attemptId)
-      emitStatus(meetingId, attemptId, 'startup-error', slot.pendingStartupError)
+      emitStatus(slot, 'startup-error', slot.pendingStartupError)
       return
     }
     slot.handle = handle
-    emitStatus(meetingId, attemptId, 'started')
+    emitStatus(slot, 'started')
   } catch (e) {
     if (!slot.stopped) {
-      emitStatus(meetingId, attemptId, 'startup-error', (e as Error).message)
+      emitStatus(slot, 'startup-error', (e as Error).message)
     }
     sessions.delete(attemptId)
   }
@@ -101,9 +104,9 @@ async function stop(meetingId: string, attemptId: number): Promise<void> {
   sessions.delete(attemptId)
   try {
     await slot.handle.stop()
-    emitStatus(meetingId, attemptId, 'saved')
+    emitStatus(slot, 'saved')
   } catch (e) {
-    emitStatus(meetingId, attemptId, 'save-error', (e as Error).message)
+    emitStatus(slot, 'save-error', (e as Error).message)
   }
 }
 

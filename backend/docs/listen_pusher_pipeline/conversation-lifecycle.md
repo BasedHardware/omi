@@ -417,6 +417,10 @@ integration endpoint and records `fanout_status=completed` only after the
 call returns. Lease recovery retries the same key, so a crash after an
 integration call cannot silently drop fanout or create an unkeyed duplicate.
 
+For [marketplace fanout](changes/2026-12-23-marketplace-read-selection.md),
+the integration worker selects enabled apps only. It checks current app records
+and creator deletion status before dispatch.
+
 Zero-preview server-batch captures use a narrower boundary after successful
 `register_recording`: one transaction completes the processing conversation
 (with terminal relevance), fanout handoff and finalization job, including the

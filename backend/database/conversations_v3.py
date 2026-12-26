@@ -36,6 +36,7 @@ from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
     MultipartTranscriptUnreadable,
     TranscriptBlobAbsent,
+    TranscriptSegmentsDecodeError,
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
 )
@@ -647,6 +648,7 @@ def record_blocked(
     Only a proven oversize dependency (``size_head``) can start a size run, never a bare size error.
     Holds pulled back into another failing closure end here (PULLED_BACK).
     ``full_card``: the quarantine feeds a full closed card (v3/full_card), so it is held as that rule holds it.
+    Returns when the first park since the last commit was, or None when a stale pass parked nothing.
     """
     client = firestore_client or get_firestore_client()
     ref = leases.lease_ref(client, uid, 'builder')
@@ -659,6 +661,7 @@ def record_blocked(
     pulling = bool(pulled) and reason in HEAD_SET_ASIDE_REASONS and head_set_aside_filters()
     pruning = heading or pulling or (reason == 'document_too_large' and size_quarantine_filters())
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
+    stopped_since = None
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
     extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
@@ -672,14 +675,20 @@ def record_blocked(
 
     @firestore.transactional
     def park(tx):
+        nonlocal stopped_since
         row = ref.get(transaction=tx).to_dict() or {}
         now = datetime.now(timezone.utc)
         if row.get('token') != token or row.get('until', datetime.min.replace(tzinfo=timezone.utc)) <= now:
             return False
         count = int(row.get('v3_blocked_count') or 0) + 1
         delay = min(BLOCKED_BACKOFF_MAX, timedelta(minutes=5) * (2 ** min(count - 1, 6)))
+        # A run of parks from before the field starts here too, and so does one whose stored start is no usable time.
+        stored_since = row.get('v3_blocked_since')
+        usable = count > 1 and isinstance(stored_since, datetime) and stored_since.tzinfo is not None
+        stopped_since = stored_since if usable else now
         update = {
             'v3_blocked_count': count,
+            'v3_blocked_since': stopped_since,
             'v3_blocked_reason': reason,
             'v3_backoff_until': now + delay,
             'v3_unlocked_paging_attempted': (
@@ -805,7 +814,7 @@ def record_blocked(
             outcome='degraded' if result == 'set_aside' else 'exhausted',
             log=logger,
         )
-    return bool(result)
+    return stopped_since if result else None
 
 
 def _speech_span(row) -> tuple[datetime, datetime] | None:
@@ -1648,7 +1657,7 @@ def load(
     if unlocked_page is not None:
         unlocked_page.remaining, unlocked_page.cursor = frozenset(), None
         unlocked_page.independent, unlocked_page.neighbours = frozenset(), {}
-        unlocked_page.fenced = frozenset()
+        unlocked_page.fenced, unlocked_page.closed_window = frozenset(), None
         seeded = tuple(doc.id for doc in pending if doc.id in recordings or doc.id in unreadable)
         unlocked_page.seeds, unlocked_page.pending_ids = (len(seeded), 0), seeded
         unlocked_page.quarantined = quarantined
@@ -1659,7 +1668,28 @@ def load(
     if opened:
         existing[opened['id']] = opened
     elif state.get('open_id') and not conversation_id:
-        opened = _decode_builder_candidate(uid, coll.document(state['open_id']).get(), defer_multipart=defer_multipart)
+        # Only a commit moves the pointer, so a parked owner's can outlive its window. A window closed since is no
+        # root of a parked owner's pass: its closure would count against every seed, and no head is ever named
+        # beside a root. A recording it still owes brings it in through its own claims and time. An owner who is not
+        # parked loads it once more, which settles its Home fields.
+        snapshot = coll.document(state['open_id']).get()
+        window = snapshot.to_dict() or {}
+        closed = locked_claimant(window) and window['status'] != 'processing'  # its admission can be rolled back
+        if closed and state.get('v3_blocked_count'):
+            if unlocked_page is not None:
+                unlocked_page.closed_window = snapshot.id
+        else:
+            try:
+                opened = _decode_builder_candidate(uid, snapshot, defer_multipart=defer_multipart)
+            except (
+                MultipartTranscriptUnreadable,
+                TranscriptBlobAbsent,
+                TranscriptSegmentsDecodeError,
+                TranscriptShredded,
+            ) as error:
+                if not closed:
+                    raise
+                raise Conflict('recording_decode_unavailable') from error  # parks once; then it is left out
         if opened:
             existing[opened['id']] = opened
             if unlocked_page is not None:
@@ -2477,6 +2507,7 @@ def commit_projection(
     open_ids = [r['id'] for r in rows if r['status'] == 'in_progress' and not r.get('deleted')]
     if len(open_ids) > 1:
         raise Conflict('multiple_open_conversations')
+    dropped = {*existing, *([unlocked_page.closed_window] if unlocked_page is not None else ())}
     planned_unlocked = {r['id'] for r in rows if r.get('v3_unlocked') and not r.get('deleted')}
     deferred_wakes = preview_wakes(rows, recordings, now=datetime.now(timezone.utc)) if key == 'builder' else {}
     # One merge per pass, with all donor redirects in the survivor's batch.
@@ -3010,7 +3041,7 @@ def commit_projection(
             **holding,
             'outline_cache': encrypted_cache,
             'open_id': (
-                open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in existing else None)
+                open_ids[0] if open_ids else (lease.get('open_id') if lease.get('open_id') not in dropped else None)
             ),
         }
         if final and bounded_pending_limit is not None:

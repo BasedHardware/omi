@@ -52,6 +52,7 @@ class UnlockedPage:
     # Documents this load pulled in on their own, not through a pending seed: the lease's open window and
     # its direct sources. A size rejection of one of them is not the seed's to answer for.
     independent: frozenset[str] = frozenset()
+    closed_window: str | None = None  # the lease's window, closed since and left out: the commit drops the pointer
     # The derived rows each recording's time-neighbour query loaded: an independent document's neighbours
     # load on every pass too, so the attribution veto follows these edges as well as claims and sources.
     neighbours: dict[str, frozenset[str]] = field(default_factory=dict)
@@ -102,7 +103,7 @@ class SiblingReads:
 
 def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, datetime]:
     """Keep one recording pending per preview, each source a held Finish waits on, and each source of a
-    settling older stretch, until its deadline."""
+    settling older stretch, and each unplaced capture still owing its transcript, until its deadline."""
     wakes: dict[str, datetime] = {}
     for row in rows:
         due = row.get('_v3_preview_due_at')
@@ -133,5 +134,12 @@ def preview_wakes(rows, recordings, now: datetime | None = None) -> dict[str, da
         if isinstance(due, datetime) and not recording.get('deleted'):
             if now is not None and due <= now:
                 due = now + SETTLE_RETRY
+            wakes[rid] = min(due, wakes.get(rid, due))
+    # A capture still owing its transcript stays loadable until its hold ends (pending_hold.VISIBLE_UNTIL), unless this
+    # pass placed it on a row.
+    placed = {rid for row in rows for rid in row.get('v3_recording_ids') or ()}
+    for rid, recording in recordings.items():
+        due = recording.get('_v3_capture_visible_until')
+        if isinstance(due, datetime) and rid not in placed and not recording.get('deleted'):
             wakes[rid] = min(due, wakes.get(rid, due))
     return wakes

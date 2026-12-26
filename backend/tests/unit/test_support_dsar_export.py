@@ -1361,6 +1361,27 @@ def test_no_raw_audio_when_deletion_cannot_be_excluded(seams, apply, in_json):
     assert not seams.created
 
 
+@pytest.mark.parametrize("deleted", [False, "row", "part"])
+def test_copy_without_audio_says_why(seams, deleted):
+    clients = _data_plane_clients()
+    if deleted == "part":
+        dsar_export._export_chunks.side_effect = lambda uid, **kwargs: iter(
+            ['{"recording_redactions":{"applied":true}}']
+        )
+    clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.return_value = (
+        [object()] if deleted == "row" else []
+    )
+    with patch.object(dsar_export, "_export_firestore_clients", return_value=clients):
+        dsar_export.export(_args(audio=False), _ctx(apply=True), ActionRecord(action_id="note"))
+    readme = zipfile.ZipFile(io.BytesIO(_uploaded(seams).data)).read("README.txt").decode()
+    assert "- Audio is not included in this copy." in readme
+    assert "not requested" not in readme
+    # A merge, a legal hold and a recording that is still being processed look the same here: the copy claims no deletion.
+    reason = "Some conversations were deleted or merged, or are still being processed, and we cannot yet make sure"
+    assert (reason in " ".join(readme.split())) is bool(deleted)
+    assert "You deleted" not in readme
+
+
 def test_deletion_after_audio_enumeration_stops_publication(seams):
     clients = _data_plane_clients()
     clients["data_plane"].collection.return_value.select.return_value.limit.return_value.stream.side_effect = [
@@ -1462,6 +1483,89 @@ def test_audio_exclusions_follow_linked_sources_once():
         deleted=1, prohibited=1, before_pairing=1, other_voice=0, unrecognized=0
     )
     assert audio.omitted == 3 and not audio.report()['audio_review_required']
+
+
+@pytest.mark.parametrize('source, kept', [(None, True), ('ok', True), ('locked', False), ('unseen', False)])
+@pytest.mark.parametrize(
+    'link',
+    [
+        lambda cid: {'capture_source_conversation_id': cid},
+        lambda cid: {'source_conversation_ids': cid and ['ok', cid]},
+        lambda cid: {'projection_binding': cid and {'target_conversation_id': cid}},
+        lambda cid: {'source_alias_fallback': cid and {'prior_dependencies': [cid]}},
+    ],
+)
+def test_a_waiting_upload_follows_every_recording_it_may_come_from(link, source, kept):
+    audio = dsar_export.ExportAudio()
+    audio.account({'uid': UID})
+    for row in [{'id': 'card'}, {'id': 'ok'}, {'id': 'locked', 'is_locked': True}]:
+        audio.links(row)
+        audio.observe({**row, 'status': 'completed'}, whole=True)
+    job = {'state': 'result_ready', 'conversation_id': 'card', **link(source)}
+    selection = {'staging_items': [{'job': job}]}
+    dsar_export._filter_staging(selection, audio)
+    assert len(selection['staging_items']) == int(kept)
+    assert audio.omitted == (0 if kept else 1)
+    ((field, value),) = link('ok').items()
+    path = '.'.join([field, *value]) if isinstance(value, dict) else field
+    assert path in dsar_export.dsar_export_audio._JOB_FIELD_PATHS
+
+
+def test_a_waiting_upload_follows_the_recordings_its_stored_file_names():
+    audio = dsar_export.ExportAudio()
+    audio.account({'uid': UID})
+    for row in [{'id': 'card'}, {'id': 'locked', 'is_locked': True}]:
+        audio.links(row)
+        audio.observe({**row, 'status': 'completed'}, whole=True)
+    artifact = {'conversation_ids': ['card'], 'source_conversation_ids': ['locked']}
+    selection = {'staging_items': [{'job': None, 'artifact': artifact}]}
+    dsar_export._filter_staging(selection, audio)
+    assert not selection['staging_items'] and audio.omitted == 1
+    assert 'source_conversation_ids' in dsar_export.dsar_export_audio._ARTIFACT_FIELD_PATHS
+
+
+@pytest.mark.parametrize(
+    'field, value',
+    [
+        ('status', 'processing'),
+        ('v3_pending', True),
+        ('v3_backfill_deleted_copies', ['x']),
+        ('merge_job_id', 'job'),
+        ('sync_merged_into', 'other'),
+        ('v3_claims_transferred_to', 'other'),
+        ('send_blocked_spans', [{'start': 1, 'end': 2}]),
+    ],
+)
+def test_each_state_withholds_the_audio(field, value):
+    audio = dsar_export.ExportAudio()
+    audio.account({'uid': UID})
+    for row in [{'id': 'state', field: value}, {'id': 'plain'}]:
+        audio.links(row)
+        audio.observe({'status': 'completed', **row}, whole=True)
+    assert audio.allowed() == {'plain'}
+
+
+def test_unset_links_do_not_withhold_audio():
+    audio = dsar_export.ExportAudio()
+    audio.account({'uid': UID})
+    model = {'v3_recording_ids': None, 'status': 'completed'}
+    rows = [
+        {**model, 'id': 'plain'},
+        {**model, 'id': 'recording', 'claims': [{'conversation_id': 'card'}]},
+        {**model, 'id': 'card', 'v3_recording_ids': ['recording']},
+        {**model, 'id': 'cut', 'claims': [{'conversation_id': 'cut-card'}], 'deleted_spans': [{'start': 1, 'end': 2}]},
+        {**model, 'id': 'cut-card', 'v3_recording_ids': ['cut']},
+        {**model, 'id': 'broken', 'claims': 'text'},
+        {**model, 'id': 'unknown', 'claims': None},
+        {**model, 'id': 'empty-text', 'v3_recording_ids': ''},
+        {**model, 'id': 'empty-map', 'v3_recording_ids': {}},
+        {**model, 'id': 'broken-too', 'v3_recording_ids': {'0': 'plain'}},
+        {**model, 'id': 'broken-link', 'claims': [None]},
+    ]
+    for row in rows:
+        audio.links(row)
+        audio.observe(row, whole=True)
+    assert audio.allowed() == {'plain', 'recording', 'card'}
 
 
 @pytest.mark.parametrize("apply", [False, True])

@@ -13,7 +13,17 @@ from google.api_core.exceptions import Aborted, ServiceUnavailable
 from database.batch_pipeline_store import FirestoreStore
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from tests.unit.test_batch_backlog_release import METER, RELEASE, NOW, merge, put, ready, tokens
+from tests.unit.test_batch_backlog_release import (
+    METER,
+    RELEASE,
+    NOW,
+    exclude,
+    facts,
+    merge,
+    put,
+    ready,
+    tokens,
+)  # noqa: F401
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline import backlog_release as gate, serving
 from config.batch_pipeline_backlog_release import WriterConfig, PREFIX
@@ -28,10 +38,11 @@ def switches(monkeypatch):
     monkeypatch.setattr(gate, 'paid_owner', lambda owner_id: True)
 
 
+LISTED = WriterConfig(True, 'open', 2, owner_keys=(owner_key('synthetic'),))
+
+
 def authority(store, *, now=NOW, config=None):
-    return HeartbeatAuthority(
-        store, clock=lambda: now, config=lambda: config or WriterConfig(True, 'open', 2, 0, 'all')
-    )
+    return HeartbeatAuthority(store, clock=lambda: now, config=lambda: config or LISTED)
 
 
 def row(store):
@@ -185,7 +196,7 @@ def test_transaction_retry_reloads_tokens_instead_of_resetting_them():
 @pytest.mark.parametrize('reach', [-1, 1, 86400, 30 * 86400 - 1, True, 30.0 * 86400])
 def test_invalid_reach_refuses_to_start(reach):
     store = Mock()
-    writer = authority(store, config=WriterConfig(True, 'open', 2, reach, 'all'))
+    writer = authority(store, config=replace(LISTED, reach_seconds=reach))
     with pytest.raises(ValueError):
         writer.tick()
     store.run.assert_not_called()
@@ -207,6 +218,8 @@ def test_safe_reach(reach):
         {'owner_keys': ('raw-identifier',)},
         {'owner_keys': ('a' * 64,) * 2},
         {'owner_keys': tuple(f'{i:064x}' for i in range(101))},
+        {'state': 'open', 'mode': 'all'},
+        {'state': 'open', 'owner_keys': tuple(f'{i:064x}' for i in range(11))},
     ],
 )
 def test_invalid_policy_is_rejected_without_identifiers_in_error(values):
@@ -225,27 +238,28 @@ def test_env_config_is_disabled_closed_by_default_and_validates_reach(monkeypatc
         WriterConfig.from_env()
 
 
-@pytest.mark.parametrize('mode,allowed', [('allowlist_only', False), ('all', True)])
-def test_allowlist_exclusive_and_all_modes(mode, allowed, monkeypatch, caplog):
+def test_only_a_listed_account_is_released(monkeypatch, caplog):
     store = MemoryStore()
     ready(store, 'support', owner='synthetic-support')
     ready(store, 'other', owner='synthetic-other')
-    config = WriterConfig(True, 'open', 2, 0, mode, (owner_key('synthetic-support'),))
+    config = WriterConfig(True, 'open', 2, owner_keys=(owner_key('synthetic-support'),))
     assert authority(store, config=config).tick()
+    exclude(store)
     hits, grants = Mock(), Mock()
     monkeypatch.setattr(gate, 'ALLOWLIST_HITS', hits)
     monkeypatch.setattr(gate, 'TOKENS_GRANTED', grants)
-    assert bool(merge(store, owner='synthetic-other')) is allowed
+    assert merge(store, owner='synthetic-other') is None
     assert merge(store, owner='synthetic-support')
     hits.inc.assert_called_once()
-    assert grants.inc.call_count == 1 + int(allowed)
+    grants.inc.assert_called_once()
     assert 'synthetic-support' not in caplog.text and config.owner_keys[0] not in caplog.text
 
 
-def test_empty_exclusive_allowlist_releases_nothing():
+def test_empty_list_releases_nothing():
     store = MemoryStore()
     ready(store, 'a')
     assert authority(store, config=WriterConfig(True, 'open', 2)).tick()
+    exclude(store)
     assert merge(store) is None and tokens(store) == 0
 
 
@@ -375,7 +389,7 @@ def test_frozen_old_reader_rejects_versioned_gate_instead_of_releasing_unlisted_
     [
         {'schema_version': 1},
         {'schema_version': True},
-        {'schema_version': 3},
+        {'schema_version': 4},
         {'mode': 'priority'},
         {'owner_keys': ['raw-identifier']},
         {'extra': True},
@@ -645,3 +659,21 @@ def test_absent_lease_with_existing_gate_cannot_reinitialize_fence(authority_sto
     assert writer.failed and not writer.tick()
     assert control_documents(store) == before
     assert before['lease'] is None
+
+
+def test_an_open_gate_has_its_own_version_and_a_closed_one_keeps_the_old():
+    store = MemoryStore()
+    assert authority(store).tick() and row(store)['schema_version'] == gate.OPEN_VERSION
+    assert authority(store, now=NOW + 200, config=replace(LISTED, state='closed')).tick()
+    assert row(store)['schema_version'] == gate.CLOSED_VERSION
+
+
+def test_an_open_gate_of_the_previous_version_is_taken_over_with_its_count():
+    """#29773 set the gate open on main, so such a document may be there when this version starts."""
+    store = MemoryStore()
+    assert authority(store).tick()
+    old = {**row(store), 'schema_version': 2, 'tokens_used': 1}
+    put(store, 'backlog_release', 'gate', old)
+    assert gate.Gate.parse(old).refusal(owner_key('synthetic'), NOW) == 'closed'
+    assert authority(store, now=NOW + 200, config=replace(LISTED, state='closed')).tick()
+    assert (row(store)['state'], row(store)['tokens_used']) == ('closed', 1)

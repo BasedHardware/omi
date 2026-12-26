@@ -174,7 +174,23 @@ count. A frame table is not one continuous wall span. Both generations and
 both plaintext hashes still gate each part's receipt; no ACK waits for an
 entire conversation. Raw and projection discovery read the committed frame
 table, never treating a media-only orphan as custody. Percent 0 restores the
-per-pause writer while readers retain support for existing framed objects.
+per-pause writer for new Pusher windows. Readers and merges still honor existing framed receipts.
+
+**Rollback and merges.** Even with `AUDIO_CUSTODY_FRAMED_PERCENT=0`, `backend-sync` calls
+`commit_capture` for an existing framed projection. It writes the original media and a new
+manifest under the merged ID, then publishes the playback file with its new receipt.
+With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` and `BUCKET_AUDIO_CANONICAL_REGIONAL`
+bound, it transactionally reserves `users/{uid}/raw_live_routes/{route_id}` and publishes
+the pins there after both regional objects commit. Private reservations stay unpublished.
+Setting `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT=0` sends new assignments to private storage.
+Retries honor prior reservations. Keep both buckets, discovery and permissions available
+through [regional rollback](sync-ingest-archive.md#raw-live-custody).
+
+Before rollout, verify the serving `backend-sync` identity can list, read, create and delete
+objects under `raw-live/` and `audio-outbox/` in both buckets and can read, query, create,
+update and delete route documents in the serving Firestore database, including transactions.
+Check the effective policies and any conditions read-only. Deployment settings alone do not
+prove access. A failed recommit or projection write must leave the sources intact.
 
 For consented capture, listen retains original packs through capacity pressure,
 upload errors and cancellation. Four commits can run at once; the fifth waits
@@ -497,6 +513,10 @@ verify PCM sample count/digest against the manifest. The raw playback index is
 independent of the former pod's in-memory projection queue. A crash between
 media and manifest commit issues no receipt; retry preserves the existing
 immutable media. Never infer custody from a log, a transcript or readiness.
+
+For [merged framed audio](../listen_pusher_pipeline/changes/2026-12-26-merged-framed-audio.md),
+verify that the playback file's `framed_receipt` names media and a manifest under the
+merged recording. The merge deletes the source objects.
 
 Release acceptance requires the fault suite (queue >20, 20 MiB budget, pending
 overflow, four concurrent commits, failed uploads, cancellation, restart and

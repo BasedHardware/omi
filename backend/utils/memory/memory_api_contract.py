@@ -93,11 +93,3 @@ def memory_api_payloads(
     values: Iterable[BaseModel | Dict[str, Any]], exposure: MemoryApiExposure
 ) -> list[Dict[str, Any]]:
     return [memory_api_payload(value, exposure) for value in values]
-
-
-def memory_write_payload(value: BaseModel | Dict[str, Any], exposure: MemoryApiExposure) -> Dict[str, Any]:
-    """Serialize one memory for persistence through the selected memory system."""
-    payload = memory_api_payload(value, exposure)
-    payload.pop('source_at', None)
-    payload.pop('extracted_at', None)
-    return payload

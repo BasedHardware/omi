@@ -54,6 +54,7 @@ from models.chat import Message
 from models.conversation import Conversation
 from models.transcript_segment import transcript_segment_for_client
 from models.conversation_enums import ConversationSource
+from utils.conversations import history_gate
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.render import conversations_to_string
 from utils.conversations.search import keyword_search_conversation_ids
@@ -262,7 +263,7 @@ async def trigger_external_integrations(
         x_app_platform=getattr(conversation, 'client_platform', None),
         user_agent=None,
     )
-    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid)
+    apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_on_conversation_creation() and app.enabled]
     if not filtered_apps:
         return []
@@ -519,7 +520,7 @@ def _retrieve_contextual_memories(uid: str, user_context):
             return []
         conversation_ids = keyword_search_conversation_ids(uid=uid, query=question, limit=5)
         convos = conversations_db.get_conversations_by_id(uid, conversation_ids) if conversation_ids else []
-        return [c for c in convos if not c.get('is_locked')]
+        return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
     with generated_compute_scope(uid):
         vector = generate_embedding(question) if isinstance(question, str) and question else [0] * 3072
     logger.info(f"query_vectors vector: {vector[:5]}")
@@ -542,7 +543,7 @@ def _retrieve_contextual_memories(uid: str, user_context):
         dates=filter_list('dates'),
     )
     convos = conversations_db.get_conversations_by_id(uid, memories_id)
-    return [c for c in convos if not c.get('is_locked')]
+    return [c for c in history_gate.apply(uid, convos) if not c.get('is_locked')]
 
 
 def _hit_proactive_notification_rate_limits(uid: str, app: App):
