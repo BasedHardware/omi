@@ -588,9 +588,14 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   `v3_blocked_head` does not advance holds an open window or an unlocked row, or is on the allowlist. One
   whose run is past five parks with nothing set aside has a head marked `pulled_back`, or one counted as
   `overlap` or `unproven`.
-- **A deleted recording.** `source_deleted` leaves `v3_owner_deleted` on the recording, takes it off the queue and
-  changes nothing else in it. No code takes a deletion marker back. Someone who removes one from a recording has to
-  remove `v3_owner_deleted` and set `v3_pending` and `v3_pending_since` (now) in the same write, or no pass finds it.
+- **A deleted recording.** A bare marker blocks new use but does not establish who requested deletion. Check the
+  original request, merge lineage, pending erasure work and holds before treating a marker as mistaken. If evidence
+  is missing, keep it blocked. Never remove a marker to resolve a builder retry.
+  Only after explicit approval, recheck those conditions and the exact marker and recording revisions in a transaction.
+  Remove the erroneous marker and any `v3_owner_deleted` flag together and set `v3_pending` to true and
+  `v3_pending_since` to server time for a live recording. A legacy source stays on its backfill path.
+  If the queue fields would exceed the document limit, stop before writing and arrange headroom first.
+  Read back the flags and check the next pass. This does not recover anything already erased.
 - **Rollback.** Set the switch off on live builders: ids named in `v3_set_aside_reason` stop being skipped
   at once and leave the list on the next size park. Size quarantine ids are unaffected.
 

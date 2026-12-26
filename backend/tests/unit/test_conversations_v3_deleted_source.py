@@ -8,7 +8,8 @@ from unittest.mock import Mock
 import pytest
 from google.api_core.exceptions import Aborted, InvalidArgument
 
-from database import conversations_v3 as store, memories
+from database import conversation_tombstones, conversations_v3 as store, memories
+from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
 from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, preview_wakes, service
 from utils.observability import queue_flow_transaction
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
@@ -120,6 +121,23 @@ def test_a_conversation_that_replaces_the_one_with_the_recording_goes_on(deleted
     deleted.rows[CARD] = card()
     commit(deleted, card(deleted=True), card(id='n'))
     assert NEW in deleted.rows and policy.OWNER_DELETED not in deleted.rows[R]
+
+
+@pytest.mark.parametrize('directed', [True, False])
+def test_a_replacement_does_not_authorize_another_new_conversation(deleted, directed):
+    deleted.rows[CARD] = card()
+    replacement = [card(id='n', _v3_absorbed=['c'])] if directed else [card(deleted=True), card(id='n')]
+    with pytest.raises(Conflict, match='^source_changed$'):
+        commit(deleted, *replacement, card(id='extra'))
+    assert NEW not in deleted.rows and CARD[:-1] + ('extra',) not in deleted.rows
+
+
+def test_a_redirect_on_the_source_is_not_owner_deletion(strict):
+    strict.rows[R] = dict(RECORDING, sync_merged_into='other', deleted=True)
+    strict.rows[MARKER] = conversation_tombstones._tombstone_payload('r', strict.rows[R])
+    assert 'sync_merged_into' not in strict.rows[MARKER]
+    store._set_aside_deleted(strict, 'synthetic', ['r'])
+    assert policy.OWNER_DELETED not in strict.rows[R] and not policy.builder_eligible(strict.rows[R])
 
 
 def test_a_merge_takes_in_what_its_donor_had(deleted, monkeypatch):
@@ -252,6 +270,37 @@ def test_the_mark_does_not_make_a_recording_larger(deleted, monkeypatch):
     store._set_aside_deleted(deleted, 'synthetic', ['r'])
     assert staged.call_args.args[2]['v3_pending_since'] is store.firestore.DELETE_FIELD
     assert deleted.rows[R][policy.OWNER_DELETED] is True and deleted.rows[R]['v3_pending'] is False
+
+
+@pytest.mark.parametrize(
+    'fields', [{'v3_pending_since': None}, {}, {'v3_pending': True}], ids=['null', 'absent', 'pending_only']
+)
+def test_full_recording_stays_within_one_mib_on_both_passes(deleted, fields):
+    path = '/'.join(R)
+    row = deleted.rows[R] = {'recording': True, 'started_at': AT, 'padding': b'', **fields}
+    row['padding'] = bytes(FIRESTORE_MAX_DOCUMENT_BYTES - estimate_firestore_document_bytes(row, path))
+    assert estimate_firestore_document_bytes(row, path) == FIRESTORE_MAX_DOCUMENT_BYTES
+    token = store.leases.acquire('synthetic', 'builder', firestore_client=deleted)
+    with pytest.raises(Conflict, match='^source_changed$'):
+        commit(deleted, card(), token=token)
+    # The strict transaction fixture retains transforms literally. Apply Firestore's field removal.
+    if 'v3_pending_since' in row:
+        assert row.pop('v3_pending_since') is store.firestore.DELETE_FIELD
+    assert estimate_firestore_document_bytes(row, path) <= FIRESTORE_MAX_DOCUMENT_BYTES
+    ref = store.user_conversations(deleted, 'synthetic').document('r')
+    snapshot = ref.get()
+    snapshot.reference = ref
+    loaded = store.recording_input('synthetic', snapshot, skip_terminal=True)
+    assert loaded[policy.OWNER_DELETED] and not policy.builder_eligible(loaded)
+    store.commit_projection('synthetic', token, {'r': loaded}, {}, [], [], firestore_client=deleted)
+    assert 'v3_pending_since' not in row and not row.get('v3_pending')
+    assert estimate_firestore_document_bytes(row, path) <= FIRESTORE_MAX_DOCUMENT_BYTES
+    assert CARD not in deleted.rows
+
+
+def test_a_recording_set_aside_during_planning_is_not_a_speech_append():
+    loaded = {**RECORDING, '_v3_fence': store.source_fence(RECORDING)}
+    assert not store.speech_moved(loaded, {**RECORDING, policy.OWNER_DELETED: True})
 
 
 def test_a_deleted_recording_waits_for_nothing():

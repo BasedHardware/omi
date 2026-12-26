@@ -9,6 +9,7 @@ import logging
 import os
 import time
 from bisect import bisect_right
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from itertools import islice
@@ -73,7 +74,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work, 
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.encryption import encrypt, decrypt
-from utils.firestore_document_size import estimate_firestore_document_bytes
+from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
 from database import go_conversation_purge, recording_cuts, session_audio_purge_jobs
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
@@ -334,10 +335,27 @@ def terminal_recording(row):
     return row.get('deleted') or row.get('discarded') or row.get('sync_merged_into') or row.get(policy.OWNER_DELETED)
 
 
+def _needs_marker_read(raw, snapshot):
+    # The flag can replace even a null queue time byte for byte. Legacy sources can lack both queue fields.
+    if 'v3_pending_since' in raw or raw.get(policy.OWNER_DELETED):
+        return False
+    path = getattr(getattr(snapshot, 'reference', None), 'path', None)
+    return (
+        estimate_firestore_document_bytes(raw, path if isinstance(path, str) else None)
+        > FIRESTORE_MAX_DOCUMENT_BYTES - 128
+    )
+
+
 def recording_input(uid, snapshot, *, skip_terminal=False):
     if not snapshot.exists:
         return None
     raw = snapshot.to_dict() or {}
+    if _needs_marker_read(raw, snapshot):
+        # No room to persist the flag. Consult the same durable marker before decoding, even on a linked load.
+        owner = snapshot.reference.parent.parent
+        if _blocks_source(owner.collection('deleted_conversations').document(snapshot.id).get(), raw):
+            raw[policy.OWNER_DELETED] = True
+            skip_terminal = True
     if (
         not (skip_terminal and terminal_recording(raw))
         and raw.get('data_protection_level') != 'private'
@@ -2378,9 +2396,18 @@ def _projection_snapshots(client, coll, tx, ids, *, batch_reads):
             yield cid, snapshots[cid]
 
 
-def _by_its_owner(marker):
-    """A merge marks what it absorbs too, and then its words live on in the other conversation."""
-    return marker.exists and not (marker.to_dict() or {}).get('sync_merged_into')
+def _blocks_source(marker, row):
+    """A redirect can be on the source itself. A bare marker cannot prove who wrote it."""
+    return marker.exists and not row.get('sync_merged_into') and not (marker.to_dict() or {}).get('sync_merged_into')
+
+
+def _leave_queue(row):
+    patch = {}
+    if row.get('v3_pending') is True:
+        patch['v3_pending'] = False
+    if 'v3_pending_since' in row:
+        patch['v3_pending_since'] = firestore.DELETE_FIELD
+    return patch
 
 
 def _set_aside_deleted(client, uid, ids):
@@ -2396,10 +2423,13 @@ def _set_aside_deleted(client, uid, ids):
         marker = user.collection('deleted_conversations').document(rid).get(transaction=tx)
         snapshot = recording.document(rid).get(transaction=tx)
         row = snapshot.to_dict() or {}
-        if not _by_its_owner(marker) or not snapshot.exists or row.get(policy.OWNER_DELETED):
+        if not _blocks_source(marker, row) or not snapshot.exists or row.get(policy.OWNER_DELETED):
             return False
-        # The mark takes the room of the queue time, so a row at the size limit can hold it.
-        patch = {policy.OWNER_DELETED: True, 'v3_pending': False, 'v3_pending_since': firestore.DELETE_FIELD}
+        patch = _leave_queue(row)
+        if not _needs_marker_read(row, snapshot):
+            patch[policy.OWNER_DELETED] = True
+        if not patch:
+            return False
         stage_conversation_flow(tx, row, patch)
         tx.update(recording.document(rid), patch)
         return True
@@ -2558,16 +2588,25 @@ def commit_projection(
         card = card.get('_v3_original') or card  # A re-derive empties the list of its copy.
         return set() if card.get('deleted') else set(card.get('v3_recording_ids') or ())
 
-    replaced = (*(remove or ()), *retire, *all_absorbed, *(row['id'] for row in rows if row.get('deleted')))
-    carried = {rid for cid in replaced for rid in had(cid)}
+    # Work out replacements across the whole plan, not separately for each commit batch. A donor can
+    # pass its recording to its survivor, never to a second new conversation in the same pass.
+    successors = {cid: row['id'] for row in rows for cid in row.get('_v3_absorbed', ())}
+    successors.update({cid: retire[cid]['sync_merged_into'] for cid in retired})
+    unnamed = set(remove or ()) | {row['id'] for row in rows if row.get('deleted')}
+    carried = {rid for cid in unnamed - successors.keys() for rid in had(cid)}
+    inherited = defaultdict(set)
+    for donor, target in successors.items():
+        inherited[target].update(had(donor))
+    joins = {}
+    for row in rows:
+        if not row.get('deleted'):
+            cid = row['id']
+            sources = set(row.get('v3_recording_ids') or ()) & recordings.keys()
+            joins[cid] = sources - had(cid) - inherited[cid]
+    targets = Counter(rid for ids in joins.values() for rid in ids if rid in carried)
 
     def joining(batch_rows):
-        """The recordings whose words a conversation takes in that had none of them, and replaces none that had."""
-        taken: set[str] = set()
-        for row in batch_rows:
-            if not row.get('deleted'):
-                taken.update(rid for rid in row.get('v3_recording_ids') or () if rid not in had(row['id']))
-        return sorted((taken - carried) & recordings.keys())
+        return sorted({rid for row in batch_rows for rid in joins.get(row['id'], ()) if targets[rid] != 1})
 
     failure_transitions = {
         r['id']: r.get('v3_process_failed') and not (existing.get(r['id']) or {}).get('v3_process_failed') for r in rows
@@ -2747,7 +2786,7 @@ def commit_projection(
                 raise conflict
 
         markers = _projection_snapshots(client, tombstones, tx, joining(batch_rows), batch_reads=batch_reads)
-        deleted_sources = tuple(rid for rid, marker in markers if _by_its_owner(marker))
+        deleted_sources = tuple(rid for rid, marker in markers if _blocks_source(marker, observed[rid]))
         if deleted_sources:
             conflict = Conflict('source_changed')
             conflict.deleted_sources = deleted_sources
@@ -2959,10 +2998,13 @@ def commit_projection(
         rows_by_id = {row['id']: row for row in rows if row.get('id')}
         stood_aside = 0
         for rid, recording in recordings.items():
+            if recording.get(policy.OWNER_DELETED) or observed[rid].get(policy.OWNER_DELETED):
+                if patch := _leave_queue(observed[rid]):
+                    update_if_changed(coll.document(rid), observed[rid], patch)
+                continue
             if (
                 recording.get('deleted')
                 or recording.get('sync_merged_into')
-                or recording.get(policy.OWNER_DELETED)
                 or (key == 'builder' and clear_pending and bounded_pending_enabled() and recording.get('discarded'))
             ):
                 update_if_changed(coll.document(rid), observed[rid], TERMINAL_PENDING_CLEAR)

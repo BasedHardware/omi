@@ -7,9 +7,12 @@
   the other recordings, and an earlier recording does not wait for it. It is counted in
   `omi_conversations_v3_set_aside_total{reason="source_deleted"}`. If that write fails, the pass still ends as an
   ordinary race and the next one tries again (`outcome="left"`).
-- The row itself stays as it is for the deletion to remove.
-- A recording that a merge absorbed also has a marker. Its words live on in the other conversation, so it is not
-  affected. A conversation that replaces one with the same recording is not new either.
+- The flag replaces the queue timestamp, even if null. A later pass never puts that field back on a parked row.
+  A source without that field and within 128 bytes of the document limit uses its existing marker instead. Its loader
+  reads the marker by ID before decoding and sets the flag in memory only. No content is changed.
+- A redirect on the marker or the source distinguishes a merge. A bare marker cannot distinguish an interrupted
+  merge from a deletion and blocks new use. Only the successor inherits a donor's recordings. With no explicit
+  successor, a replacement is unambiguous only if a single new conversation takes the recording.
 - A live re-derive keeps the conversation of a recording that was set aside as it is.
 
 Cost: one more batch read for a commit that places something new, with one marker for each recording that joins.
