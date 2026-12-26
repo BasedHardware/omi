@@ -42,8 +42,10 @@ struct UnsyncedTaskCreateProjection {
   let indentLevel: Int?
   let conversationId: String?
   let isLocked: Bool?
+  let creationKey: String?
 
   init(record: ActionItemRecord) throws {
+    creationKey = record.creationKey
     description = record.description
     completed = record.completed
     dueAt = record.dueAt
@@ -124,6 +126,7 @@ struct UnsyncedTaskCreateProjection {
       indentLevel: indentLevel,
       conversationId: conversationId,
       isLocked: isLocked == true ? true : nil,
+      idempotencyKey: creationKey,
       expectedOwnerId: authorizationSnapshot.ownerID,
       authorizationSnapshot: authorizationSnapshot)
   }
