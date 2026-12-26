@@ -67,8 +67,8 @@ def register(uid, cid, token, *, firestore_client=None) -> bool:
     return commit(client.transaction())
 
 
-def _restore_projection(client, tx, uid, cid, row):
-    if row.get('private_cloud_sync_enabled') is not True or any(
+def _projection_blocked(row):
+    return row.get('private_cloud_sync_enabled') is not True or any(
         row.get(field)
         for field in (
             'deleted',
@@ -83,7 +83,33 @@ def _restore_projection(client, tx, uid, cid, row):
             'transcript_corrections_moved_to',
             'uses_custom_stt',
         )
-    ):
+    )
+
+
+def retry_link_allowed(uid: str, cid: str, token: str | None) -> bool:
+    """Recheck the original source without following a merge or minting a privacy token."""
+    client = get_firestore_client()
+    snapshots = {}
+    try:
+        with external_write_fence(uid, firestore_client=client):
+            assert_batch_write_allowed(
+                client, None, uid, conversation_ids=(cid,), snapshots=snapshots, live=True, allow_token_mint=False
+            )
+    except BatchPrivacyBlocked:
+        return False
+    row = snapshots.get('conversations', {}).get(cid) or {}
+    return (
+        snapshots.get('user', {}).get('private_cloud_sync_enabled') is True
+        and not _projection_blocked(row)
+        and not row.get('is_locked')
+        and not row.get('pre_pairing_quarantined')
+        and not row.get('pre_pairing_quarantine_hold')
+        and (token is None or row.get(WRITERS, {}).get(token) == _process(os.getpid()))
+    )
+
+
+def _restore_projection(client, tx, uid, cid, row):
+    if _projection_blocked(row):
         return False
     snapshots = {}
     try:

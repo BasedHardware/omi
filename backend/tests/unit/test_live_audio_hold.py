@@ -1049,6 +1049,201 @@ async def test_expiry_log_feeds_the_alert_that_survives_a_stopped_scrape(world, 
     assert [re.search(r' lost_seconds=(\S+)', line).group(1) for line in lines] == ['5.0']
 
 
+def allow_link(world, monkeypatch, uid='owner', cid='recording'):
+    store = StrictFirestore()
+    store.rows = world.rows
+    store.rows['users', uid] = {'private_cloud_sync_enabled': True}
+    store.rows['users', uid, 'conversations', cid] = {'private_cloud_sync_enabled': True}
+    monkeypatch.setattr(live_audio_archive.listen_audio_writers, 'get_firestore_client', lambda: store)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stage', ['batch_refused', 'batch_metadata', 'projection_due'])
+@pytest.mark.parametrize('custody', [True, False])
+async def test_retry_link_before_moving_reuses_the_stored_original(world, quick, monkeypatch, stage, custody):
+    uploads = []
+    world.bucket.before_upload = uploads.append
+    account, h = Account(), host(query={'audio_custody': '1'} if custody else {})
+    h.server_batch_only = True
+    allow_link(world, monkeypatch)
+    archive = LiveAudioArchive(h)
+    monkeypatch.setattr(live_audio_archive, 'projection_debt_enabled', lambda: True)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    attempts = []
+
+    def link(*args):
+        assert not h.events  # An immutable receipt alone is not enough to release the client.
+        attempts.append(args)
+        if len(attempts) < 3:
+            if stage == 'batch_refused':
+                return False
+            raise ServiceUnavailable('retry')
+        return True
+
+    if stage == 'projection_due':
+        monkeypatch.setattr(live_audio_archive.record_projection_rebuild, 'mark_due', link)
+        monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', lambda *args: True)
+    else:
+        monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', link)
+    await speak(archive, 0, 60)
+    await until(lambda: not archive.uncommitted)
+    await archive.leave()
+    assert len(attempts) == 3 and len(set(attempts)) == 1
+    assert [path.split('/')[0] for path in uploads] == ['raw-live', 'audio-outbox']
+    if stage != 'projection_due':
+        live_audio_archive.record_projection_rebuild.mark_due.assert_called_once_with('owner', 'recording')
+    assert not archive._marked and not archive._link_retries
+    assert archive._moving is None
+    assert stored(world) == list(range(60))
+    assert acknowledged(h) == (list(range(60)) if custody else [])
+    assert account.delta() == {'received': 60, 'committed': 60}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('prefix', ['raw-live', 'audio-outbox'])
+@pytest.mark.parametrize('change', ['missing', 'generation', 'digest'])
+async def test_link_retry_never_replaces_an_unverifiable_object(world, quick, monkeypatch, prefix, change):
+    quick(HOLD_SECONDS=0.5)
+    h = host()
+    h.server_batch_only = True
+    allow_link(world, monkeypatch)
+    archive = LiveAudioArchive(h)
+    uploads, notes = [], []
+    world.bucket.before_upload = uploads.append
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+
+    def refuse_once(*args):
+        notes.append(args)
+        if len(notes) > 1:
+            return True
+        (blob,) = world.bucket.list_blobs(prefix + '/')
+        if change == 'missing':
+            blob.data = None
+        elif change == 'generation':
+            blob.generation += 1
+        else:
+            blob.stored_metadata['sha256'] = 'different'
+        return False
+
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', refuse_once)
+    await speak(archive, 0, 60)
+    await until(lambda: archive._moving is not None or not archive.uncommitted)
+    await archive.leave()
+    await settled(archive)
+    assert len(uploads) == 2 and len(notes) == 1
+    assert not h.events and not archive._committed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fence', ['deleted', 'gate', 'merged'])
+async def test_last_link_retry_rechecks_owner_and_merge_before_receipting(world, quick, monkeypatch, fence):
+    h = host()
+    h.server_batch_only = True
+    allow_link(world, monkeypatch)
+    archive = LiveAudioArchive(h)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    attempts = []
+
+    def refused(*args):
+        attempts.append(args)
+        if len(attempts) == 2:
+            if fence == 'gate':
+                gate_up(world, 'owner')
+            elif fence == 'deleted':
+                delete_conversation(world, 'owner', 'recording')
+            else:
+                world.merged.add('recording')
+                world.rows['users', 'owner', 'conversations', 'recording']['sync_merged_into'] = 'target'
+        return len(attempts) > 2
+
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', refused)
+    await speak(archive, 0, 60)
+    if fence == 'gate':
+        await until(lambda: any(w.reason == 'deletion_gate' for w in archive._windows.values()))
+        assert len(attempts) == 2 and not h.events
+        gate_down(world, 'owner')
+    if fence == 'merged':
+        await until(lambda: archive._moving is not None)
+    await archive.leave()
+    await until(lambda: not archive.uncommitted)
+    if fence != 'merged':
+        assert archive._moving is None
+    assert len(attempts) == (3 if fence == 'gate' else 2)
+    assert acknowledged(h) == (list(range(60)) if fence == 'gate' else [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'change', ['tombstone', 'sync_merged_into', 'merge_job_id', 'is_locked', 'pre_pairing_quarantined', 'account_off']
+)
+@pytest.mark.parametrize('recover_on', [2, 3])
+async def test_retry_does_not_ack_a_source_withdrawn_during_link(world, quick, monkeypatch, change, recover_on):
+    quick(HOLD_SECONDS=0.25)
+    h = host()
+    h.server_batch_only = True
+    allow_link(world, monkeypatch)
+    archive = LiveAudioArchive(h)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    attempts = []
+
+    def change_source(*args):
+        attempts.append(args)
+        if len(attempts) < recover_on:
+            return False
+        if change == 'tombstone':
+            delete_conversation(world, 'owner', 'recording')
+        elif change == 'account_off':
+            world.rows['users', 'owner']['private_cloud_sync_enabled'] = False
+        else:
+            world.rows['users', 'owner', 'conversations', 'recording'][change] = True
+        return True
+
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', change_source)
+    await speak(archive, 0, 60)
+    await until(lambda: archive._moving is not None or not archive.uncommitted)
+    await archive.leave()
+    await settled(archive)
+    assert len(attempts) == recover_on
+    assert not h.events and not archive.uncommitted and not archive._link_retries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('shutdown', [True, False])
+async def test_stuck_last_link_cannot_extend_pod_drain_or_delay_reconnect(world, quick, monkeypatch, shutdown):
+    h = host()
+    h.server_batch_only = True
+    allow_link(world, monkeypatch)
+    archive = LiveAudioArchive(h)
+    quick(DRAIN_FLOOR_SECONDS=0.5, drain_elapsed=lambda: hold.DRAIN_SECONDS_AFTER_SIGTERM)
+    quick(LINK_RETRY_SECONDS=30 if shutdown else 0.5)
+    entered, resume = asyncio.Event(), asyncio.Event()
+    run = live_audio_archive.run_blocking
+    link = MagicMock(side_effect=[False, False, True])
+
+    async def slow(executor, fn, *args, **kwargs):
+        if fn is link and link.call_count == 2:
+            entered.set()
+            await resume.wait()
+        return await run(executor, fn, *args, **kwargs)
+
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', link)
+    monkeypatch.setattr(live_audio_archive, 'run_blocking', slow)
+    await speak(archive, 0, 60)
+    await asyncio.wait_for(entered.wait(), 3)
+    (timer,) = archive._link_retries.values()
+    if not shutdown:
+        await until(lambda: archive._moving is not None)
+        with pytest.raises(RuntimeError):
+            archive._check_hold()
+    await asyncio.wait_for(hold.drain_held_audio(), 3)
+    resume.set()
+    await archive.leave()
+    assert link.call_count == 2 and not h.events
+    assert timer.cancelled() and not archive._link_retries and not archive.uncommitted
+    assert stored(world) == list(range(60))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('stage', ['batch_refused', 'projection_due'])
 async def test_post_commit_failure_stage_without_logging_identity(world, quick, monkeypatch, caplog, stage):
@@ -1056,6 +1251,7 @@ async def test_post_commit_failure_stage_without_logging_identity(world, quick, 
     quick(HOLD_SECONDS=0.25)
     account, h = Account(), host('private-test-owner')
     h.server_batch_only = True
+    allow_link(world, monkeypatch, h.request.uid, 'private-test-recording')
     archive = LiveAudioArchive(h)
     monkeypatch.setattr(live_audio_archive, 'projection_debt_enabled', lambda: True)
     monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
@@ -1082,6 +1278,11 @@ async def test_post_commit_failure_stage_without_logging_identity(world, quick, 
     assert any(f'outcome=waiting reason=other type=RuntimeError stage={stage}' in line for line in lines)
     assert any(f'outcome=closing stage={stage}' in line for line in lines)
     assert not any('private-' in line or archive.capture_session_id in line or 'uid=' in line for line in lines)
+    traces = [line.split('pack_trace=')[1] for line in lines if f'outcome=stored_unsettled stage={stage} ' in line]
+    assert len(traces) == len(set(traces)) == 2
+    for blob in world.bucket.list_blobs(f'audio-outbox/{h.request.uid}/'):
+        _, _, _, _, channel, session, sequence, _ = blob.name.split('/')
+        assert live_audio_archive.pack_trace(session, int(channel), int(sequence)) in traces
     assert not archive.uncommitted and not archive._windows
 
 
@@ -1152,6 +1353,7 @@ async def test_cancelled_session_still_hands_its_audio_over(world, quick):
 
 @pytest.mark.asyncio
 async def test_batch_close_retries_after_disconnect_cancels_commit_and_settler(world, quick, monkeypatch):
+    allow_link(world, monkeypatch)
     before = hold._held_bytes
     account, h = Account(), host()
     h.server_batch_only = True

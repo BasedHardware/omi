@@ -3,7 +3,8 @@
 A deletion takes an account-wide gate that refuses every storage write for the
 owner, usually for seconds. The refusal says nothing about the audio itself, so
 ``LiveAudioArchive`` keeps the pack, keeps receiving and retries. Any other fault
-may belong to this pod, so a second one closes the socket and the client moves.
+may belong to this pod. On a second fault, only a stored pack waiting for
+recording metadata gets one last bounded attempt before the client moves.
 This module names each refusal, limits how much may wait and for how long, and
 accounts for every received second when a session settles.
 """
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 # Most gates are released within seconds; the cap keeps a long one cheap to watch.
 RETRY_FIRST_SECONDS = 0.5
 RETRY_MAX_SECONDS = 5.0
+LINK_RETRY_SECONDS = 5.0  # No extra wait on the receive loop or the shutdown deadline.
 # How long a finished session's audio keeps retrying, including a write that never returns.
 # A connected session has no time limit, only the byte limits below. Process shutdown cuts
 # this short (drain_held_audio), and so does a full process (SETTLE_WAIT_SECONDS instead).
@@ -141,7 +143,7 @@ def finish_close(timer: asyncio.TimerHandle) -> None:
 
 
 def refusal_kind(error: BaseException) -> str:
-    """Only 'gate' keeps the socket open. 'storage' may pass by itself; 'other' needs a fix."""
+    """An account gate applies on every pod. Other refusals use the pack's bounded retry policy."""
     if isinstance(error, DestructiveOperationInProgress):
         return 'gate'
     if (

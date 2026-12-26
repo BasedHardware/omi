@@ -166,3 +166,63 @@ async def test_old_success_cannot_clear_a_newer_receipt(db, quick, monkeypatch):
     await settled(archive)
     await hold.drain_writer_settlements(3)
     assert db.rows[MARKER]['kind'] == jobs.KIND
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('refusal', ['marker', 'bounds'])
+async def test_preclose_recovery_does_not_refresh_a_confirmed_marker_at_settlement(
+    db, world, quick, monkeypatch, refusal
+):
+    h = host()
+    h.server_batch_only = True
+    archive = live.LiveAudioArchive(h)
+    db.rows[SOURCE]['id'] = CID
+    archive.seed_writer(db.rows[SOURCE])
+    calls, notes = [], []
+    monkeypatch.setattr(live, 'projection_debt_enabled', lambda: True)
+    monkeypatch.setattr(live, 'note_server_batch_audio_received', lambda *args: True)
+
+    def mark(uid, cid, **kwargs):
+        calls.append('finish' if 'transaction' in kwargs else 'direct')
+        if refusal == 'marker' and len(calls) <= 2:
+            raise OSError
+        if 'transaction' in kwargs:
+            return mark_due(uid, cid, **kwargs)
+        # StrictFirestore implements transaction.set but not the direct DocumentReference.set.
+        db.rows[MARKER] = {'kind': jobs.KIND, 'requested_at': len(calls)}
+
+    def note(*args, **kwargs):
+        notes.append(args)
+        return refusal != 'bounds' or len(notes) > 2
+
+    monkeypatch.setattr(jobs, 'mark_due', mark)
+    monkeypatch.setattr(live, 'note_server_batch_audio', note)
+    await speak(archive, 0, 60)
+    await asyncio.wait_for(archive._wait_settled(), 5)
+    assert not archive._unmarked
+    version = db.rows[MARKER]['requested_at']
+    await archive.leave()
+    await hold.drain_writer_settlements(3)
+    assert db.rows[SOURCE][writers.WRITERS] == {}
+    assert db.rows[MARKER]['requested_at'] == version
+    assert calls == ['direct'] * (3 if refusal == 'marker' else 1)
+    assert len(notes) == (3 if refusal == 'bounds' else 1)
+    assert stored(world) == list(range(60)) and len(h.events) == 1
+    assert not archive._moving and not archive._marked and not archive._link_retries
+
+
+@pytest.mark.parametrize("change", ["lost_writer", "owner_off", "missing_source", "pending_merge", "consent_off"])
+def test_stored_pack_needs_its_authorized_source_to_issue_a_receipt(db, change):
+    assert writers.retry_link_allowed(UID, CID, 'first')
+    if change == 'lost_writer':
+        db.rows[SOURCE][writers.WRITERS] = {}
+    elif change == 'owner_off':
+        db.rows['users', UID]['private_cloud_sync_enabled'] = False
+    elif change == 'missing_source':
+        del db.rows[SOURCE]
+    elif change == 'pending_merge':
+        db.rows[SOURCE]['merge_job_id'] = 'pending'
+    else:
+        db.rows[SOURCE]['private_cloud_sync_enabled'] = False
+    assert not writers.retry_link_allowed(UID, CID, 'first')
+    assert MARKER not in db.rows

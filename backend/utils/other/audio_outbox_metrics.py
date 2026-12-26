@@ -27,12 +27,14 @@ class LiveAudioWindow:
     deleted: bool = False
     # Diagnostic only. A later failed link must never change receipt accounting.
     stage: str = 'storage'
+    failed_stage: str | None = None
 
     @property
     def missing(self) -> bool:
         return not self.stored and not self.deleted
 
     def failed(self, error: BaseException) -> None:
+        self.failed_stage = self.stage
         # Match names: importing database.legal_holds here would pull Cloud Tasks
         # into the GPU batch worker image, which shares this module.
         names = {cls.__name__ for cls in type(error).__mro__}
