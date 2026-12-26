@@ -113,9 +113,6 @@ func (s sessionHTTP) admitReplay(ctx context.Context, uid string, wire sessionAd
 		return spans, nil
 	}
 	upload := func() error {
-		if err := s.checkClaim(ctx, wire, proof); err != nil {
-			return err
-		}
 		// An upload that only repeats held audio (SCA-10803) also sends nothing, and still needs its receipt.
 		if narrowed && len(input) == 0 {
 			receipt.Handle = session.UploadHandle(details.Keys)
