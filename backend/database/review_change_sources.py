@@ -5,7 +5,7 @@ Mirrors changeConversations, changeTasks and shownMemories in backend-go/interna
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from database import review_store as store
 from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
@@ -54,7 +54,7 @@ def _memories(row: Mapping[str, Any]) -> list[set[str]]:
     ]
 
 
-def _stored(uid: str, collection: str, ids: Iterable[str], fields: list[str]) -> dict[str, dict]:
+def _stored(uid: str, collection: str, ids: Iterable[str], fields: Sequence[str]) -> dict[str, dict]:
     names = sorted({name for name in ids if name and '/' not in name})
     refs = [store.user(uid).collection(collection).document(name) for name in names]
     return {

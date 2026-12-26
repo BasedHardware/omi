@@ -18,7 +18,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from ._client import get_firestore_client
 from .action_items import (
-    _is_hidden_action_item,
+    _is_hidden_action_item,  # pyright: ignore[reportPrivateUsage]
     ACTION_ITEMS_LIST_SELECT_FIELDS,
     prepare_action_item_for_read,
     typed_doc,
