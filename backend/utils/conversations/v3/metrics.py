@@ -106,6 +106,14 @@ DELETED_COPIES = Counter(
     'omi_conversations_v3_deleted_copies_total',
     'Loaded recordings whose unshown lines meet a deleted conversation of the same sound, once per load',
 )
+HIDDEN_SPEECH_ENDED = Counter(
+    'omi_conversations_v3_hidden_speech_ended_total',
+    'Recordings whose time to bring hidden speech back was over: cut, erased, legal_hold, listed, no_list or pass_owed '
+    '(asked again a day later; no_list: nobody has sent the list of accounts to keep), go_waits (workerd keeps hidden '
+    'words of this time for longer), sound_waits (sound of the recording is still to be shown), shown by a conversation, or changed meanwhile. '
+    'given_up: cut before that, because the owner also refuses cloud storage',
+    ['outcome'],
+)
 ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows adopted as a replanned prior')
 QUARANTINED_PENDING = Counter(
     'omi_conversations_v3_quarantined_pending_total',
@@ -766,10 +774,19 @@ def observe_word_floor(legacy_below: bool, script_aware_below: bool) -> None:
 
 AUDIO_PURGES = Counter(
     'omi_conversations_v3_audio_purges_total',
-    'Released-recording audio purge steps: custody invalidated, held, intakes or Go speech unfinished, audio erased',
+    'Released-recording audio purge steps: custody invalidated, held, intakes or Go speech unfinished, put off by '
+    'what still waits after a term (sound_waits), audio erased',
     ['outcome'],
 )
-for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'go_waiting', 'erased'):
+for outcome in (
+    'custody_invalidated',
+    'held',
+    'intakes_pending',
+    'intakes_failed',
+    'go_waiting',
+    'sound_waits',
+    'erased',
+):
     AUDIO_PURGES.labels(outcome)
 
 

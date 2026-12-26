@@ -136,7 +136,7 @@ from database.conversations_v3_source_fence import (
 from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
 from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
-from utils.conversations.v3.deleted_copies import HIDES_SPEECH
+from utils.conversations.v3.deleted_copies import HIDES_SPEECH, NOTHING_HIDDEN, TERM_CUT, cut_by_owner
 from utils.conversations.v3 import (
     Conflict,
     SiblingReads,
@@ -2925,7 +2925,7 @@ def commit_projection(
                     'v3_pending_since': observed[rid].get('v3_pending_since')
                     or recording.get('v3_pending_since')
                     or datetime.now(timezone.utc),
-                    **({HIDES_SPEECH: True} if deleted_copies.hides_speech(recording) else {}),
+                    **deleted_copies.stored(recording, datetime.now(timezone.utc)),
                 }
                 if recording.get(SIZE_HELD):
                     # Held for size: its claims only, as below.
@@ -2952,7 +2952,6 @@ def commit_projection(
                 raise Conflict('source_changed')
             wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
-            hides_speech = deleted_copies.hides_speech(recording)
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
                 wake_at = min(wake_at, existing_pending_at or wake_at)
             update = {
@@ -2973,14 +2972,15 @@ def commit_projection(
                     or existing_pending_at
                     or (datetime.now(timezone.utc) if recording.get('_v3_derive') and not final else None)
                 ),
-                'v3_audio_purge_pending': bool(recording.get('deleted_spans'))
+                # The end of a term is not enough: only its own step looks for sound that waits.
+                'v3_audio_purge_pending': bool(cut_by_owner(recording) or observed[rid].get('v3_audio_purge_pending'))
                 and final
                 and clear_pending
                 and not claims
                 and not recording.get('_v3_derive')
                 and not recording.get('v3_backfill_run')
                 and recording.get('status') == 'completed',
-                **({HIDES_SPEECH: hides_speech} if hides_speech or recording.get(HIDES_SPEECH) else {}),
+                **deleted_copies.stored(recording, datetime.now(timezone.utc)),
                 **(backfill_conversion(recording) if recording.get('_v3_derive') else {}),
             }
             if recording.get('_v3_rederive_live'):
@@ -3256,6 +3256,7 @@ BACKFILL_TRACKED = (
     'deleted_spans',
     'v3_backfill_deleted_copies',
     HIDES_SPEECH,
+    *NOTHING_HIDDEN,
 )
 BACKFILL_SOURCES = frozenset({'omi', 'phone'})
 # Metadata page for planning an owner's window; a larger window is refused, never truncated.
@@ -3502,7 +3503,7 @@ def deleted_after_backfill(donor):
     if donor.get('v3_backfill_deleted_copies'):
         return True
     prior = donor.get('v3_backfill_prior') or {}
-    before = {s.get('conversation_id') for s in prior.get('deleted_spans') or []}
+    before = {TERM_CUT, *(s.get('conversation_id') for s in prior.get('deleted_spans') or [])}
     return any(s.get('conversation_id') not in before for s in donor.get('deleted_spans') or [])
 
 
@@ -3732,8 +3733,10 @@ def _go_audio_sources(rid, row, proven, donors, read):
     return sources, saved
 
 
-def go_purge_sources(uid, rid, *, firestore_client=None):
-    """The IDs Go Batch must finish and close before ``claim_audio_purge`` may erase the recording."""
+def go_purge_sources(uid, rid, *, owed=True, firestore_client=None):
+    """The IDs Go Batch must finish and close before ``claim_audio_purge`` may erase the recording.
+
+    ``owed=False`` asks before the erasure is owed."""
     client = firestore_client or get_firestore_client()
     conversations_ref = user_conversations(client, uid)
 
@@ -3742,7 +3745,7 @@ def go_purge_sources(uid, rid, *, firestore_client=None):
         return conversations_ref.document(cid).get().to_dict() or {}
 
     row = read(rid)
-    return frozenset(_go_sources(rid, row, read)[0]) if _audio_purge_due(row) else frozenset()
+    return frozenset(_go_sources(rid, row, read)[0]) if not owed or _audio_purge_due(row) else frozenset()
 
 
 def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None):

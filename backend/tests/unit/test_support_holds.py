@@ -428,6 +428,7 @@ def test_operator_cli_wires_every_group_and_audits_the_run(client, capsys, monke
         "account",
         "transcription-credit",
         "late-sound",
+        "timed-erasure-keeps",
     }
     with pytest.raises(SystemExit):
         parser.parse_args(["hold", "list"])  # --ticket/--actor/--reason are required

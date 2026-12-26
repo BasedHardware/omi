@@ -31,6 +31,9 @@ PHASE_SECONDS = {
 }
 # Stop between rows while there is still time for one in-flight call and the resume hint.
 STALE_WORK_SECONDS = 210
+# The end of hidden speech runs last, in what these phases leave. What it does not reach waits for the next sweep.
+WORK_SECONDS = CLIENT_SECONDS + sum(PHASE_SECONDS.values())
+HIDDEN_SPEECH_CALL_SECONDS = 30
 STALE_CURSOR_KEY = 'v3:sweep:stale'
 
 
@@ -46,12 +49,12 @@ def stopped(phase):
     logger.error('event=v3_sweep phase=%s outcome=stopped', phase)
 
 
-async def run_phase(phase, run):
+async def run_phase(phase, run, seconds=None):
     """Return the failure count even when this phase runs out of time."""
     try:
         # Cancellation stops the coordinator before it can schedule another page or wake.
         # An RPC already in the executor may still finish under its own deadline.
-        async with asyncio.timeout(PHASE_SECONDS[phase]):
+        async with asyncio.timeout(PHASE_SECONDS[phase] if seconds is None else seconds):
             failures = await run()
     except Exception as error:
         return failure(phase, error)

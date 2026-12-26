@@ -832,19 +832,20 @@ another one of that time, and words left out once stay out.
 A row remembers the conversations that its session wrote to: the words were hidden from these. When a closed conversation
 refuses the rest of the same piece, the hidden words go with it to the next conversation, and the closed one is not
 remembered. Words that are brought back and hidden once more keep the conversations they came from. A row stays when its
-session, such a conversation or its recording is merged, cleared or lost. A separate policy sets how long it is stored.
-Apart from that it leaves the table in three ways:
+session, such a conversation or its recording is merged, cleared or lost. It leaves the table in five ways:
 
 | What | Where |
 |---|---|
 | The person deletes a conversation that the words were hidden from | `sessionprivacy`: `DeleteHidden` marks the row at once, `purgeHiddenWords` erases it |
 | The owner's data is erased | `sessionprivacy` (`finishPurge`) for the account, and the foreign key on `queue_tenants` for `EraseQueue` |
 | An operator brings the words back | `Store.ShowHidden` |
+| [Their term](changes/2026-12-25-hidden-speech-has-a-term.md) is over (`hidden_until`) | `EndHidden`, an hour later |
+| The owner turns E2EE on, or cloud sync off and they were surely deleted (`sure`) | `purgeHiddenSound` |
 
-At `hidden_until` the renewal of the sound ends (below), and the words can no longer be brought back. When the owner
-turns cloud sync off or changes the protection level, the copy of the sound is removed, as with published words, unless
-a legal hold keeps it. None is made or renewed while that lasts, nor renewed while an account waits for its deletion.
-With only cloud sync off the words can still be brought back, without sound. A copy that a crash left without its row
+At `hidden_until` the words can no longer be brought back. With cloud sync off, or from a change of the protection
+level, the copy of the sound of the words that stay is removed, as with published words. None is made or renewed while
+that lasts, nor renewed while an account waits for its deletion. With only cloud sync off these words can still be
+brought back, without sound. A legal hold stops all of this. A copy that a crash left without its row
 goes by the bucket's age rule.
 
 **Before the tables are there** nothing is hidden. Release applies `023_hidden_speech.sql` by hand once it is off
@@ -867,10 +868,8 @@ workerd has the command, `late-sound show` refuses for this person.
 `omi_batch_pipeline_privacy_hidden_deletions_pending` counts the commands that wait.
 
 The staging bucket deletes a copy by its age. So workerd copies the sound of hidden words onto its own name every three
-days until `hidden_until`, which gives it a new age (`Store.KeepHiddenSound`; `sound_due_at` says when to look). A copy
-under a hold cannot be replaced and does not end with its age, so it stays as it is. The bucket's rule does not change,
-and applies again when the wait is over or this step stops. If the worker stops between the bucket and the database, the
-next look finds the new copy.
+days while they are there, which gives it a new age (`Store.KeepHiddenSound`; `sound_due_at` says when to look). A copy
+under a hold cannot be replaced and does not end with its age, so it stays as it is.
 
 `omi-support-ops late-sound show` ([runbook](../runbooks/support-operator-cli.md#late-sound-that-a-deletion-hid)) writes
 `late_sound_shown_at` on the deletion marks of that time, which the rule then skips. Then Go moves the hidden words of
@@ -890,8 +889,8 @@ one device id, so sound of one is compared with deletions of the other.
 
 The `deleted_speech` path of the session writer's counter counts `deleted`, `partly_deleted` and `held` (may be
 deleted). A failed check fails the attempt, which is repeated. `omi_go_batch_session_steps_total{phase="hidden_sound"}`
-counts copies that were renewed or stay as they are under a hold (`ok`), that were already gone (`lost`), and passes
-that failed (`error`).
+counts copies that were renewed or stay as they are under a hold (`ok`), that were already gone (`lost`), chunks whose
+term was ended (`ended`), and passes that failed (`error`).
 
 ### Sync admission: no-audio clips and bounded refusals
 

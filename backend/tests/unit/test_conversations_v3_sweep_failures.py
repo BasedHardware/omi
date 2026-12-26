@@ -21,7 +21,7 @@ class Scans:
     """The sweep's collection-group scans, answered by the first filtered field."""
 
     def __init__(self):
-        self.rows = {'v3_pending': [], 'v3_process_pending': [], 'v3_audio_purge_pending': []}
+        self.rows = {'v3_pending': [], 'v3_process_pending': [], 'v3_audio_purge_pending': [], 'v3_hidden_until': []}
         self.broken = set()
         self.stale_pages = 0
 
@@ -105,6 +105,7 @@ def sweep(monkeypatch):
     monkeypatch.setattr(handoff, 'step', lambda *_: None)
     monkeypatch.setattr(service, 'enqueue', enqueue)
     monkeypatch.setattr(service, 'purge_audio', lambda uid, rid: state.purged.append((uid, rid)))
+    monkeypatch.setattr(service, 'GIVEN_UP_LOOK_MINUTES', 0)  # Its scan is in test_hidden_speech_given_up.py.
     monkeypatch.setattr(memory, 'redrive_pending', state.redrive)
     monkeypatch.setattr(backfill, 'start_planned', state.backfills)
     return state
@@ -140,6 +141,78 @@ async def test_a_failed_first_owner_does_not_stop_the_second_or_a_pending_purge(
     sweep.backfills.assert_awaited_once()
     assert steps('stale_owners', 'failed') == failed + 1
     assert steps('audio_purges', 'finished') == purges + 1
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_hidden_speech_comes_after_everything_else(sweep, monkeypatch):
+    sweep.scans.add('v3_hidden_until', 'first', 'hidden')
+    sweep.scans.add('v3_audio_purge_pending', 'second', 'released')
+    ended = lambda _client, uid, rid, _now: sweep.purged.append(('ended', uid, rid)) or 'erased'
+    sweep.redrive.side_effect = lambda *_: sweep.purged.append('memory') or 0
+    monkeypatch.setattr(service.conversations_v3_hidden_speech, 'end', ended)
+    assert (await post_sweep()).status_code == 200
+    assert sweep.purged == [('second', 'released'), 'memory', ('ended', 'first', 'hidden')]
+
+
+@pytest.mark.asyncio
+async def test_hidden_speech_that_cannot_be_ended_does_not_keep_the_purges_waiting(sweep, monkeypatch):
+    for i in range(10):
+        sweep.scans.add('v3_hidden_until', f'owner{i}', 'hidden')
+    sweep.scans.add('v3_audio_purge_pending', 'second', 'released')
+    asked, stopped = [], steps('hidden_speech', 'stopped')
+
+    def unreachable(_client, uid, _rid, _now):
+        asked.append(uid)
+        if uid == 'owner1':
+            return 'cut'
+        raise RuntimeError('synthetic')
+
+    monkeypatch.setattr(service.conversations_v3_hidden_speech, 'end', unreachable)
+    assert (await post_sweep()).status_code == 500
+    assert asked == ['owner0', 'owner1', 'owner2', 'owner3', 'owner4'], 'three failures in a row'
+    assert sweep.purged == [('second', 'released')]
+    assert steps('hidden_speech', 'stopped') == stopped + 1
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_hidden_speech_takes_only_the_time_that_is_left(sweep, monkeypatch):
+    clock = SimpleNamespace(seconds=1000)
+    monkeypatch.setattr(service, 'time', SimpleNamespace(monotonic=lambda: clock.seconds))
+    waiting = sweep.scans.rows['v3_hidden_until']
+    for i in range(3):
+        sweep.scans.add('v3_hidden_until', f'owner{i}', 'hidden')
+
+    def end(*_):
+        waiting.pop(0)
+        clock.seconds += 200
+        return 'erased'
+
+    monkeypatch.setattr(service.conversations_v3_hidden_speech, 'end', end)
+    # The phases before it take 100 of the 525 seconds: a third one would begin after 500.
+    sweep.redrive.side_effect = lambda *_: setattr(clock, 'seconds', clock.seconds + 100) or 0
+    deferred = steps('hidden_speech', 'deferred')
+    assert (await post_sweep()).status_code == 200
+    assert len(waiting) == 1 and steps('hidden_speech', 'deferred') == deferred + 1
+    assert (await post_sweep()).status_code == 200
+    assert not waiting and steps('hidden_speech', 'deferred') == deferred + 1
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_hidden_speech_stops_with_the_time_of_the_sweep(sweep, monkeypatch):
+    sweep.scans.add('v3_hidden_until', 'owner', 'hidden')
+    monkeypatch.setattr(recovery_sweep, 'WORK_SECONDS', 0)
+    inline = service.run_blocking
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if fn is service.conversations_v3_hidden_speech.due:
+            await asyncio.Event().wait()
+        return await inline(pool, fn, *args, **kwargs)
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    failed = steps('hidden_speech', 'failed')
+    assert (await asyncio.wait_for(post_sweep(), timeout=2)).status_code == 500
+    assert steps('hidden_speech', 'failed') == failed + 1
+    sweep.backfills.assert_awaited_once()
 
 
 @pytest.mark.asyncio

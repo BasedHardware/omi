@@ -86,6 +86,12 @@ func TestAServerWithoutTheTablesHidesNothing(t *testing.T) {
 	if renewed, lost := f.keep(); renewed+lost != 0 {
 		t.Fatalf("copies: %v renewed, %v lost", renewed, lost)
 	}
+	if ended := f.end(&endings{}); ended != 0 {
+		t.Fatalf("%d waits ended", ended)
+	}
+	if until, sound, err := f.gpu.store.HiddenUntil(t.Context(), "owner", []string{conversation}, 80, 150); until != 0 || sound || err != nil {
+		t.Fatalf("a recording waits until %d, sound %t: %v", until, sound, err)
+	}
 	f.waits(sessionprivacy.WaitPending)
 
 	f.makeHiddenTables()
@@ -126,12 +132,16 @@ func TestAnOwnerIsErasedWithoutTheTables(t *testing.T) {
 	purger := sessionPurger{queue: f.gpu.queue, docs: f.db.Store}
 	for range 6 {
 		f.exec("UPDATE session_privacy_purges SET retry_at=clock_timestamp() WHERE finished_at IS NULL")
-		if _, err := f.privacy.Purge(t.Context(), sessionprivacy.Eraser{Begin: noHold, Verify: purger.verify,
+		if _, err := f.privacy.Purge(t.Context(), sessionprivacy.Eraser{Begin: noHold, Verify: purger.verify, EndToEnd: purger.endToEnd,
 			Remove: func(context.Context, string, string) error { return nil }}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if left := f.one("SELECT count(*) FROM session_chunks"); left != 0 {
 		t.Fatalf("%v chunks left", left)
+	}
+	f.exec("UPDATE session_privacy_refresh SET due_at=now()")
+	if err := f.privacy.Refresh(t.Context(), f.db.Store); err != nil {
+		t.Fatal("the look for lost notices:", err)
 	}
 }

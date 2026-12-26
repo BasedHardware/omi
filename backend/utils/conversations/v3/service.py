@@ -70,6 +70,7 @@ from database import (
     batch_go_privacy,
     batch_pipeline_purge,
     conversation_batch_purge_jobs as batch_purge_jobs,
+    conversations_v3_hidden_speech,
     legal_holds,
 )
 from database.firestore_write_probe import suspend_committed_write_count
@@ -3039,6 +3040,10 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
+# Hidden speech whose owner refuses cloud storage by now is looked for once an hour: the sweep runs every five minutes.
+GIVEN_UP_LOOK_MINUTES = 5
+
+
 class SweepIncomplete(RuntimeError):
     """Every phase had its turn, but some of the sweep's work failed. It stays owed for the next sweep."""
 
@@ -3219,6 +3224,34 @@ async def _sweep_audio_purges(client, now):
     return 0
 
 
+async def _sweep_hidden_speech(client, now, stop_at):
+    """End the time in which hidden speech can be brought back; returns the number of failures."""
+    speech = conversations_v3_hidden_speech
+    work = []
+    if now.minute < GIVEN_UP_LOOK_MINUTES:
+        given_up = await run_blocking(db_executor, speech.given_up, client, now)
+        work += [partial(speech.end_given_up, client, uid, rid, now, everything) for uid, rid, everything in given_up]
+    over = await run_blocking(db_executor, speech.due, client, now)
+    work += [partial(speech.end, client, uid, rid, now) for uid, rid in over]
+    failures = consecutive = 0
+    for step in work:
+        if time.monotonic() >= stop_at:
+            metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels('hidden_speech', 'deferred').inc())
+            break
+        try:
+            outcome = await run_blocking(db_executor, step)
+        except Exception as error:
+            failures += recovery_sweep.failure('hidden_speech', error)
+            consecutive += 1
+            if consecutive >= recovery_sweep.WAKE_FAILURE_LIMIT:
+                recovery_sweep.stopped('hidden_speech')
+                break
+            continue
+        consecutive = 0
+        metrics.safe_metric(lambda outcome=outcome: metrics.HIDDEN_SPEECH_ENDED.labels(outcome).inc())
+    return failures
+
+
 async def _sweep_transcript_parts(now):
     if multipart_transcript_reclamation_enabled():
         try:
@@ -3234,6 +3267,7 @@ async def sweep():
     """
     from utils.conversations.v3 import memory
 
+    started = time.monotonic()
     try:
         async with asyncio.timeout(recovery_sweep.CLIENT_SECONDS):
             client = await run_blocking(db_executor, store.get_firestore_client)
@@ -3251,6 +3285,10 @@ async def sweep():
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
         failures += await recovery_sweep.run_phase(phase, run)
+    # Last, because it asks workerd about one recording after another.
+    end_at = started + recovery_sweep.WORK_SECONDS
+    ending = partial(_sweep_hidden_speech, client, now, end_at - recovery_sweep.HIDDEN_SPEECH_CALL_SECONDS)
+    failures += await recovery_sweep.run_phase('hidden_speech', ending, max(end_at - time.monotonic(), 0))
     if failures:
         raise SweepIncomplete(f'v3 sweep finished with {failures} failures')
     return len(users)
@@ -3386,6 +3424,9 @@ def purge_audio(uid, rid):
     idempotent and the pending bit clears last.
     """
     _assert_erasure_permitted(uid)
+    if conversations_v3_hidden_speech.erasure_waits(uid, rid):
+        metrics.AUDIO_PURGES.labels('sound_waits').inc()
+        return
     go_sources = store.go_purge_sources(uid, rid)
     if not all([batch_go_privacy.close_conversation(uid, source) for source in sorted(go_sources)]):
         metrics.AUDIO_PURGES.labels('go_waiting').inc()

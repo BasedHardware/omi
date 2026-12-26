@@ -15,6 +15,7 @@ from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarker
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils.conversations import pre_pairing_quarantine as pairing
+from utils.conversations.v3.deleted_copies import cut_by_owner
 
 _READ_ERRORS = (GoogleAPICallError, RetryError, TimeoutError)
 
@@ -157,7 +158,8 @@ def _windows(
     deleted = source.get('deleted_spans', [])
     if not isinstance(claims, list) or not isinstance(deleted, list):
         raise ValueError
-    removed.extend(_interval(span) for span in deleted)
+    # A card never had the words that were hidden from it, so their end is no news for it.
+    removed.extend(map(_interval, cut_by_owner(source)))
     mine: list[_Window] = []
     for claim in claims:
         if not isinstance(claim, dict) or not _valid_id(claim.get('conversation_id')):
@@ -448,7 +450,7 @@ def _resolve_source(
                 if (
                     not _valid_id(target)
                     or not source.get('deleted')
-                    or source.get('deleted_spans')
+                    or cut_by_owner(source)
                     or source.get('v3_claims_transferred_to', target) != target
                 ):
                     raise ValueError

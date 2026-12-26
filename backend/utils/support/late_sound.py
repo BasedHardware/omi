@@ -83,7 +83,7 @@ def show(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> 
         if not hidden_speech_deletions.settle(client, args.uid):
             raise LateSoundError('This person deleted a conversation since, and its hidden words are not erased yet')
         recordings = _recordings(client, args.uid, first, last, deletions)
-        deleted_intervals.show_late_sound(client, args.uid, [mark['id'] for mark in marks])
+        deleted_intervals.show_late_sound(client, args.uid, [mark['id'] for mark in marks], recordings)
         for recording_id in recordings:
             triggers.changed(args.uid, recording_id, source='sweep')
         result['recordings_planned_again'] = len(recordings)

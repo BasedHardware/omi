@@ -5,6 +5,8 @@ import json
 import logging
 import os
 import time
+from datetime import datetime, timezone
+from typing import NamedTuple
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -199,6 +201,27 @@ def show_late_sound(uid: str, first: float, last: float) -> int:
     if not said:
         raise RuntimeError('workerd did not say what it shows')
     return json.loads(said)['sessions']
+
+
+class StillInGo(NamedTuple):
+    """What Go still has of a recording: the end of the wait of words that a deletion hid, and sound to be shown."""
+
+    until: datetime | None = None
+    sound_waits: bool = False
+
+
+def still_in_go(uid: str, recordings: list[str], first: float, last: float) -> StillInGo:
+    """Asks for these recordings, and for hidden words of this time also for any other."""
+    target = _target()
+    if target is None:
+        if workerd_url():
+            raise RuntimeError('workerd privacy writer required')
+        return StillInGo()  # Nothing is processed in Go here.
+    url, audience = target
+    body = {'uid': uid, 'recordings': recordings, 'first': first, 'last': last}
+    said = json.loads(_send((url + '/hidden-until', audience), body, answer=True) or b'{}')
+    until = datetime.fromtimestamp(said['until'], timezone.utc) if said['until'] else None
+    return StillInGo(until, bool(said['sound_waits']))
 
 
 def push_hidden_speech_deletion(uid: str, conversation_ids: list[str]) -> bool:

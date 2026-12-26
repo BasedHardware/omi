@@ -27,7 +27,7 @@ def command(monkeypatch):
     ]
     monkeypatch.setattr(late_sound, '_firestore_client', lambda: 'client')
     monkeypatch.setattr(late_sound.deleted_intervals, 'marks_created_between', lambda *a: marks)
-    monkeypatch.setattr(late_sound.deleted_intervals, 'show_late_sound', lambda c, u, ids: done.append(ids))
+    monkeypatch.setattr(late_sound.deleted_intervals, 'show_late_sound', lambda c, u, *ids: done.append(ids))
     rows = [{'id': 'copy', 'recording': True}, {'id': 'gone', 'recording': True, 'deleted': True}, {'id': 'card'}]
     monkeypatch.setattr(late_sound.deleted_intervals, 'rows_between', lambda *a: done.append(a[2:]) or rows)
     monkeypatch.setattr(late_sound.triggers, 'changed', lambda uid, id, source: done.append(('plan', id)))
@@ -56,7 +56,7 @@ def test_the_command_opens_the_deletions_of_that_time_before_it_asks_for_the_sou
     counts, done = command(apply=True)
     # Opened marks hide nothing more, so the recordings of all their time are planned again: up to 4 h without an end.
     whole = tuple(datetime(2026, 12, 25, hour, tzinfo=timezone.utc) for hour in (9, 13))
-    assert done == [whole, ['gone', 'no end is known'], ('plan', 'copy'), 'go']
+    assert done == [whole, (['gone', 'no end is known'], ['copy']), ('plan', 'copy'), 'go']
     assert counts == {'deletions_to_open': 2, 'recordings_planned_again': 1, 'sessions_to_publish': 2}
 
 
@@ -70,7 +70,7 @@ def test_a_repeat_after_an_error_plans_the_same_recordings_again(command, monkey
         lambda *a: [{**mark, 'late_sound_shown_at': mark['created_at']} for mark in marks],
     )
     counts, done = command(apply=True)
-    assert done[4:] == [done[0], [], ('plan', 'copy'), 'go']
+    assert done[4:] == [done[0], ([], ['copy']), ('plan', 'copy'), 'go']
     assert counts == {'deletions_to_open': 0, 'recordings_planned_again': 1, 'sessions_to_publish': 2}
 
 

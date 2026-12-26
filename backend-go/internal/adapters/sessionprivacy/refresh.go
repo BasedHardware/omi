@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 )
 
 const privacyCollection = "batch_pipeline_privacy"
@@ -38,8 +39,14 @@ const refreshOwnersSQL = `
 			    >clock_timestamp()-interval '22 days' LIMIT 1) retained
 		WHERE mod(hashtext(q.uid)::bigint+2147483648, 24)=$1`
 
+// hiddenOwnersSQL adds the owners of hidden words. The copy of their sound is renewed, so it can be older than what the
+// bucket keeps, and with E2EE or cloud sync off words must go too.
+const hiddenOwnersSQL = `
+		UNION
+		SELECT uid FROM hidden_speech WHERE mod(hashtext(uid)::bigint+2147483648, 24)=$1`
+
 // Refresh reads one projection per owner with active work or deferred staging cleanup,
-// and per owner of retained audio in this interval's slice.
+// and per owner of retained audio or hidden words in this interval's slice.
 // The database gives one replica each interval even when several workerd pods are running.
 // Intervals start on a fixed ten-minute grid, so a late pass cannot step over a slice.
 func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
@@ -58,7 +65,13 @@ func (s Store) Refresh(ctx context.Context, docs *docstore.Store) error {
 }
 
 func (s Store) refreshSlice(ctx context.Context, docs *docstore.Store, slice int64) error {
-	rows, err := s.pool.Query(ctx, refreshOwnersSQL, slice)
+	due := refreshOwnersSQL
+	if there, err := pg.HiddenSpeech(ctx, s.pool); err != nil {
+		return err
+	} else if there {
+		due += hiddenOwnersSQL
+	}
+	rows, err := s.pool.Query(ctx, due, slice)
 	if err != nil {
 		return err
 	}

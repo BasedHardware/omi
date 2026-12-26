@@ -150,6 +150,7 @@ firestore_collections:
   sync_reprocess_outbox: {"retention_class": "user_data", "owner": "code"}
   sync_reprocess_scan: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   testers: {"retention_class": "user_data", "owner": "doc_id"}
+  timed_erasure_keeps: {"retention_class": "user_data", "owner": "doc_id", "notes": "Accounts whose hidden speech no timer erases. Operators send the whole list; the row _sent is no account and holds only the time and the count"}
   trends: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   v3_transcript_retirement_checkpoints: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   wear_experiments: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

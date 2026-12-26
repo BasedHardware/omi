@@ -55,7 +55,8 @@ func (e *ownerErasure) run(f *handoverFixture) (failed error) {
 			Begin: func(context.Context, string) (bool, func(context.Context) error, error) {
 				return e.held, func(context.Context) error { return nil }, nil
 			},
-			Verify: sessionPurger{queue: f.gpu.queue, docs: f.db.Store}.verify,
+			Verify:   sessionPurger{queue: f.gpu.queue, docs: f.db.Store}.verify,
+			EndToEnd: sessionPurger{queue: f.gpu.queue, docs: f.db.Store}.endToEnd,
 			Remove: func(_ context.Context, _, key string) error {
 				if e.failure == nil {
 					e.removed = append(e.removed, key)

@@ -85,7 +85,7 @@ func backlogSQL(hiddenSound, hiddenWords string) string {
 
 const (
 	hiddenSoundBacklog = `UNION ALL
-		SELECT h.sound_wait_reason,p.revision FROM hidden_speech h JOIN session_owner_privacy p USING (uid) WHERE ` + refusedSound
+		SELECT h.sound_wait_reason,GREATEST(p.revision,h.hidden_at) FROM hidden_speech h JOIN session_owner_privacy p USING (uid) WHERE ` + refusedHidden
 	hiddenWordsBacklog = `UNION ALL
 	SELECT 'hidden',COALESCE(erase_wait_reason,'pending'),count(*),
 		GREATEST(0,extract(epoch FROM statement_timestamp()-min(erase_asked_at)))::float8

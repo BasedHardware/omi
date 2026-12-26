@@ -5,7 +5,8 @@ The planners only read. A delete commits their writes together with the card's t
 
 from typing import Any
 
-# A deleted interval whose cut still waits for the erasure. Only the vendor send check reads it.
+# A deleted interval whose cut still waits for the erasure. The vendor send check reads it, and Go's rule for late sound
+# (``backend-go/internal/adapters/batchconv/deleted_speech.go``) takes it for a cut.
 SEND_BLOCKED = 'send_blocked_spans'
 
 # All a delete needs of a recording. The rest of the document can hold a long transcript.

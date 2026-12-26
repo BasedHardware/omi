@@ -152,47 +152,35 @@ func TestHowLongHiddenWordsCanBeBroughtBack(t *testing.T) {
 	}
 }
 
-// However short the bucket's rule is, the sound of hidden words is there for the whole wait
-// and no longer. Sound that nobody hid keeps its own age.
+// However short the bucket's rule is, the sound of hidden words is there as long as the words, also when something
+// puts off the end of their term. Sound that nobody hid keeps its own age.
 func TestTheSoundOfHiddenWordsOutlivesTheBucketsRule(t *testing.T) {
 	for name, tc := range map[string]struct {
 		until int64
 		want  []string
-	}{"wholly hidden": {140, []string{"A400. B400."}}, "partly hidden": {100, []string{"A400. B400.", "B100."}}} {
+	}{"wholly hidden": {140, []string{"A100. B100.", "A400. B400."}}, "partly hidden": {100, []string{"A100.", "A400. B400.", "B100."}}} {
 		t.Run(name, func(t *testing.T) {
 			f := openPhoneFixture(t)
 			f.erase(90, tc.until)
 			f.send("", 100, 400)
 			f.publish()
-			f.exec("UPDATE hidden_speech SET hidden_until=clock_timestamp()+interval '30 days'")
+			f.exec("UPDATE hidden_speech SET hidden_until=clock_timestamp()+interval '60 days'")
 			copies := f.bucket()
 			if len(copies.made) != 1 {
 				t.Fatalf("copies of %d pieces", len(copies.made))
 			}
-			for day := range 29 {
+			for day := range 45 {
 				f.keep()
 				if age := f.one(oldestCopy); age < 0 || age >= 3.1 {
 					t.Fatalf("day %d: the copy is %v days old", day, age)
 				}
 				f.after(oneDay + 10*time.Minute) // The worker looks every ten minutes.
 			}
-			f.after(oneDay)
-			kept := len(copies.renewed)
-			for range 7 {
-				f.keep()
-				f.after(oneDay + 10*time.Minute)
+			if len(copies.renewed) == 0 || len(copies.made) != 1 {
+				t.Fatalf("%d copies made, renewed %d times", len(copies.made), len(copies.renewed))
 			}
-			if age := f.one(oldestCopy); kept == 0 || len(copies.renewed) != kept || age < 7 {
-				t.Fatalf("the wait is over after %d copies: %d more, and the last is %v days old", kept, len(copies.renewed)-kept, age)
-			}
-			if f.nextLook() != -1 {
-				t.Fatal("the worker still looks at a copy whose wait is over")
-			}
-			// The words are not brought back any more, and nothing here erases them.
 			f.allow()
-			if got := f.show(80, 150); got != 0 || f.hidden() != 1 {
-				t.Fatalf("%d shown, %v hidden", got, f.hidden())
-			}
+			f.show(80, 150)
 			f.publish()
 			f.wantTexts(tc.want...)
 		})
@@ -294,15 +282,16 @@ func TestHiddenWordsGoOnlyWithTheAccount(t *testing.T) {
 	}
 }
 
-// An owner with E2EE or cloud sync off has no sound in the bucket, and their words wait without it. A legal hold keeps
-// both.
+// An owner who refuses storage has no sound in the bucket, and their words wait without it. A legal hold keeps both.
+// Which words do not wait then is in TestARefusalErasesWhatWasSurelyDeleted.
 func TestRefusedStorageRemovesTheSoundOfHiddenWords(t *testing.T) {
-	for name, purge := range map[string]bool{"an account that waits for its deletion": false, "E2EE": true, "cloud sync off": true} {
+	for name, purge := range map[string]bool{"an account that waits for its deletion": false, "a change of protection": true, "cloud sync off": true} {
 		t.Run(name, func(t *testing.T) {
 			f := openPhoneFixture(t)
 			f.erase(90, 140)
 			f.send("", 100)
 			f.publish()
+			f.exec("UPDATE hidden_speech SET sure=false")
 			f.after(5 * oneDay)
 			if err := f.privacy.Apply(t.Context(), sessionprivacy.Notice{UID: "owner", Revision: time.Unix(1234, 0),
 				Refused: name != "cloud sync off", PurgeStaging: purge}); err != nil {
@@ -320,8 +309,9 @@ func TestRefusedStorageRemovesTheSoundOfHiddenWords(t *testing.T) {
 						Begin: func(context.Context, string) (bool, func(context.Context) error, error) {
 							return held, func(context.Context) error { return nil }, nil
 						},
-						Verify: sessionPurger{queue: f.gpu.queue, docs: f.db.Store}.verify,
-						Remove: func(_ context.Context, _, key string) error { removed = append(removed, key); return nil }}); err != nil {
+						Verify:   sessionPurger{queue: f.gpu.queue, docs: f.db.Store}.verify,
+						EndToEnd: sessionPurger{queue: f.gpu.queue, docs: f.db.Store}.endToEnd,
+						Remove:   func(_ context.Context, _, key string) error { removed = append(removed, key); return nil }}); err != nil {
 						t.Fatal(err)
 					}
 				}

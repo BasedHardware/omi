@@ -56,6 +56,14 @@ type Eraser struct {
 	// Remove deletes staged objects. A blank chunk key is the owner's whole staging prefix. It stops
 	// with ErrMore once SliceSpent(ctx) and objects are left.
 	Remove func(ctx context.Context, uid, chunk string) error
+	// Opened reports that an operator has opened a deletion behind hidden words, and Show has them shown. The command
+	// may have stopped after it had opened the deletion.
+	Opened func(context.Context, HiddenWords) (bool, error)
+	Show   func(context.Context, HiddenWords) error
+	// EndToEnd reports an owner whose account uses end-to-end encryption. A notice does not say why it refuses.
+	EndToEnd func(ctx context.Context, uid string) (bool, error)
+	// Keep reports an owner whose words no timer may erase. An error keeps them too.
+	Keep func(ctx context.Context, uid string) (bool, error)
 	// Failed observes each failed row, after the row has been backed off.
 	Failed func(error)
 }
@@ -113,6 +121,13 @@ func (w *slice) permit(ctx context.Context, uid string) error {
 	return nil
 }
 
+func (w *slice) endToEnd(ctx context.Context, uid string) (bool, error) {
+	if w.EndToEnd == nil {
+		return false, errors.New("missing account authority")
+	}
+	return w.EndToEnd(ctx, uid)
+}
+
 func (w *slice) remove(ctx context.Context, uid, chunk string) error {
 	err := w.Remove(ctx, uid, chunk)
 	if err == nil || errors.Is(err, ErrMore) {
@@ -140,7 +155,7 @@ func waitReason(err error) WaitReason {
 	switch {
 	case errors.Is(err, errHeld):
 		return WaitHeld
-	case errors.Is(err, errOwnerDeleting):
+	case errors.Is(err, errOwnerDeleting), errors.Is(err, docstore.ErrOwnerDeleting):
 		return WaitOwnerDeleting
 	case errors.Is(err, errRestore):
 		return WaitRestore
