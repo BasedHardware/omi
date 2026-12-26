@@ -1193,17 +1193,23 @@ extension AppDelegate: WCSessionDelegate {
     }
     
     func session(_ session: WCSession, didReceive file: WCSessionFile) {
-        guard file.metadata?["method"] as? String == "watchRecordingFile",
-              let encoded = file.metadata?["recording"] as? Data,
-              let metadata = try? JSONDecoder().decode(WatchRecordingMetadata.self, from: encoded),
-              let owner = UserDefaults.standard.string(forKey: "flutter.uid"), !owner.isEmpty else { return }
-        let configuredDirectory = UserDefaults.standard.string(forKey: "flutter.batchAudioDir") ?? ""
-        let directory = configuredDirectory.isEmpty
-            ? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path : configuredDirectory
+        guard file.metadata?["method"] as? String == "watchRecordingFile" else { return }
+        guard let encoded = file.metadata?["recording"] as? Data,
+              let metadata = try? JSONDecoder().decode(WatchRecordingMetadata.self, from: encoded) else {
+            refuseWatchRecording(file.fileURL.lastPathComponent, .incomplete, session: session)
+            return
+        }
+        guard let owner = UserDefaults.standard.string(forKey: "flutter.uid"), !owner.isEmpty else {
+            refuseWatchRecording(metadata.fileName, .signedOut, session: session)
+            return
+        }
+        let directory = WatchRecordingInbox.directory(
+            configured: UserDefaults.standard.string(forKey: "flutter.batchAudioDir") ?? "",
+            documents: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0])
         do {
             // Must finish synchronously: WCSession removes file.fileURL on return.
             let digest = try WatchRecordingInbox.receive(file.fileURL, metadata: metadata,
-                directory: URL(fileURLWithPath: directory, isDirectory: true), ownerUID: owner)
+                directory: directory, ownerUID: owner)
             session.transferUserInfo(["method": "watchRecordingReceipt", "fileName": metadata.fileName, "digest": digest])
             DispatchQueue.main.async {
                 self.watchRecoveryFlutterAPI?.onBatchRecordingFinalized(fileName: metadata.fileName) { _ in }
@@ -1211,7 +1217,19 @@ extension AppDelegate: WCSessionDelegate {
         } catch {
             // No receipt: the Watch retains its source and retries. Never log audio or account IDs.
             NSLog("[WatchRecovery] File not accepted; retained on Watch")
+            refuseWatchRecording(metadata.fileName, WatchRecordingRefusal(error), session: session)
         }
+    }
+
+    /// Tells the Watch why its file was not taken. Older Watch apps ignore the message. Only the
+    /// newest answer per file stays queued, however often an unreachable Watch retried.
+    private func refuseWatchRecording(_ fileName: String, _ reason: WatchRecordingRefusal, session: WCSession) {
+        for queued in session.outstandingUserInfoTransfers
+        where queued.userInfo["method"] as? String == "watchRecordingRefused"
+            && queued.userInfo["fileName"] as? String == fileName {
+            queued.cancel()
+        }
+        session.transferUserInfo(["method": "watchRecordingRefused", "fileName": fileName, "reason": reason.rawValue])
     }
 
     // Receive a message from watch (foreground/active)

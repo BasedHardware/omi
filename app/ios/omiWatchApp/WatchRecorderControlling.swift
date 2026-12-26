@@ -10,10 +10,12 @@ protocol WatchRecorderControlling: ObservableObject {
 
     func startRecording()
     func stopRecording()
+    func resumeRecoveryTransfers()
     func retryRecoveryTransfers()
 }
 
 extension WatchRecorderControlling {
+    func resumeRecoveryTransfers() {}
     func retryRecoveryTransfers() {}
     var pendingRecoverySegments: Int { 0 }
     var recoveryError: String? { nil }

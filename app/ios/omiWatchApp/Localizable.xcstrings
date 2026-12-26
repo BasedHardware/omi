@@ -197,6 +197,91 @@
           }
         }
       }
+    },
+    "watch.recovery.refused.signedOut" : {
+      "comment" : "Shown on Apple Watch when the iPhone did not take a saved recording. The recording stays on the watch.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Omi on your iPhone and sign in to send saved audio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存した音声を送るには、iPhoneでOmiを開いてサインインしてください。"
+          }
+        }
+      }
+    },
+    "watch.recovery.refused.otherAccount" : {
+      "comment" : "Shown on Apple Watch when the iPhone did not take a saved recording. The recording stays on the watch.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved audio belongs to another Omi account. Sign in to that account on your iPhone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存した音声は別のOmiアカウントのものです。iPhoneでそのアカウントにサインインしてください。"
+          }
+        }
+      }
+    },
+    "watch.recovery.refused.noSpace" : {
+      "comment" : "Shown on Apple Watch when the iPhone did not take a saved recording. The recording stays on the watch.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your iPhone is out of space. Free up space, then tap Retry transfer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhoneの空き容量が不足しています。空き容量を増やしてから、転送を再試行してください。"
+          }
+        }
+      }
+    },
+    "watch.recovery.refused.incomplete" : {
+      "comment" : "Shown on Apple Watch when the iPhone did not take a saved recording. The recording stays on the watch.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your iPhone could not read this recording. It stays saved on your watch."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhoneでこの録音を読み取れませんでした。録音はApple Watchに保存されています。"
+          }
+        }
+      }
+    },
+    "watch.recovery.refused.unavailable" : {
+      "comment" : "Shown on Apple Watch when the iPhone did not take a saved recording. The recording stays on the watch.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your iPhone could not save the audio. Open Omi there, then tap Retry transfer."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhoneに音声を保存できませんでした。iPhoneでOmiを開いてから、転送を再試行してください。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
