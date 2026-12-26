@@ -7,12 +7,17 @@ passes too, but never past the plan's monthly minutes and never as a recording c
   uploads, because an upload is charged as one. Every piece must be finished.
 - A piece is charged to the month ``prepare_accounting`` picks, for old audio the month it was recorded in. Its
   whole length counts here, the charge itself is the speech in it, so the charge is never larger.
-- One recording at a time: the owner row keeps the grant, and the next one is judged only when no piece of the last
-  waits and every upload of it is charged, or a day after its last piece.
+- One recording at a time: the owner row keeps the grant, and the next one is judged when no piece of the last waits.
+- What the uploads of earlier recordings were not charged for yet is taken off the month too (``_uncharged``). That is
+  read from the rows the charge is made from, so it holds for every way a piece is published, held on the way to a
+  card, parked or brought back. Such an upload stays in the grant, and its pieces are published without a judgement.
 - A recording that began to appear is finished: its pieces go before a held or unfinished one that came in front of
   them later, also when other uploads used the minutes meanwhile or the owner left the cohort.
-- A piece in quarantine that can still recover holds its own upload. One that is parked there for good counts with its
-  length, since a new recovery rule or an operator can bring it back. One of another upload is not seen here.
+- A piece in quarantine that can still recover holds its own upload before that begins to appear. One that is parked
+  there counts with its length, since a new recovery rule or an operator can bring it back. One of another upload is
+  not seen here.
+- One whose hold expired is pending again and holds what was captured after it, for a paid owner too, until the nightly
+  redrive or an operator runs it.
 
 What waits behind a recording that does not fit, or is not finished, waits too. Everything runs in merge's commit
 transaction, which also writes the grant. Any doubt refuses.
@@ -49,10 +54,9 @@ RETRY_SECONDS = 60  # The same for a reason that ends by itself.
 OFFERED_SECONDS = 30  # Longer than one visit: a piece of a begun recording that is still here was refused.
 PARKED_SECONDS = 86400  # No piece is longer.
 RECENT_SECONDS = 72 * 3600  # Later, a piece is charged to the month of its recording (``late_period``).
-SETTLED_SECONDS = 86400  # Some uploads end without a charge: they hold the next recording no longer than this.
 _refused: TTLCache = TTLCache(maxsize=10_000, ttl=REFUSED_SECONDS)
 _retry: TTLCache = TTLCache(maxsize=10_000, ttl=RETRY_SECONDS)
-_offered: TTLCache = TTLCache(maxsize=10_000, ttl=SETTLED_SECONDS)
+_offered: TTLCache = TTLCache(maxsize=10_000, ttl=PARKED_SECONDS)
 _refused_lock = Lock()
 
 
@@ -78,9 +82,9 @@ def first_pending(tx, owner: dict, key: str, held) -> dict | None:
 
 
 def _begun(tx, grant: dict, *, ready: bool = False) -> dict | None:
-    """The first piece of the recording being released that still waits; with ``ready``, the first finished one.
+    """The first piece of the grant that still waits; with ``ready``, the first finished one.
 
-    One whose hold expired stays pending but nothing automatic changes it: it does not wait.
+    One in quarantine, or whose hold expired, is not waited for: its minutes are kept.
     """
     for segment in grant['pieces']:
         row = tx.get('jobs', segment)
@@ -111,9 +115,7 @@ def refusal(tx, owner: dict, job: dict, now: float, store) -> str | None:
     owner_id, segment = job.get('owner_id', ''), job['segment_id']
     grant = owner.get(FIELD)
     if grant and _covers(grant, job):
-        released = {**grant['uploads'], job['projection_binding']['content_id']: now}
-        left = [piece for piece in grant['pieces'] if piece != segment]
-        owner[FIELD] = {**grant, 'uploads': released, 'pieces': left}
+        owner[FIELD] = {**grant, 'pieces': [piece for piece in grant['pieces'] if piece != segment]}
         return None
     if not in_rollout_cohort(owner_id, FREE_READY_TEXT_COHORT):
         return 'unpaid'
@@ -122,11 +124,11 @@ def refusal(tx, owner: dict, job: dict, now: float, store) -> str | None:
     if known:
         return known
     client = get_data_plane_firestore_client()
-    if grant and (_begun(tx, grant) or not _charged(client, owner_id, grant, now)):
+    if grant and _begun(tx, grant):
         with _refused_lock:
             _retry[(owner_id, segment)] = 'free_uncharged'
         return 'free_uncharged'
-    reason, granted = _judge(tx, client, job, now, store)
+    reason, granted = _judge(tx, client, job, now, store, grant)
     if granted is None:
         with _refused_lock:
             _refused[(owner_id, segment)] = reason
@@ -135,33 +137,78 @@ def refusal(tx, owner: dict, job: dict, now: float, store) -> str | None:
     return None
 
 
-def _judge(tx, client, job: dict, now: float, store) -> tuple[str, dict | None]:
+def _judge(tx, client, job: dict, now: float, store, last: dict | None) -> tuple[str, dict | None]:
     owner_id = job['owner_id']
     if not _free(client, owner_id, now):
         return 'unpaid', None
     # Parking and its release both write this row. Read before the pending pieces, so none changes sides in between.
     parked = tx.get('allowance_holds', job['owner_key'])
-    rows, siblings, parked_for_good = _recording(tx, job)
+    rows = _recording(tx, job)
     if not rows or (parked and _parked(tx, store, rows)):
         return 'free_unfinished', None
+    uploads = {row['projection_binding']['content_id']: row['projection_binding']['segment_ids'] for row in rows}
+    own, owed, earlier = [], [], {}
+    for content, segments in uploads.items():
+        own += _uncharged(tx, _ledger(client, owner_id, content), segments)
+    for content, segments in (last or {}).get('uploads', {}).items():
+        ledger = _ledger(client, owner_id, content)
+        left = [] if _closed(ledger) else _uncharged(tx, ledger, segments)
+        if left:
+            owed += left
+            earlier[content] = segments
+    if len(owed) > MAX_ROWS:
+        return 'free_unfinished', None
+    limit, before = allocation_limit(FREE_PLAN, 'transcription'), _by_month(tx, owed, now)
+    if limit is None:
+        return 'free_minutes', None
+    for month, seconds in _by_month(tx, own, now).items():
+        room = limit - _used(client, owner_id, month)  # Read after the upload records: a charge is in both or in this.
+        if seconds > room:
+            return 'free_minutes', None
+        if seconds + before.get(month, 0.0) > room:
+            return 'free_uncharged', None
+    coming = [row for row, _ in (*own, *owed) if row['state'] != 'committed' and row['segment_id'] != job['segment_id']]
+    coming.sort(key=lambda row: (row['capture_at'], row['segment_id']))
+    return '', {'at': now, 'uploads': earlier | uploads, 'pieces': [row['segment_id'] for row in coming]}
+
+
+def _uncharged(tx, ledger: dict, segments: list[str]) -> list[tuple[dict, float]]:
+    """The pieces of an upload that its charge does not include yet, each with the most it can add.
+
+    A partial charge is the speech of every piece whose text is on a card at that moment. While those have more speech
+    than was charged, another charge comes and all of them count.
+    """
+    written, coming, erased = [], [], False
+    for segment in segments:
+        row = tx.get('jobs', segment)
+        entry = {} if row.get('merge_pending') else tx.get('results', segment)
+        if entry.get('projection_state') == 'erased':
+            erased = True
+        elif _measured(row):
+            receipt = entry.get('projection') or {}
+            if receipt.get('state') == 'ready':
+                written.append((row, receipt.get('speech_seconds') or 0.0))
+            else:
+                coming.append((row, row['duration_seconds']))
+    charged = ledger.get('usage_committed_seconds') or 0.0 if ledger.get('status') == BATCH_PARTIAL_STATUS else 0.0
+    if erased or sum(speech for _, speech in written) > charged + 1e-6:
+        coming += written
+    return coming
+
+
+def _closed(ledger: dict) -> bool:
+    """Whether an upload is charged for good or never: its conversation was deleted, or its record has expired."""
+    reason = (ledger.get('result') or {}).get('reason_code')
+    return not ledger or ledger.get('status') == 'completed' or reason == 'source_deleted'
+
+
+def _by_month(tx, pieces: list[tuple[dict, float]], now: float) -> dict[str, float]:
     needed: dict[str, float] = {}
-    uploads = {row['projection_binding']['content_id'] for row in rows}
-    for row in (*rows, *siblings, *parked_for_good):
+    for row, seconds in pieces:
         intake = tx.get('intakes', row['projection_binding']['job_id'])
         for month in _months(row, intake, now):
-            needed[month] = needed.get(month, 0.0) + row['duration_seconds']
-    if len(needed) == 1:  # An upload is charged for all its speech less what it was charged before.
-        paid = _paid(client, owner_id, siblings)
-        needed = {month: seconds - paid for month, seconds in needed.items()}
-    limit = allocation_limit(FREE_PLAN, 'transcription')
-    if limit is None or any(_used(client, owner_id, month) + seconds > limit for month, seconds in needed.items()):
-        return 'free_minutes', None
-    left = sorted((*rows[1:], *parked_for_good), key=lambda row: (row['capture_at'], row['segment_id']))
-    return '', {
-        'at': now,
-        'uploads': dict.fromkeys(uploads, now),  # When a piece of each was released last.
-        'pieces': [row['segment_id'] for row in left],
-    }
+            needed[month] = needed.get(month, 0.0) + seconds
+    return needed
 
 
 def _covers(grant: dict, job: dict) -> bool:
@@ -192,30 +239,28 @@ def _free(client, owner_id: str, now: float) -> bool:
         return False
 
 
-def _recording(tx, job: dict) -> tuple[list[dict], list[dict], list[dict]]:
-    """The pending pieces of the recording, then those of its uploads that are published, then those parked for good.
+def _recording(tx, job: dict) -> list[dict]:
+    """The pending pieces of the recording; none when one is unfinished or there are more than ``MAX_ROWS``.
 
-    No pieces when one is unfinished or there are more than ``MAX_ROWS``. The candidate is the owner's earliest
-    pending piece: merge asks the release for nothing behind an unfinished one.
+    The candidate is the owner's earliest pending piece: merge asks the release for nothing behind an unfinished one.
     """
-    rows, siblings, parked = [], [], []
+    rows: list[dict] = []
     wanted: set[str] = set()  # Pieces of the same uploads that were not met yet.
     end, cursor, gap = 0.0, None, boundary_seconds(cohesion=True)[0]
     while len(rows) < MAX_ROWS:
         page = tx.pending_page(job['owner_key'], PAGE_ROWS, after=cursor)
         for row in page:
-            if rows and row['capture_at'] - end > gap and not _waiting(tx, wanted, siblings, parked):
-                return rows, siblings, parked
+            if rows and row['capture_at'] - end > gap and not _waiting(tx, wanted, rows):
+                return rows
             if not _usable(row) or (not rows and row['segment_id'] != job['segment_id']):
-                return [], [], []
+                return []
             rows.append(row)
             wanted |= set(row['projection_binding']['segment_ids'])
-            wanted -= {piece['segment_id'] for piece in (*rows, *siblings, *parked)}
             end = max(end, row['capture_at'] + row['duration_seconds'])
         if len(page) < PAGE_ROWS:
-            return (rows, siblings, parked) if not _waiting(tx, wanted, siblings, parked) else ([], [], [])
+            return [] if _waiting(tx, wanted, rows) else rows
         cursor = (rows[-1]['capture_at'], rows[-1]['segment_id'])
-    return [], [], []
+    return []
 
 
 def _usable(row: dict) -> bool:
@@ -228,25 +273,19 @@ def _measured(row: dict) -> bool:
     return known and bool(row.get('projection_binding'))
 
 
-def _waiting(tx, wanted: set[str], siblings: list[dict], parked: list[dict]) -> bool:
+def _waiting(tx, wanted: set[str], rows: list[dict]) -> bool:
     """Whether a sibling can still come, by the rule that lets ``prepare_accounting`` charge the upload without it.
 
-    One with a published result joins ``siblings``, one that nothing automatic changes now joins ``parked``. Pieces
-    parked for the allowance or still in recovery are not ``merge_pending``, but they come back.
+    Pieces parked for the allowance or still in recovery are not ``merge_pending``, but they come back.
     """
-    waiting = False
+    wanted -= {row['segment_id'] for row in rows}
     for segment in sorted(wanted):
-        row, entry = tx.get('jobs', segment), tx.get('results', segment)
-        for_good = not entry and held_without_recovery(row) and _measured(row)
-        if row.get('merge_pending') or not (entry or for_good):
-            waiting = True
-            continue
+        row = tx.get('jobs', segment)
+        parked = held_without_recovery(row) and _measured(row)
+        if row.get('merge_pending') or not (parked or tx.get('results', segment)):
+            return True
         wanted.discard(segment)
-        if for_good:
-            parked.append(row)
-        elif row and entry.get('projection_state') != 'erased':
-            siblings.append(row)
-    return waiting
+    return False
 
 
 def _parked(tx, store, rows: list[dict]) -> bool:
@@ -288,39 +327,3 @@ def _used(client, owner_id: str, month: str) -> float:
 
 def _ledger(client, owner_id: str, content: str) -> dict:
     return sync_content_document(client, owner_id, content).get().to_dict() or {}
-
-
-def _paid(client, owner_id: str, siblings: list[dict]) -> float:
-    """Seconds that uploads were charged for already, never more than their published pieces are long."""
-    published: dict[str, float] = {}
-    for row in siblings:
-        content = row['projection_binding']['content_id']
-        published[content] = published.get(content, 0.0) + row['duration_seconds']
-    paid = 0.0
-    for content, seconds in published.items():
-        ledger = _ledger(client, owner_id, content)
-        if ledger.get('status') == BATCH_PARTIAL_STATUS:
-            paid += min(seconds, ledger.get('usage_committed_seconds') or 0)
-    return paid
-
-
-def _charged(client, owner_id: str, grant: dict, now: float) -> bool:
-    """Whether every upload of the last recording was charged after its last piece, or will not be charged.
-
-    A partial cannot close while one of its pieces is ready but not published, so a later charge includes them. An
-    upload whose conversation was deleted, or whose record has expired, is not charged. One that ends without a
-    charge and without a trace of it is waited for ``SETTLED_SECONDS``.
-    """
-    if now - max(grant['uploads'].values()) > SETTLED_SECONDS:
-        return True
-    for content, released in grant['uploads'].items():
-        ledger = _ledger(client, owner_id, content)
-        at = ledger.get('usage_committed_at')
-        if (
-            ledger
-            and ledger.get('status') != 'completed'
-            and (ledger.get('result') or {}).get('reason_code') != 'source_deleted'
-            and not (isinstance(at, datetime) and at.timestamp() >= released)
-        ):
-            return False
-    return True

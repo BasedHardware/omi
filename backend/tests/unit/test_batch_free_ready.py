@@ -29,6 +29,15 @@ DEC = at('2026-12-10T12:00')
 PARKED = {'state': 'allowance_held', 'merge_pending': False}
 LANGUAGE_PARKED = {'state': 'quarantine_parked', 'merge_pending': False, 'recovery_state': 'parked'}
 SETTLED = {'state': 'quarantined', 'merge_pending': False, 'recovery_state': 'failed_held'}
+RECOVERING = {'state': 'quarantined', 'merge_pending': False, 'recovery_state': 'running'}
+DEAD = {'state': 'dead', 'merge_pending': False}
+EXPIRED = {
+    'state': 'dead',
+    'merge_pending': True,
+    'recovery_state': 'failed_held',
+    'dead_letter_reason': 'held_expired',
+}
+ROUTES = ['provider', 'parakeet']  # Only a piece of our own recogniser can be parked, and it is not a held one.
 
 
 class World:
@@ -67,7 +76,9 @@ class World:
             ('b', {'transcription_seconds': seconds / 2}),
         ]
 
-    def piece(self, name, capture, minutes, *, upload='u1', siblings=None, state='result_ready', **extra):
+    def piece(
+        self, name, capture, minutes, *, upload='u1', siblings=None, state='result_ready', route='provider', **extra
+    ):
         row = dict(
             segment_id=name,
             owner_id=OWNER,
@@ -80,7 +91,7 @@ class World:
             state=state,
             ready_at=capture + 900,
             fresh_capture=False,
-            stt_route={'stt_route': 'provider'},
+            stt_route={'stt_route': route},
             result={},
             projection_binding={
                 'content_id': upload,
@@ -133,6 +144,21 @@ class World:
         self.open()
         assert self.visit() == names[0]
 
+    def write(self, name, speech=None):
+        """The text of a published piece is on a card."""
+        row = self.store.rows['jobs', name]
+        seconds = row['duration_seconds'] if speech is None else speech * MINUTE
+        self.store.rows['results', name]['projection'] = {'state': 'ready', 'speech_seconds': seconds}
+        return seconds
+
+    def charge(self, upload, used, *, status='partial'):
+        """Every published piece of the upload is on a card and charged, and the month shows these minutes."""
+        free_ready._refused.clear()
+        names = [key for table, key in self.store.rows if table == 'results']
+        own = [n for n in names if self.store.rows['jobs', n]['projection_binding']['content_id'] == upload]
+        self.ledgers[upload] = {'status': status, 'usage_committed_seconds': sum(map(self.write, own))}
+        self.used['2026-12'] = used
+
     def refusal(self):
         return self.refused.labels.call_args.args[0]
 
@@ -171,7 +197,7 @@ def test_a_recording_that_fits_is_released_whole_and_marked_old(world):
     assert world.drain() == ['a', 'b']
     assert all(world.store.rows['results', name]['backlog_release'] is True for name in ('a', 'b'))
     grant = world.store.rows['owners', owner_key(OWNER)]['free_ready']
-    assert grant['uploads'] == {'u1': pytest.approx(NOW, abs=1)} and grant['pieces'] == []
+    assert grant['uploads'] == {'u1': ['a', 'b']} and grant['pieces'] == []
 
 
 def test_a_recording_that_does_not_fit_shows_nothing(world):
@@ -190,29 +216,28 @@ def test_a_long_pause_ends_the_recording(world):
     assert world.refusal() == 'free_uncharged'
 
 
-def test_the_next_recording_waits_for_the_charge_of_the_last(world, monkeypatch):
+def test_the_next_recording_does_not_take_the_minutes_the_last_still_has_to_pay(world):
     world.piece('a', DEC, 100)
     world.piece('b', DEC + 5 * 3600, 150, upload='u2')
     world.used['2026-12'] = 60
     assert world.drain() == ['a']
     # The charge is not there yet: both would fit the 240 minutes the counter still shows.
+    free_ready._refused.clear()
     assert world.drain() == [] and world.refusal() == 'free_uncharged'
-    world.ledgers['u1'] = {'status': 'partial', 'usage_committed_at': datetime.fromtimestamp(NOW - 1, timezone.utc)}
-    assert world.drain() == [], 'a charge from before the grant does not include it'
-    world.ledgers['u1'] = {'status': 'completed'}
-    world.used['2026-12'] = 160
+    world.write('a', 91)
+    world.ledgers['u1'] = {'status': 'partial', 'usage_committed_seconds': 90 * MINUTE}
+    free_ready._refused.clear()
+    assert world.drain() == [], 'a charge without all of its speech is followed by another'
+    world.charge('u1', 151)
     assert world.drain() == [] and world.refusal() == 'free_minutes'
-    world.later(monkeypatch)
-    world.used['2026-12'] = 150
+    world.charge('u1', 150)
     assert world.drain() == ['b']
 
 
-def test_a_later_partial_charge_also_ends_the_wait(world):
-    world.piece('a', DEC, 10)
-    world.piece('b', DEC + 5 * 3600, 10, upload='u2')
-    assert world.drain() == ['a']
-    world.ledgers['u1'] = {'status': 'partial', 'usage_committed_at': datetime.fromtimestamp(NOW + 3600, timezone.utc)}
-    assert world.drain() == ['b']
+def test_recordings_that_fit_together_do_not_wait_for_a_charge(world):
+    for index, minutes in enumerate((100, 100, 90, 11)):
+        world.piece(f'p{index}', DEC + index * 5 * 3600, minutes, upload=f'u{index}')
+    assert world.drain() == ['p0', 'p1', 'p2'] and world.refusal() == 'free_uncharged'
 
 
 def test_running_again_releases_nothing_twice(world):
@@ -272,13 +297,12 @@ def test_an_unfinished_piece_holds_its_recording(world, state):
     assert world.drain() == [] and world.refusal() == 'free_unfinished'
 
 
-@pytest.mark.parametrize('back', [PARKED, {**SETTLED, 'recovery_state': 'held'}])
+@pytest.mark.parametrize('back', [PARKED, {**SETTLED, 'recovery_state': 'held'}, EXPIRED])
 def test_a_piece_that_can_still_come_back_holds_its_upload(world, back):
-    """It is not pending, and it would later appear past the limit because the grant covers it."""
     names = ['a', 'q', 'b']
     world.piece('a', DEC, 100, siblings=names)
-    world.piece('q', DEC + 100 * MINUTE, 150, siblings=names)
-    world.piece('b', DEC + 250 * MINUTE, 100, siblings=names)
+    world.piece('b', DEC + 100 * MINUTE, 100, siblings=names)
+    world.piece('q', DEC + 9 * 3600, 150, siblings=names)
     world.store.rows['jobs', 'q'].update(back)
     world.used['2026-12'] = 100
     assert world.drain() == [] and world.refusal() == 'free_unfinished'
@@ -310,15 +334,18 @@ def test_an_upload_is_judged_as_a_whole(world):
     assert world.drain() == [] and world.refusal() == 'free_minutes'
 
 
-def test_a_published_piece_of_the_upload_that_is_not_charged_counts(world):
-    world.piece('a', DEC, 100, siblings=['a', 'done', 'dead'])
-    world.piece('done', DEC - 5 * 3600, 150, siblings=['a', 'done', 'dead'])
-    world.piece('dead', DEC - 9 * 3600, 150, siblings=['a', 'done', 'dead'])
+@pytest.mark.parametrize(('used', 'released'), [(50, ['a']), (51, [])])
+def test_a_published_piece_of_the_upload_that_is_not_charged_counts_with_its_speech(world, used, released):
+    names = ['a', 'done', 'dead']
+    world.piece('a', DEC, 100, siblings=names)
+    world.piece('done', DEC - 5 * 3600, 150, siblings=names)
+    world.piece('dead', DEC - 9 * 3600, 30, siblings=names)
     world.store.rows['jobs', 'done']['merge_pending'] = False
     world.store.rows['jobs', 'dead'].update(SETTLED)
-    world.put('results', 'done', {'projection_state': 'ready'})
-    world.used['2026-12'] = 51
-    assert world.drain() == [] and world.refusal() == 'free_minutes'
+    world.put('results', 'done', {})
+    world.write('done', 120)
+    world.used['2026-12'] = used
+    assert world.drain() == released
 
 
 @pytest.mark.parametrize(
@@ -363,13 +390,10 @@ def test_a_piece_that_comes_in_front_later_does_not_stop_a_begun_recording(world
     world.piece('b', DEC + 11 * MINUTE, 10, siblings=['a', 'b'])
     world.open()
     assert OrderedMerge(world.store, catch_up_depth=0).commit_next(OWNER, world.now)['segment_id'] == 'a'
-    # Both before and inside the recording. A ready one is held too: it has no grant and the last is not charged.
+    # Both before and inside the recording. A ready one is held too: it has no grant.
     world.piece('early', DEC - 3600, 10, upload='u0', state=state)
     world.piece('inside', DEC + 5 * MINUTE, 1, upload='u3', state=state)
-    assert world.drain() == ['b']
-    assert world.drain() == []
-    world.ledgers['u1'] = {'status': 'completed'}
-    assert world.drain() == (['early'] if state == 'result_ready' else [])
+    assert world.drain() == (['b', 'early', 'inside'] if state == 'result_ready' else ['b'])
 
 
 @pytest.mark.parametrize('stop', ['list', 'budget', 'projection', 'privacy', 'meter'])
@@ -404,25 +428,23 @@ def test_a_begun_recording_that_is_refused_shares_the_visits_with_what_is_in_fro
     assert [world.visit() for _ in range(4)] == [None, None, 'b', None]
 
 
-@pytest.mark.parametrize('ledger', [None, {}])
-def test_a_begun_recording_is_never_given_up_for_the_next(world, monkeypatch, ledger):
-    """The release stood still for days, or the record of the upload expired: the next would take over the grant."""
+def test_a_begun_recording_is_never_given_up_for_the_next(world, monkeypatch):
+    """The release stood still for days."""
     world.begin('a', 'b')
     world.piece('early', DEC - 3600, 10, upload='u0')
-    if ledger is not None:
-        world.ledgers['u1'] = ledger
-    world.later(monkeypatch, 3 * free_ready.SETTLED_SECONDS)
+    world.later(monkeypatch, 3 * 86400)
     free_ready._retry[owner_key(OWNER), world.store.rows['owners', owner_key(OWNER)]['free_ready']['at']] = 'refused'
     world.open()
     assert [world.visit() for _ in range(4)] == [None, None, None, 'b'] and world.refusal() == 'free_uncharged'
 
 
+@pytest.mark.parametrize('route', ROUTES)
 @pytest.mark.parametrize('capture', [-20, 5, 30])
-def test_a_parked_piece_that_returns_is_finished_with_its_recording(world, capture):
+def test_a_parked_piece_that_returns_is_finished_with_its_recording(world, capture, route):
     names = ['a', 'b', 'q']
     world.piece('a', DEC, 10, siblings=names)
     world.piece('b', DEC + 11 * MINUTE, 10, siblings=names)
-    world.piece('q', DEC + capture * MINUTE, 5, siblings=names)
+    world.piece('q', DEC + capture * MINUTE, 5, siblings=names, route=route)
     parked = deepcopy(world.store.rows['jobs', 'q'])
     world.store.rows['jobs', 'q'].update(LANGUAGE_PARKED)
     world.used['2026-12'] = 275
@@ -432,29 +454,157 @@ def test_a_parked_piece_that_returns_is_finished_with_its_recording(world, captu
     world.used['2026-12'] = 300
     assert world.drain() == ['b']
     world.piece('early', DEC - 3600, 10, upload='u0')
-    charge = {'status': 'partial', 'usage_committed_at': datetime.fromtimestamp(NOW + 60, timezone.utc)}
-    world.ledgers['u1'] = charge
-    world.used['2026-12'] = 0
-    free_ready._refused.clear()
-    assert world.drain() == [] and world.refusal() == 'free_uncharged'
+    world.charge('u1', 0)
+    assert world.drain() == [] and world.refusal() == 'free_uncharged', 'one recording at a time'
     world.store.rows['jobs', 'q']['state'] = 'result_ready'
-    world.now += 3600
+    world.used['2026-12'] = 286
     free_ready._refused.clear()
     assert world.drain() == ['q'] and world.refusal() == 'free_uncharged', 'the charge does not include it yet'
-    world.ledgers['u1'] = {**charge, 'usage_committed_at': datetime.fromtimestamp(world.now + 1, timezone.utc)}
+    world.charge('u1', 290)
     assert world.drain() == ['early']
 
 
-def test_a_parked_piece_whose_hold_expired_does_not_hold_the_next_recording(world):
+@pytest.mark.parametrize('route', ROUTES)
+@pytest.mark.parametrize('upload', ['u1', 'u9'])
+def test_a_piece_back_from_quarantine_never_takes_the_next_recording_past_the_month(world, route, upload):
+    """140 minutes used, 60 of the returned piece and 160 of the next recording would be 360 of 300."""
+    names = ['a', 'q'] if upload == 'u1' else None
+    world.piece('a', DEC, 40, siblings=names)
+    world.piece('q', DEC + 40 * MINUTE, 60, siblings=names, upload=upload, route=route)
+    world.piece('next', DEC + 5 * 3600, 160, upload='u2')
+    returned = deepcopy(world.store.rows['jobs', 'q'])
+    world.used['2026-12'] = 100
+    if upload == 'u1':
+        world.store.rows['jobs', 'q'].update(LANGUAGE_PARKED)
+        assert world.drain() == ['a']
+        world.charge('u1', 140)
+        assert world.drain() == [] and world.refusal() == 'free_uncharged', 'it is still parked, its minutes are kept'
+        world.store.rows['jobs', 'q'] = returned
+    assert world.drain() == (['q'] if upload == 'u1' else ['a', 'q'])
+    free_ready._refused.clear()
+    assert world.drain() == [] and world.refusal() == 'free_uncharged', 'the counter does not show it yet'
+    world.charge('u9', 0)
+    world.charge('u1', 200)
+    assert world.drain() == [] and world.refusal() == 'free_minutes'
+    world.charge('u1', 140)  # There was no speech in it: now the next one fits.
+    assert world.drain() == ['next']
+
+
+@pytest.mark.parametrize('route', ROUTES)
+@pytest.mark.parametrize('state', [LANGUAGE_PARKED, RECOVERING, SETTLED, PARKED, DEAD])
+def test_a_piece_that_may_still_come_back_keeps_its_minutes_and_its_place(world, route, state):
+    world.piece('a', DEC, 10, siblings=['a', 'q'])
+    world.piece('q', DEC + 11 * MINUTE, 60, siblings=['a', 'q'], route=route)
+    world.piece('next', DEC + 5 * 3600, 100, upload='u2', siblings=['next', 'rest'])
+    world.piece('rest', DEC + 7 * 3600, 20, upload='u2', siblings=['next', 'rest'])
+    world.piece('third', DEC + 12 * 3600, 100, upload='u3')
+    returned = deepcopy(world.store.rows['jobs', 'q'])
+    world.store.rows['jobs', 'q'].update(LANGUAGE_PARKED)
+    world.used['2026-12'] = 230
+    assert world.drain() == ['a']
+    world.store.rows['jobs', 'q'] = {**returned, **state}
+    world.charge('u1', 121)
+    assert world.drain() == [] and world.refusal() == 'free_uncharged'
+    world.charge('u1', 120)
+    assert world.drain() == ['next', 'rest']
+    world.charge('u2', 141)
+    assert world.drain() == [] and world.refusal() == 'free_uncharged', 'kept for every later recording'
+    # It finishes the first recording, whatever the month shows, and the third waits for its charge.
+    world.store.rows['jobs', 'q'] = returned
+    world.used['2026-12'] = 300
+    assert world.drain() == ['q']
+    world.used['2026-12'] = 141
+    free_ready._refused.clear()
+    assert world.drain() == [] and world.refusal() == 'free_uncharged'
+    world.charge('u1', 200)
+    assert world.drain() == ['third']
+    grant = world.store.rows['owners', owner_key(OWNER)]['free_ready']
+    assert grant['pieces'] == [] and grant['uploads'] == {'u3': ['third']}
+
+
+ON_A_CARD = {'projection_state': 'ready', 'projection': {'state': 'ready', 'speech_seconds': 60 * MINUTE}}
+
+
+@pytest.mark.parametrize(
+    ('row', 'result', 'ledger', 'kept'),
+    [
+        ({}, {'projection_state': 'pending'}, {}, 60),
+        # Held on the way to a card: the partial charge leaves it out, a later release brings it in.
+        ({'recovery_state': 'held'}, {'projection': {'state': 'quarantined'}}, {}, 60),
+        ({}, ON_A_CARD, {}, 70),  # Written after that charge: the whole upload counts until the next.
+        # The alias of another upload whose own sound is recognised after all (``source_fallback``).
+        ({'state': 'provider_pending', 'merge_pending': True}, None, {}, 60),
+        ({}, ON_A_CARD, {'usage_committed_seconds': 70 * MINUTE}, 0),
+        ({}, ON_A_CARD, {'status': 'completed'}, 0),
+        ({}, ON_A_CARD, {'result': {'reason_code': 'source_deleted'}}, 0),
+        ({}, ON_A_CARD, None, 0),  # The record of an upload expires after 45 days, and nothing is charged without.
+        ({}, {'projection_state': 'erased'}, {}, 10),  # What was charged is not told apart then: until it completes.
+        (None, None, {}, 0),
+    ],
+)
+def test_a_published_piece_keeps_its_minutes_until_the_charge_includes_it(world, row, result, ledger, kept):
+    """However it was published: only the rows ``prepare_accounting`` charges from are read."""
+    world.piece('a', DEC, 10, siblings=['a', 'q'])
+    world.piece('q', DEC + 11 * MINUTE, 60, siblings=['a', 'q'])
+    assert world.drain() == ['a', 'q']
+    world.piece('early', DEC - 5 * 3600, 100, upload='u0')
+    world.charge('u1', 201 - kept)
+    charged = {**world.ledgers['u1'], 'usage_committed_seconds': 10 * MINUTE}
+    world.ledgers['u1'] = {} if ledger is None else charged | ledger
+    if row is None:
+        del world.store.rows['jobs', 'q']
+    else:
+        world.store.rows['jobs', 'q'].update(row)
+    del world.store.rows['results', 'q']
+    if result is not None:
+        world.put('results', 'q', result)
+    assert world.drain() == [] and world.refusal() == ('free_uncharged' if kept else 'free_minutes')
+    world.used['2026-12'] = 200 - kept
+    free_ready._refused.clear()
+    assert world.drain() == ['early']
+
+
+def test_an_erased_piece_does_not_hide_one_that_is_not_charged(world):
+    world.piece('a', DEC, 60, siblings=['a', 'q'])
+    world.piece('q', DEC + 61 * MINUTE, 50, siblings=['a', 'q'])
+    assert world.drain() == ['a', 'q']
+    world.write('q')
+    world.store.rows['results', 'a']['projection_state'] = 'erased'
+    world.ledgers['u1'] = {'status': 'partial', 'usage_committed_seconds': 60 * MINUTE}
+    world.used['2026-12'] = 151
+    world.piece('early', DEC - 5 * 3600, 100, upload='u0')
+    assert world.drain() == [] and world.refusal() == 'free_uncharged'
+
+
+def test_too_many_pieces_that_may_come_back_hold_the_next_recording(world):
+    lost = [f'q{index}' for index in range(free_ready.MAX_ROWS + 1)]
+    for name in lost:
+        world.piece(name, DEC, 0.1, siblings=lost)
+        world.store.rows['jobs', name].update(LANGUAGE_PARKED)
+    world.piece('next', DEC + 5 * 3600, 10, upload='u2')
+    world.put('owners', owner_key(OWNER), {'free_ready': {'at': NOW - 60, 'uploads': {'u1': lost}, 'pieces': lost}})
+    assert world.drain() == [] and world.refusal() == 'free_unfinished'
+    del world.store.rows['jobs', 'q0']  # Erased by its owner.
+    free_ready._refused.clear()
+    assert world.drain() == ['next']
+
+
+@pytest.mark.parametrize(('capture', 'released'), [(-3600, ['next']), (5 * 3600, [])])
+def test_a_parked_piece_whose_hold_expired_holds_only_what_comes_after_it(world, capture, released):
+    """It is pending again and stands in front of later pieces, of a paid owner too, until the nightly redrive."""
     world.piece('a', DEC, 10, siblings=['a', 'q'])
     world.piece('q', DEC + 11 * MINUTE, 10, siblings=['a', 'q'])
+    ready = deepcopy(world.store.rows['jobs', 'q'])
     world.store.rows['jobs', 'q'].update(LANGUAGE_PARKED)
     assert world.drain() == ['a']
-    # The expiry makes it pending again, though only an operator can run it.
-    world.store.rows['jobs', 'q'].update(state='dead', dead_letter_reason='held_expired', merge_pending=True)
-    world.piece('early', DEC - 3600, 10, upload='u0')
-    world.ledgers['u1'] = {'status': 'partial', 'usage_committed_at': datetime.fromtimestamp(NOW + 60, timezone.utc)}
-    assert world.drain() == ['early']
+    world.store.rows['jobs', 'q'].update(EXPIRED)
+    world.piece('next', DEC + capture, 10, upload='u0')
+    world.charge('u1', 281)
+    assert world.drain() == [], 'its minutes are kept'
+    world.charge('u1', 280)
+    assert world.drain() == released
+    world.store.rows['jobs', 'q'] = ready
+    assert world.drain() == (['q'] if released else ['q', 'next'])
 
 
 def test_a_parked_piece_that_returns_does_not_block_the_rest_of_a_record_unit(world):
@@ -498,43 +648,13 @@ def test_a_begun_recording_is_finished_after_the_cohort_or_the_minutes_end(world
     assert world.drain() == [] and world.refusal() == 'unpaid'
 
 
-@pytest.mark.parametrize(
-    'ledger',
-    [
-        {},  # The record of an upload expires after 45 days.
-        {'status': 'partial', 'result': {'reason_code': 'source_deleted'}},
-    ],
-)
-def test_an_upload_that_is_never_charged_does_not_hold_the_next_recording(world, ledger):
-    world.piece('a', DEC, 10)
-    world.piece('b', DEC + 5 * 3600, 10, upload='u2')
-    world.ledgers['u1'] = ledger
-    assert world.drain() == ['a', 'b']
-
-
-def test_the_wait_for_a_charge_ends_a_day_after_the_last_piece(world, monkeypatch):
-    world.piece('a', DEC, 10, siblings=['a', 'b'])
-    world.piece('b', DEC + 11 * MINUTE, 10, siblings=['a', 'b'])
-    world.piece('c', DEC + 5 * 3600, 10, upload='u2')
-    world.open()
-    assert OrderedMerge(world.store, catch_up_depth=0).commit_next(OWNER, world.now)['segment_id'] == 'a'
-    world.later(monkeypatch, free_ready.SETTLED_SECONDS - 60)
-    assert world.drain() == ['b'] and world.refusal() == 'free_uncharged'
-    world.later(monkeypatch, free_ready.SETTLED_SECONDS - 60)
-    assert world.drain() == []
-    world.later(monkeypatch, 61)
-    assert world.drain() == ['c']
-
-
 @pytest.mark.parametrize(('used', 'released'), [(200, ['a']), (201, [])])
 def test_what_an_upload_was_charged_before_is_not_counted_again(world, used, released):
     world.piece('a', DEC, 100, siblings=['a', 'done'])
     world.piece('done', DEC - 5 * 3600, 50, siblings=['a', 'done'])
     world.store.rows['jobs', 'done']['merge_pending'] = False
-    world.put('results', 'done', {'projection_state': 'ready'})
-    # More than the published piece is long: only its own length is taken off.
-    world.ledgers['u1'] = {'status': 'partial', 'usage_committed_seconds': 90 * MINUTE}
-    world.used['2026-12'] = used
+    world.put('results', 'done', {})
+    world.charge('u1', used)
     assert world.drain() == released
 
 
