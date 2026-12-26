@@ -267,7 +267,7 @@ def get_popular_apps_db() -> List[Dict[str, Any]]:
 
 
 def is_listable_popular_app(app: Dict[str, Any]) -> bool:
-    return not (app.get('private') or app.get('disabled'))
+    return app.get('private') is False and not app.get('disabled')
 
 
 def set_app_popular_db(app_id: str, popular: bool) -> None:
@@ -339,11 +339,35 @@ def search_apps_db(
     return apps
 
 
+def _tester_allowed_app_ids_db(uid: str) -> set[str]:
+    if not uid:
+        return set()
+    doc = db.collection(testers_collection).document(uid).get()
+    if not doc.exists:
+        return set()
+    apps = _typed_doc(doc).get('apps')
+    if not isinstance(apps, (list, tuple, set, frozenset)):
+        return set()
+    return {app_id for app_id in apps if isinstance(app_id, str) and app_id}
+
+
 def viewer_projections(apps: list[dict[str, Any]], uid: str) -> list[dict[str, Any]]:
-    preview_all = any(
-        a.get('uid') != uid and (a.get('has_draft') or a.get('private') or not a.get('approved')) for a in apps
-    ) and is_tester_db(uid)
-    return [view for app in apps if (view := resolve_marketplace_app(app, preview_all or app.get('uid') == uid))]
+    has_other_restricted = any(
+        a.get('uid') != uid
+        and (a.get('has_draft') or a.get('private') is not False or not bool(a.get('approved', False)))
+        for a in apps
+    )
+    allowed_tester_apps = _tester_allowed_app_ids_db(uid) if (uid and has_other_restricted) else set()
+    return [
+        view
+        for app in apps
+        if (
+            view := resolve_marketplace_app(
+                app,
+                bool(uid and (app.get('uid') == uid or app.get('id') in allowed_tester_apps)),
+            )
+        )
+    ]
 
 
 # This returns public unapproved apps for a user
@@ -727,10 +751,13 @@ def remove_tester_db(uid: str) -> None:
 
 
 def can_tester_access_app_db(app_id: str, uid: str) -> bool:
+    if not app_id or not uid:
+        return False
     app_ref = db.collection(testers_collection).document(uid)
     doc = app_ref.get()
     if doc.exists:
-        return app_id in _typed_doc(doc).get('apps', [])
+        apps = _typed_doc(doc).get('apps')
+        return isinstance(apps, (list, tuple, set, frozenset)) and app_id in apps
     return False
 
 

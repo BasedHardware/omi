@@ -25,6 +25,8 @@ APP = {
     'author': 'Test Author',
     'description': 'An invented app',
     'image': '/invented.png',
+    'private': False,
+    'approved': True,
     'capabilities': ['external_integration'],
     'external_integration': {'app_home_url': 'https://app.example.test/home'},
 }

@@ -317,6 +317,8 @@ def is_tester(uid: str) -> bool:
 
 
 def can_tester_access_app(uid: str, app_id: str) -> bool:
+    if not uid or not app_id:
+        return False
     return can_tester_access_app_db(app_id, uid)
 
 
@@ -584,8 +586,20 @@ def marketplace_record_for_viewer(app: dict, uid: str | None) -> dict | None:
     owner = app.get('uid')
     if is_app_creator_deletion_blocked(app, fresh=True):
         return None
-    restricted = app.get('private') or app.get('approved') is not True or app.get('has_draft')
-    preview = bool(uid and (owner == uid or (restricted and is_tester(uid))))
+    is_private = app.get('private') is not False
+    is_approved = bool(app.get('approved', False)) and app.get('approved') is True
+    restricted = is_private or not is_approved or bool(app.get('has_draft'))
+    is_owner = bool(uid and owner == uid)
+    app_id = app.get('id')
+    is_allowed_tester = bool(
+        restricted
+        and uid
+        and not is_owner
+        and isinstance(app_id, str)
+        and app_id
+        and can_tester_access_app(uid, app_id)
+    )
+    preview = is_owner or is_allowed_tester
     return resolve_marketplace_app(app, preview)
 
 
@@ -700,7 +714,12 @@ def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
         return None
     hidden: Dict[str, Any] = dict.fromkeys(_UNREAD_APP_FIELDS)
     if app.uid != uid:
-        if app.private or not app.approved:
+        if (
+            record.get('private') is not False
+            or not bool(record.get('approved', False))
+            or app.private
+            or not app.approved
+        ):
             return None
         app = _without_server_details(app)
         hidden['memory_prompt'] = None
