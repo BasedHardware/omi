@@ -454,10 +454,11 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
           children: [
             if (_offer != null) _embedded(callbacks),
             // Released while open: the paywall was registered without a close control.
+            // The paywall mirrors its header in right-to-left languages, with Restore across from this corner.
             if (_presented && _openedHard && !_held && !_busy)
-              Positioned(
+              PositionedDirectional(
                 top: MediaQuery.paddingOf(context).top + 8,
-                right: 12,
+                end: 12,
                 child: Material(
                   color: Colors.white,
                   shape: const CircleBorder(),
@@ -473,12 +474,16 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
               ),
             // A paywall that opened soft keeps its own close control in this corner, even if the hold comes back.
             if (_presented && _openedHard && _held && !_busy && widget.onSignOut != null)
-              Positioned(
+              PositionedDirectional(
                 top: MediaQuery.paddingOf(context).top + 8,
-                right: 12,
-                child: HeldAccountButton(
-                  onSignOut: _signOut,
-                  onAction: (action) => _emitAction(action, SuperwallPaywallActionOutcome.none),
+                end: 12,
+                child: ConstrainedBox(
+                  // Large text stops short of the paywall's centered "Omi Pro", about 80 wide.
+                  constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width / 2 - 12 - 40),
+                  child: HeldAccountButton(
+                    onSignOut: _signOut,
+                    onAction: (action) => _emitAction(action, SuperwallPaywallActionOutcome.none),
+                  ),
                 ),
               ),
             if (!_presented || _busy) const AbsorbPointer(child: Center(child: OmiSpinner())),

@@ -387,6 +387,32 @@ void main() {
         expect(account, findsNothing);
       });
 
+      testWidgets('stays off the paywall\'s mirrored Restore in right-to-left languages, as its close does',
+          (tester) async {
+        tester.platformDispatcher.localesTestValue = const [Locale('ar')];
+        addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+        final hold = ValueNotifier<bool>(true);
+        await _pump(tester, _Checkout(), hold: hold, onSignOut: () async {});
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(account).dx, 12);
+        hold.value = false;
+        await tester.pump();
+        expect(tester.getTopLeft(releasedClose).dx, 12);
+      });
+
+      testWidgets('stays off the paywall\'s centered title with the longest word and large text', (tester) async {
+        tester.view.physicalSize = const Size(360, 760);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.localesTestValue = const [Locale('uk')];
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await _pump(tester, _Checkout(), hold: ValueNotifier<bool>(true), onSignOut: () async {});
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(account).dx, greaterThanOrEqualTo(360 / 2 + 40));
+        expect(tester.takeException(), isNull);
+      });
+
       testWidgets('its open sheet still signs out after the hold ends', (tester) async {
         final hold = ValueNotifier<bool>(true);
         var signOuts = 0;
