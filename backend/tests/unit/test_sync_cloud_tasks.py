@@ -1053,6 +1053,7 @@ class TestSyncRouterStructure:
 def _load_sync_router_for_fast_path():
     """Load routers/sync.py with heavy deps stubbed for fast-path behavioral tests."""
     from database import conversation_disclosure, listen_audio_writers  # noqa: F401 - load before flat database stubs
+    from routers import pendant_journal_gaps  # noqa: F401 - load once before the flat utils.other stub
     from services import summary_debt_repair  # noqa: F401
     import contextvars
     import importlib.util
