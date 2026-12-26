@@ -363,25 +363,6 @@ def test_files_of_the_same_start_never_replace_each_other(world, monkeypatch, ca
     assert heard('merged') == before
 
 
-def test_a_copy_that_times_out_is_tried_again_later(world, monkeypatch, caplog):
-    raw(world, START, noise[0])
-    played(START, noise[1])
-    copy = world.copy_blob
-
-    def slow(source, bucket, name, **kwargs):
-        if 'set-aside' in name:
-            raise TimeoutError('copy timed out')
-        copy(source, bucket, name, **kwargs)
-
-    monkeypatch.setattr(world, 'copy_blob', slow, raising=False)
-    assert run_merge(world, caplog) == (False, [])
-    world.delete_source.assert_not_called()
-    world.release.assert_not_called()
-    monkeypatch.setattr(world, 'copy_blob', copy)
-    assert run_merge(world, caplog)[0] is True
-    assert kept(world) == [noise[0]]
-
-
 @pytest.fixture
 def flaky(world, monkeypatch):
     """Storage whose set-aside copies or listings can fail. Like the real library, a listing uses the given retry."""
@@ -452,6 +433,15 @@ def test_storage_that_stays_away_stops_the_merge_with_every_original(flaky, capl
     left = {blob.name: blob.data for blob in flaky.list_blobs('')}
     assert not flaky.copies and {name: left[name] for name in originals} == originals
     assert heard('a') == flaky.before
+
+
+def test_a_merge_that_stopped_is_tried_again_later(flaky, caplog):
+    flaky.before_copy.append(TimeoutError('not a failure storage reports'))
+    assert run_merge(flaky, caplog) == (False, [])
+    flaky.delete_source.assert_not_called()
+    flaky.release.assert_not_called()
+    assert run_merge(flaky, caplog)[0] is True
+    assert kept(flaky) == [noise[0]] and heard('merged') == flaky.before
 
 
 def test_an_account_deletion_that_starts_during_the_wait_refuses_the_copy(flaky, monkeypatch, caplog):
