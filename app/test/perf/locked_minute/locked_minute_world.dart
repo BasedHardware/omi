@@ -28,6 +28,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart' show Rin
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/services/sockets/pure_socket.dart' show PureSocketStatus;
+import 'package:omi/services/sync_health_watchdog.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart' show BatchLiveContext;
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
@@ -189,6 +190,8 @@ Future<LockedMinuteRun> _run(
   SharedPreferencesStorePlatform.instance = _CountingPreferences(SharedPreferencesStorePlatform.instance, counts);
   router.scheduler = world.scheduler;
   world.scheduler.onFire = (timer) => counts.fire(timer.site ?? timer.label);
+  // Each history size starts with the same activity throttle state.
+  SyncHealthWatchdog.instance.resetForTesting();
   _observeWorkers(counts);
   AnalyticsManager.resetForTesting();
   AnalyticsManager.configure(_CountingAnalytics());
@@ -276,11 +279,26 @@ Future<LockedMinuteRun> _run(
           // Packets arrive 20 ms apart: let the batch lane's VAD queue (32 deep) drain as it would.
           if (standardBatch && i % 8 == 7) await Future<void>.delayed(Duration.zero);
         }
+        if (standardBatch) {
+          // A seal publishes on a real worker and can wake the coordinator.
+          // Keep it and refusal rescans in the second that started them.
+          await batch.pendingInference;
+          await batch.buffer.pending;
+          await batch.buffer.rescanIdle;
+        }
+        // Wait for real disk work before the next virtual tick. A slow save
+        // must not coalesce more timers in one history size than the other.
+        await phone.testWalIoQuiescent;
+        await world.settle();
         await world.elapse(const Duration(seconds: 1));
         if (standardBatch) {
           grants.answer(world);
           await world.settle();
+          // Even the first state reply can start the journal's disk scan.
+          await batch.pendingInitialization;
         }
+        await phone.testWalIoQuiescent;
+        await world.settle();
         afterSecond(second + 1);
       }
     }
@@ -306,6 +324,8 @@ Future<LockedMinuteRun> _run(
     if (standardBatch) ListenClientState.instance.onLifecycle(AppLifecycleState.paused);
     world.coordinator.setForeground(false);
     visibility.value = const ListenClientStateSnapshot(foreground: false, transcriptVisible: false);
+    // Pause enqueues a tail seal outside the timer and coordinator queues.
+    await phone.testWalIoQuiescent;
     final framesBefore = await _walFrames(world);
     int? parkedAt;
     await stream(locked, (second) {

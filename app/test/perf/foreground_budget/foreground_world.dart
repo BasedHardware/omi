@@ -587,12 +587,14 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
       (call) async => call.method == 'getApplicationDocumentsDirectory' ? documents.path : null,
     );
     walSqliteStoreOverride = true;
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await WalFileManager.init();
     final sync = LocalWalSyncImpl(
       _Listener(),
-      freeDiskBytes: () async => 50 * 1024 * _mb,
-      walFileLength: (_) async => 10 * _mb,
+      // Each expired upload is one byte. Only pressure, never age alone,
+      // permits the sweep to remove these legacy server copies.
+      freeDiskBytes: () async => 768 * _mb - doomed,
+      walFileLength: (_) async => 1,
       retentionPayload: () async => null,
       retentionV2Off: () => false,
       playbackCopyPath: (filePath) async => '${documents.path}/${filePath!.split('/').last}',
@@ -615,7 +617,7 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
 
     final expired = <Wal>[];
     for (var i = 0; i < doomed; i++) {
-      final wal = row(8 + i / 1000, i);
+      final wal = row(8 + i / 1000, i)..audioEvidence = WalAudioEvidence.serverAudio;
       final id = LiveWalReceipt.newId();
       wal
         ..filePath = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${wal.timerStart}_$i.bin', id)
@@ -630,6 +632,7 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
     final visitsBefore = walReferenceCheckVisitsForTesting;
     final basenamesBefore = Wal.basenameComputations;
     await counts.during(sync.enforceSyncedCopyRetentionForTesting);
+    expect(sync.testWals, hasLength(kept.length), reason: 'stop deleting once the reserve is restored');
     expect(expired.where(sync.testWals.contains), isEmpty, reason: 'the sweep must remove every expired copy\'s row');
     for (final wal in expired) {
       expect(File('${documents.path}/${wal.filePath}').existsSync(), isFalse, reason: 'and its file');
@@ -639,7 +642,7 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
     return ForegroundRun('retention_sweep', recordings, counts.counters, {'rows': recordings, 'doomed': doomed});
   } finally {
     walSqliteStoreOverride = sqliteBefore;
-    WalFileManager.resetIndexStoreForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await documents.delete(recursive: true);
   }
 }

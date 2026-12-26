@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,6 +15,7 @@ import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/wal_file_manager.dart';
 
 import '../support/custody_test_helpers.dart';
 import '../support/refactor_flag_adapter.dart';
@@ -141,6 +143,7 @@ void main() {
   });
   tearDown(() async {
     AnalyticsManager.resetForTesting();
+    await WalFileManager.resetIndexStoreForTesting();
     await directory.delete(recursive: true);
   });
 
@@ -482,10 +485,20 @@ void main() {
         SharedPreferencesUtil().unlimitedLocalStorageEnabled = always;
         fileOf(wal).writeAsBytesSync([1]);
         fileOf(upload).writeAsBytesSync([2]);
-        final ledger = await openLedger(freeBytes: _floor - 1)
+        final saved = Completer<bool>();
+        final ledger = await openLedger(
+          freeBytes: _floor - 1,
+          persist: (rows) async {
+            final ok = await WalFileManager.saveWals(rows);
+            if (!saved.isCompleted && rows.contains(wal) && !rows.contains(upload)) saved.complete(ok);
+          },
+        )
           ..testWals = [wal, upload];
         await ledger.ensureStorageAdmission(bytes: 1, admittedGeneration: ledger.sessionGeneration);
-        await pumpEventQueue(times: 200);
+        // Admission starts the sweep asynchronously. Wait for its actual index
+        // write before tearing down the directory, without starting a new sweep.
+        if (!always) expect(await saved.future, isTrue);
+        await pumpEventQueue();
         expect(ledger.testWals, always ? [wal, upload] : [wal]);
         expect(fileOf(wal).existsSync(), isTrue);
         expect(fileOf(upload).existsSync(), always);
