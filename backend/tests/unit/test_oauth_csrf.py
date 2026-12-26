@@ -143,3 +143,23 @@ def test_token_rejects_pair_from_a_different_authorize_call():
             cookies={'omi_oauth_csrf': first_cookie},
         )
         assert response.status_code == 403
+
+
+def test_token_returns_403_for_non_ascii_token():
+    """A malformed token must be rejected, not raise inside compare_digest.
+
+    ``hmac.compare_digest`` raises ``TypeError`` when handed a ``str`` on either
+    side that contains a non-ASCII character. The comparison sits at the top of
+    ``/v1/oauth/token``, outside any handler, so a token such as ``é`` turned a
+    bad CSRF pair into a 500.
+    """
+    with _loaded_oauth_router() as (oauth, _firebase_auth, _apps_db):
+        client = _client_for(oauth)
+        cookie_value, _page_token = _authorize(client)
+
+        response = client.post(
+            '/v1/oauth/token',
+            data={'firebase_id_token': 'token', 'app_id': 'app-1', 'csrf_token': 'é'},
+            cookies={'omi_oauth_csrf': cookie_value},
+        )
+        assert response.status_code == 403
