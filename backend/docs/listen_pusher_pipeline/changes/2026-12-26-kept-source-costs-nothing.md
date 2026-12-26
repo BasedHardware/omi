@@ -15,10 +15,11 @@ live one. The upload then charged all its speech, often weeks after the person r
 An upload the bridge did not keep is accounted exactly as before. Go never runs this bridge and never charges these
 uploads, so it needs no counterpart.
 
-Rollout: the exclusion list ships unbound, and without it nobody is admitted, so the current cohort pauses until a
-separate change binds the value on backend, backend-integration, backend-sync and backend-sync-backfill. Its uploads
-wait as everyone else's do; nothing is lost. Widen the cohort only after every worker runs this version: an older worker
-still charges. Undo: empty the owners setting. Marks already written stay, so nothing is charged afterwards.
+Rollout, in this order: create the exclusion list as a secret, connect it on backend, backend-integration, backend-sync
+and backend-sync-backfill, read it back there, and only then deploy this code. Without the list nobody is admitted, so
+the current cohort pauses too; its uploads wait as everyone else's do and nothing is lost. Give minutes back last, once
+every worker runs this version: an older worker still charges. Undo: empty the owners setting. Marks already written
+stay, so nothing is charged afterwards.
 
 ## Giving back what was already charged
 
