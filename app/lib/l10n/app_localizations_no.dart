@@ -13309,7 +13309,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Talernavn, automatisk gjenkjent';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Ubegrenset med spørsmål, på tvers av alle samtaler';
+  String get paywallTrialSlideAskTitle => '1 000 spørsmål i måneden, på tvers av alle samtaler';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Utkast til oppfølgings-e-post fra dette møtet.';
@@ -13354,7 +13354,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get paywallTrialProofLabel => 'Dette sier folk';
 
   @override
-  String get paywallTrialFeatureAsk => 'Ubegrenset Ask Omi';
+  String get paywallTrialFeatureAsk => '1 000 spørsmål til Omi i måneden';
 
   @override
   String get paywallTrialBilledMonthly => 'Faktureres månedlig';
