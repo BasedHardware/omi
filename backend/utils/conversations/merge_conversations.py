@@ -867,7 +867,7 @@ def _copy_audio_chunks_for_merge(
             ),
         )
 
-    copied_projections = set()
+    copied_projections: Dict[Tuple[str, str], AudioReceipt] = {}
     for index, conv in enumerate(conversations):
         conv_id = conv["id"]
         for chunk in checked[index][0] if checked else listing(conv_id):
@@ -892,8 +892,7 @@ def _copy_audio_chunks_for_merge(
                 # One projection can have several disjoint spans. Copy its complete window only once.
                 key = (name, chunk['path'])
                 if key not in copied_projections:
-                    _merge_framed_projection(uid, new_conversation_id, target, bucket, chunk)
-                    copied_projections.add(key)
+                    copied_projections[key] = _merge_framed_projection(uid, new_conversation_id, target, bucket, chunk)
                 continue
             source_blob = target.blob(chunk["path"])
             if not skip_existing:
@@ -908,7 +907,14 @@ def _copy_audio_chunks_for_merge(
 
         unlisted = [item for items in carried for item in items]
         private = _get_storage_client().bucket(private_cloud_sync_bucket)
-        carry_audio(uid, new_conversation_id, unlisted, [conv["id"] for conv in conversations], private)
+        carry_audio(
+            uid,
+            new_conversation_id,
+            unlisted,
+            [conv["id"] for conv in conversations],
+            private,
+            copied_projections.values(),
+        )
 
     # Create AudioFile records from copied chunks
     files: List[AudioFile] = []
@@ -926,8 +932,8 @@ def _copy_audio_chunks_for_merge(
     return files
 
 
-def _merge_framed_projection(uid: str, target_id: str, bucket: Any, private_bucket: Any, chunk: Dict) -> None:
-    """Publish the projection with its new receipt before the source can be deleted."""
+def _merge_framed_projection(uid: str, target_id: str, bucket: Any, private_bucket: Any, chunk: Dict) -> AudioReceipt:
+    """Return the source pins only after both the target capture and its projection have committed."""
     pcm = stored_chunk_pcm(bucket, uid, chunk)
     if pcm is None:
         raise ValueError('unreadable framed projection')
@@ -943,6 +949,7 @@ def _merge_framed_projection(uid: str, target_id: str, bucket: Any, private_buck
         receipt.sample_rate,
         owner_storage_write_gate,
     )
+    return source
 
 
 def _merge_regional_raw_chunk(uid: str, source_id: str, target_id: str, chunk: Dict) -> None:

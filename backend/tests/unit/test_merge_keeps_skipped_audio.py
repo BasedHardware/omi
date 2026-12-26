@@ -366,7 +366,9 @@ def store_framed_projection(bucket, cid, start, level, first, second):
 
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
-def test_framed_playback_survives_two_merges_and_source_deletion(world, level):
+def test_framed_playback_survives_two_merges_and_source_deletion(world, level, monkeypatch):
+    monkeypatch.setenv('AUDIO_CUSTODY_FRAMED_PERCENT', '0')
+
     def delete_source(uid, cid, **kwargs):
         for prefix in ('chunks', 'raw-live', 'audio-outbox'):
             for blob in world.list_blobs(f'{prefix}/{uid}/{cid}/'):
@@ -392,6 +394,9 @@ def test_framed_playback_survives_two_merges_and_source_deletion(world, level):
         assert list(iter_audio_chunk_pcm(UID, target, lambda *args: True)) == expected[: 2 * i]
         projections = world.list_blobs(f'chunks/{UID}/{target}/')
         assert len(projections) == i
+        assert len(world.list_blobs(f'raw-live/{UID}/{target}/')) == i
+        assert len(world.list_blobs(f'audio-outbox/{UID}/{target}/')) == i
+        assert not world.list_blobs(f'audio-outbox/{UID}/{target}/set-aside/')
         for blob in projections:
             receipt = audio_outbox.AudioReceipt(**json.loads(blob.metadata['framed_receipt']))
             assert receipt.conversation_id == target
