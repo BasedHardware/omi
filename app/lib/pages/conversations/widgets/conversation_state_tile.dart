@@ -89,6 +89,8 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
           Text(
             conversation.structured.getEmoji(),
             key: const Key('conversation_tile_emoji'),
+            // The tile keeps its size at large text, so the emoji in it does too.
+            textScaler: TextScaler.noScaling,
             style: OmiType.title3.copyWith(
               fontSize: ExperimentalDesign.of(context) ? 24 : null,
               fontWeight: FontWeight.w500,
