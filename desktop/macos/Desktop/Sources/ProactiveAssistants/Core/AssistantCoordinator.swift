@@ -40,6 +40,16 @@ class AssistantCoordinator {
     }
   }
 
+  /// Drop the assistants and the screen context they were following when
+  /// monitoring stops; the next start registers new ones.
+  func reset() {
+    assistants.removeAll()
+    lastAnalysisTime.removeAll()
+    lastTrackedApp = nil
+    lastTrackedWindowTitle = nil
+    lastTrackedFrame = nil
+  }
+
   /// Unregister an assistant
   /// - Parameter identifier: The identifier of the assistant to remove
   func unregister(identifier: String) {
@@ -127,6 +137,13 @@ class AssistantCoordinator {
 
   // MARK: - Frame Tracking & Distribution
 
+  /// A frame is analyzed only for the account it was captured under.
+  private func analysisTask(_ operation: @escaping @MainActor () async -> Void) {
+    RecordingOwnerScope.$authorization.withValue(RuntimeOwnerIdentity.captureAuthorizationSnapshot()) {
+      _ = Task { await operation() }
+    }
+  }
+
   /// Keep the latest frame reference fresh (call on every capture, even during delay).
   func trackFrame(_ frame: CapturedFrame) {
     lastTrackedFrame = frame
@@ -142,7 +159,7 @@ class AssistantCoordinator {
       let timeSinceLastAnalysis = Date().timeIntervalSince(lastAnalysisTime[identifier] ?? .distantPast)
       isAnalyzing.insert(identifier)
 
-      Task { [weak self] in
+      analysisTask { [weak self] in
         defer {
           Task { @MainActor in
             self?.isAnalyzing.remove(identifier)
@@ -165,7 +182,7 @@ class AssistantCoordinator {
         }
 
         // Analyze and handle result
-        if let result = await assistant.analyze(frame: frame) {
+        if let result = await assistant.analyze(frame: frame), RecordingOwnerScope.isAuthorized {
           await assistant.handleResult(result) { [weak self] type, data in
             let dataBox = AssistantEventDataBox(data)
             Task { @MainActor in
@@ -187,7 +204,7 @@ class AssistantCoordinator {
       let timeSinceLastAnalysis = Date().timeIntervalSince(lastAnalysisTime[identifier] ?? .distantPast)
       isAnalyzing.insert(identifier)
 
-      Task { [weak self] in
+      analysisTask { [weak self] in
         defer {
           Task { @MainActor in
             self?.isAnalyzing.remove(identifier)
@@ -206,7 +223,7 @@ class AssistantCoordinator {
           self?.lastAnalysisTime[identifier] = Date()
         }
 
-        if let result = await assistant.analyze(frame: frame) {
+        if let result = await assistant.analyze(frame: frame), RecordingOwnerScope.isAuthorized {
           await assistant.handleResult(result) { [weak self] type, data in
             let dataBox = AssistantEventDataBox(data)
             Task { @MainActor in

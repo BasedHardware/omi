@@ -163,6 +163,7 @@ async def test_early_hold_enters_batch_with_frozen_storage_clock_and_raw_identit
         (JSONResponse(status_code=409, content={'code': 'sync_content_in_progress', 'job_id': 'bp_other'}), 'retry'),
         (JSONResponse(status_code=409, content={'code': 'sync_batch_privacy_blocked'}), 'privacy_blocked'),
         (JSONResponse(status_code=503, content={'code': 'sync_batch_unavailable'}), 'retry'),
+        (JSONResponse(status_code=503, content={'code': 'record_capture_pending'}), 'deferred'),
         (None, 'retry'),
     ],
 )
@@ -208,11 +209,11 @@ async def test_privacy_blocked_distinguishes_owner_wide_from_per_hold_branches(h
     [
         ('go_missing_target', 'deferred'),
         ('python_intake_refused', 'waiting'),
-        ('go_record_target', 'retry'),
+        ('go_record_target', 'deferred'),
         ('intake_error', 'retry'),
     ],
 )
-async def test_only_a_missing_target_passes_the_hold_over_and_refused_intake_waits(held, branch, expected):
+async def test_an_unusable_target_passes_the_hold_over_and_refused_intake_waits(held, branch, expected):
     from utils.sync import capture_receipt_telemetry
 
     response = JSONResponse(status_code=503, content={'code': 'sync_batch_unavailable'})

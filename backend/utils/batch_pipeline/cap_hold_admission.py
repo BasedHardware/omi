@@ -201,6 +201,13 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
     if code == 'sync_content_in_progress' and _body(response).get('job_id') == job_id:
         # Our own derived content, admitted by an earlier sweep whose status read was ambiguous.
         return HeldAdmission('already_admitted', job_id)
+    if code == 'record_capture_pending' or _branch(response) == 'go_record_target':
+        # The live lane owns this hold's conversation for good, so neither engine ever takes the hold.
+        try:
+            logger.warning('event=cap_hold_admission outcome=deferred code=record_target')
+        except Exception:
+            pass
+        return HeldAdmission('deferred')
     if code == 'sync_batch_privacy_blocked':
         branch = _branch(response)
         retry_owner = branch in _OWNER_OR_TRANSIENT_PRIVACY_BRANCHES
