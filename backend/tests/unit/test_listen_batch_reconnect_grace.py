@@ -891,6 +891,7 @@ def late_pack(batch, remote, monkeypatch):
     row[config.FIELD]['token'] = 'first'
     batch.rows[(*ROW[:-1], 'retired')] = row
     monkeypatch.setattr(server_batch_audio, 'get_firestore_client', lambda: batch)
+    monkeypatch.setattr(live_audio_archive.listen_audio_writers, 'get_firestore_client', lambda: batch)
     controller._persist_policy_and_arm_quiet_check = AsyncMock(return_value=True)
     return controller, controller.host.receiver.raw_archive, row
 

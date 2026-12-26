@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from config.record_wal_storage import new_raw_live_route, raw_live_regional_bucket
-from database import raw_live_route_writes
+from database import raw_live_route_writes, raw_live_routes
 from utils.other.raw_live_source import receipt_bucket
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other import storage
@@ -71,6 +71,30 @@ def _load_version(bucket, path, pinned=None):
     if not blob.generation:
         raise ValueError('audio custody requires an immutable generation')
     return blob, str(blob.generation)
+
+
+def verify_held_receipt(uid: str, cid: str, receipt: AudioReceipt) -> None:
+    """A metadata retry cannot replace a vanished original or publish a new storage route."""
+    if (
+        receipt.conversation_id != cid
+        or not receipt.path.startswith(f'raw-live/{uid}/{cid}/')
+        or not receipt.manifest_path.startswith(f'audio-outbox/{uid}/{cid}/')
+    ):
+        raise ValueError('held capture owner changed')
+    private = storage.get_private_cloud_sync_bucket()
+    bucket = receipt_bucket(private, receipt.bucket)
+    if (
+        bucket.name != private.name
+        and raw_live_routes.receipt_for_path(uid, receipt.path, timeout=3) != receipt.to_dict()
+    ):
+        raise ValueError('held capture route changed')
+    for path, generation, digest in (
+        (receipt.path, receipt.generation, receipt.sha256),
+        (receipt.manifest_path, receipt.manifest_generation, receipt.manifest_sha256),
+    ):
+        blob, current = _load_version(bucket, path)
+        if current != generation or (blob.metadata or {}).get('sha256') != digest:
+            raise ValueError('held capture generation or digest changed')
 
 
 def commit_capture(
