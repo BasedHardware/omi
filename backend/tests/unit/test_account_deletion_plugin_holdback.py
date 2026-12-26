@@ -744,6 +744,7 @@ def test_mark_wipe_completed_preserves_plugin_holdback_field(monkeypatch):
 def test_deleting_a_creators_account_orders_the_end_of_every_app_subscription(monkeypatch):
     """The apps that go and the ones whose record is kept: both are gone for their payers."""
     store = _FakeFirestore()
+    _seed_empty_global_holdback(store)
     store.docs[('account_deletions', UID)] = {'wipe_status': 'running', PRESERVE_PLUGIN_APP_IDS_FIELD: ['app-kept']}
     for app_id, owner, product in (
         ('app-gone', UID, 'product-1'),
