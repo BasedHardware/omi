@@ -245,7 +245,7 @@ def test_excluded_turns_only_veto_overlap_inside_the_recording():
         wav, turns, 1, extract, exclude_labels={'SPEAKER_01', 'SPEAKER_02'}, measured_windows=windows
     )
     assert [(row['label'], row['seconds']) for row in payload['labels']] == [('SPEAKER_00', 3)]
-    assert windows == {'SPEAKER_00': [(1, 4)], 'SPEAKER_01': [(4, 5)]}
+    assert windows == {'SPEAKER_00': [(1, 4)]}
     extract.assert_called_once()
 
 
