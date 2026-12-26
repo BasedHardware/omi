@@ -110,6 +110,7 @@ sound itself is kept:
 | Piece already in the Python queue | Waits with `server_text_off`; its attempt is given back. |
 | Piece already in the Go queue | Goes back to `pending` for an hour with its attempt. Its copy in `session-staging/` is still deleted 14 days after the upload, so decide before then. |
 | Voice message, dictation, live words, realtime voice | The request is refused (503, or WebSocket close 1008), and an open socket is closed at the next sound. A realtime voice session that a computer has already opened with its token goes straight to the provider and ends by itself. |
+| Sound or video in a Gemini request of the desktop app | The request is refused (503). So is a file of a type that is not a picture, a text, a PDF or JSON. Other requests pass. |
 | Video attached to a chat | The upload succeeds without the words of the clip, now and later, and the app does not say so. The clip's sound is not kept here. |
 
 A process in production that has not read the list yet holds every owner's sound until its first good read.

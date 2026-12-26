@@ -1,18 +1,20 @@
 """An owner on the ``no-server-text`` list: the last check, right before sound would leave, and the services around it."""
 
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, WebSocketException
 from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from routers import desktop_realtime, omni_relay, stt as stt_router
+from routers import desktop_proxy, desktop_realtime, omni_relay, stt as stt_router
 from routers.listen import live_words
 from tests.unit import test_batch_provider_stt as vendors
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
+from tests.unit.test_desktop_proxy import make_request
 from tests.unit.test_server_text_off import LISTED, listing, live, own_key  # noqa: F401
 from utils import stt_cap_dispatch as cap
 from utils.observability.reasons import VendorAttemptOutcome
@@ -173,3 +175,61 @@ async def test_voice_messages_are_refused(listing, monkeypatch):
     websocket = SimpleNamespace(accept=AsyncMock(), close=AsyncMock())
     await chat.transcribe_voice_message_stream(websocket, uid=LISTED)
     assert websocket.close.await_args.kwargs['code'] == 1008
+
+
+def _gemini(*parts, **extra):
+    return json.dumps({'contents': [{'role': 'user', 'parts': [{'text': 'hello'}, *parts]}], **extra}).encode()
+
+
+SOUND = {
+    'sound': _gemini({'inlineData': {'mimeType': 'audio/wav', 'data': 'AAAA'}}),
+    'video': _gemini({'inline_data': {'mime_type': ' Video/MP4', 'data': 'AAAA'}}),
+    'link': _gemini({'fileData': {'mimeType': 'audio/mpeg', 'fileUri': 'https://synthetic.invalid/a'}}),
+    'link of no type': _gemini({'fileData': {'fileUri': 'https://synthetic.invalid/a'}}),
+    'file of no type': _gemini({'inlineData': {'data': 'AAAA'}}),
+    'empty type': _gemini({'inlineData': {'mimeType': '', 'data': 'AAAA'}}),
+    'unknown type': _gemini({'inlineData': {'mimeType': 'application/octet-stream', 'data': 'AAAA'}}),
+    'after a picture': _gemini(
+        {'inlineData': {'mimeType': 'image/png', 'data': 'AAAA'}},
+        {'inlineData': {'mimeType': 'audio/ogg', 'data': 'A'}},
+    ),
+    'in the instruction': _gemini(systemInstruction={'parts': [{'inlineData': {'mimeType': 'audio/wav'}}]}),
+    'in a tool answer': _gemini({'functionResponse': {'parts': [{'inlineData': {'mimeType': 'audio/wav'}}]}}),
+    'not readable': b'{"contents": [',
+}
+SILENT = {
+    'text': _gemini(generationConfig={'responseMimeType': 'application/json'}),
+    'picture': _gemini({'inlineData': {'mimeType': 'image/jpeg', 'data': 'AAAA'}}),
+    'picture in capitals': _gemini({'inlineData': {'mimeType': 'Image/PNG', 'data': 'AAAA'}}),
+    'document': _gemini({'inline_data': {'mime_type': 'application/pdf', 'data': 'AAAA'}}),
+}
+
+
+@pytest.mark.parametrize('stream', [False, True])
+@pytest.mark.parametrize('body', [*SOUND, *SILENT])
+@pytest.mark.parametrize('owner', [LISTED, 'other'])
+async def test_a_gemini_request_with_sound_is_refused_for_a_listed_owner(listing, monkeypatch, stream, body, owner):
+    """The desktop app sends these with our key, and the model would write down what is said."""
+    listing(LISTED)
+    monkeypatch.setattr(desktop_proxy, '_path_parts', Mock(side_effect=HTTPException(418)))  # The next step.
+    refused = server_text_send.REFUSED.labels('request')
+    before = refused._value.get()
+    route = desktop_proxy.gemini_stream_proxy if stream else desktop_proxy.gemini_proxy
+    with pytest.raises(HTTPException) as answer:
+        await route(make_request((SOUND | SILENT)[body]), 'models/gemini-2.5-flash:generateContent', owner)
+    stopped = owner == LISTED and body in SOUND
+    assert answer.value.status_code == (503 if stopped else 418)
+    assert refused._value.get() == before + stopped
+
+
+async def test_live_words_refuse_a_listed_owner_before_they_answer(listing, monkeypatch):
+    listing(LISTED)
+    monkeypatch.setattr(live_words.reliability_experiments, 'warm', AsyncMock())
+    monkeypatch.setattr(live_words.reliability_experiments, 'enabled', lambda *_: True)
+    phone = Mock(accept=AsyncMock())
+    with pytest.raises(WebSocketException) as refusal:
+        await live_words.run_live_words(phone, LISTED, language='en', sample_rate=16000, codec='pcm16')
+    assert refusal.value.code == 1008 and refusal.value.reason == server_text.OFF_MESSAGE
+    phone.accept.assert_not_called()
+    with pytest.raises(WebSocketException, match='Unsupported audio format'):
+        await live_words.run_live_words(phone, 'other', language='en', sample_rate=16000, codec='none')

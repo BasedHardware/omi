@@ -600,6 +600,8 @@ async def run_live_words(websocket: WebSocket, uid: str, *, language: str, sampl
     await reliability_experiments.warm(uid)
     if not reliability_experiments.enabled(EXPERIMENT, uid):
         raise WebSocketException(code=1008, reason='Live words are off')
+    if await server_text.refused_async(uid):
+        raise WebSocketException(code=1008, reason=server_text.OFF_MESSAGE)
     if codec not in CODECS or sample_rate != SAMPLE_RATE or (codec == 'opus' and opuslib is None):
         raise WebSocketException(code=1008, reason='Unsupported audio format')
     device = device_key(websocket)
