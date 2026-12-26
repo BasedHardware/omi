@@ -229,7 +229,9 @@ class BatchUpdateActionItemsRequest(BaseModel):
 )
 def batch_update_action_items(request: BatchUpdateActionItemsRequest, uid: str = Depends(auth.get_current_user_uid)):
     """Batch update sort_order and indent_level for multiple action items."""
-    result = action_items_db.batch_update_action_items(uid, request.items)
+    marked = action_items_db.marked_action_item_ids(uid, [item.id for item in request.items])
+    result = action_items_db.batch_update_action_items(uid, [i for i in request.items if i.id not in marked])
+    result.missing_ids.extend(sorted(marked))
     return _batch_mutation_response(result)
 
 
@@ -762,7 +764,7 @@ def list_action_item_ids(
 ):
     """Return the user's action-item IDs (lightweight reconciliation).
 
-    Without ``completed``: returns every ID with no field reads — the cheapest
+    Without ``completed``: returns every ID, soft-deleted ones included — the cheapest
     way for a client to know which tasks it has without paging the full list.
 
     With ``completed``: returns only non-deleted IDs in the requested bucket. The
@@ -779,7 +781,7 @@ def list_action_item_ids(
     """
     budget = list_read_budget_for_request(request, route='action-item-ids')
     if completed is None:
-        result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget)}
+        result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget, product=True)}
     else:
         refs = action_items_db.get_visible_action_item_refs(uid, completed=completed, budget=budget)
         if not budget.truncated:

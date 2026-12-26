@@ -118,7 +118,7 @@ func updateTask(tx *docstore.Tx, ref docstore.Ref, id string, b searchtools.Chan
 	if err != nil {
 		return "", err
 	}
-	if !found || row["deleted"] == true {
+	if !found || hiddenTask(row) {
 		return fmt.Sprintf("Error: Action item '%s' not found.", id), nil
 	}
 	if row["is_locked"] == true {

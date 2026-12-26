@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/reviewworktail"
 )
@@ -96,7 +97,7 @@ func (t *transaction) restore(journal, edit doc, expected, dest string) error {
 		"action_items":    "status completed completed_at deleted superseded_by updated_at",
 	}
 	d := t.get(col, id)
-	if d == nil || allowed[col] == "" {
+	if d == nil || allowed[col] == "" || playback.Quarantined(d) {
 		return api.Conflict("Edit target no longer available")
 	}
 	exact, err := checkFences(journal, d, col, id, expected)

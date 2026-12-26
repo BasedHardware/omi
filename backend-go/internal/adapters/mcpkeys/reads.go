@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"path"
+	"slices"
 	"time"
 
+	tasks "github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcprest"
 	"github.com/BasedHardware/omi/backend-go/internal/api/mcprest/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -56,7 +58,7 @@ func (s TenantReads) List(ctx context.Context, call apix.Call, q mcprest.ListQue
 // Scan the bounded legacy prefix when short, omitting the count optimization.
 func listBuckets(tx docstore.TenantReadTx, q mcprest.ListQuery, need int) ([]rules.Row, error) {
 	scan := func(completed *bool, bound int) ([]rules.Row, error) {
-		query := docstore.GroupScan{Collection: "action_items", Fields: rules.ListProjection(), Limit: min(bound, 500)}
+		query := docstore.GroupScan{Collection: "action_items", Fields: append(tasks.HiddenReadFields(), rules.ListProjection()...), Limit: min(bound, 500)}
 		if completed != nil {
 			query.Filters = append(query.Filters, docstore.Filter{Field: "completed", Operator: "==", Value: *completed})
 		}
@@ -75,7 +77,9 @@ func listBuckets(tx docstore.TenantReadTx, q mcprest.ListQuery, need int) ([]rul
 		}
 		rows := make([]rules.Row, 0, len(fetched))
 		for _, row := range fetched {
-			rows = append(rows, rules.Row{ID: path.Base(row.Path), Fields: row.Fields})
+			if !tasks.Fields(row.Fields).Hidden() {
+				rows = append(rows, rules.Row{ID: path.Base(row.Path), Fields: row.Fields})
+			}
 		}
 		return rules.Live(rows), nil
 	}
@@ -117,7 +121,7 @@ func actionRows(fetched []docstore.ScanRow) []mcprest.Document {
 // SyncPage returns changed items and a resume position only when another row exists.
 func (s TenantReads) SyncPage(ctx context.Context, call apix.Call, since time.Time, after *mcprest.Keyset, limit int) ([]mcprest.Document, *mcprest.Keyset, error) {
 	scan := docstore.GroupScan{
-		Collection: "action_items", Fields: rules.ListProjection(), Limit: min(limit+1, 500),
+		Collection: "action_items", Fields: append(tasks.HiddenReadFields(), rules.ListProjection()...), Limit: min(limit+1, 500),
 		Filters: []docstore.Filter{{Field: "updated_at", Operator: ">=", Value: since}},
 		Orders:  []docstore.ScanOrder{{Field: "updated_at"}},
 	}
@@ -139,7 +143,9 @@ func (s TenantReads) SyncPage(ctx context.Context, call apix.Call, since time.Ti
 		}
 		resume = &mcprest.Keyset{At: at, ID: path.Base(last.Path)}
 	}
-	return actionRows(fetched), resume, nil
+	// The feed reports removed tasks as removed, and hidden ones not at all.
+	shown := slices.DeleteFunc(fetched, func(row docstore.ScanRow) bool { return tasks.Fields(row.Fields).Hidden() })
+	return actionRows(shown), resume, nil
 }
 
 func (s TenantReads) scan(ctx context.Context, call apix.Call, scan docstore.GroupScan, bound int) ([]docstore.ScanRow, error) {

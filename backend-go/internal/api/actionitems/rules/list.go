@@ -99,11 +99,11 @@ func Rank(rows []Row, limit int) []Row {
 	return out
 }
 
-// Live drops soft-deleted rows from a scanned prefix.
+// Live drops soft-deleted and hidden rows from a scanned prefix.
 func Live(rows []Row) []Row {
 	out := make([]Row, 0, len(rows))
 	for _, row := range rows {
-		if !row.Fields.Deleted() {
+		if !row.Fields.Deleted() && !row.Fields.Hidden() {
 			out = append(out, row)
 		}
 	}

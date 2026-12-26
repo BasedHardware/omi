@@ -9,6 +9,8 @@ from typing import Any
 
 QUARANTINE_FIELD = 'pre_pairing_quarantined'
 QUARANTINE_REASON = 'pre_account_untrusted_capture'
+# What the check below reads, for queries that name their fields.
+PAIRING_READ_FIELDS = (QUARANTINE_FIELD, 'home_hidden_reason')
 QUARANTINE_EXPIRES_FIELD = 'pre_pairing_quarantine_expires_at'
 QUARANTINE_HOLD_FIELD = 'pre_pairing_quarantine_hold'
 # On one recording or card: Support opened exactly this one for the account's owner. It is not judged by its date again.

@@ -162,7 +162,7 @@ func findByIdempotencyKey(tx *docstore.Tx, owner, key string, generation int64) 
 		if generation == 0 && stamped && stored != 0 {
 			continue
 		}
-		if !row.Fields.Deleted() {
+		if !row.Fields.Deleted() && !row.Fields.Hidden() {
 			return row, true, nil
 		}
 	}

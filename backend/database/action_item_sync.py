@@ -18,6 +18,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from ._client import get_firestore_client
 from .action_items import (
+    _is_hidden_action_item,
     ACTION_ITEMS_LIST_SELECT_FIELDS,
     prepare_action_item_for_read,
     typed_doc,
@@ -71,9 +72,11 @@ def get_action_items_sync_page(
         # The resume value must be the raw stored timestamp: the read prep
         # normalizes it to a plain datetime and could round the keyset edge.
         raw_updated_at = data.get('updated_at')
+        last_position = (raw_updated_at, doc.id)
+        if _is_hidden_action_item({**data, 'deleted': False}):
+            continue  # The feed reports removed tasks as removed, and hidden ones not at all.
         data['id'] = doc.id
         data.setdefault("owner", None)
         items.append(prepare_action_item_for_read(data))
-        last_position = (raw_updated_at, doc.id)
     resume = last_position if len(docs) > limit else None
     return items, resume

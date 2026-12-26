@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // BatchMigration supplies the conversation authority for the isolated batch
@@ -60,7 +61,7 @@ func (s BatchMigration) conversation(ctx context.Context, c apix.Call, id, targe
 func (s BatchMigration) photoPage(tx *docstore.Tx, ref docstore.Ref, uid, id, target string, scan docstore.GroupScan) (string, error) {
 	var row doc
 	exists, err := tx.Get(ref, &row)
-	if err != nil || !exists || row["deleted"] == true || row["visibility"] == "shared" || row["visibility"] == "public" {
+	if err != nil || !exists || row["deleted"] == true || playback.Quarantined(row) || row["visibility"] == "shared" || row["visibility"] == "public" {
 		return "", err
 	}
 	photos, err := tx.ScanChildren(ref, scan)

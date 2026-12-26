@@ -43,7 +43,7 @@ from google.cloud.firestore_v1 import FieldFilter
 from database.action_items_cache import bump_action_items_list_version
 from database.conversation_effect_fence import require_conversation_not_tombstoned
 from database.conversations_v3_undo_removals import removal_ref
-from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 from database.action_item_codec import (
     prepare_action_item_for_read,
     prepare_action_item_for_write as _prepare_action_item_for_write,
@@ -188,15 +188,20 @@ def _iter_query_pages(
 
 
 def get_action_item_ids(
-    uid: str, *, firestore_client: Any = None, budget: Optional[ListReadBudget] = None
+    uid: str, *, firestore_client: Any = None, budget: Optional[ListReadBudget] = None, product: bool = False
 ) -> List[str]:
-    """Return all action item document IDs for a user (IDs-only projection, no field reads).
+    """Return all action item document IDs for a user, soft-deleted rows included.
 
-    Used for bulk operations like account deletion (e.g. to purge derived Pinecone vectors)."""
+    Used for bulk operations like account deletion (e.g. to purge derived Pinecone vectors). ``product`` is
+    the census a client reconciles with: it leaves out the rows with the pre-pairing mark."""
     client = firestore_client or get_firestore_client()
     coll = client.collection('users').document(uid).collection(action_items_collection)
-    query = coll.select([]).order_by('__name__')
-    return [doc.id for doc in _iter_query_pages(query, budget=budget)]
+    query = coll.select(list(PAIRING_READ_FIELDS) if product else []).order_by('__name__')
+    return [
+        doc.id
+        for doc in _iter_query_pages(query, budget=budget)
+        if not (product and is_pre_pairing_quarantined(typed_doc(doc)))
+    ]
 
 
 def _is_hidden_action_item(data: Dict[str, Any]) -> bool:
@@ -206,6 +211,28 @@ def _is_hidden_action_item(data: Dict[str, Any]) -> bool:
         or data.get('hidden') is True
         or data.get('suppressed') is True
     )
+
+
+def _of_marked_recording(uid: str, conversation_id: Optional[str], budget: Optional[ListReadBudget]) -> bool:
+    """Whether a list asks for the tasks of a recording that every route answers as missing."""
+    if not isinstance(conversation_id, str) or not conversation_id or '/' in conversation_id:
+        return False
+    reference = db.collection('users').document(uid).collection('conversations').document(conversation_id)
+    try:
+        snapshot = budgeted_document_get(reference, budget, field_paths=list(PAIRING_READ_FIELDS))
+    except ListReadBudgetExhausted:
+        return True  # The budget reports the page as partial, and an unchecked page must not name tasks.
+    return snapshot.exists and is_pre_pairing_quarantined(typed_doc(snapshot))
+
+
+def marked_action_item_ids(uid: str, action_item_ids: Iterable[str]) -> set[str]:
+    """Which of these tasks carry the pre-pairing mark. A write by id answers them like an unknown id."""
+    tasks = db.collection('users').document(uid).collection(action_items_collection)
+    refs = [tasks.document(item_id) for item_id in dict.fromkeys(action_item_ids)]
+    if not refs:
+        return set()
+    rows = db.get_all(refs, field_paths=list(PAIRING_READ_FIELDS))
+    return {row.id for row in rows if row.exists and is_pre_pairing_quarantined(typed_doc(row))}
 
 
 def iter_all_action_items(uid: str, *, firestore_client: Any = None) -> Iterable[Dict[str, Any]]:
@@ -252,7 +279,7 @@ def get_visible_action_item_refs(
     client = firestore_client or get_firestore_client()
     coll = client.collection('users').document(uid).collection(action_items_collection)
     query = ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY.build(
-        coll.select(['completed', 'deleted', 'conversation_id']),
+        coll.select(['completed', 'deleted', 'conversation_id', 'hidden', 'suppressed', *PAIRING_READ_FIELDS]),
         {'completed': completed},
         field_filter_factory=FieldFilter,
     ).order_by('__name__')
@@ -261,7 +288,7 @@ def get_visible_action_item_refs(
     for doc in _iter_query_pages(query, budget=budget):
         doc_count += 1
         data = typed_doc(doc)
-        if data.get('deleted'):
+        if _is_hidden_action_item(data):
             continue
         refs.append({'id': doc.id, 'conversation_id': data.get('conversation_id')})
     record_firestore_read(
@@ -697,6 +724,7 @@ def get_action_items(
     probe_filtered_legacy: bool = False,
     preserve_missing_owner: bool = False,
     fill_with_completed: bool = True,
+    check_recording: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Page live rows in product order, active before completed. The bounded
@@ -706,7 +734,11 @@ def get_action_items(
     MCP preserves missing owners as null instead of the app default.
     ``fill_with_completed=False`` is a search read: only open rows, and never more documents than a
     page of the newest needs, where a list ranks the whole open set first.
+    ``check_recording=False`` also reads the tasks of a marked recording: for work that follows the recording
+    itself, such as deleting it, and for callers that already checked it.
     """
+    if check_recording and _of_marked_recording(uid, conversation_id, budget):
+        return []
     offset = max(0, int(offset or 0))
     if limit is None or limit <= 0:
         effective_limit = _ACTION_ITEMS_LIST_HARD_MAX
@@ -872,7 +904,7 @@ def get_active_action_item_by_description(uid: str, description: str) -> Optiona
 
     for doc in _iter_query_pages(query):
         data: Dict[str, Any] = typed_doc(doc)
-        if data.get('deleted'):
+        if _is_hidden_action_item(data):
             continue
         if _normalize_description(data.get('description')) == target:
             data['id'] = doc.id
@@ -887,7 +919,7 @@ def get_action_items_by_conversation(
     """A conversation's live action items; ``extra_fields`` widens the projection of its bucket reads.
 
     Legacy rows harvested for a missing ``completed`` keep the plain list projection."""
-    return get_action_items(uid, conversation_id=conversation_id, extra_fields=extra_fields)
+    return get_action_items(uid, conversation_id=conversation_id, extra_fields=extra_fields, check_recording=False)
 
 
 def has_completed_action_item(uid: str) -> bool:
@@ -1170,7 +1202,7 @@ def get_pending_apple_reminders_sync(uid: str) -> Dict[str, Any]:
     pending_export: List[Dict[str, Any]] = []
     for doc in pending_query.stream():
         data: Dict[str, Any] = typed_doc(doc)
-        if data.get('deleted') or data.get('exported') is True:
+        if _is_hidden_action_item(data) or data.get('exported') is True:
             continue
         data['id'] = doc.id
         pending_export.append(prepare_action_item_for_read(data))
@@ -1185,7 +1217,7 @@ def get_pending_apple_reminders_sync(uid: str) -> Dict[str, Any]:
     synced_items: List[Dict[str, Any]] = []
     for doc in synced_query.stream():
         data = typed_doc(doc)
-        if not data.get('deleted'):
+        if not _is_hidden_action_item(data):
             data['id'] = doc.id
             synced_items.append(prepare_action_item_for_read(data))
     # Sort by updated_at desc in Python instead of Firestore (avoids composite index)

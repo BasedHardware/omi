@@ -36,6 +36,7 @@ from database.read_boundary import parse_payload_strict, parse_snapshot_or_none,
 from models.action_item import ActionItemResponse, TaskOwner, TaskPriority, TaskStatus
 from models.candidate import CandidateRecord, CandidateResolutionReceipt, CandidateStatus, CandidateSubjectKind
 from models.goal import GoalResponse, GoalStatus
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.task_intelligence import TaskWorkflowControl
 from models.workstream import (
     ArtifactDescriptor,
@@ -90,7 +91,11 @@ def _snapshot_dict(snapshot: Any) -> dict[str, Any]:
 
 def _task_responses_from_snapshots(snapshots: Any, *, context: str) -> list[ActionItemResponse]:
     del context  # The shared boundary logs a structural summary and document path instead.
-    active_snapshots = (snapshot for snapshot in snapshots if not _snapshot_dict(snapshot).get('deleted'))
+    active_snapshots = (
+        snapshot
+        for snapshot in snapshots
+        if not (row := _snapshot_dict(snapshot)).get('deleted') and not is_pre_pairing_quarantined(row)
+    )
     return parse_snapshots(ActionItemResponse, active_snapshots, document_id_field='id')
 
 

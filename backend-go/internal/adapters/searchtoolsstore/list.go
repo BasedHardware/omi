@@ -9,9 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/searchtools"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func instant(v any) time.Time {
@@ -42,8 +44,13 @@ func compare(a, b docstore.ScanRow) int {
 	return cmp.Or(x.Compare(y), instant(b.Fields["created_at"]).Compare(instant(a.Fields["created_at"])))
 }
 
+// hiddenTask is what no tool lists or changes: a removed task or one with a mark of its own.
+func hiddenTask(v map[string]any) bool {
+	return v["deleted"] == true || rules.Fields(v).Hidden()
+}
+
 func scanTasks(tx *docstore.Tx, parent docstore.Ref, f searchtools.Filters, dates [4]time.Time) ([]docstore.ScanRow, error) {
-	scan := docstore.GroupScan{Collection: "action_items", Limit: 500, Fields: []string{"description", "conversation_id", "completed", "is_locked", "deleted", "created_at", "completed_at", "due_at"}}
+	scan := docstore.GroupScan{Collection: "action_items", Limit: 500, Fields: append(rules.HiddenReadFields(), "description", "conversation_id", "completed", "is_locked", "deleted", "created_at", "completed_at", "due_at")}
 	if f.ConversationID != "" {
 		scan.Filters = []docstore.Filter{eq("conversation_id", f.ConversationID)}
 	}
@@ -58,7 +65,7 @@ func scanTasks(tx *docstore.Tx, parent docstore.Ref, f searchtools.Filters, date
 		}
 		for _, row := range page {
 			v := row.Fields
-			if v["deleted"] == true || !within(instant(v["created_at"]), dates[0], dates[1]) || !within(instant(v["due_at"]), dates[2], dates[3]) {
+			if hiddenTask(v) || !within(instant(v["created_at"]), dates[0], dates[1]) || !within(instant(v["due_at"]), dates[2], dates[3]) {
 				continue
 			}
 			rows = append(rows, row)
@@ -74,6 +81,17 @@ func scanTasks(tx *docstore.Tx, parent docstore.Ref, f searchtools.Filters, date
 	slices.SortStableFunc(rows, compare)
 	rows = rows[min(len(rows), f.Offset):]
 	return rows[:min(len(rows), f.Limit)], nil
+}
+
+// earlyRecording reports whether a list asks for the tasks of a recording that is answered as missing.
+func earlyRecording(tx *docstore.Tx, uid, id string) (bool, error) {
+	ref, err := docstore.Doc("users", uid, "conversations", id)
+	if err != nil {
+		return false, nil //nolint:nilerr // Not a document id, so no recording: the list is empty by its filter.
+	}
+	var row fields
+	_, err = tx.Get(ref, &row)
+	return playback.Quarantined(row), err
 }
 
 func within(v, lo, hi time.Time) bool {
@@ -108,7 +126,11 @@ func (s Store) Tasks(ctx context.Context, c apix.Call, f searchtools.Filters) (s
 		if e != nil {
 			return e
 		}
-		rows, e := scanTasks(tx, parent, f, dates)
+		var rows []docstore.ScanRow
+		hidden, e := earlyRecording(tx, uid, f.ConversationID)
+		if e == nil && !hidden {
+			rows, e = scanTasks(tx, parent, f, dates)
+		}
 		if e != nil {
 			return e
 		}

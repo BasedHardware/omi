@@ -36,6 +36,8 @@ from utils.dream_metrics import record_undo
 from utils.review_projection import sync_conversations
 from config.dream_agent import canary_uid, dream_journal_key, eligible
 from database.read_boundary import parse_payload_strict
+from database.review_change_sources import without_marked
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.review import ReviewChange, ReviewChangeDiff, ReviewChangesResponse
 
 WINDOW = timedelta(days=30)
@@ -160,6 +162,8 @@ def record_agent_change(
             }:
                 raise store.ReviewStale('Edit target deleted')
             if data is None or data.get('deleted') or data.get('is_dismissed') or data.get('discarded'):
+                raise store.ReviewConflict('Edit target unavailable')
+            if is_pre_pairing_quarantined(data):
                 raise store.ReviewConflict('Edit target unavailable')
             records.append(
                 {
@@ -392,8 +396,10 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
             target = store.user(uid).collection(edit['collection']).document(edit['document_id'])
             current = target.get(transaction=tx).to_dict()
             exact = review_exact_undo.validate_row(data, edit['collection'], edit['document_id'], current, expected)
-            if current is None or (
-                not exact and (current.get('deleted') or current.get('is_dismissed') or current.get('discarded'))
+            if (
+                current is None
+                or is_pre_pairing_quarantined(current)
+                or (not exact and (current.get('deleted') or current.get('is_dismissed') or current.get('discarded')))
             ):
                 raise store.ReviewConflict('Edit target no longer available')
             if (
@@ -526,11 +532,12 @@ def list_changes(uid: str, cursor: str | None = None, *, now: datetime | None = 
     user = store.user(uid).get().to_dict() or {}
     show_dream = eligible(uid, user)
     changes = []
-    for row in rows[:30]:
-        if row.get('phase', 'applied') != 'applied':
-            continue
-        if not show_dream and dream_journal_key(row.get('edit_key')):
-            continue
+    shown = [
+        row
+        for row in rows[:30]
+        if row.get('phase', 'applied') == 'applied' and (show_dream or not dream_journal_key(row.get('edit_key')))
+    ]
+    for row in without_marked(shown, owner=store.user(uid), client=store.client()):
         change = _wire(row)
         diff = extract_change_diff(row)
         if diff is not None:
