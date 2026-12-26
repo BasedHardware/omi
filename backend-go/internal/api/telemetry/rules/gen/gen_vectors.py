@@ -429,6 +429,10 @@ def fleet_vectors() -> dict:
         ("backlog ring missing a required field", base(sync_backlog={"ring": {"drain_cohort": "on"}})),
         ("backlog ring flag a boolean", base(sync_backlog={"ring": {**ring, "full_observed": True}})),
         ("backlog amount negative", base(sync_backlog={"on_phone_audio_seconds": -1})),
+        ("backlog upload files", base(sync_backlog={"upload_files": {"stopped_unknown": 3, "refused_409": 1}})),
+        ("backlog upload files empty", base(sync_backlog={"upload_files": {}})),
+        ("backlog upload files unknown state", base(sync_backlog={"upload_files": {"file_key": 1}})),
+        ("backlog upload files above the maximum", base(sync_backlog={"upload_files": {"daily_retry": 100_001}})),
     ]
     out = []
     for name, payload in cases:

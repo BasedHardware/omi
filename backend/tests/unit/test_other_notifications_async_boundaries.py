@@ -90,6 +90,7 @@ def _loaded_other_notifications() -> Iterator[tuple[ModuleType, ModuleType]]:
         'utils.webhooks': _module('utils.webhooks', day_summary_webhook=no_async_work),
         # The first-week silence pass reads its experiment rule there; the real module loads the Firestore SDK.
         'utils.omi_flags': _module('utils.omi_flags', resolve=lambda *_a: None, rollout_hash=lambda *_a: 0.0),
+        'utils.mass_sends': _module('utils.mass_sends', skips=lambda: lambda _uid: False),
         'utils.durable_queue_metrics': _module(
             'utils.durable_queue_metrics',
             observe_oldest_ready_age=lambda *_args, **_kwargs: None,

@@ -1383,6 +1383,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'dontShowAgain',
     'doubleTap',
     'doubleTapAction',
+    'doubleTapAskOmi',
     'downgradeAnyway',
     'downgradeLimitBattery',
     'downgradeLimitDelay',
@@ -1808,6 +1809,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'freeCapProUnlimited',
     'freeCapProWaiting',
     'freeForEveryone',
+    'freeHistoryNoticeTitle',
     'freePlan',
     'freePlanPhoneOnlyDesc',
     'freemiumLimitsIntro',
@@ -1981,6 +1983,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'homeLockedSubtitle',
     'homeLockedSubtitleNoPlans',
     'homeNoiseFoldShow',
+    'homeOlderNotesSubtitle',
     'homeRecordingCouldNotSend',
     'homeRowCouldNotFinishUntitled',
     'homeSampleConversationLabel',
@@ -2489,6 +2492,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'offlineSync',
     'ok',
     'olderDeviceDetected',
+    'olderNotesPlan',
+    'olderNotesTitle',
     'omiApiKeys',
     'omiAppName',
     'omiButtonActions',
@@ -2910,6 +2915,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'paywallNotNow',
     'paywallOtherPlans',
     'paywallOutlineHeadline',
+    'paywallPhoneCallsHeadline',
     'paywallPlanHeadline',
     'paywallPlans',
     'paywallRecommended',
@@ -4156,6 +4162,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'transcribingOnThisPhone',
     'transcript',
     'transcriptCopiedToClipboard',
+    'transcriptEditLimitReached',
     'transcriptHoldLineHint',
     'transcriptLoadFailed',
     'transcriptPlaceholder',
@@ -4890,6 +4897,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'firmwareUpdateAvailableDescription': ['version'],
     'firmwareUpdateNotInstalledCv1Message': ['version'],
     'firmwareUpdateNotInstalledMessage': ['version'],
+    'freeHistoryNoticeBody': ['date', 'days', 'page'],
     'freeMinutesResets': ['date'],
     'freshAiToolsConnect': ['app'],
     'gattError': ['code'],
@@ -4977,6 +4985,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'noTasksOnDate': ['date'],
     'objectsCount': ['processed', 'total'],
     'olderIphoneModelDetected': ['model'],
+    'olderNotesSafe': ['page'],
     'onDeviceBatteryPerDay': ['percent'],
     'onDeviceBatteryPerHour': ['percent'],
     'onDeviceDownloadSize': ['size'],
@@ -5287,6 +5296,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'homeLockedTitle',
     'homeNoiseFoldHidden',
     'homeNoiseFoldHide',
+    'homeOlderNotesTitle',
     'homeUnresolvedTasks',
     'itemLinkListTitle',
     'lockedTasksKept',
@@ -11070,6 +11080,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get doubleTapAction => RemoteCopy.active?.text('doubleTapAction', localeName) ?? super.doubleTapAction;
 
   @override
+  String get doubleTapAskOmi => RemoteCopy.active?.text('doubleTapAskOmi', localeName) ?? super.doubleTapAskOmi;
+
+  @override
   String get downgradeAnyway => RemoteCopy.active?.text('downgradeAnyway', localeName) ?? super.downgradeAnyway;
 
   @override
@@ -12895,6 +12908,15 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get freeForEveryone => RemoteCopy.active?.text('freeForEveryone', localeName) ?? super.freeForEveryone;
 
   @override
+  String freeHistoryNoticeBody(String date, int days, String page) =>
+      RemoteCopy.active?.format('freeHistoryNoticeBody', localeName, [date, days, page]) ??
+      super.freeHistoryNoticeBody(date, days, page);
+
+  @override
+  String get freeHistoryNoticeTitle =>
+      RemoteCopy.active?.text('freeHistoryNoticeTitle', localeName) ?? super.freeHistoryNoticeTitle;
+
+  @override
   String freeMinutesResets(String date) =>
       RemoteCopy.active?.format('freeMinutesResets', localeName, [date]) ?? super.freeMinutesResets(date);
 
@@ -13548,6 +13570,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get homeNoiseFoldShow => RemoteCopy.active?.text('homeNoiseFoldShow', localeName) ?? super.homeNoiseFoldShow;
+
+  @override
+  String get homeOlderNotesSubtitle =>
+      RemoteCopy.active?.text('homeOlderNotesSubtitle', localeName) ?? super.homeOlderNotesSubtitle;
 
   @override
   String get homeRecordingCouldNotSend =>
@@ -15607,6 +15633,16 @@ mixin RemoteCopyOverrides on AppLocalizations {
       super.olderIphoneModelDetected(model);
 
   @override
+  String get olderNotesPlan => RemoteCopy.active?.text('olderNotesPlan', localeName) ?? super.olderNotesPlan;
+
+  @override
+  String olderNotesSafe(String page) =>
+      RemoteCopy.active?.format('olderNotesSafe', localeName, [page]) ?? super.olderNotesSafe(page);
+
+  @override
+  String get olderNotesTitle => RemoteCopy.active?.text('olderNotesTitle', localeName) ?? super.olderNotesTitle;
+
+  @override
   String get omiApiKeys => RemoteCopy.active?.text('omiApiKeys', localeName) ?? super.omiApiKeys;
 
   @override
@@ -17376,6 +17412,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get paywallOutlineHeadline =>
       RemoteCopy.active?.text('paywallOutlineHeadline', localeName) ?? super.paywallOutlineHeadline;
+
+  @override
+  String get paywallPhoneCallsHeadline =>
+      RemoteCopy.active?.text('paywallPhoneCallsHeadline', localeName) ?? super.paywallPhoneCallsHeadline;
 
   @override
   String get paywallPlanHeadline =>
@@ -22585,6 +22625,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get transcriptCopiedToClipboard =>
       RemoteCopy.active?.text('transcriptCopiedToClipboard', localeName) ?? super.transcriptCopiedToClipboard;
+
+  @override
+  String get transcriptEditLimitReached =>
+      RemoteCopy.active?.text('transcriptEditLimitReached', localeName) ?? super.transcriptEditLimitReached;
 
   @override
   String get transcriptHoldLineHint =>

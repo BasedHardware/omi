@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_updated_title">Omi je ažuriran</string>
+    <string name="app_updated_reconnect">Otvorite aplikaciju da se ponovo povežete.</string>
+</resources>

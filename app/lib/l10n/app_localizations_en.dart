@@ -3235,6 +3235,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get transcriptEditLimitReached => 'This transcript has reached its edit limit. Your change was not saved.';
+
+  @override
   String get failedToSaveCheckConnection => 'Failed to save. Please check your connection.';
 
   @override
@@ -13257,10 +13260,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Record your phone calls with Omi';
+
+  @override
   String get paywallTrialHeadline => 'Here\'s how your free trial works.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited summaries, kept forever';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited summaries, always open on Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16082,6 +16088,39 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Kept safe · processing paused';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count older notes',
+      one: '1 older note',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Over 30 days old · not deleted';
+
+  @override
+  String get olderNotesTitle => 'Older than 30 days';
+
+  @override
+  String get olderNotesPlan => 'The free plan shows notes from the last 30 days. Pro shows the older ones again.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Older notes will need Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Starting $date, the free plan shows notes from the last $days days. Older notes are hidden, not deleted. Pro shows all of them again. You can export everything at any time in Settings, under $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nothing is deleted. You can export everything in Settings, under $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'Taking longer than usual';
 
   @override
@@ -18165,4 +18204,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'We\'ll remind you before your trial ends.';
+
+  @override
+  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
 }

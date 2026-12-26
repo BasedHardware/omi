@@ -3239,6 +3239,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get public => 'Herkese açık';
 
   @override
+  String get transcriptEditLimitReached => 'Bu transkript düzenleme sınırına ulaştı. Değişikliğiniz kaydedilmedi.';
+
+  @override
   String get failedToSaveCheckConnection => 'Kaydetme başarısız. Lütfen bağlantınızı kontrol edin.';
 
   @override
@@ -13287,10 +13290,13 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Telefon görüşmelerinizi Omi ile kaydedin';
+
+  @override
   String get paywallTrialHeadline => 'Ücretsiz deneme sürümünüz böyle çalışır.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Sınırsız özetler, sonsuza dek saklanır';
+  String get paywallTrialSlideSummariesTitle => 'Sınırsız özetler, Pro\'da her zaman açık';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16115,6 +16121,39 @@ class AppLocalizationsTr extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Güvende · işleme duraklatıldı';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count eski not',
+      one: '1 eski not',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 günden eski · silinmedi';
+
+  @override
+  String get olderNotesTitle => '30 günden eski';
+
+  @override
+  String get olderNotesPlan => 'Ücretsiz plan son 30 günün notlarını gösterir. Pro eskileri yeniden gösterir.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Eski notlar için Pro gerekecek';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date tarihinden itibaren ücretsiz plan son $days günün notlarını gösterir. Eski notlar gizlenir, silinmez. Pro hepsini yeniden gösterir. Her şeyi istediğin zaman Ayarlar\'da, $page bölümünden dışa aktarabilirsin.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Hiçbir şey silinmedi. Her şeyi Ayarlar\'da, $page bölümünden dışa aktarabilirsin.';
+  }
+
+  @override
   String get homeTakingLonger => 'Normalden daha uzun sürüyor';
 
   @override
@@ -18211,4 +18250,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Deneme süren bitmeden sana hatırlatacağız.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi\'ye sor (tek dokunuş kapalı)';
 }

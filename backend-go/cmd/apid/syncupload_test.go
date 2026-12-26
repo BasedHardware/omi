@@ -52,8 +52,9 @@ func (o *originalObjects) Stage(ctx context.Context, a queue.Admitting, k sessio
 	return ref, err
 }
 
-func (o *originalObjects) Restage(ctx context.Context, a queue.Admitting, k session.IdempotencyKey, _ session.ObjectRef, b []byte) (session.ObjectRef, error) {
-	return o.Stage(ctx, a, k, b)
+func (o *originalObjects) Restage(ctx context.Context, a queue.Admitting, k session.IdempotencyKey, _ session.ObjectRef, b []byte) (session.ObjectRef, bool, error) {
+	ref, err := o.Stage(ctx, a, k, b)
+	return ref, false, err
 }
 
 func (o *originalObjects) StageCreated(_ context.Context, a queue.Admitting, k session.IdempotencyKey, b []byte) (session.ObjectRef, bool, error) {

@@ -192,6 +192,10 @@ class ConversationDetailProvider extends ChangeNotifier
     return id;
   }
 
+  /// Whether the open conversation is the one a page opened as [conversationId], also after a sync
+  /// bridge gave it another id.
+  bool isOpen(String conversationId) => conversationOrNull?.id == _bridgedId(conversationId);
+
   @visibleForTesting
   Set<String> get trackedSpeakerConversationIds => {
         ..._speakerEditGenerationByConversation.keys,
@@ -911,10 +915,10 @@ class ConversationDetailProvider extends ChangeNotifier
     segment.text = newText.trim();
     notifyListeners();
 
-    final success = await updateConversationSegmentText(conversation.id, segment.id, newText.trim());
-    if (!success && !_isDisposed) {
+    final result = await updateConversationSegmentText(conversation.id, segment.id, newText.trim());
+    if (result != SegmentTextEditResult.saved && !_isDisposed) {
       conversation.transcriptSegments[segmentIndex].text = oldText;
-      notifyError('SEGMENT_EDIT_FAILED');
+      notifyError(result == SegmentTextEditResult.historyFull ? 'SEGMENT_EDIT_LIMIT' : 'SEGMENT_EDIT_FAILED');
       notifyListeners();
     }
   }
@@ -1174,6 +1178,9 @@ class ConversationDetailProvider extends ChangeNotifier
     notifyListeners();
   }
 
+  /// False when [reprocessConversation] would leave without asking the server.
+  bool get canReprocess => !conversation.id.startsWith('ondevice-') && !loadingReprocessConversation && !_savingSpeaker;
+
   /// Regenerates the open conversation's summary, with [appId]'s template or Omi's own. Resolves
   /// false without doing anything while another reprocess or a speaker save is in flight.
   ///
@@ -1185,7 +1192,7 @@ class ConversationDetailProvider extends ChangeNotifier
   /// [forceOmi] (with a null [appId]) asks for Omi's own notes only: the server runs neither the
   /// preferred template nor a suggestion. Without it a null [appId] keeps the legacy meaning.
   Future<bool> reprocessConversation({String? appId, bool forceOmi = false}) async {
-    if (conversation.id.startsWith('ondevice-') || loadingReprocessConversation || _savingSpeaker) return false;
+    if (!canReprocess) return false;
     _speakerSummaryRefreshTimer?.cancel();
     _speakerSummaryRefreshTimer = null;
     final target = conversation;
@@ -1577,6 +1584,7 @@ class ConversationDetailProvider extends ChangeNotifier
         status: _cachedConversation!.status,
         homeStep: _cachedConversation!.homeStep,
         isLocked: _cachedConversation!.isLocked,
+        lockReason: _cachedConversation!.lockReason,
         starred: _cachedConversation!.starred,
         folderId: _cachedConversation!.folderId,
         visibility: _cachedConversation!.visibility,

@@ -1,0 +1,6 @@
+{
+  "change": "If an app update disconnects your Omi, your phone now tells you to open the app and reconnect",
+  "platforms": [
+    "android"
+  ]
+}
