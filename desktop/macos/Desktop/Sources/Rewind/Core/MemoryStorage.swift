@@ -509,11 +509,11 @@ actor MemoryStorage {
           skipped += 1
           continue
         }
-        let wasHidden = existingRecord.deleted && existingRecord.updatedAt == hiddenWithConversation
+        let wasHidden = existingRecord.deleted && existingRecord.updatedAt == hiddenUntilServerCopy
         existingRecord.updateFrom(memory)
         if isHidden, wasHidden || !existingRecord.deleted {
           existingRecord.deleted = true
-          existingRecord.updatedAt = hiddenWithConversation
+          existingRecord.updatedAt = hiddenUntilServerCopy
         } else if wasHidden {
           existingRecord.deleted = false
         }
@@ -812,7 +812,8 @@ actor MemoryStorage {
       for var record in candidates {
         guard let backendId = record.backendId, !keep.contains(backendId), record.createdAt < listed else { continue }
         record.deleted = true
-        record.updatedAt = Date()
+        // It can be missing only because it changed while the list was loading.
+        record.updatedAt = Self.hiddenUntilServerCopy
         try record.update(database)
         removedIds.append(backendId)
       }

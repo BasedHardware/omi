@@ -565,7 +565,6 @@ class MemoriesViewModel: ObservableObject {
     memories.removeAll { $0.comesOnly(from: deletedConversationIDs) }
     do {
       let hidden = try await MemoryStorage.shared.hideMemories(ofDeletedConversation: conversationId)
-      guard hidden > 0 else { return }
       log("MemoriesViewModel: Hid \(hidden) local memories of a deleted conversation")
     } catch {
       logError("MemoriesViewModel: Failed to hide the memories of a deleted conversation", error: error)
