@@ -34,7 +34,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
 import database.folders as folders_db
 import database.conversations as conversations_db
-from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 import database.action_items as action_items_db
 from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
 import database.goals as goals_db
@@ -122,7 +122,7 @@ from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
 from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
-from utils.conversations import history_gate, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
 from config.home import home_transcription_presentation_gate_enabled
@@ -1531,11 +1531,14 @@ def ask_conversations(
     # Re-check is_locked on the authoritative Firestore records: the search index's
     # is_locked can lag, so a stale hit could otherwise leak a locked conversation
     # into the answer. Mirrors the post-hydration filter in /v1/conversations/search.
-    raw_conversations = [
-        c
-        for c in history.rows(conversations_db.get_conversations_by_id(uid, conversation_ids))
-        if not c.get('is_locked')
-    ]
+    try:
+        cards = media_disclosure.visible_cards(
+            uid, conversations_db.get_conversations_by_id(uid, conversation_ids), owner=True, budget=budget
+        )
+        # The index ranks titles and overviews. A cut card has neither, so nothing of it answers the question.
+        raw_conversations = media_disclosure.uncut([c for c in history.rows(cards) if not c.get('is_locked')])
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
+        raise HTTPException(status_code=503, detail="Search temporarily unavailable") from exc
     conversations = deserialize_conversations(raw_conversations)
     if not conversations:
         return DeveloperAskResponse(answer=_ASK_NO_CONTEXT, sources=[])
@@ -1629,8 +1632,8 @@ def get_conversations(
         )
         if cached is not None:
             rows = json.loads(bytes(cached.body))
-            # A hidden row invalidates the cached body and its pagination headers.
-            if not deleted_ids(uid, [row.get('id') for row in rows], budget=budget):
+            # A nonempty cached body lacks the source ids needed to verify pairing and recording state.
+            if not rows and not has_markers(uid, budget=budget):
                 status = 200
                 returned_count = len(rows)
                 return cached
@@ -1692,7 +1695,13 @@ def get_conversations(
             storage_rows = page.get('storage_rows')
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
                 offset_advance = storage_rows - (1 if over else 0)
-            conversations = history.rows(conversations[:limit])
+            verification_budget = budget or list_read_budget_for_request(
+                request, route='developer-conversations', owner_uid=uid, context=auth
+            )
+            conversations = media_disclosure.visible_cards(
+                uid, conversations[:limit], owner=True, budget=verification_budget
+            )
+            conversations = history.rows(conversations)
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated
@@ -1741,7 +1750,7 @@ def get_conversations(
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations
-    except ConversationMarkersUnavailable as exc:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
         status = 503
         raise HTTPException(status, detail='Conversations temporarily unavailable') from exc
     except HTTPException as e:
@@ -2885,7 +2894,9 @@ def delete_conversation_endpoint(
                     wait_seconds=20.0,
                     peer_kinds=frozenset({'audio_conversation_deletion'}),
                 ):
-                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
+                    cascade_sources = conversation_tombstones.record_deletion(
+                        uid, conversation_id, expected_exists=True
+                    )
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                     if not retraction_can_be_skipped(
                         uid, conversation_id, memory_service=memory_service, db_client=db_client
@@ -2937,12 +2948,21 @@ def delete_conversation_endpoint(
                 # because Firestore does not cascade and the GCS objects have no other cleanup.
                 delete_conversation_screen_frames(uid, conversation_id)
 
-            # Deletes the conversation doc itself (and any sync-merge sources) as its
-            # default deleter, alongside photo/frame-request GCS evidence. Kept inside
-            # the gate-exception handler so retained sync-donor retraction conflicts map
-            # to retryable 409 rather than 500.
+            # Decide the last source only after audio succeeds. Keep the same gate until the
+            # parent and its joined sources are gone, so two overlapping cascades serialize here.
             try:
-                delete_conversation_and_frame_evidence(uid, conversation_id)
+                if cascade:
+                    with destructive_operation_gate(
+                        uid,
+                        kind='explicit_memory_deletion',
+                        firestore_client=db_client,
+                        wait_seconds=20.0,
+                        peer_kinds=frozenset({'audio_conversation_deletion'}),
+                    ):
+                        memory_service.retract_inactive_conversation_memories(uid, conversation_id, cascade_sources)
+                        delete_conversation_and_frame_evidence(uid, conversation_id)
+                else:
+                    delete_conversation_and_frame_evidence(uid, conversation_id)
             except object_lake.LakeFetchError as error:
                 raise HTTPException(
                     status_code=503, detail='Conversation storage deletion is busy, please retry'
@@ -2982,13 +3002,21 @@ def update_conversation_endpoint(
     - **title**: New title for the conversation (optional)
     - **discarded**: Whether the conversation is discarded (optional)
     """
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
-    history_gate.require_readable(uid, conversation)
 
+    def visible_conversation():
+        conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+        try:
+            cards = media_disclosure.visible_cards(uid, [conversation], owner=True) if conversation else []
+        except ConversationMarkersUnavailable as exc:
+            raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
+        if not cards:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if cards[0].get('is_locked'):
+            raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+        history_gate.require_readable(uid, cards[0])
+        return cards[0]
+
+    visible_conversation()
     if request.title is None and request.discarded is None:
         raise HTTPException(status_code=422, detail="At least one field (title or discarded) must be provided")
 
@@ -3001,10 +3029,9 @@ def update_conversation_endpoint(
         else:
             lifecycle_service.restore_discarded(uid, conversation_id)
 
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if conversation:
-        populate_folder_names(uid, [conversation])
-    return project_structured_defaults(conversation) if conversation else conversation
+    conversation = visible_conversation()
+    populate_folder_names(uid, [conversation])
+    return project_structured_defaults(conversation)
 
 
 # ******************************************************

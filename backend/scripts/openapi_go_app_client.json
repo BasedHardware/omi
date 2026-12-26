@@ -1144,6 +1144,99 @@
         "title": "EvidenceScope",
         "type": "string"
       },
+      "FirmwareVersionResponse": {
+        "properties": {
+          "changelog": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "default": "",
+            "title": "Changelog"
+          },
+          "draft": {
+            "default": false,
+            "title": "Draft",
+            "type": "boolean"
+          },
+          "is_legacy_secure_dfu": {
+            "default": true,
+            "title": "Is Legacy Secure Dfu",
+            "type": "boolean"
+          },
+          "min_app_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min App Version"
+          },
+          "min_app_version_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min App Version Code"
+          },
+          "min_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Version"
+          },
+          "ota_update_steps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ota Update Steps",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "zip_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zip Url"
+          }
+        },
+        "title": "FirmwareVersionResponse",
+        "type": "object"
+      },
       "FloatingBarSettings": {
         "properties": {
           "elevenlabs_voice_id": {
@@ -6170,6 +6263,250 @@
         "tags": [
           "v1"
         ]
+      }
+    },
+    "/v2/firmware/latest": {
+      "get": {
+        "description": "Return the newest eligible update using stable device rollout cohorts.\n\ndevice_id is the hex SHA-256 of the device's normalized DIS serial, never the\nraw serial. Omit it when no serial is available; partial rollouts then bucket by\nthe caller's verified account, and a caller with neither cannot receive them.\nBlocked releases are never offered. Releases with an audience (allow_uid_sha256,\nchannels) also read the caller's token and app channel.",
+        "operationId": "get_latest_version_v2_firmware_latest_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "device_model",
+            "required": true,
+            "schema": {
+              "title": "Device Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "firmware_revision",
+            "required": true,
+            "schema": {
+              "title": "Firmware Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hardware_revision",
+            "required": true,
+            "schema": {
+              "title": "Hardware Revision",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "manufacturer_name",
+            "required": true,
+            "schema": {
+              "title": "Manufacturer Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "device_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Device Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "bootloader_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Bootloader Sha256"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirmwareVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Latest Version"
+      }
+    },
+    "/v2/firmware/stable": {
+      "get": {
+        "description": "Return the latest stable firmware for a device, regardless of current version.\n\nUsed for rolling back to the official stable firmware after flashing custom firmware.",
+        "operationId": "get_stable_version_v2_firmware_stable_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "device_model",
+            "required": true,
+            "schema": {
+              "title": "Device Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "bootloader_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Bootloader Sha256"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirmwareVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Stable Version"
+      }
+    },
+    "/v2/firmware/version": {
+      "get": {
+        "description": "Return the OTA metadata for a specific published firmware version of a device.\n\nComplements /v2/firmware/stable by making any individual published build addressable, e.g. to pin\nor roll a device back to a known-good earlier version, or for QA/support to flash a named build.\nExplicit requests ignore rollout_percent for support/reverts, but blocked releases return 404.",
+        "operationId": "get_firmware_version_v2_firmware_version_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "device_model",
+            "required": true,
+            "schema": {
+              "title": "Device Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "bootloader_sha256",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Bootloader Sha256"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirmwareVersionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Firmware Version"
       }
     },
     "/v3/memories/review-queue/{review_id}": {

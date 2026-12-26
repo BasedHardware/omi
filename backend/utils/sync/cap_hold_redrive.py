@@ -27,7 +27,7 @@ OWNER_ITEMS_CEILING = 10
 OWNER_TURNS_CEILING = 100
 LEGACY_SWEEP_SECONDS = 900
 # Slots refill, so a sweep with one big backlog always lasts this long. It stays short because
-# the sealing, hand-off, journal and fleet-gauge steps run once per sweep (gauge alert at 900 s).
+# the sealing, hand-off and fleet-gauge steps run once per sweep (gauge alert at 900 s).
 SWEEP_SECONDS = 300
 # Keep the refresh cadence below the held-content acceptance gate's 300-second
 # maximum age, leaving 180 seconds for aggregation completion and scheduler delay.
@@ -386,14 +386,3 @@ async def sweep() -> dict:
         items_per_turn,
     )
     return counts
-
-
-async def sweep_with_journal():
-    from utils.batch_pipeline import pendant_journal_worker
-
-    result = await sweep()
-    try:
-        await pendant_journal_worker.sweep()
-    except Exception as error:
-        logger.warning('event=pendant_journal_sweep_deferred type=%s', type(error).__name__)
-    return result

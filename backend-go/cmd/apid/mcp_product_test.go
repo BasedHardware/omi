@@ -322,7 +322,13 @@ func TestMCPRPCMemoryPolicyAndPaging(t *testing.T) {
 		}
 		f.write("users/"+f.uid+"/memory_items/"+key, row)
 	}
-	for _, out := range []string{f.call(f.key, "get_memories", "{}"), f.call(f.key, "search_memories", `{"query":"forbidden"}`)} {
+	// Every restricted label, typed by the owner or not: MCP never lists one, whatever the caller asks for.
+	for i, label := range []string{"credential", "secret", "financial", "health", "intimate", "minor", "minors", "workplace_confidential", "identity_authentication"} {
+		f.write("users/"+f.uid+"/memory_items/restricted-"+label, rpcDoc{"memory_id": "restricted-" + label, "uid": f.uid, "visibility": "private",
+			"version": 1, "tier": "short_term", "status": "active", "processing_state": "processed", "content": "forbidden value", "source_state": "active",
+			"user_asserted": i%2 == 0, "sensitivity_labels": []string{label}, "captured_at": now.Add(-time.Hour), "updated_at": now, "expires_at": now.Add(time.Hour)})
+	}
+	for _, out := range []string{f.call(f.key, "get_memories", "{}"), f.call(f.key, "get_memories", `{"include_sensitive":true}`), f.call(f.key, "search_memories", `{"query":"forbidden"}`)} {
 		if strings.Contains(out, "forbidden value") || strings.Contains(out, "isError") {
 			t.Fatal(out)
 		}

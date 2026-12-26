@@ -40,6 +40,8 @@ from routers import mcp as rest
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items as action_items_handler
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 UID = "uid-sync"
 NOW = datetime(2026, 6, 11, tzinfo=timezone.utc)
 SINCE = datetime(2026, 6, 1, tzinfo=timezone.utc)
@@ -474,7 +476,8 @@ class TestRestListIncludeTranscript:
             calls.append({"after": after, "limit": limit})
             return (rows if after is None else [], resume if after is None else None)
 
-        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None):
+        def fake_fetch(uid, ids, *, include_transcript, include_discarded=False, budget=None, extra_field_paths=None):
+            assert 'apps_results' in extra_field_paths
             assert include_transcript is True and include_discarded is False
             return [docs[i] for i in ids if i in docs]
 
