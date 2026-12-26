@@ -866,6 +866,8 @@ final class TranscriptionStorageRecoveryTests: XCTestCase {
     XCTAssertEqual(full.structured.title, "Full")
     XCTAssertEqual(full.transcriptSegments.map(\.text), ["a", "b", "c"])
 
+    // Known Mac bug: a late, older detail can restore deleted lines despite the metadata
+    // check. This records current behavior until the client rejects stale segments too.
     let stale = try await sync(40, title: "Older", lines: ["new line"])
     XCTAssertEqual(stale.structured.title, "Full")
     XCTAssertEqual(stale.transcriptSegments.map(\.text), ["new line"])
