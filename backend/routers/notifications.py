@@ -138,8 +138,12 @@ def send_app_notification_to_user(
     # Resolve it before dispatch so the typed payload carries the same navigation
     # destination as the chat message written below.
     target = 'app'
+    push = True
     if app.external_integration and app.external_integration.chat_messages_enabled:
         target = app.external_integration.chat_messages_target
+        # Read the stored value, not the model default: only an app that chose `notify: false` is
+        # stored as False here (an unset manifest field is stored as True, a missing one still pushes).
+        push = app_data['external_integration'].get('chat_messages_notify') is not False
 
     intent = NotificationIntent.app_integration(
         user_id=uid,
@@ -149,6 +153,7 @@ def send_app_notification_to_user(
         target=target,
         source='api.v1.integration',
         policy=NotificationPolicy.EXTERNAL_APP_HOURLY,
+        push=push,
     )
     outcome = dispatch_notification(intent)
     if outcome.rate_limit is None:

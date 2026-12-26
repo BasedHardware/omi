@@ -27,11 +27,15 @@ os.environ.setdefault(
 )
 
 
-class TimeoutException(Exception):
+class HTTPError(Exception):
     pass
 
 
-class ConnectError(Exception):
+class TimeoutException(HTTPError):
+    pass
+
+
+class ConnectError(HTTPError):
     pass
 
 
@@ -81,7 +85,7 @@ def _calendar_module():
     """Load Calendar tools against temporary dependency fakes, restored after this module."""
     httpx = _module(
         "httpx",
-        HTTPError=Exception,
+        HTTPError=HTTPError,
         TimeoutException=TimeoutException,
         ConnectError=ConnectError,
     )
@@ -168,6 +172,7 @@ def _calendar_module():
             "utils.retrieval.google_calendar_selection",
             str(BACKEND_DIR / "utils/retrieval/google_calendar_selection.py"),
         )
+        load_module_fresh("utils.tool_outcome", str(BACKEND_DIR / "utils" / "tool_outcome.py"))
         load_module_fresh("utils.log_sanitizer", str(BACKEND_DIR / "utils" / "log_sanitizer.py"))
         model_text = load_module_fresh("utils.model_text", str(BACKEND_DIR / "utils" / "model_text.py"))
         load_module_fresh("utils.user_clock", str(BACKEND_DIR / "utils" / "user_clock.py"))
@@ -713,7 +718,6 @@ class TestCalendarToolsSanitization(unittest.IsolatedAsyncioTestCase):
         client.get = AsyncMock(side_effect=RuntimeError(self.SENSITIVE))
         with (
             patch.object(ct, "get_auth_client", return_value=client),
-            patch.object(ct.httpx, "HTTPError", ConnectError),  # the stub's HTTPError would catch everything
             self.assertLogs(ct.logger, level="ERROR") as logs,
         ):
             self.assertIsNone(await ct.search_google_contacts("token", "Avery"))

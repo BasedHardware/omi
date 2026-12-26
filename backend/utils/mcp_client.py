@@ -54,6 +54,21 @@ class McpSignInRequired(Exception):
         self.refresh_token = refresh_token
 
 
+class McpAnswerLost(Exception):
+    """The tool call was sent and no usable answer came back, so nobody knows whether it was carried out."""
+
+
+# The call never left: no connection, or an address that may not be called.
+_NOT_SENT = (*PINNED_FALLBACK_ERRORS, httpx.PoolTimeout, UnsafeWebhookURLError)
+
+
+def _raise_if_answer_lost(error: Exception) -> None:
+    """Raise McpAnswerLost unless ``error`` proves that the server refused the call or never got it."""
+    refused = isinstance(error, httpx.HTTPStatusError) and error.response.status_code < 500
+    if not refused and not isinstance(error, (*_NOT_SENT, PermissionError)):
+        raise McpAnswerLost(f"No answer to the MCP tool call: {type(error).__name__}") from None
+
+
 # ---------------------------------------------------------------------------
 # Outbound guard
 # ---------------------------------------------------------------------------
@@ -452,7 +467,8 @@ async def _mcp_post(
         if resp.status_code == 401:
             raise McpAuthenticationRequired("MCP server returned 401 Unauthorized")
 
-        if resp.status_code == 403:
+        # A refused tool call must not pass for an empty answer below.
+        if resp.status_code == 403 or payload["method"] == "tools/call":
             resp.raise_for_status()
 
         # Capture session ID from response
@@ -472,6 +488,16 @@ async def _mcp_post(
 
         # Handle plain JSON response
         return resp.json(), new_session_id
+
+
+async def _post_tool_call(
+    server_url: str, payload: dict[str, Any], access_token: Optional[str], session_id: Optional[str]
+) -> dict[str, Any]:
+    try:
+        return (await _mcp_post(server_url, payload, access_token, session_id))[0]
+    except Exception as error:
+        _raise_if_answer_lost(error)
+        raise
 
 
 def _parse_sse_response(text: str) -> dict[str, Any]:
@@ -501,17 +527,18 @@ async def _sse_send_and_receive(
     payloads: list[dict[str, Any]],
     access_token: Optional[str] = None,
     timeout_seconds: float = 30.0,
+    posted: Optional[list[str]] = None,
 ) -> list[dict[str, Any]]:
     """Send JSON-RPC requests via the MCP SSE transport and collect responses.
 
     Opens a GET connection to the SSE endpoint, waits for the endpoint event,
     then POSTs each payload to the advertised endpoint URL and collects
-    JSON-RPC responses from the SSE stream.
+    JSON-RPC responses from the SSE stream. The methods sent so far are added to ``posted``.
 
     Returns a list of JSON-RPC response dicts (one per payload that has an id).
     """
     return await asyncio.wait_for(
-        _sse_send_and_receive_inner(sse_url, payloads, access_token),
+        _sse_send_and_receive_inner(sse_url, payloads, access_token, posted),
         timeout=timeout_seconds,
     )
 
@@ -520,6 +547,7 @@ async def _sse_send_and_receive_inner(
     sse_url: str,
     payloads: list[dict[str, Any]],
     access_token: Optional[str] = None,
+    posted: Optional[list[str]] = None,
 ) -> list[dict[str, Any]]:
     """Inner SSE implementation wrapped by _sse_send_and_receive with a timeout."""
     parsed = urlparse(sse_url)
@@ -582,10 +610,14 @@ async def _sse_send_and_receive_inner(
                             if access_token:
                                 post_headers["Authorization"] = f"Bearer {access_token}"
                             for payload in payloads:
+                                if posted is not None:
+                                    posted.append(payload["method"])
                                 post_response = await pinned_request(
                                     client, "POST", post_endpoint, json=payload, headers=post_headers
                                 )
-                                if post_response.status_code in (401, 403):
+                                if post_response.status_code in (401, 403) or (
+                                    "id" in payload and post_response.status_code >= 400
+                                ):
                                     post_response.raise_for_status()
                                 if 300 <= post_response.status_code < 400:
                                     raise httpx.HTTPStatusError(
@@ -655,19 +687,21 @@ async def _call_tool_via_sse(
         req_id=3,
     )
 
-    responses = await _sse_send_and_receive(
-        sse_url,
-        [init_req, notif, call_req],
-        access_token,
-    )
+    posted: list[str] = []
+    try:
+        responses = await _sse_send_and_receive(sse_url, [init_req, notif, call_req], access_token, posted=posted)
+    except Exception as error:
+        if "tools/call" in posted:
+            _raise_if_answer_lost(error)
+        raise
 
     # Find the tools/call response (id=3)
     for resp in responses:
         if resp.get("id") == 3:
             return resp
-    if responses:
+    if responses and responses[-1].get("id") != init_req["id"]:
         return responses[-1]
-    return {}
+    raise McpAnswerLost("The MCP event stream ended without an answer to the tool call")
 
 
 async def discover_mcp_tools(server_url: str, access_token: Optional[str] = None) -> list[ChatTool]:
@@ -916,6 +950,7 @@ async def call_mcp_tool(
 
     Supports both Streamable HTTP and SSE transports.
     If a 401 is received and oauth_tokens are available, attempts a token refresh and retries once.
+    Raises McpAnswerLost when the call was sent but nobody knows whether it was carried out.
     """
     if transport == "sse":
         return await _call_mcp_tool_sse(
@@ -964,7 +999,7 @@ async def _call_mcp_tool_http(
     for url in candidates:
         try:
             session_id = await _initialize_session(url, access_token)
-            resp, _ = await _mcp_post(url, req, access_token, session_id)
+            resp = await _post_tool_call(url, req, access_token, session_id)
             break
         except PermissionError:
             effective_access_token, auth_error = await _recover_mcp_access_token(
@@ -979,16 +1014,20 @@ async def _call_mcp_tool_http(
                 return auth_error or "Error: MCP server returned 401 Unauthorized and token refresh failed."
             try:
                 session_id = await _initialize_session(url, effective_access_token)
-                resp, _ = await _mcp_post(url, req, effective_access_token, session_id)
+                resp = await _post_tool_call(url, req, effective_access_token, session_id)
                 break
             except PermissionError:
                 return "Error: MCP server returned 401 Unauthorized after token refresh."
+            except McpAnswerLost:
+                raise
             except httpx.HTTPStatusError as e:
                 if 300 <= e.response.status_code < 400:
                     raise
                 return f"Error calling MCP tool: HTTP {e.response.status_code}"
             except Exception as e:
                 return f"Error calling MCP tool: {type(e).__name__}"
+        except McpAnswerLost:
+            raise  # another address must not get a call that may already have been carried out
         except httpx.HTTPStatusError as e:
             if 300 <= e.response.status_code < 400:
                 raise
@@ -1035,12 +1074,16 @@ async def _call_mcp_tool_sse(
             resp = await _call_tool_via_sse(server_url, tool_name, arguments, effective_access_token)
         except PermissionError:
             return "Error: MCP server returned 401 Unauthorized after token refresh."
+        except McpAnswerLost:
+            raise
         except httpx.HTTPStatusError as e:
             if 300 <= e.response.status_code < 400:
                 raise
             return f"Error calling MCP tool via SSE: HTTP {e.response.status_code}"
         except Exception as e:
             return f"Error calling MCP tool via SSE: {type(e).__name__}"
+    except McpAnswerLost:
+        raise
     except httpx.HTTPStatusError as e:
         if 300 <= e.response.status_code < 400:
             raise

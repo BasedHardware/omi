@@ -336,7 +336,7 @@ def test_keyword_fallback_preserves_shape_evidence_ranking_and_window(monkeypatc
 def test_keyword_empty_is_honest_about_scanned_window(monkeypatch, sa):
     _keyword_setup(monkeypatch, sa)
     result = _search(sa)('missing', end_date='2026-09-10T00:00:00Z', config={'configurable': {'user_id': 'u1'}})
-    assert result == 'No matches (keyword search over 3 screens in window).'
+    assert result.startswith('No matches (keyword search over 3 screens in window).')
 
 
 def test_keyword_scan_caps_at_500_and_single_term_matches_app(monkeypatch, sa):

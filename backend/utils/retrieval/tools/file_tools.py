@@ -166,6 +166,7 @@ def search_files_tool(
         chat_session = ChatSession(**session_data)
 
         # Determine which files to search
+        missing = 0
         if file_ids and len(file_ids) > 0:
             # Use specified files
             # Validate that these files belong to the session
@@ -174,6 +175,7 @@ def search_files_tool(
 
             if not file_ids_to_search:
                 return "The specified files are not available in this chat session."
+            missing = len(set(file_ids) - session_file_ids)
         else:
             # Use all session files
             file_ids_to_search = chat_session.file_ids if chat_session.file_ids else []
@@ -190,6 +192,11 @@ def search_files_tool(
             video_window = (start, end)
         answer = fc_tool.process_chat_with_file(question, file_ids_to_search, video_window)
 
+        if missing:
+            answer = (
+                f"Note: {missing} of the {len(set(file_ids or []))} requested files are not available in this chat "
+                f"session and were not read. Tell the user. The answer below covers only the others.\n\n{answer}"
+            )
         return answer
 
     except ProviderRejectedChatFileError as error:
