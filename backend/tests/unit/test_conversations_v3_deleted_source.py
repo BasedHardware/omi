@@ -9,7 +9,7 @@ import pytest
 from google.api_core.exceptions import Aborted, InvalidArgument
 
 from database import conversations_v3 as store, memories
-from utils.conversations.v3 import Conflict, metrics, policy, service
+from utils.conversations.v3 import Conflict, metrics, outline, planner, policy, service
 from utils.observability import queue_flow_transaction
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
     AT,
@@ -138,6 +138,29 @@ def test_a_rebuild_takes_in_what_the_old_conversation_had(deleted, monkeypatch, 
     assert deleted.rows.get(CARD, {'deleted': True})['deleted'] and policy.OWNER_DELETED not in deleted.rows[R]
 
 
+def test_a_conversation_never_has_the_id_of_its_recording():
+    """So the marker of a conversation its owner deleted is never the marker of the recording it was cut from."""
+    said = [{'text': 'hello world', 'start': at, 'end': at + 10, 'is_user': True} for at in (0, 600)]
+    source = {'id': 'r', 'recording': True, 'source': 'omi', 'started_at': AT, 'transcript_segments': said}
+    groups = outline.stretches([source], AT + timedelta(hours=1))
+    noted = dict(first_line=1, title='A subject', line='You talked.', kind='conversation', people=[], sections=[])
+    windows = planner.windows(groups, [[{**noted}] for _ in groups])
+    made = [planner.build('synthetic', window, {'r': source}) for window in windows]
+    assert [row['v3_recording_ids'] for row in made] == [['r'], ['r']]
+    assert len({'r', *(row['id'] for row in made)}) == 3
+
+
+@pytest.mark.parametrize('stored', [True, False])
+def test_the_other_conversation_of_a_recording_is_still_made_when_one_was_deleted(strict, stored):
+    strict.rows[R] = dict(RECORDING)
+    strict.rows[MARKER[:-1] + ('c',)] = {'client_session_id': 's'}
+    if stored:
+        strict.rows[CARD] = card(deleted=True)
+    commit(strict, card(id='n'))
+    assert strict.rows[NEW]['v3_recording_ids'] == ['r']
+    assert policy.OWNER_DELETED not in strict.rows[R] and strict.rows[R]['v3_pending'] is False
+
+
 def test_a_conversation_that_goes_needs_no_marker(deleted):
     deleted.rows[CARD] = card(v3_recording_ids=['older'])
     commit(deleted, card(deleted=True))
@@ -262,3 +285,20 @@ def test_a_recording_is_set_aside_and_counted_once(deleted):
     for _ in range(2):
         store._set_aside_deleted(deleted, 'synthetic', ['r'])
     assert counted.get() == before + 1
+
+
+def test_setting_aside_keeps_all_a_recording_holds_so_it_can_be_brought_back(deleted):
+    held = {'transcript_segments': [{'text': 'kept'}], 'claims': [{'conversation_id': 'older'}]}
+    deleted.rows[R].update(held)
+    token = store.leases.acquire('synthetic', 'builder', firestore_client=deleted)
+    with pytest.raises(Conflict, match='^source_changed$'):
+        commit(deleted, card(), token=token)
+    assert {key: deleted.rows[R][key] for key in held} == held
+
+    del deleted.rows[MARKER]
+    deleted.rows[R].update(v3_pending=True)
+    assert not policy.builder_eligible(deleted.rows[R])  # The mark has to go with the marker.
+    del deleted.rows[R][policy.OWNER_DELETED]
+    assert policy.builder_eligible(deleted.rows[R])
+    commit(deleted, card(), token=token)
+    assert CARD in deleted.rows and policy.OWNER_DELETED not in deleted.rows[R]
