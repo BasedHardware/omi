@@ -149,6 +149,31 @@ import os
       await owners.restore()
     }
 
+    @MainActor
+    func testASocketFailureAfterTheAccountLeftUsesNoReconnectTries() async throws {
+      let owners = RuntimeOwnerAuthorityTestFixture()
+      await owners.establish(authOwnerID: "alice")
+      let account = try XCTUnwrap(RecordingOwnerScope.session)
+      let opening = try makeService(FrameLog(), account: account)
+      let connected = try makeService(FrameLog(), account: account)
+      opening.shouldReconnect = true
+      connected.shouldReconnect = true
+      connected.handleWebSocketOpen()
+      XCTAssertTrue(connected.isConnected)
+
+      await owners.establish(authOwnerID: "bob")
+      opening.cleanupAndReconnect()
+      connected.handleDisconnection()
+
+      for service in [opening, connected] {
+        XCTAssertEqual(service.reconnectAttempts, 0)
+        XCTAssertNil(service.reconnectTaskForTesting)
+        XCTAssertFalse(service.shouldReconnect)
+        XCTAssertFalse(service.isConnected)
+      }
+      await owners.restore()
+    }
+
     /// An offline refresh is tried again, but not once the account it was for has left.
     @MainActor
     func testATokenRefreshThatFailsWhileTheAccountChangesIsNotTriedAgain() async throws {

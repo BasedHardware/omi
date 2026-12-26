@@ -1008,7 +1008,7 @@ class TranscriptionService: @unchecked Sendable {
   }
 
   func handleDisconnection() {
-    guard isConnected else { return }
+    guard accountIsCurrent(), isConnected else { return }
 
     isConnected = false
     Task { @MainActor [weak self] in self?.detachClientState() }
@@ -1042,6 +1042,7 @@ class TranscriptionService: @unchecked Sendable {
   /// Cleanup a failed/pending connection and schedule reconnect.
   /// Unlike handleDisconnection(), this works even when isConnected is false (pre-handshake failures).
   func cleanupAndReconnect() {
+    guard accountIsCurrent() else { return }
     isConnected = false
     webSocketTask?.cancel(with: .abnormalClosure, reason: nil)
     webSocketTask = nil
