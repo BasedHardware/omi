@@ -1360,6 +1360,45 @@ def unit_that_can_hold_another_recording(owner):
             owner.user.collection('deleted_conversations').document('gone').delete()
 
 
+def unit_that_is_only_partly_sorted(owner):
+    """Projection names each recording as it writes it. A unit that stopped halfway names only the deleted one."""
+    owner.known_to_batch()
+    for name, state, recovery, stays in (
+        ('open', None, None, True),
+        ('held', 'quarantined', None, True),
+        ('again', 'ready', 'running', True),
+        ('whole', 'ready', None, False),
+    ):
+        job = f'bp_{name}'
+        owner.conversation('gone')
+        owner.python_upload(job, ['gone'], placed=False)
+        path = owner.held(f'h-{name}', job=job)
+        owner.transcribed(f'{job}-0', conversation_id='gone', state=state)
+        row = {'conversation_ids': ['gone'], 'recovery_state': recovery}
+        owner.client.collection(f'{NS}_jobs').document(f'{job}-0').update(row)
+        owner.delete('gone')
+        owner.sweep(slow_pass_arrived=True)
+        (owner.assert_kept if stays else owner.assert_erased)(path)
+        assert owner.kept_reason(f'h-{name}') == ('unknown' if stays else None), owner.kept_reason(f'h-{name}')
+        owner.user.collection('deleted_conversations').document('gone').delete()
+
+
+def unit_dropped_before_the_purge(owner):
+    """Projection meets the tombstone first, drops the whole unit and finishes the upload. Its words were not sorted."""
+    owner.known_to_batch()
+    for placed in (False, True):
+        job = f'bp_{placed}'
+        owner.conversation('gone')
+        owner.python_upload(job, ['gone'], placed=placed, projected=True)
+        path = owner.held(f'h-{placed}', job=job)
+        owner.transcribed(f'{job}-0', conversation_id='gone', state=None, privacy_reason='conversation_deleted')
+        owner.delete('gone')
+        owner.sweep(slow_pass_arrived=True)
+        (owner.assert_erased if placed else owner.assert_kept)(path)
+        assert owner.kept_reason(f'h-{placed}') == (None if placed else 'unknown'), owner.kept_reason(f'h-{placed}')
+        owner.user.collection('deleted_conversations').document('gone').delete()
+
+
 def merge_source_that_can_hold_another_recording(owner):
     """The same for a part that a manual merge erases there and then."""
     owner.known_to_batch()
@@ -2125,6 +2164,8 @@ CASES = (
     shared_upload_whose_record_expires,
     last_card_of_a_recording,
     unit_that_can_hold_another_recording,
+    unit_that_is_only_partly_sorted,
+    unit_dropped_before_the_purge,
     merge_source_that_can_hold_another_recording,
     stop_keeps_a_shared_copy,
     go_copy_whose_live_part_has_no_words,

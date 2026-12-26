@@ -363,14 +363,24 @@ def _deleted(tx: Any, client: Any, uid: str, names: set[str]) -> set[str]:
     return {tombstone.id for tombstone in _tombstones(client, uid, names, tx) if tombstone.exists}
 
 
+def _sorted(job: dict[str, Any], result: dict[str, Any]) -> bool:
+    """Whether the part names every conversation of its speech. Projection names each one as it writes it, so a part
+    that stopped halfway, or whose words are recognised again, can lack a living one."""
+    return (
+        bool(job.get('conversation_ids'))
+        and (result.get('projection') or {}).get('state') in ('persisted', 'ready')
+        and job.get('recovery_state') in (None, 'recovered')
+    )
+
+
 def _unplaced(jobs: Rows, results: Rows, parts: Iterable[str]) -> bool:
     """Whether speech without words in these parts can belong to a conversation that they do not name.
 
-    A part can hold the speech of several recordings. Until projection sorts its words, it names the one that it
-    begins in, unless the upload was made for one conversation.
+    A part can hold the speech of several recordings. Until projection has sorted all of its words, it names only some
+    of them, unless the upload was made for one conversation.
     """
     return any(
-        not jobs[part].get('conversation_ids')
+        not _sorted(jobs[part], results[part])
         and not (jobs[part].get('projection_binding') or {}).get('target_conversation_id')
         and not _have_words(jobs, results, [part])
         for part in parts
@@ -485,8 +495,11 @@ def _needed(
     result: Any = ledger.get('result') if ledger.get('status') == 'completed' else None
     if is_valid_completed_sync_content_result(result) and not result.get('no_recoverable_speech_segments'):
         # Transcribed: the words no longer depend on the copy, unless projection dropped some of them.
-        dropped = _dropped_fates(tx, client, uid, _names(jobs, results, _dropped_parts(results)))
-        needed = next((why for why in OWED_WORDS if why in dropped), None)
+        dropped = _dropped_parts(results)
+        fates = _dropped_fates(tx, client, uid, _names(jobs, results, dropped))
+        needed = next((why for why in OWED_WORDS if why in fates), None)
+        if not needed and _unplaced(jobs, results, dropped):
+            needed = Kept.UNKNOWN
         return needed or _too_early(client, uid, _deleted(tx, client, uid, named) or gone, tx)
     if intake.get('coalesce_group') or intake.get('coalesce_target'):
         return Kept.COALESCED

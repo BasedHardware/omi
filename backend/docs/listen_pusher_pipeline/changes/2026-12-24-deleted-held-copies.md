@@ -25,10 +25,11 @@ deletion: the end of the merge chain gives the date. A manual merge purges the r
 once through `purge_batch_owner`, which marks the copy before it erases a part that a living conversation still needs.
 If another purge took the job of a part, and with it the names, the copy stays, as `unknown` or `shared`.
 
-One unit can hold the speech of two recordings. Until projection sorts its words (`conversation_ids`), a unit names the
-recording that it begins in, unless the upload was made for one conversation (`target_conversation_id`). So when a
-deletion takes a unit without words and without such a target, nothing proves that it took no living speech, and the
-copy stays as `unknown`, also after the other parts have their words.
+One unit can hold the speech of two recordings. Projection names each one as it writes it (`conversation_ids`), so a
+unit names all of them only once the whole of it is sorted, unless the upload was made for one conversation
+(`target_conversation_id`). So when a deletion takes a unit that is not sorted to the end, or whose words projection
+dropped before that, nothing proves that it took no living speech. Without such a target the copy then stays as
+`unknown`, also after the other parts have their words.
 
 The binding of every part names all the original parts of its upload (`projection_binding.segment_ids`). A purge
 records on the upload which parts it asked about before the upload lost them (`held_copy_checked_parts`), and no
@@ -50,10 +51,8 @@ copy stays while the living conversation exists.
 
 Deleting the last card of a v3 recording purges the recording itself. `claim_audio_purge` owes the batch purge under
 the same conditions as before, mostly for a recording with an original on the phone, and that purge releases the copy.
-For any other recording this change starts no batch purge, because one unit can hold the speech of two recordings and
-the purge would take the living one's part as well. If its unit already had a result, projection drops the words and the
-copy goes with the slow rotation. If the unit still waited for its result, it is blocked for good, the upload never
-completes and the copy stays. Both are as before.
+For any other recording this change starts no batch purge, because one unit can hold the speech of two recordings.
+Nothing changes there.
 
 Copies that no delete touched keep their place in the slow rotation. Every erase rechecks the legal hold and takes the
 background gate from [the earlier change](2026-12-24-background-erase-gate.md), so live audio stays open.

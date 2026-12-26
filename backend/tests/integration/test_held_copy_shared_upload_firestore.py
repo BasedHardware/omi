@@ -12,22 +12,15 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_purge import purge_batch_owner
 from tests.integration.test_batch_pipeline_projection_firestore import lane  # noqa: F401
 from utils.batch_pipeline.cap_hold_admission import handoff_projected
+from utils.batch_pipeline.projection import StepDeadline
 from utils.sync import cap_hold_recovery
 
 pytestmark = pytest.mark.integration
 
 
-# Parts are published in order, so the second one alone is never published.
-@pytest.mark.parametrize(
-    'stage,deleted',
-    [('waiting', 0), ('waiting', 1), ('transcribed', 0), ('transcribed', 1), ('published', 0)],
-)
-def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, deleted, stage):  # noqa: F811
-    monkeypatch.setenv(HELD_COPIES_SINCE, 'all')
-    batch = lane.seed(('first', 'second'))
-    namespace, job = lane.store.namespace, batch.binding.job_id
-    gone, living = batch.ids[deleted], batch.ids[1 - deleted]
-    intake = lane.client.collection(f'{namespace}_intakes').document(job)
+def held_upload(lane, names, **seed):  # noqa: F811
+    batch = lane.seed(names, **seed)
+    intake = lane.client.collection(f'{lane.store.namespace}_intakes').document(batch.binding.job_id)
     intake.set(
         {
             'owner_id': lane.uid,
@@ -37,23 +30,22 @@ def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, dele
         }
     )
     hold = lane.user.collection('stt_cap_holds').document('h')
-    hold.set({'state': 'batch_admitted', 'batch_job_id': job})
-    if stage != 'waiting':
-        lane.finish(batch, deleted)
-    if stage == 'published':
-        lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
-        words = lane.projector.store.ref('results', gone).get().to_dict() or {}
-        assert (words.get('projection') or {}).get('state') == 'ready'
+    hold.set({'state': 'batch_admitted', 'batch_job_id': batch.binding.job_id})
+    return batch, intake, hold
 
-    conversation = batch.items[deleted].conversation_id
-    tombstone = {'deleted_at': datetime.now(timezone.utc), 'merged_into': None}
-    lane.user.collection('deleted_conversations').document(conversation).set(tombstone)
+
+def tombstone(lane, conversation):  # noqa: F811
+    row = {'deleted_at': datetime.now(timezone.utc), 'merged_into': None}
+    lane.user.collection('deleted_conversations').document(conversation).set(row)
+
+
+def purge(lane, intake, part, conversation):  # noqa: F811
     held_copy_deletions.release_transcribed(
         lane.client,
-        namespace,
+        lane.store.namespace,
         lane.uid,
         intake,
-        {gone},
+        {part},
         {conversation},
         fence=lambda _tx: None,
         in_transaction=lambda body: firestore.transactional(body)(lane.client.transaction()),
@@ -62,9 +54,35 @@ def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, dele
         lane.uid,
         firestore_client=lane.client,
         conversation_id=conversation,
-        namespaces=[namespace],
+        namespaces=[lane.store.namespace],
         delete_uri=lambda *_: None,
     )
+
+
+def project(lane):  # noqa: F811
+    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+
+
+# Parts are published in order, so the second one alone is never published.
+@pytest.mark.parametrize(
+    'stage,deleted',
+    [('waiting', 0), ('waiting', 1), ('transcribed', 0), ('transcribed', 1), ('published', 0)],
+)
+def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, deleted, stage):  # noqa: F811
+    monkeypatch.setenv(HELD_COPIES_SINCE, 'all')
+    batch, intake, hold = held_upload(lane, ('first', 'second'))
+    namespace, job = lane.store.namespace, batch.binding.job_id
+    gone, living = batch.ids[deleted], batch.ids[1 - deleted]
+    if stage != 'waiting':
+        lane.finish(batch, deleted)
+    if stage == 'published':
+        project(lane)
+        words = lane.projector.store.ref('results', gone).get().to_dict() or {}
+        assert (words.get('projection') or {}).get('state') == 'ready'
+
+    conversation = batch.items[deleted].conversation_id
+    tombstone(lane, conversation)
+    purge(lane, intake, gone, conversation)
     # Before its words are sorted, the deleted part could also hold speech of a recording that it does not name.
     assert (hold.get().to_dict() or {})['held_copy_kept'] == ('shared' if stage == 'published' else 'unknown')
 
@@ -77,9 +95,51 @@ def test_the_copy_goes_once_the_living_part_is_published(lane, monkeypatch, dele
 
     assert slow_rotation()['state'] == 'batch_admitted'
     lane.finish(batch, 1 - deleted)
-    lane.projector.project_owner(lane.uid, limit=16, budget_seconds=60)
+    project(lane)
     assert (lane.projector.store.ref('results', living).get().to_dict() or {})['projection']['state'] == 'ready'
     # The upload completes only if the deleted part came first and had a result. Otherwise it stays open for good,
     # and that must not decide about the copy.
     assert handoff_projected(lane.uid, job, store=lane.store) is (stage != 'waiting' and deleted == 0)
     assert slow_rotation()['state'] == ('completed' if stage == 'published' else 'batch_admitted')
+
+
+@pytest.mark.parametrize('stage', ['halfway', 'dropped', 'sorted'])
+def test_a_unit_of_two_recordings_keeps_the_copy_until_all_of_it_is_sorted(lane, monkeypatch, stage):  # noqa: F811
+    """One unit, two talks five minutes apart. The deletion takes the first one, and the unit with it."""
+    monkeypatch.setenv(HELD_COPIES_SINCE, 'all')
+    word = lambda text, at: {'word': text, 'timestamp': [at, at + 1.0]}
+    lane.payload.update(
+        words=[word('We', 0.0), word('discussed', 1.0), word('Another', 300.0), word('talk.', 301.0)],
+        diarization={'turns': [{'start': 0.0, 'end': 400.0, 'speaker': 'SPEAKER_00'}]},
+        audio_seconds=400,
+        speech_spans=[{'start': 0, 'end': 2}, {'start': 300, 'end': 302}],
+    )
+    batch, intake, hold = held_upload(lane, ('one',), duration_seconds=400.0)
+    part = batch.ids[0]
+    lane.finish(batch)
+    if stage == 'halfway':
+        session = lane.projector.store.session
+
+        def out_of_time(*args, **kwargs):
+            if kwargs.get('part_index') == 1:
+                raise StepDeadline()
+            return session(*args, **kwargs)
+
+        monkeypatch.setattr(lane.projector.store, 'session', out_of_time)
+    if stage == 'dropped':
+        conversation = batch.items[0].conversation_id
+        tombstone(lane, conversation)
+        project(lane)
+        assert lane.projector.store.ref('results', part).get().to_dict()['projection']['privacy_reason']
+    else:
+        project(lane)
+        named = lane.projector.store.ref('jobs', part).get().to_dict()['conversation_ids']
+        assert len(named) == (1 if stage == 'halfway' else 2)
+        conversation = named[0]
+        tombstone(lane, conversation)
+    purge(lane, intake, part, conversation)
+    row = hold.get().to_dict() or {}
+    if stage == 'sorted':
+        assert (row['state'], row.get('held_copy_kept')) == ('completed', None)
+    else:
+        assert (row['state'], row.get('held_copy_kept')) == ('batch_admitted', 'unknown')
