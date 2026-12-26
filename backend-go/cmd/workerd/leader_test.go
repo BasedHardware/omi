@@ -49,6 +49,15 @@ func TestCustodyPassReportsItsOwnSuccessAndFailure(t *testing.T) {
 			t.Fatalf("missing %q in\n%s", want, body)
 		}
 	}
+	// The full counts wait custodyEvery, also after a pass that failed.
+	c.clock = clock.Fixed{T: now.Add(custodyEvery - time.Second)}
+	if err := c.refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if body = scrape(t, metricsHandler(reg)); !strings.Contains(body, `omi_go_batch_custody_passes_total{outcome="ok"} 1`) {
+		t.Fatalf("a second pass ran too early:\n%s", body)
+	}
+	c.clock = clock.Fixed{T: now.Add(custodyEvery)}
 	// A database that can no longer be read counts an error; the counts then age out and the
 	// last-success time stays at the old value, which is what an alert reads.
 	pool.Close()
@@ -57,6 +66,13 @@ func TestCustodyPassReportsItsOwnSuccessAndFailure(t *testing.T) {
 	}
 	if body = scrape(t, metricsHandler(reg)); !strings.Contains(body, `omi_go_batch_custody_passes_total{outcome="error"} 1`) {
 		t.Fatalf("a failed pass must be counted:\n%s", body)
+	}
+	if err := c.refresh(t.Context()); err == nil {
+		t.Fatal("the unpublished count still runs on a closed database")
+	}
+	if body = scrape(t, metricsHandler(reg)); !strings.Contains(body, `omi_go_batch_custody_passes_total{outcome="error"} 1`) ||
+		!strings.Contains(body, "omi_go_batch_paid_unprocessed_owners_over_24h 0") {
+		t.Fatalf("a failed pass must wait for its next turn and leave the last counts:\n%s", body)
 	}
 	c.clock = clock.Fixed{T: now.Add(custodyFresh + time.Minute)}
 	body = scrape(t, metricsHandler(reg))
@@ -67,12 +83,12 @@ func TestCustodyPassReportsItsOwnSuccessAndFailure(t *testing.T) {
 }
 
 func TestAgeSamplesComeFromTheLeaderOnly(t *testing.T) {
-	store, _, pool, _ := openSessionHTTPTestStores(t)
+	store, privacy, pool, _ := openSessionHTTPTestStores(t)
 	dsn := pool.Config().ConnString()
 	holder, follower := &leader{dsn: dsn}, &leader{dsn: dsn}
 	t.Cleanup(func() { holder.Close(t.Context()); follower.Close(t.Context()) })
 	now := time.Date(2026, 12, 22, 22, 0, 0, 0, time.UTC)
-	lead, other := newAgeCollector(store, holder, 3), newAgeCollector(store, follower, 3)
+	lead, other := newAgeCollector(store, privacy, holder, 3), newAgeCollector(store, privacy, follower, 3)
 	lead.now, other.now = func() time.Time { return now }, func() time.Time { return now }
 	for _, c := range []*ageCollector{lead, other} {
 		if err := c.refresh(t.Context()); err != nil {
@@ -95,9 +111,22 @@ func TestAgeSamplesComeFromTheLeaderOnly(t *testing.T) {
 	if body = scrape(t, metricsHandler(reg2)); strings.Contains(body, "omi_go_batch_oldest_age_seconds") || strings.Contains(body, "omi_go_batch_held_audio_seconds") {
 		t.Fatalf("a follower must export no ages:\n%s", body)
 	}
+	// The backlog sample has its own, slower turn and outlives the ages.
 	lead.now = func() time.Time { return now.Add(ageFresh + time.Second) }
-	if body = scrape(t, metricsHandler(reg)); strings.Contains(body, "omi_go_batch_oldest_age_seconds") {
-		t.Fatalf("a stale sample must be withdrawn:\n%s", body)
+	if body = scrape(t, metricsHandler(reg)); strings.Contains(body, `stage="ready_chunk"`) || strings.Contains(body, `stage="held_chunk"`) ||
+		!strings.Contains(body, `omi_go_batch_oldest_age_seconds{stage="unpublished_session"} 0`) || !strings.Contains(body, "omi_go_batch_held_audio_seconds 0") {
+		t.Fatalf("a stale sample must be withdrawn and the backlog sample kept:\n%s", body)
+	}
+	if err := lead.refresh(t.Context()); err != nil || !lead.backlog.at.Equal(now) {
+		t.Fatalf("the backlog was read again after %v: %v", lead.backlog.at.Sub(now), err)
+	}
+	lead.now = func() time.Time { return now.Add(backlogEvery) }
+	if err := lead.refresh(t.Context()); err != nil || !lead.backlog.at.Equal(now.Add(backlogEvery)) {
+		t.Fatalf("the backlog was not read on its turn: %v", err)
+	}
+	lead.now = func() time.Time { return now.Add(backlogEvery + backlogFresh + time.Second) }
+	if body = scrape(t, metricsHandler(reg)); strings.Contains(body, "omi_go_batch_held_audio") || strings.Contains(body, "omi_go_batch_oldest_age_seconds") {
+		t.Fatalf("a stale backlog sample must be withdrawn:\n%s", body)
 	}
 }
 

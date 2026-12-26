@@ -152,6 +152,14 @@ func TestPublicationSkipsParkedCompute(t *testing.T) {
 		if !slices.Equal(replay, want) || !slices.Equal(worker, want) {
 			t.Fatalf("replay %v, worker %v, want %v", replay, worker, want)
 		}
+		var oldest float64
+		if err = s.pool.QueryRow(ctx, `SELECT extract(epoch FROM $1::timestamptz-COALESCE(last_result_at,last_chunk_at))::float8
+			FROM sessions WHERE uid=$2 AND session_id=$3`, now, targets[0].UID, targets[0].ID).Scan(&oldest); err != nil {
+			t.Fatal(err)
+		}
+		if age, err := s.OldestOwedAge(ctx, now); err != nil || age != max(oldest, 0) {
+			t.Fatalf("oldest owed age = %v, %v; want %v, the first replay target", age, err, oldest)
+		}
 	}
 	// Parked-only sessions, by either marker, open nothing; neither does the
 	// drain branch retire a placeholder while its parked chunk is outstanding.

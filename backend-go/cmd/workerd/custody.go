@@ -14,9 +14,12 @@ import (
 
 const (
 	// custodyPassBudget covers the paged walk of a multi-million-chunk backlog.
-	custodyPassBudget = 4 * time.Minute
-	// custodyFresh is how long the counts are served after the pass that read them.
-	custodyFresh = 15 * time.Minute
+	custodyPassBudget = 10 * time.Minute
+	// custodyEvery is the pause between two full counts. They read every outstanding chunk, so a pass
+	// that fails also waits: a slow database must not get the next pass at once.
+	custodyEvery = 30 * time.Minute
+	// custodyFresh is how long the counts are served after the pass that read them: past two missed passes.
+	custodyFresh = 75 * time.Minute
 )
 
 // custodyCollector serves the last custody counts a background pass read.
@@ -29,6 +32,7 @@ type custodyCollector struct {
 	clock         clock.Clock
 	leader        *leader
 	last          atomic.Pointer[custodyReading]
+	tried         time.Time // of the last full count; only refresh uses it
 	passes        *prometheus.CounterVec
 	paid, missing *prometheus.Desc
 	success, took *prometheus.Desc
@@ -44,7 +48,7 @@ type custodyReading struct {
 func newCustodyCollector(s *sessionstore.Store, c clock.Clock, l *leader) *custodyCollector {
 	return &custodyCollector{store: s, clock: c, leader: l,
 		passes: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_custody_passes_total",
-			Help: "Custody count passes run by the leader replica, by outcome (ok, error). An alert on no ok pass for 15 minutes catches the check going blind."}, []string{"outcome"}),
+			Help: "Custody count passes run by the leader replica, by outcome (ok, error). The leader starts one every 30 minutes, so no ok pass for 90 minutes means the counts are blind."}, []string{"outcome"}),
 		paid:    prometheus.NewDesc("omi_go_batch_paid_unprocessed_owners_over_24h", "Owners with an unexpired paid plan at intake and pending or reserved audio older than 24 hours.", nil, nil),
 		missing: prometheus.NewDesc("omi_go_batch_retained_without_conversation_owners_over_2h", "Owners with retained audio older than two hours and no linked conversation.", nil, nil),
 		success: prometheus.NewDesc("omi_go_batch_custody_last_success_timestamp_seconds", "Unix time of this replica's last successful custody pass.", nil, nil),
@@ -53,6 +57,8 @@ func newCustodyCollector(s *sessionstore.Store, c clock.Clock, l *leader) *custo
 			Help: "Sessions whose finished text has waited over an hour to reach a conversation, by owed step."}, []string{"step"})}
 }
 
+// refresh runs every minute. The unpublished count stops at an index range, so it runs each time; the
+// owner counts run once per custodyEvery.
 func (c *custodyCollector) refresh(ctx context.Context) error {
 	if !c.leader.Acquire(ctx) {
 		return nil
@@ -65,6 +71,10 @@ func (c *custodyCollector) refresh(ctx context.Context) error {
 		c.unpublished.WithLabelValues("create").Set(float64(create))
 		c.unpublished.WithLabelValues("update").Set(float64(update))
 	}
+	if !c.tried.IsZero() && start.Sub(c.tried) < custodyEvery {
+		return unpublishedErr
+	}
+	c.tried = start
 	v, err := c.store.CustodyCounts(pass, start)
 	if err != nil {
 		c.passes.WithLabelValues("error").Inc()
