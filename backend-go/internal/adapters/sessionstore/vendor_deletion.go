@@ -73,6 +73,18 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 		}
 		return session.ErrPrivacyPending
 	}
+	if err := s.checkDeletionBindings(ctx, a, ids, handle); err != nil {
+		return err
+	}
+	if extra && handle == "" {
+		finalCtx, stop := context.WithTimeout(caller, 2*time.Second)
+		defer stop()
+		return s.checkFinal(finalCtx, a, key)
+	}
+	return nil
+}
+
+func (s *Store) checkDeletionBindings(ctx context.Context, a queue.Admitting, ids []docstore.DeletionBinding, handle string) error {
 	if s.ReadDeletion == nil {
 		return session.ErrPrivacyPending
 	}
@@ -85,11 +97,6 @@ func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, k
 	}
 	if gone {
 		return session.ErrDeleted
-	}
-	if extra && handle == "" {
-		finalCtx, stop := context.WithTimeout(caller, 2*time.Second)
-		defer stop()
-		return s.checkFinal(finalCtx, a, key)
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"syscall"
 	"testing"
@@ -214,7 +215,10 @@ func TestSecondErrorLiveFences(t *testing.T) {
 					t.Fatalf("claim %v %v", leases, err)
 				}
 				ctx := t.Context()
-				_ = f.gpu.executeVendor(ctx, ctx, ctx, leases[0], v)
+				err = f.gpu.executeVendor(ctx, ctx, ctx, leases[0], v)
+				if err != nil && !(name == "gone/before-send" && errors.Is(err, session.ErrCopyGone)) {
+					t.Fatal(err)
+				}
 				if v.sends != 0 {
 					t.Fatal("sent past fence")
 				}
@@ -282,7 +286,8 @@ func TestSecondErrorWordsLeaveFinishedNotesAlone(t *testing.T) {
 	if err := q.poll(2 * time.Hour); err != nil || q.wakes.Load() != 1 || q.row()["dormant"] != true || q.words(q.sid) != 2 {
 		t.Fatalf("unexpected notes wake or missing words: %d %v", q.wakes.Load(), err)
 	}
-	if q.conversation(q.sid)["structured"].(map[string]any)["title"] != "Original" {
+	structured, ok := q.conversation(q.sid)["structured"].(map[string]any)
+	if !ok || structured["title"] != "Original" {
 		t.Fatal("rewrote notes")
 	}
 }
@@ -350,8 +355,8 @@ func TestSecondErrorRefusedAfterReply(t *testing.T) {
 			}
 			held := leases[0]
 			f.tenant(func(a queue.Admitting) error {
-				if ok, err := f.gpu.authorizeVendor(ctx, ctx, ctx, a, held); err != nil || !ok {
-					t.Fatalf("grant %v %v", ok, err)
+				if ok, grantErr := f.gpu.authorizeVendor(ctx, ctx, ctx, a, held); grantErr != nil || !ok {
+					t.Fatalf("grant %v %v", ok, grantErr)
 				}
 				switch reason {
 				case "seal":

@@ -238,8 +238,8 @@ func (s *Store) recoverPiece(ctx context.Context, conn *pgx.Conn, a queue.Admitt
 			return lockErr
 		}
 		if p.extra {
-			if err := reserveFinal(ctx, tx, p.Seconds); err != nil {
-				return err
+			if budgetErr := reserveFinal(ctx, tx, p.Seconds); budgetErr != nil {
+				return budgetErr
 			}
 		}
 		tag, updateErr := tx.Exec(ctx, recoverSQL, p.UID, p.Key, p.extra, p.object.Generation, p.object.URI)
@@ -278,7 +278,7 @@ func (s *Store) ownerSees(ctx context.Context, a queue.Admitting, p *RecoveryPie
 			if set && sync != true || user["migration_status"] != nil || configured && level != "standard" && level != "enhanced" {
 				return nil
 			}
-			if clear, err := tx.HoldClear(); err != nil || !clear {
+			if holdClear, err := tx.HoldClear(); err != nil || !holdClear {
 				return err
 			}
 			seen = RecoveryNotShown
