@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-app-subscriptions.png",
+      "platform": "mobile-ios",
+      "description": "Plan and Usage with two currencies under one app and a second app already scheduled to end. Rendered with example data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-cancel-question.png",
+      "platform": "mobile-ios",
+      "description": "A single confirmation names the app and lists both prices and end dates. Rendered with example data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-list-not-read.png",
+      "platform": "mobile-ios",
+      "description": "The list could not be read, rendered by a widget test: the page says so and offers Try Again.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

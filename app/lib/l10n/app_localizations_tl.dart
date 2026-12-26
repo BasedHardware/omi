@@ -4519,6 +4519,20 @@ class AppLocalizationsTl extends AppLocalizations {
   String get cancelSubscription => 'Kanselahin ang Subscription';
 
   @override
+  String get appSubscriptions => 'Mga subscription sa app';
+
+  @override
+  String get appCancellationUnconfirmed => 'Hindi namin ito makumpirma. Pakisubukang muli.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Kanselahin ang lahat ng subscription sa $appName?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Hindi ma-load ang iyong mga subscription sa app.';
+
+  @override
   String endsOnDate(String date) {
     return 'Nagtatapos sa $date';
   }

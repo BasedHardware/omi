@@ -8547,6 +8547,30 @@ abstract class AppLocalizations {
   /// **'Cancel Subscription'**
   String get cancelSubscription;
 
+  /// Heading above the monthly subscriptions to third-party apps from the Omi app store that this person pays for. Not the Omi plan itself.
+  ///
+  /// In en, this message translates to:
+  /// **'App Subscriptions'**
+  String get appSubscriptions;
+
+  /// No description provided for @appCancellationUnconfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn\'t confirm this. Please try again.'**
+  String get appCancellationUnconfirmed;
+
+  /// Confirmation before cancelling all paid subscriptions for one marketplace app.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel all subscriptions for {appName}?'**
+  String cancelAllAppSubscriptions(String appName);
+
+  /// Shown in place of the list of app subscriptions when it could not be read, above a Try Again button.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your app subscriptions.'**
+  String get couldNotLoadAppSubscriptions;
+
   /// No description provided for @endsOnDate.
   ///
   /// In en, this message translates to:

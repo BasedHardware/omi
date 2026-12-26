@@ -4482,6 +4482,20 @@ class AppLocalizationsFa extends AppLocalizations {
   String get cancelSubscription => 'لغو اشتراک';
 
   @override
+  String get appSubscriptions => 'اشتراک‌های برنامه';
+
+  @override
+  String get appCancellationUnconfirmed => 'نتوانستیم این مورد را تأیید کنیم. لطفاً دوباره تلاش کنید.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'همه اشتراک‌های $appName لغو شوند؟';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'بارگیری اشتراک‌های برنامه ممکن نشد.';
+
+  @override
   String endsOnDate(String date) {
     return 'پایان می‌یابد در $date';
   }

@@ -4497,6 +4497,20 @@ class AppLocalizationsHr extends AppLocalizations {
   String get cancelSubscription => 'Otkaži pretplatu';
 
   @override
+  String get appSubscriptions => 'Pretplate na aplikacije';
+
+  @override
+  String get appCancellationUnconfirmed => 'Nismo to mogli potvrditi. Pokušajte ponovno.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Otkazati sve pretplate za $appName?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Nije moguće učitati pretplate na aplikacije.';
+
+  @override
   String endsOnDate(String date) {
     return 'Završava $date';
   }

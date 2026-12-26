@@ -4491,6 +4491,20 @@ class AppLocalizationsBe extends AppLocalizations {
   String get cancelSubscription => 'Скасаваць Падпіску';
 
   @override
+  String get appSubscriptions => 'Падпіскі на праграмы';
+
+  @override
+  String get appCancellationUnconfirmed => 'Не ўдалося пацвердзіць гэта. Паўтарыце спробу.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Скасаваць усе падпіскі на $appName?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Не ўдалося загрузіць падпіскі на праграмы.';
+
+  @override
   String endsOnDate(String date) {
     return 'Скончыцца $date';
   }

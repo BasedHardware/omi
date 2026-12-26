@@ -4494,6 +4494,20 @@ class AppLocalizationsBg extends AppLocalizations {
   String get cancelSubscription => 'Отмени абонамента';
 
   @override
+  String get appSubscriptions => 'Абонаменти за приложения';
+
+  @override
+  String get appCancellationUnconfirmed => 'Не успяхме да потвърдим това. Опитайте отново.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Да се отменят ли всички абонаменти за $appName?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Абонаментите за приложения не можаха да се заредят.';
+
+  @override
   String endsOnDate(String date) {
     return 'Изтича на $date';
   }

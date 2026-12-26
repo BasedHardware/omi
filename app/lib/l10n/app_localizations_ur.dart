@@ -4488,6 +4488,20 @@ class AppLocalizationsUr extends AppLocalizations {
   String get cancelSubscription => 'رکنیت منسوخ کریں';
 
   @override
+  String get appSubscriptions => 'ایپ سبسکرپشنز';
+
+  @override
+  String get appCancellationUnconfirmed => 'ہم اس کی تصدیق نہیں کر سکے۔ براہ کرم دوبارہ کوشش کریں۔';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'کیا $appName کی تمام سبسکرپشنز منسوخ کر دیں؟';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'ایپ سبسکرپشنز لوڈ نہیں ہو سکیں۔';
+
+  @override
   String endsOnDate(String date) {
     return '$date کو ختم ہوتا ہے';
   }

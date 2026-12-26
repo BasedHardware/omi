@@ -4490,6 +4490,20 @@ class AppLocalizationsVi extends AppLocalizations {
   String get cancelSubscription => 'Hủy Đăng ký';
 
   @override
+  String get appSubscriptions => 'Gói đăng ký ứng dụng';
+
+  @override
+  String get appCancellationUnconfirmed => 'Chúng tôi không thể xác nhận việc này. Vui lòng thử lại.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Hủy tất cả gói đăng ký của $appName?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Không thể tải các gói đăng ký ứng dụng.';
+
+  @override
   String endsOnDate(String date) {
     return 'Kết thúc vào $date';
   }

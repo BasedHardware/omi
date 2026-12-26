@@ -5120,6 +5120,10 @@
     "@cancelSubscription": {
         "description": "Button text to cancel a subscription"
     },
+    "appSubscriptions": "اشتراک‌های برنامه",
+    "appCancellationUnconfirmed": "نتوانستیم این مورد را تأیید کنیم. لطفاً دوباره تلاش کنید.",
+    "cancelAllAppSubscriptions": "همه اشتراک‌های {appName} لغو شوند؟",
+    "couldNotLoadAppSubscriptions": "بارگیری اشتراک‌های برنامه ممکن نشد.",
     "endsOnDate": "پایان می‌یابد در {date}",
     "@endsOnDate": {
         "description": "Shows end date",

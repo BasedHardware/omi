@@ -4487,6 +4487,20 @@ class AppLocalizationsId extends AppLocalizations {
   String get cancelSubscription => 'Batalkan Langganan';
 
   @override
+  String get appSubscriptions => 'Langganan aplikasi';
+
+  @override
+  String get appCancellationUnconfirmed => 'Kami tidak dapat mengonfirmasi hal ini. Silakan coba lagi.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Batalkan semua langganan $appName?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Langganan aplikasi tidak dapat dimuat.';
+
+  @override
   String endsOnDate(String date) {
     return 'Berakhir pada $date';
   }

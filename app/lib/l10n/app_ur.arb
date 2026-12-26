@@ -5120,6 +5120,10 @@
     "@cancelSubscription": {
         "description": "Button text to cancel a subscription"
     },
+    "appSubscriptions": "ایپ سبسکرپشنز",
+    "appCancellationUnconfirmed": "ہم اس کی تصدیق نہیں کر سکے۔ براہ کرم دوبارہ کوشش کریں۔",
+    "cancelAllAppSubscriptions": "کیا {appName} کی تمام سبسکرپشنز منسوخ کر دیں؟",
+    "couldNotLoadAppSubscriptions": "ایپ سبسکرپشنز لوڈ نہیں ہو سکیں۔",
     "endsOnDate": "{date} کو ختم ہوتا ہے",
     "@endsOnDate": {
         "description": "Shows end date",

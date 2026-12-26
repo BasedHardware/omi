@@ -4507,6 +4507,20 @@ class AppLocalizationsCa extends AppLocalizations {
   String get cancelSubscription => 'Cancel·lar subscripció';
 
   @override
+  String get appSubscriptions => 'Subscripcions d\'aplicacions';
+
+  @override
+  String get appCancellationUnconfirmed => 'No ho hem pogut confirmar. Torna-ho a provar.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Vols cancel·lar totes les subscripcions a $appName?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'No s\'han pogut carregar les subscripcions d\'aplicacions.';
+
+  @override
   String endsOnDate(String date) {
     return 'Acaba el $date';
   }

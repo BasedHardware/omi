@@ -4517,6 +4517,20 @@ class AppLocalizationsDe extends AppLocalizations {
   String get cancelSubscription => 'Abonnement kündigen';
 
   @override
+  String get appSubscriptions => 'App-Abonnements';
+
+  @override
+  String get appCancellationUnconfirmed => 'Wir konnten das nicht bestätigen. Bitte versuche es erneut.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Alle Abos für $appName kündigen?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Deine App-Abonnements konnten nicht geladen werden.';
+
+  @override
   String endsOnDate(String date) {
     return 'Endet am $date';
   }

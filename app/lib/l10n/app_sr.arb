@@ -5120,6 +5120,10 @@
     "@cancelSubscription": {
         "description": "Button text to cancel a subscription"
     },
+    "appSubscriptions": "Претплате на апликације",
+    "appCancellationUnconfirmed": "Нисмо могли то да потврдимо. Покушајте поново.",
+    "cancelAllAppSubscriptions": "Отказати све претплате за {appName}?",
+    "couldNotLoadAppSubscriptions": "Није могуће учитати претплате на апликације.",
     "endsOnDate": "Завршава се дана {date}",
     "@endsOnDate": {
         "description": "Shows end date",

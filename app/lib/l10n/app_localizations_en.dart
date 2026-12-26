@@ -4480,6 +4480,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cancelSubscription => 'Cancel Subscription';
 
   @override
+  String get appSubscriptions => 'App Subscriptions';
+
+  @override
+  String get appCancellationUnconfirmed => 'We couldn\'t confirm this. Please try again.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Cancel all subscriptions for $appName?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Couldn\'t load your app subscriptions.';
+
+  @override
   String endsOnDate(String date) {
     return 'Ends $date';
   }

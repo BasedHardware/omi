@@ -4458,6 +4458,20 @@ class AppLocalizationsTh extends AppLocalizations {
   String get cancelSubscription => 'ยกเลิกการสมัครสมาชิก';
 
   @override
+  String get appSubscriptions => 'การสมัครใช้งานแอป';
+
+  @override
+  String get appCancellationUnconfirmed => 'เราไม่สามารถยืนยันได้ โปรดลองอีกครั้ง';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'ยกเลิกการสมัครใช้บริการทั้งหมดของ $appName หรือไม่';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'ไม่สามารถโหลดการสมัครใช้งานแอปได้';
+
+  @override
   String endsOnDate(String date) {
     return 'สิ้นสุดวันที่ $date';
   }

@@ -4448,6 +4448,20 @@ class AppLocalizationsHe extends AppLocalizations {
   String get cancelSubscription => 'בטל מנוי';
 
   @override
+  String get appSubscriptions => 'מינויים לאפליקציות';
+
+  @override
+  String get appCancellationUnconfirmed => 'לא הצלחנו לאשר זאת. נא לנסות שוב.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'לבטל את כל המינויים ל־$appName?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'לא ניתן לטעון את המינויים לאפליקציות.';
+
+  @override
   String endsOnDate(String date) {
     return 'מסתיים ב-$date';
   }

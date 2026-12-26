@@ -4492,6 +4492,20 @@ class AppLocalizationsNl extends AppLocalizations {
   String get cancelSubscription => 'Abonnement opzeggen';
 
   @override
+  String get appSubscriptions => 'App-abonnementen';
+
+  @override
+  String get appCancellationUnconfirmed => 'We konden dit niet bevestigen. Probeer het opnieuw.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Alle abonnementen op $appName opzeggen?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Je app-abonnementen konden niet worden geladen.';
+
+  @override
   String endsOnDate(String date) {
     return 'Eindigt op $date';
   }

@@ -4490,6 +4490,20 @@ class AppLocalizationsLv extends AppLocalizations {
   String get cancelSubscription => 'Atcelt abonementu';
 
   @override
+  String get appSubscriptions => 'Lietotņu abonementi';
+
+  @override
+  String get appCancellationUnconfirmed => 'Neizdevās to apstiprināt. Lūdzu, mēģiniet vēlreiz.';
+
+  @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Vai atcelt visus lietotnes $appName abonementus?';
+  }
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Neizdevās ielādēt lietotņu abonementus.';
+
+  @override
   String endsOnDate(String date) {
     return 'Beidzas $date';
   }

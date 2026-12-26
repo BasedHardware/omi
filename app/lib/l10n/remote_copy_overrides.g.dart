@@ -276,6 +276,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'appRejectedNotice',
     'appSetupNotFinished',
     'appStore',
+    'appSubscriptions',
     'appTitle',
     'appUnderReviewMessage',
     'appUnderReviewOwner',
@@ -1000,6 +1001,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'couldNotCheckOnIt',
     'couldNotLaunchUpgradePage',
     'couldNotLoadApiKeys',
+    'couldNotLoadAppSubscriptions',
     'couldNotLoadCheckout',
     'couldNotLoadImportHistory',
     'couldNotLoadKnowledgeGraph',
@@ -4719,6 +4721,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'bulkExportPartial': ['success', 'total', 'platform'],
     'bulkExportSuccess': ['count', 'platform'],
     'calendarReadSelectionHelp': ['calendar'],
+    'cancelAllAppSubscriptions': ['appName'],
     'cancelAtPeriodEnd': ['date'],
     'cancelBillingPeriodInfo': ['date'],
     'cancelOfferBilledApplied': ['amount', 'date'],
@@ -6279,6 +6282,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get appStore => RemoteCopy.active?.text('appStore', localeName) ?? super.appStore;
 
   @override
+  String get appSubscriptions => RemoteCopy.active?.text('appSubscriptions', localeName) ?? super.appSubscriptions;
+
+  @override
   String get appTitle => RemoteCopy.active?.text('appTitle', localeName) ?? super.appTitle;
 
   @override
@@ -7109,6 +7115,11 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get cancel => RemoteCopy.active?.text('cancel', localeName) ?? super.cancel;
+
+  @override
+  String cancelAllAppSubscriptions(String appName) =>
+      RemoteCopy.active?.format('cancelAllAppSubscriptions', localeName, [appName]) ??
+      super.cancelAllAppSubscriptions(appName);
 
   @override
   String cancelAtPeriodEnd(String date) =>
@@ -9454,6 +9465,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get couldNotLoadApiKeys =>
       RemoteCopy.active?.text('couldNotLoadApiKeys', localeName) ?? super.couldNotLoadApiKeys;
+
+  @override
+  String get couldNotLoadAppSubscriptions =>
+      RemoteCopy.active?.text('couldNotLoadAppSubscriptions', localeName) ?? super.couldNotLoadAppSubscriptions;
 
   @override
   String get couldNotLoadCheckout =>

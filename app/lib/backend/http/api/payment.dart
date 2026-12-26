@@ -451,6 +451,16 @@ Future<Map<String, dynamic>?> getAppSubscription(String appId) async {
   return null;
 }
 
+/// Every app this person still pays for, including apps that are no longer offered.
+Future<ApiResult<List<wire.GeneratedPaidAppSubscription>>> getPaidAppSubscriptions({ApiSend? send}) =>
+    executeApi<List<wire.GeneratedPaidAppSubscription>>(
+      request: ApiRequest(url: '${Env.apiBaseUrl}v1/app-subscriptions', method: 'GET'),
+      send: send,
+      decode: (body) => wire.GeneratedPaidAppSubscriptionsResponse.fromJson(
+        jsonDecode(body) as Map<String, dynamic>,
+      ).subscriptions,
+    );
+
 Future<Map<String, dynamic>?> getAvailablePlans() async {
   await loadPlayStorefrontRegion();
   var response = await makeApiCall(
@@ -494,10 +504,13 @@ Future<Map<String, dynamic>?> cancelAppSubscription(String appId) async {
     body: '',
   );
   if (response != null && response.statusCode == 200) {
-    var jsonResponse = wire.GeneratedAppSubscriptionCancelResponse.fromJson(
-      jsonDecode(response.body) as Map<String, dynamic>,
-    ).toJson();
-    return jsonResponse;
+    try {
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic>) return null;
+      return wire.GeneratedAppSubscriptionCancelResponse.fromJson(body).toJson();
+    } on FormatException {
+      return null;
+    }
   }
   return null;
 }
