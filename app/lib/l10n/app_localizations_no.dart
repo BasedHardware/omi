@@ -3231,6 +3231,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get public => 'Offentlig';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Denne transkripsjonen har nådd grensen for redigeringer. Endringen din ble ikke lagret.';
+
+  @override
   String get failedToSaveCheckConnection => 'Kunne ikke lagre. Sjekk tilkoblingen din.';
 
   @override
@@ -13277,7 +13281,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get paywallTrialHeadline => 'Slik fungerer din gratis prøveperiode.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Ubegrenset med sammendrag, lagret for alltid';
+  String get paywallTrialSlideSummariesTitle => 'Ubegrenset med sammendrag, alltid åpne med Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

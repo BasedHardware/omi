@@ -124,10 +124,12 @@ PINNED: dict[str, dict[str, str]] = {
         # raises TimeoutError. Prompt inputs and output are unchanged, so notes-18 checkpoints stay reusable.
         # SCA-5350 re-pins notes-18 in place: deleting the unserved notes-packet-v2 arm edits these files
         # without changing what any account sends, so notes-18 checkpoints stay reusable.
+        # SCA-6637 re-pins notes-18 in place: notes_agent_tools.py keeps the agent's memory and task lookups to the
+        # newest rows, as they were. The prompt and output schema are unchanged, so checkpoints stay reusable.
         # Re-pinned in place (#29915) on the merge with main: get_app_result in utils/llm/conversation_processing.py
         # adds an optional request-scoped streaming callback; notes prompt text, inputs, and output are unchanged,
         # so notes-18 checkpoints stay reusable.
-        'notes-18': '28f1844497ad631a2f4deb606878307ce6b2839baf644eb14eaa793a768004e6',
+        'notes-18': '4a02112a81ce738e9a526a4e555086b6a324ddf5e42394bef6793b278044c4cc',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

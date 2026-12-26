@@ -3235,6 +3235,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get transcriptEditLimitReached => 'This transcript has reached its edit limit. Your change was not saved.';
+
+  @override
   String get failedToSaveCheckConnection => 'Failed to save. Please check your connection.';
 
   @override
@@ -13263,7 +13266,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialHeadline => 'Here\'s how your free trial works.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited summaries, kept forever';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited summaries, always open on Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

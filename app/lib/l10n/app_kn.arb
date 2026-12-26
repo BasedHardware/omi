@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "ಈ ಪ್ರತಿಲೇಖನವು ಸಂಪಾದನೆಯ ಮಿತಿಯನ್ನು ತಲುಪಿದೆ. ನಿಮ್ಮ ಬದಲಾವಣೆಯನ್ನು ಉಳಿಸಲಾಗಿಲ್ಲ.",
     "failedToSaveCheckConnection": "ಉಳಿಸಲು ವಿಫಲವಾಯಿತು. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಿ.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11419,7 +11420,7 @@
     "paywallTrialBrand": "Omi Pro",
     "paywallPhoneCallsHeadline": "Omi ಜೊತೆಗೆ ನಿಮ್ಮ ಫೋನ್ ಕರೆಗಳನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಿ",
     "paywallTrialHeadline": "ನಿಮ್ಮ ಉಚಿತ ಪ್ರಯೋಗ ಹೇಗೆ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತದೆ ಎಂಬುದು ಇಲ್ಲಿದೆ.",
-    "paywallTrialSlideSummariesTitle": "ಅನಿಯಮಿತ ಸಾರಾಂಶಗಳು, ಶಾಶ್ವತವಾಗಿ ಉಳಿಸಲಾಗುತ್ತದೆ",
+    "paywallTrialSlideSummariesTitle": "ಅನಿಯಮಿತ ಸಾರಾಂಶಗಳು, Pro ನಲ್ಲಿ ಯಾವಾಗಲೂ ತೆರೆದಿರುತ್ತವೆ",
     "paywallTrialSlideSummariesBody": "ಪ್ರತಿ ಸಂಭಾಷಣೆಯು ಮುಂದಿನ ಹಂತಗಳೊಂದಿಗೆ ಸ್ಪಷ್ಟ ಸಾರಾಂಶವಾಗುತ್ತದೆ, ಆದ್ದರಿಂದ ಏನೂ ತಪ್ಪಿಹೋಗುವುದಿಲ್ಲ.",
     "paywallTrialSlideTranscriptionTitle": "ಅತ್ಯುತ್ತಮ ಪ್ರತಿಲೇಖನ",
     "paywallTrialChipDetails": "ಹೆಚ್ಚಿನ ವಿವರಗಳನ್ನು ಸೆರೆಹಿಡಿಯುತ್ತದೆ",

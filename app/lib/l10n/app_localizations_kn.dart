@@ -3245,6 +3245,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get public => 'ಸಾರ್ವಜನಿಕ';
 
   @override
+  String get transcriptEditLimitReached => 'ಈ ಪ್ರತಿಲೇಖನವು ಸಂಪಾದನೆಯ ಮಿತಿಯನ್ನು ತಲುಪಿದೆ. ನಿಮ್ಮ ಬದಲಾವಣೆಯನ್ನು ಉಳಿಸಲಾಗಿಲ್ಲ.';
+
+  @override
   String get failedToSaveCheckConnection => 'ಉಳಿಸಲು ವಿಫಲವಾಯಿತು. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಸಂಪರ್ಕವನ್ನು ಪರಿಶೀಲಿಸಿ.';
 
   @override
@@ -13316,7 +13319,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get paywallTrialHeadline => 'ನಿಮ್ಮ ಉಚಿತ ಪ್ರಯೋಗ ಹೇಗೆ ಕಾರ್ಯನಿರ್ವಹಿಸುತ್ತದೆ ಎಂಬುದು ಇಲ್ಲಿದೆ.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'ಅನಿಯಮಿತ ಸಾರಾಂಶಗಳು, ಶಾಶ್ವತವಾಗಿ ಉಳಿಸಲಾಗುತ್ತದೆ';
+  String get paywallTrialSlideSummariesTitle => 'ಅನಿಯಮಿತ ಸಾರಾಂಶಗಳು, Pro ನಲ್ಲಿ ಯಾವಾಗಲೂ ತೆರೆದಿರುತ್ತವೆ';
 
   @override
   String get paywallTrialSlideSummariesBody =>

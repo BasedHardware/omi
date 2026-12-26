@@ -3242,6 +3242,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get public => 'Công khai';
 
   @override
+  String get transcriptEditLimitReached => 'Bản ghi này đã đạt giới hạn chỉnh sửa. Thay đổi của bạn chưa được lưu.';
+
+  @override
   String get failedToSaveCheckConnection => 'Lưu thất bại. Vui lòng kiểm tra kết nối của bạn.';
 
   @override
@@ -13276,7 +13279,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get paywallTrialHeadline => 'Đây là cách dùng thử miễn phí của bạn hoạt động.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Tóm tắt Unlimited, lưu trữ vĩnh viễn';
+  String get paywallTrialSlideSummariesTitle => 'Tóm tắt Unlimited, luôn mở với Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

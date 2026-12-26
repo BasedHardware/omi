@@ -208,6 +208,11 @@ class AnalyticsManager {
     PostHogManager.shared.reset()
   }
 
+  @discardableResult
+  func forgetPerson(unless uid: String? = nil) -> Bool {
+    PostHogManager.shared.forgetPerson(unless: uid)
+  }
+
   // MARK: - Opt In/Out
 
   func optInTracking() {

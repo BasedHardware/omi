@@ -24,12 +24,16 @@ const USER_SCOPED_LOCALSTORAGE_KEYS = [
   POST_HISTORY_KEY // from-segments post history (backfill dedupe)
 ]
 
-export async function teardownUserData(): Promise<void> {
+/** Resolves to false when the local store could not be wiped. Everything else is
+ *  still cleared. */
+export async function teardownUserData(): Promise<boolean> {
+  let wiped = true
   // 1. Local SQLite: every table holds user data (conversations + outbox,
   //    captions, local KG, rewind frames, app usage, insights, indexed files).
   try {
     await window.omi?.wipeUserData?.()
   } catch (e) {
+    wiped = false
     console.warn('[auth-teardown] wipeUserData failed:', (e as Error).message)
   }
   // 2. BYOK provider keys: clear the encrypted store (main) AND the in-memory
@@ -103,6 +107,7 @@ export async function teardownUserData(): Promise<void> {
   //    the next account doesn't briefly inherit them. Device settings, consents,
   //    and onboarding state in the same blob are preserved.
   clearUserScopedPreferences()
+  return wiped
 }
 
 // Machine-scoped: the last uid we hydrated for, used by the account-switch guard
@@ -119,11 +124,35 @@ const LAST_UID_KEY = 'omi.lastSignedInUid'
  * the prior user's cached data. Same-uid re-auth (the common light-401 recovery)
  * does NOT wipe — that is the whole point of the light path. First-ever sign-in
  * (no stored uid) does not wipe. `await` this before mounting the authed shell so
- * hydration can't race the wipe.
+ * hydration can't race the wipe. Calls run one at a time. Throws when the wipe failed:
+ * the stored uid is unchanged, and the caller must not open the app for `uid`.
  */
 export async function reconcileAccountForSignIn(uid: string | null): Promise<void> {
   // Sign-out: keep the stored uid so the next DIFFERENT sign-in is still detected.
   if (!uid) return
+  const run = reconciling.then(() => reconcileNow(uid))
+  reconciling = run.catch(() => {})
+  return run
+}
+
+let reconciling: Promise<void> = Promise.resolve()
+
+// The account this computer's local data is ready for, and who waits to hear about it.
+let readyFor: string | null = null
+const readyWaiters = new Set<() => void>()
+
+/** True once local data is set up for `uid`. Its session is handed to the main process
+ *  only after that. */
+export function accountReady(uid: string): boolean {
+  return readyFor === uid
+}
+
+/** Resolves when `uid` is ready, and never when it does not get there. */
+export async function whenAccountReady(uid: string): Promise<void> {
+  while (!accountReady(uid)) await new Promise<void>((r) => readyWaiters.add(r))
+}
+
+async function reconcileNow(uid: string): Promise<void> {
   let stored: string | null = null
   try {
     stored = localStorage.getItem(LAST_UID_KEY)
@@ -131,12 +160,16 @@ export async function reconcileAccountForSignIn(uid: string | null): Promise<voi
     /* privacy mode */
   }
   if (stored && stored !== uid) {
+    readyFor = null
+    if (!(await teardownUserData())) throw new Error('local data was not cleared')
     resetOnboarding()
-    await teardownUserData()
   }
   try {
     localStorage.setItem(LAST_UID_KEY, uid)
   } catch {
     /* privacy mode / quota */
   }
+  readyFor = uid
+  for (const resolve of readyWaiters) resolve()
+  readyWaiters.clear()
 }

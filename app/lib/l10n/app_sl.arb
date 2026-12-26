@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Ta prepis je dosegel omejitev urejanj. Vaša sprememba ni bila shranjena.",
     "failedToSaveCheckConnection": "Shranjevanje je spodletelo. Prosimo, preverite svojo povezavo.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11419,7 +11420,7 @@
     "paywallTrialBrand": "Omi Pro",
     "paywallPhoneCallsHeadline": "Snemajte svoje telefonske klice z Omi",
     "paywallTrialHeadline": "Tako deluje vaša brezplačna preizkusna doba.",
-    "paywallTrialSlideSummariesTitle": "Neomejeni povzetki, shranjeni za vedno",
+    "paywallTrialSlideSummariesTitle": "Neomejeni povzetki, vedno odprti s Pro",
     "paywallTrialSlideSummariesBody": "Vsak pogovor postane jasen povzetek z naslednjimi koraki, da nič ne uide.",
     "paywallTrialSlideTranscriptionTitle": "Najboljša transkripcija v svojem razredu",
     "paywallTrialChipDetails": "Zajame več podrobnosti",
