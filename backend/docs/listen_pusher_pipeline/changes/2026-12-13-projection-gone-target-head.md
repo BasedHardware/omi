@@ -1,6 +1,6 @@
 # Projection heads whose output target is gone stop holding the owner (#28140)
 
-On 2026-12-13 (prod Firestore `omi-uc1`, read-only), 117 of 11,965 owners had a projection watermark 16 or more
+On 2026-12-13 (prod Firestore `omi-uc1`, read-only), 117 owners (about 1%) had a projection watermark 16 or more
 results behind, so ordered merge refused every new result for them. 15 of them were expired owner rows (the depth
 hold reads them as 0). The other 114 heads were all `committed`, async and pending. None of their input
 conversations had a deletion tombstone. Two refusals raised `ProjectionBlocked` at the head. A `ProjectionBlocked`

@@ -353,7 +353,8 @@ def read_reference(
     ref.pop('_want_raw_sha256', None)
     if record_raw_sha256 and '.opus' in ref['path'] and not ref['path'].startswith('raw-live/'):
         ref['_want_raw_sha256'] = True
-    pcm = decode_source(raw, ref, key, frames=frames)
+    with record_seal_profile.inventory_read('decode_source'):
+        pcm = decode_source(raw, ref, key, frames=frames)
     if fragment_memo is not None and fragment_key is not None and not fragment_hit and len(raw) == size:
         fragment_memo.put(fragment_key, raw, len(raw) + len(ref['path']))
     if not want_opus_verified:

@@ -253,6 +253,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	}
 	store := sessionstore.New(pools.sessions, q)
 	store.Checks = pools.checks
+	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
 	store.KeepStagedAudio = cfg.session.keepStagedAudio

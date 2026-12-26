@@ -319,6 +319,12 @@ class UploadTraceGateReason(StrEnum):
     OTHER = 'other'
 
 
+class ReturnedRecordingOutcome(StrEnum):
+    UNKNOWN = 'unknown'
+    NEW = 'new'
+    REPEAT = 'repeat'
+
+
 class SyncProcessingHoldOutcome(StrEnum):
     UNKNOWN = 'unknown'
     QUIET_WAIT = 'quiet_wait'
@@ -448,6 +454,7 @@ class ConsumerReason(StrEnum):
     LEASE_HELD = 'lease_held'
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
+    SUMMARY_CLAIM_TOO_LARGE = 'summary_claim_too_large'
     TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
     LATE_WORDS_OFF = 'late_words_off'
 
@@ -1538,6 +1545,17 @@ class ChatBudgetSynthesisReason(StrEnum):
     UNKNOWN = 'unknown'
     TURN_BUDGET = 'turn_budget'
     TOOL_BUDGET = 'tool_budget'
+
+
+class TranscriptRecallMissOutcome(StrEnum):
+    """``omi_chat_transcript_recall_miss_total{outcome}``: what was sent after a literal search missed."""
+
+    UNKNOWN = 'unknown'
+    ANSWERED_OTHER_EVIDENCE = 'answered_other_evidence'
+    HONEST_NOT_FOUND = 'honest_not_found'
+    UNKNOWN_SOURCE = 'unknown_source'
+    BLANKED_LINE = 'blanked_line'
+    FIXED_SENTENCE = 'fixed_sentence'
 
 
 def exception_class_name(value: object) -> str | None:

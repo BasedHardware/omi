@@ -167,9 +167,17 @@ CASES = [
 ]
 
 
-# GET /v1/announcements/changelogs is graduated (deploy/apid/README.md, Graduated routes): Python
-# has no handler left to record, so these cases keep the rows recorded before it was deleted.
-FROZEN = ("changelogs limit zero", "changelogs limit not a number")
+# Preserve recorded responses for graduated GETs that Python no longer serves.
+FROZEN = (
+    "changelogs limit zero",
+    "changelogs limit not a number",
+    "features missing parameters",
+    "admin list without the key header",
+    "admin list with a wrong key",
+    "admin list unknown type",
+    "admin list active_only not a bool",
+    "admin get with a wrong key",
+)
 
 
 def strip(detail):

@@ -1,22 +1,30 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/mcp_api.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/message.dart';
 import 'package:omi/pages/chat/widgets/user_message.dart';
 import 'package:omi/pages/settings/connect_agent/connect_agent_page.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/app_channel.dart';
 
 import '../../../helpers/render_shells.dart';
 import 'connect_agent_fixture.dart';
 
-/// Lead Agent controls on TestFlight, and their absence in the App Store build. With
+/// The Pendant Button card and voice setup on TestFlight, and their absence in the App Store build. With
 /// `--dart-define=OMI_RENDER_OUTPUT=<dir>` it also writes the PNGs used as PR evidence.
 void main() {
   final used = DateTime.utc(2026, 10, 15);
-  const toggle = ValueKey('lead_agent_toggle');
+  const destination = ValueKey('pendant_button_destination');
+  const test = ValueKey('pendant_button_test');
+  const webhook = {'mode': 'webhook', 'ready': true, 'listening': false};
+  const listening = {'mode': 'long_poll', 'ready': true, 'listening': true};
+  const away = {'mode': 'long_poll', 'ready': true, 'listening': false};
   const copySetup = ValueKey('lead_agent_copy_setup');
 
   setUpAll(loadFonts);
@@ -61,110 +69,265 @@ void main() {
       expect(inRow('openClaw', text), findsOneWidget, reason: '$inbox lead=$lead');
     }
 
-    const listening = {'mode': 'long_poll', 'ready': true, 'listening': true};
-    const webhook = {'mode': 'webhook', 'ready': true, 'listening': false};
-    const away = {'mode': 'long_poll', 'ready': true, 'listening': false};
     await expectStatus(listening, lead: true, text: 'Lead · Listening');
     await expectStatus(webhook, lead: true, text: 'Lead · Webhook');
     await expectStatus(away, lead: true, text: 'Lead · Queuing offline');
-    await expectStatus(null, lead: true, text: 'Lead · Queuing offline');
+    await expectStatus(null, lead: true, text: 'Needs voice setup');
     await expectStatus(webhook, lead: false, text: 'Voice ready · Webhook');
     await expectStatus(listening, lead: false, text: 'Voice ready');
     await expectStatus(null, lead: false, text: 'Connected');
   });
 
-  testWidgets('one tap promotes an agent, and one tap demotes it', (tester) async {
+  Finder pick(String id) => find.byKey(ValueKey('pendant_button_pick_$id'));
+
+  Finder within(Finder row, String text) => find.descendant(of: row, matching: find.text(text));
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.tap(finder);
+    await settle(tester);
+  }
+
+  testWidgets('the card says who answers the pendant button and how', (tester) async {
+    Future<void> expectCard(Map<String, dynamic>? inbox, String status, Color color) async {
+      await tester.pumpWidget(const SizedBox());
+      await pumpPage(
+        tester,
+        FakeAgentBackend(
+          channel: AppChannel.beta,
+          keys: {'Grok hosted': used},
+          manualKeys: {'Grok hosted'},
+          leadKeyId: 'key-Grok hosted',
+          voiceInbox: {if (inbox != null) 'Grok hosted': inbox},
+        ),
+      );
+      final card = find.byKey(destination);
+      expect(within(card, 'Grok hosted'), findsOneWidget);
+      expect(within(card, status), findsOneWidget);
+      final dot = tester.widget<OmiStatusDot>(find.descendant(of: card, matching: find.byType(OmiStatusDot)));
+      expect(dot.color, color, reason: status);
+      expect(find.byKey(test), findsNothing, reason: 'the test lives in the picker');
+    }
+
+    await expectCard(webhook, 'Live · Webhook', OmiPalette.dark.success);
+    await expectCard(listening, 'Live · Listening', OmiPalette.dark.success);
+    await expectCard(away, 'Ready · Queuing offline', OmiPalette.dark.textTertiary);
+    await expectCard(null, 'Needs voice setup', OmiPalette.dark.warning);
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpPage(tester, FakeAgentBackend(channel: AppChannel.beta, keys: {'OpenClaw': used}));
+    expect(within(find.byKey(destination), 'Omi (Default)'), findsOneWidget);
+    expect(within(find.byKey(destination), 'Answers your pendant button'), findsOneWidget);
+    expect(find.byKey(test), findsNothing);
+    expect(tester.getTopLeft(find.byKey(destination)).dy,
+        lessThan(tester.getTopLeft(find.byKey(const ValueKey('connect_agent_chatgpt'))).dy));
+  });
+
+  testWidgets('the picker offers Omi and voice-ready agents, and one tap switches', (tester) async {
     final backend = FakeAgentBackend(
       channel: AppChannel.beta,
-      keys: {'OpenClaw': used, 'My Bot': used},
-      voiceInbox: {
-        for (final name in ['OpenClaw', 'My Bot']) name: {'mode': 'webhook', 'ready': true, 'listening': false},
+      keys: {
+        'OpenClaw': used,
+        'Hermes': used.add(const Duration(days: 1)),
+        'Web bot': used.add(const Duration(days: 2)),
+        'Codex': used,
+        'Instinct': used,
       },
+      manualKeys: {'Web bot'},
+      voiceInbox: {'OpenClaw': webhook, 'Hermes': listening, 'Web bot': away, 'Instinct': webhook},
     );
     await pumpPage(tester, backend);
-    await open(tester, 'custom_my bot');
-    expect(find.byKey(copySetup), findsNothing, reason: 'voice is already set up');
-    await tester.tap(find.byKey(toggle));
-    await settle(tester);
-    expect(backend.leadAgentWrites, ['key-My Bot']);
-    await closeSheet(tester);
-    expect(inRow('custom_my bot', 'Lead · Webhook'), findsOneWidget);
-    expect(inRow('openClaw', 'Voice ready · Webhook'), findsOneWidget);
+    await tap(tester, find.byKey(destination));
+    final order = ['omi', 'key-Web bot', 'key-Hermes', 'key-OpenClaw'];
+    final tops = [for (final id in order) tester.getTopLeft(pick(id)).dy];
+    expect(tops, [...tops]..sort(), reason: 'most recently active first, after Omi');
+    expect(pick('key-Codex'), findsNothing);
+    expect(pick('key-Instinct'), findsNothing);
+    expect(within(pick('key-Web bot'), 'Voice ready'), findsOneWidget);
+    expect(within(pick('key-Hermes'), 'Live · Listening'), findsOneWidget);
+    expect(within(pick('key-OpenClaw'), 'Live · Webhook'), findsOneWidget);
+    expect(find.descendant(of: pick('omi'), matching: find.byIcon(Icons.check)), findsOneWidget);
+    expect(find.byKey(test), findsNothing, reason: 'Omi needs no test');
+
+    await tap(tester, pick('key-OpenClaw'));
+    expect(backend.leadAgentWrites, ['key-OpenClaw']);
+    expect(pick('omi'), findsNothing, reason: 'the sheet closed');
+    expect(within(find.byKey(destination), 'OpenClaw'), findsOneWidget);
+    expect(inRow('openClaw', 'Lead · Webhook'), findsOneWidget);
     expect(LeadAgentState.instance.isActive, isTrue);
 
-    await open(tester, 'custom_my bot');
-    await tester.tap(find.byKey(toggle));
-    await settle(tester);
-    expect(backend.leadAgentWrites, ['key-My Bot', null]);
-    await closeSheet(tester);
-    expect(inRow('custom_my bot', 'Voice ready · Webhook'), findsOneWidget);
+    await tap(tester, find.byKey(destination));
+    expect(tester.getTopLeft(find.byKey(test)).dy, tester.getBottomLeft(pick('key-OpenClaw')).dy,
+        reason: 'the test sits right under the chosen agent');
+    expect(tester.getTopLeft(find.byKey(test)).dx, greaterThan(tester.getTopLeft(pick('key-OpenClaw')).dx));
+    await tap(tester, pick('key-OpenClaw'));
+    expect(backend.leadAgentWrites, ['key-OpenClaw'], reason: 'it was already chosen');
+    await tap(tester, find.byKey(destination));
+    await tap(tester, pick('omi'));
+    expect(backend.leadAgentWrites, ['key-OpenClaw', null]);
+    expect(within(find.byKey(destination), 'Omi (Default)'), findsOneWidget);
     expect(LeadAgentState.instance.isActive, isFalse);
   });
 
-  testWidgets('an agent without voice can lead, and its setup prompt is one tap away', (tester) async {
-    final copied = captureClipboard(tester);
-    final backend = FakeAgentBackend(channel: AppChannel.beta, keys: {'OpenClaw': used});
+  testWidgets('a chosen agent without voice is shown as such and can be switched away from', (tester) async {
+    final backend = FakeAgentBackend(
+      channel: AppChannel.beta,
+      keys: {'Grok Bot': used, 'Grok bot': used, 'Script': used},
+      manualKeys: {'Grok bot', 'Script'},
+      leadKeyId: 'key-Script',
+      voiceInbox: {'Grok Bot': webhook, 'Grok bot': webhook},
+    );
     await pumpPage(tester, backend);
-    await open(tester, 'openClaw');
-    await tester.tap(find.byKey(toggle));
-    await settle(tester);
+    await tap(tester, find.byKey(destination));
+    expect(within(pick('key-Script'), 'Needs voice setup'), findsOneWidget);
+    expect(find.descendant(of: pick('key-Script'), matching: find.byIcon(Icons.check)), findsOneWidget);
+    // Two agents that read the same are told apart by their keys.
+    expect(within(pick('key-Grok Bot'), 'Live · Webhook · omi_mcp_ab'), findsOneWidget);
+    await tap(tester, pick('key-Grok bot'));
+    expect(backend.leadAgentWrites, ['key-Grok bot']);
+    await tap(tester, find.byKey(destination));
+    expect(pick('key-Script'), findsNothing, reason: 'it cannot be chosen again');
+  });
+
+  testWidgets('setting up another agent points at the list', (tester) async {
+    await pumpPage(tester, FakeAgentBackend(channel: AppChannel.beta, keys: {'OpenClaw': used}));
+    await tap(tester, find.byKey(destination));
+    await tap(tester, find.byKey(const ValueKey('pendant_button_set_up')));
+    expect(find.textContaining('copy its voice setup prompt'), findsOneWidget);
+    expect(pick('omi'), findsNothing);
+  });
+
+  testWidgets('a refused choice says so and puts the old one back', (tester) async {
+    final backend =
+        FakeAgentBackend(channel: AppChannel.beta, keys: {'OpenClaw': used}, voiceInbox: {'OpenClaw': webhook});
+    await pumpPage(tester, backend);
+    await tap(tester, find.byKey(destination));
+    backend.failLeadAgent = true;
+    await tap(tester, pick('key-OpenClaw'));
+    expect(within(find.byKey(destination), 'Omi (Default)'), findsOneWidget);
+    expect(find.text('Try Again'), findsOneWidget);
+    backend.failLeadAgent = false;
+    await tap(tester, find.text('Try Again'));
     expect(backend.leadAgentWrites, ['key-OpenClaw']);
-    await tester.tap(find.byKey(copySetup));
+    expect(within(find.byKey(destination), 'OpenClaw'), findsOneWidget);
+  });
+
+  testWidgets('Send Test says what happened', (tester) async {
+    final backend = FakeAgentBackend(
+      channel: AppChannel.beta,
+      keys: {'OpenClaw': used},
+      leadKeyId: 'key-OpenClaw',
+      voiceInbox: {'OpenClaw': webhook},
+    );
+    await pumpPage(tester, backend);
+    await tap(tester, find.byKey(destination));
+    Future<void> expectResult(Future<LeadAgentTestResult> Function() answer, String text) async {
+      backend.leadAgentTest = answer;
+      await tap(tester, find.byKey(test));
+      expect(within(find.byKey(test), text), findsOneWidget);
+    }
+
+    Future<void> expectError(String error, String text) => expectResult(
+        () async => LeadAgentTestResult(ok: false, mode: 'webhook', error: error, latencyMs: 9, agentName: 'OpenClaw'),
+        text);
+
+    await expectResult(
+        () async => const LeadAgentTestResult(ok: true, mode: 'webhook', latencyMs: 143), 'Delivered in 143 ms');
+    await expectResult(() async => const LeadAgentTestResult(ok: true, mode: 'webhook'), 'Delivered');
+    await expectResult(
+        () async => const LeadAgentTestResult(ok: true, mode: 'long_poll', latencyMs: 3, agentName: 'OpenClaw'),
+        'Sent to OpenClaw');
+    expect(find.textContaining(' ms'), findsNothing, reason: 'long poll has no round trip to time');
+    await expectError('not_configured', 'Voice inbox not configured yet');
+    await expectError('not_listening', 'Agent not listening right now');
+    await expectError('wake_unavailable', 'Wake service unavailable — try again');
+    await expectError('timeout', 'Timed out waiting for webhook');
+    await expectError('webhook_url_rejected', 'Webhook URL rejected');
+    await expectError('HTTP 502', 'Webhook returned 502');
+    await expectError('ConnectError', "Couldn't send the test. Try again.");
+    await expectResult(
+        () async => throw const LeadAgentTestException(429), 'Too many tests. Wait a minute and try again.');
+    await expectResult(() async => throw const LeadAgentTestException(null), "Couldn't send the test. Try again.");
+    expect(backend.leadAgentTests, 12);
+    expect(pick('key-OpenClaw'), findsOneWidget, reason: 'the sheet stayed open');
+    expect(backend.leadAgentWrites, isEmpty);
+  });
+
+  testWidgets('a test in flight shows progress, and its result never lands on another agent', (tester) async {
+    final answer = Completer<LeadAgentTestResult>();
+    final backend = FakeAgentBackend(
+      channel: AppChannel.beta,
+      keys: {'OpenClaw': used, 'Hermes': used},
+      leadKeyId: 'key-OpenClaw',
+      voiceInbox: {'OpenClaw': webhook, 'Hermes': webhook},
+    )..leadAgentTest = () => answer.future;
+    const delivered = LeadAgentTestResult(ok: true, mode: 'webhook', latencyMs: 143);
+    await pumpPage(tester, backend);
+    await tap(tester, find.byKey(destination));
+    await tap(tester, find.byKey(test));
+    expect(find.descendant(of: find.byKey(test), matching: find.byType(OmiSpinner)), findsOneWidget);
+    await tester.tap(find.byKey(test), warnIfMissed: false);
+    expect(backend.leadAgentTests, 1, reason: 'one at a time');
+    await tap(tester, pick('key-Hermes'));
+    await tap(tester, find.byKey(destination));
+    answer.complete(delivered);
     await settle(tester);
+    expect(find.byKey(test), findsOneWidget);
+    expect(find.textContaining('Delivered'), findsNothing);
+
+    backend.leadAgentTest = () async => delivered;
+    await tap(tester, find.byKey(test));
+    expect(find.text('Delivered in 143 ms'), findsOneWidget);
+    await tap(tester, pick('key-OpenClaw'));
+    await tap(tester, find.byKey(destination));
+    expect(find.byKey(test), findsOneWidget);
+    expect(find.textContaining('Delivered'), findsNothing, reason: 'that was the other agent');
+  });
+
+  testWidgets("an agent's sheet has no switch, only the voice setup prompt it still needs", (tester) async {
+    final copied = captureClipboard(tester);
+    final backend = FakeAgentBackend(
+      channel: AppChannel.beta,
+      keys: {'OpenClaw': used, 'Hermes': used, 'Codex': null},
+      voiceInbox: {'Hermes': webhook},
+    );
+    await pumpPage(tester, backend);
+    await open(tester, 'hermes');
+    expect(find.byKey(copySetup), findsNothing, reason: 'voice is already set up');
+    expect(find.byKey(const ValueKey('agent_key_revoke')), findsOneWidget);
+    await closeSheet(tester);
+    await open(tester, 'custom_codex');
+    expect(find.byKey(copySetup), findsNothing, reason: 'it has not connected yet');
+    await closeSheet(tester);
+    await open(tester, 'openClaw');
+    expect(find.byType(OmiSwitch), findsNothing);
+    await tap(tester, find.byKey(copySetup));
     expect(copied.single, contains('https://api.omi.me/v1/mcp/voice-inbox/guide'));
     expect(copied.single, startsWith('OpenClaw, '));
     expect(copied.single, contains('starting with `omi_mcp_ab`'));
     expect(backend.created, isEmpty, reason: 'it uses the key it already has');
+    expect(backend.leadAgentWrites, isEmpty);
   });
 
-  testWidgets('a key made elsewhere that set up voice can be promoted, demoted and revoked', (tester) async {
+  testWidgets('a key made elsewhere that set up voice is listed and can be revoked', (tester) async {
     const row = 'manual_key-Grok bot hosted';
     final backend = FakeAgentBackend(
       channel: AppChannel.beta,
       keys: {'Grok Bot': used, 'Grok bot hosted': used, 'Dev script': used},
       manualKeys: {'Grok bot hosted', 'Dev script'},
-      leadKeyId: 'key-Grok Bot',
-      voiceInbox: {
-        'Grok bot hosted': {'mode': 'webhook', 'ready': true, 'listening': true},
-      },
+      leadKeyId: 'key-Grok bot hosted',
+      voiceInbox: {'Grok bot hosted': webhook},
     );
     await pumpPage(tester, backend);
-    expect(inRow('grokBot', 'Lead · Queuing offline'), findsOneWidget);
-    expect(inRow(row, 'Grok bot hosted'), findsOneWidget);
-    expect(inRow(row, 'Voice ready · Webhook'), findsOneWidget);
-    expect(find.text('Dev script'), findsNothing, reason: 'it never set up voice');
-
-    await open(tester, row);
-    expect(find.byKey(const ValueKey('agent_key_reconnect')), findsNothing, reason: 'it would make a second key');
-    await tester.tap(find.byKey(toggle));
-    await settle(tester);
-    expect(backend.leadAgentWrites, ['key-Grok bot hosted']);
-    await closeSheet(tester);
     expect(inRow(row, 'Lead · Webhook'), findsOneWidget);
     expect(inRow('grokBot', 'Connected'), findsOneWidget);
-
+    expect(find.text('Dev script'), findsNothing, reason: 'it never set up voice');
     await open(tester, row);
-    await tester.tap(find.byKey(toggle));
-    await settle(tester);
-    expect(backend.leadAgentWrites, ['key-Grok bot hosted', null]);
-    await tester.tap(find.byKey(const ValueKey('agent_key_revoke')));
-    await settle(tester);
-    await tester.tap(find.text('Revoke').last);
-    await settle(tester);
+    expect(find.byKey(const ValueKey('agent_key_reconnect')), findsNothing, reason: 'it would make a second key');
+    await tap(tester, find.byKey(const ValueKey('agent_key_revoke')));
+    await tap(tester, find.text('Revoke').last);
     expect(backend.revokedKeys, ['key-Grok bot hosted']);
     expect(find.text('Grok bot hosted'), findsNothing);
-    expect(backend.created, isEmpty);
-  });
-
-  testWidgets('a failed promotion says so and turns the switch back', (tester) async {
-    final backend = FakeAgentBackend(channel: AppChannel.beta, keys: {'OpenClaw': used});
-    await pumpPage(tester, backend);
-    await open(tester, 'openClaw');
-    backend.failLeadAgent = true;
-    await tester.tap(find.byKey(toggle));
-    await settle(tester);
-    expect(find.text('Try Again'), findsOneWidget);
-    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(within(find.byKey(destination), 'Omi (Default)'), findsOneWidget);
   });
 
   testWidgets('ChatGPT, Claude and Muse never offer it, nor does an agent still waiting to connect', (tester) async {
@@ -181,8 +344,7 @@ void main() {
     for (final row in ['claude', 'muse', 'instinct', 'chatgpt']) {
       if (row != 'instinct') expect(inRow(row, 'Connected'), findsOneWidget);
       await open(tester, row);
-      expect(find.byKey(toggle), findsNothing, reason: row);
-      expect(find.text('Lead Agent'), findsNothing, reason: row);
+      expect(find.byKey(copySetup), findsNothing, reason: row);
       if (row != 'chatgpt') await closeSheet(tester);
     }
   });
@@ -208,9 +370,7 @@ void main() {
 
     await open(tester, 'instinct');
     expect(find.text('Instinct Is Connected'), findsOneWidget);
-    expect(find.byKey(toggle), findsNothing);
     expect(find.byKey(copySetup), findsNothing);
-    expect(find.text('Lead Agent'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('agent_key_reconnect')));
     await settle(tester);
     expect(find.textContaining('Connect yourself to my Omi account'), findsOneWidget);
@@ -219,7 +379,6 @@ void main() {
 
     for (final row in ['hermes', 'custom_my bot']) {
       await open(tester, row);
-      expect(find.byKey(toggle), findsOneWidget, reason: row);
       await tester.tap(find.byKey(const ValueKey('agent_key_reconnect')));
       await settle(tester);
       expect(find.textContaining('voice-inbox'), findsOneWidget, reason: row);
@@ -241,9 +400,10 @@ void main() {
     expect(find.text('Grok bot hosted'), findsNothing);
     expect(find.textContaining('Last used'), findsOneWidget);
     expect(find.textContaining('Lead'), findsNothing);
+    expect(find.byKey(destination), findsNothing);
+    expect(find.text('Pendant Button'), findsNothing);
     await open(tester, 'openClaw');
     expect(find.byKey(const ValueKey('agent_key_revoke')), findsOneWidget);
-    expect(find.byKey(toggle), findsNothing);
     expect(find.byKey(copySetup), findsNothing);
     expect(backend.leadAgentReads, 0);
   });
@@ -269,6 +429,27 @@ void main() {
   });
 
   for (final brightness in Brightness.values) {
+    testWidgets('the Pendant Button card and picker render in ${brightness.name}', (tester) async {
+      final backend = FakeAgentBackend(
+        channel: AppChannel.beta,
+        chatGptConnected: true,
+        museConnected: true,
+        keys: {'Hermes': used.add(const Duration(days: 1)), 'OpenClaw': used, 'Grok bot hosted': used},
+        manualKeys: {'Grok bot hosted'},
+        leadKeyId: 'key-Hermes',
+        voiceInbox: {'Hermes': webhook, 'OpenClaw': listening, 'Grok bot hosted': away},
+      )..leadAgentTest = () async => const LeadAgentTestResult(ok: true, mode: 'webhook', latencyMs: 143);
+      await pumpRenderApp(tester, ConnectAgentPage(service: backend.service()),
+          brightness: brightness, includeDefaultProviders: false);
+      await settle(tester);
+      expect(find.byKey(test), findsNothing);
+      await captureRenderFrame(tester, 'pendant-button-card-${brightness.name}');
+      await tap(tester, find.byKey(destination));
+      await tap(tester, find.byKey(test));
+      expect(find.text('Delivered in 143 ms'), findsOneWidget);
+      await captureRenderFrame(tester, 'pendant-button-picker-${brightness.name}');
+    });
+
     testWidgets('renders in ${brightness.name}', (tester) async {
       final backend = FakeAgentBackend(
         channel: AppChannel.beta,

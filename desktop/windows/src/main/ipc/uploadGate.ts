@@ -11,6 +11,8 @@ export const PAUSE_LIMIT_MS = 10 * 60_000
 let paused = false
 let period = 0
 let running = 0
+// Recordings being sent, each with the webContents id of the window that sends it.
+const senders = new Map<string, number>()
 let idle: (() => void)[] = []
 let lift: ReturnType<typeof setTimeout> | undefined
 
@@ -32,6 +34,24 @@ export function endUpload(): void {
   if (running > 0) return
   idle.forEach((resolve) => resolve())
   idle = []
+}
+
+export function markBeingSent(id: string, window: number): void {
+  senders.set(id, window)
+}
+
+export function isBeingSent(id: string): boolean {
+  return senders.has(id)
+}
+
+/** Only the window that sends a recording can say that it stopped. */
+export function stoppedSending(id: string, window: number): void {
+  if (senders.get(id) === window) senders.delete(id)
+}
+
+/** The window closed, crashed or reloaded, which ends its requests. */
+export function windowStoppedSending(window: number): void {
+  for (const id of [...senders.keys()]) stoppedSending(id, window)
 }
 
 /** Stop new uploads, then wait for the ones already sent to finish. */
