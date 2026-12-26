@@ -262,6 +262,7 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         census = await captureRecordingCensus(
             documents: documents.path,
             memoryBuckets: recordingInventorySnapshot,
+            workerReads: walWorkerEnabled(_workerMutationsOff),
             dryRunObservation: reclaimOff == null ? null : (at: _now(), reclaimOff: reclaimOff),
             cancellation: cancellation,
             freeBytes: freeBytes,

@@ -567,7 +567,7 @@ async def test_a_fault_that_is_not_a_gate_ends_the_socket_without_losing_the_fra
 
 
 @pytest.mark.asyncio
-async def test_a_second_fault_closes_the_socket_even_if_storage_recovers_first(world, quick):
+async def test_a_second_fault_closes_the_socket_even_if_storage_recovers_first(world, quick, caplog):
     archive, attempts = LiveAudioArchive(host()), []
 
     def fail_twice(name):
@@ -582,6 +582,7 @@ async def test_a_second_fault_closes_the_socket_even_if_storage_recovers_first(w
         await speak(archive, 60, 1)
     await archive.leave()
     assert len(stored(world)) == 61
+    assert 'outcome=closing stage=storage' in caplog.text
 
 
 @pytest.mark.asyncio
@@ -1046,6 +1047,42 @@ async def test_expiry_log_feeds_the_alert_that_survives_a_stopped_scrape(world, 
     assert [re.search(label, line).group(1) for line in lines] == ['hold_expired_client_copy']
     # The scrape that would have carried the seconds is gone too, so the line names the length.
     assert [re.search(r' lost_seconds=(\S+)', line).group(1) for line in lines] == ['5.0']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stage', ['batch_refused', 'projection_due'])
+async def test_post_commit_failure_stage_without_logging_identity(world, quick, monkeypatch, caplog, stage):
+    """Both failures close intake with RuntimeError after storage. Only the new phase distinguishes them."""
+    quick(HOLD_SECONDS=0.25)
+    account, h = Account(), host('private-test-owner')
+    h.server_batch_only = True
+    archive = LiveAudioArchive(h)
+    monkeypatch.setattr(live_audio_archive, 'projection_debt_enabled', lambda: True)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio_received', lambda *args: True)
+    monkeypatch.setattr(live_audio_archive, 'note_server_batch_audio', lambda *args: False)
+    if stage == 'projection_due':
+        monkeypatch.setattr(
+            live_audio_archive.record_projection_rebuild,
+            'mark_due',
+            MagicMock(side_effect=RuntimeError('private-detail')),
+        )
+    with caplog.at_level(logging.WARNING):
+        await speak(archive, 0, 60, conversation='private-test-recording')
+        await until(lambda: archive._moving is not None)
+        with pytest.raises(RuntimeError):
+            await speak(archive, 60, 1, conversation='private-test-recording')
+        await archive.leave()
+        await settled(archive)
+
+    assert stored(world, h.request.uid) == list(range(61))
+    assert acknowledged(h) == []
+    assert account.delta() == {'received': 61, 'committed': 61}
+    lines = [r.getMessage() for r in caplog.records if 'event=live_audio_hold ' in r.getMessage()]
+    assert any('lost_packs=0 unlinked_packs=2' in line for line in lines)
+    assert any(f'outcome=waiting reason=other type=RuntimeError stage={stage}' in line for line in lines)
+    assert any(f'outcome=closing stage={stage}' in line for line in lines)
+    assert not any('private-' in line or archive.capture_session_id in line or 'uid=' in line for line in lines)
+    assert not archive.uncommitted and not archive._windows
 
 
 def test_shutdown_waits_for_held_audio_within_the_pods_grace():
