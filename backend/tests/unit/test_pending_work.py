@@ -766,6 +766,24 @@ def test_retry_all_reaches_rows_behind_ones_that_keep_failing(database, http_cli
     assert reached == {f'f{n}' for n in range(5)}
 
 
+def test_automatic_retry_does_not_generate_from_fallback_speech(monkeypatch):
+    from routers import conversations as conversation_routes
+
+    raw = {'id': 'c1', 'has_transcript_corrections': True, 'transcript_segments': [{'text': 'original'}]}
+    monkeypatch.setattr(routes, 'read_product_conversation', lambda *a, **k: raw)
+    monkeypatch.setattr(store, 'generation', lambda row: 1)
+    monkeypatch.setattr(store, 'unresolved', lambda row: True)
+    monkeypatch.setattr('database.conversations.is_soft_deleted', lambda row: False)
+    finish, generate = Mock(), Mock()
+    monkeypatch.setattr(store, 'finish', finish)
+    monkeypatch.setattr(conversation_routes, 'execute_reprocess', generate)
+    operation = {'conversation_id': 'c1', 'generation': 1}
+    routes.run_claimed_retry(UID, 'i1', operation, Mock(), automatic=True)
+    finish.assert_called_once_with(UID, operation, 'failed', 'i1')
+    assert operation['state'] == 'failed'
+    generate.assert_not_called()
+
+
 def test_claimed_retry_runs_under_the_reprocess_deadline(monkeypatch):
     from routers import conversations as conversation_routes
     from utils.other import request_deadline

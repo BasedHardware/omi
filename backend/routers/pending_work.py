@@ -102,6 +102,13 @@ def run_claimed_retry(
             store.finish(uid, operation, 'succeeded', item_id)
             operation['state'] = 'succeeded'
             return
+        if automatic and raw.get('has_transcript_corrections'):
+            from database.conversations_v3_processing import summary_projection_ready
+
+            if not summary_projection_ready(raw):
+                store.finish(uid, operation, 'failed', item_id)
+                operation['state'] = 'failed'
+                return
         conversation = deserialize_conversation(raw)
         card = read_card(uid, conversation.id, raw)
         if card.view is None or card.holds_deleted or not store.owns_live_claim(uid, operation):

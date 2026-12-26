@@ -17,6 +17,7 @@ import logging
 import math
 import time
 from datetime import datetime, timedelta, timezone
+from google.api_core.exceptions import Aborted
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from database import conversation_headroom, conversations, conversations_v3 as store, redis_db
@@ -212,22 +213,23 @@ def admit_native_summary(uid, cid, token, revision, *, firestore_client=None):
     return result
 
 
-def require_summary_projection(row):
+def summary_projection_ready(row):
     # The display reader removes original_text on fallback. Never summarize that fallback.
-    if row.get('has_transcript_corrections'):
-        segments = row.get('transcript_segments')
-        if not segments or any('original_text' not in segment for segment in segments):
-            raise Conflict('summary_source_changed')
+    if not row.get('has_transcript_corrections'):
+        return True
+    segments = row.get('transcript_segments')
+    return bool(segments) and all('original_text' in segment for segment in segments)
 
 
-def _check_summary_edits(uid, cid, current, before, tx, client):
+def check_summary_edits(uid, cid, current, before, tx, client):
     if not current.get('has_transcript_corrections'):
         if before and before.get('has_transcript_corrections'):
             raise Conflict('summary_edit_changed')
         return
     if not before:
         raise Conflict('summary_source_changed')
-    require_summary_projection(before)
+    if not summary_projection_ready(before):
+        raise Conflict('summary_source_changed')
 
     from database import review_store
     from utils.agent_capabilities.transcripts import apply_entries, load_entries, originals
@@ -242,7 +244,10 @@ def _check_summary_edits(uid, cid, current, before, tx, client):
             else review_store.require_doc(uid, overlay)['source']
         )
         projected = apply_entries(originals(segments), edits)
-    except (KeyError, TypeError, ValueError) as error:
+    except Aborted:
+        raise  # Firestore retries the transaction on contention.
+    except Exception as error:
+        # A failed read or decode isn't a model failure. Never arm a retry on fallback speech.
         raise Conflict('summary_edit_unavailable') from error
     if projected != segments:
         raise Conflict('summary_edit_changed')
@@ -315,7 +320,7 @@ def store_summary(
                 raise Conflict('summary_source_changed')
             tx.update(ref, {policy.LIVE_SUMMARY_FIELD: live_cache})
             return False
-        _check_summary_edits(uid, cid, current, summary_input, tx, client)
+        check_summary_edits(uid, cid, current, summary_input, tx, client)
         if snapshot.update_time != revision:
             if summary_input is None:
                 raise Conflict('summary_source_changed')
@@ -1265,7 +1270,8 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
     wake_repairs(uid, repairs)
     if result == 'failed':
         metrics.safe_metric(lambda: metrics.terminal_failure('attempts_exhausted'))
-        summary_auto_retry_arm.arm_after_commit(uid, failed_row, firestore_client=client)
+        if summary_projection_ready(row):
+            summary_auto_retry_arm.arm_after_commit(uid, failed_row, firestore_client=client)
     if result in ('failed', 'terminal'):
         return TERMINAL
     return result is True

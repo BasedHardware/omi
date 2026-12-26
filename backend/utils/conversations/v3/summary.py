@@ -297,7 +297,8 @@ async def stream(
             yield done(row)
             return
         if not live and row.get('has_transcript_corrections'):
-            await run_blocking(db_executor, writers.require_summary_projection, row)
+            if not await run_blocking(db_executor, writers.summary_projection_ready, row):
+                raise Conflict('summary_source_changed')
         if row.get(policy.NATIVE_MANUAL_BINDING) is not None and not await run_blocking(
             db_executor, writers.admit_native_summary, uid, cid, token, snapshot.update_time
         ):
@@ -376,7 +377,8 @@ async def stream(
         if edit_refused:
             # Count the final refusal once, outside Firestore's transaction retries.
             metrics.safe_metric(metrics.OPEN_EDIT_REFUSALS.inc)
-            logging.getLogger(__name__).warning('event=v3_summary_open_edit_refused reason=%s', cause[0])
+            reason = 'summary_edit_changed' if cause == ('summary_edit_changed',) else 'summary_edit_unavailable'
+            logging.getLogger(__name__).warning('event=v3_summary_open_edit_refused reason=%s', reason)
         raced = edit_refused or cause in (('summary_source_changed',), ('lease_lost',), ('account_deletion',))
         logging.getLogger(__name__).warning(
             'event=%s outcome=%s exception_type=%s',

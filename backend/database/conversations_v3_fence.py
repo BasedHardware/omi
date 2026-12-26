@@ -11,6 +11,7 @@ from utils.conversations.v3 import policy
 
 _UNSPECIFIED = object()
 _NATIVE_REARMED = 'v3_native_manual_rearmed_revision'
+_summary_input: ContextVar[dict | None] = ContextVar('v3_worker_summary_input', default=None)
 _current: ContextVar[tuple[str, str, str, Any] | None] = ContextVar('conversation_v3_writer', default=None)
 
 
@@ -50,12 +51,14 @@ def current():
 
 
 @contextmanager
-def writer(uid, cid, token, *, native_binding=_UNSPECIFIED):
+def writer(uid, cid, token, *, native_binding=_UNSPECIFIED, summary_input=None):
     held = _current.set((uid, cid, token, native_binding))
+    source = _summary_input.set(summary_input)
     outcome = _outcome.set(None)
     try:
         yield
     finally:
+        _summary_input.reset(source)
         _outcome.reset(outcome)
         _current.reset(held)
 
@@ -171,9 +174,15 @@ def permits(transaction, client, uid, cid, derived, *, repairs=None):
         return False
     ref = client.collection('users').document(uid).collection('conversation_v3_leases').document('summary-' + cid)
     row = ref.get(transaction=transaction).to_dict() or {}
-    return bool(
+    allowed = bool(
         row.get('token') == fence[2]
         and row.get('until')
         and row['until'] > datetime.now(timezone.utc)
         and permits_native_source(transaction, client, uid, derived, repairs=repairs)
     )
+    before = _summary_input.get()
+    if allowed and before is not None:
+        from database.conversations_v3_processing import check_summary_edits
+
+        check_summary_edits(uid, cid, derived, before, transaction, client)
+    return allowed

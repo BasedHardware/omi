@@ -1677,6 +1677,126 @@ async def test_open_requires_current_corrections_before_generation_and_at_save(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('prior', [True, False])
+async def test_open_edit_read_outage_never_arms_automatic_work(opened, strict, monkeypatch, prior):
+    from google.api_core.exceptions import ServiceUnavailable
+    from database import conversations_v3_row_codec, review_store
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+
+    path = ('users', 'synthetic', 'conversations', 'c')
+    edits = ('users', 'synthetic', 'transcript_corrections', 'c')
+    row = strict.rows[path]
+    row.update(has_transcript_corrections=True, v3_process_pending=False, status='completed', tile_state='done')
+    if prior:
+        row['structured']['overview'] = 'Earlier notes.'
+    strict.rows[edits] = {
+        'source': [
+            dict(
+                kind='transcript',
+                segment_id='s',
+                segment_index=0,
+                start=0,
+                before='private words',
+                after='new words',
+                undone=False,
+            )
+        ]
+    }
+    initial = deepcopy(row)
+    monkeypatch.setattr(store, 'decode_row', conversations_v3_row_codec.decode_row)
+    monkeypatch.setattr(review_store, 'client', lambda: strict)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'id', property(lambda s: 'c'), raising=False)
+    get = StrictFirestoreDocument.get
+    unavailable = Mock(side_effect=ServiceUnavailable('synthetic'))
+    arm = Mock()
+    monkeypatch.setattr(writers.summary_auto_retry_arm, 'arm_after_commit', arm)
+
+    def read(doc, *args, **kwargs):
+        if doc.path == edits and kwargs.get('transaction') is not None:
+            unavailable()
+        return get(doc, *args, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    generate = Mock()
+    frame, after = await opened(generate)
+    generate.assert_called_once()
+    unavailable.assert_called_once()
+    assert frame.startswith('error: ')
+    assert after == initial
+    arm.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_pending_worker_after_refused_open_never_uses_original_words(opened, strict, monkeypatch):
+    from database import conversations_v3_row_codec
+
+    path = ('users', 'synthetic', 'conversations', 'c')
+    row = strict.rows[path]
+    row['structured']['overview'] = 'Earlier notes.'
+    row['transcript_segments'][0]['is_user'] = False
+    entry = dict(
+        kind='transcript',
+        segment_id='s',
+        segment_index=0,
+        start=0,
+        before='private words',
+        after='new words',
+        undone=False,
+    )
+    row.update(has_transcript_corrections=True, transcript_correction_overlay={'source': [entry]})
+    monkeypatch.setattr(store, 'decode_row', conversations_v3_row_codec.decode_row)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'id', property(lambda s: 'c'), raising=False)
+    process, arm = Mock(), Mock()
+    monkeypatch.setattr('utils.conversations.process_conversation.process_conversation', process)
+    monkeypatch.setattr(writers.summary_auto_retry_arm, 'arm_after_commit', arm)
+    frame, after = await opened(lambda current: entry.update(before='stale'))
+    assert frame.startswith('error: ')
+    assert after['v3_process_pending']
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    for expected in (service.NOT_BEGUN, service.NOT_BEGUN, None):
+        current = service._load_processing_row('synthetic', 'c')
+        assert service._process('synthetic', current, token) == expected
+    assert not strict.rows[path]['v3_process_pending']
+    assert strict.rows[path]['structured']['overview'] == 'Earlier notes.'
+    assert not summary.fresh(strict.rows[path])
+    process.assert_not_called()
+    arm.assert_not_called()
+    leases.release('synthetic', 'summary-c', token, firestore_client=strict)
+    strict.rows[path]['transcript_correction_overlay']['source'][0]['before'] = 'private words'
+    retried, saved = await opened(lambda current: None)
+    assert retried.startswith('done: ')
+    assert saved['structured']['overview'] == 'Full notes.'
+
+
+def test_worker_rechecks_edit_at_persistence_even_when_only_separate_document_changes(opened, strict):
+    from database import conversations_v3_fence as fence
+    from utils.agent_capabilities.transcripts import apply_entries
+
+    row = strict.rows[('users', 'synthetic', 'conversations', 'c')]
+    row['has_transcript_corrections'] = True
+    entries = [
+        dict(
+            kind='transcript',
+            segment_id='s',
+            segment_index=0,
+            start=0,
+            before='private words',
+            after='new words',
+            undone=False,
+        )
+    ]
+    strict.rows[('users', 'synthetic', 'transcript_corrections', 'c')] = {'source': entries}
+    before = dict(row, transcript_segments=apply_entries(row['transcript_segments'], entries))
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    with fence.writer('synthetic', 'c', token, summary_input=before):
+        assert fence.permits(strict.transaction(), strict, 'synthetic', 'c', row)
+        entries[0]['after'] = 'newer words'
+        with pytest.raises(store.Conflict, match='summary_edit_changed'):
+            fence.permits(strict.transaction(), strict, 'synthetic', 'c', row)
+    assert fence.permits(strict.transaction(), strict, 'synthetic', 'c', row)
+
+
+@pytest.mark.asyncio
 async def test_notes_written_on_open_stand_when_a_pass_only_refreshed_the_row(opened):
     def refresh(row):
         row.update(
