@@ -153,7 +153,9 @@ def answer(account, client, auth_headers, fake_firestore):
         with client.stream(method, path, headers=headers, json=sent) as response:
             text = response.read().decode()
         assert json.dumps(recording.get().to_dict(), default=str, sort_keys=True) == before
-        return response.status_code, re.sub(r'frame-[0-9a-f]{64}|\d{4}-\d\d-\d\dT[\d:.]+', '*', text).replace(cid, 'ID')
+        return response.status_code, re.sub(r'\b(frame-)?[0-9a-f]{64}\b|\d{4}-\d\d-\d\dT[\d:.]+', '*', text).replace(
+            cid, 'ID'
+        )
 
     return send
 

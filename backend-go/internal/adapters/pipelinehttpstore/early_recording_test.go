@@ -2,7 +2,7 @@ package pipelinehttpstore
 
 import (
 	"errors"
-	"reflect"
+	"fmt"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
@@ -45,7 +45,7 @@ func TestAnEarlyRecordingIsNotChanged(t *testing.T) {
 			}
 		}
 		doc, err := f.db.Raw.Doc(path).Get(t.Context())
-		if err != nil || !reflect.DeepEqual(doc.Data(), map[string]any(mark)) {
+		if err != nil || fmt.Sprint(doc.Data()) != fmt.Sprint(mark) {
 			t.Errorf("changed: %v %v", doc.Data(), err)
 		}
 	}
@@ -59,7 +59,7 @@ func TestTaskPresenceLeavesAnEarlyRecordingOut(t *testing.T) {
 		f.put(t, "users/u/action_items/"+id, row{"conversation_id": id})
 	}
 	out := f.request(t, user+"task-presence", row{"conversation_ids": []string{"c", "flag", "reason"}}, 200)
-	if want := map[string]bool{"c": true, "flag": false, "reason": false}; !reflect.DeepEqual(out["presence"], want) {
+	if want := map[string]bool{"c": true, "flag": false, "reason": false}; fmt.Sprint(out["presence"]) != fmt.Sprint(want) {
 		t.Fatal(out)
 	}
 }

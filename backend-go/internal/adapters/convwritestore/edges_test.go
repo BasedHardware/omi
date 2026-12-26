@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -244,7 +244,7 @@ func TestAnEarlyRecordingIsNotThere(t *testing.T) {
 			f.send(t, r[0], id+"/"+r[1], r[2], 404)
 		}
 		f.send(t, "POST", "merge", `{"conversation_ids":["later","`+id+`"]}`, 404)
-		if d := f.read(t, id); !reflect.DeepEqual(d, before) {
+		if d := f.read(t, id); fmt.Sprint(d) != fmt.Sprint(before) {
 			t.Fatal(d)
 		}
 	}

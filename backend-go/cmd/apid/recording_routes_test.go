@@ -22,7 +22,10 @@ func TestEveryRouteByRecordingIsListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var listed map[string]struct{ Python, Go string }
+	var listed map[string]struct {
+		Python string `json:"python"`
+		Go     string `json:"go"`
+	}
 	if err := json.Unmarshal(raw, &listed); err != nil {
 		t.Fatal(err)
 	}

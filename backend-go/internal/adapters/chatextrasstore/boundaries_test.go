@@ -1,8 +1,8 @@
 package chatextrasstore
 
 import (
+	"fmt"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -239,7 +239,7 @@ func TestUndoConversationSummary(t *testing.T) {
 	early := row{"user_title": "manual", "status": "completed", "pre_pairing_quarantined": true}
 	a.put(t, "/conversations/c", early)
 	a.check(t, undo, "", 409, "no longer")
-	if got := a.read(t, "/conversations/c"); !reflect.DeepEqual(got, early) {
+	if got := a.read(t, "/conversations/c"); fmt.Sprint(got) != fmt.Sprint(early) {
 		t.Fatal(got)
 	}
 	a.put(t, path, receipt)

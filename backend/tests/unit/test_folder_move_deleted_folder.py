@@ -210,6 +210,7 @@ def test_a_folder_count_leaves_early_recordings_out():
         assert folders.move_conversation_to_folder('u1', 'conv-2', 'work') is True
 
     assert folders_store['work']['conversation_count'] == 2
+    assert [cid for cid, row in conversations.items() if folders.counts_in_folder(row)] == ['conv-1', 'conv-2']
 
 
 def test_delete_folder_without_a_default_target_unfiles_instead_of_orphaning():

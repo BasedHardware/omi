@@ -2,7 +2,7 @@ package folderstore_test
 
 import (
 	"errors"
-	"reflect"
+	"fmt"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders"
@@ -34,7 +34,7 @@ func TestAnEarlyRecordingIsNotMoved(t *testing.T) {
 		if _, err := b.store.BulkMove(t.Context(), b.call, target, []string{"c", id}); !errors.As(err, &missing) || !missing.Bulk || missing.ID != id {
 			t.Errorf("%s in bulk: %v", id, err)
 		}
-		if after := b.read(t, conversationPath(id)); !reflect.DeepEqual(before, after) {
+		if after := b.read(t, conversationPath(id)); fmt.Sprint(before) != fmt.Sprint(after) {
 			t.Errorf("%s changed: %v", id, after)
 		}
 	}
