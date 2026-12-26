@@ -26,6 +26,8 @@ from ulid import ULID
 from fastapi import APIRouter, Body, Depends, Form, UploadFile, File, HTTPException, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
+from models.app_access import requested_access
+from database import redis_db as app_state
 from config import play_billing as play_billing_config
 from config.refactor_modes import default_off
 
@@ -243,6 +245,10 @@ def _chat_tools_changed(app: dict, updates: dict) -> bool:
     )
 
 
+def _requires_review(app: dict, updates: dict) -> bool:
+    return _chat_tools_changed(app, updates) or bool(requested_access({**app, **updates}) - requested_access(app))
+
+
 def _prepare_owner_app_update(app: dict, updates: dict) -> None:
     if has_mcp_integration(app):
         # The MCP endpoints manage the registered connection. A catalog payload used
@@ -252,10 +258,12 @@ def _prepare_owner_app_update(app: dict, updates: dict) -> None:
         if private is None:
             updates.pop('private', None)
             private = app.get('private')
-        if not private and (app.get('private') or _chat_tools_changed(app, updates)):
+        if not private and (app.get('private') or _requires_review(app, updates)):
             updates.update(_PUBLICATION_REVIEW)
     elif has_mcp_integration(updates):
         updates.update(_PUBLICATION_REVIEW)
+    else:
+        _prepare_catalog_tool_review(app, updates)
 
 
 def _requested_sources(data: dict) -> Optional[PrivateSources]:
@@ -305,7 +313,7 @@ def _prepare_catalog_tool_review(app: dict, updates: dict) -> None:
     """Compare the final tool definitions after resolving any manifest endpoints."""
     if not app.get('approved') or updates.get('private', app.get('private')) or 'approved' in updates:
         return
-    if _chat_tools_changed(app, updates):
+    if _requires_review(app, updates):
         updates.update(_PUBLICATION_REVIEW)
 
 
@@ -327,7 +335,7 @@ async def _apply_discovered_tools(app_data: dict, update_dict: dict) -> None:
     """Write re-discovered tools; a changed list on a public app goes back to review."""
     if await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data, fresh=True):
         raise HTTPException(status_code=404, detail='App not found')
-    review = not app_data.get('private') and _chat_tools_changed(app_data, update_dict)
+    review = not app_data.get('private') and _requires_review(app_data, update_dict)
     if review:
         update_dict.update(_PUBLICATION_REVIEW)
     await run_blocking(db_executor, update_app_in_db, update_dict)
@@ -1597,10 +1605,17 @@ def get_app_details(
     app_id: str,
     uid: str = Depends(auth.get_current_user_uid),
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+    response: Response = None,  # pyright: ignore[reportArgumentType]  # injected by FastAPI
 ):
     app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
     if not app:
         raise HTTPException(status_code=404, detail='App not found')
+
+    if response is not None and app.enabled:
+        access = requested_access(app.model_dump(mode='json'))
+        grant = app_state.get_app_grants(uid, [app_id]).get(app_id)
+        if grant is None or access - grant:
+            response.headers['X-App-Access-Review'] = json.dumps(sorted(access))
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -3002,7 +3017,13 @@ async def enable_app_endpoint(app_id: str, request: Request, uid: str = Depends(
     counted = bool(
         app.approved and not app.private and app.uid != uid and not await run_blocking(db_executor, is_tester, uid)
     )
-    await run_blocking(db_executor, enable_app, uid, app_id, counted)
+    access = requested_access(app.model_dump(mode='json'))
+    review = request.headers.get('X-App-Access-Review')
+    if review is not None and review != json.dumps(sorted(access)):
+        raise HTTPException(status_code=409, detail='App access changed. Reopen the app and try again.')
+    saved = await run_blocking(db_executor, enable_app, uid, app_id, counted, access, review is not None)
+    if review is not None and not saved:
+        raise HTTPException(status_code=409, detail='App is no longer installed.')
     record_product_event('app_enabled', request=request, op='enable')
     return {'status': 'ok'}
 

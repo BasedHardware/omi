@@ -514,12 +514,32 @@ def get_user_app_subscription_customer_id(app_id: str, uid: str) -> Optional[str
     return val.decode()
 
 
-def enable_app(uid: str, app_id: str, counted: bool = False) -> bool:
-    return bool(r.eval(installs.ENABLE, 3, *installs.keys(uid, app_id), app_id, uid, int(counted)))
+def get_app_grants(uid: str, ids: list[str]) -> dict[str, set[str]]:
+    if not ids:
+        return {}
+    values = r.hmget(installs.grants_key(uid), ids)
+    return {key: set(json.loads(raw)) for key, raw in zip(ids, values) if raw is not None}
+
+
+def enable_app(
+    uid: str, app_id: str, counted: bool = False, access: set[str] | None = None, renew: bool = False
+) -> bool:
+    return bool(
+        r.eval(
+            installs.ENABLE,
+            4,
+            *installs.keys(uid, app_id),
+            app_id,
+            uid,
+            int(counted),
+            'renew' if renew else 'install',
+            json.dumps(sorted(access or set())),
+        )
+    )
 
 
 def disable_app(uid: str, app_id: str) -> bool:
-    return bool(r.eval(installs.DISABLE, 3, *installs.keys(uid, app_id), app_id, uid))
+    return bool(r.eval(installs.DISABLE, 4, *installs.keys(uid, app_id), app_id, uid))
 
 
 def is_app_enabled(uid: str, app_id: str) -> bool:

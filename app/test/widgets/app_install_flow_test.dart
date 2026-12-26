@@ -114,6 +114,7 @@ void main() {
     WidgetTester tester,
     App app, {
     Future<(bool, String)> Function(String)? enableApp,
+    Future<(bool, String)> Function(String, {required String accessReview})? renewAccess,
     Future<Map<String, dynamic>?> Function(String)? appDetailsLoader,
     Future<ApiResult<AppSetupStatus>> Function(String?)? setupChecker,
     AppProvider? appProvider,
@@ -134,6 +135,7 @@ void main() {
           home: AppDetailPage(
             app: app,
             preventAutoOpenHomePage: true,
+            renewAccess: renewAccess ?? enableAppServer,
             enableApp: enableApp ?? (_) async => (false, ''),
             appDetailsLoader: appDetailsLoader ?? (_) async => null,
             setupChecker: setupChecker ?? (_) async => const ApiSuccess(AppSetupStatus.pending),
@@ -145,6 +147,31 @@ void main() {
       ),
     );
     await tester.pump();
+  }
+
+  for (final accept in [false, true]) {
+    testWidgets('opening an installed app renews only after confirmation (accept $accept)', (tester) async {
+      const review = '["action:read_tasks","capability:chat"]';
+      final fresh = _app(enabled: true)..accessReview = review;
+      final requests = <String>[];
+      await pumpDetail(
+        tester,
+        _app(enabled: true),
+        detailReader: (_) async => fresh,
+        renewAccess: (id, {required accessReview}) async {
+          requests.add(accessReview);
+          return (true, '');
+        },
+      );
+      await settle(tester);
+      expect(find.textContaining('Read Tasks'), findsOneWidget);
+      expect(requests, isEmpty);
+      await tester.tap(find.text(accept ? 'Enable' : 'Cancel').last);
+      await settle(tester);
+      expect(requests, accept ? [review] : isEmpty);
+      expect(fresh.enabled, isTrue);
+      expect(fresh.accessReview, accept ? null : review);
+    });
   }
 
   testWidgets('a failed auto-install after setup shows the backend reason and clears loading', (tester) async {

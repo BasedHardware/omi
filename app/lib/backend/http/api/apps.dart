@@ -280,11 +280,11 @@ Future<(bool, String)> reEnableAppServer(String appId) async {
 /// Returns whether the install succeeded, plus the backend's reason when it did
 /// not. The reason was previously dropped, so a disabled app was indistinguishable
 /// from an incomplete setup and the caller sent the user to setup instructions.
-Future<(bool, String)> enableAppServer(String appId) async {
+Future<(bool, String)> enableAppServer(String appId, {String? accessReview}) async {
   try {
     var response = await makeApiCall(
       url: '${Env.apiBaseUrl}v1/apps/enable?app_id=$appId',
-      headers: {},
+      headers: {if (accessReview != null) 'X-App-Access-Review': accessReview},
       method: 'POST',
       body: '',
     );
@@ -630,6 +630,7 @@ Future<Map<String, dynamic>?> getAppDetailsServer(String appId) async {
     Logger.debug('getAppDetailsServer: ${response.statusCode}');
     final data = jsonDecode(response.body) as Map<String, dynamic>;
     wire.GeneratedApp.fromJson(data);
+    data['access_review'] = response.headers['x-app-access-review'];
     return data;
   } catch (e, stackTrace) {
     Logger.debug('getAppDetailsServer decode failed: ${e.runtimeType}');

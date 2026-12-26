@@ -57,7 +57,7 @@ def _enable(setup_completed_url: str) -> list[str]:
         ),
         patch.object(apps_router, 'get_pinned_delivery_client', lambda: client),
         patch.object(apps_router, 'is_tester', lambda _uid: False),
-        patch.object(apps_router, 'enable_app', lambda _uid, _app_id, counted: None),
+        patch.object(apps_router, 'enable_app', lambda _uid, _app_id, counted, access, renew: None),
     ):
         # Minimal ASGI-scope Request double: record_product_event only reads
         # request.headers (fail-open otherwise), matching

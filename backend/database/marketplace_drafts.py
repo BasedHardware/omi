@@ -37,6 +37,8 @@ def needs_persona_review(current, updates):
         return True
     if 'capabilities' in updates:
         enabled = 'proactive_notification' in (current.get('capabilities') or [])
+        if set(updates['capabilities']) - set(current.get('capabilities') or []):
+            return True
         if enabled != ('proactive_notification' in updates['capabilities']):
             return True
     return bool((PERSONA_REVIEW_FIELDS - {'capabilities'}).intersection(updates))

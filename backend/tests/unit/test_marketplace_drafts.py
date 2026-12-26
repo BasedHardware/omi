@@ -281,3 +281,33 @@ def test_persona_scope_only_rejection_keeps_approved_scopes(db):
     assert apps.apply_versioned_app_review('one', 'owner', False, version(db))
     assert view('other')['proactive_notification'] == original
     assert view('owner')['status'] == 'rejected'
+
+
+def test_promotion_preserves_each_accounts_grant(db, monkeypatch):
+    from models.app_access import requested_access
+
+    monkeypatch.setattr(routes, 'upsert_app_payment_link', Mock())
+    monkeypatch.setattr(routes, '_invalidate_catalog_update', Mock())
+    original = {
+        'capabilities': ['chat', 'external_integration'],
+        'external_integration': {'actions': [{'action': 'read_tasks'}]},
+    }
+    db.rows[PARENT].update(original)
+    redis_db.enable_app('other', 'one', access=requested_access(original))
+    edit = {
+        'capabilities': ['chat', 'external_integration', 'memories'],
+        'external_integration': {
+            'actions': [{'action': 'read_tasks'}, {'action': 'read_conversations'}],
+            'triggers_on': 'audio_bytes',
+        },
+    }
+    routes.update_app('one', json.dumps(edit), file=None, uid='owner')
+    assert db.rows[DRAFT]['status'] == 'under-review'
+    assert view('other')['capabilities'] == original['capabilities']
+    assert apps.apply_versioned_app_review('one', 'owner', True, version(db))
+    redis_db.enable_app('new', 'one', access=requested_access(edit))
+    existing = service.get_app_for_execution('one', 'other')
+    assert existing['capabilities'] == original['capabilities']
+    assert existing['external_integration']['actions'] == original['external_integration']['actions']
+    assert existing['external_integration']['triggers_on'] is None
+    assert service.get_app_for_execution('one', 'new')['external_integration']['triggers_on'] == 'audio_bytes'

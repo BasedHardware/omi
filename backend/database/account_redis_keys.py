@@ -22,6 +22,7 @@ def _account_keys(uid: str) -> list[str]:
     webhooks = [name for kind in WebhookType for name in (str(kind), kind.value)]
     return [
         f'users:{uid}:enabled_plugins',
+        f'users:{uid}:app_grants',
         f'users:{uid}:speech_profile_duration',
         f'user:{uid}:preferred_app',
         f'user:{uid}:data_protection_level',

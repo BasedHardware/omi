@@ -117,8 +117,8 @@ def store(monkeypatch):
     cache = fakeredis.FakeRedis()
     for cid in IDS:
         cache.set(f'memories-visibility:{cid}', UID)
-    cache.sadd(f'users:{UID}:enabled_plugins', 'app')
     monkeypatch.setattr(redis_db, 'r', cache)
+    redis_db.enable_app(UID, 'app', access={'action:read_conversations'})
     monkeypatch.setattr(vector_db, 'index', None)
     return client
 
