@@ -33,7 +33,8 @@ margin, when a line of the recording really lies in that time). Differences from
   `media_disclosure.py` reads the hole as a pause when a recording of the conversation has the field `v3_hides_speech`,
   and so does Go's reader (`conversationviews/readmodel/disclosure`).
 - What one pass has hidden stays hidden until an operator opens the deletion, also when a later pass cannot compare the
-  recording any more, or the mark is gone. Only a longer line that arrives later, stays and covers it brings it back.
+  recording any more, or the mark is gone. It comes back only with a line that arrives later, stays and covers it: the
+  longest piece that is left is then no longer than a second, or has its middle outside the deleted time.
 - `late-sound show` brings the speech back at the person's request for 26 days from the deletion, and never less than 14
   days from when it was hidden, as in Go. It opens the marks and plans the recordings of all their time again. It also
   writes on those recordings, so that they stay pending after a pass which had already read the marks, and the next pass
@@ -44,8 +45,8 @@ margin, when a line of the recording really lies in that time). Differences from
   (`v3_hidden_spans`) has an end of its own (`until`), and `v3_hidden_until` is the first of them. The codes of the
   hidden lines (`v3_hidden_lines`) tell a new line, which gets a later end, from a known one. Time that a conversation
   shows by then is never cut: an older builder may have shown it since. A recording that shows no conversation is
-  purged as after any deletion when its last part is cut, except one from the move to v3, which is only cut. One that
-  shows others is only cut too, as after any deletion of one of several conversations, and goes with the last of them.
+  purged as after any deletion when its last part is cut. One from the move to v3 is only cut, and an undo of the move
+  restores its old conversation as it was. One that shows others is only cut too, and goes with the last of them.
 - No setting of the account ends a term early. The owner's own deletion of the last conversation of the recording, and
   the deletion of the account, wait for no term.
 - The sweep cuts nothing while any of these holds, and looks again a day later. All of it is read in the transaction of
@@ -72,14 +73,13 @@ margin, when a line of the recording really lies in that time). Differences from
   recording is erased, hidden lines included, by the usual purge (which waits for a legal hold). The account's deletion
   takes it too. After that nothing can be shown again.
 
-A recording with an untrusted clock, without a device or without a source is not compared. An account's move to v3
-(`load_derive`) is not compared either: it converts conversations that the person already sees. A second run of it
-keeps hidden what the builder hid after the first one. With 256 or more rows near a deletion the speech is not hidden. A
-stored row that cannot be read hides nothing new and counts a fallback (`deleted_time_check`). A load costs one
-more query, usually an empty one, and none when every line is shown; a recording close to a deletion costs one more for
-its rows, and a second one when a conversation there has a recording from outside that time. With 500 or more newer
-deletions each recording asks for its own time. `omi_conversations_v3_deleted_copies_total` counts loaded recordings
-with deleted time, once per load.
+A recording with an untrusted clock, without a device or without a source is not compared. Nor is an account's move to
+v3 (`load_derive`): it converts conversations that the person already sees. A second run keeps hidden what the builder
+hid after the first. With 256 or more rows near a deletion the speech is not hidden. A stored row that cannot be read
+hides nothing new and counts a fallback (`deleted_time_check`). A load costs one more query, usually empty, and none
+when every line is shown; a recording close to a deletion costs one more for its rows, and a second one when a
+conversation there has a recording from outside that time. With 500 or more newer deletions each recording asks for its
+own time. `omi_conversations_v3_deleted_copies_total` counts loaded recordings with deleted time, once per load.
 
 `omi_conversations_v3_hidden_speech_ended_total` counts what the sweep did with each recording whose term was over, by
 outcome. The terms leave four days for what puts them off. `omi_conversations_v3_hidden_speech_late_total` counts by

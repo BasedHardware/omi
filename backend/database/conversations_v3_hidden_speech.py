@@ -74,8 +74,12 @@ def end(client: Any, uid: str, rid: str, now: datetime) -> str:
             # Not first in the queue again: it would hold up the others and fail every sweep.
             row = _put_off(client, uid, rid, now)
         except Exception:
-            row = _read(client, uid, rid)  # It stays the first, so somebody has to hear of it.
-        _note_late(row, now, 'failed')
+            row = None  # It stays the first, so somebody has to hear of it.
+        try:
+            _note_late(_read(client, uid, rid) if row is None else row, now, 'failed')
+        except Exception:
+            # Nobody can say how late it is. The first failure is the one to report.
+            metrics.safe_metric(lambda: metrics.HIDDEN_SPEECH_LATE.labels('failed').inc())
         raise
 
 
@@ -104,8 +108,8 @@ def _put_off(client: Any, uid: str, rid: str, now: datetime) -> dict[str, Any]:
 
 def _note_late(row: dict[str, Any], now: datetime, outcome: str) -> None:
     """Count hidden speech that is still there a day after its end, by what stops it, and a look that came a day late.
-    It is still there in a recording that shows nothing else, also after the cut, until that recording is erased. An
-    alert reads this: three days are left then (``deleted_copies.TERM``)."""
+    It is still there in a recording that shows nothing else, also after the cut, until that recording is erased. An end
+    that nobody knows counts too. An alert reads this: three days are left then (``deleted_copies.TERM``)."""
     hidden = row.get(HIDDEN_SPANS) or []
     ends = [utc(span.get(UNTIL)) for span in hidden]
     if _shows_nothing(row, []):
@@ -113,7 +117,7 @@ def _note_late(row: dict[str, Any], now: datetime, outcome: str) -> None:
         since = utc(row.get(HIDDEN_SINCE))
         ends += [since and since + TERM] if hidden else [utc(cut.get(UNTIL)) for cut in term_cut_already(row)]
     look = utc(row.get(HIDDEN_UNTIL))
-    if outcome not in ENDED and any(end is not None and now - end > LATER for end in ends):
+    if outcome not in ENDED and any(end is None or now - end > LATER for end in ends):
         metrics.safe_metric(lambda: metrics.HIDDEN_SPEECH_LATE.labels(outcome).inc())
     elif look is not None and now - look > LATER:
         metrics.safe_metric(lambda: metrics.HIDDEN_SPEECH_LATE.labels('not_looked_at').inc())

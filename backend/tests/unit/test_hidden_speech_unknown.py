@@ -293,7 +293,21 @@ async def test_a_recording_that_cannot_even_be_put_off_is_late(owner, monkeypatc
     monkeypatch.setattr(term, '_put_off', broken)
     assert await sweep(over + timedelta(hours=23)) == ([], 1) and late('failed') == before
     assert await sweep(over + timedelta(hours=25)) == ([], 1) and late('failed') == before + 1
+    monkeypatch.setattr(term, '_read', lambda *_: 1 / 0)
+    with pytest.raises(RuntimeError, match='synthetic'):
+        term.end(owner, 'u', OTHER[-1], over)
+    assert late('failed') == before + 2, 'nobody can say how late it is, so it counts'
     assert owner.rows[OTHER] == row
+
+
+@pytest.mark.asyncio
+async def test_a_time_that_cannot_be_read_is_heard_of_every_day(owner, monkeypatch, sweep):  # noqa: F811
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    over, before = until(owner), late('failed')
+    del owner.rows[OTHER]['v3_hidden_spans'][0]['until']
+    assert await sweep(over) == ([], 1) and late('failed') == before + 1
+    assert await sweep(over + timedelta(hours=23)) == ([], 0) and late('failed') == before + 1
+    assert await sweep(over + DAY) == ([], 1) and late('failed') == before + 2
 
 
 @pytest.mark.asyncio

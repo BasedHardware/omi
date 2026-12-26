@@ -9,7 +9,8 @@ Only time that is surely deleted is left out, and only from the same sound. When
 is shown. A line that a conversation already shows stays there: its span is among the recording's ``claims``. One that is
 said wholly during a line that stays, stays too: its sound plays there, and a cut could not take it alone. What one pass
 has hidden stays hidden until an operator opens the deletion: a mark that is gone, or a later pass that cannot compare
-the recording, never brings deleted speech back. Only a longer line does that arrives later, stays, and covers it.
+the recording, never brings deleted speech back. It comes back only with a line that arrives later, stays, and covers
+it: what is left of it in one piece is then no longer than a second, or its middle is not in deleted time.
 
 ``omi-support-ops late-sound show`` brings the speech back at the person's request for ``TERM`` from the deletion, and
 never less than ``LEAST`` from when it was hidden. Then a sweep cuts it out of the recording
