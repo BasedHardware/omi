@@ -37,6 +37,7 @@ func TestAReleaseReadsTheStorageSettingItself(t *testing.T) {
 				t.Fatalf("transcribed %d, reserved %v", n, reserved)
 			}
 			storage(true)
+			f.automatic = false
 			if got := f.release("on", fullCover, false); got.Chunks != 2 || got.Reopened != 1 {
 				t.Fatalf("storage on = %+v", got)
 			}

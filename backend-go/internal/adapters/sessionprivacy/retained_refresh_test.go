@@ -60,7 +60,7 @@ func TestRefreshFindsLostRefusalForRetainedAudio(t *testing.T) {
 		if err := s.refreshSlice(ctx, docs.Store, slice); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.Purge(ctx, noHold(func(_ context.Context, uid, _ string) error {
+		if err := s.PurgeDue(ctx, noHold(func(_ context.Context, uid, _ string) error {
 			delete(staged, uid)
 			return nil
 		})); err != nil {
