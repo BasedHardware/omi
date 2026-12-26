@@ -466,6 +466,8 @@ class _AppShellState extends State<AppShell> {
       );
     } catch (e) {
       Logger.debug('Launch pendant connect failed: $e');
+    } finally {
+      PlatformManager.instance.intercom.allowStart();
     }
   }
 
@@ -488,13 +490,11 @@ class _AppShellState extends State<AppShell> {
       homeProvider.loadLanguagesThenSetupPrimary();
       context.read<UserProvider>().initialize();
       context.read<PeopleProvider>().initialize();
-      try {
-        await PlatformManager.instance.intercom.syncCurrentUser();
-      } catch (e) {
+      // Not awaited: Intercom starts only after the pendant was tried.
+      unawaited(PlatformManager.instance.intercom.syncCurrentUser().catchError((Object e) {
         Logger.debug('Failed to identify the Intercom user: $e');
-      }
+      }));
 
-      if (!mounted) return false;
       context.read<MessageProvider>().setMessagesFromCache();
       context.read<AppProvider>().setAppsFromCache();
       context.read<MessageProvider>().refreshMessages();
@@ -508,9 +508,10 @@ class _AppShellState extends State<AppShell> {
       unawaited(TimeZoneSync.instance.syncIfChanged());
     } else {
       if (!PlatformManager.instance.isAnalyticsSupported) {
-        await PlatformManager.instance.intercom.loginUnidentifiedUser();
+        unawaited(PlatformManager.instance.intercom.loginUnidentifiedUser().catchError((Object e) {
+          Logger.debug('Failed to start an anonymous Intercom user: $e');
+        }));
       }
-      if (!mounted) return false;
     }
     PlatformManager.instance.intercom.setUserAttributes();
     return true;

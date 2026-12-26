@@ -1,0 +1,4 @@
+{
+  "change": "Your Omi reconnects sooner after your phone restarts the app in the background",
+  "platforms": ["ios"]
+}

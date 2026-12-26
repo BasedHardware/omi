@@ -400,10 +400,65 @@ void main() {
     expect(manager.isIntercomEnabled, isFalse);
   });
 
-  test('support chat is offered only once the SDK has initialized', () async {
-    expect(manager.isIntercomEnabled, isFalse);
-    await manager.initIntercom();
-    expect(calls.map((call) => call.method), ['initialize']);
-    expect(manager.isIntercomEnabled, isTrue);
+  group('before the launch has tried the pendant', () {
+    List<String> methods() => [for (final call in calls) call.method];
+
+    test('starts Intercom only when allowed, then signs in and hands over the push token', () async {
+      statefulNative();
+      unawaited(manager.initIntercom());
+      final signedIn = manager.syncCurrentUser();
+      final token = manager.sendTokenToIntercom('push-token');
+      await pumpEventQueue();
+      expect(calls, isEmpty);
+      expect(manager.isIntercomEnabled, isTrue);
+
+      manager.allowStart();
+      await Future.wait([signedIn, token]);
+      expect(methods().first, 'initialize');
+      expect(methods(), containsAll(['loginIdentifiedUserWithUserId', 'updateUser', 'sendTokenToIntercom']));
+      expect(nativeUser, 'uid-1');
+    });
+
+    test('opening support chat starts Intercom and shows the chat for the signed-in user', () async {
+      statefulNative();
+      unawaited(manager.initIntercom());
+      await manager.displayMessenger();
+      expect(methods().first, 'initialize');
+      expect(methods().last, 'displayMessenger');
+      expect(nativeUser, 'uid-1');
+    });
+
+    test('opening a help article starts Intercom first', () async {
+      unawaited(manager.initIntercom());
+      await manager.displayFirmwareUpdateArticle();
+      expect(methods(), ['initialize', 'displayArticle']);
+    });
+
+    test('an account change before the start signs in only the new account', () async {
+      statefulNative();
+      unawaited(manager.initIntercom());
+      final first = manager.syncCurrentUser();
+      gateway.user = const AuthUserSnapshot(uid: 'uid-2');
+      auth.handleAuthUserChanged('uid-2');
+      SharedPreferencesUtil().uid = 'uid-2';
+      final second = manager.syncCurrentUser();
+      manager.allowStart();
+      await Future.wait([first, second]);
+      expect([
+        for (final call in calls)
+          if (call.method == 'loginIdentifiedUserWithUserId') (call.arguments as Map)['userId']
+      ], [
+        'uid-2'
+      ]);
+      expect(nativeUser, 'uid-2');
+    });
+
+    test('an SDK that fails to start neither throws nor offers support chat', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async => throw PlatformException(code: 'failed'));
+      manager.allowStart();
+      await manager.initIntercom();
+      expect(manager.isIntercomEnabled, isFalse);
+    });
   });
 }
