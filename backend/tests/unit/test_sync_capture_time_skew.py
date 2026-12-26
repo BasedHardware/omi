@@ -301,6 +301,18 @@ def test_v2_route_takes_a_file_that_only_grew_old_while_it_was_held(client, monk
     assert _post_sync(client, _filename(-91 * 86400)).status_code == 202
 
 
+@pytest.mark.parametrize('app,status', [('1.0.620+1900', 413), ('1.0.500+700', 409)])
+def test_v2_route_separates_files_that_were_held_from_others_that_are_too_old(client, monkeypatch, app, status):
+    """The one that was held passes the age limit, the other does not. Together neither may be given up."""
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    times = AccountTimes((), (DeletedSpan(None, time.time() - 95 * 86400, time.time()),))
+    monkeypatch.setattr(deleted_time_door, 'scoped_times', lambda _uid: times)
+    names = [_filename(-96 * 86400), _filename(-91 * 86400)]
+    files = [('files', (name, b'\x01\x00\x00\x00\x00', 'application/octet-stream')) for name in names]
+    headers = {'X-App-Platform': 'ios', 'X-App-Version': app}
+    assert client.post('/v2/sync-local-files', files=files, headers=headers).status_code == status
+
+
 def _set_single_resolve_lever(monkeypatch, percentage):
     if percentage is None:
         monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)

@@ -7,13 +7,14 @@ name no account.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import re
 from typing import Any, Callable, TypeVar
 
 from config.deleted_time import Mode, mode
 from database import conversations_v3, deleted_time_changes
 from database.account_deletion_marker import account_deletion_firestore_client
+from database.deleted_time import SCOPE_SECONDS
 from database.support_actions import ActionContext, ActionRecord, digest
 
 T = TypeVar('T')
@@ -49,12 +50,25 @@ _NOTES = (
 _PERIOD_NOTE = 'in a period every recorder is held: also a second one that ran at the same time as a named recording'
 
 
+# After a lost connection a desktop app sends live sound up to six minutes late, dated as it arrives.
+_LIVE_IS_LATE = timedelta(minutes=10)
+_EVERY_SERVER_KNOWS = timedelta(seconds=SCOPE_SECONDS)
+_WAIT_NOTE = (
+    f'erase nothing before the time under erase_nothing_before: the deleted time must have ended '
+    f'{_LIVE_IS_LATE.seconds // 60} minutes ago, and {_EVERY_SERVER_KNOWS.seconds // 60} minutes must have passed '
+    'since it was set'
+)
+
+
 def _standing(document: dict[str, Any]) -> dict[str, Any]:
     """The stored times with the switch and with what else they hold, for whoever is about to rely on them."""
     shown = _shown(document)
     period = any(row['start'] is not None for row in shown['spans'])
-    notes = [*_NOTES, *([_PERIOD_NOTE] if period else [])] if shown['spans'] else [_NOTES[0]]
-    return {'switch': mode().value, **shown, 'notes': notes}
+    if not shown['spans']:
+        return {'switch': mode().value, **shown, 'notes': [_NOTES[0]]}
+    ready = max(max(row['end'] + _LIVE_IS_LATE, row['set_at'] + _EVERY_SERVER_KNOWS) for row in shown['spans'])
+    notes = [*_NOTES, *([_PERIOD_NOTE] if period else []), _WAIT_NOTE]
+    return {'switch': mode().value, **shown, 'erase_nothing_before': ready, 'notes': notes}
 
 
 def _shown(document: dict[str, Any]) -> dict[str, Any]:

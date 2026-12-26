@@ -127,7 +127,7 @@ somebody deleted conversations in the app, and never for a request to delete the
 
 | Command | Effect |
 | --- | --- |
-| `deleted-time show <uid>` | The `switch`, the deleted times with their `index`, the `revision` that `lift` needs, and in `notes` what else waits because of them. `set` prints the same before it writes |
+| `deleted-time show <uid>` | The `switch`, the deleted times with their `index`, the `revision` that `lift` needs, in `notes` what else waits because of them, and `erase_nothing_before`: 10 minutes after the deleted time ended and 5 minutes after it was set, whichever is later. `set` prints the same before it writes |
 | `deleted-time set <uid> --everything --before <time> --apply` | Everything recorded before that time |
 | `deleted-time set <uid> --from <time> --before <time> --apply` | Only that period. Times need a zone and may not be in the future. If the owner named single recordings, set one period for each, from its start to its end: a piece that comes back can have another id and other cuts, but not another time |
 | `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on the phone within a day if the app syncs, however old it is by then. Recordings that were built without their lines are built again |

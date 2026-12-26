@@ -536,7 +536,11 @@ def test_show_and_set_say_the_switch_and_what_else_waits(operator):
     nothing = operator.run('show')
     assert nothing['switch'] == 'on' and nothing['spans'] == [] and len(nothing['notes']) == 1
     border = operator.run('set', *EVERYTHING)['after']
-    assert border['switch'] == 'on' and len(border['notes']) == 3
+    assert border['switch'] == 'on' and len(border['notes']) == 4
+    assert '10 minutes ago, and 5 minutes' in border['notes'][-1] and 'erase_nothing_before' not in nothing
+    assert datetime.fromisoformat(border['erase_nothing_before']) == NOW + timedelta(minutes=5)
+    just_now = operator.run('set', '--everything', '--before', NOW.isoformat())['after']
+    assert datetime.fromisoformat(just_now['erase_nothing_before']) == NOW + timedelta(minutes=10)
     assert 'cannot see the servers' in border['notes'][0] and 'without a sure date' in border['notes'][1]
     # Named recordings are periods. Whoever sets one reads both limits before --apply.
     named = operator.run('set', *PERIOD)
