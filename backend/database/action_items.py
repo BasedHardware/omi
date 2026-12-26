@@ -225,14 +225,14 @@ def _of_marked_recording(uid: str, conversation_id: Optional[str], budget: Optio
     return snapshot.exists and is_pre_pairing_quarantined(typed_doc(snapshot))
 
 
-def marked_action_item_ids(uid: str, action_item_ids: Iterable[str]) -> set[str]:
-    """Which of these tasks carry the pre-pairing mark. A write by id answers them like an unknown id."""
+def hidden_action_item_ids(uid: str, action_item_ids: Iterable[str]) -> set[str]:
+    """Which of these tasks are hidden. A write by id answers them like an unknown id."""
     tasks = db.collection('users').document(uid).collection(action_items_collection)
     refs = [tasks.document(item_id) for item_id in dict.fromkeys(action_item_ids)]
     if not refs:
         return set()
-    rows = db.get_all(refs, field_paths=list(PAIRING_READ_FIELDS))
-    return {row.id for row in rows if row.exists and is_pre_pairing_quarantined(typed_doc(row))}
+    rows = db.get_all(refs, field_paths=['hidden', 'suppressed', *PAIRING_READ_FIELDS])
+    return {row.id for row in rows if row.exists and _is_hidden_action_item(typed_doc(row))}
 
 
 def iter_all_action_items(uid: str, *, firestore_client: Any = None) -> Iterable[Dict[str, Any]]:

@@ -4,6 +4,7 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
 	st "github.com/BasedHardware/omi/backend-go/internal/api/searchtools"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
@@ -43,4 +44,29 @@ func TestNoTaskOnAnEarlyRecording(t *testing.T) {
 	auth := apitest.Bearer(owner)
 	b.request(t, "POST", "/v1/tools/action-items", `{"description":"x","conversation_id":"early"}`, auth, 200, "not found")
 	b.request(t, "POST", "/v1/tools/action-items", `{"description":"x","conversation_id":"later"}`, auth, 200, "Added: x")
+}
+
+// No tool names or changes a task with the mark, nor the tasks of a recording with it.
+func TestTasksOfAnEarlyRecordingAreNotListed(t *testing.T) {
+	b := open(t, nil)
+	const base = "users/" + owner + "/"
+	auth := apitest.Bearer(owner)
+	const list = "/v1/tools/action-items"
+	for id, mark := range map[string]st.Object{
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"},
+	} {
+		b.put(t, base+"conversations/"+id, mark)
+		b.put(t, base+"action_items/of-"+id, st.Object{"description": "harbor", "completed": false, "conversation_id": id, "created_at": time.Now()})
+		unknown := b.request(t, "GET", list+"?conversation_id=unknown", "", auth, 200, "").Body.String()
+		if got := b.request(t, "GET", list+"?conversation_id="+id, "", auth, 200, "").Body.String(); got != unknown {
+			t.Errorf("%s: %s", id, got)
+		}
+		own := maps.Clone(mark)
+		maps.Copy(own, st.Object{"description": "lantern", "completed": false, "created_at": time.Now()})
+		b.put(t, base+"action_items/own-"+id, own)
+		b.request(t, "PATCH", list+"/own-"+id, `{"completed":true}`, auth, 200, "not found")
+	}
+	if body := b.request(t, "GET", list, "", auth, 200, "harbor").Body.String(); strings.Contains(body, "lantern") {
+		t.Error(body)
+	}
 }

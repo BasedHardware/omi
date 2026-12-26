@@ -229,6 +229,35 @@ func TestMigration(t *testing.T) {
 	h.check(t, "POST migration/batch-requests", `{"requests":[{"type":"x","id":"c","target_level":"enhanced"}]}`, 500, "Unknown object")
 }
 
+// The level change neither names nor changes a conversation that is answered as missing.
+func TestMigrationLeavesAnEarlyRecordingOut(t *testing.T) {
+	h := setup(t, false)
+	hidden := map[string]doc{
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "gone": {"deleted": true},
+	}
+	batch := BatchMigration{Store: h.store}
+	for id, mark := range hidden {
+		h.seed(t, "/conversations/"+id, mark)
+		h.seed(t, "/conversations/"+id+"/photos/p", doc{"base64": "aGk="})
+	}
+	h.check(t, "GET migration/requests?target_level=enhanced", "", 200, `"needs_migration":[]`)
+	h.seed(t, "/conversations/later", doc{"title": "x"})
+	h.check(t, "GET migration/requests?target_level=enhanced", "", 200, `"id":"later"`)
+	call := apitest.CallForTest(t, owner)
+	if err := batch.Migrate(t.Context(), call, "conversation", "enhanced", []string{"flag", "reason", "gone", "unknown", "later"}); err != nil {
+		t.Fatal(err)
+	}
+	for id := range hidden {
+		row, photo := h.read(t, "/conversations/"+id), h.read(t, "/conversations/"+id+"/photos/p")
+		if row["data_protection_level"] != nil || photo["base64"] != "aGk=" || photo["data_protection_level"] != nil {
+			t.Errorf("%s changed: %v %v", id, row, photo)
+		}
+	}
+	if row := h.read(t, "/conversations/later"); row["data_protection_level"] != "enhanced" {
+		t.Error(row)
+	}
+}
+
 func TestBilling(t *testing.T) {
 	h := setup(t, false)
 	fp := strings.Repeat("a", 64)

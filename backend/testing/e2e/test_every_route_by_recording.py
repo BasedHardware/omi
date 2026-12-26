@@ -124,7 +124,31 @@ CALLS = [
     ('DELETE', ONE + '/screenshots', '', None),
     ('DELETE', ONE + '/screenshots/{frame_id}', '', None),
     ('DELETE', '/v1/joan/{memory_id}/followup-question', '', None),
+    ('GET', '/v1/action-items', '?conversation_id=ID', None),
+    ('GET', '/v1/tools/action-items', '?conversation_id=ID', None),
+    ('GET', '/v1/dev/user/action-items', '?conversation_id=ID', None),
+    ('POST', '/v1/users/migration/requests', '', {'type': 'conversation', 'id': 'ID', 'target_level': 'enhanced'}),
+    (
+        'POST',
+        '/v1/users/migration/batch-requests',
+        '',
+        {'requests': [{'type': 'conversation', 'id': 'ID', 'target_level': 'enhanced'}]},
+    ),
 ]
+# These name a recording in their body or answer, not in a parameter called conversation_id.
+OTHERS = {
+    'GET /v1/users/analytics/memory_summary',
+    'POST /v1/users/analytics/memory_summary',
+    'DELETE /v1/joan/{memory_id}/followup-question',
+    'DELETE /v3/speech-profile/expand',
+    'GET /v1/users/export',
+    'GET /v1/users/migration/requests',
+    'POST /v1/users/migration/requests',
+    'POST /v1/users/migration/batch-requests',
+    'GET /v1/review/changes',
+    'POST /v1/review/changes/{change_id}/undo',
+    'POST /v1/review/changes/{change_id}/redo',
+}
 
 
 @pytest.fixture()
@@ -133,7 +157,7 @@ def answer(account, client, auth_headers, fake_firestore):
     from database.dev_api_key import create_dev_key
     from database.mcp_api_key import create_mcp_key
 
-    dev, _ = create_dev_key(UID, 'all', scopes=['conversations:read', 'conversations:write'])
+    dev, _ = create_dev_key(UID, 'all', scopes=['conversations:read', 'conversations:write', 'action_items:read'])
     mcp, _ = create_mcp_key(UID, 'all')
     user = fake_firestore.collection('users').document(UID)
     recording = user.collection('conversations').document('early')
@@ -179,9 +203,7 @@ def _names(kind, seen):
 
 
 def test_no_route_is_forgotten(client):
-    # Older routes call it memory_id.
-    found = {'GET /v1/users/analytics/memory_summary', 'POST /v1/users/analytics/memory_summary'}
-    found |= {'DELETE /v1/joan/{memory_id}/followup-question', 'DELETE /v3/speech-profile/expand'}
+    found = set(OTHERS)
     for route in client.app.routes:
         if not isinstance(route, APIRoute):
             continue

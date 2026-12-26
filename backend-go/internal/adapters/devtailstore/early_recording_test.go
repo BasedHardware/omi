@@ -41,3 +41,17 @@ func TestAnEarlyRecordingIsNotThere(t *testing.T) {
 		t.Fatal("deleted")
 	}
 }
+
+// A task with the mark is answered as one that does not exist.
+func TestATaskWithTheMarkIsNotThere(t *testing.T) {
+	f := openFixture(t)
+	for _, mark := range []doc{{"pre_pairing_quarantined": true}, {"home_hidden_reason": "pre_account_untrusted_capture"}} {
+		mark["description"], mark["created_at"], mark["completed"] = "old", f.s.Clock.Now(), false
+		f.seed(t, "action_items/t", mark)
+		f.request(t, http.MethodPatch, "/v1/dev/user/action-items/t", `{"description":"new"}`, 404)
+		f.request(t, remove, "/v1/dev/user/action-items/t", "", 404)
+		if row := f.get(t, "users/"+owner+"/action_items/t"); row["description"] != "old" {
+			t.Fatal(row)
+		}
+	}
+}

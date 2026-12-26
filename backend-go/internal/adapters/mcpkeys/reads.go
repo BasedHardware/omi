@@ -76,10 +76,8 @@ func listBuckets(tx docstore.TenantReadTx, q mcprest.ListQuery, need int) ([]rul
 			return nil, err
 		}
 		rows := make([]rules.Row, 0, len(fetched))
-		for _, row := range fetched {
-			if !tasks.Fields(row.Fields).Hidden() {
-				rows = append(rows, rules.Row{ID: path.Base(row.Path), Fields: row.Fields})
-			}
+		for _, row := range shownRows(fetched) {
+			rows = append(rows, rules.Row{ID: path.Base(row.Path), Fields: row.Fields})
 		}
 		return rules.Live(rows), nil
 	}
@@ -106,6 +104,11 @@ func listBuckets(tx docstore.TenantReadTx, q mcprest.ListQuery, need int) ([]rul
 		return nil, err
 	}
 	return rules.Join(rows, rules.Rank(done, need-len(rows))), nil
+}
+
+// shownRows drops hidden tasks. Removed ones stay: the sync feed reports them as removed.
+func shownRows(fetched []docstore.ScanRow) []docstore.ScanRow {
+	return slices.DeleteFunc(fetched, func(row docstore.ScanRow) bool { return tasks.Fields(row.Fields).Hidden() })
 }
 
 func actionRows(fetched []docstore.ScanRow) []mcprest.Document {
@@ -143,9 +146,7 @@ func (s TenantReads) SyncPage(ctx context.Context, call apix.Call, since time.Ti
 		}
 		resume = &mcprest.Keyset{At: at, ID: path.Base(last.Path)}
 	}
-	// The feed reports removed tasks as removed, and hidden ones not at all.
-	shown := slices.DeleteFunc(fetched, func(row docstore.ScanRow) bool { return tasks.Fields(row.Fields).Hidden() })
-	return actionRows(shown), resume, nil
+	return actionRows(shownRows(fetched)), resume, nil
 }
 
 func (s TenantReads) scan(ctx context.Context, call apix.Call, scan docstore.GroupScan, bound int) ([]docstore.ScanRow, error) {

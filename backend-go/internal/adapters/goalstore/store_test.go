@@ -160,6 +160,13 @@ func TestScoresUseDueDayAndCreatedWeek(t *testing.T) {
 	seed(t, b, "/action_items/open", goals.Document{"due_at": day, "created_at": day.AddDate(0, 0, -7), "completed": false})
 	seed(t, b, "/action_items/weekly", goals.Document{"created_at": day.AddDate(0, 0, -6), "completed": false})
 	seed(t, b, "/action_items/deleted", goals.Document{"due_at": day, "created_at": day, "deleted": true, "completed": true})
+	for id, mark := range map[string]goals.Document{
+		"flag": {"pre_pairing_quarantined": true, "deleted": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"},
+		"hidden": {"hidden": true, "suppressed": true},
+	} {
+		mark["due_at"], mark["created_at"], mark["completed"] = day, day, false
+		seed(t, b, "/action_items/"+id, mark)
+	}
 	daily, ok := read(t, s, call, goals.Read{Operation: goals.DailyScore}).(goals.Document)
 	if !ok || daily["date"] != "2026-01-01" || daily["total_tasks"] != int64(3) || daily["score"] != 67 {
 		t.Fatalf("daily = %v", daily)
@@ -262,5 +269,26 @@ func TestGoalCreationOrderBeforeResponseNormalization(t *testing.T) {
 	current, ok := read(t, s, call, goals.Read{Operation: goals.Current}).(goals.Document)
 	if !ok || current["id"] != "a-string" {
 		t.Errorf("current = %v, want a-string", current["id"])
+	}
+}
+
+func TestGoalDetailLeavesHiddenTasksOut(t *testing.T) {
+	t.Parallel()
+	b, s, call := fixture(t)
+	seed(t, b, "/goals/g", goals.Document{"title": "Walk", "status": "background", "is_active": false})
+	for id, mark := range map[string]goals.Document{
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"},
+		"gone": {"deleted": true}, "shown": {},
+	} {
+		mark["description"], mark["status"], mark["completed"], mark["goal_id"] = id, "active", false, "g"
+		seed(t, b, "/action_items/"+id, mark)
+	}
+	detail, ok := read(t, s, call, goals.Read{Operation: goals.Detail, ID: "g"}).(goals.Document)
+	if !ok {
+		t.Fatal(detail)
+	}
+	tasks, ok := detail["tasks"].([]goals.Document)
+	if !ok || len(tasks) != 1 || tasks[0]["id"] != "shown" {
+		t.Fatalf("tasks = %v", detail["tasks"])
 	}
 }

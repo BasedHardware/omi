@@ -196,7 +196,7 @@ func (s Store) sealEvidence(uid string, d, patch doc) error {
 }
 
 func inventoryKind(tx *docstore.Tx, r docstore.Ref, kind string, out *[]doc) error {
-	scan := docstore.GroupScan{Collection: collection(kind), Limit: 200, Fields: append([]string{"data_protection_level", "visibility", "deleted"}, playback.PairingReadFields...)}
+	scan := docstore.GroupScan{Collection: collection(kind), Limit: 200, Fields: append([]string{"data_protection_level", "visibility", "deleted"}, playback.PairingReadFields()...)}
 	for {
 		rows, e := tx.ScanChildren(r, scan)
 		if e != nil {

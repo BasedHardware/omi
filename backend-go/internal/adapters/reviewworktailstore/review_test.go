@@ -128,6 +128,36 @@ func TestPendingAndRetry(t *testing.T) {
 	}
 }
 
+// Neither undo nor redo writes to a row with the mark, also when the change holds a fence that
+// allows an exact restore of a hidden row.
+func TestNoUndoOnAnEarlyRecording(t *testing.T) {
+	f := live(t)
+	state := func(title string) doc { return doc{"structured.title": doc{"present": true, "value": title}} }
+	for name, mark := range map[string]doc{"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}} {
+		mark["structured"] = doc{"title": "New"}
+		f.seed(t, "conversations/"+name, mark)
+		row := f.read(t, "conversations/"+name)
+		for kind, fences := range map[string]any{
+			"plain": nil, "exact": []any{doc{"collection": "conversations", "document_id": name, "after": digest(row), "before": digest(row)}},
+		} {
+			id := name + "-" + kind
+			f.seed(t, "review_changes/"+hash(id), doc{
+				"change": doc{"change_id": id, "undone": false}, "created_at": f.store.clock.Now(), "edit_key": id, "reversal_fences": fences,
+				"edits": []any{doc{"collection": "conversations", "document_id": name, "before": state("Old"), "after": state("New")}},
+			})
+			f.call(t, "POST /v1/review/changes/"+id+"/undo", "", "", 409)
+			f.seed(t, "review_changes/"+hash(id), doc{
+				"change": doc{"change_id": id, "undone": true}, "created_at": f.store.clock.Now(), "edit_key": id, "reversal_fences": fences,
+				"edits": []any{doc{"collection": "conversations", "document_id": name, "before": state("New"), "after": state("Old")}},
+			})
+			f.call(t, "POST /v1/review/changes/"+id+"/redo", "", "", 409)
+		}
+		if title := obj(f.read(t, "conversations/"+name)["structured"])["title"]; title != "New" {
+			t.Errorf("%s: %v", name, title)
+		}
+	}
+}
+
 // A recording with the pre-pairing mark gives no retry, no task and no entities.
 func TestAnEarlyRecordingIsNotThere(t *testing.T) {
 	f := live(t)

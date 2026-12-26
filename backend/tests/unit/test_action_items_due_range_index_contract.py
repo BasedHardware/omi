@@ -90,6 +90,7 @@ def _index_signature(recorded):
 def _record_due_range_queries(monkeypatch, **filters):
     recorder = _RecordingQuery()
     monkeypatch.setattr(action_items, 'db', recorder)
+    monkeypatch.setattr(action_items, '_of_marked_recording', lambda *_: False)  # One read by id, no index.
     action_items.get_action_items(
         'uid-under-test',
         due_start_date=BASE,
@@ -137,6 +138,7 @@ def test_due_range_composites_are_declared_in_the_firestore_index_manifest(monke
 def _record_created_range_queries(monkeypatch, **filters):
     recorder = _RecordingQuery()
     monkeypatch.setattr(action_items, 'db', recorder)
+    monkeypatch.setattr(action_items, '_of_marked_recording', lambda *_: False)  # One read by id, no index.
     action_items.get_action_items(
         'uid-under-test',
         start_date=BASE,

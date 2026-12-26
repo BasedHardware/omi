@@ -1081,7 +1081,14 @@ _add(
         'database.action_items.delete_action_items_for_conversation', base={'uid': UID, 'conversation_id': 'conv-1'}
     )
 )
-_add(DriverEntry('database.action_items.get_action_item_ids', base={'uid': UID}, neutrals={'budget': _BUDGET}))
+_add(
+    DriverEntry(
+        'database.action_items.get_action_item_ids',
+        base={'uid': UID},
+        domains={'product': [False, True]},
+        neutrals={'budget': _BUDGET},
+    )
+)
 _add(
     DriverEntry(
         'database.action_item_dedup.probe_recent_dedup_ids',
@@ -1112,6 +1119,7 @@ _add(
                 'Python-only post-read owner default preservation; query shape unchanged',
             ),
             'fill_with_completed': (True, 'False only skips the completed read; no query shape of its own'),
+            'check_recording': (True, 'reads one conversation document by id; no query of its own'),
         },
     )
 )

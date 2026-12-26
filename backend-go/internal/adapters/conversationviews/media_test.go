@@ -56,7 +56,7 @@ func TestMediaOfAnEarlyRecording(t *testing.T) {
 		if found, err := store.Recording(t.Context(), call, "note"); found || !errors.Is(err, ErrMissing) {
 			t.Errorf("%s recording: %v", key, err)
 		}
-		if row, err := store.Shared(t.Context(), public, "note"); row.ID != "" || !errors.Is(err, ErrMissing) {
+		if row, err := store.Shared(t.Context(), public, "note"); row.ID != "" || !errors.Is(err, conversations.ErrPrivate) {
 			t.Errorf("%s shared: %v", key, err)
 		}
 	}

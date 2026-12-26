@@ -229,9 +229,9 @@ class BatchUpdateActionItemsRequest(BaseModel):
 )
 def batch_update_action_items(request: BatchUpdateActionItemsRequest, uid: str = Depends(auth.get_current_user_uid)):
     """Batch update sort_order and indent_level for multiple action items."""
-    marked = action_items_db.marked_action_item_ids(uid, [item.id for item in request.items])
-    result = action_items_db.batch_update_action_items(uid, [i for i in request.items if i.id not in marked])
-    result.missing_ids.extend(sorted(marked))
+    hidden = action_items_db.hidden_action_item_ids(uid, [item.id for item in request.items])
+    result = action_items_db.batch_update_action_items(uid, [i for i in request.items if i.id not in hidden])
+    result.missing_ids.extend(sorted(hidden))
     return _batch_mutation_response(result)
 
 

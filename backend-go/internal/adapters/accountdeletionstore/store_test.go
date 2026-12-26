@@ -173,6 +173,32 @@ func TestPortableSnapshot(t *testing.T) {
 	}
 }
 
+// The file holds nothing of a recording that every route answers as missing.
+func TestPortableSnapshotLeavesEarlyRecordingsOut(t *testing.T) {
+	b, _, c, _, _ := setup(t)
+	put(t, b, "users/owner/conversations/later", api.Record{"title": "kept"})
+	put(t, b, "users/owner/conversations/later/photos/p", api.Record{"description": "kept"})
+	put(t, b, "users/owner/frame_vision_receipts/later", api.Record{"conversation_id": "later", "kept": true})
+	put(t, b, "users/owner/action_items/own", api.Record{"description": "harbor", "pre_pairing_quarantined": true})
+	put(t, b, "users/owner/action_items/hidden", api.Record{"description": "harbor", "hidden": true})
+	for id, mark := range map[string]api.Record{
+		"flag": {"pre_pairing_quarantined": true}, "reason": {"home_hidden_reason": "pre_account_untrusted_capture"}, "gone": {"deleted": true},
+	} {
+		mark["title"] = "harbor"
+		put(t, b, "users/owner/conversations/"+id, mark)
+		put(t, b, "users/owner/conversations/"+id+"/photos/p", api.Record{"description": "harbor"})
+		for _, collection := range []string{"frame_requests", "frame_vision_receipts", "conversation_keyframe_jobs", "action_items", "memories"} {
+			put(t, b, "users/owner/"+collection+"/"+id, api.Record{"conversation_id": id, "state": "expired", "cleanup_state": "deleted", "text": "harbor"})
+		}
+	}
+	src := Exporter{DB: b.Store}
+	data, err := api.Export(t.Context(), c, src, false)
+	check(t, err)
+	if bytes.Contains(data, []byte("harbor")) || bytes.Count(data, []byte("kept")) < 2 {
+		t.Fatalf("wrong export %s", data)
+	}
+}
+
 func TestRedis(t *testing.T) {
 	r := Redis{redistest.Open(t, os.Getenv)}
 	uid := redistest.Unique(t, "erase")

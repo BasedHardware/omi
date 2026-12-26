@@ -537,7 +537,7 @@ def list_changes(uid: str, cursor: str | None = None, *, now: datetime | None = 
         for row in rows[:30]
         if row.get('phase', 'applied') == 'applied' and (show_dream or not dream_journal_key(row.get('edit_key')))
     ]
-    for row in without_marked(shown, owner=store.user(uid), client=store.client()):
+    for row in without_marked(uid, shown):
         change = _wire(row)
         diff = extract_change_diff(row)
         if diff is not None:

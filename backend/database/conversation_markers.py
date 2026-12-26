@@ -1,10 +1,12 @@
 """Live, owner-scoped conversation visibility checks."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 from google.api_core.exceptions import Aborted, DeadlineExceeded, GoogleAPICallError, InvalidArgument, RetryError
 from google.cloud.firestore_v1 import FieldFilter
 
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import LIST_READ_MIN_RPC_SECONDS, ListReadBudget, ListReadBudgetExhausted
 
@@ -43,6 +45,12 @@ class PartialMarkerCheck(ConversationMarkersUnavailable):
         super().__init__('Conversation visibility unavailable')
         self.checked = checked
         self.deleted = deleted
+
+
+def changes_protection_level(row: Mapping[str, Any]) -> bool:
+    """Whether a protection-level change covers this conversation. A shared one keeps its level; a deleted
+    one, or one with the pre-pairing mark, is answered as missing."""
+    return not (row.get('deleted') or row.get('visibility') in ('public', 'shared') or is_pre_pairing_quarantined(row))
 
 
 def marker_ids(conversation_id: str, stored_id: object = None) -> list[str]:

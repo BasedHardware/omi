@@ -169,7 +169,8 @@ def test_visible_action_item_ids_matches_explicit_bucket_and_excludes_deleted():
 
     assert ids == ['active']
     # `status` is never read in the function body, so it is dropped from the projection.
-    assert client.query.projected_fields == ['completed', 'deleted', 'conversation_id']
+    marks = ['hidden', 'suppressed', 'pre_pairing_quarantined', 'home_hidden_reason']
+    assert client.query.projected_fields == ['completed', 'deleted', 'conversation_id', *marks]
     # The completion bucket is filtered server-side, not in Python.
     assert client.query.applied_filters == [('completed', '==', False)]
 

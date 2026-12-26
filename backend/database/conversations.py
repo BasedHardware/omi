@@ -2900,10 +2900,7 @@ def discover_public_conversation_owner(conversation_id: str, cached_uid: str = '
             FirestoreReadSite.PUBLIC_CONVERSATION_OWNER_CACHE,
             FirestoreReadOutcome.HIT if snapshot.exists else FirestoreReadOutcome.MISS,
         )
-        if snapshot.exists:
-            candidates = [snapshot]
-        else:
-            candidates = []
+        candidates = [snapshot] if snapshot.exists else []
     else:
         candidates = []
     if not candidates:
@@ -4629,11 +4626,6 @@ def _get_conversations_by_id(
 # **************************************
 
 
-def _migrates_level(row: Mapping[str, Any]) -> bool:
-    """Shared conversations keep their level; a deleted or marked one is answered as missing."""
-    return not (row.get('deleted') or row.get('visibility') in ('public', 'shared') or is_pre_pairing_quarantined(row))
-
-
 def get_conversations_to_migrate(uid: str, target_level: str) -> List[dict]:
     """
     Finds all conversations that are not at the target protection level by fetching all documents
@@ -4641,13 +4633,12 @@ def get_conversations_to_migrate(uid: str, target_level: str) -> List[dict]:
     users with a very large number of documents.
     """
     conversations_ref = db.collection('users').document(uid).collection(conversations_collection)
-    fields = ['data_protection_level', 'visibility', 'deleted', *PAIRING_READ_FIELDS]
-    all_conversations = conversations_ref.select(fields).stream()
+    rows = conversations_ref.select(['data_protection_level', 'visibility', 'deleted', *PAIRING_READ_FIELDS]).stream()
 
     to_migrate = []
-    for doc in all_conversations:
+    for doc in rows:
         doc_data = doc.to_dict()
-        if not _migrates_level(doc_data):
+        if not conversation_markers.changes_protection_level(doc_data):
             continue
 
         current_level = doc_data.get('data_protection_level', 'standard')
@@ -4710,7 +4701,7 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
         @firestore.transactional
         def _migrate(transaction):
             current = doc_snapshot.reference.get(transaction=transaction).to_dict()
-            if not current or not _migrates_level(current):
+            if not current or not conversation_markers.changes_protection_level(current):
                 return False
             # Priors can exist before a repair stamps the row. Collect IDs even on a same-target retry.
             prior_ids.add(doc_snapshot.id)
@@ -4770,7 +4761,7 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
             transaction.update(doc_snapshot.reference, prepared)
             return True
 
-        if _migrates_level(doc_snapshot.to_dict() or {}):
+        if conversation_markers.changes_protection_level(doc_snapshot.to_dict() or {}):
             _migrate_photos_level(uid, doc_snapshot.reference, target_level)
         if run_preloaded_transactional(db, _migrate):
             # Photos stored between the first pass and the conversation's change of level.

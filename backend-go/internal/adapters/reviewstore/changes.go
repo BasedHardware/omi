@@ -334,13 +334,18 @@ func goneConversations(tx docstore.TenantReadTx, ids []string) (docstore.Deleted
 	if err != nil {
 		return nil, err
 	}
-	stored := slices.Collect(maps.Keys(gone))
-	rows, err := tx.GetMasked("conversations", stored, playback.PairingReadFields)
+	var stored []string
+	for id, deleted := range gone {
+		if !deleted {
+			stored = append(stored, id)
+		}
+	}
+	rows, err := tx.GetMasked("conversations", stored, playback.PairingReadFields())
 	if err != nil {
 		return nil, errors.Join(docstore.ErrDeletionsUnread, err)
 	}
 	for i, row := range rows {
-		gone[stored[i]] = gone[stored[i]] || playback.Quarantined(row.Fields)
+		gone[stored[i]] = playback.Quarantined(row.Fields)
 	}
 	gone[earlyTask] = true
 	return gone, nil
