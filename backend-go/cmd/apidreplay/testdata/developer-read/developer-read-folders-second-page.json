@@ -1,0 +1,82 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore_packed": {
+      "count": 501,
+      "data": "H4sIAAAAAAACA63Zy2ojBxCG0XdRtjGjv6p083OEELIJwtIMAl8GWSaEwe8eyzCLMBgycEQvmq7uotXwrc63xcvz8fz86eV0uLkcny83f+fT56f7w/Xa6XJ8WNx+W3w+He8Pz9ezu6f7p/P15PlyPj1++X1//3Jc3C5++fz+W7z+urg7H/eX4+Gv/eV62+X08LZz//D1+521rPXNMm/Hb8vl7fvx5/Wx093T4497/3gfHX4cvL/Z2+xx/3D8ePp0fvsb1/Hp8XL8cjx/n+c6fPl6+PkXfb0++OH3Ou7P9/8sl8v/frOP3mL5P9fFriu7ru26setWdt3artvYdVu7bkfXxVYRW0VsFbFVxFYRW0VsFbFVxFYRW0XZKspWUbaKslWUraJsFWWrKFtF2SrKVtG2irZVtK2ibRVtq2hbRdsq2lbRtoq2VYytYmwVY6sYW8XYKsZWMbaKsVWMrWJsFStbxcpWsbJVrGwVK1vFylaxslWsbBUrW8XKVrG2VaxtFWtbxdpWsbZVrG0Va1vF2laxtlWsbRUbW8XGVrGxVWxsFRtbxcZWsbFVbGwVG1vFxlaxtVVsbRVbW8XWVrG1VWxtFVtbxdZWsbVVbG0VO1vFzlaxs1XsbBU7W8XOVrGzVexsFTtbxY5WEWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxth1r27G2HWvbsbYda9uxtl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbZW27rG2Xte2ytl3WtsvadlnbLmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tt3WttvadlvbbmvbbW27rW23te22tj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbHmvbY217rG2Pte2xtj3Wtsfa9ljbnp+y7dd/Ac+wsBR9mwAA",
+      "encoding": "gzip+base64"
+    },
+    "id_seed": 7,
+    "providers": [],
+    "redis": {
+      "dev_api_key:fbbbb6de2aa74c3c9570d2d8db1de31eadb66113c96034a7adb21243754d7683": "{\"user_id\": \"uid-test-w1\", \"app_id\": \"developer_api\", \"scopes\": [\"conversations:read\"], \"key_id\": \"key-uid-test-w1\", \"auth_context_version\": 1}"
+    }
+  },
+  "id": "developer-read-folders-second-page",
+  "normalize": [
+    "server-timestamp-in-window"
+  ],
+  "python": {
+    "commit": "dc2857ac8240c854d0f07fa7f07f218ef24fc30b",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer.folders-one"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": [
+      {
+        "color": "#ffffff",
+        "conversation_count": 0,
+        "created_at": "2026-01-01T00:00:00Z",
+        "description": null,
+        "icon": "X",
+        "id": "item",
+        "is_default": false,
+        "is_system": false,
+        "name": "item",
+        "order": 1,
+        "updated_at": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 502,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "redis_changed": {
+      "rl:dev:conversation_reads_total:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      },
+      "rl:dev:conversations_read:dev:uid-test-w1:developer_api:key-uid-test-w1": {
+        "ttl": 3600,
+        "type": "string",
+        "value": "1"
+      }
+    },
+    "status": 200
+  },
+  "unit": "developer-read",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_dddddddddddddddddddddddddddddddd"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/dev/user/folders",
+    "query": []
+  }
+}

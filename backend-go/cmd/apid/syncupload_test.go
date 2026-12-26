@@ -143,6 +143,16 @@ func openUpload(t *testing.T) uploads {
 	return openUploadOn(t, docstoretest.Open(t))
 }
 
+func audioQueue(t *testing.T) *queuetest.Harness {
+	t.Helper()
+	return queuetest.Clone(t, &audioDB, func(pool *pgxpool.Pool, q *queue.Store) error {
+		if err := sessionstore.New(pool, q).Migrate(t.Context()); err != nil {
+			return err
+		}
+		return sessionprivacy.New(pool).Migrate(t.Context())
+	})
+}
+
 func openUploadOn(t *testing.T, db docstoretest.Bench) uploads {
 	t.Helper()
 	t.Setenv("SYNC_CONTENT_ID_SECRET", "fixture")
@@ -153,18 +163,13 @@ func openUploadOn(t *testing.T, db docstoretest.Bench) uploads {
 	t.Setenv("SYNC_BACKFILL_ENABLED", "true")
 	t.Setenv("SYNC_LEDGER_FENCE_MODE", "active")
 	t.Setenv("FAIR_USE_ENABLED", "false")
-	h := queuetest.Open(t, queuetest.Policy())
+	h := audioQueue(t)
 	pool, err := pgxpool.New(t.Context(), h.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err = sessionstore.New(pool, h.Store).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err = sessionprivacy.New(pool).Migrate(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+
 	f := uploads{db: db, objects: &originalObjects{staged: make(map[session.IdempotencyKey][]byte)}}
 	f.b = &batch{uploadReady: true, jobs: h.Store, audioPool: pool, uploadPool: pool, docs: f.db.Store, uploadObjects: f.objects, secret: strings.Repeat("a", 32), redis: &redisx.Client{}}
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uploadOwner)))

@@ -89,6 +89,10 @@
       "sha256": "676e58325c6430b2cc9f33ba6ca07ac13c0d41d94ade12fcee9fb2c4cb1eb007"
     },
     {
+      "id": "chat-data-read-stored-dates",
+      "sha256": "ad4e16418f3cc3f7ded416957812d9e76559213cebd72fdab76f1704c7f67232"
+    },
+    {
       "id": "chat-data-read-unauth",
       "sha256": "88fbf04bc149b1f5b2c7f5e6584e84cfbabd1f73e9b562d5dca5dad0577898b2"
     },

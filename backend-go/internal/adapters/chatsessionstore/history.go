@@ -245,9 +245,9 @@ func (s *Store) projectMessage(owner string, fields map[string]any) (chatsession
 func storedMessage(fields map[string]any) (chatsessions.Message, error) {
 	id, hasID := fields["id"].(string)
 	text, hasText := fields["text"].(string)
-	created := datetime(fields["created_at"])
+	created, hasCreated := pyDatetime(fields["created_at"])
 	sender, kind := fields["sender"], fields["type"]
-	if !hasID || !hasText || created.IsZero() || (sender != "human" && sender != "ai") || (kind != "text" && kind != "day_summary") {
+	if !hasID || !hasText || !hasCreated || (sender != "human" && sender != "ai") || (kind != "text" && kind != "day_summary") {
 		return nil, errMalformedMessage
 	}
 	// Python mirrors the first non-null alias before validating its type.
@@ -267,7 +267,7 @@ func storedMessage(fields map[string]any) (chatsessions.Message, error) {
 		return nil, errMalformedMessage
 	}
 	msg := chatsessions.Message{
-		"id": id, "text": text, "created_at": chatsessions.Timestamp{Time: created}, "sender": sender, "type": kind,
+		"id": id, "text": text, "created_at": created, "sender": sender, "type": kind,
 		"app_id": app, "plugin_id": app, "memories": memories, "files": files, "evidence": evidence, "chart_data": chart,
 	}
 	if !routingFields(msg, fields) || !scalarFields(msg, fields) || !arrayFields(msg, fields, meta) {

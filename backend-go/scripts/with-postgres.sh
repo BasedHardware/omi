@@ -29,7 +29,13 @@ MSG
     exit 2
 fi
 
-data=$(mktemp -d "${TMPDIR:-/tmp}/backend-go-pg.XXXXXXXX")
+# Database creation and forced drops touch hundreds of files. Use RAM for
+# this disposable cluster only when the shared mount has ample room.
+root=${TMPDIR:-/tmp}
+if [[ -w /dev/shm ]] && df -Pk /dev/shm | awk 'NR == 2 { exit !($4 >= 4194304) }'; then
+    root=/dev/shm
+fi
+data=$(mktemp -d "$root/backend-go-pg.XXXXXXXX")
 started=
 cleanup() {
     ret=$?

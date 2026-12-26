@@ -150,7 +150,7 @@ func runBatchProof(t *testing.T, name string) {
 	now := time.Now().UTC().Truncate(time.Second)
 	var reads, writes atomic.Int32
 	db := docstoretest.OpenAccounted(t, docstore.Accounting{Enabled: func(context.Context) bool { return true }, Read: func(_, _, _ string, n int) { reads.Add(int32(n)) }, Write: func(_, _, _ string) { writes.Add(1) }})
-	h := queuetest.Open(t, queuetest.Policy(), batchProfile(batchFixtureProfile).kinds()...)
+	h := queuetest.Clone(t, &batchDB, nil, batchProfile(batchFixtureProfile).kinds()...)
 	s := session.Session{UID: "fixture-owner17", ID: "fixture-session", ConversationID: "fixture-sync", Revision: 1, Flushed: 1}
 	if name == "session" {
 		s.ConversationID = s.ID

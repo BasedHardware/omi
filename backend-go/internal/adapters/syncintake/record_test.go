@@ -235,6 +235,13 @@ func TestRecordPCMAndMemo(t *testing.T) {
 	f.store.Waits.conversation = true
 	f.store.Waits.precheck = 100
 	cache := f.store.Waits.redis
+	// The Python fixture fixes the content IDs across tests and repeated runs.
+	keys := []string{coveragePrefix + f.Key}
+	defer func() {
+		if _, err := cache.Del(t.Context(), keys...); err != nil {
+			t.Error(err)
+		}
+	}()
 	clearRecordMemo(t, f)
 	if err := cache.SetEX(t.Context(), coveragePrefix+f.Key, "1", time.Minute); err != nil {
 		t.Fatal(err)
@@ -246,7 +253,10 @@ func TestRecordPCMAndMemo(t *testing.T) {
 	other := bytes.Clone(f.Raw)
 	other[5]++
 	f.check(t, other, "miss", unproven)
-	f.check(t, other, "hit", unproven)
+	hit := f.check(t, other, "hit", unproven)
+	if parts := strings.Split(hit.Header().Get("X-Omi-Wal-Coverage"), "."); len(parts) == 5 {
+		keys = append(keys, coveragePrefix+parts[2])
+	}
 	if f.reads.Load() != 1 {
 		t.Fatal("memo repeated storage")
 	}

@@ -27,6 +27,7 @@ func (b *partsBench) queued(t *testing.T, row session.Session) int {
 // New speech lands in the tail, which the parent holds, so saving a growing recording retires
 // no part. Only a chunk older than the tail replaces a part: about one per late chunk.
 func TestPartsRetireOnlyForLateChunks(t *testing.T) {
+	t.Parallel()
 	late := []int{4, 8, 12}
 	b := openPartsBench(t, true)
 	row := b.start(t, "owner-growth", "enhanced", sequence(0, 30, late...))
@@ -59,6 +60,7 @@ func TestPartsRetireOnlyForLateChunks(t *testing.T) {
 // Readers of standard rows open the inline field directly, so a standard recording past the
 // limit is refused as before with the switch on, and its earlier text stays inline.
 func TestStandardSessionNeverMovesIntoParts(t *testing.T) {
+	t.Parallel()
 	b := openPartsBench(t, true)
 	row := b.start(t, "owner-standard", "standard", sequence(0, 10))
 	before := b.read(t, row)

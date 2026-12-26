@@ -20,8 +20,8 @@ import (
 const (
 	foldersCollection       = "folders"
 	conversationsCollection = "conversations"
-	// listLimit is the most folder documents one listing reads. A user has at most 50
-	// custom and 3 system folders; a listing that fills the page is refused, not truncated.
+	// Writes and name lookups stay bounded to one page. A user has at most 50
+	// custom and 3 system folders through the current creation paths.
 	listLimit = 500
 )
 
@@ -104,23 +104,32 @@ func scanFolders(tx *docstore.Tx, owner string) ([]rules.Listed, error) {
 	if err != nil {
 		return nil, err
 	}
-	return scanFoldersPage(tx.ScanChildren, parent)
+	return scanFolderRows(tx.ScanChildren, parent, false)
 }
 
-func scanFoldersPage[P any](scanChildren func(P, docstore.GroupScan) ([]docstore.ScanRow, error), parent P) ([]rules.Listed, error) {
-	rows, err := scanChildren(parent, docstore.GroupScan{Collection: foldersCollection,
-		Orders: []docstore.ScanOrder{{Field: "order"}}, Fields: folderFields(), Limit: listLimit})
-	if err != nil {
-		return nil, err
+func scanFolderRows[P any](scanChildren func(P, docstore.GroupScan) ([]docstore.ScanRow, error), parent P, paginate bool) ([]rules.Listed, error) {
+	scan := docstore.GroupScan{Collection: foldersCollection,
+		Orders: []docstore.ScanOrder{{Field: "order"}}, Fields: folderFields(), Limit: listLimit}
+	var listed []rules.Listed
+	for {
+		rows, err := scanChildren(parent, scan)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) == listLimit && !paginate {
+			return nil, folders.ErrFolderOverflow
+		}
+		for _, row := range rows {
+			listed = append(listed, rules.Listed{ID: idOf(row.Path), Fields: row.Fields})
+		}
+		if len(rows) < listLimit {
+			return listed, nil
+		}
+		scan, err = scan.AfterRow(rows[len(rows)-1])
+		if err != nil {
+			return nil, err
+		}
 	}
-	if len(rows) == listLimit {
-		return nil, folders.ErrFolderOverflow
-	}
-	listed := make([]rules.Listed, 0, len(rows))
-	for _, row := range rows {
-		listed = append(listed, rules.Listed{ID: idOf(row.Path), Fields: row.Fields})
-	}
-	return listed, nil
 }
 
 func fieldsOf(listed []rules.Listed) []map[string]any {
@@ -145,7 +154,7 @@ func valid(listed []rules.Listed) folders.Listing {
 // NamesInSnapshot shares the folder listing and validation with read-only
 // projections that have already opened the owner's deletion-fenced snapshot.
 func NamesInSnapshot(tx docstore.TenantReadTx) (map[string]string, error) {
-	rows, err := scanFoldersPage(tx.ScanChildren, nil)
+	rows, err := scanFolderRows(tx.ScanChildren, nil, false)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +170,7 @@ func (s *Store) List(ctx context.Context, call apix.Call) (folders.Listing, erro
 	var listed []rules.Listed
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var scanErr error
-		listed, scanErr = scanFoldersPage(tx.ScanChildren, nil)
+		listed, scanErr = scanFolderRows(tx.ScanChildren, nil, true)
 		return scanErr
 	})
 	if err != nil {

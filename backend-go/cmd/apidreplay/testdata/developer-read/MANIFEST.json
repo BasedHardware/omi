@@ -109,6 +109,10 @@
       "sha256": "cdd806074ebf164989acf098977798d750b06c129306b18e03481dfaf5ea90a7"
     },
     {
+      "id": "developer-read-folders-second-page",
+      "sha256": "8661d75954a1bc0a579ba25eeb607993f33d9422bc6b609142a91ebf512270b1"
+    },
+    {
       "id": "developer-read-key-cold",
       "sha256": "3289f52a5eecc7abdd2f406b22d08c6338e6f8ca89e38ff6fbab25e51b5b4007"
     },

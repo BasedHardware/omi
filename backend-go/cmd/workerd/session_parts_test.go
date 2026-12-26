@@ -263,6 +263,7 @@ const longSession = 32
 // switch off stops new promotions only: a new oversized session is refused as before, while
 // the conversation already in parts keeps taking words in parts.
 func TestLongSessionSavesInPartsAndTakesLateWords(t *testing.T) {
+	t.Parallel()
 	keys := sequence(0, longSession, 10, 20)
 	off := openPartsBench(t, false)
 	refused := off.start(t, "owner-off", "enhanced", keys)
@@ -363,6 +364,7 @@ func TestLongSessionSavesInPartsAndTakesLateWords(t *testing.T) {
 
 // A small session keeps exactly the stored form it has today.
 func TestSmallSessionStoredBytesAreUnchanged(t *testing.T) {
+	t.Parallel()
 	keys := sequence(0, 12)
 	on, off := openPartsBench(t, true), openPartsBench(t, false)
 	for _, level := range []string{"standard", "enhanced"} {
@@ -390,6 +392,7 @@ func TestSmallSessionStoredBytesAreUnchanged(t *testing.T) {
 // A write cut off after staging its parts commits nothing: the old transcript stays readable
 // and no part exists that the parent does not name.
 func TestAbortedPartsWriteLeavesNoOrphans(t *testing.T) {
+	t.Parallel()
 	keys := sequence(0, longSession)
 	b := openPartsBench(t, true)
 	row := b.start(t, "owner-abort", "enhanced", keys)
