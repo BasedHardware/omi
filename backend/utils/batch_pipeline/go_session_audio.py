@@ -9,6 +9,7 @@ import logging
 import time
 from collections import Counter as Tally
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -62,6 +63,11 @@ SESSIONS = Counter(
 LISTINGS = Counter(
     'omi_go_session_audio_listings_total', 'Bucket listings made by Go Batch playable audio saves (class A operations)'
 )
+LONG_WAITS = Counter(
+    'omi_go_session_audio_long_waits_total',
+    'Saves put off again for a recording whose text landed over 7 days ago, so its staged audio expires within days',
+    ['reason'],
+)
 # What workerd records for a piece. ``conflict``: its name holds other or unidentified audio, which is left alone.
 # ``no_retained_text``: the conversation holds none of its words now. Both stay owed and are looked at again
 # whenever their session is saved. ``staged_missing`` is final: there is nothing left to save from.
@@ -100,6 +106,9 @@ CORRECT_ENV = 'GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED'
 UNIT = 'final:batch:'  # Before a piece's key on its lines. Python batch uses it for its own units too.
 MERGE_HOPS = 16
 HIDDEN_FIELDS = ['pre_pairing_quarantined', 'home_hidden_reason']
+# Seconds cut on both sides of a hidden time. Its border is where words were recognised, which sound can overrun.
+BORDER_SECONDS = 2.0
+LONG_WAIT = timedelta(days=7)
 # A long save records its progress this often, so one cut short does not start over.
 BATCH = 50
 # A save ends here and workerd asks for the next one, because it holds a pool thread that may be held for 60 s.
@@ -108,6 +117,8 @@ for _outcome in (*SETTLED, 'before_pairing', 'row_sync_off', 'failed', 'erased')
     PIECES.labels(_outcome)
 for _outcome in ('saved', 'unlisted', 'gate_busy', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
     SESSIONS.labels(_outcome)
+for _outcome in ('unplaced', 'cards_unread'):
+    LONG_WAITS.labels(_outcome)
 
 
 @dataclass(frozen=True)
@@ -180,8 +191,8 @@ def _unplaced(row) -> bool:
 
 def _shown(client, uid, row) -> tuple[list[tuple[float, float]], list[tuple[float, float]]] | None:
     """None unless some cards of an undated recording are hidden as from before pairing. Then the times that only its
-    other cards hold, and the hidden times. Only undated recordings feed a hidden card. A failed read raises, so the
-    recording stays owed."""
+    other cards hold, and the hidden times with ``BORDER_SECONDS`` on both sides. Only undated recordings feed a hidden
+    card. A failed read raises, so the recording stays owed."""
     claims = row.get('claims') or []
     if row.get('capture_time_trust') != 'untrusted' or not claims:
         return None
@@ -196,11 +207,18 @@ def _shown(client, uid, row) -> tuple[list[tuple[float, float]], list[tuple[floa
         if card is not None:  # A card that is gone shows nothing.
             spans = hidden if is_pre_pairing_quarantined(card) else shown
             spans.append((claim['start'].timestamp(), claim['end'].timestamp()))
-    hidden = _joined(hidden)
+    hidden = _joined((start - BORDER_SECONDS, end + BORDER_SECONDS) for start, end in hidden)
     kept = _joined(shown)
     for start, end in hidden:
         kept = [part for a, b in kept for part in ((a, min(b, start)), (max(a, end), b)) if part[0] < part[1]]
     return kept, hidden
+
+
+def _put_off(row, reason) -> None:
+    """The staged audio of a recording that is put off keeps expiring, so a long wait has to reach a person."""
+    since = row.get('v3_pending_since') or row.get('go_batch_last_accepted_at')
+    if since is None or datetime.now(timezone.utc) - since > LONG_WAIT:
+        LONG_WAITS.labels(reason).inc()
 
 
 def _joined(spans) -> list[tuple[float, float]]:
@@ -610,10 +628,19 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
             outcome, kept = 'row_sync_off', 'before_pairing'
         elif outcome is None and _unplaced(row):
             outcome = 'unplaced'
+            if not dry_run:
+                _put_off(row, outcome)
         elif outcome is None and row.get('v3_derived'):
             outcome = 'unlisted_card'
-        if outcome is None and (shown := _shown(client, uid, row)) is not None and not shown[0]:
-            outcome, kept = 'row_sync_off', 'before_pairing'  # Hidden whole, only not marked so.
+        if outcome is None:
+            try:
+                shown = _shown(client, uid, row)
+            except Exception:
+                if not dry_run:
+                    _put_off(row, 'cards_unread')
+                raise
+            if shown is not None and not shown[0]:
+                outcome, kept = 'row_sync_off', 'before_pairing'  # Hidden whole, only not marked so.
         if outcome is None:
             try:
                 assert_batch_write_allowed(client, None, uid, conversation_ids=(target,), live=True)

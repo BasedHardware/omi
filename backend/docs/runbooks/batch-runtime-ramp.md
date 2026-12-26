@@ -147,14 +147,16 @@ line). The label says why an off stayed:
 
 `unplaced` counts saves that wait because the v3 builder has not placed the text of an undated recording yet: until then
 it may still be hidden. The recording stays owed and is asked for again after 15 minutes. One that waits for over a day
-needs the builder looked at (`v3_pending`), before staging deletes its audio. It also keeps
+needs the builder looked at (`v3_pending`), before staging deletes its audio: waiting does not extend the bucket rule.
+After 7 days `omi-go-session-audio-long-wait` fires. It also keeps
 `omi-go-session-audio-overdue` firing. One that is hidden while its save runs loses what that save wrote; the staged
 copies stay. A copy that an earlier save stored is not touched.
 
 An undated recording can be hidden only in part: some of its cards are hidden and others are shown. Then only the times
-of words on a shown card are saved, as after a deletion, and a time that both hold counts as hidden. A piece without any
+of words on a shown card are saved, as after a deletion, and a time that both hold counts as hidden. So do the 2 seconds before and after every hidden time
+(`BORDER_SECONDS`), because recognised words can begin or end a little off their sound. A piece without any
 such words counts as `before_pairing` in `omi_go_session_audio_chunks_total`, gets the state `row_sync_off` and is looked
-at again with the recording's next save. If the cards cannot be read, nothing is stored and the recording stays owed. If
+at again with the recording's next save. If the cards cannot be read, nothing is stored and the recording stays owed; the same alert covers it. If
 a card is hidden or shown while the save runs, the save drops what it wrote and starts again (`target_changed`).
 
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so

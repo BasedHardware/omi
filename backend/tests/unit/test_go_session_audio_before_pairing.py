@@ -1,6 +1,8 @@
 """No playable audio is kept of a Go Batch recording that is hidden as from before pairing."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import io
+import wave
 
 from google.api_core.exceptions import ServiceUnavailable
 import pytest
@@ -145,11 +147,17 @@ def _cards(world, *claims, **cards):  # noqa: F811
     world.client.rows.update({('users', UID, 'conversations', card): row for card, row in cards.items()})
 
 
+@pytest.fixture
+def no_margin(monkeypatch):
+    """The cut itself, exactly at the claims."""
+    monkeypatch.setattr(go_session_audio, 'BORDER_SECONDS', 0.0)
+
+
 def _times(world):  # noqa: F811
     return {round(float(start) - START, 3): round(seconds, 3) for start, (seconds, _level) in world.stored.items()}
 
 
-def test_only_the_times_of_shown_cards_are_saved(world):  # noqa: F811
+def test_only_the_times_of_shown_cards_are_saved(world, no_margin):  # noqa: F811
     _cards(world, ('dark', 1, 2), ('light', 3, 4), ('light', 11, 12), dark=HIDDEN, light={})
     assert save() == {'stored': 2, 'saved': 1}
     # The first piece keeps its shown words only. Nothing hidden reaches into the second, so it is stored whole.
@@ -171,19 +179,19 @@ def test_a_piece_with_hidden_words_only_gets_no_copy_and_no_alert(world, options
         assert save() == {'stored': 1, 'saved': 1} and _times(world) == {0.0: 10.0, 10.0: 10.0}
 
 
-def test_a_time_that_a_hidden_and_a_shown_card_hold_is_hidden(world):  # noqa: F811
+def test_a_time_that_a_hidden_and_a_shown_card_hold_is_hidden(world, no_margin):  # noqa: F811
     _cards(world, ('light', 1, 4), ('dark', 3.5, 4), ('light', 11, 12), dark=REASON, light={})
     save()
     assert _times(world) == {1.0: 1.0, 3.0: 0.5, 10.0: 10.0}
 
 
-def test_a_hidden_time_without_words_is_not_saved_with_its_piece(world):  # noqa: F811
+def test_a_hidden_time_without_words_is_not_saved_with_its_piece(world, no_margin):  # noqa: F811
     _cards(world, ('light', 1, 4), ('dark', 6, 9), ('light', 11, 12), dark=HIDDEN, light={})
     save()
     assert _times(world) == {1.0: 1.0, 3.0: 1.0, 10.0: 10.0}
 
 
-def test_a_line_that_was_split_between_a_shown_and_a_hidden_card_is_cut(world):  # noqa: F811
+def test_a_line_that_was_split_between_a_shown_and_a_hidden_card_is_cut(world, no_margin):  # noqa: F811
     """The first part keeps the line's own id, so counting the lines finds nothing missing."""
     world.chunks[0]['segments'] = 1
     world.row['transcript_segments'].pop(1)
@@ -201,7 +209,7 @@ def test_words_on_no_shown_card_are_not_saved_beside_a_hidden_one(world, claims)
 
 
 def test_words_on_no_card_are_not_saved_in_a_piece_that_nothing_hidden_reaches(world):  # noqa: F811
-    _cards(world, ('light', 1, 2), ('dark', 11, 12), dark=HIDDEN, light={})
+    _cards(world, ('light', 1, 2), ('dark', 15, 16), dark=HIDDEN, light={})
     assert save() == {'stored': 1, 'before_pairing': 1, 'saved': 1}
     assert _times(world) == {1.0: 1.0}
 
@@ -225,7 +233,7 @@ def test_a_dated_recording_reads_no_cards(world, monkeypatch):  # noqa: F811
     assert save() == {'stored': 2, 'saved': 1}
 
 
-def test_a_recording_whose_cards_cannot_be_read_stays_owed(world, monkeypatch):  # noqa: F811
+def test_a_recording_whose_cards_cannot_be_read_stays_owed(world, no_margin, monkeypatch):  # noqa: F811
     _cards(world, ('dark', 1, 2), ('light', 3, 4), ('light', 11, 12), dark=HIDDEN, light={})
     read = world.client.get_all
 
@@ -247,7 +255,7 @@ def test_a_recording_whose_cards_cannot_be_read_stays_owed(world, monkeypatch): 
 
 
 @pytest.mark.parametrize('before, after', [({}, HIDDEN), (HIDDEN, {})])
-def test_a_card_that_is_hidden_or_shown_during_the_save_starts_it_again(world, before, after):  # noqa: F811
+def test_a_card_that_is_hidden_or_shown_during_the_save_starts_it_again(world, no_margin, before, after):  # noqa: F811
     _cards(world, ('other', 1, 2), ('light', 3, 4), ('light', 11, 12), other=before, light={})
     other = ('users', UID, 'conversations', 'other')
     world.bucket.after = lambda *_args: world.client.rows.update({other: after})
@@ -256,3 +264,96 @@ def test_a_card_that_is_hidden_or_shown_during_the_save_starts_it_again(world, b
     world.bucket.after = None
     assert save() == {'stored': 2, 'saved': 1}
     assert _times(world) == ({3.0: 1.0, 10.0: 10.0} if after else {0.0: 10.0, 10.0: 10.0})
+
+
+SPOKEN = 'words that nobody may read in a log'
+
+
+def _one_line(world, monkeypatch, start, end):  # noqa: F811
+    """One line over the whole first piece. Every sample holds its own second, and what is stored is returned."""
+    sound = io.BytesIO()
+    with wave.open(sound, 'wb') as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(16000)
+        wav.writeframes(b''.join((n // 160 + 1).to_bytes(2, 'little') for n in range(160000)))
+    monkeypatch.setattr('tests.unit.test_go_session_audio._wav', lambda _seconds: sound.getvalue())
+    world.stage(KEYS[0], 10.0)
+    del world.chunks[1:]
+    world.chunks[0]['segments'] = 1
+    world.row['transcript_segments'] = [{**_segment(KEYS[0], 'a0', start, end), 'text': SPOKEN}]
+    encode, heard = storage.encode_pcm_to_opus, []
+
+    def keep(pcm, **options):
+        heard.extend(int.from_bytes(pcm[i : i + 2], 'little') - 1 for i in range(0, len(pcm), 2))
+        return encode(pcm, **options)
+
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', keep)
+    return heard  # In hundredths of a second of the piece.
+
+
+@pytest.mark.parametrize(
+    'hidden, kept',
+    [
+        ((4.0, 5.0), {0.0: 2.0, 7.0: 3.0}),  # Both borders inside the piece.
+        ((-20.0, 1.0), {3.0: 7.0}),  # Only the end of the hidden time.
+        ((9.0, 30.0), {0.0: 7.0}),  # Only its start.
+        ((-20.0, -1.0), {1.0: 9.0}),  # It ends before the piece, but its margin reaches in.
+        ((11.0, 30.0), {0.0: 9.0}),  # It starts after the piece.
+        ((-20.0, -2.0), {0.0: 10.0}),
+        ((12.0, 30.0), {0.0: 10.0}),
+    ],
+)
+def test_more_is_cut_at_both_borders_of_a_hidden_time(world, monkeypatch, caplog, hidden, kept):  # noqa: F811
+    heard = _one_line(world, monkeypatch, 0.0, 10.0)
+    _cards(world, ('light', 0, 10), ('dark', *hidden), dark=HIDDEN, light={})
+    with caplog.at_level('DEBUG'):
+        assert save()['saved'] == 1
+    assert _times(world) == kept
+    # The stored samples themselves: none from the hidden time or from two seconds around it.
+    assert heard and not [at for at in heard if (hidden[0] - 2) * 100 <= at < (hidden[1] + 2) * 100]
+    assert len(heard) == sum(kept.values()) * 16000
+    written = repr([world.bucket.metadata, caplog.messages])
+    assert SPOKEN not in written and 'dark' not in written
+
+
+def test_a_shown_time_inside_the_margin_gets_no_copy(world):  # noqa: F811
+    _cards(world, ('light', 1, 2), ('dark', 2.5, 2.9), ('light', 3, 4), ('light', 11, 12), dark=HIDDEN, light={})
+    assert save() == {'before_pairing': 1, 'stored': 1, 'saved': 1} and _times(world) == {10.0: 10.0}
+
+
+def _long_waits(reason):
+    return go_session_audio.LONG_WAITS.labels(reason)._value.get()
+
+
+@pytest.mark.parametrize(
+    'stamps, counted',
+    [
+        ({'v3_pending_since': 6.9}, 0),
+        ({'v3_pending_since': 7.1}, 1),
+        ({'v3_pending_since': 7.1, 'go_batch_last_accepted_at': 0.1}, 1),
+        ({'go_batch_last_accepted_at': 6.9}, 0),
+        ({'go_batch_last_accepted_at': 7.1}, 1),
+        ({}, 1),  # Nobody can tell how long, so a person has to look.
+    ],
+)
+@pytest.mark.parametrize('reason', ['unplaced', 'cards_unread'])
+def test_a_wait_of_over_seven_days_is_counted(world, monkeypatch, stamps, counted, reason):  # noqa: F811
+    _cards(world, ('dark', 1, 2), ('light', 11, 12), dark=HIDDEN, light={})
+    now = datetime.now(timezone.utc)
+    world.row.update({name: now - timedelta(days=days) for name, days in stamps.items()})
+    before = _long_waits(reason)
+    if reason == 'unplaced':
+        world.row.update(v3_pending=True)
+        assert save(dry_run=True) == save() == {'unplaced': 1}
+    else:
+
+        def fail(*_args, **_options):
+            raise ServiceUnavailable('no answer')
+
+        monkeypatch.setattr(world.client, 'get_all', fail)
+        for options in ({'dry_run': True}, {}):
+            with pytest.raises(ServiceUnavailable):
+                save(**options)
+    assert _long_waits(reason) - before == counted
+    assert (world.stored, world.states, world.finished) == ({}, {}, 0)  # Still owed.
