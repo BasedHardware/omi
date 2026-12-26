@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from typing import Any
 
 from evals.notes_quality import dataset, run
@@ -46,8 +45,6 @@ def same_everywhere() -> Dataset:
 
 def measure(data: Dataset, workers: int) -> dict[str, dict[str, dict[str, Any]]]:
     """kind -> 'model' and 'saved' -> the numbers."""
-    # A built answer gives its dates as `due_at`. The rules for first notes take only dates the transcript says in words.
-    os.environ['FIRST_NOTES_RULES_ENABLED'] = 'false'
     judge = AnchorJudge()
     made = {kind: run.built(data, kind) for kind in KINDS}
     saved = run.replay_many(data, [texts for texts, _ in made.values()], workers)

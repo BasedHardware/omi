@@ -163,7 +163,7 @@ def test_record_keeps_answers_retries_resumes_and_scores_them(data, tmp_path):
     server = FakeGateway(c, fail_first=True)
     out = tmp_path / 'run.jsonl'
     args = ('record', out, '--only', c.id, '--workers', '1', '--base-url', server.url)
-    env = {'OMI_LLM_GATEWAY_SERVICE_TOKEN': 'test-token', 'FIRST_NOTES_RULES_ENABLED': 'false'}
+    env = {'OMI_LLM_GATEWAY_SERVICE_TOKEN': 'test-token'}
     try:
         refused = command(*args, '--budget-usd', '0.0001', **env)
         assert refused.returncode == 3 and server.calls == 0 and not out.read_text()
