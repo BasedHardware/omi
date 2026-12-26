@@ -22,7 +22,11 @@ class ReprocessInput:
         speakers = review_store.fingerprint(row.get('manual_speaker_assignments') or {})
         if not row.get('has_transcript_corrections'):
             return cls(scope, None, None, None, speakers)
-        segments = row['transcript_segments']
+        segments = row.get('transcript_segments')
+        # A failed projection deliberately falls back to uncorrected text for display.
+        # Never use that fallback as input to the notes model.
+        if not segments or any('original_text' not in segment for segment in segments):
+            raise review_store.ReviewConflict('Correction projection unavailable')
         overlay = row.get('transcript_correction_overlay')
         if overlay is None:
             from utils.agent_capabilities.transcripts import load_overlay_document
@@ -51,3 +55,32 @@ class ReprocessInput:
         # fallback as the user's input. Legacy rows keep the edits in a separate doc.
         entries = review_store.require_doc(uid, overlay)['source']
         return self.projected == transcript_membership(apply_entries(current, entries))
+
+    def accepts(self, uid, incoming, existing, transaction):
+        from database.conversations import decode_manual_speaker_assignments, decode_transcript_segments_verified
+
+        if self.scope != review_store.fingerprint((uid, incoming['id'])):
+            return False
+        if bool(existing.get('has_transcript_corrections')) != (self.captured is not None):
+            return False
+        speakers = decode_manual_speaker_assignments(
+            uid, existing.get('manual_speaker_assignments'), bool(existing.get('manual_speaker_assignments_compressed'))
+        )
+        if self.speakers != review_store.fingerprint(speakers):
+            return False
+        if self.captured is None:
+            return True
+        current = decode_transcript_segments_verified(
+            uid, existing.get('transcript_segments', []), bool(existing.get('transcript_segments_compressed'))
+        )
+        if not self.matches(uid, existing, current, transaction):
+            return False
+        # A speaker pass on the projected text can only certify the exact projection
+        # it consumed. Persist the matching original receipt alongside the original words.
+        resolution = incoming.get('speaker_resolution') or {}
+        expected = resolution.get('input_membership_sha256')
+        if expected:
+            if expected not in (self.projected, self.captured):
+                return False
+            resolution['input_membership_sha256'] = self.captured
+        return True

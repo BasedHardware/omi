@@ -1148,36 +1148,6 @@ def _reapply_current_manual_assignments(uid: str, write_data: dict, existing: di
     write_data['data_protection_level'] = level
 
 
-def _reprocess_input_current(uid, source, incoming, existing, transaction):
-    from database import review_store
-
-    if source.scope != review_store.fingerprint((uid, incoming['id'])):
-        return False
-    if bool(existing.get('has_transcript_corrections')) != (source.captured is not None):
-        return False
-    speakers = decode_manual_speaker_assignments(
-        uid, existing.get('manual_speaker_assignments'), bool(existing.get('manual_speaker_assignments_compressed'))
-    )
-    if source.speakers != review_store.fingerprint(speakers):
-        return False
-    if source.captured is None:
-        return True
-    current = decode_transcript_segments_verified(
-        uid, existing.get('transcript_segments', []), bool(existing.get('transcript_segments_compressed'))
-    )
-    if not source.matches(uid, existing, current, transaction):
-        return False
-    # A speaker pass on the projected text can only certify the exact projection
-    # it consumed. Persist the matching original receipt alongside the original words.
-    resolution = incoming.get('speaker_resolution') or {}
-    expected = resolution.get('input_membership_sha256')
-    if expected:
-        if expected not in (source.projected, source.captured):
-            return False
-        resolution['input_membership_sha256'] = source.captured
-    return True
-
-
 def _batch_identity_membership_current(uid, incoming, existing):
     from utils.conversations.speaker_resolution_inputs import transcript_membership
 
@@ -2398,9 +2368,7 @@ def persist_processing_result_with_lifecycle(
             stale_sync_revision = True
             return 'fenced'
 
-        if reprocess_input is not None and not _reprocess_input_current(
-            uid, reprocess_input, write_data, existing, transaction
-        ):
+        if reprocess_input is not None and not reprocess_input.accepts(uid, write_data, existing, transaction):
             return declined('reprocess_input_changed')
         if not _batch_identity_membership_current(uid, write_data, existing):
             stale_sync_revision = True
@@ -2668,6 +2636,9 @@ def persist_processing_result_with_lifecycle(
             conversation_data['id'],
             outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
         )
+    elif isinstance(outcome, conversations_v3_fence.PersistenceDecline) and outcome.reason == 'reprocess_input_changed':
+        # Older rows have no leased writer to turn a refused save into a failed request.
+        raise conversations_v3_fence.ProcessingPersistenceFenced(outcome.reason)
     persisted = outcome == 'stored'
     if persisted and first_v3_summary is not None:
         v3_metrics.safe_metric(

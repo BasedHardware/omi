@@ -5,6 +5,7 @@ from copy import deepcopy
 import pytest
 
 from database import conversations as db
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.reprocess_input import ReprocessInput
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 from utils.agent_capabilities.transcripts import project
@@ -111,7 +112,11 @@ def test_late_changes_refuse_the_entire_save(store, change):
     elif change == 'revision':
         row['sync_content_revision'] += 1
     before = deepcopy(store.rows)
-    assert not save(payload)
+    if change in ('delete', 'revision'):
+        assert not save(payload)
+    else:
+        with pytest.raises(ProcessingPersistenceFenced, match='reprocess_input_changed'):
+            save(payload)
     assert store.rows == before
 
 
@@ -120,7 +125,8 @@ def test_first_correction_during_an_unedited_run_refuses_the_save(store):
     row['has_transcript_corrections'] = False
     payload = prepare(store)
     row['has_transcript_corrections'] = True
-    assert not save(payload)
+    with pytest.raises(ProcessingPersistenceFenced, match="reprocess_input_changed"):
+        save(payload)
     assert row['structured']['title'] == 'Previous'
 
 
@@ -141,13 +147,15 @@ def test_correction_changes_only_projection_not_the_authority_to_change_speech(s
     different['transcript_correction_overlay']['source'][0]['before'] = 'Thursday'
     payload['_reprocess_input'] = ReprocessInput.capture(UID, project(UID, different))
     assert payload['_reprocess_input'].projected == source.projected
-    assert not save(payload)
+    with pytest.raises(ProcessingPersistenceFenced, match="reprocess_input_changed"):
+        save(payload)
 
 
 def test_edit_receipt_changes_even_if_the_resulting_words_match(store):
     payload = prepare(store)
     store.rows[PATH]['transcript_correction_overlay']['source'][0]['change_id'] = 'new correction'
-    assert not save(payload)
+    with pytest.raises(ProcessingPersistenceFenced, match="reprocess_input_changed"):
+        save(payload)
 
 
 def test_linked_task_and_edited_events_survive_corrected_summary(store):
@@ -165,7 +173,8 @@ def test_linked_task_and_edited_events_survive_corrected_summary(store):
 def test_other_conversation_cannot_authorize_identical_words(store, uid, cid):
     payload = prepare(store)
     payload['_reprocess_input'] = ReprocessInput.capture(uid, project(UID, dict(store.rows[PATH], id=cid)))
-    assert not save(payload)
+    with pytest.raises(ProcessingPersistenceFenced, match="reprocess_input_changed"):
+        save(payload)
 
 
 def test_legacy_correction_version_checked_inside_transaction(store, monkeypatch):
@@ -184,5 +193,6 @@ def test_legacy_correction_version_checked_inside_transaction(store, monkeypatch
     assert isinstance(reads[-1], StrictFirestoreTransaction)
     payload = prepare(store)
     overlay['source'][0]['change_id'] = 'later'
-    assert not save(payload)
+    with pytest.raises(ProcessingPersistenceFenced, match="reprocess_input_changed"):
+        save(payload)
     assert isinstance(reads[-1], StrictFirestoreTransaction)

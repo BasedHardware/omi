@@ -261,3 +261,15 @@ def test_reprocess_reads_corrected_words_and_stops_on_new_edit(stream):
     assert error['status_code'] == 409
     assert error['detail']['code'] == 'reprocess_input_changed'
     assert stream.finished == ['failed']
+
+
+def test_fallback_to_original_text_never_reaches_the_model(stream):
+    stream.row.update(
+        has_transcript_corrections=True,
+        transcript_segments=[dict(id='s', text='unavailable projection', start=0, end=5)],
+    )
+    stream.on_process = lambda *args, **kwargs: pytest.fail('unexpected model call')
+    response = stream.client.post(URL)
+    assert response.status_code == 503
+    assert stream.finished == []
+    assert stream.released == [(('u', 'conversations:reprocess'), {'expires_at_ms': 42})]

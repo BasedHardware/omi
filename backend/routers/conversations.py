@@ -1397,6 +1397,13 @@ def _prepare_reprocess(
     from database import processing_attention as attention_db
 
     explicit_app = _validate_reprocess_app_selection(uid, app_id) if app_id else None
+    from database.reprocess_input import ReprocessInput
+
+    try:
+        reprocess_input = ReprocessInput.capture(uid, conversation)
+    except Exception as error:
+        _release_reprocess_slot(uid, rate_limit_expiry)
+        raise HTTPException(status_code=503, detail='Transcript edits unavailable') from error
     historical_slots = historical_projection.admit_reprocess(uid, conversation_id, conversation)
     input_generation = attention_db.generation(conversation)
     preserve_title = bool(
@@ -1408,10 +1415,7 @@ def _prepare_reprocess(
     user_kept = was_discarded or bool(conversation.get('sync_relevance_user_kept'))
     # A hidden conversation's derived effects are not trusted to be current.
     effects_transcript = None if was_discarded else conversation.get(DERIVED_EFFECTS_TRANSCRIPT_FIELD)
-    from database.reprocess_input import ReprocessInput
-
     before_persist = media_disclosure.refuse_deleted_text(uid, conversation_id, conversation)
-    reprocess_input = ReprocessInput.capture(uid, conversation)
     conversation = deserialize_conversation(conversation)
     if not language_code:
         language_code = conversation.language or 'en'
@@ -1478,11 +1482,13 @@ def _prepare_reprocess(
         except Exception as error:
             attention_db.finish(uid, operation, 'failed')
             retry_response = error
-            if isinstance(error, ProcessingNotCompleted) and error.stage == 'reprocess_input_changed':
+            if (isinstance(error, ProcessingNotCompleted) and error.stage == 'reprocess_input_changed') or (
+                isinstance(error, ProcessingPersistenceFenced) and str(error) == 'reprocess_input_changed'
+            ):
                 retry_response = HTTPException(
                     status_code=409,
                     detail={
-                        'code': error.stage,
+                        'code': 'reprocess_input_changed',
                         'message': 'The conversation changed. Refresh it before trying again.',
                     },
                 )

@@ -408,3 +408,14 @@ def test_changed_input_requires_a_refresh_instead_of_automatic_retry(reprocess_r
     assert raised.value.detail['code'] == 'reprocess_input_changed'
     assert 'Retry-After' not in (raised.value.headers or {})
     assert reprocess_refusal == ['failed']
+
+
+def test_non_v3_stale_result_is_also_a_conflict(reprocess_refusal, monkeypatch):
+    def changed(*args, **kwargs):
+        raise ProcessingPersistenceFenced('reprocess_input_changed')
+
+    monkeypatch.setattr(conv_router, 'execute_reprocess', changed)
+    with pytest.raises(HTTPException) as raised:
+        _call_reprocess()
+    assert raised.value.status_code == 409
+    assert raised.value.detail['code'] == 'reprocess_input_changed'
