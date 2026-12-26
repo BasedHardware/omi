@@ -71,6 +71,7 @@ final class CaptureGroupPresentationTests: XCTestCase {
     let grouped = try Self.conversation("desktop", source: "desktop", group: Self.meeting)
     var record = TranscriptionSessionRecord.from(grouped)
     XCTAssertEqual(record.toServerConversation(segments: [])?.captureGroup, grouped.captureGroup)
+    XCTAssertEqual(record.toServerConversation(segments: [])?.isFromCache, true)
 
     record.updateFrom(try Self.conversation("desktop", source: "desktop"))
     XCTAssertNil(record.captureGroupJson)

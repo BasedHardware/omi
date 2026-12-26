@@ -22214,6 +22214,26 @@
     "@playRestoreUnavailableTitle": {
         "description": "Title of the Android Plans sheet screen shown after Restore could not verify a Google Play purchase. The body below says to try again or contact support."
     },
+    "summaryReadingTranscript": "Reading transcript…",
+    "@summaryReadingTranscript": {
+        "description": "Status line on a conversation's Summary tab while Omi reads the transcript, before it starts writing the summary."
+    },
+    "summaryGeneratingTitle": "Generating title…",
+    "@summaryGeneratingTitle": {
+        "description": "Placeholder drawn where the conversation's title goes while Omi is still writing the summary and has not named the conversation yet."
+    },
+    "summarySafeToLeave": "Runs in background · safe to leave",
+    "@summarySafeToLeave": {
+        "description": "Quiet note under the 'Writing summary…' status: the summary is written on the server, so the reader may leave the page."
+    },
+    "summaryStageTranscriptReady": "Transcript ready",
+    "@summaryStageTranscriptReady": {
+        "description": "First, finished step of the three-step progress card shown while a summary is generated."
+    },
+    "summaryStageTitleAndActionItems": "Title & action items",
+    "@summaryStageTitleAndActionItems": {
+        "description": "Third, last step of the three-step progress card shown while a summary is generated: Omi names the conversation and lists its action items."
+    },
     "freePlanPhoneOnlyDesc": "Your free plan transcribes on your phone. Upgrade to transcribe in the cloud.",
     "@freePlanPhoneOnlyDesc": {
         "description": "Paywall body for a free-plan user who has no monthly cloud minutes. Replaces 'Your plan includes N free minutes per month'."

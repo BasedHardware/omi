@@ -8,7 +8,6 @@ from models.transcript_segment import transcript_segment_for_client
 
 # Freemium action constants
 FREEMIUM_ACTION_SETUP_ON_DEVICE_STT = "setup_on_device_stt"
-FREEMIUM_ACTION_NONE = "none"
 
 
 class MessageEvent(BaseModel):

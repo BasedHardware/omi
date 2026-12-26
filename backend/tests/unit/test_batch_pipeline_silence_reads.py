@@ -232,6 +232,7 @@ def test_ready_silence_preserves_custody_and_completes_once(lane):
     assert assign(lane, 'b')['state'] == 'ready'
     result = complete(lane)
     assert result == {
+        'archive_evidence_version': 1,
         'new_memories': [],
         'updated_memories': [],
         'failed_segments': 0,

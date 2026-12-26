@@ -169,6 +169,27 @@ final class MemoryAssistantDurabilityPipelineTests: XCTestCase {
     captured = []
   }
 
+  func testAMemoryWhoseSendFailedIsSentAgainAndAnOutageEndsThePassEarly() async {
+    let now = Date()
+    let old = now.addingTimeInterval(-3_600)
+    func record(_ id: Int64, createdAt: Date = Date(timeIntervalSinceNow: -3_600)) -> MemoryRecord {
+      MemoryRecord(id: id, content: "Memory \(id)", confidence: 0.9, sourceApp: "Notes", createdAt: createdAt)
+    }
+    let online = MemoryAssistantDurabilityFixtureOperations(
+      insertSucceeds: true, remoteSucceeds: true, markSucceeds: true)
+    await MemoryAssistantProductionDurability(operations: online).resendUnsent(
+      [record(1, createdAt: old), record(2, createdAt: now)], ownerID: "owner", now: now)
+    let sent = await online.recordedCalls()
+    XCTAssertEqual(sent, ["remote", "mark"], "a memory saved moments ago may still be on its way")
+
+    let offline = MemoryAssistantDurabilityFixtureOperations(
+      insertSucceeds: true, remoteSucceeds: false, markSucceeds: true)
+    await MemoryAssistantProductionDurability(operations: offline).resendUnsent(
+      (1...10).map { record($0) }, ownerID: "owner", now: now)
+    let attempts = await offline.recordedCalls()
+    XCTAssertEqual(attempts.count, 3)
+  }
+
   func testProductionPipelineEmitsTerminalAndHistoricalSuccessForEveryDurabilityOutcome() async {
     let cases:
       [(

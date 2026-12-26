@@ -64,6 +64,34 @@ def selector():
     return loaded
 
 
+@pytest.mark.parametrize('max_hops', [2, None])
+@pytest.mark.parametrize(
+    ('paths', 'expected'),
+    [
+        (
+            ['app/lib/pages/home/home_deep_links.dart', 'app/lib/pages/home/page.dart'],
+            ['tests/unit/test_silent_device_push.py', 'tests/unit/test_wear_reactivation.py'],
+        ),
+        (['app/lib/services/wals/local_wal_sync.dart'], ['tests/unit/test_sync_silent_failure.py']),
+        (['app/lib/services/wals/wal_job_reconciliation.dart'], ['tests/unit/test_sync_silent_failure.py']),
+        (['app/test/fixtures/storefront_v2/free_settings.json'], ['tests/unit/test_storefront_presentation.py']),
+        (
+            ['app/scripts/mobile_store_promote.py'],
+            [
+                'tests/unit/test_app_review_config_lifecycle.py',
+                'tests/unit/test_mobile_rollout_brake.py',
+                'tests/unit/test_sync_legacy_import_ratchet.py',
+            ],
+        ),
+        (['app/lib/pages/home/widgets/quiet_payer_row.dart'], ['tests/unit/test_silent_device_push.py']),
+        (['app/lib/pages/settings/about_page.dart', 'app/lib/pages/other/home_deep_links.dart'], []),
+    ],
+)
+def test_app_readers(selector, max_hops, paths, expected):
+    selected, _ = selector['tests_for_changed_paths'](paths, selector['all_tests'], max_hops=max_hops)
+    assert selected == expected
+
+
 @pytest.mark.parametrize(
     ('path', 'expected'),
     [
@@ -110,6 +138,38 @@ def test_operator_changes_select_portable_files_and_retain_generic_guards(select
     if source.endswith('.py'):
         assert 'tests/unit/test_lifecycle_state_table_writers.py' in selected
         assert 'tests/unit/test_reason_label_enums.py' in selected
+
+
+@pytest.mark.parametrize(
+    ('source', 'guardrail'),
+    [
+        # Area-mapped sources: the import graph is not consulted for them, so the guardrail must be named.
+        ('backend/routers/users.py', 'llm_gateway_coverage_guardrails'),
+        ('backend/docs/llm/model_endpoint_inventory.yaml', 'llm_gateway_coverage_guardrails'),
+        ('backend/utils/batch_pipeline/serving.py', 'reliability_experiment_commit_wake'),
+        ('backend/diarizer/batch_pipeline_runtime.py', 'reliability_experiment_commit_wake'),
+        ('backend/utils/subscription.py', 'plan_quota_env_retirement'),
+        ('backend/deploy/runtime_env/prod.overlay.yaml', 'managed_spend_ledger'),
+        ('backend/charts/backend-listen/prod_omi_backend_listen_values.yaml', 'managed_spend_ledger'),
+        ('backend/utils/stt/vad.py', 'thread_join_elimination'),
+        ('backend/scripts/listen_canary_guard.py', 'verify_backend_release_vector'),
+        ('desktop/macos/Desktop/Sources/Chat/New.swift', 'desktop_gemini_attribution'),
+        ('desktop/windows/src/renderer/src/new.ts', 'desktop_gemini_attribution'),
+    ],
+)
+def test_a_source_guardrail_runs_on_the_pull_request_that_can_break_it(selector, source, guardrail):
+    # SCA-9202: these ran only in the merge queue, where a failure ejects the pull request.
+    test = f'tests/unit/test_{guardrail}.py'
+    assert test in selector['SOURCE_GUARD_TESTS']
+    selected, _ = selector['tests_for_changed_paths']([source], selector['all_tests'], max_hops=2)
+    assert test in selected
+
+
+def test_source_guardrails_exist_and_ignore_test_edits(selector):
+    guards = set(selector['SOURCE_GUARD_TESTS'])
+    assert guards <= set(selector['all_tests'])
+    selected, _ = selector['tests_for_changed_paths'](['backend/' + SELECTED_TEST], selector['all_tests'])
+    assert not guards & set(selected)
 
 
 def test_operator_fixture_cli_selection_matches_portable_discovery(tmp_path):
@@ -355,3 +415,9 @@ def test_a_changed_people_writer_meets_its_audit_before_the_merge_queue(selector
 def test_every_audited_people_writer_is_in_the_scope_of_that_rule(selector):
     audited = json.loads((BACKEND_DIR.parent / selector['INVENTORY']).read_text())
     assert audited and all(selector['is_people_writer_audit_path'](key.split(':')[0]) for key in audited)
+
+
+def test_app_readers_using_os_path_join_are_selected_without_hardcoded_list(selector):
+    selected, _ = selector['tests_for_changed_paths'](['app/lib/backend/http/api/audio.dart'], selector['all_tests'])
+    assert 'tests/unit/test_audio_merge_tasks.py' in selected
+    assert len(selected) < 20
