@@ -9,6 +9,9 @@ before. When Support has checked that certain recordings are the owner's own, ``
 - A card made from recordings opens with them only when every one of its recordings is open.
 - They are shown as they are stored: nothing is summarized or sent.
 
+``open`` changes nothing yet: the rule for proving that a recording is the owner's own is not approved, so the
+applied command is refused. The change that brings the approved rule opens it. The dry run works.
+
 ``undo`` puts the mark back on everything that is open on the account. Neither command erases anything
 or sets an expiry date; a card that is rebuilt while it is closed gets the usual one.
 """
@@ -39,6 +42,8 @@ from models.pre_pairing_quarantine import (
 )
 
 MAX_RECORDINGS = 2000
+# Set by the change that brings the approved rule for proving that a recording is the owner's own.
+PROOF_RULE_APPROVED: bool = False
 _FIELDS = [
     'recording',
     'deleted',
@@ -215,6 +220,11 @@ def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -
 def open_listed(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     ids = _listed(args.recordings)
     digest = checksum(ids)
+    if ctx.apply and not PROOF_RULE_APPROVED:
+        raise EarlyRecordingsCommandError(
+            "early recordings cannot be opened yet: the rule for proving that a recording is the owner's own"
+            ' is not approved; nothing was changed'
+        )
     client = _firestore_client()
     account = _account(client, args.uid)
     record.summary = {'listed': len(ids), 'sha256': digest}
@@ -229,6 +239,7 @@ def open_listed(args: argparse.Namespace, ctx: ActionContext, record: ActionReco
         return _view(
             account,
             dry_run=True,
+            can_open_now=PROOF_RULE_APPROVED,
             sha256=digest,
             listed=len(ids),
             would_open=sum(not is_opened(row) for row in rows.values()),

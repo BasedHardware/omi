@@ -41,6 +41,7 @@ Refused = early_recordings.EarlyRecordingsCommandError
 @pytest.fixture
 def store(monkeypatch):
     client = MockFirestore()
+    monkeypatch.setattr(early_recordings, 'PROOF_RULE_APPROVED', True)
     monkeypatch.setattr(early_recordings, '_firestore_client', lambda: client)
     account = client.collection('users').document('u')
     account.set({'first_device_paired_at': AT})
@@ -154,6 +155,23 @@ def test_what_is_refused_whatever_the_recordings_are(store):
     with pytest.raises(Refused, match='deletion is pending'):
         run('open_listed', 'a')
     assert rows(store) == ROWS
+
+
+def test_open_refuses_to_change_anything_until_the_proof_rule_is_approved(store, monkeypatch):
+    run('open_listed', 'b')
+    before = rows(store)
+    monkeypatch.undo()
+    assert early_recordings.PROOF_RULE_APPROVED is False
+    monkeypatch.setattr(early_recordings, '_firestore_client', lambda: pytest.fail('the account was read'))
+    with pytest.raises(Refused, match='cannot be opened yet: the rule for proving .* nothing was changed'):
+        run('open_listed', 'a')
+    monkeypatch.setattr(early_recordings, '_firestore_client', lambda: store)
+    result, _ = run('open_listed', 'a', apply=False)
+    assert (result['would_open'], result['can_open_now']) == (1, False)
+    assert run('status', apply=False)[0]['opened']['source_recordings'] == 1
+    assert rows(store) == before
+    run('undo')
+    assert not opened(store)
 
 
 def test_a_recording_deleted_after_the_first_look_is_not_opened(store, monkeypatch):
