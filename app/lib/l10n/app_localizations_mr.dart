@@ -1671,9 +1671,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get onlyYouCanUse => 'केवळ आपण या अॅप वापरू शकता';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'सशुल्क अॅप';
 
   @override
@@ -3245,10 +3242,6 @@ class AppLocalizationsMr extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'या ट्रान्सक्रिप्टची संपादन मर्यादा पूर्ण झाली आहे. तुमचा बदल जतन झाला नाही.';
-
-  @override
-  String get summaryEditChanged =>
-      'सारांश बदलला आहे, त्यामुळे तुमचे संपादन जतन झाले नाही. तुमचा मजकूर पाहण्यासाठी सारांशावर दोनदा टॅप करा.';
 
   @override
   String get failedToSaveCheckConnection => 'जतन करण्यात अयशस्वी. कृपया आपल्या कनेक्शन तपासा।';
@@ -5629,14 +5622,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get photoLibrary => 'फोटो लायब्रेरी';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'तुमची निवड जतन झाली आहे, पण $appName ला अजून तुमची कार्ये मिळत नाहीत.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'फाइल निवडा';
@@ -10608,11 +10593,6 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return 'अपडेट पूर्ण झाल्याची पुष्टी $deviceName ने केली नाही. थोडे थांबा, मग त्याची आवृत्ती तपासण्यासाठी पुन्हा प्रयत्न करा.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'हे अपडेट सध्या उपलब्ध नाही. नंतर पुन्हा प्रयत्न करा.';
 
   @override
@@ -11084,9 +11064,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi अजूनही थांबलेला आहे';
 
   @override
   String get resume => 'पुन्हा सुरू करा';
@@ -18250,6 +18227,32 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'तुमची ट्रायल संपण्यापूर्वी आम्ही तुम्हाला आठवण करून देऊ.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi ला विचारा (एकच टॅप बंद)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'सारांश बदलला आहे, त्यामुळे तुमचे संपादन जतन झाले नाही. तुमचा मजकूर पाहण्यासाठी सारांशावर दोनदा टॅप करा.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'तुमची निवड जतन झाली आहे, पण $appName ला अजून तुमची कार्ये मिळत नाहीत.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'अपडेट पूर्ण झाल्याची पुष्टी $deviceName ने केली नाही. थोडे थांबा, मग त्याची आवृत्ती तपासण्यासाठी पुन्हा प्रयत्न करा.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi अजूनही थांबलेला आहे';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

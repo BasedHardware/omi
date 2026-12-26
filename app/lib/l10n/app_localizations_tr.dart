@@ -1675,9 +1675,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get onlyYouCanUse => 'Yalnızca siz bu uygulamayı kullanabilirsiniz';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Ücretli uygulama';
 
   @override
@@ -3243,10 +3240,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get transcriptEditLimitReached => 'Bu transkript düzenleme sınırına ulaştı. Değişikliğiniz kaydedilmedi.';
-
-  @override
-  String get summaryEditChanged =>
-      'Özet değişti, bu yüzden düzenlemeniz kaydedilmedi. Metninizi görmek için özete iki kez dokunun.';
 
   @override
   String get failedToSaveCheckConnection => 'Kaydetme başarısız. Lütfen bağlantınızı kontrol edin.';
@@ -5630,14 +5623,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Fotoğraf Kütüphanesi';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Seçiminiz kaydedildi, ancak $appName henüz görevlerinizi almıyor.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Dosya Seç';
@@ -10611,11 +10596,6 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName güncellemenin bittiğini onaylamadı. Biraz bekleyin, ardından sürümünü kontrol etmek için tekrar deneyin.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Bu güncelleme şu anda kullanılamıyor. Daha sonra tekrar deneyin.';
 
   @override
@@ -11086,9 +11066,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi hâlâ duraklatılmış';
 
   @override
   String get resume => 'Sürdür';
@@ -18264,6 +18241,32 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Deneme süren bitmeden sana hatırlatacağız.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi\'ye sor (tek dokunuş kapalı)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Özet değişti, bu yüzden düzenlemeniz kaydedilmedi. Metninizi görmek için özete iki kez dokunun.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Seçiminiz kaydedildi, ancak $appName henüz görevlerinizi almıyor.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName güncellemenin bittiğini onaylamadı. Biraz bekleyin, ardından sürümünü kontrol etmek için tekrar deneyin.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi hâlâ duraklatılmış';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

@@ -1681,9 +1681,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get onlyYouCanUse => 'நீங்கள் மட்டும் இந்தப் பயன்பாட்டைப் பயன்படுத்த முடியும்';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'கொடுப்பனவு பயன்பாடு';
 
   @override
@@ -3264,10 +3261,6 @@ class AppLocalizationsTa extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'இந்த மொழிபெயர்ப்பு அதன் திருத்த வரம்பை எட்டியுள்ளது. உங்கள் மாற்றம் சேமிக்கப்படவில்லை.';
-
-  @override
-  String get summaryEditChanged =>
-      'சுருக்கம் மாறிவிட்டதால் உங்கள் திருத்தம் சேமிக்கப்படவில்லை. உங்கள் உரையைப் பார்க்க சுருக்கத்தை இருமுறை தட்டவும்.';
 
   @override
   String get failedToSaveCheckConnection => 'சேமிக்க முடியவில்லை. உங்கள் இணைப்பை சரிபார்க்கவும்.';
@@ -5667,14 +5660,6 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get photoLibrary => 'புகைப்பட நூலகம்';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'உங்கள் தேர்வு சேமிக்கப்பட்டது, ஆனால் $appName இன்னும் உங்கள் பணிகளைப் பெறவில்லை.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'கோப்பைத் தேர்ந்தெடுக்கவும்';
@@ -10679,11 +10664,6 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return 'புதுப்பிப்பு முடிந்ததை $deviceName உறுதிப்படுத்தவில்லை. சற்று காத்திருந்து, அதன் பதிப்பைச் சரிபார்க்க மீண்டும் முயலுங்கள்.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'இந்தப் புதுப்பிப்பு இப்போது கிடைக்கவில்லை. பிறகு முயலுங்கள்.';
 
   @override
@@ -11158,9 +11138,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi இன்னும் இடைநிறுத்தப்பட்டுள்ளது';
 
   @override
   String get resume => 'மீண்டும் தொடரவும்';
@@ -18402,6 +18379,32 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'உங்கள் சோதனைக் காலம் முடிவதற்கு முன் நினைவூட்டுவோம்.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi-யிடம் கேள் (ஒற்றைத் தட்டல் முடக்கம்)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'சுருக்கம் மாறிவிட்டதால் உங்கள் திருத்தம் சேமிக்கப்படவில்லை. உங்கள் உரையைப் பார்க்க சுருக்கத்தை இருமுறை தட்டவும்.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'உங்கள் தேர்வு சேமிக்கப்பட்டது, ஆனால் $appName இன்னும் உங்கள் பணிகளைப் பெறவில்லை.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'புதுப்பிப்பு முடிந்ததை $deviceName உறுதிப்படுத்தவில்லை. சற்று காத்திருந்து, அதன் பதிப்பைச் சரிபார்க்க மீண்டும் முயலுங்கள்.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi இன்னும் இடைநிறுத்தப்பட்டுள்ளது';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

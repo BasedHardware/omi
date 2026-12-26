@@ -1686,9 +1686,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get onlyYouCanUse => 'Vous seul pouvez utiliser cette application';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Application payante';
 
   @override
@@ -3265,10 +3262,6 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Cette transcription a atteint sa limite de modifications. Votre modification n\'a pas été enregistrée.';
-
-  @override
-  String get summaryEditChanged =>
-      'Le résumé a changé, votre modification n\'a donc pas été enregistrée. Touchez deux fois le résumé pour voir votre texte.';
 
   @override
   String get failedToSaveCheckConnection => 'Échec de l\'enregistrement. Vérifiez votre connexion.';
@@ -5674,14 +5667,6 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Photothèque';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Votre choix est enregistré, mais $appName ne reçoit pas encore vos tâches.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Choisir un fichier';
@@ -10693,11 +10678,6 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName n\'a pas confirmé la fin de la mise à jour. Attendez un instant, puis réessayez pour vérifier sa version.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Cette mise à jour n\'est pas disponible pour le moment. Réessayez plus tard.';
 
   @override
@@ -11173,9 +11153,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi est toujours en pause';
 
   @override
   String get resume => 'Reprendre';
@@ -18417,6 +18394,32 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Nous vous préviendrons avant la fin de votre essai.';
+
+  @override
+  String get doubleTapAskOmi => 'Demander à Omi (appui unique désactivé)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Le résumé a changé, votre modification n\'a donc pas été enregistrée. Touchez deux fois le résumé pour voir votre texte.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Votre choix est enregistré, mais $appName ne reçoit pas encore vos tâches.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName n\'a pas confirmé la fin de la mise à jour. Attendez un instant, puis réessayez pour vérifier sa version.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi est toujours en pause';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

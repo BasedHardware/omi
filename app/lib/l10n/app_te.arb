@@ -3688,7 +3688,6 @@
         "description": "Option for private memory visibility"
     },
     "transcriptEditLimitReached": "ఈ ట్రాన్‌స్క్రిప్ట్ సవరణ పరిమితిని చేరుకుంది. మీ మార్పు సేవ్ కాలేదు.",
-    "summaryEditChanged": "సారాంశం మారింది, కాబట్టి మీ సవరణ సేవ్ కాలేదు. మీ వచనాన్ని చూడటానికి సారాంశంపై రెండుసార్లు నొక్కండి.",
     "failedToSaveCheckConnection": "సేవ్ చేయడం విఫలమైంది. దయచేసి మీ కనెక్షన్‌ను చెక్ చేయండి.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -6680,8 +6679,6 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
-    "taskAppNotDefault": "మీ ఎంపిక సేవ్ అయింది, కానీ {appName} ఇంకా మీ పనులను అందుకోవడం లేదు.",
-    "chooseAList": "Choose a list",
     "chooseFile": "ఫైల్ ఎంచుకోండి",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"
@@ -10695,7 +10692,6 @@
     "startUpdate": "అప్‌డేట్ ప్రారంభించండి",
     "otaNotSupported": "ఈ ఫర్మ్‌వేర్‌ను Wi-Fi ద్వారా అప్‌డేట్ చేయలేము.",
     "otaConnectFailed": "{deviceName}కి కనెక్ట్ కాలేకపోయాం. దాన్ని ఆన్‌లో, దగ్గరగా ఉంచి మళ్లీ ప్రయత్నించండి.",
-    "otaUnconfirmed": "అప్‌డేట్ పూర్తయిందని {deviceName} నిర్ధారించలేదు. కాసేపు ఆగి, దాని వెర్షన్‌ను చూడటానికి మళ్లీ ప్రయత్నించండి.",
     "otaUpdateUnavailable": "ఈ అప్‌డేట్ ఇప్పుడు అందుబాటులో లేదు. తర్వాత మళ్లీ ప్రయత్నించండి.",
     "otaStarting": "అప్‌డేట్ ప్రారంభమవుతోంది…",
     "otaStartFailed": "అప్‌డేట్ ప్రారంభించలేకపోయాం. Wi-Fi పేరు, పాస్‌వర్డ్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.",
@@ -10828,7 +10824,6 @@
     "captureSourceCall": "కాల్",
     "captureSourcePhoneMic": "ఫోన్ మైక్",
     "captureStatusWithSource": "{status} · {source}",
-    "omiStillPaused": "Omi ఇంకా పాజ్‌లో ఉంది",
     "resume": "కొనసాగించు",
     "finish": "ముగించు",
     "pendantPausedResumesWhenYouFinish": "పెండెంట్ పాజ్‌లో ఉంది · మీరు ముగించాక కొనసాగుతుంది",
@@ -12919,6 +12914,12 @@
     "freshUseOnMac": "మీ Macలో Omi వాడండి",
     "freshWhileYouWait": "మీరు వేచి ఉండే సమయంలో",
     "freshTrialReminder": "మీ ట్రయల్ ముగిసే ముందు మేము మీకు గుర్తు చేస్తాము.",
+    "doubleTapAskOmi": "Omiని అడగండి (ఒకే ట్యాప్ ఆఫ్)",
+    "summaryEditChanged": "సారాంశం మారింది, కాబట్టి మీ సవరణ సేవ్ కాలేదు. మీ వచనాన్ని చూడటానికి సారాంశంపై రెండుసార్లు నొక్కండి.",
+    "taskAppNotDefault": "మీ ఎంపిక సేవ్ అయింది, కానీ {appName} ఇంకా మీ పనులను అందుకోవడం లేదు.",
+    "chooseAList": "Choose a list",
+    "otaUnconfirmed": "అప్‌డేట్ పూర్తయిందని {deviceName} నిర్ధారించలేదు. కాసేపు ఆగి, దాని వెర్షన్‌ను చూడటానికి మళ్లీ ప్రయత్నించండి.",
+    "omiStillPaused": "Omi ఇంకా పాజ్‌లో ఉంది",
     "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
     "planChangedNowMessage": "Your new plan is active now.",
     "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",

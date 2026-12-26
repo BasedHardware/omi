@@ -924,10 +924,13 @@ class SharedPreferencesUtil {
     return wasOn;
   }
 
-  // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation
+  // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation,
+  // 3 = ask Omi / Lead Agent (disables single tap).
   int get doubleTapAction => getInt('doubleTapAction');
   set doubleTapAction(int value) => unawaited(saveDoubleTapAction(value));
   Future<bool> saveDoubleTapAction(int value) => saveInt('doubleTapAction', value);
+
+  bool get doubleTapAsks => doubleTapAction == 3;
 
   // Keep backward compatibility
   bool get doubleTapPausesMuting => doubleTapAction == 1;

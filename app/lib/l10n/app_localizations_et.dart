@@ -1668,9 +1668,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onlyYouCanUse => 'Ainult teie saate seda rakendust kasutada';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Tasuline rakendus';
 
   @override
@@ -3237,10 +3234,6 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Selle transkriptsiooni muudatuste piirarv on täis. Sinu muudatust ei salvestatud.';
-
-  @override
-  String get summaryEditChanged =>
-      'Kokkuvõte muutus, seega sinu muudatust ei salvestatud. Oma teksti nägemiseks topeltpuuduta kokkuvõtet.';
 
   @override
   String get failedToSaveCheckConnection => 'Salvestamine ebaõnnestus. Kontrolli ühendust.';
@@ -5619,14 +5612,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Fotokogu';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Sinu valik on salvestatud, kuid $appName ei saa veel sinu ülesandeid.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Vali fail';
@@ -10594,11 +10579,6 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName ei kinnitanud, et värskendus on lõppenud. Oota hetk ja proovi siis uuesti, et versiooni kontrollida.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'See värskendus pole praegu saadaval. Proovi hiljem uuesti.';
 
   @override
@@ -11070,9 +11050,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi on endiselt peatatud';
 
   @override
   String get resume => 'Jätka';
@@ -18248,6 +18225,32 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Tuletame sulle meelde enne prooviperioodi lõppu.';
+
+  @override
+  String get doubleTapAskOmi => 'Küsi Omilt (üksikkoputus väljas)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Kokkuvõte muutus, seega sinu muudatust ei salvestatud. Oma teksti nägemiseks topeltpuuduta kokkuvõtet.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Sinu valik on salvestatud, kuid $appName ei saa veel sinu ülesandeid.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ei kinnitanud, et värskendus on lõppenud. Oota hetk ja proovi siis uuesti, et versiooni kontrollida.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi on endiselt peatatud';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

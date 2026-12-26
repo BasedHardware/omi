@@ -1668,9 +1668,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get onlyYouCanUse => 'শুধুমাত্র আপনি এই অ্যাপ ব্যবহার করতে পারেন';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'অর্থপ্রাপ্ত অ্যাপ';
 
   @override
@@ -3240,10 +3237,6 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'এই ট্রান্সক্রিপ্টের সম্পাদনার সীমা পূর্ণ হয়েছে। আপনার পরিবর্তন সংরক্ষণ করা হয়নি।';
-
-  @override
-  String get summaryEditChanged =>
-      'সারসংক্ষেপটি বদলে গেছে, তাই আপনার সম্পাদনা সংরক্ষণ হয়নি। আপনার লেখা দেখতে সারসংক্ষেপে দুবার ট্যাপ করুন।';
 
   @override
   String get failedToSaveCheckConnection => 'সংরক্ষণ করতে ব্যর্থ। আপনার সংযোগ পরীক্ষা করুন।';
@@ -5627,14 +5620,6 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get photoLibrary => 'ফটো লাইব্রেরি';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'আপনার পছন্দ সংরক্ষিত হয়েছে, কিন্তু $appName এখনও আপনার কাজগুলো পাচ্ছে না।';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'ফাইল নির্বাচন করুন';
@@ -10603,11 +10588,6 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName আপডেট শেষ হওয়ার কথা নিশ্চিত করেনি। একটু অপেক্ষা করুন, তারপর সংস্করণ যাচাই করতে আবার চেষ্টা করুন।';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'এই আপডেট এখন পাওয়া যাচ্ছে না। পরে আবার চেষ্টা করুন।';
 
   @override
@@ -11076,9 +11056,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi এখনও বিরতিতে আছে';
 
   @override
   String get resume => 'আবার শুরু করুন';
@@ -18233,6 +18210,32 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'আপনার ট্রায়াল শেষ হওয়ার আগে আমরা আপনাকে মনে করিয়ে দেব।';
+
+  @override
+  String get doubleTapAskOmi => 'Omi-কে জিজ্ঞাসা করুন (একক ট্যাপ বন্ধ)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'সারসংক্ষেপটি বদলে গেছে, তাই আপনার সম্পাদনা সংরক্ষণ হয়নি। আপনার লেখা দেখতে সারসংক্ষেপে দুবার ট্যাপ করুন।';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'আপনার পছন্দ সংরক্ষিত হয়েছে, কিন্তু $appName এখনও আপনার কাজগুলো পাচ্ছে না।';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName আপডেট শেষ হওয়ার কথা নিশ্চিত করেনি। একটু অপেক্ষা করুন, তারপর সংস্করণ যাচাই করতে আবার চেষ্টা করুন।';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi এখনও বিরতিতে আছে';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

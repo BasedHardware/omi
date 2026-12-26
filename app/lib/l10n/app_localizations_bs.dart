@@ -1670,9 +1670,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get onlyYouCanUse => 'Samo vi možete koristiti ovu aplikaciju';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Plaćena aplikacija';
 
   @override
@@ -3244,10 +3241,6 @@ class AppLocalizationsBs extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Ova transkripcija je dostigla ograničenje izmjena. Vaša izmjena nije sačuvana.';
-
-  @override
-  String get summaryEditChanged =>
-      'Sažetak se promijenio, pa tvoja izmjena nije sačuvana. Dvaput dodirni sažetak da vidiš svoj tekst.';
 
   @override
   String get failedToSaveCheckConnection => 'Neuspješno čuvanje. Molimo provjeri svoju vezu.';
@@ -5629,14 +5622,6 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Biblioteka fotografija';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Vaš izbor je sačuvan, ali $appName još ne prima vaše zadatke.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Odaberi datoteku';
@@ -10625,11 +10610,6 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName nije potvrdio da je ažuriranje završeno. Sačekajte malo, pa pokušajte ponovo da provjerite verziju.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Ovo ažuriranje trenutno nije dostupno. Pokušajte kasnije.';
 
   @override
@@ -11101,9 +11081,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi je još uvijek pauziran';
 
   @override
   String get resume => 'Nastavi';
@@ -18278,6 +18255,32 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Podsjetit ćemo vas prije isteka probnog perioda.';
+
+  @override
+  String get doubleTapAskOmi => 'Pitaj Omi (jednostruki dodir isključen)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Sažetak se promijenio, pa tvoja izmjena nije sačuvana. Dvaput dodirni sažetak da vidiš svoj tekst.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Vaš izbor je sačuvan, ali $appName još ne prima vaše zadatke.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nije potvrdio da je ažuriranje završeno. Sačekajte malo, pa pokušajte ponovo da provjerite verziju.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi je još uvijek pauziran';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

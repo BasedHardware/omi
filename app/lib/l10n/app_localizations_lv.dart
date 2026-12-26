@@ -1674,9 +1674,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onlyYouCanUse => 'Tikai jūs varat izmantot šo lietotni';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Maksas lietotne';
 
   @override
@@ -3245,10 +3242,6 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Šī transkripcija ir sasniegusi labojumu limitu. Jūsu izmaiņas netika saglabātas.';
-
-  @override
-  String get summaryEditChanged =>
-      'Kopsavilkums ir mainījies, tāpēc jūsu labojums netika saglabāts. Divreiz pieskarieties kopsavilkumam, lai redzētu savu tekstu.';
 
   @override
   String get failedToSaveCheckConnection => 'Neizdevās saglabāt. Lūdzu, pārbaudiet savienojumu.';
@@ -5631,14 +5624,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Fotoattēlu bibliotēka';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Jūsu izvēle ir saglabāta, bet $appName vēl nesaņem jūsu uzdevumus.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Izvēlēties failu';
@@ -10629,11 +10614,6 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName neapstiprināja, ka atjaunināšana ir pabeigta. Brīdi uzgaidiet un mēģiniet vēlreiz, lai pārbaudītu versiju.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Šis atjauninājums pašlaik nav pieejams. Mēģiniet vēlāk.';
 
   @override
@@ -11105,9 +11085,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi joprojām ir pauzēts';
 
   @override
   String get resume => 'Atsākt';
@@ -18285,6 +18262,32 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Mēs atgādināsim, pirms beigsies izmēģinājuma periods.';
+
+  @override
+  String get doubleTapAskOmi => 'Jautāt Omi (viens pieskāriens izslēgts)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Kopsavilkums ir mainījies, tāpēc jūsu labojums netika saglabāts. Divreiz pieskarieties kopsavilkumam, lai redzētu savu tekstu.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Jūsu izvēle ir saglabāta, bet $appName vēl nesaņem jūsu uzdevumus.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName neapstiprināja, ka atjaunināšana ir pabeigta. Brīdi uzgaidiet un mēģiniet vēlreiz, lai pārbaudītu versiju.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi joprojām ir pauzēts';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

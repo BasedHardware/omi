@@ -3688,7 +3688,6 @@
         "description": "Option for private memory visibility"
     },
     "transcriptEditLimitReached": "התמלול הזה הגיע למגבלת העריכות. השינוי שלך לא נשמר.",
-    "summaryEditChanged": "הסיכום השתנה, ולכן העריכה שלך לא נשמרה. יש להקיש פעמיים על הסיכום כדי לראות את הטקסט שלך.",
     "failedToSaveCheckConnection": "השמירה נכשלה. אנא בדוק את החיבור שלך.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -6680,8 +6679,6 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
-    "taskAppNotDefault": "הבחירה שלך נשמרה, אבל {appName} עדיין לא מקבל את המשימות שלך.",
-    "chooseAList": "Choose a list",
     "chooseFile": "בחר קובץ",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"
@@ -10695,7 +10692,6 @@
     "startUpdate": "התחלת העדכון",
     "otaNotSupported": "לא ניתן לעדכן את הקושחה הזו דרך Wi-Fi.",
     "otaConnectFailed": "לא ניתן להתחבר אל {deviceName}. השאירו אותו דלוק וקרוב ונסו שוב.",
-    "otaUnconfirmed": "לא התקבל אישור מ-{deviceName} שהעדכון הסתיים. המתינו רגע ונסו שוב כדי לבדוק את הגרסה.",
     "otaUpdateUnavailable": "העדכון הזה לא זמין כרגע. נסו שוב מאוחר יותר.",
     "otaStarting": "מתחיל בעדכון…",
     "otaStartFailed": "לא ניתן להתחיל את העדכון. בדקו את שם רשת ה-Wi-Fi והסיסמה ונסו שוב.",
@@ -10828,7 +10824,6 @@
     "captureSourceCall": "שיחה",
     "captureSourcePhoneMic": "מיקרופון הטלפון",
     "captureStatusWithSource": "{status} · {source}",
-    "omiStillPaused": "Omi עדיין מושהה",
     "resume": "המשך",
     "finish": "סיום",
     "pendantPausedResumesWhenYouFinish": "התליון מושהה · ימשיך כשתסיימו",
@@ -12919,6 +12914,12 @@
     "freshUseOnMac": "שימוש ב-Omi ב-Mac",
     "freshWhileYouWait": "בזמן ההמתנה",
     "freshTrialReminder": "נזכיר לך לפני שתקופת הניסיון תסתיים.",
+    "doubleTapAskOmi": "שאל את Omi (הקשה בודדת כבויה)",
+    "summaryEditChanged": "הסיכום השתנה, ולכן העריכה שלך לא נשמרה. יש להקיש פעמיים על הסיכום כדי לראות את הטקסט שלך.",
+    "taskAppNotDefault": "הבחירה שלך נשמרה, אבל {appName} עדיין לא מקבל את המשימות שלך.",
+    "chooseAList": "Choose a list",
+    "otaUnconfirmed": "לא התקבל אישור מ-{deviceName} שהעדכון הסתיים. המתינו רגע ונסו שוב כדי לבדוק את הגרסה.",
+    "omiStillPaused": "Omi עדיין מושהה",
     "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
     "planChangedNowMessage": "Your new plan is active now.",
     "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",

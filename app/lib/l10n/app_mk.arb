@@ -3688,7 +3688,6 @@
         "description": "Option for private memory visibility"
     },
     "transcriptEditLimitReached": "Овој препис го достигна ограничувањето за измени. Вашата промена не е зачувана.",
-    "summaryEditChanged": "Резимето се промени, па твојата измена не е зачувана. Допри двапати на резимето за да го видиш својот текст.",
     "failedToSaveCheckConnection": "Неуспешно зачување. Молиме провери твоја врска.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -6680,8 +6679,6 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
-    "taskAppNotDefault": "Вашиот избор е зачуван, но {appName} сè уште не ги добива вашите задачи.",
-    "chooseAList": "Choose a list",
     "chooseFile": "Избери датотека",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"
@@ -10695,7 +10692,6 @@
     "startUpdate": "Започни ажурирање",
     "otaNotSupported": "Овој фирмвер не може да се ажурира преку Wi-Fi.",
     "otaConnectFailed": "Не може да се поврзе со {deviceName}. Држете го вклучен и блиску, па обидете се повторно.",
-    "otaUnconfirmed": "{deviceName} не потврди дека ажурирањето заврши. Почекајте малку, па обидете се повторно за да ја проверите верзијата.",
     "otaUpdateUnavailable": "Ова ажурирање моментално не е достапно. Обидете се подоцна.",
     "otaStarting": "Се започнува ажурирањето…",
     "otaStartFailed": "Ажурирањето не може да започне. Проверете го името и лозинката на Wi-Fi, па обидете се повторно.",
@@ -10828,7 +10824,6 @@
     "captureSourceCall": "Повик",
     "captureSourcePhoneMic": "Микрофон на телефонот",
     "captureStatusWithSource": "{status} · {source}",
-    "omiStillPaused": "Omi сè уште е паузиран",
     "resume": "Продолжи",
     "finish": "Заврши",
     "pendantPausedResumesWhenYouFinish": "Приврзокот е паузиран · продолжува кога ќе завршите",
@@ -12919,6 +12914,12 @@
     "freshUseOnMac": "Користете Omi на вашиот Mac",
     "freshWhileYouWait": "Додека чекате",
     "freshTrialReminder": "Ќе ве потсетиме пред да заврши пробниот период.",
+    "doubleTapAskOmi": "Прашај Omi (еден допир исклучен)",
+    "summaryEditChanged": "Резимето се промени, па твојата измена не е зачувана. Допри двапати на резимето за да го видиш својот текст.",
+    "taskAppNotDefault": "Вашиот избор е зачуван, но {appName} сè уште не ги добива вашите задачи.",
+    "chooseAList": "Choose a list",
+    "otaUnconfirmed": "{deviceName} не потврди дека ажурирањето заврши. Почекајте малку, па обидете се повторно за да ја проверите верзијата.",
+    "omiStillPaused": "Omi сè уште е паузиран",
     "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
     "planChangedNowMessage": "Your new plan is active now.",
     "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",

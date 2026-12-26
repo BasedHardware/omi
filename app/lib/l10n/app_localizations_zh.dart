@@ -1649,9 +1649,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onlyYouCanUse => '只有您可以使用此应用';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => '付费应用';
 
   @override
@@ -3182,9 +3179,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get transcriptEditLimitReached => '此文字记录已达到编辑次数上限。您的更改未保存。';
-
-  @override
-  String get summaryEditChanged => '摘要已更改，因此您的编辑未保存。双击摘要即可查看您的文本。';
 
   @override
   String get failedToSaveCheckConnection => '保存失败。请检查您的连接。';
@@ -5524,14 +5518,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get photoLibrary => '照片库';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return '您的选择已保存，但 $appName 还没有收到您的任务。';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => '选择文件';
@@ -10416,11 +10402,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName 未确认更新已完成。请稍等片刻，然后重试以检查其版本。';
-  }
-
-  @override
   String get otaUpdateUnavailable => '此更新暂不可用。请稍后重试。';
 
   @override
@@ -10885,9 +10866,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi 仍处于暂停状态';
 
   @override
   String get resume => '继续';
@@ -17932,6 +17910,31 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get freshTrialReminder => '我们会在试用结束前提醒您。';
+
+  @override
+  String get doubleTapAskOmi => '询问 Omi（单击已关闭）';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged => '摘要已更改，因此您的编辑未保存。双击摘要即可查看您的文本。';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return '您的选择已保存，但 $appName 还没有收到您的任务。';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName 未确认更新已完成。请稍等片刻，然后重试以检查其版本。';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi 仍处于暂停状态';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

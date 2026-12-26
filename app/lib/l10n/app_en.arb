@@ -1588,11 +1588,6 @@
     "makePublic": "Make Public",
     "anyoneCanDiscover": "Anyone can discover your app",
     "onlyYouCanUse": "Only you can use this app",
-    "memoryOnlyYouCanSee": "Only you can see this",
-    "@memoryOnlyYouCanSee": {
-        "description": "Shown with a small lock under a memory that is returned to its owner and to nobody else.",
-        "allowEnglishFallback": true
-    },
     "paidApp": "Paid app",
     "usersPayToUse": "Users pay to use your app",
     "freeForEveryone": "Free for everyone",
@@ -3799,10 +3794,6 @@
     "transcriptEditLimitReached": "This transcript has reached its edit limit. Your change was not saved.",
     "@transcriptEditLimitReached": {
         "description": "Error shown when an edit of a transcript is refused because the transcript already has the maximum number of edits. Saving again does not help."
-    },
-    "summaryEditChanged": "The summary changed, so your edit wasn't saved. Double-tap the summary to see your text.",
-    "@summaryEditChanged": {
-        "description": "Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary."
     },
     "failedToSaveCheckConnection": "Failed to save. Please check your connection.",
     "@failedToSaveCheckConnection": {
@@ -6833,19 +6824,6 @@
     "photoLibrary": "Photo Library",
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
-    },
-    "taskAppNotDefault": "Your choice is saved, but {appName} isn't getting your tasks yet.",
-    "@taskAppNotDefault": {
-        "description": "Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.",
-        "placeholders": {
-            "appName": {
-                "type": "String"
-            }
-        }
-    },
-    "chooseAList": "Choose a list",
-    "@chooseAList": {
-        "description": "Button on a connected task app that cannot receive tasks until the person picks where they go"
     },
     "chooseFile": "Choose File",
     "@chooseFile": {
@@ -12588,10 +12566,6 @@
             }
         }
     },
-    "otaUnconfirmed": "{deviceName} didn't confirm that the update finished. Wait a moment, then try again to check its version.",
-    "@otaUnconfirmed": {
-        "description": "OmiGlass OTA went silent near the end; Try Again reads its state and firmware version"
-    },
     "otaUpdateUnavailable": "This update isn't available right now. Try again later.",
     "@otaUpdateUnavailable": {
         "description": "OmiGlass OTA has no download URL"
@@ -13244,10 +13218,6 @@
                 "example": "Pendant"
             }
         }
-    },
-    "omiStillPaused": "Omi is still paused",
-    "@omiStillPaused": {
-        "description": "Title of the one phone notification sent when a connected pendant has been paused for 12 hours."
     },
     "resume": "Resume",
     "@resume": {
@@ -22779,6 +22749,40 @@
     "freshTrialReminder": "We'll remind you before your trial ends.",
     "@freshTrialReminder": {
         "description": "Connect-first onboarding, notifications page, for a reader who just started a free trial"
+    },
+    "doubleTapAskOmi": "Ask Omi (single tap off)",
+    "@doubleTapAskOmi": {
+        "description": "Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled."
+    },
+    "memoryOnlyYouCanSee": "Only you can see this",
+    "@memoryOnlyYouCanSee": {
+        "description": "Shown with a small lock under a memory that is returned to its owner and to nobody else.",
+        "allowEnglishFallback": true
+    },
+    "summaryEditChanged": "The summary changed, so your edit wasn't saved. Double-tap the summary to see your text.",
+    "@summaryEditChanged": {
+        "description": "Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary."
+    },
+    "taskAppNotDefault": "Your choice is saved, but {appName} isn't getting your tasks yet.",
+    "@taskAppNotDefault": {
+        "description": "Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.",
+        "placeholders": {
+            "appName": {
+                "type": "String"
+            }
+        }
+    },
+    "chooseAList": "Choose a list",
+    "@chooseAList": {
+        "description": "Button on a connected task app that cannot receive tasks until the person picks where they go"
+    },
+    "otaUnconfirmed": "{deviceName} didn't confirm that the update finished. Wait a moment, then try again to check its version.",
+    "@otaUnconfirmed": {
+        "description": "OmiGlass OTA went silent near the end; Try Again reads its state and firmware version"
+    },
+    "omiStillPaused": "Omi is still paused",
+    "@omiStillPaused": {
+        "description": "Title of the one phone notification sent when a connected pendant has been paused for 12 hours."
     },
     "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
     "@phoneCallNumberInvalid": {

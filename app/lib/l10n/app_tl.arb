@@ -3688,7 +3688,6 @@
         "description": "Option for private memory visibility"
     },
     "transcriptEditLimitReached": "Naabot na ng transcript na ito ang limitasyon sa pag-edit. Hindi na-save ang iyong pagbabago.",
-    "summaryEditChanged": "Nagbago ang buod, kaya hindi na-save ang iyong pag-edit. I-double tap ang buod para makita ang iyong teksto.",
     "failedToSaveCheckConnection": "Nabigong mag-save. Pakisuri ang iyong koneksyon.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -6680,8 +6679,6 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
-    "taskAppNotDefault": "Na-save ang iyong pinili, pero hindi pa natatanggap ng {appName} ang iyong mga gawain.",
-    "chooseAList": "Choose a list",
     "chooseFile": "Pumili ng File",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"
@@ -10695,7 +10692,6 @@
     "startUpdate": "Simulan ang Update",
     "otaNotSupported": "Hindi maa-update ang firmware na ito sa Wi-Fi.",
     "otaConnectFailed": "Hindi makakonekta sa {deviceName}. Panatilihin itong naka-on at malapit, saka subukang muli.",
-    "otaUnconfirmed": "Hindi kinumpirma ng {deviceName} na tapos na ang update. Maghintay sandali, saka subukang muli para tingnan ang bersyon nito.",
     "otaUpdateUnavailable": "Hindi available ang update na ito ngayon. Subukang muli mamaya.",
     "otaStarting": "Sinisimulan ang update…",
     "otaStartFailed": "Hindi masimulan ang update. Tingnan ang pangalan at password ng Wi-Fi, saka subukang muli.",
@@ -10828,7 +10824,6 @@
     "captureSourceCall": "Tawag",
     "captureSourcePhoneMic": "Mic ng telepono",
     "captureStatusWithSource": "{status} · {source}",
-    "omiStillPaused": "Naka-pause pa rin ang Omi",
     "resume": "Ituloy",
     "finish": "Tapusin",
     "pendantPausedResumesWhenYouFinish": "Naka-pause ang pendant · magpapatuloy pagkatapos mo",
@@ -12919,6 +12914,12 @@
     "freshUseOnMac": "Gamitin ang Omi sa Mac mo",
     "freshWhileYouWait": "Habang naghihintay ka",
     "freshTrialReminder": "Paaalalahanan ka namin bago matapos ang trial mo.",
+    "doubleTapAskOmi": "Magtanong kay Omi (naka-off ang isang tap)",
+    "summaryEditChanged": "Nagbago ang buod, kaya hindi na-save ang iyong pag-edit. I-double tap ang buod para makita ang iyong teksto.",
+    "taskAppNotDefault": "Na-save ang iyong pinili, pero hindi pa natatanggap ng {appName} ang iyong mga gawain.",
+    "chooseAList": "Choose a list",
+    "otaUnconfirmed": "Hindi kinumpirma ng {deviceName} na tapos na ang update. Maghintay sandali, saka subukang muli para tingnan ang bersyon nito.",
+    "omiStillPaused": "Naka-pause pa rin ang Omi",
     "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
     "planChangedNowMessage": "Your new plan is active now.",
     "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",

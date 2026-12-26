@@ -2819,8 +2819,11 @@ extension OmiBleManager: CBPeripheralDelegate {
         guard let flutterApi else {
             if characteristic.uuid == Self.audioCharUuid {
                 OmiBluetoothLaunchDiagnostics.recordAudioDropBeforeFlutter()
-            } else if characteristic.uuid == Self.buttonCharUuid, OmiPendingVoiceQuestion.isSingleTap(data) {
-                voiceQuestionTapBeforeFlutter(uuid: uuid)
+            } else if characteristic.uuid == Self.buttonCharUuid {
+                let doubleTapAsks = UserDefaults.standard.integer(forKey: "flutter.doubleTapAction") == 3
+                if OmiPendingVoiceQuestion.isAskGesture(data, doubleTapAsks: doubleTapAsks) {
+                    voiceQuestionTapBeforeFlutter(uuid: uuid)
+                }
             }
             return
         }
@@ -2884,7 +2887,7 @@ extension OmiBleManager: CBPeripheralDelegate {
         }
     }
 
-    /// Dart's single-tap toggle, kept natively while no Flutter engine runs: the first tap starts a
+    /// Dart's voice question toggle, kept natively while no Flutter engine runs: the first tap starts a
     /// question, the second (or 15 s) ends it. Each tap gets Dart's acknowledgement vibration at once.
     private func voiceQuestionTapBeforeFlutter(uuid: String) {
         guard UserDefaults.standard.object(forKey: "flutter.omiButtonActionsEnabled") as? Bool ?? true else { return }

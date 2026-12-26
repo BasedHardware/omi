@@ -570,13 +570,19 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     });
   }
 
-  /// The reader moved to the Summary tab after reading the transcript. A tab the page chose itself
+  /// The reader moved to a written summary after reading the transcript. A tab the page chose itself
   /// is not a choice of theirs. A tapped tab changes before the tap is reported ([_onDetailTabTap]),
   /// so whose choice it was is read just after.
   void _offerProAfterTranscript(ConversationTab tab) {
     final since = _transcriptShownAt;
     if (tab != ConversationTab.summary || since == null) return;
     if (DateTime.now().difference(since) < ValueMomentPaywall.summaryDwell) return;
+    final read = _detailProvider.conversationOrNull;
+    if (read == null || read.transcriptSegments.isEmpty || !ValueMomentPaywall.summarized(read)) return;
+    if (_detailProvider.loadingReprocessConversation ||
+        _detailProvider.getDisplayedSummarySelection().content.trim().isEmpty) {
+      return;
+    }
     scheduleMicrotask(() {
       if (!mounted || !_hasExplicitTabSelection && !_tabDragStartedOnTranscript) return;
       unawaited(ValueMomentPaywall.proMoment(context, ProMoment.transcriptTab));
@@ -1062,7 +1068,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           ConnectivityProvider.showNoInternetDialog(context);
           break;
         }
-        if (ValueMomentPaywall.regeneratedBefore()) {
+        // Nothing to write a summary from, or a request that would be refused: no offer, not counted.
+        if (provider.canReprocess &&
+            provider.conversation.transcriptSegments.isNotEmpty &&
+            !provider.conversation.isLocked &&
+            !TranscriptionPendingConversations.shows(provider.conversation) &&
+            ValueMomentPaywall.regeneratedBefore()) {
           if (!await ValueMomentPaywall.proMoment(context, ProMoment.regenerateSummary)) break;
           if (!mounted || provider.loadingReprocessConversation) break;
         }
@@ -1314,7 +1325,6 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// written first so a failure lands here, not as an unhandled error behind the sheet.
   Future<void> _exportTranscript(ConversationDetailProvider provider) async {
     if (_isSharing) return; // one export or share at a time, Try Again included
-    if (!await ValueMomentPaywall.proMoment(context, ProMoment.export) || !mounted || _isSharing) return;
     final l10n = context.l10n;
     final dates = OmiDateFormat.of(context);
     final origin = shareSheetOrigin(_shareButtonKey);
@@ -1323,6 +1333,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       final conversation = provider.conversation;
       final file = await writeConversationTranscript(conversation, dates: dates, l10n: l10n);
       if (!mounted) return;
+      if (conversation.transcriptSegments.any((line) => line.text.trim().isNotEmpty)) {
+        if (!await ValueMomentPaywall.proMoment(context, ProMoment.export) || !mounted) return;
+      }
       setState(() => _isSharing = false);
       await shareConversationTranscriptFile(file, conversation, sharePositionOrigin: origin);
     } catch (e) {

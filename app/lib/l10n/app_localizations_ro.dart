@@ -1679,9 +1679,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onlyYouCanUse => 'Doar tu poți folosi această aplicație';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Aplicație plătită';
 
   @override
@@ -3254,10 +3251,6 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Această transcriere a atins limita de editări. Modificarea ta nu a fost salvată.';
-
-  @override
-  String get summaryEditChanged =>
-      'Rezumatul s-a schimbat, așa că modificarea ta nu a fost salvată. Atinge de două ori rezumatul ca să îți vezi textul.';
 
   @override
   String get failedToSaveCheckConnection => 'Salvare eșuată. Verifică conexiunea.';
@@ -5649,14 +5642,6 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Bibliotecă foto';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Alegerea ta este salvată, dar $appName nu primește încă sarcinile tale.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Alege fișier';
@@ -10652,11 +10637,6 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName nu a confirmat că actualizarea s-a încheiat. Așteaptă puțin, apoi încearcă din nou ca să verifici versiunea.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Această actualizare nu este disponibilă acum. Încearcă mai târziu.';
 
   @override
@@ -11130,9 +11110,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi este încă în pauză';
 
   @override
   String get resume => 'Reia';
@@ -18328,6 +18305,32 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Îți vom aminti înainte să se încheie perioada de probă.';
+
+  @override
+  String get doubleTapAskOmi => 'Întreabă Omi (tap unic dezactivat)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Rezumatul s-a schimbat, așa că modificarea ta nu a fost salvată. Atinge de două ori rezumatul ca să îți vezi textul.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Alegerea ta este salvată, dar $appName nu primește încă sarcinile tale.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nu a confirmat că actualizarea s-a încheiat. Așteaptă puțin, apoi încearcă din nou ca să verifici versiunea.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi este încă în pauză';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

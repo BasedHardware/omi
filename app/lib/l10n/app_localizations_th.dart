@@ -1663,9 +1663,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onlyYouCanUse => 'เฉพาะคุณเท่านั้นที่สามารถใช้แอปนี้ได้';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'แอปแบบชำระเงิน';
 
   @override
@@ -3219,10 +3216,6 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'บันทึกคำพูดนี้ถึงขีดจำกัดการแก้ไขแล้ว การเปลี่ยนแปลงของคุณไม่ได้รับการบันทึก';
-
-  @override
-  String get summaryEditChanged =>
-      'สรุปมีการเปลี่ยนแปลง การแก้ไขของคุณจึงไม่ได้บันทึก แตะสองครั้งที่สรุปเพื่อดูข้อความของคุณ';
 
   @override
   String get failedToSaveCheckConnection => 'บันทึกไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อของคุณ';
@@ -5592,14 +5585,6 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get photoLibrary => 'คลังภาพ';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'บันทึกตัวเลือกของคุณแล้ว แต่ $appName ยังไม่ได้รับงานของคุณ';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'เลือกไฟล์';
@@ -10545,11 +10530,6 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName ยังไม่ยืนยันว่าอัปเดตเสร็จแล้ว รอสักครู่ แล้วลองอีกครั้งเพื่อตรวจสอบเวอร์ชัน';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'การอัปเดตนี้ยังไม่พร้อมใช้งานตอนนี้ โปรดลองใหม่ภายหลัง';
 
   @override
@@ -11019,9 +10999,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi ยังหยุดชั่วคราวอยู่';
 
   @override
   String get resume => 'บันทึกต่อ';
@@ -18160,6 +18137,32 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'เราจะเตือนคุณก่อนช่วงทดลองใช้จะสิ้นสุด';
+
+  @override
+  String get doubleTapAskOmi => 'ถาม Omi (ปิดการแตะครั้งเดียว)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'สรุปมีการเปลี่ยนแปลง การแก้ไขของคุณจึงไม่ได้บันทึก แตะสองครั้งที่สรุปเพื่อดูข้อความของคุณ';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'บันทึกตัวเลือกของคุณแล้ว แต่ $appName ยังไม่ได้รับงานของคุณ';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName ยังไม่ยืนยันว่าอัปเดตเสร็จแล้ว รอสักครู่ แล้วลองอีกครั้งเพื่อตรวจสอบเวอร์ชัน';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi ยังหยุดชั่วคราวอยู่';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

@@ -1669,9 +1669,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get onlyYouCanUse => 'فقط شما می‌توانید از این برنامه استفاده کنید';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'برنامه پولی';
 
   @override
@@ -3240,10 +3237,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get transcriptEditLimitReached => 'این رونوشت به سقف تعداد ویرایش‌ها رسیده است. تغییر شما ذخیره نشد.';
-
-  @override
-  String get summaryEditChanged =>
-      'خلاصه تغییر کرده است، بنابراین ویرایش شما ذخیره نشد. برای دیدن متن خود روی خلاصه دو بار ضربه بزنید.';
 
   @override
   String get failedToSaveCheckConnection => 'ذخیره ناموفق بود. لطفا اتصال خود را بررسی کنید.';
@@ -5619,14 +5612,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get photoLibrary => 'کتابخانه عکس';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'انتخاب شما ذخیره شد، اما $appName هنوز کارهای شما را دریافت نمی‌کند.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'انتخاب فایل';
@@ -10597,11 +10582,6 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName پایان به‌روزرسانی را تأیید نکرد. کمی صبر کنید، سپس برای بررسی نسخهٔ آن دوباره امتحان کنید.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'این به‌روزرسانی اکنون در دسترس نیست. بعداً دوباره امتحان کنید.';
 
   @override
@@ -11071,9 +11051,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi هنوز متوقف است';
 
   @override
   String get resume => 'ادامه';
@@ -18240,6 +18217,32 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'پیش از پایان دورهٔ آزمایشی به شما یادآوری می‌کنیم.';
+
+  @override
+  String get doubleTapAskOmi => 'از Omi بپرسید (ضربه تکی غیرفعال)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'خلاصه تغییر کرده است، بنابراین ویرایش شما ذخیره نشد. برای دیدن متن خود روی خلاصه دو بار ضربه بزنید.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'انتخاب شما ذخیره شد، اما $appName هنوز کارهای شما را دریافت نمی‌کند.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName پایان به‌روزرسانی را تأیید نکرد. کمی صبر کنید، سپس برای بررسی نسخهٔ آن دوباره امتحان کنید.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi هنوز متوقف است';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

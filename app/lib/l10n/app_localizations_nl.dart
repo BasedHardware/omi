@@ -1673,9 +1673,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onlyYouCanUse => 'Alleen jij kunt deze app gebruiken';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Betaalde app';
 
   @override
@@ -3245,10 +3242,6 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Dit transcript heeft de bewerkingslimiet bereikt. Je wijziging is niet opgeslagen.';
-
-  @override
-  String get summaryEditChanged =>
-      'De samenvatting is gewijzigd, dus je bewerking is niet opgeslagen. Dubbeltik op de samenvatting om je tekst te zien.';
 
   @override
   String get failedToSaveCheckConnection => 'Opslaan mislukt. Controleer je verbinding.';
@@ -5634,14 +5627,6 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Fotobibliotheek';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Je keuze is opgeslagen, maar $appName ontvangt je taken nog niet.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Bestand kiezen';
@@ -10628,11 +10613,6 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName heeft niet bevestigd dat de update klaar is. Wacht even en probeer het opnieuw om de versie te controleren.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Deze update is nu niet beschikbaar. Probeer het later opnieuw.';
 
   @override
@@ -11106,9 +11086,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi staat nog op pauze';
 
   @override
   String get resume => 'Hervatten';
@@ -18307,6 +18284,32 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'We herinneren je eraan voordat je proefperiode afloopt.';
+
+  @override
+  String get doubleTapAskOmi => 'Vraag Omi (enkele tik uitgeschakeld)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'De samenvatting is gewijzigd, dus je bewerking is niet opgeslagen. Dubbeltik op de samenvatting om je tekst te zien.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Je keuze is opgeslagen, maar $appName ontvangt je taken nog niet.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName heeft niet bevestigd dat de update klaar is. Wacht even en probeer het opnieuw om de versie te controleren.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi staat nog op pauze';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

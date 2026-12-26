@@ -1673,9 +1673,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get onlyYouCanUse => 'Лише ви можете використовувати цей додаток';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Платний додаток';
 
   @override
@@ -3241,10 +3238,6 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get transcriptEditLimitReached => 'Для цієї розшифровки досягнуто ліміту правок. Вашу зміну не збережено.';
-
-  @override
-  String get summaryEditChanged =>
-      'Резюме змінилося, тому вашу правку не збережено. Двічі торкніться резюме, щоб побачити свій текст.';
 
   @override
   String get failedToSaveCheckConnection => 'Не вдалося зберегти. Перевірте підключення.';
@@ -5627,14 +5620,6 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Бібліотека фото';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Ваш вибір збережено, але $appName поки не отримує ваші завдання.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Обрати файл';
@@ -10623,11 +10608,6 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName не підтверджує завершення оновлення. Зачекайте трохи, потім спробуйте знову, щоб перевірити версію.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Це оновлення зараз недоступне. Спробуйте пізніше.';
 
   @override
@@ -11099,9 +11079,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi досі на паузі';
 
   @override
   String get resume => 'Продовжити';
@@ -18288,6 +18265,32 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Ми нагадаємо вам до завершення пробного періоду.';
+
+  @override
+  String get doubleTapAskOmi => 'Запитати Omi (одне натискання вимкнено)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Резюме змінилося, тому вашу правку не збережено. Двічі торкніться резюме, щоб побачити свій текст.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Ваш вибір збережено, але $appName поки не отримує ваші завдання.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName не підтверджує завершення оновлення. Зачекайте трохи, потім спробуйте знову, щоб перевірити версію.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi досі на паузі';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

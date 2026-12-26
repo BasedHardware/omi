@@ -1682,9 +1682,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get onlyYouCanUse => 'Μόνο εσείς μπορείτε να χρησιμοποιήσετε αυτή την εφαρμογή';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Επί πληρωμή εφαρμογή';
 
   @override
@@ -3261,10 +3258,6 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Αυτή η μεταγραφή έφτασε το όριο επεξεργασιών. Η αλλαγή σας δεν αποθηκεύτηκε.';
-
-  @override
-  String get summaryEditChanged =>
-      'Η περίληψη άλλαξε, οπότε η επεξεργασία σας δεν αποθηκεύτηκε. Πατήστε δύο φορές την περίληψη για να δείτε το κείμενό σας.';
 
   @override
   String get failedToSaveCheckConnection => 'Αποτυχία αποθήκευσης. Ελέγξτε τη σύνδεσή σας.';
@@ -5664,14 +5657,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Βιβλιοθήκη φωτογραφιών';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Η επιλογή σας αποθηκεύτηκε, αλλά το $appName δεν λαμβάνει ακόμη τις εργασίες σας.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Επιλογή αρχείου';
@@ -10673,11 +10658,6 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return 'Το $deviceName δεν επιβεβαίωσε ότι η ενημέρωση ολοκληρώθηκε. Περιμένετε λίγο και δοκιμάστε ξανά για να ελέγξετε την έκδοσή του.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Αυτή η ενημέρωση δεν είναι διαθέσιμη τώρα. Δοκιμάστε αργότερα.';
 
   @override
@@ -11151,9 +11131,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Το Omi είναι ακόμα σε παύση';
 
   @override
   String get resume => 'Συνέχεια';
@@ -18389,6 +18366,32 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος.';
+
+  @override
+  String get doubleTapAskOmi => 'Ρώτησε το Omi (το μονό πάτημα είναι απενεργοποιημένο)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Η περίληψη άλλαξε, οπότε η επεξεργασία σας δεν αποθηκεύτηκε. Πατήστε δύο φορές την περίληψη για να δείτε το κείμενό σας.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Η επιλογή σας αποθηκεύτηκε, αλλά το $appName δεν λαμβάνει ακόμη τις εργασίες σας.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'Το $deviceName δεν επιβεβαίωσε ότι η ενημέρωση ολοκληρώθηκε. Περιμένετε λίγο και δοκιμάστε ξανά για να ελέγξετε την έκδοσή του.';
+  }
+
+  @override
+  String get omiStillPaused => 'Το Omi είναι ακόμα σε παύση';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

@@ -3688,7 +3688,6 @@
         "description": "Option for private memory visibility"
     },
     "transcriptEditLimitReached": "این رونوشت به سقف تعداد ویرایش‌ها رسیده است. تغییر شما ذخیره نشد.",
-    "summaryEditChanged": "خلاصه تغییر کرده است، بنابراین ویرایش شما ذخیره نشد. برای دیدن متن خود روی خلاصه دو بار ضربه بزنید.",
     "failedToSaveCheckConnection": "ذخیره ناموفق بود. لطفا اتصال خود را بررسی کنید.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -6680,8 +6679,6 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
-    "taskAppNotDefault": "انتخاب شما ذخیره شد، اما {appName} هنوز کارهای شما را دریافت نمی‌کند.",
-    "chooseAList": "Choose a list",
     "chooseFile": "انتخاب فایل",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"
@@ -10695,7 +10692,6 @@
     "startUpdate": "شروع به‌روزرسانی",
     "otaNotSupported": "این میان‌افزار از طریق Wi-Fi به‌روز نمی‌شود.",
     "otaConnectFailed": "اتصال به {deviceName} ممکن نشد. آن را روشن و نزدیک نگه دارید و دوباره امتحان کنید.",
-    "otaUnconfirmed": "{deviceName} پایان به‌روزرسانی را تأیید نکرد. کمی صبر کنید، سپس برای بررسی نسخهٔ آن دوباره امتحان کنید.",
     "otaUpdateUnavailable": "این به‌روزرسانی اکنون در دسترس نیست. بعداً دوباره امتحان کنید.",
     "otaStarting": "در حال شروع به‌روزرسانی…",
     "otaStartFailed": "شروع به‌روزرسانی ممکن نشد. نام و رمز Wi-Fi را بررسی کنید و دوباره امتحان کنید.",
@@ -10828,7 +10824,6 @@
     "captureSourceCall": "تماس",
     "captureSourcePhoneMic": "میکروفون تلفن",
     "captureStatusWithSource": "{status} · {source}",
-    "omiStillPaused": "Omi هنوز متوقف است",
     "resume": "ادامه",
     "finish": "پایان",
     "pendantPausedResumesWhenYouFinish": "آویز متوقف است · پس از پایان ادامه می‌یابد",
@@ -12919,6 +12914,12 @@
     "freshUseOnMac": "استفاده از Omi در Mac",
     "freshWhileYouWait": "تا وقتی منتظرید",
     "freshTrialReminder": "پیش از پایان دورهٔ آزمایشی به شما یادآوری می‌کنیم.",
+    "doubleTapAskOmi": "از Omi بپرسید (ضربه تکی غیرفعال)",
+    "summaryEditChanged": "خلاصه تغییر کرده است، بنابراین ویرایش شما ذخیره نشد. برای دیدن متن خود روی خلاصه دو بار ضربه بزنید.",
+    "taskAppNotDefault": "انتخاب شما ذخیره شد، اما {appName} هنوز کارهای شما را دریافت نمی‌کند.",
+    "chooseAList": "Choose a list",
+    "otaUnconfirmed": "{deviceName} پایان به‌روزرسانی را تأیید نکرد. کمی صبر کنید، سپس برای بررسی نسخهٔ آن دوباره امتحان کنید.",
+    "omiStillPaused": "Omi هنوز متوقف است",
     "phoneCallNumberInvalid": "This phone number doesn’t look right. Check it, or add the country code.",
     "planChangedNowMessage": "Your new plan is active now.",
     "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",

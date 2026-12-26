@@ -1685,9 +1685,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get onlyYouCanUse => 'Nur Sie können diese App verwenden';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Kostenpflichtige App';
 
   @override
@@ -3263,10 +3260,6 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Dieses Transkript hat das Limit für Bearbeitungen erreicht. Deine Änderung wurde nicht gespeichert.';
-
-  @override
-  String get summaryEditChanged =>
-      'Die Zusammenfassung hat sich geändert, daher wurde deine Bearbeitung nicht gespeichert. Tippe doppelt auf die Zusammenfassung, um deinen Text zu sehen.';
 
   @override
   String get failedToSaveCheckConnection => 'Speichern fehlgeschlagen. Bitte Verbindung überprüfen.';
@@ -5664,14 +5657,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Fotomediathek';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Deine Auswahl ist gespeichert, aber $appName erhält deine Aufgaben noch nicht.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Datei auswählen';
@@ -10688,11 +10673,6 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName hat nicht bestätigt, dass das Update abgeschlossen ist. Warte einen Moment und versuche es dann erneut, um die Version zu prüfen.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Dieses Update ist gerade nicht verfügbar. Versuche es später erneut.';
 
   @override
@@ -11167,9 +11147,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi ist noch pausiert';
 
   @override
   String get resume => 'Fortsetzen';
@@ -18403,6 +18380,32 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Wir erinnern dich, bevor deine Testphase endet.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi fragen (einzelnes Tippen deaktiviert)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Die Zusammenfassung hat sich geändert, daher wurde deine Bearbeitung nicht gespeichert. Tippe doppelt auf die Zusammenfassung, um deinen Text zu sehen.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Deine Auswahl ist gespeichert, aber $appName erhält deine Aufgaben noch nicht.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName hat nicht bestätigt, dass das Update abgeschlossen ist. Warte einen Moment und versuche es dann erneut, um die Version zu prüfen.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi ist noch pausiert';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

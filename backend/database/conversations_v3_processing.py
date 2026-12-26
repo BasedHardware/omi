@@ -26,6 +26,7 @@ from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
+    conversation_tombstoned,
     require_active_account,
     require_conversation_not_tombstoned,
 )
@@ -1109,7 +1110,7 @@ def refund_processing_attempt(uid, row, token, *, firestore_client=None):
 
 
 def begin_processing(uid, row, token, *, force=False, backfill_prior=None, firestore_client=None):
-    """Claim one processing pass: True when it began, TERMINAL when the row is already exhausted.
+    """Claim one processing pass: True when it began, TERMINAL when the row is exhausted or marked deleted.
 
     False means the row cannot be processed right now (missing, deleted or locked). The budget
     counts consecutive attempts on one content fingerprint: `settle_processing` clears it on
@@ -1136,6 +1137,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
             return False
+        if conversation_tombstoned(tx, client, uid, row['id']):
+            tx.update(ref, {'v3_process_pending': False, 'tile_state': 'done', 'summary_retryable': False})
+            return 'terminal'
         # A queued worker may have read before repair or before a user explicitly retried.
         if bool(current.get('v3_quiet_repair')) != bool(row.get('v3_quiet_repair')):
             return False

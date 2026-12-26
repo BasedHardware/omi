@@ -1668,9 +1668,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onlyYouCanUse => 'Tik jūs galite naudoti šią programėlę';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Mokama programėlė';
 
   @override
@@ -3235,10 +3232,6 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Pasiektas šios transkripcijos redagavimų limitas. Jūsų pakeitimas neišsaugotas.';
-
-  @override
-  String get summaryEditChanged =>
-      'Santrauka pasikeitė, todėl jūsų pakeitimas neišsaugotas. Dukart bakstelėkite santrauką, kad pamatytumėte savo tekstą.';
 
   @override
   String get failedToSaveCheckConnection => 'Nepavyko išsaugoti. Patikrinkite savo ryšį.';
@@ -5620,14 +5613,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Nuotraukų biblioteka';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Jūsų pasirinkimas išsaugotas, bet $appName dar negauna jūsų užduočių.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Pasirinkti failą';
@@ -10618,11 +10603,6 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName nepatvirtino, kad naujinimas baigtas. Šiek tiek palaukite, tada bandykite dar kartą, kad patikrintumėte versiją.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Šis atnaujinimas dabar nepasiekiamas. Bandykite vėliau.';
 
   @override
@@ -11095,9 +11075,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi vis dar pristabdytas';
 
   @override
   String get resume => 'Tęsti';
@@ -18278,6 +18255,32 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Priminsime prieš baigiantis bandomajam laikotarpiui.';
+
+  @override
+  String get doubleTapAskOmi => 'Klausti Omi (vienas bakstelėjimas išjungtas)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Santrauka pasikeitė, todėl jūsų pakeitimas neišsaugotas. Dukart bakstelėkite santrauką, kad pamatytumėte savo tekstą.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Jūsų pasirinkimas išsaugotas, bet $appName dar negauna jūsų užduočių.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nepatvirtino, kad naujinimas baigtas. Šiek tiek palaukite, tada bandykite dar kartą, kad patikrintumėte versiją.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi vis dar pristabdytas';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

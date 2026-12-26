@@ -3297,12 +3297,6 @@ abstract class AppLocalizations {
   /// **'Only you can use this app'**
   String get onlyYouCanUse;
 
-  /// Shown with a small lock under a memory that is returned to its owner and to nobody else.
-  ///
-  /// In en, this message translates to:
-  /// **'Only you can see this'**
-  String get memoryOnlyYouCanSee;
-
   /// No description provided for @paidApp.
   ///
   /// In en, this message translates to:
@@ -6278,12 +6272,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This transcript has reached its edit limit. Your change was not saved.'**
   String get transcriptEditLimitReached;
-
-  /// Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary.
-  ///
-  /// In en, this message translates to:
-  /// **'The summary changed, so your edit wasn\'t saved. Double-tap the summary to see your text.'**
-  String get summaryEditChanged;
 
   /// Error message when saving memory fails
   ///
@@ -10688,18 +10676,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Photo Library'**
   String get photoLibrary;
-
-  /// Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.
-  ///
-  /// In en, this message translates to:
-  /// **'Your choice is saved, but {appName} isn\'t getting your tasks yet.'**
-  String taskAppNotDefault(String appName);
-
-  /// Button on a connected task app that cannot receive tasks until the person picks where they go
-  ///
-  /// In en, this message translates to:
-  /// **'Choose a list'**
-  String get chooseAList;
 
   /// Action sheet option to choose a file
   ///
@@ -19413,12 +19389,6 @@ abstract class AppLocalizations {
   /// **'Couldn\'t connect to {deviceName}. Keep it on and nearby, then try again.'**
   String otaConnectFailed(String deviceName);
 
-  /// OmiGlass OTA went silent near the end; Try Again reads its state and firmware version
-  ///
-  /// In en, this message translates to:
-  /// **'{deviceName} didn\'t confirm that the update finished. Wait a moment, then try again to check its version.'**
-  String otaUnconfirmed(Object deviceName);
-
   /// OmiGlass OTA has no download URL
   ///
   /// In en, this message translates to:
@@ -20210,12 +20180,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{status} · {source}'**
   String captureStatusWithSource(String status, String source);
-
-  /// Title of the one phone notification sent when a connected pendant has been paused for 12 hours.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi is still paused'**
-  String get omiStillPaused;
 
   /// Button that resumes a paused recording.
   ///
@@ -31862,6 +31826,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'We\'ll remind you before your trial ends.'**
   String get freshTrialReminder;
+
+  /// Double tap action in device settings and setup summary. Double tapping starts or stops a voice question and single taps are disabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Ask Omi (single tap off)'**
+  String get doubleTapAskOmi;
+
+  /// Shown with a small lock under a memory that is returned to its owner and to nobody else.
+  ///
+  /// In en, this message translates to:
+  /// **'Only you can see this'**
+  String get memoryOnlyYouCanSee;
+
+  /// Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary.
+  ///
+  /// In en, this message translates to:
+  /// **'The summary changed, so your edit wasn\'t saved. Double-tap the summary to see your text.'**
+  String get summaryEditChanged;
+
+  /// Error after choosing the list or workspace for a task app (ClickUp, Asana): the choice was saved, but making the app the one that receives tasks failed. Shown with a Try Again button.
+  ///
+  /// In en, this message translates to:
+  /// **'Your choice is saved, but {appName} isn\'t getting your tasks yet.'**
+  String taskAppNotDefault(String appName);
+
+  /// Button on a connected task app that cannot receive tasks until the person picks where they go
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a list'**
+  String get chooseAList;
+
+  /// OmiGlass OTA went silent near the end; Try Again reads its state and firmware version
+  ///
+  /// In en, this message translates to:
+  /// **'{deviceName} didn\'t confirm that the update finished. Wait a moment, then try again to check its version.'**
+  String otaUnconfirmed(Object deviceName);
+
+  /// Title of the one phone notification sent when a connected pendant has been paused for 12 hours.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is still paused'**
+  String get omiStillPaused;
 
   /// Error on the phone calls page when the number the person picked or typed cannot be a real phone number, so no call is placed.
   ///

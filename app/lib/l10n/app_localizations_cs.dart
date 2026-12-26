@@ -1671,9 +1671,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get onlyYouCanUse => 'Pouze vy můžete používat tuto aplikaci';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Placená aplikace';
 
   @override
@@ -3238,10 +3235,6 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get transcriptEditLimitReached => 'Tento přepis dosáhl limitu úprav. Vaše změna nebyla uložena.';
-
-  @override
-  String get summaryEditChanged =>
-      'Souhrn se změnil, takže vaše úprava nebyla uložena. Dvojitým klepnutím na souhrn zobrazíte svůj text.';
 
   @override
   String get failedToSaveCheckConnection => 'Uložení se nezdařilo. Zkontrolujte připojení.';
@@ -5613,14 +5606,6 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Knihovna fotek';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Vaše volba je uložená, ale $appName zatím nedostává vaše úkoly.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Vybrat soubor';
@@ -10603,11 +10588,6 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName nepotvrdil dokončení aktualizace. Chvíli počkejte a pak to zkuste znovu, abyste ověřili verzi.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Tato aktualizace teď není k dispozici. Zkuste to později.';
 
   @override
@@ -11077,9 +11057,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi je stále pozastaven';
 
   @override
   String get resume => 'Pokračovat';
@@ -18241,6 +18218,32 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Než zkušební období skončí, připomeneme vám to.';
+
+  @override
+  String get doubleTapAskOmi => 'Zeptat se Omi (jedno klepnutí vypnuto)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Souhrn se změnil, takže vaše úprava nebyla uložena. Dvojitým klepnutím na souhrn zobrazíte svůj text.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Vaše volba je uložená, ale $appName zatím nedostává vaše úkoly.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nepotvrdil dokončení aktualizace. Chvíli počkejte a pak to zkuste znovu, abyste ověřili verzi.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi je stále pozastaven';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

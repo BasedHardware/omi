@@ -1682,9 +1682,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onlyYouCanUse => 'Csak te használhatod ezt az alkalmazást';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Fizetős alkalmazás';
 
   @override
@@ -3258,10 +3255,6 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Ez az átirat elérte a szerkesztési korlátot. A módosításod nem lett mentve.';
-
-  @override
-  String get summaryEditChanged =>
-      'Az összefoglaló megváltozott, ezért a módosításod nem lett mentve. Koppints duplán az összefoglalóra a szöveged megtekintéséhez.';
 
   @override
   String get failedToSaveCheckConnection => 'Sikertelen mentés. Ellenőrizd a kapcsolatot.';
@@ -5652,14 +5645,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Fotótár';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'A választásod mentve, de a(z) $appName még nem kapja meg a feladataidat.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Fájl kiválasztása';
@@ -10644,11 +10629,6 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return 'A(z) $deviceName nem erősítette meg, hogy a frissítés befejeződött. Várj egy kicsit, majd próbáld újra a verzió ellenőrzéséhez.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Ez a frissítés most nem érhető el. Próbáld újra később.';
 
   @override
@@ -11121,9 +11101,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Az Omi még mindig szünetel';
 
   @override
   String get resume => 'Folytatás';
@@ -18317,6 +18294,32 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Emlékeztetünk, mielőtt lejár a próbaidőszakod.';
+
+  @override
+  String get doubleTapAskOmi => 'Kérdezd meg Omit (egyszeri koppintás kikapcsolva)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Az összefoglaló megváltozott, ezért a módosításod nem lett mentve. Koppints duplán az összefoglalóra a szöveged megtekintéséhez.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'A választásod mentve, de a(z) $appName még nem kapja meg a feladataidat.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'A(z) $deviceName nem erősítette meg, hogy a frissítés befejeződött. Várj egy kicsit, majd próbáld újra a verzió ellenőrzéséhez.';
+  }
+
+  @override
+  String get omiStillPaused => 'Az Omi még mindig szünetel';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

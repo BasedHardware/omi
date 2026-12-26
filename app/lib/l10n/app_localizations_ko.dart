@@ -1651,9 +1651,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get onlyYouCanUse => '본인만 이 앱을 사용할 수 있습니다';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => '유료 앱';
 
   @override
@@ -3187,9 +3184,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get transcriptEditLimitReached => '이 텍스트의 편집 한도에 도달했습니다. 변경 사항이 저장되지 않았습니다.';
-
-  @override
-  String get summaryEditChanged => '요약이 변경되어 수정 내용이 저장되지 않았습니다. 요약을 두 번 탭하면 작성한 텍스트를 볼 수 있습니다.';
 
   @override
   String get failedToSaveCheckConnection => '저장 실패. 연결을 확인하세요.';
@@ -5533,14 +5527,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get photoLibrary => '사진 라이브러리';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return '선택 사항이 저장되었지만 $appName에서 아직 작업을 받지 못하고 있습니다.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => '파일 선택';
@@ -10438,11 +10424,6 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName에서 업데이트 완료를 확인해 주지 않았습니다. 잠시 기다린 후 다시 시도하여 버전을 확인하세요.';
-  }
-
-  @override
   String get otaUpdateUnavailable => '이 업데이트는 지금 사용할 수 없습니다. 나중에 다시 시도하세요.';
 
   @override
@@ -10907,9 +10888,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi가 아직 일시정지 상태예요';
 
   @override
   String get resume => '재개';
@@ -17982,6 +17960,31 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get freshTrialReminder => '체험 기간이 끝나기 전에 알려드릴게요.';
+
+  @override
+  String get doubleTapAskOmi => 'Omi에게 질문 (한 번 탭 비활성화)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged => '요약이 변경되어 수정 내용이 저장되지 않았습니다. 요약을 두 번 탭하면 작성한 텍스트를 볼 수 있습니다.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return '선택 사항이 저장되었지만 $appName에서 아직 작업을 받지 못하고 있습니다.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName에서 업데이트 완료를 확인해 주지 않았습니다. 잠시 기다린 후 다시 시도하여 버전을 확인하세요.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi가 아직 일시정지 상태예요';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

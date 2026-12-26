@@ -1675,9 +1675,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String get onlyYouCanUse => 'Hanya anda boleh menggunakan aplikasi ini';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Aplikasi berbayar';
 
   @override
@@ -3244,10 +3241,6 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get transcriptEditLimitReached => 'Transkrip ini telah mencapai had suntingan. Perubahan anda tidak disimpan.';
-
-  @override
-  String get summaryEditChanged =>
-      'Ringkasan telah berubah, jadi suntingan anda tidak disimpan. Ketik dua kali ringkasan untuk melihat teks anda.';
 
   @override
   String get failedToSaveCheckConnection => 'Gagal menyimpan. Sila periksa sambungan anda.';
@@ -5636,14 +5629,6 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Pustaka Foto';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Pilihan anda disimpan, tetapi $appName belum menerima tugasan anda.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Pilih Fail';
@@ -10621,11 +10606,6 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName belum mengesahkan bahawa kemas kini selesai. Tunggu sebentar, kemudian cuba lagi untuk menyemak versinya.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Kemas kini ini tidak tersedia sekarang. Cuba lagi nanti.';
 
   @override
@@ -11097,9 +11077,6 @@ class AppLocalizationsMs extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi masih dijeda';
 
   @override
   String get resume => 'Sambung';
@@ -18295,6 +18272,32 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Kami akan mengingatkan anda sebelum percubaan anda tamat.';
+
+  @override
+  String get doubleTapAskOmi => 'Tanya Omi (ketukan tunggal dimatikan)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Ringkasan telah berubah, jadi suntingan anda tidak disimpan. Ketik dua kali ringkasan untuk melihat teks anda.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Pilihan anda disimpan, tetapi $appName belum menerima tugasan anda.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName belum mengesahkan bahawa kemas kini selesai. Tunggu sebentar, kemudian cuba lagi untuk menyemak versinya.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi masih dijeda';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

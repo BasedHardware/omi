@@ -1679,9 +1679,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get onlyYouCanUse => 'Ikaw lang ang maaaring gumamit ng app na ito';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Paid app';
 
   @override
@@ -3263,10 +3260,6 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get transcriptEditLimitReached =>
       'Naabot na ng transcript na ito ang limitasyon sa pag-edit. Hindi na-save ang iyong pagbabago.';
-
-  @override
-  String get summaryEditChanged =>
-      'Nagbago ang buod, kaya hindi na-save ang iyong pag-edit. I-double tap ang buod para makita ang iyong teksto.';
 
   @override
   String get failedToSaveCheckConnection => 'Nabigong mag-save. Pakisuri ang iyong koneksyon.';
@@ -5668,14 +5661,6 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Photo Library';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Na-save ang iyong pinili, pero hindi pa natatanggap ng $appName ang iyong mga gawain.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Pumili ng File';
@@ -10691,11 +10676,6 @@ class AppLocalizationsTl extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return 'Hindi kinumpirma ng $deviceName na tapos na ang update. Maghintay sandali, saka subukang muli para tingnan ang bersyon nito.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Hindi available ang update na ito ngayon. Subukang muli mamaya.';
 
   @override
@@ -11172,9 +11152,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Naka-pause pa rin ang Omi';
 
   @override
   String get resume => 'Ituloy';
@@ -18401,6 +18378,32 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Paaalalahanan ka namin bago matapos ang trial mo.';
+
+  @override
+  String get doubleTapAskOmi => 'Magtanong kay Omi (naka-off ang isang tap)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Nagbago ang buod, kaya hindi na-save ang iyong pag-edit. I-double tap ang buod para makita ang iyong teksto.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Na-save ang iyong pinili, pero hindi pa natatanggap ng $appName ang iyong mga gawain.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'Hindi kinumpirma ng $deviceName na tapos na ang update. Maghintay sandali, saka subukang muli para tingnan ang bersyon nito.';
+  }
+
+  @override
+  String get omiStillPaused => 'Naka-pause pa rin ang Omi';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';

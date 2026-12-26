@@ -1679,9 +1679,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get onlyYouCanUse => 'Chỉ bạn mới có thể sử dụng ứng dụng này';
 
   @override
-  String get memoryOnlyYouCanSee => 'Only you can see this';
-
-  @override
   String get paidApp => 'Ứng dụng trả phí';
 
   @override
@@ -3246,10 +3243,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get transcriptEditLimitReached => 'Bản ghi này đã đạt giới hạn chỉnh sửa. Thay đổi của bạn chưa được lưu.';
-
-  @override
-  String get summaryEditChanged =>
-      'Bản tóm tắt đã thay đổi nên chỉnh sửa của bạn chưa được lưu. Nhấn đúp vào bản tóm tắt để xem văn bản của bạn.';
 
   @override
   String get failedToSaveCheckConnection => 'Lưu thất bại. Vui lòng kiểm tra kết nối của bạn.';
@@ -5629,14 +5622,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get photoLibrary => 'Thư viện ảnh';
-
-  @override
-  String taskAppNotDefault(String appName) {
-    return 'Lựa chọn của bạn đã được lưu, nhưng $appName chưa nhận được công việc của bạn.';
-  }
-
-  @override
-  String get chooseAList => 'Choose a list';
 
   @override
   String get chooseFile => 'Chọn tệp';
@@ -10598,11 +10583,6 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName chưa xác nhận rằng bản cập nhật đã hoàn tất. Hãy đợi một lát, rồi thử lại để kiểm tra phiên bản.';
-  }
-
-  @override
   String get otaUpdateUnavailable => 'Bản cập nhật này hiện chưa có. Hãy thử lại sau.';
 
   @override
@@ -11074,9 +11054,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String captureStatusWithSource(String status, String source) {
     return '$status · $source';
   }
-
-  @override
-  String get omiStillPaused => 'Omi vẫn đang tạm dừng';
 
   @override
   String get resume => 'Tiếp tục';
@@ -18246,6 +18223,32 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Chúng tôi sẽ nhắc bạn trước khi thời gian dùng thử kết thúc.';
+
+  @override
+  String get doubleTapAskOmi => 'Hỏi Omi (đã tắt thao tác chạm một lần)';
+
+  @override
+  String get memoryOnlyYouCanSee => 'Only you can see this';
+
+  @override
+  String get summaryEditChanged =>
+      'Bản tóm tắt đã thay đổi nên chỉnh sửa của bạn chưa được lưu. Nhấn đúp vào bản tóm tắt để xem văn bản của bạn.';
+
+  @override
+  String taskAppNotDefault(String appName) {
+    return 'Lựa chọn của bạn đã được lưu, nhưng $appName chưa nhận được công việc của bạn.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName chưa xác nhận rằng bản cập nhật đã hoàn tất. Hãy đợi một lát, rồi thử lại để kiểm tra phiên bản.';
+  }
+
+  @override
+  String get omiStillPaused => 'Omi vẫn đang tạm dừng';
 
   @override
   String get phoneCallNumberInvalid => 'This phone number doesn’t look right. Check it, or add the country code.';
