@@ -1,5 +1,6 @@
 """Exercise the metadata filter and the notification check after generation."""
 
+from collections import Counter
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -14,6 +15,12 @@ CARD = OWNER + '/conversations/card'
 SESSION = 'macos-local-test'
 
 
+class Rows(dict):
+    def __init__(self, data):
+        super().__init__(data)
+        self.reads = []
+
+
 class Reference:
     def __init__(self, rows, path=''):
         self.rows, self.path = rows, path
@@ -25,6 +32,7 @@ class Reference:
 
     def get(self, *, transaction, field_paths=None):
         assert transaction is self.rows
+        self.rows.reads.append(self.path)
         data = deepcopy(self.rows.get(self.path))
         if self.path == CARD:
             assert 'transcript_segments' not in field_paths
@@ -35,10 +43,12 @@ class Reference:
 
 @pytest.fixture
 def rows(monkeypatch):
-    rows = {
-        OWNER: {},
-        CARD: {'status': 'completed', 'external_data': {'from_segments_client_session_id': SESSION}},
-    }
+    rows = Rows(
+        {
+            OWNER: {},
+            CARD: {'status': 'completed', 'external_data': {'from_segments_client_session_id': SESSION}},
+        }
+    )
     monkeypatch.setattr(source, 'get_data_plane_firestore_client', lambda: Reference(rows))
     monkeypatch.setattr(source, 'run_in_transaction', lambda client, fn, *args: fn(rows, *args))
     monkeypatch.setattr(source.history_gate, 'hides', lambda uid, row: False)
@@ -114,3 +124,70 @@ def test_notification_rechecks_source_after_generation(rows, monkeypatch):
     )
     assert CARD not in rows
     notify.assert_not_called()
+
+
+def realtime_checks():
+    return Counter(
+        {
+            sample.labels['outcome']: sample.value
+            for metric in source._checks.collect()
+            for sample in metric.samples
+            if sample.name.endswith('_total') and sample.labels['scope'] == 'realtime'
+        }
+    )
+
+
+@pytest.mark.parametrize('first', ['no_row', 'no_status', 'read_failed'])
+@pytest.mark.parametrize('second', ['ready', 'missing', 'blocked'])
+def test_first_live_check_uses_one_fresh_snapshot(rows, monkeypatch, first, second):
+    calls = []
+    real = source.run_in_transaction
+    before = realtime_checks()
+    original = rows.pop(CARD)
+    if first == 'no_status':
+        rows[CARD] = {'recording': True}
+
+    def run(*args):
+        calls.append(1)
+        if len(calls) == 1:
+            if first == 'read_failed':
+                raise TimeoutError
+        else:
+            if second == 'ready':
+                rows[CARD] = dict(original, status='in_progress', recording=True)
+            elif second == 'blocked':
+                rows[OWNER + '/deleted_conversations/card'] = {}
+        return real(*args)
+
+    monkeypatch.setattr(source, 'run_in_transaction', run)
+    assert source.allowed('owner', 'card', SESSION, realtime=True) is (second == 'ready')
+    assert len(calls) == 2
+    expected = {'ready': 'allowed', 'missing': 'no_status' if first == 'no_status' else 'no_row', 'blocked': 'deleted'}
+    assert realtime_checks() - before == Counter([first, expected[second]])
+
+
+@pytest.mark.parametrize(
+    'case,reason', [('marker', 'deleted'), ('hidden', 'hidden'), ('cut', 'hidden'), ('failure', 'read_failed')]
+)
+def test_live_source_reasons_and_bounded_retry(rows, monkeypatch, case, reason):
+    before = realtime_checks()
+    if case == 'marker':
+        del rows[CARD]
+        rows[OWNER + '/deleted_conversations/' + SESSION] = {}
+    elif case == 'hidden':
+        rows[CARD]['home_hidden'] = True
+    elif case == 'cut':
+        rows[CARD].update(recording=True, status='in_progress', deleted_spans=[{'start': 1, 'end': 2}])
+    else:
+        monkeypatch.setattr(source, 'run_in_transaction', MagicMock(side_effect=TimeoutError))
+    assert not source.allowed('owner', 'card', SESSION, realtime=True)
+    assert realtime_checks() - before == {reason: 2 if case == 'failure' else 1}
+
+
+@pytest.mark.parametrize('aliases,reads', [(False, 4), (True, 6)])
+def test_snapshot_read_count(rows, aliases, reads):
+    rows[CARD] = {'status': 'in_progress'}
+    if aliases:
+        rows[CARD].update(id='alias', external_data={'from_segments_client_session_id': SESSION})
+    assert source.allowed('owner', 'card', realtime=True)
+    assert len(rows.reads) == len(set(rows.reads)) == reads

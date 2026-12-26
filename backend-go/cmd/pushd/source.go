@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
@@ -21,32 +22,68 @@ func (o sourceOwner) Err() error     { return o.stopped() }
 func (o sourceOwner) Tenant() string { return o.uid }
 
 // ReadTenant checks the account marker in the same snapshot as the source.
-func liveSource(docs *docstore.Store, clk clock.Clock) devwebhook.SourceCheck {
+func liveSource(docs *docstore.Store, clk clock.Clock, m *metrics) devwebhook.SourceCheck {
 	return func(ctx context.Context, uid string, hook devwebhook.Webhook, id string) bool {
 		if !docstore.StorableID(uid) {
 			return false
 		}
-		allowed := false
-		err := docs.ReadTenant(ctx, sourceOwner{ctx.Err, uid}, func(tx docstore.TenantReadTx) error {
-			allowed = false
-			var owner struct {
-				Deleted bool `firestore:"deleted"`
-			}
-			exists, err := tx.Get(nil, &owner)
-			if err != nil || !exists || owner.Deleted {
+		scope := "realtime"
+		if hook == devwebhook.AudioBytes {
+			scope = "account"
+		}
+		return checkSource(ctx, clk, m, scope, func() (string, error) {
+			result := "hidden"
+			err := docs.ReadTenant(ctx, sourceOwner{ctx.Err, uid}, func(tx docstore.TenantReadTx) error {
+				result = "hidden"
+				var owner struct {
+					Deleted bool `firestore:"deleted"`
+				}
+				exists, err := tx.Get(nil, &owner)
+				switch {
+				case err != nil:
+					return err
+				case !exists:
+					result = "no_row"
+				case owner.Deleted:
+					result = "deleted"
+				case hook == devwebhook.AudioBytes:
+					result = "allowed"
+				case hook == devwebhook.RealtimeTranscript && docstore.StorableID(id):
+					result, err = recordingState(tx, id, clk.Now())
+				case id == "":
+					result = "no_row"
+				}
 				return err
-			}
-			if hook == devwebhook.AudioBytes {
-				allowed = true
-				return nil
-			}
-			if hook != devwebhook.RealtimeTranscript || !docstore.StorableID(id) {
-				return nil
-			}
-			allowed, err = recordingVisible(tx, id, clk.Now())
-			return err
+			})
+			return result, err
 		})
-		return err == nil && allowed
+	}
+}
+
+func checkSource(ctx context.Context, clk clock.Clock, m *metrics, scope string, read func() (string, error)) bool {
+	start := clk.Now()
+	defer func() { m.sourceSeconds.WithLabelValues(scope).Observe(clk.Now().Sub(start).Seconds()) }()
+	for attempt := 0; ; attempt++ {
+		if ctx.Err() != nil {
+			return false
+		}
+		result, err := read()
+		switch {
+		case errors.Is(err, docstore.ErrOwnerDeleting):
+			result = "deleted"
+		case err != nil:
+			result = "read_failed"
+		}
+		m.sourceChecks.WithLabelValues(scope, result).Inc()
+		pending := scope == "realtime" && (result == "no_row" || result == "no_status")
+		if attempt != 0 || (!pending && result != "read_failed") {
+			return result == "allowed" && ctx.Err() == nil
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-clk.After(50 * time.Millisecond):
+		}
 	}
 }
 
@@ -60,55 +97,70 @@ var sourceFields = []string{
 	"v3_audio_erased", "v3_audio_purge_pending", "deleted_spans",
 }
 
-func recordingVisible(tx docstore.TenantReadTx, id string, now time.Time) (bool, error) {
+func recordingState(tx docstore.TenantReadTx, id string, now time.Time) (string, error) {
 	cards, err := tx.GetMasked("conversations", []string{id}, sourceFields)
-	if err != nil || len(cards) != 1 || !cards[0].Exists {
-		return false, err
+	if err != nil {
+		return "", err
+	}
+	if len(cards) != 1 {
+		return "", errors.New("unexpected source count")
 	}
 	row := cards[0].Fields
+	if session.Truthy(row["deleted"]) {
+		return "deleted", nil
+	}
+	state, err := sourceMarkers(tx, id, row)
+	if err != nil || state != "allowed" {
+		return state, err
+	}
+	if !cards[0].Exists {
+		return "no_row", nil
+	}
 	if status, ok := row["status"].(string); !ok || status == "" {
-		return false, nil
+		return "no_status", nil
 	}
 	visible, err := rowvisible.Visible(row, readmodel.Visibility{IncludeRecordings: true, HideHome: true, Now: now})
 	if err != nil || !visible {
-		return false, err
+		return "hidden", err
 	}
 	for _, key := range []string{"is_locked", "sync_merged_into", "pre_pairing_quarantine_hold", "v3_audio_erased", "v3_audio_purge_pending", "deleted_spans"} {
 		if session.Truthy(row[key]) {
-			return false, nil
+			return "hidden", nil
 		}
 	}
 	hold, ok := row["sync_processing_hold"].(map[string]any)
 	if (!ok && row["sync_processing_hold"] != nil) || session.Truthy(hold["held"]) {
-		return false, nil
+		return "hidden", nil
 	}
-	return sourceMarkersClear(tx, id, row)
+	return "allowed", nil
 }
 
-func sourceMarkersClear(tx docstore.TenantReadTx, id string, row map[string]any) (bool, error) {
+func sourceMarkers(tx docstore.TenantReadTx, id string, row map[string]any) (string, error) {
 	ids := []string{id}
 	if stored, ok := row["id"].(string); ok && docstore.StorableID(stored) {
 		ids = append(ids, stored)
 	}
 	external, ok := row["external_data"].(map[string]any)
 	if !ok && row["external_data"] != nil {
-		return false, nil
+		return "hidden", nil
 	}
 	if v := external["from_segments_client_session_id"]; v != nil {
 		sid, ok := v.(string)
 		if !ok || !docstore.StorableID(sid) {
-			return false, nil
+			return "hidden", nil
 		}
 		ids = append(ids, sid)
 	}
 	markers, err := tx.DeletedConversations(ids)
 	if err != nil {
-		return false, err
+		return "hidden", err
 	}
 	for _, key := range ids {
-		if deleted, checked := markers[key]; !checked || deleted {
-			return false, nil
+		if deleted, checked := markers[key]; !checked {
+			return "", errors.New("incomplete marker result")
+		} else if deleted {
+			return "deleted", nil
 		}
 	}
-	return true, nil
+	return "allowed", nil
 }

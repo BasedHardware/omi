@@ -257,12 +257,17 @@ func (n unsentNotifier) NotifyIfCurrent(ctx context.Context, _ string, _ string,
 }
 
 func openDeveloperWebhooks(ctx context.Context, cfg config, redis *redisx.Client, notify devwebhook.Notifier, m *metrics) (*devwebhook.Webhooks, func() error, error) {
-	docs, err := docstore.Open(ctx, cfg.adapters.firestore)
+	docs, err := docstore.Open(ctx, cfg.adapters.firestore, docstore.Accounting{
+		Enabled: func(context.Context) bool { return true },
+		Read: func(_, kind, _ string, count int) {
+			m.firestoreReads.WithLabelValues("source_" + kind).Add(float64(count))
+		},
+	})
 	if err != nil {
 		return nil, nil, err
 	}
 	clk := clock.System{}
-	hooks, err := devwebhook.New(redis, clk, notify, webhookObserver{m: m}, devwebhook.Config{Source: liveSource(docs, clk)})
+	hooks, err := devwebhook.New(redis, clk, notify, webhookObserver{m: m}, devwebhook.Config{Source: liveSource(docs, clk, m)})
 	if err != nil {
 		return nil, nil, errors.Join(err, docs.Close())
 	}

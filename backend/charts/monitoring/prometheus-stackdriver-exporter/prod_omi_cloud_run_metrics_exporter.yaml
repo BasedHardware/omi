@@ -59,6 +59,7 @@ stackdriver:
       - 'prometheus.googleapis.com/omi_client_journey_accepted_total/'
       - 'prometheus.googleapis.com/omi_client_journey_duration_seconds/'
       - 'prometheus.googleapis.com/omi_client_journey_terminal_total/'
+      - 'prometheus.googleapis.com/omi_client_journey_source_'
       - 'prometheus.googleapis.com/omi_client_telemetry_rejected_total/'
       - 'prometheus.googleapis.com/omi_conversation_summary_vector_upserts_total/'
       - 'prometheus.googleapis.com/omi_firestore_documents_per_operation/'

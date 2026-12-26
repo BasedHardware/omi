@@ -179,7 +179,23 @@ def test_dev_webhook_failure_fallback_only_reports_disable_transition(monkeypatc
 
 @pytest.mark.parametrize(
     'change',
-    ['visible', 'recording', 'session', 'card', 'account', 'slot', 'pending', 'retry', 'reply', 'reject', 'transport'],
+    [
+        'visible',
+        'recording',
+        'first_read',
+        'delayed',
+        'no_status',
+        'partial',
+        'session',
+        'card',
+        'account',
+        'slot',
+        'pending',
+        'retry',
+        'reply',
+        'reject',
+        'transport',
+    ],
 )
 def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake_redis, monkeypatch, change):
     from unittest.mock import AsyncMock, MagicMock
@@ -196,12 +212,24 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
     marker = fake_firestore.collection('account_deletions').document('123')
     if change == 'recording':
         card.update({'recording': True, 'status': 'in_progress'})
+    if change == 'partial':
+        card.update({'recording': True, 'status': 'in_progress', 'deleted_spans': [{'start': 4, 'end': 5}]})
+    first = True
     # fake-firestore filters only top-level fields. The only nested value
     # on this synthetic card is the session ID requested by the reader.
     get = type(card).get
 
     def read(ref, field_paths=None, **kwargs):
+        nonlocal first
         if field_paths and 'external_data.from_segments_client_session_id' in field_paths:
+            if first:
+                first = False
+                if change == 'first_read':
+                    raise TimeoutError
+                if change == 'delayed':
+                    return get(owner.collection('conversations').document('not-yet'), **kwargs)
+                if change == 'no_status':
+                    return get(ref, field_paths=['external_data'], **kwargs)
             field_paths = [*field_paths, 'external_data']
         return get(ref, field_paths=field_paths, **kwargs)
 
@@ -272,7 +300,7 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
             if change == 'account':
                 owner.delete()
             outcome = await pending
-            if change not in ('session', 'card', 'account'):
+            if change not in ('session', 'card', 'account', 'partial'):
                 assert outcome == 'dispatched'
 
     writes = []
@@ -296,7 +324,7 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
     finally:
         marker.delete()
     assert writes == []
-    if change in ('visible', 'recording'):
+    if change in ('visible', 'recording', 'first_read', 'delayed', 'no_status'):
         assert sorted(requests) == ['app.test', 'webhook.test']
     elif change == 'retry':
         assert requests.count('webhook.test') == 1

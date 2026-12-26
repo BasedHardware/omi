@@ -1,6 +1,9 @@
 """Read the current owner and source metadata for one conversation delivery attempt."""
 
 import logging
+import time
+
+from prometheus_client import Counter, Histogram
 
 from database import conversations
 from database._client import get_data_plane_firestore_client, run_in_transaction
@@ -47,40 +50,60 @@ _SOURCE_FIELDS = [
 ]
 
 
-def owner_present_in(transaction, client, uid) -> bool:
+_checks = Counter(
+    'omi_client_journey_source_checks_total',
+    'Fresh delivery checks by result, including retries.',
+    ['scope', 'outcome'],
+)
+_latency = Histogram(
+    'omi_client_journey_source_check_seconds', 'Time to decide one delivery check including retry.', ['scope']
+)
+
+
+def _owner_state(transaction, client, uid):
     try:
         require_active_account(transaction, client, uid)
     except AccountUnavailable:
-        return False
+        return 'deleted'
     owner = client.collection('users').document(uid)
     account = owner.get(transaction=transaction, field_paths=['deleted'])
-    return account.exists and not (account.to_dict() or {}).get('deleted')
+    if not account.exists:
+        return 'no_row'
+    return 'deleted' if (account.to_dict() or {}).get('deleted') else 'allowed'
 
 
-def account_allowed(uid: str) -> bool:
-    try:
-        if not uid or not names_a_document(uid):
-            return False
-        client = get_data_plane_firestore_client()
-        return run_in_transaction(client, owner_present_in, client, uid)
-    except Exception as error:
-        logger.warning('Delivery account unavailable type=%s', type(error).__name__)
-        return False
+def owner_present_in(transaction, client, uid) -> bool:
+    return _owner_state(transaction, client, uid) == 'allowed'
 
 
-def visible_in(transaction, client, uid, conversation_id, session_id, realtime):
-    if not conversation_id or not names_a_document(conversation_id) or not owner_present_in(transaction, client, uid):
-        return False
+def _source_state(transaction, client, uid, conversation_id, session_id, realtime):
+    state = _owner_state(transaction, client, uid)
+    if state != 'allowed':
+        return state
+    if not conversation_id or not names_a_document(conversation_id):
+        return 'hidden'
     owner = client.collection('users').document(uid)
     ref = owner.collection('conversations').document(conversation_id)
     snapshot = ref.get(transaction=transaction, field_paths=_SOURCE_FIELDS)
     row = snapshot.to_dict() or {}
-    if (
-        not snapshot.exists
-        or not row.get('status')
-        or not conversations.is_visible_conversation(row, hide_home=True, include_recordings=realtime)
-    ):
-        return False
+    if row.get('deleted') or deleted_in(transaction, owner, conversation_id, row.get('id')):
+        return 'deleted'
+    session = (row.get('external_data') or {}).get('from_segments_client_session_id')
+    for key in (session, session_id if session_id != session else None):
+        if key is None or key == conversation_id:
+            continue
+        if not isinstance(key, str) or not names_a_document(key):
+            return 'hidden'
+        if deleted_in(transaction, owner, key):
+            return 'deleted'
+    if not snapshot.exists:
+        return 'no_row'
+    if not isinstance(row.get('status'), str) or not row['status']:
+        return 'no_status'
+    if session_id is not None and session != session_id:
+        return 'hidden'
+    if not conversations.is_visible_conversation(row, hide_home=True, include_recordings=realtime):
+        return 'hidden'
     if any(
         row.get(key)
         for key in (
@@ -92,17 +115,40 @@ def visible_in(transaction, client, uid, conversation_id, session_id, realtime):
             'deleted_spans',
         )
     ) or (row.get('sync_processing_hold') or {}).get('held'):
+        return 'hidden'
+    return 'hidden' if history_gate.hides(uid, row) else 'allowed'
+
+
+def visible_in(transaction, client, uid, conversation_id, session_id, realtime):
+    return _source_state(transaction, client, uid, conversation_id, session_id, realtime) == 'allowed'
+
+
+def _check(scope, read, uid, *args, retry_on_error=False):
+    if not uid or not names_a_document(uid):
         return False
-    session = (row.get('external_data') or {}).get('from_segments_client_session_id')
-    if session_id is not None and session != session_id:
-        return False
-    if session is not None and (not isinstance(session, str) or not names_a_document(session)):
-        return False
-    return (
-        not deleted_in(transaction, owner, conversation_id, row.get('id'))
-        and (not session or session == conversation_id or not deleted_in(transaction, owner, session))
-        and not history_gate.hides(uid, row)
-    )
+    with _latency.labels(scope).time():
+        for attempt in range(2):
+            try:
+                client = get_data_plane_firestore_client()
+                state = run_in_transaction(client, read, client, uid, *args)
+            except Exception as error:
+                _checks.labels(scope, 'read_failed').inc()
+                if attempt:
+                    if retry_on_error:
+                        raise ConversationMarkersUnavailable('Delivery source unavailable') from error
+                    logger.warning('Delivery source unavailable type=%s', type(error).__name__)
+                    return False
+            else:
+                _checks.labels(scope, state).inc()
+                if attempt or scope != 'realtime' or state not in ('no_row', 'no_status'):
+                    return state == 'allowed'
+            # Outside the transaction. Only repeat the read, never the outbound request.
+            time.sleep(0.05)
+    return False
+
+
+def account_allowed(uid: str) -> bool:
+    return _check('account', _owner_state, uid)
 
 
 def allowed(
@@ -112,13 +158,15 @@ def allowed(
     retry_on_error: bool = False,
     realtime: bool = False,
 ) -> bool:
-    if not uid or not names_a_document(uid) or not conversation_id:
+    if not conversation_id:
+        _checks.labels('realtime' if realtime else 'conversation', 'no_row').inc()
         return False
-    try:
-        client = get_data_plane_firestore_client()
-        return run_in_transaction(client, visible_in, client, uid, conversation_id, session_id, realtime)
-    except Exception as error:
-        if retry_on_error:
-            raise ConversationMarkersUnavailable('Delivery source unavailable') from error
-        logger.warning('Conversation delivery source unavailable type=%s', type(error).__name__)
-        return False
+    return _check(
+        'realtime' if realtime else 'conversation',
+        _source_state,
+        uid,
+        conversation_id,
+        session_id,
+        realtime,
+        retry_on_error=retry_on_error,
+    )
