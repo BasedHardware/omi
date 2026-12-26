@@ -179,6 +179,7 @@ func TestTheAnswerOfADeletedRecordingIsRefused(t *testing.T) {
 				f := newHandoverFixture(t)
 				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 				defer cancel()
+				registry := countInferred(t, f.gpu.store)
 				held := f.grantPaid(ctx, answer)
 				if err := errors.Join(f.set(ctx, deletion.bind), deletion.delete(ctx, f, cmp.Or(deletion.id, held.Chunk.SessionID))); err != nil {
 					t.Fatal(err)
@@ -188,6 +189,9 @@ func TestTheAnswerOfADeletedRecordingIsRefused(t *testing.T) {
 					t.Fatalf("the same answer again = %v", err)
 				}
 				f.wantRefused(ctx, nil)
+				if got := inferredRefusals(t, registry); (got == string(answer.route)+" paid=true 1") != (how == "found by a publication") {
+					t.Fatalf("refusals of an inferred deletion: %q", got)
+				}
 				if !deletion.kept {
 					f.cleaned(ctx)
 				}

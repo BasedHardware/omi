@@ -87,6 +87,31 @@ Four places go back, each for a stated reason:
   without the attempt, so a cleanup can't use up the chunk's last one. The owner's own Process choice
   (`ProcessHeld`) does not take it yet.
 
+## A deletion nobody asked for
+
+A publication that does not find its card marks the recording deleted and queues a cleanup with `inferred=true`. The
+notice of a real deletion can be late, so the mark counts at once: answers are refused without their text, waiting pieces
+end as `failed` and new audio is refused. The cleanup then reads the card (`verify` in workerd). When the card is alive it
+erases nothing and waits with `restore`. No code ever clears the mark, because a notice could still be on its way.
+
+- **Seen by**: `omi_session_inferred_deletion_refusals_total{route,paid}` counts every piece that was closed while nothing
+  but a missing card spoke for the deletion. `paid="true"` is a reply that we paid for and threw away. The alert
+  `omi-go-session-inferred-deletion` fires on the first one, and while a card waits with `restore`. A deletion whose notice
+  comes late counts too, so a count alone does not prove a wrong mark. `restore` does.
+- **Returned by**: `inferred_deletion_return.sql`, by hand, for one card, with an approval of its own. It refuses unless the
+  cleanup read the card alive within the last hour, and when a notice, cloud sync off, an account deletion, a retention
+  block or a handback to Python covers the recording. A legal hold does not stop it, as it erases nothing.
+- **Money**: a closed piece was never counted for its owner. It is counted once, when it completes after the return, and
+  the return takes the month's reserved seconds again only if they had been given back. We pay a second time for a reply
+  that was thrown away.
+- **Limits**: a piece comes back only while its staged audio exists, which the bucket deletes by age. A piece that failed
+  for good while the mark was there gets new attempts. Journal and held-backfill audio stays closed and has its own
+  handback. A phone that was refused keeps its file and does not send it again on its own. A mark without a card id has no
+  cleanup row, so this file refuses it. After the return, a publication that again does not find the card marks it again.
+
+The tests are in `session_inferred_return_test.go` in workerd. They run the operator's file itself, and compare a returned
+recording with one that was never marked: the same words, usage and reserved seconds.
+
 ## Playable audio
 
 A session owes a save of its playable audio while `sessions.audio_retry_at` is set. Publishing a piece without saved
