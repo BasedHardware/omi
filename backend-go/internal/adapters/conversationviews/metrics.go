@@ -17,7 +17,11 @@ type ReadMetrics struct {
 	deferredTotal  *prometheus.CounterVec
 	truncatedTotal *prometheus.CounterVec
 	homeFaultTotal *prometheus.CounterVec
+	forwardedTotal *prometheus.CounterVec
 }
+
+// forwardedReasons are the refusals of a plain detail read that Python answers instead.
+func forwardedReasons() []string { return []string{reasonEnrichmentOwed, reasonPairingUnknown} }
 
 // deferredReason reports the refusals a URL-map rule can keep off Go, by route: offset > 0
 // (pagefill's unsupported_shape), the phone app's first Home page (X-App-Platform ios or
@@ -73,8 +77,12 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 			Name: "omi_apid_conversation_home_fault_total",
 			Help: "Home negotiation reads that degraded to Python's fallback (a failed marker or cohort read, an unknown holdout admitted), by fault.",
 		}, []string{"fault"}),
+		forwardedTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "omi_apid_conversation_detail_fallback_total",
+			Help: "Admitted plain detail reads handed to Python, by reason.",
+		}, []string{"reason"}),
 	}
-	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal} {
+	for _, c := range []prometheus.Collector{m.refusedTotal, m.deferredTotal, m.truncatedTotal, m.homeFaultTotal, m.forwardedTotal} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -86,6 +94,9 @@ func NewReadMetrics(reg prometheus.Registerer) (*ReadMetrics, error) {
 	}
 	for _, fault := range []homemode.Fault{homemode.FaultMarkerRead, homemode.FaultCohortRead, homemode.FaultCohortMalformed, homemode.FaultHoldoutUnknown} {
 		m.homeFaultTotal.WithLabelValues(string(fault))
+	}
+	for _, reason := range forwardedReasons() {
+		m.forwardedTotal.WithLabelValues(reason)
 	}
 	return m, nil
 }
@@ -101,6 +112,12 @@ func (m *ReadMetrics) counter(route, reason string) *prometheus.CounterVec {
 func (m *ReadMetrics) refused(route string, r refusal) {
 	if m != nil {
 		m.counter(route, r.reason).WithLabelValues(route, r.reason).Inc()
+	}
+}
+
+func (m *ReadMetrics) forwarded(r refusal) {
+	if m != nil {
+		m.forwardedTotal.WithLabelValues(r.reason).Inc()
 	}
 }
 

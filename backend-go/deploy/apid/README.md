@@ -607,7 +607,8 @@ paid-lock repair and the deferred enrichment lease. Require sampled zero refusal
 both `detail paid_lock_heal` and `detail enrichment_owed`. Missing or positive
 counts hold D1.
 
-For a bare GET only, once a gated, read-only snapshot finds enrichment due, apid
+For a bare GET only, once a gated, read-only snapshot finds enrichment due or an
+account only Firebase Auth can date (`pairing_unknown`), apid
 forwards once to the pinned HTTPS API host with the fallback header. Python checks
 the original credential and deletion state again, reads the current row and owns
 all writes. This costs a second read path on those requests. The header grants

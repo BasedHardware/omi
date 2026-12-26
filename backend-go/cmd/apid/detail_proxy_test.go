@@ -28,12 +28,12 @@ func (g *detailGate) Status(context.Context, string) (apix.Marker, error) {
 	return apix.Marker{Exists: g.deleting, Status: "deleting"}, nil
 }
 
-func detailProxyForTest(t *testing.T, reg *prometheus.Registry, send uploadTransport) http.Handler {
+func detailProxyForTest(t *testing.T, send uploadTransport) http.Handler {
 	t.Helper()
 	cfg := apix.Config{}
 	opt := options{mode: ModeRoutes, names: []string{"conversations"}}
 	prod := docstore.Config{Project: "based-hardware", Database: "omi-uc1"}
-	if err := configureDetailProxy(&cfg, opt, prod, reg, send); err != nil || cfg.DetailFallback == nil {
+	if err := configureDetailProxy(&cfg, opt, prod, send); err != nil || cfg.DetailFallback == nil {
 		t.Fatalf("configure: %v", err)
 	}
 	return cfg.DetailFallback
@@ -68,7 +68,32 @@ func detailUnit(t *testing.T) (apix.Unit, *prometheus.Registry) {
 			t.Fatal(err)
 		}
 	}
+	undated := map[string]any{"id": "undated", "source": "omi", "created_at": now, "started_at": now, "finished_at": now.Add(time.Minute), "structured": map[string]any{"title": "fixture"}, "status": "completed", "discarded": false, "capture_time_trust": "untrusted"}
+	if _, err := fs.Raw.Doc("users/"+detailOwner+"/conversations/undated").Set(t.Context(), undated); err != nil {
+		t.Fatal(err)
+	}
 	return u, reg
+}
+
+// Only Firebase Auth dates this account, and only Python asks it: the plain read is Python's
+// answer, a 404 included, and the status poll stays a refusal the phone retries.
+func TestDetailFallbackUndatedAccount(t *testing.T) {
+	u, reg := detailUnit(t)
+	deps := apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}
+	auth := apitest.Bearer(detailOwner)
+	for _, code := range []int{200, 404} {
+		deps.DetailFallback = detailProxyForTest(t, func(r *http.Request) (*http.Response, error) {
+			return incumbentReply(code, r.URL.Path), nil
+		})
+		h := apitest.Open(t, u, deps).Handler()
+		if got := readDetail(h, "undated", auth, nil); got.Code != code || got.Body.String() != "/v1/conversations/undated" {
+			t.Errorf("plain read: got %d %s, want Python's %d", got.Code, got.Body, code)
+		}
+		if got := readDetail(h, "undated?status_poll=1", auth, nil); got.Code != 503 {
+			t.Errorf("status poll: got %d want 503", got.Code)
+		}
+	}
+	checkDetailMetrics(t, reg, "pairing_unknown", 2)
 }
 
 func TestDetailFallbackBurst(t *testing.T) {
@@ -82,7 +107,7 @@ func TestDetailFallbackBurst(t *testing.T) {
 		}
 	}
 	var sent atomic.Int32
-	deps.DetailFallback = detailProxyForTest(t, reg, func(r *http.Request) (*http.Response, error) {
+	deps.DetailFallback = detailProxyForTest(t, func(r *http.Request) (*http.Response, error) {
 		sent.Add(1)
 		if r.URL.Scheme != "https" || r.URL.Host != "api.omi.me" || r.Host != r.URL.Host || r.Method != http.MethodGet || r.URL.RawQuery != "" || r.Header.Get("Authorization") != auth || r.Header.Get(conversations.DetailFallbackHeader) != "1" || r.Header.Get("X-Omi-Recording-Detail") != "" {
 			t.Error("unexpected handoff")
@@ -117,10 +142,10 @@ func TestDetailFallbackBurst(t *testing.T) {
 	if sent.Load() != 4 {
 		t.Fatalf("sent %d", sent.Load())
 	}
-	checkDetailMetrics(t, reg)
+	checkDetailMetrics(t, reg, "enrichment_owed", 4)
 }
 
-func checkDetailMetrics(t *testing.T, reg *prometheus.Registry) {
+func checkDetailMetrics(t *testing.T, reg *prometheus.Registry, reason string, want float64) {
 	t.Helper()
 	all, err := reg.Gather()
 	if err != nil {
@@ -133,9 +158,9 @@ func checkDetailMetrics(t *testing.T, reg *prometheus.Registry) {
 		}
 		for _, m := range family.GetMetric() {
 			for _, l := range m.GetLabel() {
-				if l.GetName() == "reason" && l.GetValue() == "enrichment_owed" {
+				if l.GetName() == "reason" && l.GetValue() == reason {
 					checked++
-					if m.GetCounter().GetValue() != 4 {
+					if m.GetCounter().GetValue() != want {
 						t.Errorf("%s: %v", family.GetName(), m.GetCounter().GetValue())
 					}
 				}
@@ -148,10 +173,10 @@ func checkDetailMetrics(t *testing.T, reg *prometheus.Registry) {
 }
 
 func TestDetailFallbackFences(t *testing.T) {
-	u, reg := detailUnit(t)
+	u, _ := detailUnit(t)
 	gate := &detailGate{}
 	sent := 0
-	proxy := detailProxyForTest(t, reg, func(_ *http.Request) (*http.Response, error) {
+	proxy := detailProxyForTest(t, func(_ *http.Request) (*http.Response, error) {
 		sent++
 		return incumbentReply(403, "Python deletion gate"), nil
 	})
@@ -198,7 +223,7 @@ func TestDetailFallbackFences(t *testing.T) {
 func TestDetailFallbackNoReplay(t *testing.T) {
 	for _, code := range []int{0, 307, 503} {
 		sent := 0
-		h := detailProxyForTest(t, prometheus.NewRegistry(), func(_ *http.Request) (*http.Response, error) {
+		h := detailProxyForTest(t, func(_ *http.Request) (*http.Response, error) {
 			sent++
 			if code == 0 {
 				return nil, errors.New("failed connection")
@@ -220,7 +245,7 @@ func TestDetailFallbackProductionOnly(t *testing.T) {
 	} {
 		cfg := apix.Config{}
 		opt := options{mode: ModeRoutes, names: []string{"conversations"}}
-		if err := configureDetailProxy(&cfg, opt, primary, prometheus.NewRegistry(), nil); err != nil || cfg.DetailFallback != nil {
+		if err := configureDetailProxy(&cfg, opt, primary, nil); err != nil || cfg.DetailFallback != nil {
 			t.Fatal("production proxy outside its configured plane")
 		}
 	}
