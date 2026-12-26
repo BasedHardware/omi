@@ -28,6 +28,7 @@ from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa
 pytestmark = pytest.mark.usefixtures('subscription_locks')
 
 PRO_MONTH = 'price_unlimited_v2_month_fixture'
+OLD_PRO_MONTH = 'price_1TuIa81F8wnoWYvw0iX0j5M8'  # recognized, no longer the configured monthly price
 PRO_YEAR = 'price_unlimited_v2_year_fixture'
 PLUS_MONTH = 'price_plus_month_fixture'
 PLUS_YEAR = 'price_plus_year_fixture'
@@ -65,6 +66,7 @@ def _build_env(
     period_end = now + 25 * 86400
     prices = {
         PRO_MONTH: _price(PRO_MONTH, 2999, 'month', 'prod_unlimited_v2'),
+        OLD_PRO_MONTH: _price(OLD_PRO_MONTH, 1999, 'month', 'prod_unlimited_v2'),
         PRO_YEAR: _price(PRO_YEAR, 26991, 'year', 'prod_unlimited_v2'),
         PLUS_MONTH: _price(PLUS_MONTH, 1999, 'month', 'prod_plus'),
         PLUS_YEAR: _price(PLUS_YEAR, 19999, 'year', 'prod_plus'),
@@ -199,6 +201,57 @@ def test_monthly_with_active_prepaid_year_discount_preserves_discount_on_both_ph
     assert phases[1]['discounts'] == [{'discount': 'di_prepaid_year'}]
     assert phases[0]['items'] == [{'price': PRO_MONTH, 'quantity': 1}]
     assert phases[1]['items'] == [{'price': PRO_YEAR}]
+
+
+@pytest.mark.parametrize('current,target', [(PRO_MONTH, PRO_YEAR), (PRO_YEAR, PRO_MONTH)])
+def test_scheduled_interval_change_is_invoiced_at_the_switch(monkeypatch, current, target):
+    env = _build_env(monkeypatch, current_price_id=current)
+
+    response = env.client.post('/v1/payments/upgrade-subscription', json={'price_id': target})
+
+    assert response.status_code == 200, response.text
+    phases = env.schedule_modify.call_args.kwargs['phases']
+    # Only the new phase restarts billing: the period already paid for must not be invoiced again.
+    assert 'billing_cycle_anchor' not in phases[0]
+    assert phases[0]['end_date'] == env.period_end
+    assert phases[1]['billing_cycle_anchor'] == 'phase_start'
+
+
+def test_moving_to_the_current_price_at_the_same_interval_stays_a_normal_renewal(monkeypatch):
+    # With a billing restart Stripe labels the charge a plan change, and a declined card loses its retry grace.
+    env = _build_env(monkeypatch, current_price_id=OLD_PRO_MONTH)
+
+    response = env.client.post('/v1/payments/upgrade-subscription', json={'price_id': PRO_MONTH})
+
+    assert response.status_code == 200, response.text
+    phases = env.schedule_modify.call_args.kwargs['phases']
+    assert phases[1]['items'] == [{'price': PRO_MONTH}]
+    assert all('billing_cycle_anchor' not in phase for phase in phases)
+
+
+def test_repeated_switch_request_replaces_the_schedule_with_one_equal_schedule(monkeypatch):
+    schedules = []
+    env = _build_env(monkeypatch, existing_schedules=schedules)
+    monkeypatch.setattr(stripe.SubscriptionSchedule, 'list', lambda **kw: SimpleNamespace(data=list(schedules)))
+
+    first = env.client.post('/v1/payments/upgrade-subscription', json={'price_id': PRO_YEAR})
+    first_phases = env.schedule_modify.call_args.kwargs['phases']
+    schedules.append(
+        SimpleNamespace(
+            id='sched_new',
+            status='active',
+            subscription='sub_fixture',
+            current_phase={'start_date': env.period_start, 'end_date': env.period_end},
+            phases=first_phases,
+        )
+    )
+    second = env.client.post('/v1/payments/upgrade-subscription', json={'price_id': PRO_YEAR})
+
+    assert (first.status_code, second.status_code) == (200, 200)
+    env.schedule_release.assert_called_once_with('sched_new')
+    assert env.schedule_modify.call_args.kwargs['phases'] == first_phases
+    assert first_phases[1]['billing_cycle_anchor'] == 'phase_start'
+    env.sub_modify.assert_not_called()
 
 
 def test_unexpanded_multi_discounts_expand_and_carry_only_discounts_still_active_in_phase_1(monkeypatch):

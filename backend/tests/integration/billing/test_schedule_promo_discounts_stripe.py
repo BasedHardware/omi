@@ -9,6 +9,7 @@ Run from backend:
 """
 
 import os
+import time
 import uuid
 from unittest.mock import Mock
 
@@ -146,3 +147,48 @@ def test_switch_to_annual_then_redeem_is_refused_and_leaves_the_code_active(monk
     finally:
         stripe.Subscription.cancel(sub.id)
         stripe.Customer.delete(customer.id)
+
+
+@pytest.mark.parametrize('billing_mode', ['classic', 'flexible'])
+def test_scheduled_yearly_price_is_invoiced_once_at_the_switch(monkeypatch, sandbox_env, billing_mode):
+    clock = stripe.test_helpers.TestClock.create(frozen_time=int(time.time()))
+
+    def advance(frozen_time: int) -> None:
+        stripe.test_helpers.TestClock.advance(clock.id, frozen_time=frozen_time)
+        deadline = time.monotonic() + 120
+        while stripe.test_helpers.TestClock.retrieve(clock.id).status != 'ready':
+            assert time.monotonic() < deadline, 'test clock did not settle'
+            time.sleep(2)
+
+    try:
+        customer = stripe.Customer.create(
+            payment_method='pm_card_visa',
+            invoice_settings={'default_payment_method': 'pm_card_visa'},
+            test_clock=clock.id,
+        )
+        created = stripe.Subscription.create(
+            customer=customer.id,
+            items=[{'price': sandbox_env['monthly'].id}],
+            metadata={'uid': 'sandbox-uid', 'sub_type': 'unlimited_v2'},
+            billing_mode={'type': billing_mode},
+            stripe_version='2025-06-30.basil',  # first version that accepts billing_mode
+        )
+        sub = stripe.Subscription.retrieve(created.id)
+        client = _setup_client(monkeypatch, sandbox_env, sub.id, sub.current_period_start, sub.current_period_end)
+        resp = client.post('/v1/payments/upgrade-subscription', json={'price_id': sandbox_env['annual'].id})
+        assert resp.status_code == 200, resp.text
+
+        def totals() -> list[int]:
+            return sorted(row.total for row in stripe.Invoice.list(subscription=sub.id, limit=10).data)
+
+        advance(sub.current_period_end - 3600)
+        assert totals() == [2999]
+        advance(sub.current_period_end + 7200)
+        switched = stripe.Subscription.retrieve(sub.id)
+        assert switched.current_period_start == sub.current_period_end
+        assert totals() == [2999, 26991]
+        assert not stripe.InvoiceItem.list(customer=customer.id, pending=True).data
+        advance(switched.current_period_end + 7200)
+        assert totals() == [2999, 26991, 26991]
+    finally:
+        stripe.test_helpers.TestClock.delete(clock.id)
