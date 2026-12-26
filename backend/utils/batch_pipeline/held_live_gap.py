@@ -25,6 +25,7 @@ from database.recording_cuts import shows_deletion
 from utils.audio_timeline import validated_chunk_spans
 from utils.batch_pipeline import go_backfill, go_session_intake
 from utils.batch_pipeline.audio import RATE, AudioUnit, audio_unit
+from utils.batch_pipeline.held_coverage import HeldDecoder
 from utils.executors import db_executor, run_blocking, storage_executor
 from utils.observability.held_content import record_live_gap, record_live_gap_admitted
 from utils.observability.reasons import HeldLiveGapOutcome as Verdict
@@ -219,7 +220,7 @@ def only_missing(decoder: Decoder, windows: tuple[Window, ...]) -> Decoder:
 
 async def stand_alone(
     file: HeldFile,
-    decoder: Decoder,
+    decoder: HeldDecoder,
     on_go: bool,
     admit: Callable[[Decoder, Callable[[], bool]], Awaitable[JSONResponse | None]],
 ) -> JSONResponse | None:

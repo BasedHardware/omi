@@ -161,7 +161,7 @@ async def admit_held(uid: str, snapshot: Any, row: Mapping[str, Any]) -> HeldAdm
         capture_at = float(meta['timestamp'])
         decoder = HeldDecoder(uid, path, capture_at, meta, legacy=wav_units)
         period = funded_processing.period_id()
-        upload = dict(
+        upload: dict[str, Any] = dict(
             backfill=Backfill(content_id, period, backlog_release.source.get() or ''),
             uid=uid,
             job_id=content_id[:32],
