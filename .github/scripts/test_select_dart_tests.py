@@ -1,5 +1,6 @@
 """Unit tests for the pull-request Dart test selection."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -97,6 +98,49 @@ class Selection(Fixture):
     def test_paths_outside_the_app_do_not_widen_an_app_change(self):
         self.assertEqual(self.names("app/lib/d.dart", "backend/main.py", "app/changelog/unreleased/x.json"), {"d"})
 
+    def test_generated_part_and_unclassified_paths_keep_readers_and_budgets(self):
+        self.write("app/lib/events.dart", "part 'events.g.dart';")
+        self.write("app/test/unit/events_test.dart", "import 'package:omi/events.dart';")
+        self.write("app/test/unit/logo_test.dart", "File('assets/launch_logo.png');")
+        self.assertEqual(self.names("app/lib/events.g.dart"), {"events"})
+        self.assertEqual(self.names("app/assets/launch_logo.png"), {"logo"})
+        for path in ("app/new_tool.yaml", "app/l10n-pending.json", "app/linux/main.cc", "backend/main.py"):
+            self.assertEqual(self.names(path), set())
+
+    def test_test_helper_and_fixture_readers_reach_the_end_of_a_cycle(self):
+        self.write("app/test/support/a.dart", "File('fixtures/data.json');")
+        for name, dependency in zip("bcde", "abcd"):
+            self.write(f"app/test/support/{name}.dart", f"export '{dependency}.dart';")
+        self.write("app/test/support/b.dart", "export 'a.dart';\nimport 'e.dart';")
+        self.write("app/test/unit/deep_test.dart", "import '../support/e.dart';")
+        for path in ("app/test/support/a.dart", "app/test/fixtures/data.json"):
+            self.assertEqual(self.names(path), {"deep"})
+
+    def test_localization_uses_only_changed_keys_readers_and_l10n_tests(self):
+        arb = "app/lib/l10n/app_en.arb"
+        self.write(arb, '{"old":"old","@meta":{},"stable":"same","removed":"gone"}')
+        self.write("app/lib/lonely.dart", "context.l10n.old")
+        self.write("app/test/unit/copy_test.dart", "import 'package:omi/lonely.dart';")
+        self.write("app/test/unit/metadata_test.dart", "context.l10n.meta")
+        self.write("app/test/unit/deletion_test.dart", "context.l10n.removed")
+        self.write("app/test/unit/stable_test.dart", "context.l10n.stable")
+        self.write("app/test/unit/l10n_check_test.dart", "")
+        self.write("app/test/unit/arb_test.dart", "File('lib/l10n/app_en.arb');")
+        for args in (
+            ["init", "-q"],
+            ["add", "."],
+            ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"],
+        ):
+            subprocess.run(["git", *args], cwd=self.root, check=True)
+        self.write(arb, '{"old":"new","@meta":{"description":"new"},"stable":"same"}')
+        tests, _ = selector.select([arb], self.root, base="HEAD")
+        self.assertEqual({Path(t).stem for t in tests}, {
+            "copy_test", "metadata_test", "deletion_test", "l10n_check_test", "arb_test", "whole_app_budget_test"
+        })
+        self.assertEqual(selector.select([arb], self.root, base="missing")[0], [])
+        self.write(arb, "not json")
+        self.assertEqual(selector.select([arb], self.root, base="HEAD")[0], [])
+
 
 class WholeSuite(Fixture):
     def test_inputs_every_test_depends_on(self):
@@ -107,13 +151,15 @@ class WholeSuite(Fixture):
             "app/l10n.yaml",
             "app/dart_test.yaml",
             "app/test.sh",
-            "app/assets/images/logo.png",
+            "app/flavorizr.yaml",
+            "app/shorebird.yaml",
+            "app/test/sub/dart_test.yaml",
+            "app/test/flutter_test_config.dart",
+            "app/test/sub/flutter_test_config.dart",
             "app/packages/sherpa_onnx_stubs/README.md",
-            "app/lib/l10n/app_en.arb",
-            "app/lib/l10n/app_localizations_en.dart",
-            "app/lib/gen/assets.gen.dart",
-            "app/lib/env/dev_env.g.dart",
-            "app/lib/models/x.freezed.dart",
+            "app/setup/prebuilt/google-services.json",
+            ".github/workflows/mobile-pr-checks.yml",
+            ".github/scripts/test_select_dart_tests.py",
             ".github/workflows/mobile-app-checks.yml",
             ".github/actions/detect-changes/action.yml",
             ".github/actions/restore-flutter-cache/action.yml",
@@ -122,36 +168,84 @@ class WholeSuite(Fixture):
             with self.subTest(path=path):
                 self.assertIn("can affect every test", self.reason("app/lib/a.dart", path))
 
-    def test_shared_test_files(self):
-        for path in ("app/test/support/fakes.dart", "app/test/fixtures/x.json", "app/test/flutter_test_config.dart"):
-            with self.subTest(path=path):
-                self.assertIn("shared test helper or fixture", self.reason("app/lib/a.dart", path))
-
-    def test_paths_without_a_rule(self):
-        for path in ("app/new_tool.yaml", "app/lib/data.json", "app/linux/main.cc"):
-            with self.subTest(path=path):
-                self.assertIn("no selection rule covers", self.reason("app/lib/a.dart", path))
+    def test_missing_or_unreadable_diff(self):
         self.assertIn("unreadable path", self.reason('"app/lib/caf\\303\\251.dart"'))
-
-    def test_nothing_known(self):
-        self.assertIn("reaches no test", self.reason("backend/main.py"))
         self.assertIn("no changed-file list", self.reason())
 
 
+class Planning(unittest.TestCase):
+    def test_strict_threshold_and_sharding_switch(self):
+        files = [f"app/test/{i}_test.dart" for i in range(10)]
+        self.assertEqual(selector.partition(files, 720), [files])
+        self.assertEqual(len(selector.partition(files, 720.01)), 4)
+        self.assertEqual(selector.partition(files, 9999, sharding=False), [files])
+
+    def test_full_inventory_is_balanced_deterministic_and_lossless(self):
+        files = sorted(p.relative_to(selector.ROOT).as_posix() for p in (selector.ROOT / "app/test").rglob("*_test.dart"))
+        seconds = selector.estimate(files)
+        shards = selector.partition(files, seconds)
+        self.assertEqual(len(shards), 4)
+        self.assertEqual(shards, selector.partition(files[::-1], seconds))
+        self.assertEqual(sorted(t for shard in shards for t in shard), files)
+        self.assertTrue(all(shards))
+        self.assertLess(len(shards[0]), min(map(len, shards[1:])))
+        self.assertNotIn("app/test/unit/multi_file_storage_index_test.dart", shards[0])
+
+    def test_small_selection_with_one_long_test_still_runs_fixed_checks(self):
+        files = ["app/test/unit/multi_file_storage_index_test.dart", "a", "b", "c"]
+        shards = selector.partition(files, selector.estimate(files))
+        self.assertEqual(len(shards), 4)
+        self.assertTrue(all(shards))
+        self.assertEqual(sorted(sum(shards, [])), sorted(files))
+
+
 class CommandLine(unittest.TestCase):
-    def run_script(self, changed, **env):
+    def run_script(self, changed, mode="--output", **env):
         with tempfile.TemporaryDirectory() as directory:
             listed, output = Path(directory, "changed"), Path(directory, "selected")
             if changed is not None:
                 listed.write_text(changed, encoding="utf-8")
             result = subprocess.run(
-                [sys.executable, str(SCRIPT), "--changed-files", str(listed), "--output", str(output)],
+                [sys.executable, str(SCRIPT), "--changed-files", str(listed), mode, str(output)],
                 env={**os.environ, "GITHUB_STEP_SUMMARY": str(Path(directory, "summary")), **env},
                 capture_output=True,
                 text=True,
                 check=True,
             )
             return output.read_text(encoding="utf-8").splitlines(), result.stdout
+
+    def test_replay_helper_30898_and_third_hop_dd3cd6ac2(self):
+        tests, _ = self.run_script("app/test/support/wait_for_condition.dart")
+        for suite in ("wal_startup_admission", "orphan_audio_recovery_policy", "wal_working_set"):
+            self.assertIn(f"test/unit/{suite}_test.dart", tests)
+        # production_shell <- perf_scenarios <- perf_main <- production_shell_gate_test
+        tests, _ = self.run_script("app/integration_test/perf/production_shell.dart")
+        self.assertIn("test/perf/production_shell_gate_test.dart", tests)
+        self.assertEqual(selector.HOPS, 3)
+
+    def test_plan_expands_full_fallback_and_honors_independent_switches(self):
+        page = "app/lib/pages/settings/usage_page.dart"
+        full = sorted(p.relative_to(selector.ROOT / "app").as_posix() for p in (selector.ROOT / "app/test").rglob("*_test.dart"))
+        for changed, env, count, expected in (
+            ("app/pubspec.yaml", {}, 4, full),
+            (page, {"DART_PR_SELECTION": "off"}, 4, full),
+            (page, {"DART_PR_SHARDING": "off"}, 1, self.run_script(page)[0]),
+            (page, {"DART_PR_SELECTION": "off", "DART_PR_SHARDING": "off"}, 1, full),
+        ):
+            with self.subTest(changed=changed, env=env):
+                lines, _ = self.run_script(changed, "--plan", **env)
+                outputs = dict(line.split("=", 1) for line in lines)
+                self.assertEqual(int(outputs["shard_count"]), count)
+                matrix = json.loads(outputs["shards"])
+                self.assertEqual([row["id"] for row in matrix], list(range(1, count + 1)))
+                self.assertEqual(sorted(t for row in matrix for t in row["files"].splitlines()), expected)
+
+    def test_font_assets_reach_direct_manifest_readers_and_render_helpers(self):
+        tests, _ = self.run_script("app/assets/fonts/Geist-Variable.ttf")
+        self.assertIn("test/widgets/activity_calendar_render_test.dart", tests)
+        self.assertIn("test/widgets/omi_fresh_pages_test.dart", tests)
+        self.assertIn("test/perf/locked_minute_budget_test.dart", tests)
+        self.assertNotIn("test/unit/wal_working_set_test.dart", tests)
 
     def test_the_real_app(self):
         page = "app/lib/pages/settings/usage_page.dart\n"
