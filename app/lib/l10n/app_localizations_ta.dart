@@ -4728,7 +4728,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get localStorageEnabled => 'உள்ளூர் சேமிப்பு இயக்கப்பட்டது';
 
   @override
-  String get localStorageDisabled => 'உள்ளூர் சேமிப்பு முடக்கப்பட்டது';
+  String get localStorageDisabled => 'கடந்த 7 நாட்கள் தேர்ந்தெடுக்கப்பட்டது.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4753,7 +4753,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'சமீபத்திய உரையாடல்கள் உங்கள் ஃபோனிலிருந்து உடனடியாக இயங்கும். Omi கடந்த 7 நாட்களின் ஆடியோவை 2 GB வரை வைத்திருக்கும்; பதிவேற்றப்படாத ஆடியோவை எப்போதும் வைத்திருக்கும். கிளவுடில் உறுதிப்படுத்தப்பட்ட நகல் இல்லாத ஆடியோ கூடுதல் காலம் இருக்கலாம். அனைத்தையும் வைத்திருக்க எப்போதும் என்பதைத் தேர்ந்தெடுக்கவும்.';
+      'கடந்த 7 நாட்கள் பொதுவாக 2 GB வரையிலான சமீபத்திய ஆடியோவைப் பாதுகாக்கும். உறுதிப்படுத்தப்பட்ட கிளவுட் நகல் இல்லாத ஆடியோ நீண்ட காலம் இருக்கலாம். எப்போதும் என்பதைத் தேர்ந்தெடுப்பது சேமிக்கப்பட்ட பதிவுகளைத் தானாக அகற்றுவதை முடக்கும்.';
 
   @override
   String get cloudStorageEnabled => 'கிளவுட் சேமிப்பு இயக்கப்பட்டது';
@@ -12129,7 +12129,16 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'ஒத்திசைக்கப்பட்ட நகல்கள் $days நாட்களுக்குப் பிறகு நீக்கப்படும்';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'ஒத்திசைக்கப்பட்ட நகல்கள் $days நாட்களுக்குப் பிறகு அகற்றப்படலாம்.',
+      many: 'ஒத்திசைக்கப்பட்ட நகல்கள் $days நாட்களுக்குப் பிறகு அகற்றப்படலாம்.',
+      few: 'ஒத்திசைக்கப்பட்ட நகல்கள் $days நாட்களுக்குப் பிறகு அகற்றப்படலாம்.',
+      two: 'ஒத்திசைக்கப்பட்ட நகல்கள் $days நாட்களுக்குப் பிறகு அகற்றப்படலாம்.',
+      one: 'ஒத்திசைக்கப்பட்ட நகல்கள் $days நாளுக்குப் பிறகு அகற்றப்படலாம்.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16177,10 +16186,10 @@ class AppLocalizationsTa extends AppLocalizations {
   String get localAudioKeepAlways => 'எப்போதும்';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'சமீபத்திய உரையாடல்கள் உடனடியாக இயங்கும். 2 GB வரை.';
+  String get localAudioKeepRecentSubtitle => 'இடம் குறைவாக இருந்தால், Omi ஆடியோவை விரைவில் அகற்றலாம்.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'ஒவ்வொரு பதிவும் இந்த ஃபோனில் இருக்கும்.';
+  String get localAudioKeepAlwaysSubtitle => 'சேமிக்கப்பட்ட பதிவுகள் தானாக அகற்றப்படாது.';
 
   @override
   String get syncCardNoNewRecordings => 'ஒத்திசைக்க புதிய பதிவுகள் இல்லை';
@@ -16200,14 +16209,14 @@ class AppLocalizationsTa extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'உங்கள் தற்போதைய அமைப்பு. மாற்ற, கீழே ஒன்றைத் தேர்ந்தெடுக்கவும்.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'கடந்த 7 நாட்களை மட்டும் வைத்திருக்கவா?';
+  String get localAudioKeepRecentConfirmTitle => 'கடந்த 7 நாட்களுக்கு மாறவா?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      '7 நாட்களுக்கும் பழைய ஆடியோ இந்த ஃபோனிலிருந்து அகற்றப்படும். கிளவுடில் உறுதிப்படுத்தப்பட்ட நகல் இல்லாத ஆடியோ கூடுதல் காலம் இருக்கலாம். உங்கள் உரையாடல்களும் Omi கிளவுடில் வைத்திருக்கும் ஆடியோவும் அப்படியே இருக்கும்.';
+      'Omi இப்போது சில ஆடியோவை அகற்றலாம். உறுதிப்படுத்தப்பட்ட கிளவுட் நகல் இல்லாத பதிவுகள் 7 நாட்களுக்கு மேல் இருக்கலாம். உங்கள் உரையாடல்கள் மற்றும் கிளவுட் நகல்கள் மாறாது.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'பழைய ஆடியோவை அகற்று';
+  String get localAudioKeepRecentConfirmAction => 'கடந்த 7 நாட்களுக்கு மாறு';
 
   @override
   String homeLockedTitle(int count) {

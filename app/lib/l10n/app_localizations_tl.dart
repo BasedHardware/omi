@@ -4728,7 +4728,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get localStorageEnabled => 'Local storage enabled';
 
   @override
-  String get localStorageDisabled => 'Local storage disabled';
+  String get localStorageDisabled => 'Napili ang Huling 7 araw.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4753,7 +4753,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Agad na mapapatugtog sa phone mo ang mga kamakailang pag-uusap. Itinatago ng Omi ang huling 7 araw, hanggang 2 GB, at palaging itinatago ang audio na hindi pa naa-upload. Maaaring manatili nang mas matagal ang audio na walang kumpirmadong kopya sa cloud. Piliin ang Palagi para itago ang lahat.';
+      'Ang \"Huling 7 araw\" ay karaniwang nagtatago ng hanggang 2 GB ng kamakailang audio. Maaaring manatili nang mas matagal ang audio na walang kumpirmadong kopya sa cloud. Pinapatay ng \"Palagi\" ang awtomatikong pagtanggal ng mga naka-save na recording.';
 
   @override
   String get cloudStorageEnabled => 'Cloud storage enabled';
@@ -12145,7 +12145,16 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Binubura ang mga naka-sync na kopya pagkatapos ng $days araw';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Maaaring tanggalin ang mga naka-sync na kopya pagkatapos ng $days araw.',
+      many: 'Maaaring tanggalin ang mga naka-sync na kopya pagkatapos ng $days araw.',
+      few: 'Maaaring tanggalin ang mga naka-sync na kopya pagkatapos ng $days araw.',
+      two: 'Maaaring tanggalin ang mga naka-sync na kopya pagkatapos ng $days araw.',
+      one: 'Maaaring tanggalin ang mga naka-sync na kopya pagkatapos ng $days araw.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16192,10 +16201,11 @@ class AppLocalizationsTl extends AppLocalizations {
   String get localAudioKeepAlways => 'Palagi';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Agad na mapapatugtog ang mga kamakailang pag-uusap. Hanggang 2 GB.';
+  String get localAudioKeepRecentSubtitle =>
+      'Maaaring mas maagang tanggalin ng Omi ang audio kung nauubusan ng espasyo.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Nananatili sa phone na ito ang bawat recording.';
+  String get localAudioKeepAlwaysSubtitle => 'Hindi awtomatikong tatanggalin ang mga naka-save na recording.';
 
   @override
   String get syncCardNoNewRecordings => 'Walang bagong recording na isi-sync';
@@ -16215,14 +16225,14 @@ class AppLocalizationsTl extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Kasalukuyan mong setting ito. Pumili sa ibaba para baguhin.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Huling 7 araw lang ang itago?';
+  String get localAudioKeepRecentConfirmTitle => 'Lumipat sa Huling 7 araw?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Aalisin sa phone na ito ang audio na mas luma sa 7 araw. Maaaring manatili nang mas matagal ang audio na walang kumpirmadong kopya sa cloud. Mananatili ang mga pag-uusap mo pati ang audio na itinatago ng Omi sa cloud.';
+      'Maaaring tanggalin ng Omi ang ilang audio ngayon. Ang mga recording na walang kumpirmadong kopya sa cloud ay maaaring manatili nang mas matagal sa 7 araw. Hindi magbabago ang iyong mga pag-uusap at mga kopya sa cloud.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Alisin ang lumang audio';
+  String get localAudioKeepRecentConfirmAction => 'Lumipat sa Huling 7 araw';
 
   @override
   String homeLockedTitle(int count) {

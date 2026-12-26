@@ -5428,7 +5428,7 @@
     "@localStorageEnabled": {
         "description": "localStorageEnabled label"
     },
-    "localStorageDisabled": "स्थानिक संग्रहण अक्षम केला",
+    "localStorageDisabled": "मागील 7 दिवस निवडले आहे.",
     "@localStorageDisabled": {
         "description": "localStorageDisabled label"
     },
@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "अलीकडील संभाषणे फोनवरून लगेच प्ले होतात. Omi मागील 7 दिवसांच्या रेकॉर्डिंग्ज, कमाल 2 GB पर्यंत, ठेवते आणि अपलोड न झालेला ऑडिओ नेहमी ठेवते. क्लाउडमध्ये खात्रीशीर प्रत नसलेला ऑडिओ जास्त काळ राहू शकतो. सर्व काही ठेवण्यासाठी “नेहमी” निवडा.",
+    "storeAudioDescription": "मागील 7 दिवस साधारणपणे 2 GB पर्यंतचे अलीकडील ऑडिओ ठेवते. पुष्टी न झालेल्या क्लाउड कॉपीशिवाय ऑडिओ जास्त काळ राहू शकतो. नेहमी निवडल्यास सेव्ह केलेल्या रेकॉर्डिंगची स्वयंचलित काढणी बंद होते.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11074,7 +11074,7 @@
     "exportingAllData": "तुमचा डेटा एक्सपोर्ट होत आहे… Omi उघडे ठेवा; मोठ्या खात्यांना अनेक मिनिटे लागू शकतात.",
     "transcriptSpeakerCount": "{count, plural, =1{1 वक्ता} other{{count} वक्ते}}",
     "autoRemoveSyncedCopiesTitle": "सिंक केलेल्या प्रती आपोआप काढा",
-    "autoRemoveSyncedCopiesDays": "सिंक केलेल्या प्रती {days} दिवसांनंतर हटवल्या जातात",
+    "autoRemoveSyncedCopiesDays": "{days, plural, one{सिंक केलेल्या प्रती {days} दिवसानंतर काढल्या जाऊ शकतात.} two{सिंक केलेल्या प्रती {days} दिवसांनंतर काढल्या जाऊ शकतात.} few{सिंक केलेल्या प्रती {days} दिवसांनंतर काढल्या जाऊ शकतात.} many{सिंक केलेल्या प्रती {days} दिवसांनंतर काढल्या जाऊ शकतात.} other{सिंक केलेल्या प्रती {days} दिवसांनंतर काढल्या जाऊ शकतात.}}",
     "autoRemoveSyncedCopiesDescription": "सिंकनंतर {days} दिवसांनी स्थानिक प्रती हटवते. क्लाउड प्रती ठेवल्या जातात.",
     "speakerLabelLinesLabeled": "{count, plural, =1{1 ओळीला लेबल लावले} other{{count} ओळींना लेबल लावले}}",
     "speakerLabelVoiceStatus": "{state, select, learned{आवाज शिकला} pending{आवाज शिकत आहे…} disabled{आवाज जतन करणे बंद आहे} other{आवाज अजून शिकलेला नाही}}",
@@ -12294,7 +12294,7 @@
     "pairingClosedCheckNear": "तुमचे डिव्हाइस फोनजवळ धरा आणि पुन्हा प्रयत्न करा.",
     "pairingPickerClosed": "पेअरिंग विंडो बंद झाली.",
     "syncCardNoNewRecordings": "सिंक करण्यासाठी नवीन रेकॉर्डिंग नाहीत",
-    "localAudioKeepRecentConfirmTitle": "फक्त मागील 7 दिवस ठेवायचे?",
+    "localAudioKeepRecentConfirmTitle": "मागील 7 दिवसांवर स्विच करायचे?",
     "pairingSetupFailed": "सेटअप पूर्ण झाले नाही. डिव्हाइस फोनजवळ ठेवा आणि पुन्हा प्रयत्न करा.",
     "consentPromiseOpenSource": "Omi ओपन सोर्स आहे, त्यामुळे ते काय करते हे कोणीही तपासू शकते.",
     "deviceCatchUpFromOmi": "तुमच्या Omi मधून",
@@ -12315,7 +12315,7 @@
     "uploadsNotGoingThrough": "अपलोड होत नाहीत",
     "pairingAddDeviceHint": "डिव्हाइस सुरू करा आणि फोनजवळ ठेवा, मग “डिव्हाइस जोडा” वर टॅप करा.",
     "pairingAddDevice": "डिव्हाइस जोडा",
-    "localAudioKeepRecentConfirmMessage": "7 दिवसांपेक्षा जुना ऑडिओ या फोनवरून काढला जाईल. क्लाउडमध्ये खात्रीशीर प्रत नसलेला ऑडिओ जास्त काळ राहू शकतो. तुमची संभाषणे राहतील आणि Omi क्लाउडमध्ये ठेवलेला ऑडिओही तिथेच राहील.",
+    "localAudioKeepRecentConfirmMessage": "Omi आता काही ऑडिओ काढू शकते. पुष्टी न झालेल्या क्लाउड कॉपीशिवाय रेकॉर्डिंग 7 दिवसांपेक्षा जास्त काळ राहू शकतात. तुमची संभाषणे आणि क्लाउड कॉपी बदलणार नाहीत.",
     "speakerClipPlay": "{time} वरील क्लिप प्ले करा",
     "syncDetailsCouldNotUpload": "अपलोड करता आले नाही",
     "firstMemoryFreeTalkPhone": "फक्त बोला. आत्तासाठी Omi तुमच्या फोनद्वारे ऐकत आहे.",
@@ -12323,11 +12323,11 @@
     "deviceUploadingQueue": "{duration} अपलोड होत आहे",
     "voiceProfileRecordingInProgress": "Omi सध्या संभाषण रेकॉर्ड करत आहे. मुख्यपृष्ठावर सर्वात वर ते उघडा आणि “संभाषण समाप्त करा” वर टॅप करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.",
     "speakerClipStop": "क्लिप थांबवा",
-    "localAudioKeepAlwaysSubtitle": "प्रत्येक रेकॉर्डिंग या फोनवर राहते.",
+    "localAudioKeepAlwaysSubtitle": "सेव्ह केलेली रेकॉर्डिंग आपोआप काढली जाणार नाहीत.",
     "firstMemoryTranscriptPlaceholder": "तुम्ही बोलत असताना तुमचे शब्द इथे दिसतील.",
     "pairingPickerUnavailable": "पेअरिंग विंडो उघडता आली नाही. थोड्या वेळाने पुन्हा प्रयत्न करा.",
     "pairingLookingForDevice": "तुमचे डिव्हाइस शोधत आहे…",
-    "localAudioKeepRecentConfirmAction": "जुना ऑडिओ काढा",
+    "localAudioKeepRecentConfirmAction": "मागील 7 दिवसांवर स्विच करा",
     "firstMemoryMicrophoneNeeded": "तुमचे ऐकण्यासाठी Omi ला मायक्रोफोनची गरज आहे.",
     "firstMemoryAllowMicrophone": "मायक्रोफोन अनुमत करा",
     "permissionPrimingLocationSample": "Sam सोबत कॉफी · डाउनटाउन",
@@ -12344,7 +12344,7 @@
     "consentPromiseDeleteAnytime": "कोणतेही संभाषण किंवा तुमचा सर्व डेटा कधीही हटवा.",
     "permissionPrimingNotificationsTitle": "तयार होताच तुमचे फॉलो-अप मिळवा",
     "pairingConnected": "कनेक्ट झाले",
-    "localAudioKeepRecentSubtitle": "अलीकडील संभाषणे लगेच प्ले होतात. कमाल 2 GB.",
+    "localAudioKeepRecentSubtitle": "जागा कमी असल्यास Omi ऑडिओ लवकर काढू शकते.",
     "playbackSkipForward": "{seconds} सेकंद पुढे",
     "voiceProfileNotesOnTheWay": "तुमच्या नोंदी होमकडे पाठवल्या जात आहेत",
     "permissionPrimingNotificationsBody": "Omi संभाषणांचे सारांश, कामांची स्मरणपत्रे आणि तुमच्या अॅप्समधील उत्तरे पाठवते. तुम्ही हे सेटिंग्जमध्ये कधीही बदलू शकता.",

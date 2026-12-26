@@ -5428,7 +5428,7 @@
     "@localStorageEnabled": {
         "description": "localStorageEnabled label"
     },
-    "localStorageDisabled": "உள்ளூர் சேமிப்பு முடக்கப்பட்டது",
+    "localStorageDisabled": "கடந்த 7 நாட்கள் தேர்ந்தெடுக்கப்பட்டது.",
     "@localStorageDisabled": {
         "description": "localStorageDisabled label"
     },
@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "சமீபத்திய உரையாடல்கள் உங்கள் ஃபோனிலிருந்து உடனடியாக இயங்கும். Omi கடந்த 7 நாட்களின் ஆடியோவை 2 GB வரை வைத்திருக்கும்; பதிவேற்றப்படாத ஆடியோவை எப்போதும் வைத்திருக்கும். கிளவுடில் உறுதிப்படுத்தப்பட்ட நகல் இல்லாத ஆடியோ கூடுதல் காலம் இருக்கலாம். அனைத்தையும் வைத்திருக்க எப்போதும் என்பதைத் தேர்ந்தெடுக்கவும்.",
+    "storeAudioDescription": "கடந்த 7 நாட்கள் பொதுவாக 2 GB வரையிலான சமீபத்திய ஆடியோவைப் பாதுகாக்கும். உறுதிப்படுத்தப்பட்ட கிளவுட் நகல் இல்லாத ஆடியோ நீண்ட காலம் இருக்கலாம். எப்போதும் என்பதைத் தேர்ந்தெடுப்பது சேமிக்கப்பட்ட பதிவுகளைத் தானாக அகற்றுவதை முடக்கும்.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11074,7 +11074,7 @@
     "exportingAllData": "உங்கள் தரவு ஏற்றுமதி செய்யப்படுகிறது… Omi-ஐ திறந்தே வைக்கவும்; பெரிய கணக்குகளுக்கு பல நிமிடங்கள் ஆகலாம்.",
     "transcriptSpeakerCount": "{count, plural, =1{1 பேச்சாளர்} other{{count} பேச்சாளர்கள்}}",
     "autoRemoveSyncedCopiesTitle": "ஒத்திசைக்கப்பட்ட நகல்களை தானாக அகற்று",
-    "autoRemoveSyncedCopiesDays": "ஒத்திசைக்கப்பட்ட நகல்கள் {days} நாட்களுக்குப் பிறகு நீக்கப்படும்",
+    "autoRemoveSyncedCopiesDays": "{days, plural, one{ஒத்திசைக்கப்பட்ட நகல்கள் {days} நாளுக்குப் பிறகு அகற்றப்படலாம்.} two{ஒத்திசைக்கப்பட்ட நகல்கள் {days} நாட்களுக்குப் பிறகு அகற்றப்படலாம்.} few{ஒத்திசைக்கப்பட்ட நகல்கள் {days} நாட்களுக்குப் பிறகு அகற்றப்படலாம்.} many{ஒத்திசைக்கப்பட்ட நகல்கள் {days} நாட்களுக்குப் பிறகு அகற்றப்படலாம்.} other{ஒத்திசைக்கப்பட்ட நகல்கள் {days} நாட்களுக்குப் பிறகு அகற்றப்படலாம்.}}",
     "autoRemoveSyncedCopiesDescription": "ஒத்திசைத்த {days} நாட்களுக்குப் பிறகு உள்ளூர் நகல்களை நீக்கும். கிளவுட் நகல்கள் வைக்கப்படும்.",
     "speakerLabelLinesLabeled": "{count, plural, =1{1 வரிக்கு லேபிளிடப்பட்டது} other{{count} வரிகளுக்கு லேபிளிடப்பட்டது}}",
     "speakerLabelVoiceStatus": "{state, select, learned{குரல் கற்றுக்கொள்ளப்பட்டது} pending{குரலைக் கற்றுக்கொள்கிறது…} disabled{குரல் சேமிப்பு முடக்கப்பட்டுள்ளது} other{குரல் இன்னும் கற்றுக்கொள்ளப்படவில்லை}}",
@@ -12294,7 +12294,7 @@
     "pairingClosedCheckNear": "உங்கள் சாதனத்தை ஃபோனுக்கு அருகில் வைத்து மீண்டும் முயலுங்கள்.",
     "pairingPickerClosed": "இணைத்தல் சாளரம் மூடப்பட்டது.",
     "syncCardNoNewRecordings": "ஒத்திசைக்க புதிய பதிவுகள் இல்லை",
-    "localAudioKeepRecentConfirmTitle": "கடந்த 7 நாட்களை மட்டும் வைத்திருக்கவா?",
+    "localAudioKeepRecentConfirmTitle": "கடந்த 7 நாட்களுக்கு மாறவா?",
     "pairingSetupFailed": "அமைப்பை முடிக்க முடியவில்லை. சாதனத்தை ஃபோனுக்கு அருகில் வைத்து மீண்டும் முயற்சிக்கவும்.",
     "consentPromiseOpenSource": "Omi திறந்த மூல மென்பொருள்; அது என்ன செய்கிறது என்பதை யாரும் சரிபார்க்கலாம்.",
     "deviceCatchUpFromOmi": "உங்கள் Omi-யிலிருந்து",
@@ -12315,7 +12315,7 @@
     "uploadsNotGoingThrough": "பதிவேற்றம் நடைபெறவில்லை",
     "pairingAddDeviceHint": "உங்கள் சாதனத்தை இயக்கி ஃபோனுக்கு அருகில் வைக்கவும்; பிறகு சாதனத்தைச் சேர் என்பதைத் தட்டவும்.",
     "pairingAddDevice": "சாதனத்தைச் சேர்",
-    "localAudioKeepRecentConfirmMessage": "7 நாட்களுக்கும் பழைய ஆடியோ இந்த ஃபோனிலிருந்து அகற்றப்படும். கிளவுடில் உறுதிப்படுத்தப்பட்ட நகல் இல்லாத ஆடியோ கூடுதல் காலம் இருக்கலாம். உங்கள் உரையாடல்களும் Omi கிளவுடில் வைத்திருக்கும் ஆடியோவும் அப்படியே இருக்கும்.",
+    "localAudioKeepRecentConfirmMessage": "Omi இப்போது சில ஆடியோவை அகற்றலாம். உறுதிப்படுத்தப்பட்ட கிளவுட் நகல் இல்லாத பதிவுகள் 7 நாட்களுக்கு மேல் இருக்கலாம். உங்கள் உரையாடல்கள் மற்றும் கிளவுட் நகல்கள் மாறாது.",
     "speakerClipPlay": "{time} நேரத்தில் கிளிப்பை இயக்கு",
     "syncDetailsCouldNotUpload": "பதிவேற்ற முடியவில்லை",
     "firstMemoryFreeTalkPhone": "பேசத் தொடங்குங்கள். இப்போதைக்கு Omi உங்கள் ஃபோன் மூலம் கேட்கிறது.",
@@ -12323,11 +12323,11 @@
     "deviceUploadingQueue": "{duration} பதிவேற்றப்படுகிறது",
     "voiceProfileRecordingInProgress": "Omi இப்போது உரையாடலைப் பதிவுசெய்கிறது. முகப்பின் மேலே அதைத் திறந்து “உரையாடல் முடிக்கவும்” என்பதைத் தட்டவும், பிறகு உங்கள் குரலை Omi-க்குக் கற்பிக்க மீண்டும் வாருங்கள்.",
     "speakerClipStop": "கிளிப்பை நிறுத்து",
-    "localAudioKeepAlwaysSubtitle": "ஒவ்வொரு பதிவும் இந்த ஃபோனில் இருக்கும்.",
+    "localAudioKeepAlwaysSubtitle": "சேமிக்கப்பட்ட பதிவுகள் தானாக அகற்றப்படாது.",
     "firstMemoryTranscriptPlaceholder": "நீங்கள் பேசும்போது உங்கள் வார்த்தைகள் இங்கே தோன்றும்.",
     "pairingPickerUnavailable": "இணைத்தல் சாளரத்தைத் திறக்க முடியவில்லை. சிறிது நேரத்தில் மீண்டும் முயற்சிக்கவும்.",
     "pairingLookingForDevice": "உங்கள் சாதனத்தைத் தேடுகிறது…",
-    "localAudioKeepRecentConfirmAction": "பழைய ஆடியோவை அகற்று",
+    "localAudioKeepRecentConfirmAction": "கடந்த 7 நாட்களுக்கு மாறு",
     "firstMemoryMicrophoneNeeded": "உங்களைக் கேட்க Omi-க்கு மைக்ரோஃபோன் தேவை.",
     "firstMemoryAllowMicrophone": "மைக்ரோஃபோனை அனுமதி",
     "permissionPrimingLocationSample": "Sam உடன் காபி · நகர மையம்",
@@ -12344,7 +12344,7 @@
     "consentPromiseDeleteAnytime": "எந்த உரையாடலையும் அல்லது உங்கள் தரவு அனைத்தையும் எப்போது வேண்டுமானாலும் நீக்கலாம்.",
     "permissionPrimingNotificationsTitle": "தயாரானவுடன் உங்கள் தொடர்ச்சிச் செயல்களைப் பெறுங்கள்",
     "pairingConnected": "இணைக்கப்பட்டது",
-    "localAudioKeepRecentSubtitle": "சமீபத்திய உரையாடல்கள் உடனடியாக இயங்கும். 2 GB வரை.",
+    "localAudioKeepRecentSubtitle": "இடம் குறைவாக இருந்தால், Omi ஆடியோவை விரைவில் அகற்றலாம்.",
     "playbackSkipForward": "{seconds} வினாடிகள் முன்னேறு",
     "voiceProfileNotesOnTheWay": "உங்கள் குறிப்புகள் முகப்புப் பக்கத்துக்கு அனுப்பப்படுகின்றன",
     "permissionPrimingNotificationsBody": "Omi உரையாடல் சுருக்கங்கள், பணிகளுக்கான நினைவூட்டல்கள், உங்கள் ஆப்ஸிலிருந்து வரும் பதில்களை அனுப்பும். இதை அமைப்புகளில் எப்போது வேண்டுமானாலும் மாற்றலாம்.",

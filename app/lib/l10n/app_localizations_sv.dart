@@ -4693,7 +4693,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get localStorageEnabled => 'Lokal lagring aktiverad';
 
   @override
-  String get localStorageDisabled => 'Lokal lagring inaktiverad';
+  String get localStorageDisabled => 'Senaste 7 dagarna valt.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4718,7 +4718,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Nyligen hållna konversationer spelas upp direkt från telefonen. Omi sparar de senaste 7 dagarna, upp till 2 GB, och behåller alltid ljud som inte har laddats upp än. Ljud utan en bekräftad kopia i molnet kan finnas kvar längre. Välj Alltid för att spara allt.';
+      'Senaste 7 dagarna behåller vanligtvis upp till 2 GB av den senaste ljudinspelningen. Ljud utan en bekräftad molnkopia kan stanna längre. Alltid stänger av automatisk borttagning av sparade inspelningar.';
 
   @override
   String get cloudStorageEnabled => 'Molnlagring aktiverad';
@@ -12052,7 +12052,16 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Synkroniserade kopior raderas efter $days dagar';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Synkroniserade kopior kan tas bort efter $days dagar.',
+      many: 'Synkroniserade kopior kan tas bort efter $days dagar.',
+      few: 'Synkroniserade kopior kan tas bort efter $days dagar.',
+      two: 'Synkroniserade kopior kan tas bort efter $days dagar.',
+      one: 'Synkroniserade kopior kan tas bort efter $days dag.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16071,10 +16080,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get localAudioKeepAlways => 'Alltid';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Nyliga konversationer spelas upp direkt. Upp till 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Omi kan ta bort ljud tidigare om utrymmet börjar ta slut.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Alla inspelningar sparas på den här telefonen.';
+  String get localAudioKeepAlwaysSubtitle => 'Sparade inspelningar tas inte bort automatiskt.';
 
   @override
   String get syncCardNoNewRecordings => 'Inga nya inspelningar att synka';
@@ -16094,14 +16103,14 @@ class AppLocalizationsSv extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Din nuvarande inställning. Välj ett alternativ nedan för att ändra den.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Spara bara de senaste 7 dagarna?';
+  String get localAudioKeepRecentConfirmTitle => 'Byt till Senaste 7 dagarna?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Ljud som är äldre än 7 dagar tas bort från den här telefonen. Ljud utan en bekräftad kopia i molnet kan finnas kvar längre. Dina konversationer finns kvar, liksom ljud som Omi sparar i molnet.';
+      'Omi kan ta bort en del ljud nu. Inspelningar utan en bekräftad molnkopia kan stanna längre än 7 dagar. Dina konversationer och molnkopior ändras inte.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Ta bort äldre ljud';
+  String get localAudioKeepRecentConfirmAction => 'Byt till Senaste 7 dagarna';
 
   @override
   String homeLockedTitle(int count) {

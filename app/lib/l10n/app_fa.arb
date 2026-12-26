@@ -5428,7 +5428,7 @@
     "@localStorageEnabled": {
         "description": "localStorageEnabled label"
     },
-    "localStorageDisabled": "ذخیره‌سازی محلی غیرفعال شد",
+    "localStorageDisabled": "۷ روز اخیر انتخاب شد.",
     "@localStorageDisabled": {
         "description": "localStorageDisabled label"
     },
@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "گفتگوهای اخیر فوراً از گوشی شما پخش می‌شوند. Omi صدای ۷ روز اخیر را تا سقف ۲ گیگابایت نگه می‌دارد و همیشه صدایی را که هنوز بارگذاری نشده حفظ می‌کند. صدایی که نسخهٔ تأییدشده‌ای در فضای ابری ندارد ممکن است بیشتر بماند. برای نگه‌داشتن همه‌چیز، «همیشه» را انتخاب کنید.",
+    "storeAudioDescription": "۷ روز اخیر معمولاً تا ۲ گیگابایت از فایل‌های صوتی اخیر را نگه می‌دارد. فایل‌های صوتی بدون نسخه ابری تأیید شده ممکن است بیشتر بمانند. همیشه حذف خودکار ضبط‌های ذخیره شده را خاموش می‌کند.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11074,7 +11074,7 @@
     "exportingAllData": "در حال خروج گرفتن از داده‌های شما… Omi را باز نگه دارید؛ حساب‌های بزرگ ممکن است چند دقیقه طول بکشند.",
     "transcriptSpeakerCount": "{count, plural, =1{۱ گوینده} other{{count} گوینده}}",
     "autoRemoveSyncedCopiesTitle": "حذف خودکار نسخه‌های همگام‌شده",
-    "autoRemoveSyncedCopiesDays": "نسخه‌های همگام‌شده پس از {days} روز حذف می‌شوند",
+    "autoRemoveSyncedCopiesDays": "{days, plural, one{نسخه‌های همگام‌سازی شده ممکن است پس از {days} روز حذف شوند.} two{نسخه‌های همگام‌سازی شده ممکن است پس از {days} روز حذف شوند.} few{نسخه‌های همگام‌سازی شده ممکن است پس از {days} روز حذف شوند.} many{نسخه‌های همگام‌سازی شده ممکن است پس از {days} روز حذف شوند.} other{نسخه‌های همگام‌سازی شده ممکن است پس از {days} روز حذف شوند.}}",
     "autoRemoveSyncedCopiesDescription": "نسخه‌های محلی را {days} روز پس از همگام‌سازی حذف می‌کند. نسخه‌های ابری حفظ می‌شوند.",
     "speakerLabelLinesLabeled": "{count, plural, =1{1 خط برچسب خورد} other{{count} خط برچسب خورد}}",
     "speakerLabelVoiceStatus": "{state, select, learned{صدا یاد گرفته شد} pending{در حال یادگیری صدا…} disabled{ذخیره صدا خاموش است} other{صدا هنوز یاد گرفته نشده}}",
@@ -12294,7 +12294,7 @@
     "pairingClosedCheckNear": "دستگاهتان را کنار تلفن خود نگه دارید و دوباره امتحان کنید.",
     "pairingPickerClosed": "پنجره جفت‌سازی بسته شد.",
     "syncCardNoNewRecordings": "ضبط جدیدی برای همگام‌سازی نیست",
-    "localAudioKeepRecentConfirmTitle": "فقط ۷ روز اخیر نگه داشته شود؟",
+    "localAudioKeepRecentConfirmTitle": "تغییر به ۷ روز اخیر؟",
     "pairingSetupFailed": "راه‌اندازی کامل نشد. دستگاه را نزدیک گوشی‌تان نگه دارید و دوباره تلاش کنید.",
     "consentPromiseOpenSource": "Omi متن‌باز است، پس همه می‌توانند ببینند چه کاری انجام می‌دهد.",
     "deviceCatchUpFromOmi": "از Omi شما",
@@ -12315,7 +12315,7 @@
     "uploadsNotGoingThrough": "بارگذاری‌ها انجام نمی‌شوند",
     "pairingAddDeviceHint": "دستگاه را روشن کنید و نزدیک گوشی‌تان نگه دارید، سپس روی «افزودن دستگاه» بزنید.",
     "pairingAddDevice": "افزودن دستگاه",
-    "localAudioKeepRecentConfirmMessage": "صدای قدیمی‌تر از ۷ روز از این گوشی حذف می‌شود. صدایی که نسخهٔ تأییدشده‌ای در فضای ابری ندارد ممکن است بیشتر بماند. گفتگوهایتان باقی می‌مانند و هر صدایی که Omi در فضای ابری نگه داشته نیز همان‌جا می‌ماند.",
+    "localAudioKeepRecentConfirmMessage": "Omi ممکن است اکنون برخی از فایل‌های صوتی را حذف کند. ضبط‌های بدون نسخه ابری تأیید شده ممکن است بیش از ۷ روز بمانند. مکالمات و نسخه‌های ابری شما تغییر نخواهند کرد.",
     "speakerClipPlay": "پخش کلیپ در {time}",
     "syncDetailsCouldNotUpload": "بارگذاری نشد",
     "firstMemoryFreeTalkPhone": "فقط صحبت کنید. فعلاً Omi از طریق گوشی‌تان گوش می‌دهد.",
@@ -12323,11 +12323,11 @@
     "deviceUploadingQueue": "در حال بارگذاری {duration}",
     "voiceProfileRecordingInProgress": "Omi در حال ضبط گفتگو است. آن را از بالای «خانه» باز کنید و روی «پایان‌دادن به گفتگو» بزنید، سپس برای آموزش صدایتان به Omi برگردید.",
     "speakerClipStop": "توقف کلیپ",
-    "localAudioKeepAlwaysSubtitle": "همه ضبط‌ها در این گوشی می‌مانند.",
+    "localAudioKeepAlwaysSubtitle": "ضبط‌های ذخیره شده به‌طور خودکار حذف نخواهند شد.",
     "firstMemoryTranscriptPlaceholder": "هنگام صحبت، حرف‌هایتان اینجا نمایش داده می‌شوند.",
     "pairingPickerUnavailable": "پنجره جفت‌سازی باز نشد. لحظه‌ای دیگر دوباره تلاش کنید.",
     "pairingLookingForDevice": "در حال پیدا کردن دستگاه…",
-    "localAudioKeepRecentConfirmAction": "حذف صداهای قدیمی‌تر",
+    "localAudioKeepRecentConfirmAction": "تغییر به ۷ روز اخیر",
     "firstMemoryMicrophoneNeeded": "Omi برای شنیدن صدای شما به میکروفون نیاز دارد.",
     "firstMemoryAllowMicrophone": "اجازه دسترسی به میکروفون",
     "permissionPrimingLocationSample": "قهوه با Sam · مرکز شهر",
@@ -12344,7 +12344,7 @@
     "consentPromiseDeleteAnytime": "هر گفتگویی یا همه داده‌هایتان را هر زمان که بخواهید حذف کنید.",
     "permissionPrimingNotificationsTitle": "به‌محض آماده‌شدن، پیگیری‌هایتان را دریافت کنید",
     "pairingConnected": "متصل شد",
-    "localAudioKeepRecentSubtitle": "گفتگوهای اخیر فوراً پخش می‌شوند. تا سقف ۲ گیگابایت.",
+    "localAudioKeepRecentSubtitle": "اگر فضای ذخیره‌سازی کم باشد، Omi ممکن است فایل‌های صوتی را زودتر حذف کند.",
     "playbackSkipForward": "{seconds} ثانیه به جلو",
     "voiceProfileNotesOnTheWay": "یادداشت‌هایتان در راه صفحه اصلی هستند",
     "permissionPrimingNotificationsBody": "Omi خلاصه گفتگوها، یادآوری کارها و پاسخ‌های برنامه‌هایتان را می‌فرستد. هر زمان بخواهید می‌توانید این گزینه را در تنظیمات تغییر دهید.",

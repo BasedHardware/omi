@@ -4699,7 +4699,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get localStorageEnabled => 'Yerel depolama etkinleştirildi';
 
   @override
-  String get localStorageDisabled => 'Yerel depolama devre dışı bırakıldı';
+  String get localStorageDisabled => 'Son 7 gün seçildi.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4724,7 +4724,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Son konuşmalar telefonunuzdan anında oynatılır. Omi son 7 günü, en fazla 2 GB\'ı tutar ve henüz yüklenmemiş sesleri her zaman saklar. Bulutta onaylanmış kopyası olmayan sesler daha uzun kalabilir. Her şeyi saklamak için Her Zaman\'ı seçin.';
+      'Son 7 gün seçeneği genellikle en fazla 2 GB yakın zamandaki sesi saklar. Onaylanmış bir bulut kopyası olmayan sesler daha uzun süre kalabilir. Her zaman seçeneği, kaydedilen kayıtların otomatik olarak kaldırılmasını kapatır.';
 
   @override
   String get cloudStorageEnabled => 'Bulut depolama etkinleştirildi';
@@ -12054,7 +12054,16 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Senkronize kopyalar $days gün sonra silinir';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Senkronize kopyalar $days gün sonra kaldırılabilir.',
+      many: 'Senkronize kopyalar $days gün sonra kaldırılabilir.',
+      few: 'Senkronize kopyalar $days gün sonra kaldırılabilir.',
+      two: 'Senkronize kopyalar $days gün sonra kaldırılabilir.',
+      one: 'Senkronize kopyalar $days gün sonra kaldırılabilir.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16071,10 +16080,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get localAudioKeepAlways => 'Her zaman';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Son konuşmalar anında oynatılır. En fazla 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Yer kalmazsa Omi sesi daha erken kaldırabilir.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Her kayıt bu telefonda kalır.';
+  String get localAudioKeepAlwaysSubtitle => 'Kaydedilen kayıtlar otomatik olarak kaldırılmaz.';
 
   @override
   String get syncCardNoNewRecordings => 'Senkronize edilecek yeni kayıt yok';
@@ -16094,14 +16103,14 @@ class AppLocalizationsTr extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Mevcut ayarınız. Değiştirmek için aşağıdan birini seçin.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Yalnızca son 7 gün saklansın mı?';
+  String get localAudioKeepRecentConfirmTitle => 'Son 7 gün\'e geçilsin mi?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      '7 günden eski sesler bu telefondan kaldırılacak. Bulutta onaylanmış kopyası olmayan sesler daha uzun kalabilir. Konuşmalarınız ve Omi\'nin bulutta tuttuğu sesler kalacak.';
+      'Omi bazı sesleri şimdi kaldırabilir. Onaylanmış bir bulut kopyası olmayan kayıtlar 7 günden daha uzun süre kalabilir. Konuşmalarınız ve bulut kopyalarınız değişmeyecektir.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Eski sesleri kaldır';
+  String get localAudioKeepRecentConfirmAction => 'Son 7 gün\'e geç';
 
   @override
   String homeLockedTitle(int count) {

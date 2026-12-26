@@ -4727,7 +4727,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get localStorageEnabled => 'Η τοπική αποθήκευση ενεργοποιήθηκε';
 
   @override
-  String get localStorageDisabled => 'Η τοπική αποθήκευση απενεργοποιήθηκε';
+  String get localStorageDisabled => 'Έχουν επιλεγεί οι Τελευταίες 7 ημέρες.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4752,7 +4752,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Οι πρόσφατες συνομιλίες αναπαράγονται αμέσως από το τηλέφωνό σου. Το Omi διατηρεί τις τελευταίες 7 ημέρες, έως 2 GB, και κρατά πάντα τον ήχο που δεν έχει μεταφορτωθεί ακόμα. Ο ήχος χωρίς επιβεβαιωμένο αντίγραφο στο cloud μπορεί να παραμείνει περισσότερο. Επίλεξε «Πάντα» για να διατηρείς τα πάντα.';
+      'Οι Τελευταίες 7 ημέρες συνήθως διατηρούν έως 2 GB πρόσφατου ήχου. Ο ήχος χωρίς επιβεβαιωμένο αντίγραφο cloud ενδέχεται να παραμείνει περισσότερο. Το Πάντα απενεργοποιεί την αυτόματη κατάργηση των αποθηκευμένων εγγραφών.';
 
   @override
   String get cloudStorageEnabled => 'Η αποθήκευση στο cloud ενεργοποιήθηκε';
@@ -12124,7 +12124,16 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Τα συγχρονισμένα αντίγραφα διαγράφονται μετά από $days ημέρες';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Τα συγχρονισμένα αντίγραφα ενδέχεται να καταργηθούν μετά από $days ημέρες.',
+      many: 'Τα συγχρονισμένα αντίγραφα ενδέχεται να καταργηθούν μετά από $days ημέρες.',
+      few: 'Τα συγχρονισμένα αντίγραφα ενδέχεται να καταργηθούν μετά από $days ημέρες.',
+      two: 'Τα συγχρονισμένα αντίγραφα ενδέχεται να καταργηθούν μετά από $days ημέρες.',
+      one: 'Τα συγχρονισμένα αντίγραφα ενδέχεται να καταργηθούν μετά από $days ημέρα.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16171,10 +16180,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get localAudioKeepAlways => 'Πάντα';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Οι πρόσφατες συνομιλίες αναπαράγονται αμέσως. Έως 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Το Omi ενδέχεται να καταργήσει τον ήχο νωρίτερα εάν ο χώρος εξαντληθεί.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Κάθε ηχογράφηση παραμένει σε αυτό το τηλέφωνο.';
+  String get localAudioKeepAlwaysSubtitle => 'Οι αποθηκευμένες εγγραφές δεν θα καταργηθούν αυτόματα.';
 
   @override
   String get syncCardNoNewRecordings => 'Δεν υπάρχουν νέες ηχογραφήσεις για συγχρονισμό';
@@ -16195,14 +16204,14 @@ class AppLocalizationsEl extends AppLocalizations {
       'Η τρέχουσα ρύθμισή σου. Επίλεξε μία από τις παρακάτω επιλογές για να την αλλάξεις.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Να διατηρηθούν μόνο οι τελευταίες 7 ημέρες;';
+  String get localAudioKeepRecentConfirmTitle => 'Εναλλαγή σε Τελευταίες 7 ημέρες;';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Ο ήχος που είναι παλαιότερος από 7 ημέρες θα αφαιρεθεί από αυτό το τηλέφωνο. Ο ήχος χωρίς επιβεβαιωμένο αντίγραφο στο cloud μπορεί να παραμείνει περισσότερο. Οι συνομιλίες σου θα παραμείνουν, όπως και κάθε ήχος που διατηρεί το Omi στο cloud.';
+      'Το Omi ενδέχεται να καταργήσει κάποιο ήχο τώρα. Οι εγγραφές χωρίς επιβεβαιωμένο αντίγραφο cloud ενδέχεται να παραμείνουν περισσότερο από 7 ημέρες. Οι συνομιλίες και τα αντίγραφα cloud δεν θα αλλάξουν.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Αφαίρεση παλιότερου ήχου';
+  String get localAudioKeepRecentConfirmAction => 'Εναλλαγή σε Τελευταίες 7 ημέρες';
 
   @override
   String homeLockedTitle(int count) {

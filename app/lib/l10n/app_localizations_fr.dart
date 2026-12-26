@@ -4735,7 +4735,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get localStorageEnabled => 'Stockage local activé';
 
   @override
-  String get localStorageDisabled => 'Stockage local désactivé';
+  String get localStorageDisabled => '« 7 derniers jours » sélectionné.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4760,7 +4760,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Les conversations récentes sont lues instantanément depuis votre téléphone. Omi conserve les 7 derniers jours, jusqu\'à 2 Go, et garde toujours les fichiers audio qui n\'ont pas encore été envoyés. Les fichiers audio sans copie confirmée dans le cloud peuvent rester plus longtemps. Choisissez Toujours pour tout conserver.';
+      '« 7 derniers jours » conserve généralement jusqu\'à 2 Go d\'audio récent. L\'audio sans copie cloud confirmée peut rester plus longtemps. « Toujours » désactive la suppression automatique des enregistrements sauvegardés.';
 
   @override
   String get cloudStorageEnabled => 'Stockage cloud activé';
@@ -12146,7 +12146,16 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Les copies synchronisées sont supprimées après $days jours';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Les copies synchronisées peuvent être supprimées après $days jours.',
+      many: 'Les copies synchronisées peuvent être supprimées après $days jours.',
+      few: 'Les copies synchronisées peuvent être supprimées après $days jours.',
+      two: 'Les copies synchronisées peuvent être supprimées après $days jours.',
+      one: 'Les copies synchronisées peuvent être supprimées après $days jour.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16197,10 +16206,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get localAudioKeepAlways => 'Toujours';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Les conversations récentes sont lues instantanément. Jusqu\'à 2 Go.';
+  String get localAudioKeepRecentSubtitle => 'Omi peut supprimer l\'audio plus tôt si l\'espace est insuffisant.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Tous les enregistrements restent sur ce téléphone.';
+  String get localAudioKeepAlwaysSubtitle => 'Les enregistrements sauvegardés ne seront pas supprimés automatiquement.';
 
   @override
   String get syncCardNoNewRecordings => 'Aucun nouvel enregistrement à synchroniser';
@@ -16221,14 +16230,14 @@ class AppLocalizationsFr extends AppLocalizations {
       'Votre réglage actuel. Choisissez une option ci-dessous pour le modifier.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Garder uniquement les 7 derniers jours ?';
+  String get localAudioKeepRecentConfirmTitle => 'Passer à « 7 derniers jours » ?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Les fichiers audio de plus de 7 jours seront supprimés de ce téléphone. Les fichiers audio sans copie confirmée dans le cloud peuvent rester plus longtemps. Vos conversations restent disponibles, tout comme les fichiers audio qu\'Omi conserve dans le cloud.';
+      'Omi peut supprimer certains fichiers audio maintenant. Les enregistrements sans copie cloud confirmée peuvent rester plus de 7 jours. Vos conversations et copies cloud ne changeront pas.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Supprimer les anciens fichiers audio';
+  String get localAudioKeepRecentConfirmAction => 'Passer à « 7 derniers jours »';
 
   @override
   String homeLockedTitle(int count) {

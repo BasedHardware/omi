@@ -4699,7 +4699,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get localStorageEnabled => 'Đã bật bộ nhớ cục bộ';
 
   @override
-  String get localStorageDisabled => 'Đã tắt bộ nhớ cục bộ';
+  String get localStorageDisabled => 'Đã chọn 7 ngày gần nhất.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4724,7 +4724,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Các cuộc trò chuyện gần đây phát ngay từ điện thoại. Omi giữ âm thanh trong 7 ngày gần nhất, tối đa 2 GB, và luôn giữ âm thanh chưa tải lên. Âm thanh chưa có bản sao được xác nhận trên đám mây có thể được giữ lâu hơn. Chọn Luôn luôn để giữ mọi thứ.';
+      '7 ngày gần nhất thường lưu trữ tối đa 2 GB âm thanh gần đây. Âm thanh không có bản sao đám mây được xác nhận có thể lưu trữ lâu hơn. Luôn luôn tắt tính năng tự động xóa các bản ghi đã lưu.';
 
   @override
   String get cloudStorageEnabled => 'Đã bật bộ nhớ đám mây';
@@ -12040,7 +12040,16 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Bản sao đã đồng bộ bị xóa sau $days ngày';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Các bản sao đã đồng bộ có thể bị xóa sau $days ngày.',
+      many: 'Các bản sao đã đồng bộ có thể bị xóa sau $days ngày.',
+      few: 'Các bản sao đã đồng bộ có thể bị xóa sau $days ngày.',
+      two: 'Các bản sao đã đồng bộ có thể bị xóa sau $days ngày.',
+      one: 'Các bản sao đã đồng bộ có thể bị xóa sau $days ngày.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16059,10 +16068,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get localAudioKeepAlways => 'Luôn luôn';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Các cuộc trò chuyện gần đây phát ngay. Tối đa 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Omi có thể xóa âm thanh sớm hơn nếu dung lượng sắp hết.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Mọi bản ghi âm đều được giữ trên điện thoại này.';
+  String get localAudioKeepAlwaysSubtitle => 'Các bản ghi đã lưu sẽ không bị xóa tự động.';
 
   @override
   String get syncCardNoNewRecordings => 'Không có bản ghi âm mới cần đồng bộ';
@@ -16082,14 +16091,14 @@ class AppLocalizationsVi extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Cài đặt hiện tại của bạn. Chọn một tùy chọn bên dưới để thay đổi.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Chỉ giữ 7 ngày gần nhất?';
+  String get localAudioKeepRecentConfirmTitle => 'Chuyển sang 7 ngày gần nhất?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Âm thanh cũ hơn 7 ngày sẽ bị xóa khỏi điện thoại này. Âm thanh chưa có bản sao được xác nhận trên đám mây có thể được giữ lâu hơn. Các cuộc trò chuyện vẫn còn, cùng với âm thanh Omi lưu trên đám mây.';
+      'Omi có thể xóa một số âm thanh ngay bây giờ. Các bản ghi không có bản sao đám mây được xác nhận có thể lưu trữ lâu hơn 7 ngày. Các cuộc hội thoại và bản sao đám mây của bạn sẽ không thay đổi.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Xóa âm thanh cũ';
+  String get localAudioKeepRecentConfirmAction => 'Chuyển sang 7 ngày gần nhất';
 
   @override
   String homeLockedTitle(int count) {

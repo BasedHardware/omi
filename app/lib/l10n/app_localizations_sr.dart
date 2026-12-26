@@ -4693,7 +4693,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get localStorageEnabled => 'Локална складишта је омогућена';
 
   @override
-  String get localStorageDisabled => 'Локална складишта је онемогућена';
+  String get localStorageDisabled => 'Изабрано Последњих 7 дана.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4718,7 +4718,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Недавни разговори се одмах пуштају са телефона. Оми чува последњих 7 дана, до 2 GB, и увек чува звук који још није отпремљен. Звук без потврђене копије у облаку може остати дуже. Изаберите „Увек“ да бисте чували све.';
+      'Последњих 7 дана обично чува до 2 GB недавног звука. Звук без потврђене копије у облаку може остати дуже. Увек искључује аутоматско уклањање сачуваних снимака.';
 
   @override
   String get cloudStorageEnabled => 'Облак складишта је омогућена';
@@ -12053,7 +12053,16 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Синхронизоване копије се бришу после $days дана';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Синхронизоване копије могу бити уклоњене након $days дана.',
+      many: 'Синхронизоване копије могу бити уклоњене након $days дана.',
+      few: 'Синхронизоване копије могу бити уклоњене након $days дана.',
+      two: 'Синхронизоване копије могу бити уклоњене након $days дана.',
+      one: 'Синхронизоване копије могу бити уклоњене након $days дана.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16065,10 +16074,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get localAudioKeepAlways => 'Увек';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Недавни разговори се одмах пуштају. До 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Omi може уклонити звук раније ако је простор при крају.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Сви снимци остају на овом телефону.';
+  String get localAudioKeepAlwaysSubtitle => 'Сачувани снимци неће бити аутоматски уклоњени.';
 
   @override
   String get syncCardNoNewRecordings => 'Нема нових снимака за синхронизацију';
@@ -16088,14 +16097,14 @@ class AppLocalizationsSr extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Ваша тренутна поставка. Изаберите опцију испод да бисте је променили.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Задржати само последњих 7 дана?';
+  String get localAudioKeepRecentConfirmTitle => 'Пребацити на Последњих 7 дана?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Звук старији од 7 дана биће уклоњен са овог телефона. Звук без потврђене копије у облаку може остати дуже. Разговори остају, као и звук који Оми чува у облаку.';
+      'Omi може сада уклонити неки звук. Снимци без потврђене копије у облаку могу остати дуже од 7 дана. Ваши разговори и копије у облаку се неће променити.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Уклони старији звук';
+  String get localAudioKeepRecentConfirmAction => 'Пребаци на Последњих 7 дана';
 
   @override
   String homeLockedTitle(int count) {

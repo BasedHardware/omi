@@ -4715,7 +4715,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get localStorageEnabled => 'Helyi tárolás engedélyezve';
 
   @override
-  String get localStorageDisabled => 'Helyi tárolás letiltva';
+  String get localStorageDisabled => 'Elmúlt 7 nap kiválasztva.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4740,7 +4740,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'A legutóbbi beszélgetéseket azonnal lejátszhatod a telefonodról. Az Omi az elmúlt 7 nap felvételeit tartja meg, legfeljebb 2 GB-ig, a még fel nem töltött hangot pedig mindig megőrzi. Az a hang, amelynek nincs megerősített másolata a felhőben, tovább is megmaradhat. Válaszd a Mindig lehetőséget, ha mindent meg szeretnél tartani.';
+      'Az Elmúlt 7 nap általában legfeljebb 2 GB-nyi friss hanganyagot tárol. A nem megerősített felhőbeli másolattal rendelkező hanganyagok tovább maradhatnak. A Mindig kikapcsolja a mentett felvételek automatikus eltávolítását.';
 
   @override
   String get cloudStorageEnabled => 'Felhőtárhely engedélyezve';
@@ -12091,7 +12091,16 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'A szinkronizált másolatok $days nap után törlődnek';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'A szinkronizált másolatok $days nap után eltávolításra kerülhetnek.',
+      many: 'A szinkronizált másolatok $days nap után eltávolításra kerülhetnek.',
+      few: 'A szinkronizált másolatok $days nap után eltávolításra kerülhetnek.',
+      two: 'A szinkronizált másolatok $days nap után eltávolításra kerülhetnek.',
+      one: 'A szinkronizált másolatok $days nap után eltávolításra kerülhetnek.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16117,10 +16126,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get localAudioKeepAlways => 'Mindig';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'A legutóbbi beszélgetések azonnal lejátszhatók. Legfeljebb 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Az Omi hamarabb eltávolíthatja a hanganyagokat, ha kevés a hely.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Minden felvétel ezen a telefonon marad.';
+  String get localAudioKeepAlwaysSubtitle => 'A mentett felvételek nem kerülnek automatikusan eltávolításra.';
 
   @override
   String get syncCardNoNewRecordings => 'Nincs új szinkronizálandó felvétel';
@@ -16140,14 +16149,14 @@ class AppLocalizationsHu extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Ez a jelenlegi beállításod. Módosításhoz válassz egy lehetőséget alább.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Csak az elmúlt 7 napot tartsuk meg?';
+  String get localAudioKeepRecentConfirmTitle => 'Váltás az Elmúlt 7 napra?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'A 7 napnál régebbi hangfelvételek törlődnek erről a telefonról. Az a hang, amelynek nincs megerősített másolata a felhőben, tovább is megmaradhat. A beszélgetéseid megmaradnak, és az Omi felhőben tárolt hangjai is ott maradnak.';
+      'Az Omi most eltávolíthat néhány hanganyagot. A nem megerősített felhőbeli másolattal rendelkező felvételek 7 napnál tovább is maradhatnak. A beszélgetései és a felhőbeli másolatai nem változnak.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Régebbi hangfelvételek törlése';
+  String get localAudioKeepRecentConfirmAction => 'Váltás az Elmúlt 7 napra';
 
   @override
   String homeLockedTitle(int count) {

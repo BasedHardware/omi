@@ -4687,7 +4687,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get localStorageEnabled => 'Kohalik salvestus lubatud';
 
   @override
-  String get localStorageDisabled => 'Kohalik salvestus keelatud';
+  String get localStorageDisabled => 'Valitud: Viimased 7 päeva.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4712,7 +4712,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Hiljutised vestlused esitatakse kohe telefonist. Omi säilitab viimase 7 päeva heli kuni 2 GB ulatuses ja hoiab alati alles heli, mida pole veel üles laaditud. Heli, millel pole pilves kinnitatud koopiat, võib jääda alles kauemaks. Kõige säilitamiseks vali „Alati“.';
+      'Viimased 7 päeva säilitab tavaliselt kuni 2 GB hiljutist heli. Heli, millel pole kinnitatud pilvekoopiat, võib kauem säilida. Alati lülitab salvestatud helide automaatse eemaldamise välja.';
 
   @override
   String get cloudStorageEnabled => 'Pilvesalvestus lubatud';
@@ -12038,7 +12038,16 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Sünkroonitud koopiad kustutatakse pärast $days päeva';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Sünkroonitud koopiad võidakse eemaldada $days päeva pärast.',
+      many: 'Sünkroonitud koopiad võidakse eemaldada $days päeva pärast.',
+      few: 'Sünkroonitud koopiad võidakse eemaldada $days päeva pärast.',
+      two: 'Sünkroonitud koopiad võidakse eemaldada $days päeva pärast.',
+      one: 'Sünkroonitud koopiad võidakse eemaldada $days päeva pärast.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16055,10 +16064,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get localAudioKeepAlways => 'Alati';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Hiljutised vestlused esitatakse kohe. Kuni 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Omi võib heli varem eemaldada, kui ruumi napib.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Iga salvestis jääb sellesse telefoni.';
+  String get localAudioKeepAlwaysSubtitle => 'Salvestatud helisid ei eemaldata automaatselt.';
 
   @override
   String get syncCardNoNewRecordings => 'Sünkroonimiseks pole uusi salvestisi';
@@ -16078,14 +16087,14 @@ class AppLocalizationsEt extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'Sinu praegune seade. Selle muutmiseks vali allpool üks valik.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Kas säilitada ainult viimased 7 päeva?';
+  String get localAudioKeepRecentConfirmTitle => 'Lülituda valikule Viimased 7 päeva?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Üle 7 päeva vanad helifailid eemaldatakse sellest telefonist. Heli, millel pole pilves kinnitatud koopiat, võib jääda alles kauemaks. Vestlused jäävad alles, nagu ka heli, mida Omi pilves säilitab.';
+      'Omi võib nüüd osa heli eemaldada. Salvestised, millel pole kinnitatud pilvekoopiat, võivad säilida kauem kui 7 päeva. Teie vestlused ja pilvekoopiad ei muutu.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Eemalda vanem heli';
+  String get localAudioKeepRecentConfirmAction => 'Lülitu valikule Viimased 7 päeva';
 
   @override
   String homeLockedTitle(int count) {

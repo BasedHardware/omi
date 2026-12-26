@@ -4695,7 +4695,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get localStorageEnabled => 'Lokalno shranjevanje je omogočeno';
 
   @override
-  String get localStorageDisabled => 'Lokalno shranjevanje je onemogočeno';
+  String get localStorageDisabled => 'Izbrano: Zadnjih 7 dni.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4720,7 +4720,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'Nedavni pogovori se takoj predvajajo iz telefona. Omi hrani zadnjih 7 dni, do 2 GB, in vedno hrani zvok, ki še ni bil naložen. Zvok brez potrjene kopije v oblaku lahko ostane dlje. Izberite »Vedno«, da hranite vse.';
+      'Zadnjih 7 dni običajno shrani do 2 GB nedavnega zvoka. Zvok brez potrjene kopije v oblaku lahko ostane dlje. Vedno izklopi samodejno odstranjevanje shranjenih posnetkov.';
 
   @override
   String get cloudStorageEnabled => 'Oblačno shranjevanje je omogočeno';
@@ -12070,7 +12070,16 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'Sinhronizirane kopije se izbrišejo po $days dneh';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Sinhronizirane kopije so lahko odstranjene po $days dneh.',
+      many: 'Sinhronizirane kopije so lahko odstranjene po $days dneh.',
+      few: 'Sinhronizirane kopije so lahko odstranjene po $days dneh.',
+      two: 'Sinhronizirane kopije so lahko odstranjene po $days dneh.',
+      one: 'Sinhronizirane kopije so lahko odstranjene po $days dnevu.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -16083,10 +16092,10 @@ class AppLocalizationsSl extends AppLocalizations {
   String get localAudioKeepAlways => 'Vedno';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Nedavni pogovori se predvajajo takoj. Do 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Omi lahko zvok odstrani prej, če zmanjka prostora.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Vsi posnetki ostanejo v tem telefonu.';
+  String get localAudioKeepAlwaysSubtitle => 'Shranjeni posnetki ne bodo samodejno odstranjeni.';
 
   @override
   String get syncCardNoNewRecordings => 'Ni novih posnetkov za sinhronizacijo';
@@ -16107,14 +16116,14 @@ class AppLocalizationsSl extends AppLocalizations {
       'Vaša trenutna nastavitev. Spremenite jo tako, da izberete eno od spodnjih možnosti.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Želite obdržati samo zadnjih 7 dni?';
+  String get localAudioKeepRecentConfirmTitle => 'Preklopiti na Zadnjih 7 dni?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Zvok, starejši od 7 dni, bo odstranjen iz tega telefona. Zvok brez potrjene kopije v oblaku lahko ostane dlje. Pogovori bodo ostali, prav tako zvok, ki ga Omi hrani v oblaku.';
+      'Omi lahko zdaj odstrani nekaj zvoka. Posnetki brez potrjene kopije v oblaku lahko ostanejo dlje kot 7 dni. Vaši pogovori in kopije v oblaku se ne bodo spremenili.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Odstrani starejši zvok';
+  String get localAudioKeepRecentConfirmAction => 'Preklopi na Zadnjih 7 dni';
 
   @override
   String homeLockedTitle(int count) {

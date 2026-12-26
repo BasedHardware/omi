@@ -4654,7 +4654,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get localStorageEnabled => 'تم تفعيل التخزين المحلي';
 
   @override
-  String get localStorageDisabled => 'تم تعطيل التخزين المحلي';
+  String get localStorageDisabled => 'تم تحديد آخر 7 أيام.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4679,7 +4679,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      'تُشغَّل المحادثات الأخيرة فورًا من هاتفك. يحتفظ Omi بآخر 7 أيام، بحد أقصى 2 غيغابايت، ويحتفظ دائمًا بالصوت الذي لم يُرفع بعد. قد يبقى الصوت الذي لا توجد له نسخة مؤكدة في السحابة مدة أطول. اختر «دائمًا» للاحتفاظ بكل شيء.';
+      'يحتفظ خيار \"آخر 7 أيام\" عادةً بما يصل إلى 2 غيغابايت من التسجيلات الصوتية الحديثة. قد تبقى التسجيلات الصوتية التي لا تحتوي على نسخة سحابية مؤكدة لفترة أطول. يؤدي خيار \"دائمًا\" إلى إيقاف الإزالة التلقائية للتسجيلات المحفوظة.';
 
   @override
   String get cloudStorageEnabled => 'تم تفعيل التخزين السحابي';
@@ -11971,7 +11971,16 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return 'يتم حذف النسخ المتزامنة بعد $days يومًا';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'قد تتم إزالة النسخ المتزامنة بعد $days يوم.',
+      many: 'قد تتم إزالة النسخ المتزامنة بعد $days يومًا.',
+      few: 'قد تتم إزالة النسخ المتزامنة بعد $days أيام.',
+      two: 'قد تتم إزالة النسخ المتزامنة بعد $days يومين.',
+      one: 'قد تتم إزالة النسخ المتزامنة بعد $days يوم.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -15963,10 +15972,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get localAudioKeepAlways => 'دائمًا';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'تُشغَّل المحادثات الأخيرة فورًا. حتى 2 غيغابايت.';
+  String get localAudioKeepRecentSubtitle => 'قد يزيل Omi التسجيلات الصوتية في وقت أقرب إذا نفدت المساحة.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'يبقى كل تسجيل على هذا الهاتف.';
+  String get localAudioKeepAlwaysSubtitle => 'لن تتم إزالة التسجيلات المحفوظة تلقائيًا.';
 
   @override
   String get syncCardNoNewRecordings => 'لا توجد تسجيلات جديدة للمزامنة';
@@ -15986,14 +15995,14 @@ class AppLocalizationsAr extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => 'إعدادك الحالي. اختر أحد الخيارات أدناه لتغييره.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'الاحتفاظ بآخر 7 أيام فقط؟';
+  String get localAudioKeepRecentConfirmTitle => 'التبديل إلى آخر 7 أيام؟';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'ستُحذف من هذا الهاتف التسجيلات الصوتية الأقدم من 7 أيام. قد يبقى الصوت الذي لا توجد له نسخة مؤكدة في السحابة مدة أطول. ستبقى محادثاتك، وكذلك أي صوت يحتفظ به Omi في السحابة.';
+      'قد يزيل Omi بعض التسجيلات الصوتية الآن. قد تبقى التسجيلات التي لا تحتوي على نسخة سحابية مؤكدة لأكثر من 7 أيام. لن تتغير محادثاتك ونسخك السحابية.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'إزالة التسجيلات الأقدم';
+  String get localAudioKeepRecentConfirmAction => 'التبديل إلى آخر 7 أيام';
 
   @override
   String homeLockedTitle(int count) {

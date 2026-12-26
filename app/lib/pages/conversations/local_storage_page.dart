@@ -6,33 +6,34 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/experiments/orphan_audio_reclaim.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-/// An upgraded install that has not chosen keeps its legacy behaviour: Auto-Remove after N days,
-/// or, with Auto-Remove off, synced audio kept until the user deletes it.
-String? _legacyKeepLabel(AppLocalizations l10n) {
+/// The existing-install sweep takes precedence over the legacy toggle only on a resolved false.
+bool get usesLegacyAudioRemoval {
   final prefs = SharedPreferencesUtil();
-  if (prefs.unlimitedLocalStorageEnabled || prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent) {
-    return null;
-  }
+  return !prefs.unlimitedLocalStorageEnabled &&
+      prefs.localAudioRetention != SharedPreferencesUtil.localAudioRecent &&
+      AnalyticsManager().resolvedCachedBoolean(ExistingSyncedAudioRetention.killSwitchFlag) != false;
+}
+
+String? _legacyKeepLabel(AppLocalizations l10n) {
+  if (!usesLegacyAudioRemoval) return null;
+  final prefs = SharedPreferencesUtil();
   return prefs.autoRemoveSyncedCopies
-      ? l10n.localAudioKeepDays(prefs.autoRemoveSyncedCopiesDays)
+      ? l10n.yourDaysDayCount(prefs.autoRemoveSyncedCopiesDays)
       : l10n.localAudioKeepUntilDeleted;
 }
 
-/// The "Keep audio on phone" row's value: what this install actually keeps. Never "Off": every
-/// install keeps audio that has not uploaded, and most keep more.
 String keepAudioOnPhoneValue(AppLocalizations l10n) {
   final prefs = SharedPreferencesUtil();
   if (prefs.unlimitedLocalStorageEnabled) return l10n.localAudioKeepAlways;
   return _legacyKeepLabel(l10n) ?? l10n.localAudioKeepRecent;
 }
 
-/// Settings page: how long recordings stay on this phone (ruling David 2026-11-29). Last 7 days
-/// keeps recent conversations playable from the phone, up to 2 GB; Always keeps everything. Audio
-/// that has not uploaded yet is always kept, whichever is chosen.
 class LocalStoragePage extends StatefulWidget {
   const LocalStoragePage({super.key});
 
@@ -57,7 +58,7 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
             message: l10n.recordingsMayCaptureOthers,
             confirmLabel: l10n.enable,
           )
-        // Last 7 days removes older audio from this phone at once: say so first.
+        // Switching may immediately remove eligible copies.
         : await showOmiConfirm(
             context,
             title: l10n.localAudioKeepRecentConfirmTitle,
@@ -90,8 +91,8 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
     final l10n = context.l10n;
     final prefs = SharedPreferencesUtil();
     final always = prefs.unlimitedLocalStorageEnabled;
-    final recent = !always && prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
     final legacy = _legacyKeepLabel(l10n);
+    final recent = !always && legacy == null;
     Widget? check(bool selected) => selected ? Icon(Icons.check, color: OmiColors.accent) : null;
 
     return Scaffold(

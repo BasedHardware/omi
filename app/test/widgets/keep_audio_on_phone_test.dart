@@ -41,6 +41,21 @@ void main() {
 
   Finder checkOn(String key) => find.descendant(of: find.byKey(Key(key)), matching: find.byIcon(Icons.check));
 
+  test('legacy removal only applies without a newer choice', () async {
+    for (final (prefs, expected) in [
+      (<String, Object>{}, true),
+      ({'unlimitedLocalStorageEnabled': true}, false),
+      ({'localAudioRetention': 'recent'}, false),
+    ]) {
+      SharedPreferences.setMockInitialValues(prefs);
+      await SharedPreferencesUtil.init();
+      expect(usesLegacyAudioRemoval, expected);
+    }
+    final en = lookupAppLocalizations(const Locale('en'));
+    expect(en.autoRemoveSyncedCopiesDays(1), 'Synced copies may be removed after 1 day.');
+    expect(en.autoRemoveSyncedCopiesDays(30), 'Synced copies may be removed after 30 days.');
+  });
+
   testWidgets('a new install shows Last 7 days chosen', (tester) async {
     await pump(tester, {'localAudioRetention': 'recent'});
     expect(find.text('Keep audio on phone'), findsOneWidget);
@@ -61,18 +76,19 @@ void main() {
     expect(find.text('Until you delete it'), findsOneWidget);
   });
 
-  testWidgets('Last 7 days asks first: cancel keeps everything, confirm removes older audio', (tester) async {
+  testWidgets('Last 7 days asks first: cancel keeps everything, confirm applies the policy', (tester) async {
     final sync = await pump(tester, {'autoRemoveSyncedCopies': false});
     await tester.tap(find.byKey(const Key('keep_audio_recent')));
     await tester.pumpAndSettle();
-    expect(find.text('Keep only the last 7 days?'), findsOneWidget);
+    expect(find.text('Switch to Last 7 days?'), findsOneWidget);
+    expect(find.textContaining('Omi may remove some audio now.'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(SharedPreferencesUtil().localAudioRetention, '');
     expect(sync.retentionPasses, 0);
     await tester.tap(find.byKey(const Key('keep_audio_recent')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Remove older audio'));
+    await tester.tap(find.text('Switch to Last 7 days'));
     await tester.pumpAndSettle();
     expect(SharedPreferencesUtil().localAudioRetention, SharedPreferencesUtil.localAudioRecent);
     expect(sync.retentionPasses, 1, reason: 'confirmed, it applies at once');

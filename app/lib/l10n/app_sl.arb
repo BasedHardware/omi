@@ -5428,7 +5428,7 @@
     "@localStorageEnabled": {
         "description": "localStorageEnabled label"
     },
-    "localStorageDisabled": "Lokalno shranjevanje je onemogočeno",
+    "localStorageDisabled": "Izbrano: Zadnjih 7 dni.",
     "@localStorageDisabled": {
         "description": "localStorageDisabled label"
     },
@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Nedavni pogovori se takoj predvajajo iz telefona. Omi hrani zadnjih 7 dni, do 2 GB, in vedno hrani zvok, ki še ni bil naložen. Zvok brez potrjene kopije v oblaku lahko ostane dlje. Izberite »Vedno«, da hranite vse.",
+    "storeAudioDescription": "Zadnjih 7 dni običajno shrani do 2 GB nedavnega zvoka. Zvok brez potrjene kopije v oblaku lahko ostane dlje. Vedno izklopi samodejno odstranjevanje shranjenih posnetkov.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11074,7 +11074,7 @@
     "exportingAllData": "Izvažanje vaših podatkov… Omi naj ostane odprt; pri velikih računih lahko traja nekaj minut.",
     "transcriptSpeakerCount": "{count, plural, =1{1 govorec} other{Govorci: {count}}}",
     "autoRemoveSyncedCopiesTitle": "Samodejno odstrani sinhronizirane kopije",
-    "autoRemoveSyncedCopiesDays": "Sinhronizirane kopije se izbrišejo po {days} dneh",
+    "autoRemoveSyncedCopiesDays": "{days, plural, one{Sinhronizirane kopije so lahko odstranjene po {days} dnevu.} two{Sinhronizirane kopije so lahko odstranjene po {days} dneh.} few{Sinhronizirane kopije so lahko odstranjene po {days} dneh.} many{Sinhronizirane kopije so lahko odstranjene po {days} dneh.} other{Sinhronizirane kopije so lahko odstranjene po {days} dneh.}}",
     "autoRemoveSyncedCopiesDescription": "Izbriše lokalne kopije {days} dni po sinhronizaciji. Oblačne kopije ostanejo ohranjene.",
     "speakerLabelLinesLabeled": "{count, plural, =1{Označena 1 vrstica} other{Označene vrstice: {count}}}",
     "speakerLabelVoiceStatus": "{state, select, learned{Glas je naučen} pending{Učenje glasu…} disabled{Shranjevanje glasu je izklopljeno} other{Glas še ni naučen}}",
@@ -12294,7 +12294,7 @@
     "pairingClosedCheckNear": "Pridržite napravo ob telefonu in poskusite znova.",
     "pairingPickerClosed": "Okno za povezovanje je bilo zaprto.",
     "syncCardNoNewRecordings": "Ni novih posnetkov za sinhronizacijo",
-    "localAudioKeepRecentConfirmTitle": "Želite obdržati samo zadnjih 7 dni?",
+    "localAudioKeepRecentConfirmTitle": "Preklopiti na Zadnjih 7 dni?",
     "pairingSetupFailed": "Nastavitev ni bila dokončana. Naprava naj bo blizu telefona, nato poskusite znova.",
     "consentPromiseOpenSource": "Omi je odprtokoden, zato lahko vsak preveri, kaj počne.",
     "deviceCatchUpFromOmi": "iz naprave Omi",
@@ -12315,7 +12315,7 @@
     "uploadsNotGoingThrough": "Nalaganje ne deluje",
     "pairingAddDeviceHint": "Vklopite napravo in jo približajte telefonu, nato tapnite »Dodaj napravo«.",
     "pairingAddDevice": "Dodaj napravo",
-    "localAudioKeepRecentConfirmMessage": "Zvok, starejši od 7 dni, bo odstranjen iz tega telefona. Zvok brez potrjene kopije v oblaku lahko ostane dlje. Pogovori bodo ostali, prav tako zvok, ki ga Omi hrani v oblaku.",
+    "localAudioKeepRecentConfirmMessage": "Omi lahko zdaj odstrani nekaj zvoka. Posnetki brez potrjene kopije v oblaku lahko ostanejo dlje kot 7 dni. Vaši pogovori in kopije v oblaku se ne bodo spremenili.",
     "speakerClipPlay": "Predvajaj izsek pri {time}",
     "syncDetailsCouldNotUpload": "Nalaganje ni uspelo",
     "firstMemoryFreeTalkPhone": "Samo govorite. Za zdaj Omi posluša prek telefona.",
@@ -12323,11 +12323,11 @@
     "deviceUploadingQueue": "{duration} se nalaga",
     "voiceProfileRecordingInProgress": "Omi trenutno snema pogovor. Odprite ga na vrhu zaslona Domov in tapnite »Končaj pogovor«, nato se vrnite in Omi naučite prepoznati svoj glas.",
     "speakerClipStop": "Ustavi izsek",
-    "localAudioKeepAlwaysSubtitle": "Vsi posnetki ostanejo v tem telefonu.",
+    "localAudioKeepAlwaysSubtitle": "Shranjeni posnetki ne bodo samodejno odstranjeni.",
     "firstMemoryTranscriptPlaceholder": "Med govorom se bodo vaše besede prikazale tukaj.",
     "pairingPickerUnavailable": "Okna za povezovanje ni bilo mogoče odpreti. Poskusite znova čez trenutek.",
     "pairingLookingForDevice": "Iskanje naprave …",
-    "localAudioKeepRecentConfirmAction": "Odstrani starejši zvok",
+    "localAudioKeepRecentConfirmAction": "Preklopi na Zadnjih 7 dni",
     "firstMemoryMicrophoneNeeded": "Omi potrebuje dostop do mikrofona, da vas lahko sliši.",
     "firstMemoryAllowMicrophone": "Dovoli mikrofon",
     "permissionPrimingLocationSample": "Kava s Samom · Središče mesta",
@@ -12344,7 +12344,7 @@
     "consentPromiseDeleteAnytime": "Kadar koli izbrišite kateri koli pogovor ali vse svoje podatke.",
     "permissionPrimingNotificationsTitle": "Obvestila o nadaljnjih korakih prejmite takoj, ko so pripravljena",
     "pairingConnected": "Povezano",
-    "localAudioKeepRecentSubtitle": "Nedavni pogovori se predvajajo takoj. Do 2 GB.",
+    "localAudioKeepRecentSubtitle": "Omi lahko zvok odstrani prej, če zmanjka prostora.",
     "playbackSkipForward": "Naprej za {seconds} sekund",
     "voiceProfileNotesOnTheWay": "Vaši zapiski so na poti na začetni zaslon",
     "permissionPrimingNotificationsBody": "Omi pošilja povzetke pogovorov, opomnike za opravila in odgovore iz vaših aplikacij. To lahko kadar koli spremenite v nastavitvah.",

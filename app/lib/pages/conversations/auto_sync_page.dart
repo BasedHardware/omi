@@ -502,7 +502,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   Widget _buildStorageSettings(SyncProvider syncProvider) {
     final autoRemoveOn = SharedPreferencesUtil().autoRemoveSyncedCopies;
     final autoRemoveDays = SharedPreferencesUtil().autoRemoveSyncedCopiesDays;
-    final recentPolicy = SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent;
 
     // One group for every storage choice. Auto-remove used to be its own
     // "Local Copies" section, and Manage Storage hid behind an app bar menu
@@ -525,11 +524,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           ),
         ),
         // The 7-day policy replaces Auto-Remove; upgraded installs keep their legacy toggle.
-        if (!recentPolicy)
+        if (usesLegacyAudioRemoval)
           OmiSettingsRow.toggle(
             leading: const Icon(Icons.auto_delete),
             title: context.l10n.autoRemoveSyncedCopiesTitle,
-            subtitle: context.l10n.autoRemoveSyncedCopiesDays(autoRemoveDays),
+            subtitle: autoRemoveOn ? context.l10n.autoRemoveSyncedCopiesDays(autoRemoveDays) : null,
             value: autoRemoveOn,
             onChanged: (value) async {
               SharedPreferencesUtil().autoRemoveSyncedCopies = value;
@@ -1247,7 +1246,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
         onDeleteSavedBackups: () => clear(sheetContext, StorageClearScope.savedBackups),
         onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
-        footer: SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent
+        footer: !usesLegacyAudioRemoval
             ? null
             : _AutoRemoveRow(
                 initialValue: SharedPreferencesUtil().autoRemoveSyncedCopies,
@@ -1312,7 +1311,7 @@ class _AutoRemoveRowState extends State<_AutoRemoveRow> {
     return OmiSettingsRow.toggle(
       leading: const Icon(Icons.auto_delete_outlined),
       title: context.l10n.autoRemoveSyncedCopiesTitle,
-      subtitle: context.l10n.autoRemoveSyncedCopiesDays(days),
+      subtitle: _value ? context.l10n.autoRemoveSyncedCopiesDays(days) : null,
       value: _value,
       onChanged: (value) {
         setState(() => _value = value);

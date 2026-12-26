@@ -4618,7 +4618,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get localStorageEnabled => '로컬 저장소 활성화됨';
 
   @override
-  String get localStorageDisabled => '로컬 저장소 비활성화됨';
+  String get localStorageDisabled => '최근 7일이 선택되었습니다.';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4642,7 +4642,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get storeAudioDescription =>
-      '최근 대화는 휴대폰에서 바로 재생됩니다. Omi는 최근 7일간의 녹음을 최대 2GB까지 보관하며, 업로드되지 않은 오디오는 항상 보관합니다. 클라우드 사본이 확인되지 않은 오디오는 더 오래 남아 있을 수 있습니다. 모두 보관하려면 항상 보관을 선택하세요.';
+      '최근 7일은 최대 2GB의 최근 오디오를 보관합니다. 클라우드 사본이 확인되지 않은 오디오는 더 오래 보관될 수 있습니다. 항상은 저장된 녹음 파일의 자동 삭제를 끕니다.';
 
   @override
   String get cloudStorageEnabled => '클라우드 저장소 활성화됨';
@@ -11865,7 +11865,16 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return '동기화된 사본은 $days일 후 삭제됩니다';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '동기화된 사본은 $days일 후에 삭제될 수 있습니다.',
+      many: '동기화된 사본은 $days일 후에 삭제될 수 있습니다.',
+      few: '동기화된 사본은 $days일 후에 삭제될 수 있습니다.',
+      two: '동기화된 사본은 $days일 후에 삭제될 수 있습니다.',
+      one: '동기화된 사본은 $days일 후에 삭제될 수 있습니다.',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -15822,10 +15831,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get localAudioKeepAlways => '항상 보관';
 
   @override
-  String get localAudioKeepRecentSubtitle => '최근 대화를 바로 재생할 수 있습니다. 최대 2GB.';
+  String get localAudioKeepRecentSubtitle => '공간이 부족하면 Omi가 오디오를 더 빨리 삭제할 수 있습니다.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => '모든 녹음이 이 휴대폰에 보관됩니다.';
+  String get localAudioKeepAlwaysSubtitle => '저장된 녹음 파일은 자동으로 삭제되지 않습니다.';
 
   @override
   String get syncCardNoNewRecordings => '동기화할 새 녹음이 없습니다';
@@ -15845,14 +15854,14 @@ class AppLocalizationsKo extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => '현재 설정입니다. 변경하려면 아래에서 하나를 선택하세요.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => '최근 7일만 보관할까요?';
+  String get localAudioKeepRecentConfirmTitle => '최근 7일로 전환하시겠습니까?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      '7일이 지난 오디오는 이 휴대폰에서 삭제됩니다. 클라우드 사본이 확인되지 않은 오디오는 더 오래 남아 있을 수 있습니다. 대화는 그대로 남고, Omi가 클라우드에 보관하는 오디오도 계속 유지됩니다.';
+      'Omi가 일부 오디오를 지금 삭제할 수 있습니다. 클라우드 사본이 확인되지 않은 녹음 파일은 7일보다 더 오래 보관될 수 있습니다. 대화 및 클라우드 사본은 변경되지 않습니다.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => '오래된 오디오 삭제';
+  String get localAudioKeepRecentConfirmAction => '최근 7일로 전환';
 
   @override
   String homeLockedTitle(int count) {

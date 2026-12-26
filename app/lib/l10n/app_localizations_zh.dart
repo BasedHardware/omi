@@ -4612,7 +4612,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get localStorageEnabled => '本地存储已启用';
 
   @override
-  String get localStorageDisabled => '本地存储已禁用';
+  String get localStorageDisabled => '已选择最近 7 天。';
 
   @override
   String failedToUpdateSettings(String error) {
@@ -4635,8 +4635,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get on => '开启';
 
   @override
-  String get storeAudioDescription =>
-      '近期对话可直接从手机即时播放。Omi 会保留最近 7 天的音频，最多 2 GB，并始终保留尚未上传的音频。未确认云端已有副本的音频可能会保留更久。选择“始终”即可保留所有音频。';
+  String get storeAudioDescription => '最近 7 天通常会保留最多 2 GB 的近期音频。未经确认的云端副本音频可能会保留更长时间。始终会关闭已保存录音的自动删除功能。';
 
   @override
   String get cloudStorageEnabled => '云存储已启用';
@@ -11843,7 +11842,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String autoRemoveSyncedCopiesDays(int days) {
-    return '已同步副本将在 $days 天后删除';
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '同步副本可能会在 $days 天后删除。',
+      many: '同步副本可能会在 $days 天后删除。',
+      few: '同步副本可能会在 $days 天后删除。',
+      two: '同步副本可能会在 $days 天后删除。',
+      one: '同步副本可能会在 $days 天后删除。',
+    );
+    return '$_temp0';
   }
 
   @override
@@ -15790,10 +15798,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get localAudioKeepAlways => '始终';
 
   @override
-  String get localAudioKeepRecentSubtitle => '近期对话可即时播放。最多 2 GB。';
+  String get localAudioKeepRecentSubtitle => '如果空间不足，Omi 可能会提前删除音频。';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => '所有录音都会保留在这部手机上。';
+  String get localAudioKeepAlwaysSubtitle => '已保存的录音不会自动删除。';
 
   @override
   String get syncCardNoNewRecordings => '没有需要同步的新录音';
@@ -15813,13 +15821,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get localAudioKeepCurrentSubtitle => '当前设置。选择下方选项即可更改。';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => '只保留最近 7 天的音频？';
+  String get localAudioKeepRecentConfirmTitle => '切换到最近 7 天？';
 
   @override
-  String get localAudioKeepRecentConfirmMessage => '这部手机上超过 7 天的音频将被移除。未确认云端已有副本的音频可能会保留更久。您的对话仍会保留，Omi 保存在云端的音频也会保留。';
+  String get localAudioKeepRecentConfirmMessage => 'Omi 现在可能会删除一些音频。未经确认的云端副本录音可能会保留超过 7 天。您的对话和云端副本不会改变。';
 
   @override
-  String get localAudioKeepRecentConfirmAction => '移除较早的音频';
+  String get localAudioKeepRecentConfirmAction => '切换到最近 7 天';
 
   @override
   String homeLockedTitle(int count) {

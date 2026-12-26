@@ -5428,7 +5428,7 @@
     "@localStorageEnabled": {
         "description": "localStorageEnabled label"
     },
-    "localStorageDisabled": "אחסון מקומי מבוטל",
+    "localStorageDisabled": "7 הימים האחרונים נבחרו.",
     "@localStorageDisabled": {
         "description": "localStorageDisabled label"
     },
@@ -5462,7 +5462,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "אפשר להפעיל שיחות אחרונות מיד מהטלפון. Omi שומר את ההקלטות מ-7 הימים האחרונים, עד 2 GB, ותמיד שומר שמע שעדיין לא הועלה. שמע שאין לו עותק מאומת בענן עשוי להישאר זמן רב יותר. בחרו תמיד כדי לשמור הכול.",
+    "storeAudioDescription": "7 הימים האחרונים שומר בדרך כלל עד 2 ג״ב של שמע עדכני. שמע ללא עותק ענן מאושר עשוי להישאר זמן רב יותר. תמיד מכבה הסרה אוטומטית של הקלטות שמורות.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11074,7 +11074,7 @@
     "exportingAllData": "מייצא את הנתונים שלך… השאירו את Omi פתוח; חשבונות גדולים עשויים לקחת מספר דקות.",
     "transcriptSpeakerCount": "{count, plural, =1{דובר אחד} other{{count} דוברים}}",
     "autoRemoveSyncedCopiesTitle": "הסרה אוטומטית של עותקים מסונכרנים",
-    "autoRemoveSyncedCopiesDays": "עותקים מסונכרנים נמחקים לאחר {days} ימים",
+    "autoRemoveSyncedCopiesDays": "{days, plural, one{עותקים מסונכרנים עשויים להימחק לאחר {days} יום.} two{עותקים מסונכרנים עשויים להימחק לאחר {days} ימים.} few{עותקים מסונכרנים עשויים להימחק לאחר {days} ימים.} many{עותקים מסונכרנים עשויים להימחק לאחר {days} ימים.} other{עותקים מסונכרנים עשויים להימחק לאחר {days} ימים.}}",
     "autoRemoveSyncedCopiesDescription": "מוחק עותקים מקומיים {days} ימים לאחר הסנכרון. עותקי הענן נשמרים.",
     "speakerLabelLinesLabeled": "{count, plural, =1{סומנה שורה אחת} other{סומנו {count} שורות}}",
     "speakerLabelVoiceStatus": "{state, select, learned{הקול נלמד} pending{לומד את הקול…} disabled{שמירת קול כבויה} other{הקול עדיין לא נלמד}}",
@@ -12294,7 +12294,7 @@
     "pairingClosedCheckNear": "החזיקו את המכשיר ליד הטלפון ונסו שוב.",
     "pairingPickerClosed": "חלון הצימוד נסגר.",
     "syncCardNoNewRecordings": "אין הקלטות חדשות לסנכרון",
-    "localAudioKeepRecentConfirmTitle": "לשמור רק את 7 הימים האחרונים?",
+    "localAudioKeepRecentConfirmTitle": "לעבור ל-7 הימים האחרונים?",
     "pairingSetupFailed": "ההגדרה לא הושלמה. השאירו את המכשיר קרוב לטלפון ונסו שוב.",
     "consentPromiseOpenSource": "Omi הוא בקוד פתוח, כך שכל אחד יכול לבדוק מה הוא עושה.",
     "deviceCatchUpFromOmi": "מה-Omi שלכם",
@@ -12315,7 +12315,7 @@
     "uploadsNotGoingThrough": "ההעלאות לא מצליחות",
     "pairingAddDeviceHint": "הפעילו את המכשיר והחזיקו אותו קרוב לטלפון, ואז הקישו על הוספת מכשיר.",
     "pairingAddDevice": "הוספת מכשיר",
-    "localAudioKeepRecentConfirmMessage": "שמע שגילו יותר מ-7 ימים יוסר מהטלפון הזה. שמע שאין לו עותק מאומת בענן עשוי להישאר זמן רב יותר. השיחות שלכם יישארו, וגם כל שמע ש-Omi שומר בענן יישאר שם.",
+    "localAudioKeepRecentConfirmMessage": "אומי עשוי להסיר כעת חלק מהשמע. הקלטות ללא עותק ענן מאושר עשויות להישאר יותר מ-7 ימים. השיחות ועותקי הענן שלך לא ישתנו.",
     "speakerClipPlay": "הפעלת הקטע ב־{time}",
     "syncDetailsCouldNotUpload": "לא ניתן להעלות",
     "firstMemoryFreeTalkPhone": "פשוט דברו. כרגע Omi מקשיב דרך הטלפון.",
@@ -12323,11 +12323,11 @@
     "deviceUploadingQueue": "{duration} בהעלאה",
     "voiceProfileRecordingInProgress": "Omi מקליט שיחה כרגע. פתחו אותה בראש מסך הבית והקישו על ״סיים שיחה״, ואז חזרו ללמד את Omi את הקול שלכם.",
     "speakerClipStop": "עצירת הקטע",
-    "localAudioKeepAlwaysSubtitle": "כל ההקלטות נשארות בטלפון הזה.",
+    "localAudioKeepAlwaysSubtitle": "הקלטות שמורות לא יוסרו אוטומטית.",
     "firstMemoryTranscriptPlaceholder": "המילים שלכם יופיעו כאן בזמן שתדברו.",
     "pairingPickerUnavailable": "לא ניתן לפתוח את חלון הצימוד. נסו שוב בעוד רגע.",
     "pairingLookingForDevice": "מחפש את המכשיר…",
-    "localAudioKeepRecentConfirmAction": "הסרת שמע ישן",
+    "localAudioKeepRecentConfirmAction": "עבור ל-7 הימים האחרונים",
     "firstMemoryMicrophoneNeeded": "Omi זקוק למיקרופון כדי לשמוע אתכם.",
     "firstMemoryAllowMicrophone": "אישור גישה למיקרופון",
     "permissionPrimingLocationSample": "קפה עם Sam · מרכז העיר",
@@ -12344,7 +12344,7 @@
     "consentPromiseDeleteAnytime": "אפשר למחוק כל שיחה או את כל הנתונים שלכם בכל עת.",
     "permissionPrimingNotificationsTitle": "קבלו את העדכונים שלכם מיד כשהם מוכנים",
     "pairingConnected": "מחובר",
-    "localAudioKeepRecentSubtitle": "שיחות אחרונות מופעלות מיד. עד 2 GB.",
+    "localAudioKeepRecentSubtitle": "אומי עשוי להסיר שמע מוקדם יותר אם נגמר המקום.",
     "playbackSkipForward": "{seconds} שניות קדימה",
     "voiceProfileNotesOnTheWay": "ההערות שלכם בדרך למסך הבית",
     "permissionPrimingNotificationsBody": "Omi שולח סיכומי שיחות, תזכורות למשימות ותשובות מהאפליקציות שלכם. אפשר לשנות זאת בכל עת בהגדרות.",

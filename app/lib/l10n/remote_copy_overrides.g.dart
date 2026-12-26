@@ -4671,7 +4671,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'authAccessMessage': ['appName'],
     'authorizeOmiForTasks': ['appName'],
     'autoClosingInSeconds': ['seconds'],
-    'autoRemoveSyncedCopiesDays': ['days'],
     'autoRemoveSyncedCopiesDescription': ['days'],
     'availableSpace': ['space'],
     'availableSpaceWithValue': ['space'],
@@ -5250,6 +5249,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'activityLogTidiedPeople',
     'activityOnThisPhoneSummary',
     'appRatingCount',
+    'autoRemoveSyncedCopiesDays',
     'billingRecurringPrice',
     'billingTrialPrice',
     'captureRecordingsCount',
@@ -6565,11 +6565,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get autoLanguageDetection =>
       RemoteCopy.active?.text('autoLanguageDetection', localeName) ?? super.autoLanguageDetection;
-
-  @override
-  String autoRemoveSyncedCopiesDays(int days) =>
-      RemoteCopy.active?.format('autoRemoveSyncedCopiesDays', localeName, [days]) ??
-      super.autoRemoveSyncedCopiesDays(days);
 
   @override
   String autoRemoveSyncedCopiesDescription(int days) =>
