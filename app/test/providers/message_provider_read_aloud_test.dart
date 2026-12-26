@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/chat_sessions.dart';
+import 'package:omi/backend/http/api/tts.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/chat_session.dart';
@@ -13,6 +14,7 @@ import 'package:omi/backend/schema/message.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/message_provider.dart';
 import 'package:omi/services/voice_playback/chat_reply_read_aloud.dart';
+import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -214,5 +216,36 @@ void main() {
     provider.dispose();
     await Future<void>.delayed(Duration.zero);
     expect(speaker.interrupts, ['chat:test-0']);
+  });
+
+  test('a throwing TTS interrupt never aborts the typed send or locks the composer', () async {
+    // Regression: interrupt() ran before _streamReply's try/finally, so a failed
+    // TTS cancel rejected the send and left sendingMessage latched forever.
+    final service = OmiVoicePlaybackService.instance;
+    final pendingAudio = Completer<TtsAudioStream?>();
+    service.debugHooks = VoicePlaybackDebugHooks(
+      synthesizeStream: ({required String text, String? voiceId}) =>
+          TtsSynthesisRequest(response: pendingAudio.future, cancel: () async => throw StateError('tts cancel failed')),
+      stopPlayback: () async {},
+      stopSpeak: () async {},
+    );
+    addTearDown(() {
+      if (!pendingAudio.isCompleted) pendingAudio.complete(null);
+      service.debugReset();
+    });
+    unawaited(service.playPreview('Still speaking a prior answer.'));
+    await Future<void>.delayed(Duration.zero);
+    expect(service.isSpeaking, isTrue);
+
+    final speaker = _FakeSpeaker();
+    final provider = buildProvider(speaker, () async* {
+      yield ServerMessageChunk('r1', '', MessageChunkType.done, message: _ai('r1', 'Answer.'));
+    });
+    addTearDown(provider.dispose);
+
+    provider.setSendingMessage(true);
+    await provider.sendMessageStreamToServer('Hello?');
+    expect(provider.sendingMessage, isFalse);
+    expect(provider.messages.first.text, 'Answer.');
   });
 }

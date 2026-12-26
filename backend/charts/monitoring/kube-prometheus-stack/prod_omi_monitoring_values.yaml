@@ -57,6 +57,84 @@ alertmanager:
 
 grafana:
   enabled: true
+  # Canvas raw SVG field icons require 13.x; match the board owner's tested host.
+  image:
+    tag: 13.1.3
+  # Chart75's plugins key emits GF_INSTALL_PLUGINS, ignored by13 unless forced.
+  # Use the supported synchronous installer (also exercised in local13 QA).
+  env:
+    GF_PLUGINS_PREINSTALL_SYNC: yesoreyeram-infinity-datasource@4.1.1
+    # 2026-11-13: Go soft memory limit at ~85% of the container limit below, so the
+    # runtime collects garbage hard before the kernel OOM-kills the pod (Grafana's
+    # working set bursts to 1.0-2.0Gi when several dashboard loads overlap).
+    GOMEMLIMIT: 3400MiB
+  # Grafana 13 refuses to start with the default [rendering] renderer_token in
+  # production (2026-10-16 crash loop). Secret grafana-renderer-token is created
+  # out of band; the renderer reads the same value as AUTH_TOKEN.
+  envValueFrom:
+    GF_RENDERING_RENDERER_TOKEN:
+      secretKeyRef:
+        name: grafana-renderer-token
+        key: token
+  # Server admin (user 1, omi_admin_prod) lives in an out-of-band secret so a
+  # helm upgrade with --reuse-values cannot overwrite it with the chart default.
+  admin:
+    existingSecret: grafana-admin-credentials
+    userKey: admin-user
+    passwordKey: admin-password
+  # Parent bootstrap supplies the allocated org ID; never default to monitoring.
+  service:
+    annotations:
+      cloud.google.com/backend-config: '{"default":"grafana-private-embed"}'
+  envFromConfigMaps:
+    - name: grafana-business-runtime
+  datasources:
+    business.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Omi Admin Stats
+          uid: omi-admin-api
+          orgId: ${OMI_GRAFANA_BUSINESS_ORG_ID}
+          type: yesoreyeram-infinity-datasource
+          access: proxy
+          url: http://127.0.0.1:8899
+          editable: false
+          jsonData:
+            auth_method: none
+            timeoutInSeconds: 420
+            allowedHosts: [http://127.0.0.1:8899]
+  extraConfigmapMounts:
+    - name: stats-proxy
+      mountPath: /opt/omi-stats
+      configMap: grafana-stats-proxy
+      readOnly: true
+  extraContainers: |
+      - name: stats-proxy
+        image: python:3.13.12-slim-bookworm@sha256:a58daefb915e1e03ad48f3ca4df8832065412c5c35cacb9d39f4229184de12b6
+        command: [python, -B, /opt/omi-stats/stats_proxy.py]
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        resources:
+          requests:
+            cpu: 25m
+            memory: 48Mi
+          limits:
+            cpu: 200m
+            memory: 192Mi
+        volumeMounts:
+          - name: stats-proxy
+            mountPath: /opt/omi-stats
+            readOnly: true
+        readinessProbe:
+          exec:
+            command: [python, -c, "import socket; socket.create_connection(('127.0.0.1',8899),2).close()"]
+          periodSeconds: 15
+          timeoutSeconds: 3
   sidecar:
     datasources:
       alertmanager:
@@ -68,13 +146,21 @@ grafana:
   # starved: /api/health returned 502 externally and alert provisioning timed
   # out. Requests give the alerting UI a guaranteed CPU share; sized from
   # measured peaks (214m CPU, 241Mi during the 2026-10-14 evaluation storm).
+  # Grafana 13 was OOMKilled at 1Gi three times on 2026-10-16 (15:18, 15:19,
+  # 15:51Z), each at the end of an internet scanner burst (~300 unauthenticated
+  # .env/secrets probes in ~70s) while steady-state working set stays ~260-510Mi.
+  # 2026-11-12 09:02Z it was OOM-killed again at 2Gi (peak 2048Mi; ~220-490Mi
+  # otherwise, +140Mi per full Omi TV load, bursts to ~1.2Gi at 02:51Z 11-13).
+  # David 2026-11-13: raise to 4Gi alongside the Omi TV refresh cut; the request
+  # is unchanged, so scheduling is unaffected (Prometheus request 8Gi, limit 14Gi
+  # on the 28.9Gi monitoring nodes).
   resources:
     requests:
       cpu: 250m
       memory: 384Mi
     limits:
       cpu: "1"
-      memory: 1Gi
+      memory: 4Gi
   serviceAccount:
     create: true
     annotations:
@@ -100,12 +186,17 @@ grafana:
       - kubernetes.io/pvc-protection
   imageRenderer:
     enabled: true
+    envValueFrom:
+      AUTH_TOKEN:
+        secretKeyRef:
+          name: grafana-renderer-token
+          key: token
   grafana.ini:
-    # Grafana v12.1.0 conf/defaults.ini [database] and
-    # pkg/services/sqlstore/database_config.go (https://github.com/grafana/grafana/tree/v12.1.0).
+    # Grafana v13.1.3 conf/defaults.ini [database] and
+    # pkg/services/sqlstore/database_config.go (https://github.com/grafana/grafana/tree/v13.1.3).
     # 2026-10-12 prod lock bursts: 03:02Z (11 lines), 09:02Z (67 lines);
     # evaluation ticks dropped, API 500/502 (32.7s GET), probes failed.
-    # SQLite-only wal/query_retries/transaction_retries; defaults false/0/5.
+    # SQLite-only wal/query_retries/transaction_retries; defaults false/0/10.
     # Keep the existing sqlite3 type, grafana.db path and PVC. No busy_timeout INI option.
     database:
       wal: true
@@ -119,6 +210,35 @@ grafana:
     # Telegram notifications carry dashboard/panel links instead.
     unified_alerting.screenshots:
       capture: false
+    auth.anonymous:
+      enabled: false
+    auth.jwt:
+      enabled: true
+      header_name: X-Omi-Grafana-JWT
+      url_login: true
+      auto_sign_up: true
+      username_claim: sub
+      email_claim: email
+      jwk_set_url: https://admin.omi.me/api/grafana/jwks
+      cache_ttl: 1m
+      expect_claims: '{"iss":"https://admin.omi.me","aud":"https://monitor.omi.me","purpose":"omi-business-embed"}'
+      org_attribute_path: orgs
+      org_mapping: 'business:${OMI_GRAFANA_BUSINESS_ORG_ID}:Viewer'
+      role_attribute_strict: true
+      allow_assign_grafana_admin: false
+    security:
+      allow_embedding: true
+      cookie_secure: true
+      cookie_samesite: none
+      content_security_policy: true
+      # Preserve v13.1.3 defaults.ini CSP; INI triple quotes retain semicolon-separated directives.
+      content_security_policy_template: >-
+        """script-src 'self' 'unsafe-eval' 'unsafe-inline' 'strict-dynamic' $NONCE;
+        object-src 'none';font-src 'self';style-src 'self' 'unsafe-inline' blob:;
+        img-src * data:;base-uri 'self';
+        connect-src 'self' grafana.com ws://$ROOT_PATH wss://$ROOT_PATH;
+        manifest-src 'self';media-src 'none';form-action 'self' $FORM_ACTION_ADDITIONAL_HOSTS;
+        frame-ancestors https://admin.omi.me;"""
     server:
       root_url: https://monitor.omi.me/
   affinity:
@@ -178,7 +298,9 @@ prometheus:
     resources:
       requests:
         cpu: "1"
-        memory: 2G
+        # 2026-10-21: request matches steady-state use (5.4-7.8Gi) so the
+        # scheduler accounts for it; both e2-highmem-4 monitoring nodes fit it.
+        memory: 8Gi
       limits:
         # 2026-10-14 review: keep "2". Prometheus load is sustained, not
         # bursty - 1.5-2.2 cores across 14h with the node pinned near its
@@ -191,11 +313,18 @@ prometheus:
         # starvation is fixed with requests (Grafana/operator below, adapter
         # and Loki read path in their values files) plus the 4-vCPU pool
         # resize runbook in the monitoring README - not by shrinking this.
-        cpu: "2"
+        # 2026-10-21: raised to "3". At 2.25M head series replica 0 ran at
+        # 1.73 cores and rules with 6h-7d ranges hit Grafana's 30s evaluation
+        # limit (omi-stt-fallback-leg-dead, omi-slo-chat-warning,
+        # omi-slo-live-warning). The pool is now e2-highmem-4 (3920m allocatable).
+        cpu: "3"
         # 2026-09-28: Prometheus restored 2.56M head series from 24 WAL segments,
         # then OOM-killed shortly after replay completed at the 4Gi limit. The
         # request stays 2G because the monitoring node's requests are ~94% committed.
-        memory: 8Gi
+        # 2026-10-21: head series reached 2.25M (Cloud Run bridge 835k,
+        # backend-sync 456k) with RSS at 7.8Gi of 8Gi, the same edge as 09-28.
+        # 14Gi leaves WAL-replay headroom on the 28.9Gi e2-highmem-4 nodes.
+        memory: 14Gi
     storageSpec:
     # Using PersistentVolumeClaim
       volumeClaimTemplate:
@@ -218,7 +347,7 @@ prometheus:
               names: [prod-omi-backend]
         relabel_configs:
           - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_instance]
-            regex: prod-omi-diarizer-batch
+            regex: prod-omi-diarizer-batch(-fallback)?
             action: keep
           - source_labels: [__meta_kubernetes_pod_container_port_name]
             regex: http
@@ -230,25 +359,58 @@ prometheus:
             target_label: namespace
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
-      # Additional scrape configs for Deepgram Engine metrics
-      - job_name: "dg_engine_metrics"
-        scrape_interval: "2s"
+      # Same batch contract for the GPU batch-pipeline workers. The adapter's
+      # omi_batch_pipeline_* external rules join sample freshness per pod
+      # (on (namespace, worker_release, pod)): the relabels must add exactly
+      # namespace+pod, while priority and worker_release ride the samples.
+      # Select by the name label so every chart release is covered, not just
+      # today's single prod-omi-batch-pipeline-worker pool.
+      - job_name: batch-pipeline-worker-metrics
+        scrape_interval: 15s
+        metrics_path: /metrics
         kubernetes_sd_configs:
-          - role: endpoints
+          - role: pod
             namespaces:
-              names:
-                - "prod-omi-dg-self-hosted"
+              names: [prod-omi-backend]
         relabel_configs:
-          - source_labels: [__meta_kubernetes_service_name]
-            regex: "(.*)-metrics"
+          - source_labels: [__meta_kubernetes_pod_label_service_name]
+            target_label: service_name
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+            regex: batch-pipeline-worker
             action: keep
-          - source_labels: [__meta_kubernetes_endpoint_port_name]
-            regex: "metrics"
+          - source_labels: [__meta_kubernetes_pod_container_port_name]
+            regex: http
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_phase]
+            regex: Running
             action: keep
           - source_labels: [__meta_kubernetes_namespace]
             target_label: namespace
-          - source_labels: [__meta_kubernetes_service_name]
-            target_label: service
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+      # CPU seal slots use the same local Prometheus -> Adapter path as the
+      # batch HPA. PodMonitoring alone feeds managed monitoring, not this adapter.
+      - job_name: record-seal-worker-metrics
+        scrape_interval: 15s
+        metrics_path: /metrics
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [prod-omi-backend]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_service_name]
+            target_label: service_name
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+            regex: record-seal-worker
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_container_port_name]
+            regex: metrics
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_phase]
+            regex: Running
+            action: keep
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
       - job_name: gpu-metrics
@@ -274,6 +436,8 @@ prometheus:
         kubernetes_sd_configs:
         - role: pod
         relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_service_name]
+            target_label: service_name
           - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
             action: keep
             regex: "true"
@@ -306,6 +470,8 @@ prometheus:
         kubernetes_sd_configs:
         - role: pod
         relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_service_name]
+            target_label: service_name
           - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
             action: keep
             regex: "true"
@@ -370,13 +536,24 @@ prometheus:
           - source_labels: [__meta_kubernetes_service_name]
             regex: "(.*)-prometheus-stackdriver-exporter"
             action: keep
-      # Exporter namespace allowlist includes notifications-job (GMP cluster=__run__).
+      # Two exporter releases feed this one job (GMP cluster=__run__):
+      # prod-omi-cloud-run-metrics-exporter imports every omi_* family from the
+      # non-sync Cloud Run services; prod-omi-cloud-run-sync-metrics-exporter
+      # imports only the consumed families from the sync services. Keeping one job
+      # name keeps every job="cloud-run-application-metrics" query, min(up) and
+      # max(stackdriver_monitoring_last_scrape_error) covering both.
       - job_name: cloud-run-application-metrics
         # A prod scrape is ~28MB and takes 6-10s because the exporter queries
         # Cloud Monitoring inline. The default 10s scrape_timeout cut every
         # collection off mid-flight and recorded 0 samples, so the budget has to
         # exceed a slow scrape, and the interval has to exceed the budget.
-        scrape_interval: 60s
+        # Every scrape is a full timeSeries.list of each imported family, billed per
+        # time series returned (SKU 6E35-67F5-C3C6, "Time series billed count"), and
+        # both Prometheus replicas scrape independently. At 60s this cost ~$50/day on
+        # 2026-10-16 for data Cloud Run only writes every 60s anyway. 120s halves the
+        # bill; no rule reads these families over a window shorter than 5m, which
+        # still holds 2-3 samples. Do not drop below 120s without re-pricing.
+        scrape_interval: 120s
         scrape_timeout: 45s
         metrics_path: /metrics
         scheme: http
@@ -387,7 +564,7 @@ prometheus:
               - "prod-omi-monitoring"
         relabel_configs:
           - source_labels: [__meta_kubernetes_service_name]
-            regex: "prod-omi-cloud-run-metrics-exporter"
+            regex: "prod-omi-cloud-run-(sync-)?metrics-exporter"
             action: keep
         metric_relabel_configs:
           # The Stackdriver exporter mangles every imported name into
@@ -452,6 +629,23 @@ kube-state-metrics:
   enabled: true
   metricLabelsAllowlist:
     - namespaces=[{{ .Release.Namespace }}],deployments=[app]
+  # 2026-11-07: as a BestEffort pod on a monitoring-pool node at 99% CPU requests, KSM was
+  # CPU-starved, timed out its 5 s /livez probe and restarted 1,711 times from ~11-05 17Z. Most
+  # scrapes then returned 0 samples, which blinded every kube_* consumer (the backend-listen HPA
+  # custom metric, capacity alerts, the margin meter's GKE node-hours). A CPU request gives it a
+  # guaranteed share (working set peaks ~120 MiB); the probe slack keeps a slow /metrics write
+  # from looking like a dead process. Alert: omi-kube-state-metrics-empty (alerts/resilience.json).
+  resources:
+    requests:
+      cpu: 100m
+      memory: 192Mi
+    limits:
+      memory: 512Mi
+  livenessProbe:
+    initialDelaySeconds: 5
+    periodSeconds: 10
+    timeoutSeconds: 10
+    failureThreshold: 6
 
 nodeExporter:
   enabled: true
@@ -512,3 +706,104 @@ extraManifests:
       selector:
         app.kubernetes.io/name: prometheus
         operator.prometheus.io/name: {{ template "kube-prometheus-stack.prometheus.crname" . }}
+
+# Self-adjusting batch L4 floor (SCA-5987; David, anx event:ev-879da04e1736ae72d5ec).
+# These rules record series only and change no alert. The adapter's
+# omi_batch_pipeline_scheduled_floor_replicas reads the last series here and falls back to
+# the static 10 / 6 schedule while it is absent or older than 15 m.
+# Rollback: remove this entry and dispatch gcp_cloud_run_metrics_egress.yml again. The floor
+# is static again within 15 m, with no adapter, HPA or pod change.
+#
+# [7d] is an upper bound. Prometheus drops blocks at 80 GB before its 10 d retention: the
+# replica the adapter reads held 5.0 days on 2026-12-22. A shorter window only moves
+# the p95 or, below the sample minimum, returns the static floor.
+additionalPrometheusRulesMap:
+  omi-batch-gpu-auto-floor:
+    groups:
+      # Rules in a group run in order, so each floor reads this evaluation's demand.
+      - name: omi.batch.gpu_auto_floor
+        # The sample minimum below counts these 5 m evaluations.
+        interval: 5m
+        rules:
+          # HPA demand in L4 workers: the GPU-stage HPA signal over its 0.56 target. It is the
+          # signal itself, not workers Ready, so it moves with load and GPU efficiency and not
+          # with the floor. The adapter's blind fallback (all pods busy) is left out: an
+          # unmeasured interval records nothing instead of a full fleet.
+          - record: omi:batch_gpu_demand_replicas:5m
+            expr: |-
+              sum(
+                (
+                  sum by (namespace) (
+                    max by (namespace, pod) (
+                      (
+                        sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"vad|asr|diarize"}) < 60)))
+                        * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}) < 60)))
+                        / clamp_min(sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"worker_flight|worker_flight_deep"}) < 60))), 1e-9)
+                        >= 0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}) < 60)))
+                      )
+                      or
+                      0.66 * sum without (stage) ((rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage="worker_flight"}) < 60)))
+                    )
+                    and on (namespace, pod)
+                    (
+                      (up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"} == 1)
+                      and (time() - timestamp(up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"}) < 60)
+                    )
+                  )
+                  and on (namespace)
+                  (
+                    sum by (namespace) (
+                      (rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"vad|asr|diarize"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"vad|asr|diarize"}) < 60))
+                      and on (namespace, pod) (
+                        (up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"} == 1)
+                        and (time() - timestamp(up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"}) < 60)
+                      )
+                    )
+                    >= 0.05 * sum by (namespace) (
+                      (rate(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"worker_flight|worker_flight_deep"}[10m]) and (time() - timestamp(omi_batch_pipeline_stage_seconds_sum{namespace="prod-omi-backend",stage=~"worker_flight|worker_flight_deep"}) < 60))
+                      and on (namespace, pod) (
+                        (up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"} == 1)
+                        and (time() - timestamp(up{namespace="prod-omi-backend",job="batch-pipeline-worker-metrics"}) < 60)
+                      )
+                    )
+                  )
+                )
+              ) / 0.56 >= 0
+          # Weekday US day: Mon-Fri 08:00Z to Tue-Sat 04:00Z, the adapter's static schedule.
+          - record: omi:batch_gpu_demand_replicas_peak:5m
+            expr: |-
+              omi:batch_gpu_demand_replicas:5m
+              and on() (
+                (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+                + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
+              ) == 1
+          - record: omi:batch_gpu_demand_replicas_offpeak:5m
+            expr: |-
+              omi:batch_gpu_demand_replicas:5m
+              and on() (
+                (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+                + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
+              ) == 0
+          # p95 of the retained window, inside the approved clamp. No extra headroom: the 0.56
+          # target already leaves each worker 44% idle at this demand. Under 288 samples
+          # (24 h of that schedule half) the static floor holds. 288 off-peak samples cannot come
+          # from weeknights alone (20 h a week), so a floor for the weekend has always seen one.
+          - record: omi:batch_gpu_auto_floor_peak
+            expr: |-
+              clamp(ceil(quantile_over_time(0.95, omi:batch_gpu_demand_replicas_peak:5m[7d])), 4, 14)
+              and count_over_time(omi:batch_gpu_demand_replicas_peak:5m[7d]) >= 288
+              or vector(10)
+          - record: omi:batch_gpu_auto_floor_offpeak
+            expr: |-
+              clamp(ceil(quantile_over_time(0.95, omi:batch_gpu_demand_replicas_offpeak:5m[7d])), 3, 8)
+              and count_over_time(omi:batch_gpu_demand_replicas_offpeak:5m[7d]) >= 288
+              or vector(6)
+          # The one series the adapter reads.
+          - record: omi:batch_gpu_auto_floor_replicas
+            expr: |-
+              omi:batch_gpu_auto_floor_peak
+              and on() (
+                (day_of_week() >= bool 1) * (day_of_week() <= bool 5) * (hour() >= bool 8)
+                + (day_of_week() >= bool 2) * (day_of_week() <= bool 6) * (hour() < bool 4)
+              ) == 1
+              or omi:batch_gpu_auto_floor_offpeak

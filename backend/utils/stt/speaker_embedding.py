@@ -9,10 +9,14 @@ import numpy as np
 import httpx
 from scipy.spatial.distance import cdist
 
+from config.refactor_modes import shadow_or_serve
+from utils.speakers import embedding_cache
+
 from utils.executors import storage_executor, run_blocking
 from utils.http_client import get_stt_client
 from utils.log_sanitizer import sanitize_provider_error
 from utils.observability.fallback import record_fallback
+from utils.selfheal_pilot_accounting import configured_rate, cost_row_active, record_paid_call_cost
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +95,14 @@ def _get_api_url() -> str:
     return url
 
 
+def _record_pilot_embedding_call() -> None:
+    rate = configured_rate('SELFHEAL_PILOT_EMBEDDING_USD_PER_CALL')
+    if cost_row_active() and rate is None:
+        raise RuntimeError('selfheal_pilot_embedding_unpriced')
+    if rate is not None:
+        record_paid_call_cost('embedding', rate)
+
+
 def extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
     """
     Extract speaker embedding from an audio file using hosted API.
@@ -103,8 +115,13 @@ def extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
     """
     api_url = _get_api_url()
 
-    with open(audio_path, 'rb') as f:
+    audio_data = _read_file(audio_path)
+    cache_key, cached = _cached(audio_data, api_url)
+    if cached is not None:
+        return cached
+    with io.BytesIO(audio_data) as f:
         files = {'file': (os.path.basename(audio_path), f, 'audio/wav')}
+        _record_pilot_embedding_call()
         response = httpx.post(f"{api_url}/v2/embedding", files=files, timeout=300.0)
         response.raise_for_status()
 
@@ -120,11 +137,18 @@ def extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
     if embedding.ndim == 1:
         embedding = embedding.reshape(1, -1)
 
+    if cache_key is not None:
+        embedding_cache.put(cache_key, embedding)
     return embedding
 
 
 def extract_embedding_from_bytes(
-    audio_data: bytes, filename: str = "audio.wav", *, client: httpx.Client | None = None, timeout: float = 300.0
+    audio_data: bytes,
+    filename: str = "audio.wav",
+    *,
+    client: httpx.Client | None = None,
+    timeout: float = 300.0,
+    use_cache: bool = True,
 ) -> np.ndarray[Any, Any]:
     """
     Extract speaker embedding from audio bytes using hosted API.
@@ -147,8 +171,12 @@ def extract_embedding_from_bytes(
 
     api_url = _get_api_url()
 
+    cache_key, cached = _cached(audio_data, api_url) if use_cache else (None, None)
+    if cached is not None:
+        return cached
     files = {'file': (filename, audio_data, 'audio/wav')}
     post = client.post if client is not None else httpx.post
+    _record_pilot_embedding_call()
     response = post(f"{api_url}/v2/embedding", files=files, timeout=timeout)
     response.raise_for_status()
 
@@ -164,7 +192,16 @@ def extract_embedding_from_bytes(
     if embedding.ndim == 1:
         embedding = embedding.reshape(1, -1)
 
+    if cache_key is not None:
+        embedding_cache.put(cache_key, embedding)
     return embedding
+
+
+def _cached(audio_data: bytes, api_url: str):
+    if not shadow_or_serve('SPEAKER_EVIDENCE_MODE'):
+        return None, None
+    cache_key = embedding_cache.key(audio_data, f'{api_url}:{embedding_cache.MODEL_ID}')
+    return cache_key, embedding_cache.get(cache_key)
 
 
 def _read_file(path: str) -> bytes:
@@ -179,8 +216,12 @@ async def async_extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
 
     file_data = await run_blocking(storage_executor, _read_file, audio_path)
 
+    cache_key, cached = _cached(file_data, api_url)
+    if cached is not None:
+        return cached
     files = {'file': (os.path.basename(audio_path), file_data, 'audio/wav')}
     try:
+        _record_pilot_embedding_call()
         response = await client.post(f"{api_url}/v2/embedding", files=files)
         response.raise_for_status()
     except Exception as e:
@@ -195,6 +236,8 @@ async def async_extract_embedding(audio_path: str) -> np.ndarray[Any, Any]:
 
     if embedding.ndim == 1:
         embedding = embedding.reshape(1, -1)
+    if cache_key is not None:
+        embedding_cache.put(cache_key, embedding)
     return embedding
 
 
@@ -207,8 +250,12 @@ async def async_extract_embedding_from_bytes(audio_data: bytes, filename: str = 
     api_url = _get_api_url()
     client = get_stt_client()
 
+    cache_key, cached = _cached(audio_data, api_url)
+    if cached is not None:
+        return cached
     files = {'file': (filename, audio_data, 'audio/wav')}
     try:
+        _record_pilot_embedding_call()
         response = await client.post(f"{api_url}/v2/embedding", files=files)
         response.raise_for_status()
     except Exception as e:
@@ -223,6 +270,8 @@ async def async_extract_embedding_from_bytes(audio_data: bytes, filename: str = 
 
     if embedding.ndim == 1:
         embedding = embedding.reshape(1, -1)
+    if cache_key is not None:
+        embedding_cache.put(cache_key, embedding)
     return embedding
 
 

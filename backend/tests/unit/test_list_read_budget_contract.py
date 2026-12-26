@@ -34,12 +34,14 @@ from routers import memories as mem_mod
 import routers.action_items as action_items_router
 import routers.conversations as conversations_router
 
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.other.list_budget import (
     OMI_LIST_TRUNCATED_HEADER,
     OMI_LIST_TRUNCATED_VALUE,
     LIST_READ_DEFAULT_BUDGET_SECONDS,
     ListReadBudget,
     ListReadBudgetExhausted,
+    budgeted_document_get,
     budgeted_get_all,
     budgeted_stream_iter,
     budgeted_stream_list,
@@ -176,6 +178,9 @@ def test_budgeted_stream_list_passes_derived_timeout_and_charges():
     docs = budgeted_stream_list(query, budget)
     assert len(docs) == 3
     assert query.stream_kwargs['timeout'] == pytest.approx(10.0)
+    # One attempt inside the derived timeout: the shared no-retry policy must
+    # reach the SDK stream hook (retry=None crashes it with AttributeError).
+    assert query.stream_kwargs['retry'] is FIRESTORE_NO_RETRY
     assert budget.docs_scanned == 3
     assert not budget.truncated
 
@@ -228,6 +233,19 @@ def test_budgeted_get_all_charges_returned_snapshots():
     assert len(snapshots) == 2
     assert budget.docs_scanned == 2
     assert client.get_all.call_args.kwargs.get('timeout') == pytest.approx(24.0)
+    assert client.get_all.call_args.kwargs.get('retry') is FIRESTORE_NO_RETRY
+
+
+def test_budgeted_document_get_passes_shared_no_retry_policy():
+    clock = FakeClock()
+    budget = _budget(clock)
+    reference = MagicMock()
+    reference.get.return_value = SimpleNamespace(exists=True)
+    snapshot = budgeted_document_get(reference, budget)
+    assert snapshot is reference.get.return_value
+    assert reference.get.call_args.kwargs.get('timeout') == pytest.approx(24.0)
+    assert reference.get.call_args.kwargs.get('retry') is FIRESTORE_NO_RETRY
+    assert budget.docs_scanned == 1
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +389,7 @@ def ai_mod(monkeypatch):
     import database.action_items as ai
 
     monkeypatch.setattr(ai, 'record_firestore_read', lambda *a, **k: None)
+    monkeypatch.setattr(ai, 'db', ai.db)  # _install_ai_db replaces it; put it back for the next file.
     return ai
 
 
@@ -573,8 +592,10 @@ class _ConvQuery:
 def conv_mod(monkeypatch):
     import database.conversations as conv
 
+    monkeypatch.setattr(conv, 'db', conv.db)  # _install_conv_db replaces it; put it back for the next file.
     # Skip the decrypt decorator's data-protection backfill network calls.
     monkeypatch.setattr(conv, 'prepare_conversation_for_read', lambda data, uid: data)
+    monkeypatch.setattr(conv.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     monkeypatch.setattr(conv, 'document_data_with_revision', lambda doc: doc.to_dict() | {'id': doc.id})
     return conv
 
@@ -624,14 +645,19 @@ def test_conversations_parity_without_budget(conv_mod):
     assert [row['id'] for row in unbudgeted] == [row['id'] for row in budgeted]
 
 
-def test_conversations_route_sets_header_only_when_truncated():
+@pytest.mark.parametrize('limit', [50, 100, 200])
+def test_conversations_route_sets_header_only_when_truncated(limit):
+    from contextlib import nullcontext
+    from fastapi import HTTPException
 
     truncated_budget = _budget(FakeClock())
     truncated_budget.mark_exhausted('deadline')
     complete_budget = _budget(FakeClock())
     for budget, expect_header in ((truncated_budget, True), (complete_budget, False)):
         response_mock = MagicMock()
+        refuse = expect_header and limit > 50
         with (
+            pytest.raises(HTTPException) if refuse else nullcontext() as error,
             patch.object(
                 conversations_router.conversations_db,
                 'get_conversations_without_photos',
@@ -642,7 +668,7 @@ def test_conversations_route_sets_header_only_when_truncated():
             conversations_router.get_conversations(
                 request=None,
                 response=response_mock,
-                limit=100,
+                limit=limit,
                 offset=0,
                 statuses='completed',
                 include_discarded=True,
@@ -653,6 +679,10 @@ def test_conversations_route_sets_header_only_when_truncated():
                 starred=None,
                 uid='uid-1',
             )
+        if refuse:
+            assert error.value.status_code == 429
+            assert error.value.headers == {'Retry-After': '2'}
+            continue
         header_calls = [
             call
             for call in response_mock.headers.__setitem__.call_args_list

@@ -17,11 +17,16 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
 from database.llm_usage import record_llm_usage
+from utils.llm.idempotency_request import NOTES_DAILY_USAGE_GATEWAY, NOTES_DAILY_USAGE_HEADER
+from utils.sync.repeat_work_metrics import record_llm_call
 
 # Context variable for tracking current feature
 _usage_context: contextvars.ContextVar[Optional["UsageContext"]] = contextvars.ContextVar(
     "llm_usage_context", default=None
 )
+
+# Optional per-scope token meter (model, input, output); a list is shared across context copies.
+_token_meter: contextvars.ContextVar[Optional[list]] = contextvars.ContextVar("llm_token_meter", default=None)
 
 # Thread-safe buffer for batching writes
 _buffer_lock = threading.Lock()
@@ -83,9 +88,14 @@ class LLMUsageCallback(BaseCallbackHandler):
         """
         self._flush_fn = flush_fn
 
+    def on_llm_error(self, error: BaseException, **kwargs: Any) -> None:
+        ctx = _usage_context.get()
+        record_llm_call('failed', ctx.feature if ctx else 'other')
+
     def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
         """Called when LLM call ends. Records token usage."""
         ctx = _usage_context.get()
+        record_llm_call('completed', ctx.feature if ctx else 'other')
         if not ctx:
             ctx = UsageContext(uid="unknown", feature=Features.OTHER)
 
@@ -107,9 +117,14 @@ class LLMUsageCallback(BaseCallbackHandler):
         for group in response.generations or []:
             for generation in group:
                 message = getattr(generation, 'message', None)
-                raw = _mapping_or_empty(
-                    _mapping_or_empty(getattr(message, 'response_metadata', {})).get('omi_token_usage')
-                )
+                metadata = _mapping_or_empty(getattr(message, 'response_metadata', {}))
+                headers = _mapping_or_empty(metadata.get('headers'))
+                if (
+                    ctx.feature == Features.CONVERSATION_STRUCTURE
+                    and headers.get(NOTES_DAILY_USAGE_HEADER.lower()) == NOTES_DAILY_USAGE_GATEWAY
+                ):
+                    return
+                raw = _mapping_or_empty(metadata.get('omi_token_usage'))
                 usage = _mapping_or_empty(getattr(message, 'usage_metadata', {}))
                 if raw and not token_usage:
                     input_tokens = _int_or_zero(raw.get('prompt_tokens'))
@@ -137,13 +152,17 @@ class LLMUsageCallback(BaseCallbackHandler):
                         model = _string_or_default(generation_info.get("model_name"), model)
                         break
 
+        meter = _token_meter.get()
+        if meter is not None and (input_tokens > 0 or output_tokens > 0):
+            meter.append((model, input_tokens, output_tokens))
+
         if input_tokens > 0 or output_tokens > 0:
             if self._flush_fn:
                 # Write immediately - skip buffering to avoid unbounded growth
                 if ctx.feature == 'chat_agent':
                     from utils.messaging.metrics import CHAT_TOKENS
 
-                    surface = ctx.surface if ctx.surface in {'app', 'telegram', 'imessage'} else 'other'
+                    surface = ctx.surface if ctx.surface in {'app', 'telegram', 'imessage', 'whatsapp'} else 'other'
                     for kind, value in [
                         ('input', input_tokens),
                         ('cache_read', cache_read),
@@ -219,12 +238,33 @@ def track_usage(uid: str, feature: str) -> Iterator[UsageContext]:
         uid: User ID
         feature: Feature name (e.g., "chat", "conversation_processing", "rag")
     """
-    ctx = UsageContext(uid=uid, feature=feature)
+    prev = _usage_context.get()
+    effective_feature = (
+        prev.feature
+        if prev is not None and prev.uid == uid and prev.feature == Features.HELD_BACKLOG_SUMMARY
+        else feature
+    )
+    ctx = UsageContext(uid=uid, feature=effective_feature)
     token = _usage_context.set(ctx)
     try:
         yield ctx
     finally:
         _usage_context.reset(token)
+
+
+@contextmanager
+def meter_tokens() -> Iterator[list]:
+    """Collect (model, input_tokens, output_tokens) for LLM calls inside this scope.
+
+    Calls on threads that copy the context (``run_blocking``) are included; work started
+    without a context copy is not, so the meter is a lower bound.
+    """
+    records: list = []
+    token = _token_meter.set(records)
+    try:
+        yield records
+    finally:
+        _token_meter.reset(token)
 
 
 def set_usage_context(
@@ -292,4 +332,8 @@ class Features:
     CONVERSATION_ACTION_ITEMS = "conv_action_items"
     WAKE_WORD_ADJUDICATION = "wake_word_adjudication"
     CONVERSATION_FOLDER = "conv_folder"
+    HISTORICAL_SUMMARY = "historical_summary"
+    HELD_BACKLOG_SUMMARY = "held_backlog_summary"
     CONVERSATION_APPS = "conv_apps"
+    OPEN_LOOP_CARD = "open_loop_card"
+    OPEN_LOOP_DAILY = "open_loop_daily"

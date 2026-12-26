@@ -1,7 +1,7 @@
 // The AI-profile renderer host is a pure session relay: it forwards the Firebase
-// session to the main-process profile service (which is inert without one) and
-// clears it on sign-out. It must NEVER drive generation — cadence lives in main.
-// These tests pin exactly that contract.
+// session to the main-process profile reader (which can't reach the backend
+// without one) and clears it on sign-out. It must NEVER drive generation — the
+// backend owns the profile and its cadence. These tests pin exactly that contract.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Hoisted so the vi.mock factories below (which are hoisted above the imports)
@@ -10,11 +10,16 @@ const h = vi.hoisted(() => ({
   onIdTokenChanged: vi.fn(),
   // Stands in for the Firebase Auth instance; `currentUser` is what the host
   // re-checks after awaiting getIdToken().
-  auth: { currentUser: null as FakeUser | null }
+  auth: { currentUser: null as FakeUser | null },
+  ready: true
 }))
 
 vi.mock('firebase/auth', () => ({ onIdTokenChanged: h.onIdTokenChanged }))
 vi.mock('./firebase', () => ({ auth: h.auth }))
+vi.mock('./authTeardown', () => ({
+  accountReady: () => h.ready,
+  whenAccountReady: () => (h.ready ? Promise.resolve() : new Promise<void>(() => {}))
+}))
 
 type FakeUser = { getIdToken: () => Promise<string> }
 type AuthCallback = (user: FakeUser | null) => void
@@ -50,8 +55,8 @@ function installWindowOmi(): {
   ;(globalThis as unknown as { window: unknown }).window = {
     omi: {
       aiProfileSetSession,
-      aiProfileGenerateNow: vi.fn(),
-      aiProfileGetLatest: vi.fn(),
+      aiProfileRefresh: vi.fn(),
+      aiProfileGet: vi.fn(),
       onSessionTokenRequest: (cb: (requestId: number) => void) => {
         tokenRequestCb = cb
         return () => {}
@@ -75,6 +80,7 @@ async function freshHost(): Promise<typeof import('./aiProfileHost')> {
 beforeEach(() => {
   h.onIdTokenChanged.mockClear()
   h.auth.currentUser = null
+  h.ready = true
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -94,6 +100,20 @@ describe('startAiProfileHost (session relay)', () => {
     const session = aiProfileSetSession.mock.calls[0][0] as Record<string, unknown>
     expect(session).toHaveProperty('apiBase')
     expect(session).toHaveProperty('desktopApiBase')
+  })
+
+  it('hands out no token while local data still belongs to another account', async () => {
+    const { aiProfileSetSession, respondSessionToken, fireTokenRequest } = installWindowOmi()
+    const { startAiProfileHost } = await freshHost()
+    h.ready = false
+
+    startAiProfileHost()
+    signIn('tok-abc')
+    fireTokenRequest(7)
+    await flush()
+
+    expect(aiProfileSetSession).not.toHaveBeenCalled()
+    expect(respondSessionToken).toHaveBeenCalledExactlyOnceWith(7, null)
   })
 
   it('relays again with the refreshed token when Firebase rotates the id token', async () => {
@@ -123,7 +143,7 @@ describe('startAiProfileHost (session relay)', () => {
     expect(aiProfileSetSession).toHaveBeenCalledWith(null)
   })
 
-  it('never drives generation itself (cadence belongs to main)', async () => {
+  it('never drives generation itself (the backend owns cadence)', async () => {
     installWindowOmi()
     const omi = (
       globalThis as unknown as { window: { omi: Record<string, ReturnType<typeof vi.fn>> } }
@@ -134,8 +154,8 @@ describe('startAiProfileHost (session relay)', () => {
     signIn('tok-abc')
     await flush()
 
-    expect(omi.aiProfileGenerateNow).not.toHaveBeenCalled()
-    expect(omi.aiProfileGetLatest).not.toHaveBeenCalled()
+    expect(omi.aiProfileRefresh).not.toHaveBeenCalled()
+    expect(omi.aiProfileGet).not.toHaveBeenCalled()
   })
 
   // C2. getIdToken() can be a real network refresh (hundreds of ms). If the user

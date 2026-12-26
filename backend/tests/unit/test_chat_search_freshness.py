@@ -1,4 +1,4 @@
-"""Execute chat search through hybrid success, failure, empty and JIT result paths."""
+"""Execute chat search through hybrid success, failure, and empty result paths."""
 
 import contextvars
 from datetime import datetime, timezone
@@ -25,7 +25,6 @@ def tools():
             'database.vector_db',
             'utils.conversations.factory',
             'utils.conversations.render',
-            'utils.retrieval.tools.conversation_jit',
         )
     }
     agentic = ModuleType('utils.retrieval.agentic')
@@ -39,7 +38,6 @@ def tools():
             'utils.retrieval.tools.conversation_tools',
             Path(__file__).resolve().parents[2] / 'utils/retrieval/tools/conversation_tools.py',
         )
-        module.is_jit_conversation_retrieval_enabled = MagicMock(return_value=False)
         module.keyword_search_conversation_ids = MagicMock(return_value=['keyword'])
         module.vector_db.index = object()
         module.vector_db.embeddings.embed_query.return_value = [0.1]
@@ -52,13 +50,14 @@ def tools():
         module.conversations_db.get_conversations_by_id.return_value = rows
         module.deserialize_conversation = lambda data: SimpleNamespace(id=data['id'], transcript_segments=[])
         module.conversations_to_string.return_value = 'conversation results'
-        module.notification_db.get_user_time_zone.return_value = 'UTC'
         yield module
 
 
 def invoke(tools):
     return tools.search_conversations_tool(
-        'topic', include_transcript=False, config={'configurable': {'user_id': 'uid', 'conversations_collected': []}}
+        'topic',
+        include_transcript=False,
+        config={'configurable': {'user_id': 'uid', 'user_timezone': 'UTC', 'conversations_collected': []}},
     )
 
 
@@ -69,30 +68,42 @@ def value(path, outcome):
 def test_happy_path_unchanged_and_keyword_semantic_both_used(tools):
     before = value('keyword', 'ok')
     result = invoke(tools)
-    assert result.startswith("Found 2 conversations semantically matching 'topic':\n\nconversation results")
+    assert result.startswith(
+        "2 nearest conversations for 'topic' "
+        "(semantic search returns the closest matches even when none is relevant; check before citing)\n\n"
+        "conversation results"
+    )
     assert 'Keyword index temporarily unavailable' not in result
-    tools.conversations_db.get_conversations_by_id.assert_called_once_with('uid', ['keyword', 'semantic'])
+    tools.conversations_db.get_conversations_by_id.assert_called_once_with(
+        'uid', ['keyword', 'semantic'], include_discarded=True
+    )
     assert value('keyword', 'ok') == before + 1
 
 
 @pytest.mark.parametrize('error_type', [ConversationSearchUnavailableError, RuntimeError])
-@pytest.mark.parametrize('empty,jit', [(False, False), (True, False), (False, True)])
-def test_keyword_failure_is_visible_in_all_result_modes(tools, empty, jit, error_type):
+@pytest.mark.parametrize('empty', [False, True])
+def test_keyword_failure_is_visible_in_all_result_modes(tools, empty, error_type):
     tools.keyword_search_conversation_ids.side_effect = error_type('offline')
-    tools.is_jit_conversation_retrieval_enabled.return_value = jit
-    tools.format_active_jit_conversations.return_value = 'jit results'
-    if jit:
-        tools._consume_jit_summary_search_budget = lambda config: None
     if empty:
         tools.vector_db.query_vectors.return_value = []
     before = value('keyword', 'degraded')
     result = invoke(tools)
     assert result.endswith('[Keyword index temporarily unavailable; results are semantic-only]')
     assert value('keyword', 'degraded') == before + 1
-    if jit:
-        assert result.startswith('jit results')
-    elif empty:
-        assert result.startswith('No conversations found')
+    if empty:
+        assert 'No conversations found' not in result
+        assert 'could not be retrieved right now' in result
+
+
+def test_nothing_searched_is_reported_as_a_failed_lookup(tools):
+    tools.keyword_search_conversation_ids.side_effect = ConversationSearchUnavailableError('offline')
+    tools.vector_db.index = None
+    tools.vector_db.query_vectors.return_value = []
+
+    result = invoke(tools)
+
+    assert 'No conversations found' not in result
+    assert 'could not be retrieved right now' in result
 
 
 def test_successful_empty_keyword_is_not_degraded(tools):
@@ -105,7 +116,9 @@ def test_successful_empty_keyword_is_not_degraded(tools):
 def test_exact_lookup_skips_keyword_and_records_firestore(tools):
     before = value('firestore', 'ok')
     tools.search_conversations_tool(
-        'e8c05000-52f0-4a95-951c-ccd715523429', include_transcript=False, config={'configurable': {'user_id': 'uid'}}
+        'e8c05000-52f0-4a95-951c-ccd715523429',
+        include_transcript=False,
+        config={'configurable': {'user_id': 'uid', 'user_timezone': 'UTC'}},
     )
     tools.keyword_search_conversation_ids.assert_not_called()
     assert value('firestore', 'ok') == before + 1
@@ -131,10 +144,20 @@ def test_metrics_export_every_idle_bounded_child():
             )
 
 
-def test_recency_contract_in_inline_and_langsmith_fallback_prompts():
-    backend = Path(__file__).resolve().parents[2]
-    for path in ('utils/llm/chat.py', 'utils/observability/langsmith_prompts.py'):
-        prompt = (backend / path).read_text()
-        assert 'with a small limit and NO dates (newest-first)' in prompt
-        assert 'Never claim recency from **search_conversations_tool** alone.' in prompt
-        assert 'describe them as similarity matches, not a complete recent history.' in prompt
+def test_recency_contract_in_inline_and_langsmith_fallback_prompts(monkeypatch):
+    import utils.llm.chat as llm_chat
+    from utils.observability import langsmith_prompts
+
+    monkeypatch.setattr(llm_chat, 'get_user_name', lambda _uid: 'Alice')
+    monkeypatch.setattr(llm_chat.notification_db, 'get_user_time_zone', lambda _uid: 'UTC')
+    monkeypatch.setattr(llm_chat.goals_db, 'get_user_goals', lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(
+        langsmith_prompts,
+        'get_agentic_system_prompt_template',
+        MagicMock(side_effect=RuntimeError('fallback')),
+    )
+    prompt = llm_chat._get_agentic_qa_prompt('uid-1', tz='UTC')
+    assert 'with a small limit and NO dates (newest-first)' in prompt
+    assert 'Never claim recency from **search_conversations_tool** alone.' in prompt
+    assert 'describe them as similarity matches, not a complete recent history.' in prompt
+    assert 'Call get_daily_recaps_tool first (when offered) for one recap per day in the range' in prompt

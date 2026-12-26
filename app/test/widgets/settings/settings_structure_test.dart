@@ -1,12 +1,21 @@
+import 'package:omi/services/pending_work/pending_work_store.dart';
+import '../../support/typed_conversation_screen.dart' show inertPendingWorkStore;
+import 'package:omi/pages/settings/device_settings.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/settings_drawer.dart';
@@ -28,7 +37,42 @@ import 'package:omi/utils/platform/platform_manager.dart';
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
-  bool get isConnected => true;
+  bool get havingNewFirmware => false;
+  @override
+  BtDevice? get connectedDevice => null;
+  @override
+  bool get supportsInteractiveTutorial => false;
+  @override
+  bool get isSyncStalled => false;
+  @override
+  String get latestStableFirmwareVersion => '';
+  @override
+  bool get offersStableFirmwareRollback => false;
+  @override
+  Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
+
+  _Device({this.connected = true, this.paired, this.persistedPairing = false});
+
+  final bool connected;
+
+  /// What the provider remembers across a drop; null means nothing remembered.
+  final BtDevice? paired;
+
+  /// The persisted pairing in SharedPreferences, present on a cold start before the provider
+  /// hydrates [paired] on the connect path.
+  final bool persistedPairing;
+
+  @override
+  bool get isConnected => connected;
+
+  @override
+  bool get hasRememberedDevice => paired?.id.isNotEmpty ?? persistedPairing;
+
+  @override
+  BtDevice? get pairedDevice => paired;
+
+  @override
+  BtDevice? get capabilityNormalizedDevice => paired;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -45,10 +89,52 @@ class _Usage extends ChangeNotifier implements UsageProvider {
 class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get hasNativeBackgroundStreamRoute => true;
+  @override
+  bool get isPaused => false;
+  @override
+  bool get pausePending => false;
+  @override
+  String? get liveCaptureSource => null;
+  @override
+  DateTime? get liveCaptureStartedAt => null;
+  @override
+  bool get pendantCaptureVerified => false;
+  @override
+  bool get pendantCaptureActionRequired => false;
+  @override
+  bool get pendantReconnectInFlight => false;
+  @override
+  void addMetricsListener() {}
+  @override
+  void removeMetricsListener() {}
+
+  @override
+  BtDevice? get recordingDevice => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
+
+/// Records what Settings asks the platform to open, instead of opening it.
+class _Launcher extends UrlLauncherPlatform {
+  final launched = <String>[];
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> canLaunch(String url) async => true;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launched.add(url);
+    return true;
+  }
+}
+
+/// Intercom configured (App ID and platform key). Off in setUp, which would otherwise initialize the SDK.
+bool _supportEnabled = false;
+const _intercomChannel = MethodChannel('maido.io/intercom');
 
 class _TestEnvFields implements EnvFields {
   @override
@@ -56,11 +142,11 @@ class _TestEnvFields implements EnvFields {
   @override
   String? get apiBaseUrl => 'http://127.0.0.1:1/';
   @override
-  String? get intercomAppId => null;
+  String? get intercomAppId => _supportEnabled ? 'test-app' : null;
   @override
-  String? get intercomIOSApiKey => null;
+  String? get intercomIOSApiKey => _supportEnabled ? 'test-key' : null;
   @override
-  String? get intercomAndroidApiKey => null;
+  String? get intercomAndroidApiKey => _supportEnabled ? 'test-key' : null;
   @override
   String? get googleClientId => null;
   @override
@@ -69,6 +155,16 @@ class _TestEnvFields implements EnvFields {
   bool? get useWebAuth => false;
   @override
   bool? get useAuthCustomToken => false;
+}
+
+class _SupportGateway implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot get currentUser => const AuthUserSnapshot(uid: 'uid-1234567');
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async =>
+      RefreshedAuthToken(token: 'fixture-token', expirationTime: DateTime.now().add(const Duration(hours: 1)));
+  @override
+  Future<void> signOut() async {}
 }
 
 /// The top-level rows that open a page of rows, and that page's widget key.
@@ -100,6 +196,13 @@ void main() {
   });
 
   setUp(() async {
+    final previous = PendingWorkStore.instance;
+    final store = inertPendingWorkStore();
+    PendingWorkStore.instance = store;
+    addTearDown(() {
+      PendingWorkStore.instance = previous;
+      store.dispose();
+    });
     SharedPreferences.setMockInitialValues({
       'givenName': 'Ada',
       'email': 'ada@example.com',
@@ -117,14 +220,27 @@ void main() {
     await PlatformManager.initializeServices();
   });
 
-  Future<void> pumpSheet(WidgetTester tester) async {
+  /// Contact Support appears once the Intercom SDK has initialized.
+  Future<void> enableSupport(WidgetTester tester) async {
+    _supportEnabled = true;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(_intercomChannel, (_) async => null);
+    await tester.runAsync(() => PlatformManager.instance.intercom.initIntercom());
+    addTearDown(() async {
+      _supportEnabled = false;
+      await PlatformManager.instance.intercom.disposeForTesting();
+      messenger.setMockMethodCallHandler(_intercomChannel, null);
+    });
+  }
+
+  Future<void> pumpSheet(WidgetTester tester, {DeviceProvider? device}) async {
     tester.view.physicalSize = const Size(1200, 4000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MultiProvider(
         providers: [
-          ChangeNotifierProvider<DeviceProvider>(create: (_) => _Device()),
+          ChangeNotifierProvider<DeviceProvider>(create: (_) => device ?? _Device()),
           ChangeNotifierProvider<UsageProvider>(create: (_) => _Usage()),
           ChangeNotifierProvider<CaptureProvider>(create: (_) => _Capture()),
           ChangeNotifierProvider<AppearanceProvider>(create: (_) => AppearanceProvider()),
@@ -140,11 +256,22 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Transcribe Later is retired: Recording has no switch for it', (tester) async {
+    final wearable = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+    await pumpSheet(tester, device: _Device(connected: false, paired: wearable));
+    await tester.tap(find.byKey(const ValueKey('settings_group_recording')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('settings_row_transcribeLater')), findsNothing);
+    expect(find.text(en.transcribeLaterTitle), findsNothing);
+  });
+
   testWidgets(
-      'the sheet is Account, Plan, Referral, the groups, Connect an Agent, Memories, Goals and Feedback, in order, keyed',
+      'the sheet is Account, Plan, Referral, the groups, Connect an Agent, Memories, Goals, People, Activity log and Feedback, in order, keyed',
       (
     tester,
   ) async {
+    await enableSupport(tester);
     await pumpSheet(tester);
     final rows = _rowsOnScreen(tester);
     expect(rows.map(_keyOf).toList(), [
@@ -157,10 +284,14 @@ void main() {
       'settings_group_notifications',
       'settings_group_integrations',
       'settings_row_connect_agent',
+      'settings_row_get_omi_for_mac',
       'settings_group_privacy',
       'settings_row_memories',
       'settings_row_goals',
+      'settings_row_people',
+      'settings_row_activityLog',
       'settings_group_help',
+      'settings_row_contact_support', // where Intercom is configured (the test env is)
       'settings_row_feedback', // where Intercom is supported (the host test is)
       'settings_group_developer',
     ]);
@@ -176,11 +307,15 @@ void main() {
       en.notificationsAndDisplay,
       en.integrations,
       en.connectAnAgent,
+      en.getOmiForMac,
       en.dataAndPrivacy,
       en.memories,
       en.goals,
+      en.people,
+      en.activityLogTitle,
       en.helpAndAbout,
-      en.feedbackBug,
+      en.contactSupportAction,
+      en.suggestFeature,
       en.developerSettings,
     ]);
     // The search field and close button stay in the header.
@@ -191,6 +326,7 @@ void main() {
   testWidgets('every row that was on the sheet or on Profile is still reachable at the same depth or less', (
     tester,
   ) async {
+    await enableSupport(tester);
     await pumpSheet(tester);
 
     // Depth 0: the sheet itself.
@@ -226,9 +362,12 @@ void main() {
       SettingsDestination.developer: 'settings_group_developer',
       // Connect an Agent joined the sheet (2026-10-14) so agent setup is not buried in Developer.
       SettingsDestination.connectAgent: 'settings_row_connect_agent',
+      SettingsDestination.getOmiForMac: 'settings_row_get_omi_for_mac',
       SettingsDestination.planAndUsage: 'settings_row_planAndUsage',
       SettingsDestination.referral: 'settings_row_referral',
       SettingsDestination.feedback: 'settings_row_feedback', // where Intercom is supported (the host test is)
+      // Contact Support joined the sheet (2026-12-05): the one in-app door to a support conversation.
+      SettingsDestination.contactSupport: 'settings_row_contact_support',
       SettingsDestination.voice: 'settings_group_voice',
       // Memories and Goals moved onto the sheet when they left the Home tabs (2026-09-29).
       SettingsDestination.memories: 'settings_row_memories',
@@ -236,7 +375,6 @@ void main() {
     };
     final movedOffSheet = [
       SettingsDestination.notifications,
-      SettingsDestination.device, // only while connected; the stub is connected
       SettingsDestination.transcription,
       SettingsDestination.conversationDisplay,
       SettingsDestination.conversationTimeout,
@@ -262,11 +400,19 @@ void main() {
       SettingsDestination.language,
       SettingsDestination.customVocabulary,
       SettingsDestination.voiceProfile,
-      SettingsDestination.people,
       SettingsDestination.deleteAccount,
     ];
     for (final destination in wasOnProfile) {
       expect(keyDepth['settings_row_${destination.name}'], 1, reason: '${destination.name} stays one tap deep');
+    }
+    // People was on Profile too, and moved up onto the sheet (2026-12-01); Recording keeps its row.
+    // The Activity log replaced Home's Activity page (2026-12-05) as one row on the sheet.
+    const promotedToSheet = {
+      SettingsDestination.people: 'settings_row_people',
+      SettingsDestination.activityLog: 'settings_row_activityLog',
+    };
+    for (final entry in promotedToSheet.entries) {
+      expect(keyDepth[entry.value], 0, reason: '${entry.key.name} is on the sheet');
     }
 
     // Every Profile row title, by its visible English text, is still one tap below the sheet.
@@ -278,7 +424,6 @@ void main() {
       en.speechProfile,
       en.identifyingOthers,
       en.voiceResponseMode,
-      en.transcribeLaterTitle,
       en.userId,
       en.deleteAccountTitle,
     ];
@@ -292,15 +437,23 @@ void main() {
       ...wasOnSheet.keys,
       ...movedOffSheet,
       ...wasOnProfile,
+      ...promotedToSheet.keys,
       SettingsDestination.creatorPayouts,
+      // New child of Integrations. task_delivery_test.dart verifies its localized
+      // search destination and opens the real TaskIntegrationsPage with zero tasks.
+      SettingsDestination.taskIntegrations,
       // New in this change: the group pages themselves.
       SettingsDestination.deviceGroup,
+      SettingsDestination.device,
       SettingsDestination.recordingGroup,
       SettingsDestination.notificationsGroup,
       SettingsDestination.privacyGroup,
       SettingsDestination.helpGroup,
       // Hidden for now (PhoneCallsFeature.visible); the destination stays wired for when it returns.
       if (!PhoneCallsFeature.visible) SettingsDestination.phoneCalls,
+      // Shown on the sheet only to trial-eligible free readers (settings_upgrade_row_test.dart covers
+      // both states); this walk runs without a subscription, so the row is absent here.
+      SettingsDestination.upgrade,
     };
     expect(covered, SettingsDestination.values.toSet(), reason: 'a destination is missing from this walk');
 
@@ -312,12 +465,8 @@ void main() {
 
     // Pages hold what the brief says, in order.
     expect(pageTitles['settings_page_account'], [en.name, en.email, en.userId, en.signOut, en.deleteAccountTitle]);
-    expect(pageTitles['settings_page_device'], [
-      en.deviceSettings,
-      en.offlineSync,
-      if (PhoneCallsFeature.visible) en.phoneCalls,
-      en.permissions,
-    ]);
+    expect(pageTitles['settings_page_device'], contains(en.offlineSync));
+    expect(pageTitles['settings_page_device'], isNot(contains(en.permissions)));
     expect(pageTitles['settings_page_recording'], [
       en.transcription,
       en.language,
@@ -326,11 +475,117 @@ void main() {
       en.identifyingOthers,
       en.voiceResponseMode,
       en.conversationTimeout,
-      en.transcribeLaterTitle,
     ]);
     expect(pageTitles['settings_page_notifications'], [en.notifications, en.conversationDisplay, en.appearance]);
-    expect(pageTitles['settings_page_privacy'], [en.dataProtection, en.exportAllData, en.importData]);
+    expect(pageTitles['settings_page_privacy'], [en.permissions, en.dataProtection, en.exportAllData, en.importData]);
     expect(pageTitles['settings_page_help'], [en.helpCenter, en.whatsNew]);
+  });
+
+  testWidgets('Contact Support on the sheet opens the Intercom messenger, also from search', (tester) async {
+    await enableSupport(tester);
+    AuthService.installLocalHarnessTokenGateway(_SupportGateway());
+    AuthService.instance.markAuthenticatedUser('uid-1234567');
+    expect(Env.intercomAppId, 'test-app');
+    expect(SharedPreferencesUtil().uid, 'uid-1234567');
+    expect(AuthService.instance.captureSessionSnapshot(expectedUid: 'uid-1234567'), isNotNull);
+    expect(PlatformManager.instance.intercom.isIntercomEnabled, isTrue);
+    const intercom = MethodChannel('maido.io/intercom');
+    final calls = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(intercom, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(intercom, null));
+
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('settings_row_contact_support')));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(calls.where((method) => method == 'displayMessenger'), ['displayMessenger'], reason: calls.toString());
+
+    await tester.tap(find.bySemanticsLabel(en.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), en.contactSupportAction);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OmiSettingsRow, en.contactSupportAction));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(calls.where((method) => method == 'displayMessenger'), ['displayMessenger', 'displayMessenger']);
+    await tester.runAsync(() => PlatformManager.instance.intercom.disposeForTesting());
+  });
+
+  testWidgets('failed support login shows a retry that opens only after identity succeeds', (tester) async {
+    await enableSupport(tester);
+    AuthService.installLocalHarnessTokenGateway(_SupportGateway());
+    AuthService.instance.markAuthenticatedUser('uid-1234567');
+    const intercom = MethodChannel('maido.io/intercom');
+    final calls = <String>[];
+    var loginAttempts = 0;
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(intercom, (call) async {
+      calls.add(call.method);
+      if (call.method == 'loginIdentifiedUserWithUserId' && ++loginAttempts == 1) {
+        throw PlatformException(code: 'login_failed');
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(intercom, null));
+
+    await pumpSheet(tester);
+    await tester.tap(find.byKey(const ValueKey('settings_row_contact_support')));
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull);
+    expect(calls.where((method) => method == 'displayMessenger'), isEmpty);
+    expect(loginAttempts, 1, reason: calls.toString());
+    expect(find.text(en.somethingWentWrong), findsOneWidget, reason: calls.toString());
+    expect(find.text(en.tryAgain), findsOneWidget);
+
+    await tester.tap(find.text(en.tryAgain));
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull);
+    expect(loginAttempts, 2);
+    expect(calls.where((method) => method == 'displayMessenger'), ['displayMessenger']);
+    await tester.runAsync(() => PlatformManager.instance.intercom.disposeForTesting());
+  });
+
+  testWidgets('Contact Support is hidden, also from search, where Intercom is not configured', (tester) async {
+    await pumpSheet(tester);
+    expect(find.byKey(const ValueKey('settings_row_contact_support')), findsNothing);
+    await tester.tap(find.bySemanticsLabel(en.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), en.contactSupportAction);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(OmiSettingsRow, en.contactSupportAction), findsNothing);
+  });
+
+  testWidgets('Suggest a feature opens the Featurebase Feature Requests board, also from search', (tester) async {
+    final launcher = _Launcher();
+    final previous = UrlLauncherPlatform.instance;
+    UrlLauncherPlatform.instance = launcher;
+    addTearDown(() => UrlLauncherPlatform.instance = previous);
+    const featureRequests = 'https://feedback.omi.me/?b=679aa47e45a6e9cef929a9bf';
+
+    await pumpSheet(tester);
+    final row = find.byKey(const ValueKey('settings_row_feedback'));
+    expect(find.descendant(of: row, matching: find.text(en.suggestFeature)), findsOneWidget);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(launcher.launched, [featureRequests]);
+
+    await tester.tap(find.bySemanticsLabel(en.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), en.suggestFeature);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OmiSettingsRow, en.suggestFeature));
+    await tester.pumpAndSettle();
+    expect(launcher.launched, [featureRequests, featureRequests]);
   });
 
   testWidgets('search still finds a moved row and opens the page that holds it', (tester) async {
@@ -342,5 +597,50 @@ void main() {
     await tester.tap(find.widgetWithText(OmiSettingsRow, en.voiceResponseMode));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('settings_page_voice')), findsOneWidget);
+  });
+
+  testWidgets('Device Settings stays reachable from the Device group after the pendant drops', (tester) async {
+    // The flagged scenario: nothing is connected, but the app remembers the pendant, so the
+    // Diagnostics row inside Device Settings must stay reachable through Settings → Device.
+    await pumpSheet(
+      tester,
+      device: _Device(
+        connected: false,
+        paired: BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -60),
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('settings_group_device')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('settings_page_device')), findsOneWidget);
+    expect(find.byType(DeviceSettings), findsOneWidget);
+    expect(find.text(en.deviceSettings), findsOneWidget);
+  });
+
+  testWidgets('without a pairing Device opens settings and recovery controls', (tester) async {
+    await pumpSheet(tester, device: _Device(connected: false));
+
+    await tester.tap(find.byKey(const ValueKey('settings_group_device')));
+    await tester.pumpAndSettle();
+    expect(find.byType(DeviceSettings), findsOneWidget);
+  });
+
+  testWidgets('a cold start with only the persisted pairing still shows the Device Settings row', (tester) async {
+    // pairedDevice is null until the connect path hydrates it; the persisted pairing in
+    // SharedPreferences must keep the row reachable meanwhile.
+    await pumpSheet(tester, device: _Device(connected: false, persistedPairing: true));
+
+    await tester.tap(find.byKey(const ValueKey('settings_group_device')));
+    await tester.pumpAndSettle();
+    expect(find.byType(DeviceSettings), findsOneWidget);
+
+    // Search follows the same rule: the page is findable, its live-link rows are not.
+    await tester.tap(find.byType(OmiBackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel(en.search));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), en.deviceSettings);
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(OmiSettingsRow, en.deviceSettings), findsWidgets);
   });
 }

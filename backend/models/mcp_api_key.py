@@ -1,7 +1,18 @@
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from models.connector_access import ConnectorAccess, connector_access
+
+
+class VoiceInboxStatus(BaseModel):
+    """Whether this key's agent can receive pendant prompts. Never carries the webhook secret."""
+
+    mode: Optional[Literal["webhook", "long_poll"]] = None
+    ready: bool = False
+    listening: bool = False
+    last_seen_at: Optional[datetime] = None
 
 
 class McpApiKey(BaseModel):
@@ -12,6 +23,7 @@ class McpApiKey(BaseModel):
     last_used_at: Optional[datetime] = None
     app_id: Optional[str] = None
     scopes: Optional[list[str]] = None
+    voice_inbox: Optional[VoiceInboxStatus] = None
 
 
 class McpApiKeyDB(McpApiKey):
@@ -26,3 +38,4 @@ class McpApiKeyCreate(BaseModel):
 
 class McpApiKeyCreated(McpApiKey):
     key: str
+    connector_access: ConnectorAccess = Field(default_factory=lambda: connector_access("mcp_api_key"))

@@ -38,6 +38,27 @@ def isolated_logging(monkeypatch):
         logger.propagate, logger.disabled = propagate, disabled
 
 
+@pytest.mark.parametrize('service', ['backend', 'pusher'])
+@pytest.mark.parametrize('mode', ['json', 'text'])
+def test_only_routine_websocket_info_is_quiet_on_gke(monkeypatch, service, mode):
+    monkeypatch.setenv('KUBERNETES_SERVICE_HOST', 'synthetic')
+    output = io.StringIO()
+    logs.configure_logging(service, default_format=mode, stdout=output, stderr=output)
+    logger = logging.getLogger('uvicorn.error')
+    logger.info('connection open')
+    logger.info('connection closed')
+    logger.info('%s - "WebSocket %s" [accepted]', 'client', '/listen')
+    assert output.getvalue() == ''
+    logger.info('%s - "WebSocket %s" 403', 'client', '/listen')
+    logger.info('connection closed unexpectedly')
+    logger.warning('connection open')
+    logger.error('connection closed')
+    assert len(output.getvalue().splitlines()) == 4
+    logs.configure_logging('diarizer', stdout=output)
+    logger.info('connection open')
+    assert len(output.getvalue().splitlines()) == 5
+
+
 def test_one_line_severity_exception_and_idempotence(monkeypatch):
     monkeypatch.setenv('OMI_LOG_FORMAT', 'json')
     output = io.StringIO()
@@ -202,6 +223,26 @@ def test_cloud_text_rollback_preserves_error_stream(monkeypatch):
     assert 'failure' in err.getvalue() and 'normal' not in err.getvalue()
 
 
+def test_text_default_keeps_cloud_split_until_json_opt_in(monkeypatch):
+    monkeypatch.setenv('K_SERVICE', 'backend')
+    out, err = io.StringIO(), io.StringIO()
+    logs.configure_logging('backend', default_format='text', stdout=out, stderr=err)
+    logging.info('normal')
+    logging.error('failure')
+    assert out.getvalue() == 'INFO root: normal\n'
+    assert err.getvalue() == 'ERROR root: failure\n'
+    monkeypatch.setenv('OMI_LOG_FORMAT', 'json')
+    out = io.StringIO()
+    logs.configure_logging('backend', default_format='text', stdout=out)
+    logging.info('opted in')
+    assert json.loads(out.getvalue())['message'] == 'opted in'
+
+
+def test_invalid_default_format_is_rejected():
+    with pytest.raises(ValueError):
+        logs.configure_logging('backend', default_format='JSON')
+
+
 def test_requested_level_constrains_named_loggers():
     output = io.StringIO()
     logs.configure_logging('test', level=logging.ERROR, stdout=output)
@@ -361,3 +402,83 @@ def test_executor_adoption_copies_context_without_leaking(monkeypatch):
     worker, outside = map(json.loads, output.getvalue().splitlines())
     assert worker['logging.googleapis.com/trace'].endswith('/' + 'a' * 32)
     assert 'logging.googleapis.com/trace' not in outside
+
+
+def test_successful_liveness_is_filtered_but_failure_is_kept(monkeypatch):
+    monkeypatch.setenv('OMI_LOG_FORMAT', 'json')
+    output = io.StringIO()
+    logs.configure_logging('nllb', access_policy='keep', stdout=output)
+    logger = logging.getLogger('uvicorn.access')
+    logger.info('%s %s %s %s %s', 'client', 'GET', '/live', '1.1', 200)
+    assert not output.getvalue()
+    logger.info('%s %s %s %s %s', 'client', 'GET', '/live', '1.1', 503)
+    assert json.loads(output.getvalue())['logger'] == 'uvicorn.access'
+
+
+@pytest.mark.parametrize('mode', ['text', 'json'])
+def test_info_burst_is_shared_and_high_severities_bypass(monkeypatch, mode):
+    monkeypatch.setenv('KUBERNETES_SERVICE_HOST', 'synthetic')
+    monkeypatch.setenv('OMI_LOG_FORMAT', mode)
+    monkeypatch.delenv('OMI_LOG_INFO_CAP_ENABLED', raising=False)
+    now = [10.0]
+    monkeypatch.setattr(logs.time, 'monotonic', lambda: now[0])
+    output = io.StringIO()
+    logs.configure_logging('backend', stdout=output, stderr=output)
+    for _ in range(500):
+        logging.info('ordinary')
+    other = logging.getLogger('another')
+    other.info('excess')
+    other.warning('warning')
+    other.error('error')
+    other.critical('critical')
+    now[0] += 0.5
+    for _ in range(51):
+        other.info('refill')
+    assert 'excess' not in output.getvalue()
+    assert len(output.getvalue().splitlines()) == 553
+    assert output.getvalue().count('refill') == 50
+    monkeypatch.setenv('OMI_LOG_INFO_CAP_ENABLED', 'false')
+    logs.configure_logging('backend', stdout=output, stderr=output)
+    assert not any(isinstance(item, logs.InfoBurstFilter) for item in logging.getLogger().handlers[0].filters)
+
+
+def test_info_burst_exempts_only_fixed_memory_search_outcomes_when_exhausted():
+    info_cap = logs.InfoBurstFilter(rate=0, burst=1)
+    info_cap.tokens = 0
+
+    for outcome in ('complete', 'truncated'):
+        event = logging.LogRecord(
+            'routers.memory_product',
+            logging.INFO,
+            'memory_product.py',
+            1,
+            'memory search outcome route=/memory/search outcome=%s',
+            (outcome,),
+            None,
+        )
+        assert info_cap.filter(event)
+        assert info_cap.tokens == 0
+
+    ordinary = logging.LogRecord('routers.memory_product', logging.INFO, 'memory_product.py', 2, 'ordinary', (), None)
+    wrong_logger = logging.LogRecord(
+        'routers.other',
+        logging.INFO,
+        'other.py',
+        3,
+        'memory search outcome route=/memory/search outcome=%s',
+        ('complete',),
+        None,
+    )
+    wrong_outcome = logging.LogRecord(
+        'routers.memory_product',
+        logging.INFO,
+        'memory_product.py',
+        4,
+        'memory search outcome route=/memory/search outcome=%s',
+        ('failed',),
+        None,
+    )
+    assert not info_cap.filter(ordinary)
+    assert not info_cap.filter(wrong_logger)
+    assert not info_cap.filter(wrong_outcome)
+    assert info_cap.tokens == 0

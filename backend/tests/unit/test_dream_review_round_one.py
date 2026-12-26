@@ -2,17 +2,19 @@
 
 import asyncio
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import json
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from database import conversations, review_changes, review_store, review_transcript_changes
+from database.legal_holds import DestructiveOperationInProgress
 from models.agent_tools import VerificationBatch
 from models.review import AgentProposalItem
 from tests.unit.test_dream_cleanup_edits import store, records, edit, UID
-from tests.unit.test_agent_transcript_overlay import setup, correction
+from tests.unit.test_agent_transcript_overlay import setup, correction, gain_earlier_speech
 from tests.unit.test_dream_session import session, call, turn
 from utils.agent_capabilities import transcripts, tools
 from utils.agent_capabilities.cleanup_edits import validate_cleanup, require_duplicate_capture
@@ -214,6 +216,120 @@ def test_merge_moves_anchors_and_undo_receipt_to_the_new_capture(store, monkeypa
     assert projected['transcript_segments'][0]['text'].startswith('Qorby')
 
 
+def test_merge_finds_a_corrected_line_that_moved_before_the_merge(store, monkeypatch):
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    seen, _ = setup(store, monkeypatch)
+    tools.apply_edit(UID, correction(), {'conversations/one': seen()}, authority='dream')
+    gain_earlier_speech(store)
+    merged = deepcopy(store.rows[('users', UID, 'conversations', 'one')])
+    merged.update(id='merged', has_transcript_corrections=False)
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    transfer(UID, ['one'], 'merged', firestore_client=store)
+    projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
+    first, second = (line['text'] for line in projected['transcript_segments'])
+    assert first == 'Qorby is here first.' and second.startswith('Qorbi plans')
+
+
+def test_merge_leaves_out_a_correction_whose_line_is_gone(store, monkeypatch):
+    """No reader showed it any more. On its old place it would change what another line says."""
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    seen, _ = setup(store, monkeypatch)
+    tools.apply_edit(UID, correction(), {'conversations/one': seen()}, authority='dream')
+    lines = [
+        {'id': 'other', 'start': 0.0, 'end': 5.0, 'text': 'Qorby is another person here.'},
+        {'id': 'kept', 'start': 5.0, 'end': 9.0, 'text': 'Qorby again.'},
+    ]
+    source = store.rows[('users', UID, 'conversations', 'one')]
+    source.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+    merged = deepcopy(source)
+    merged.update(id='merged', has_transcript_corrections=False)
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    assert transfer(UID, ['one'], 'merged', firestore_client=store)
+    projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
+    assert [line['text'] for line in projected['transcript_segments']] == [line['text'] for line in lines]
+    assert store.rows[('users', UID, 'conversations', 'one')]['transcript_corrections_moved_to'] == 'merged'
+
+
+@pytest.mark.parametrize('how', ['two-lines-one-id', 'no-id', 'no-id-by-agent'])
+def test_merge_refuses_a_correction_whose_line_may_still_be_here(store, monkeypatch, how):
+    """The merge deletes the source, so leaving the correction out would lose the only copy."""
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    setup(store, monkeypatch)
+    source = store.rows[('users', UID, 'conversations', 'one')]
+    twins = how == 'two-lines-one-id'
+    line = {'start': 0.0, 'end': 5.0, 'text': 'Qorby plans.', **({'id': 'twin'} if twins else {})}
+
+    def keep(lines):
+        source.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+
+    keep([line])
+    if how == 'no-id-by-agent':
+        now = conversations.prepare_conversation_for_read(source, UID)
+        monkeypatch.setattr(tools, 'proposal_record', lambda uid, ref, snapshot: now)
+        tools.apply_edit(UID, correction('conversations/one'), {'conversations/one': now}, authority='user')
+    else:
+        name = 'twin' if twins else transcripts.legacy_conversation_segment_id('one', 0)
+        edited = conversations.update_conversation_segment_text(
+            UID, 'one', name, 'Corby plans.', firestore_client=store
+        )
+        assert edited == 'ok'
+    named = {'id': 'named', 'segment_id': 'named'} if how == 'no-id-by-agent' else {}  # Its line got an id since.
+    moved = {**line, 'start': 7.0, 'end': 12.0, **named}
+    earlier = {'id': 'earlier', 'segment_id': 'earlier', 'start': 1.0, 'end': 2.0, 'text': 'Hello.'}
+    keep([earlier, moved, *([moved] if twins else [])])
+    merged = {**deepcopy(source), 'id': 'merged', 'has_transcript_corrections': False}
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    with pytest.raises(review_store.ReviewConflict, match='anchor changed'):
+        transfer(UID, ['one'], 'merged', firestore_client=store)
+    assert 'transcript_corrections_moved_to' not in source
+
+
+def test_an_undone_correction_does_not_stop_a_merge(store, monkeypatch):
+    """Nothing shows it, so a line that cannot be told from its neighbours is no reason to refuse for good."""
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    setup(store, monkeypatch)
+    source = store.rows[('users', UID, 'conversations', 'one')]
+
+    def keep(lines):
+        source.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+
+    keep([{'start': 1.0, 'end': 5.0, 'text': 'Qorby plans.'}])
+    name = transcripts.legacy_conversation_segment_id('one', 0)
+    assert 'ok' == conversations.update_conversation_segment_text(
+        UID, 'one', name, 'Corby plans.', firestore_client=store
+    )
+    (change,) = [
+        review_store.decode_doc(UID, row)['change']['change_id']
+        for path, row in store.rows.items()
+        if path[2:3] == ('review_changes',)
+    ]
+    review_changes.set_undone(UID, change, True)
+    lines = [{'start': 0.0, 'end': 2.0, 'text': 'Hello.'}, {'start': 8.0, 'end': 12.0, 'text': 'Qorby plans.'}]
+    keep(lines)
+    merged = {**deepcopy(source), 'id': 'merged', 'has_transcript_corrections': False}
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    assert transfer(UID, ['one'], 'merged', firestore_client=store)
+    projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
+    assert [line['text'] for line in projected['transcript_segments']] == ['Hello.', 'Qorby plans.']
+    assert source['transcript_corrections_moved_to'] == 'merged'
+
+
 def test_dynamic_kill_short_cache_and_outage_preserve_an_observed_stop(monkeypatch):
     from config import dream_control
 
@@ -274,6 +390,113 @@ def test_apply_and_undo_rebuild_chunk_vectors_from_the_current_projection(store,
     assert 'Qorbi plans' in indexed[0][0]['text']
     assert 'Qorby plans' in indexed[1][0]['text']
     assert deleted == ['one', 'one']
+
+
+def test_held_gate_blocks_transcript_vector_delete_before_provider_io(store, monkeypatch):
+    from database import vector_db
+    from utils.review_projection import sync_transcript_chunks
+
+    setup(store, monkeypatch)
+    provider = Mock()
+    monkeypatch.setattr(vector_db, 'index', provider)
+    monkeypatch.setattr(vector_db, 'owner_index', lambda raw, uid, **kwargs: raw)
+    monkeypatch.setattr(vector_db, 'default_db_client', store)
+    store.rows[('legal_hold_deletion_gates', UID)] = {
+        'schema_version': 'legal_hold_deletion_gate.v1',
+        'uid': UID,
+        'kind': 'explicit_memory_deletion',
+        'token': 'synthetic-gate',
+        'state': 'running',
+        'started_at': datetime.now(timezone.utc),
+    }
+    with pytest.raises(DestructiveOperationInProgress):
+        sync_transcript_chunks(UID, 'one', firestore_client=store)
+    assert provider.mock_calls == []
+
+
+def test_committed_transcript_gate_retry_finishes_vector_projection(store, monkeypatch):
+    from database import vector_db
+
+    seen, _ = setup(store, monkeypatch)
+    source = {'conversations/one': seen()}
+    fences = tools.proposal_fences(UID, {'records': source})
+    started_at = datetime.now(timezone.utc)
+    operation = correction()
+    provider = Mock()
+    provider.list.return_value = [['synthetic-old-chunk']]
+    monkeypatch.setattr(vector_db, 'index', provider)
+    monkeypatch.setattr(vector_db, 'owner_index', lambda raw, uid, **kwargs: raw)
+    monkeypatch.setattr(vector_db, 'default_db_client', store)
+    embed = Mock(return_value=[[0.1]])
+    monkeypatch.setattr(vector_db, 'embeddings', SimpleNamespace(embed_documents=embed))
+    upsert = vector_db.upsert_transcript_chunk_vectors
+    attempts = []
+
+    def contend_once(*args, **kwargs):
+        attempts.append(None)
+        if len(attempts) == 1:
+            raise DestructiveOperationInProgress('external data write blocked by destructive operation')
+        return upsert(*args, **kwargs)
+
+    monkeypatch.setattr(vector_db, 'upsert_transcript_chunk_vectors', contend_once)
+    with pytest.raises(DestructiveOperationInProgress):
+        tools.apply_verified_edit(UID, operation, source, expected_records=fences, authority='dream')
+    assert provider.delete.call_count == 1 and provider.upsert.call_count == 0
+    assert seen()['transcript_segments'][0]['text'].startswith('Qorbi')
+    assert (
+        tools.apply_verified_edit(
+            UID,
+            operation,
+            source,
+            expected_records=fences,
+            authority='dream',
+            gate_retry=True,
+            run_started_at=started_at,
+        )
+        == 'applied'
+    )
+    assert provider.delete.call_count == 2 and provider.upsert.call_count == 1
+    assert 'Qorbi plans' in embed.call_args.args[0][0]
+    assert len([key for key in store.rows if key[2:3] == ('review_changes',)]) == 1
+
+
+def test_committed_transcript_gate_retry_keeps_applied_when_repair_fails(store, monkeypatch):
+    from database import vector_db
+
+    seen, _ = setup(store, monkeypatch)
+    source = {'conversations/one': seen()}
+    fences = tools.proposal_fences(UID, {'records': source})
+    started_at = datetime.now(timezone.utc)
+    operation = correction()
+    provider = Mock()
+    provider.list.return_value = [['synthetic-old-chunk']]
+    monkeypatch.setattr(vector_db, 'index', provider)
+    monkeypatch.setattr(vector_db, 'owner_index', lambda raw, uid, **kwargs: raw)
+    monkeypatch.setattr(vector_db, 'default_db_client', store)
+    attempts = []
+
+    def contend_then_fail(*args, **kwargs):
+        attempts.append(None)
+        if len(attempts) == 1:
+            raise DestructiveOperationInProgress('external data write blocked by destructive operation')
+        raise TimeoutError('synthetic embedding timeout')
+
+    monkeypatch.setattr(vector_db, 'upsert_transcript_chunk_vectors', contend_then_fail)
+    with pytest.raises(DestructiveOperationInProgress):
+        tools.apply_verified_edit(UID, operation, source, expected_records=fences, authority='dream')
+    assert (
+        tools.apply_verified_edit(
+            UID,
+            operation,
+            source,
+            expected_records=fences,
+            authority='dream',
+            gate_retry=True,
+            run_started_at=started_at,
+        )
+        == 'applied'
+    )
+    assert len(attempts) == 2
 
 
 def test_shared_session_uses_one_memory_ref_spelling_for_legacy_seed_aliases():

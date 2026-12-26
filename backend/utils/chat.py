@@ -1,7 +1,8 @@
 import base64
+import json
 import uuid
 from datetime import datetime, timezone
-from typing import AsyncGenerator, List, Optional, Tuple
+from typing import Any, AsyncGenerator, Awaitable, Callable, List, Optional, Tuple
 
 from fastapi import HTTPException
 
@@ -14,32 +15,50 @@ from models.chat import ChatSession, Message, ResponseMessage, MessageConversati
 from models.notification_message import NotificationMessage
 from models.transcript_segment import TranscriptSegment
 from utils.apps import get_available_app_by_id
-from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
+from utils.executors import db_executor, run_blocking, sync_executor
 from utils.conversation_helpers import extract_memory_ids
 from utils.chat_citations import resolve_conversation_citations
 from utils.llm.chat import initial_chat_message
 from utils.llm.persona import initial_persona_chat_message
 from utils.notifications import send_client_displayed_notification, send_client_displayed_notification_async
 from utils.observability.fallback import record_fallback
-from utils.other.storage import get_syncing_file_temporal_signed_url, schedule_syncing_temporal_file_deletion
-from utils.retrieval.graph import execute_graph_chat, execute_graph_chat_stream
+from utils.other.storage import (
+    get_syncing_file_temporal_signed_url_with_receipt,
+    schedule_syncing_temporal_file_deletion,
+)
+from utils.retrieval.graph import execute_graph_chat_stream
+from utils.stt import server_text_send
 from utils.stt.pre_recorded import (
     postprocess_words,
     prerecorded,
     prerecorded_from_bytes,
     get_prerecorded_service,
 )
+from utils.stt.allowance_session import current as current_allowance_operation
+from utils.stt.credit_lines import is_credit_line
+from utils.stt.parakeet_request_metrics import parakeet_caller
 from utils.stt.outcomes import (
     TranscriptionFailure,
     TranscriptionOutcome,
     empty_unexpected_failure,
     failure_from_exception,
 )
-from utils.stt.vad import VADAudioDecodeError, VADProcessingError, linear16_pcm_is_silent, vad_is_empty_strict
-from utils.llm.usage_tracker import track_usage, set_usage_context, reset_usage_context, Features
+from utils.stt.vad import (
+    VADAudioDecodeError,
+    VADProcessingError,
+    linear16_pcm_is_silent,
+    linear16_speech_seconds,
+    strict_speech_seconds,
+    vad_is_empty_strict,
+)
+from utils.voice_inbox import LeadAgent, hand_off_voice_prompt
+from utils.llm.usage_tracker import set_usage_context, reset_usage_context, Features
 import logging
 
 logger = logging.getLogger(__name__)
+
+# Three windows of the speech check. Nobody can say a subtitle credit or a video sign-off in this.
+CREDIT_LINE_MIN_SPEECH_SECONDS = 0.1
 
 
 def _log_skipped_memory(member, exc) -> None:
@@ -145,11 +164,9 @@ def resolve_voice_message_language(uid: str, request_language: Optional[str]) ->
     return 'multi'
 
 
-def _prepare_voice_message_url(path: str) -> str:
-    """Create the signed input URL and schedule its cleanup on the storage lane."""
-    url = get_syncing_file_temporal_signed_url(path)
-    schedule_syncing_temporal_file_deletion(path)
-    return url
+def _prepare_voice_message_url(path: str, uid: str):
+    """Create a signed input URL and retain its exact-generation cleanup receipt."""
+    return get_syncing_file_temporal_signed_url_with_receipt(path, uid)
 
 
 def _validated_wav_is_silent(path: str, *, provider: str) -> bool:
@@ -172,18 +189,35 @@ def _transcribe_voice_message_url(
     path: str,
     language: str,
     detect_language: bool = True,
-) -> Tuple[Optional[str], Optional[str]]:
+    *,
+    return_provider: bool = False,
+) -> Any:
     """Run the synchronous prerecorded-STT pipeline for one signed URL."""
     provider, stt_language, stt_model = get_prerecorded_service(language)
+    served_provider = provider
+    served_model = stt_model
     is_multi = stt_language == 'multi'
+    wants_language = is_multi and detect_language
     try:
-        if is_multi and detect_language:
-            words, detected_language = prerecorded(
-                url, diarize=False, language=stt_language, return_language=True, model=stt_model
+        with parakeet_caller('voice_message'):
+            result = prerecorded(
+                url,
+                diarize=False,
+                language=stt_language,
+                return_language=wants_language,
+                model=stt_model,
+                **({"return_provider": True} if return_provider else {}),
             )
+        if return_provider:
+            words_result, served_provider, served_model = result
         else:
-            words = prerecorded(url, diarize=False, language=stt_language, return_language=False, model=stt_model)
+            words_result = result
+        if wants_language:
+            words, detected_language = words_result
+        else:
+            words = words_result
             detected_language = stt_language
+        provider = served_provider
     except Exception as error:
         failure = failure_from_exception(error, provider=provider)
         logger.warning(
@@ -209,25 +243,64 @@ def _transcribe_voice_message_url(
     if len(text) == 0:
         raise empty_unexpected_failure(provider)
 
+    if return_provider:
+        return text, detected_language, served_provider, served_model
     return text, detected_language
+
+
+def _allowance_open() -> bool:
+    """An earlier call of this request already holds allowance, so this clip must not settle it."""
+    allowance = current_allowance_operation.get()
+    return allowance is not None and allowance.reference is not None
+
+
+def _invented_credit(text: str, speech_seconds: Callable[[], float], *, allowance_was_open: bool) -> bool:
+    """A credit line heard in almost no speech is the recognizer's invention: answer as silence, charge nothing.
+
+    Only text that could not have been said is dropped. The speech check alone never decides this: a real "no"
+    in a loud room can be one window long, exactly like a clatter.
+    """
+    if not is_credit_line(text) or speech_seconds() >= CREDIT_LINE_MIN_SPEECH_SECONDS:
+        return False
+    logger.info('event=voice_message_invented_credit dropped=true')
+    allowance = current_allowance_operation.get()
+    if allowance is not None and not allowance_was_open:
+        allowance.billed(0, daily_ptt=True)
+    return True
 
 
 def transcribe_voice_message_segment(
     path: str,
     uid: str,
     language: str = 'multi',
-) -> Tuple[Optional[str], Optional[str]]:
+    detect_language: bool = True,
+    *,
+    return_provider: bool = False,
+) -> Any:
     if not language:
         language = resolve_voice_message_language(uid, None)
-    provider, provider_language, _ = get_prerecorded_service(language)
-    # Schedule deletion before the VAD gate as well: silence is a valid
-    # terminal outcome, not a reason to retain temporary customer audio.
-    url = _prepare_voice_message_url(path)
-    if _validated_wav_is_silent(path, provider=provider):
-        detected_language = provider_language if provider_language != 'multi' else None
-        return None, detected_language
+    provider, provider_language, provider_model = get_prerecorded_service(language)
+    url, cleanup_receipt = _prepare_voice_message_url(path, uid)
+    try:
+        if _validated_wav_is_silent(path, provider=provider):
+            detected_language = provider_language if provider_language != 'multi' else None
+            if return_provider:
+                return None, detected_language, provider, provider_model
+            return None, detected_language
 
-    return _transcribe_voice_message_url(url, path, language)
+        allowance_was_open = _allowance_open()
+        with server_text_send.sound_of(uid):
+            result = _transcribe_voice_message_url(
+                url, path, language, detect_language, **({"return_provider": True} if return_provider else {})
+            )
+        if _invented_credit(result[0], lambda: strict_speech_seconds(path), allowance_was_open=allowance_was_open):
+            return (None, None, *result[2:])
+        return result
+    finally:
+        # This worker owns the actual VAD/download/provider lifecycle. If an
+        # async caller is cancelled, its executor thread still runs to this
+        # boundary before the sole staged generation becomes eligible for cleanup.
+        schedule_syncing_temporal_file_deletion(cleanup_receipt)
 
 
 def transcribe_pcm_bytes(
@@ -238,7 +311,9 @@ def transcribe_pcm_bytes(
     sample_rate: int = 16000,
     channels: int = 1,
     keywords: Optional[List[str]] = None,
-) -> Tuple[Optional[str], Optional[str]]:
+    *,
+    return_provider: bool = False,
+) -> Any:
     """Transcribe raw PCM audio bytes through the selected pre-recorded STT provider.
 
     Skips GCS upload and WAV conversion for maximum speed.
@@ -253,6 +328,8 @@ def transcribe_pcm_bytes(
     if encoding == 'linear16':
         try:
             if linear16_pcm_is_silent(audio_bytes, sample_rate=sample_rate, channels=channels):
+                if return_provider:
+                    return None, stt_language if not is_multi else None, provider, stt_model
                 return None, stt_language if not is_multi else None
         except VADAudioDecodeError as error:
             raise TranscriptionFailure(
@@ -263,8 +340,11 @@ def transcribe_pcm_bytes(
         except VADProcessingError as error:
             raise TranscriptionFailure(TranscriptionOutcome.UPSTREAM_ERROR, provider=provider) from error
 
+    served_provider = provider
+    served_model = stt_model
+    allowance_was_open = _allowance_open()
     try:
-        if is_multi:
+        with parakeet_caller('voice_message'), server_text_send.sound_of(uid):
             result = prerecorded_from_bytes(
                 audio_bytes,
                 sample_rate=sample_rate,
@@ -273,22 +353,20 @@ def transcribe_pcm_bytes(
                 channels=channels,
                 language=stt_language,
                 model=stt_model,
-                return_language=True,
+                **({"return_language": True} if is_multi else {}),
                 keywords=keywords,
+                **({"return_provider": True} if return_provider else {}),
             )
-            words, detected_language = result
+        if return_provider:
+            words_result, served_provider, served_model = result
         else:
-            words = prerecorded_from_bytes(
-                audio_bytes,
-                sample_rate=sample_rate,
-                diarize=False,
-                encoding=encoding,
-                channels=channels,
-                language=stt_language,
-                model=stt_model,
-                keywords=keywords,
-            )
+            words_result = result
+        if is_multi:
+            words, detected_language = words_result
+        else:
+            words = words_result
             detected_language = stt_language
+        provider = served_provider
     except Exception as error:
         raise failure_from_exception(error, provider=provider) from error
 
@@ -308,60 +386,16 @@ def transcribe_pcm_bytes(
     if len(text) == 0:
         raise empty_unexpected_failure(provider)
 
+    if encoding == 'linear16' and _invented_credit(
+        text,
+        lambda: linear16_speech_seconds(audio_bytes, sample_rate=sample_rate, channels=channels),
+        allowance_was_open=allowance_was_open,
+    ):
+        text, detected_language = None, None
+
+    if return_provider:
+        return text, detected_language, served_provider, served_model
     return text, detected_language
-
-
-def process_voice_message_segment(
-    path: str,
-    uid: str,
-    language: str = 'multi',
-):
-    if not language:
-        language = resolve_voice_message_language(uid, None)
-    text, _detected_language = transcribe_voice_message_segment(path, uid, language)
-    if text is None:
-        return []
-
-    # create message
-    message = Message(
-        id=str(uuid.uuid4()), text=text, created_at=datetime.now(timezone.utc), sender='human', type='text'
-    )
-    chat_db.add_message(uid, message.model_dump())
-
-    # not support plugin
-    app = None
-    app_id = None
-
-    messages = list(
-        reversed(Message.deserialize_many_safe(chat_db.get_messages(uid, limit=10), on_error=_log_skipped_message))
-    )
-    with track_usage(uid, Features.CHAT):
-        response, ask_for_nps, memories = execute_graph_chat(uid, messages, app)  # app
-    memories_id = extract_memory_ids(memories) if memories else []
-    ai_message = Message(
-        id=str(uuid.uuid4()),
-        text=response,
-        created_at=datetime.now(timezone.utc),
-        sender='ai',
-        app_id=app_id,
-        type='text',
-        memories_id=memories_id,
-    )
-    chat_db.add_message(uid, ai_message.model_dump())
-    # Same defensive conversion as process_message — raw members can be dicts
-    # or live objects; assigning them untyped breaks model_dump() serialization.
-    ai_message.memories = MessageConversation.safe_build_many(memories[:5], on_error=_log_skipped_memory)
-    if app_id:
-        record_app_usage(uid, app_id, UsageHistoryType.chat_message_sent, message_id=ai_message.id)
-
-    ai_message_resp = ai_message.model_dump()
-
-    ai_message_resp['ask_for_nps'] = ask_for_nps
-
-    # send notification
-    send_chat_message_notification(uid, "omi", "omi", ai_message.text, ai_message.id)
-
-    return [message.model_dump(), ai_message_resp]
 
 
 CHAT_STREAM_ERROR_TEXT = "Sorry, something went wrong while generating a response. Please try again."
@@ -400,9 +434,10 @@ def build_stream_error_reply(
     surfaced to the client.
     """
     ai_message = _new_stream_error_message(app_id, chat_session)
+    # Persist before linking: a failed write must not leave a dangling session id.
+    chat_db.add_message(uid, ai_message.model_dump())
     if chat_session:
         chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
-    chat_db.add_message(uid, ai_message.model_dump())
     return ResponseMessage(**ai_message.model_dump(), ask_for_nps=False)
 
 
@@ -464,30 +499,22 @@ async def process_voice_message_segment_stream(
     uid: str,
     language: str = 'multi',
     platform: Optional[str] = None,
+    *,
+    register_answer: Callable[[str, Callable[[], Awaitable[int]]], None],
+    lead_agent: Optional[LeadAgent] = None,
 ) -> AsyncGenerator[str, None]:
     if not language:
         language = await run_blocking(db_executor, resolve_voice_message_language, uid, None)
-    provider, _, _ = get_prerecorded_service(language)
-    # The storage lifecycle must cover silent files too. Keep both signing and
-    # deletion scheduling on the storage executor before VAD decides whether
-    # transcription should proceed.
-    url = await run_blocking(storage_executor, _prepare_voice_message_url, path)
-    is_silent = await run_blocking(
-        sync_executor,
-        _validated_wav_is_silent,
-        path,
-        provider=provider,
-    )
-    if is_silent:
-        return
 
+    # The synchronous consumer owns cleanup so client cancellation cannot
+    # schedule deletion while its worker is still downloading or transcribing.
     text, _detected_language = await run_blocking(
         sync_executor,
-        _transcribe_voice_message_url,
-        url,
+        transcribe_voice_message_segment,
         path,
+        uid,
         language,
-        False,
+        detect_language=False,
     )
     if text is None:
         return
@@ -496,6 +523,10 @@ async def process_voice_message_segment_stream(
     message = Message(
         id=str(uuid.uuid4()), text=text, created_at=datetime.now(timezone.utc), sender='human', type='text'
     )
+    if lead_agent:
+        message.routed_to_agent_key_id = lead_agent.key_id
+        message.routed_to_agent_name = lead_agent.name
+        message.delivery_status = 'pending'
 
     chat_session = await run_blocking(db_executor, chat_db.get_chat_session, uid)
     chat_session = ChatSession(**chat_session) if chat_session else None
@@ -504,11 +535,30 @@ async def process_voice_message_segment_stream(
         message.chat_session_id = chat_session.id
         await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, message.id)
 
-    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump())
+    # A routed prompt is acknowledged by message id, so its document carries that id.
+    document_id = {'document_id': message.id} if lead_agent else {}
+    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True, **document_id)
+
+    from database.voice_chat_wake import publish_voice_message
+
+    await publish_voice_message(uid, message.id)
+    if lead_agent:
+        # Before the first yield: a client that hangs up must not cancel the hand-off.
+        await hand_off_voice_prompt(uid, lead_agent, message.id, message.text, message.created_at)
 
     # stream
     mdata = base64.b64encode(bytes(message.model_dump_json(), 'utf-8')).decode('utf-8')
     yield f"message: {mdata}\n\n"
+
+    if lead_agent:
+        routed = {
+            'agent_key_id': lead_agent.key_id,
+            'agent_name': lead_agent.name,
+            'message_id': message.id,
+            'delivery_status': 'pending',
+        }
+        yield f"routed: {base64.b64encode(json.dumps(routed).encode()).decode()}\n\n"
+        return
 
     # not support plugin
     app = None
@@ -540,9 +590,12 @@ async def process_voice_message_segment_stream(
 
         if chat_session:
             ai_message.chat_session_id = chat_session.id
-            await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, ai_message.id)
 
+        # Persist the message document before linking it into the session so a
+        # failed write never leaves a dangling id in the session's message_ids.
         await run_blocking(db_executor, chat_db.add_message, uid, ai_message.model_dump())
+        if chat_session:
+            await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, ai_message.id)
         # Convert memories defensively — a non-mapping member or a doc missing
         # structured/created_at must not raise here: add_message already
         # persisted this id, and a throw abandons the write while a fresh
@@ -559,7 +612,13 @@ async def process_voice_message_segment_stream(
     messages = list(
         reversed(
             Message.deserialize_many_safe(
-                await run_blocking(db_executor, chat_db.get_messages, uid, limit=10),
+                await run_blocking(
+                    db_executor,
+                    chat_db.get_messages,
+                    uid,
+                    limit=10,
+                    chat_session_id=chat_session.id if chat_session else None,
+                ),
                 on_error=_log_skipped_message,
             )
         )
@@ -571,7 +630,7 @@ async def process_voice_message_segment_stream(
     usage_token = set_usage_context(uid, Features.CHAT)
 
     async def emit_voice_done_frame(response: str):
-        """Persist (or fail-open) a terminal voice answer and return the done frame."""
+        """Persist and register the answer push before a client can close at done."""
         persist_outcome = 'degraded'
         try:
             ai_message, ask_for_nps = await process_message(response, callback_data)
@@ -612,11 +671,22 @@ async def process_voice_message_segment_stream(
                 reason='other',
                 outcome='exhausted',
             )
-        return f"done: {data}\n\n", ai_message
+
+        async def notify_answer():
+            return await send_chat_message_notification_async(uid, "omi", "omi", ai_message.text, ai_message.id)
+
+        register_answer(ai_message.id, notify_answer)
+        return f"done: {data}\n\n"
 
     try:
         async for chunk in execute_graph_chat_stream(
-            uid, messages, app, cited=False, callback_data=callback_data, platform=platform
+            uid,
+            messages,
+            app,
+            cited=False,
+            callback_data=callback_data,
+            platform=platform,
+            voice_message_id=message.id,
         ):
             if chunk:
                 if chunk.startswith('error: '):
@@ -627,10 +697,9 @@ async def process_voice_message_segment_stream(
                     # error frame so history and UI stay on the typed terminal reply.
                     response = callback_data.get('answer')
                     if response and not answered:
-                        done_frame, ai_message = await emit_voice_done_frame(response)
-                        yield done_frame
+                        done_frame = await emit_voice_done_frame(response)
                         answered = True
-                        await send_chat_message_notification_async(uid, "omi", "omi", ai_message.text, ai_message.id)
+                        yield done_frame
                         continue
                 data = chunk.replace("\n", "__CRLF__")
                 yield f'{data}\n\n'
@@ -638,17 +707,15 @@ async def process_voice_message_segment_stream(
             else:
                 response = callback_data.get('answer')
                 if response and not answered:
-                    done_frame, ai_message = await emit_voice_done_frame(response)
-                    yield done_frame
+                    done_frame = await emit_voice_done_frame(response)
                     answered = True
-                    await send_chat_message_notification_async(uid, "omi", "omi", ai_message.text, ai_message.id)
+                    yield done_frame
 
         if not answered:
             response = callback_data.get('answer')
             if response:
-                done_frame, ai_message = await emit_voice_done_frame(response)
+                done_frame = await emit_voice_done_frame(response)
                 yield done_frame
-                await send_chat_message_notification_async(uid, "omi", "omi", ai_message.text, ai_message.id)
             else:
                 if streamed_terminal_error:
                     logger.error(
@@ -702,10 +769,10 @@ async def send_chat_message_notification_async(
     app_id: str,
     message: str,
     message_id: str,
-) -> None:
+) -> int:
     """Async notification boundary for streaming chat responses."""
     ai_message = _chat_message_notification(app_id, message, message_id)
-    await send_client_displayed_notification_async(
+    return await send_client_displayed_notification_async(
         user_id,
         app_name + ' says',
         message,

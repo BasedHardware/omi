@@ -20,6 +20,10 @@ final class BleHostApiImpl: BleHostApi {
         bleManager.connectPeripheral(uuid: uuid)
     }
 
+    func configureSavedReconnect(uuid: String, enabled: Bool) throws {
+        bleManager.configureSavedReconnect(uuid: uuid, enabled: enabled)
+    }
+
     func unmanageDevice(uuid: String) throws {
         bleManager.disconnectPeripheral(uuid: uuid)
     }
@@ -101,7 +105,7 @@ final class BleHostApiImpl: BleHostApi {
     }
 
     func getExtendedDeviceDiagnostics(uuid: String, completion: @escaping (Result<String, Error>) -> Void) {
-        completion(.success(bleManager.getExtendedDeviceDiagnostics(uuid: uuid)))
+        bleManager.getExtendedDeviceDiagnostics(uuid: uuid, completion: completion)
     }
 
     func getBatteryHistory(uuid: String, completion: @escaping (Result<[BleBatteryPoint], Error>) -> Void) {

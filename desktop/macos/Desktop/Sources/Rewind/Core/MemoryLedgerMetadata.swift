@@ -104,6 +104,15 @@ enum MemoryLedgerEvidence {
     return values.map(sanitize)
   }
 
+  /// Stored for sources the server sent and this Mac can't read, so they don't pass for none.
+  static let unreadable = "unreadable"
+
+  static func state(_ json: String?) -> ServerMemoryEvidenceState {
+    guard let json else { return .absent }
+    let values = decode(json)
+    return values.isEmpty && json != "[]" ? .invalid : .valid(values)
+  }
+
   /// Legacy server rows can retain artifact/device pointers after a privacy
   /// redaction. Keep only non-content identity/lineage fields for any status
   /// other than active, including unknown future redaction states.

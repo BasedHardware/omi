@@ -1,5 +1,7 @@
 'use client';
 
+import { startConversationLink } from '@/lib/conversationOpen';
+
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from '@tschk/moonshine-next/navigation';
 import { motion } from 'framer-motion';
@@ -26,8 +28,9 @@ const LocationMap = dynamic(() => import('./sections/LocationMap'), {
     </div>
   ),
 });
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
-import { getDailySummary, getConversation } from '@/lib/api';
+import { ApiHttpError, getDailySummary, getConversation } from '@/lib/api';
 import type { DailySummary, LocationPin } from '@/types/recap';
 import { HighlightsSection } from './sections/HighlightsSection';
 import { TasksSection } from './sections/TasksSection';
@@ -315,6 +318,8 @@ export function RecapDetailPanel({
   const router = useRouter();
   const [recap, setRecap] = useState<DailySummary | null>(initialRecap || null);
   const [loading, setLoading] = useState(!initialRecap);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [previewConversationIds, setPreviewConversationIds] = useState<string[]>([]);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<RecapTab>('recap');
@@ -333,18 +338,20 @@ export function RecapDetailPanel({
 
     const fetchRecap = async () => {
       setLoading(true);
+      setLoadFailed(false);
       try {
         const data = await getDailySummary(recapId);
         setRecap(data);
       } catch (err) {
         console.error('Failed to load recap:', err);
+        setLoadFailed(!(err instanceof ApiHttpError && err.status === 404));
       } finally {
         setLoading(false);
       }
     };
 
     fetchRecap();
-  }, [recapId, initialRecap]);
+  }, [recapId, initialRecap, attempt]);
 
   // Extract all unique conversation IDs from the entire recap for prefetching
   const allConversationIds = useMemo(() => {
@@ -403,7 +410,8 @@ export function RecapDetailPanel({
     if (onConversationClick) {
       onConversationClick(conversationId);
     } else {
-      router.push(`/conversations?id=${conversationId}`);
+      startConversationLink(conversationId);
+      router.push(`/conversations?id=${encodeURIComponent(conversationId)}`);
     }
   };
 
@@ -423,7 +431,11 @@ export function RecapDetailPanel({
     return (
       <div className="flex h-full flex-col bg-bg-secondary">
         <div className="flex flex-1 items-center justify-center">
-          <p className="text-text-tertiary">Recap not found</p>
+          {loadFailed ? (
+            <LoadError what="this recap" onRetry={() => setAttempt((n) => n + 1)} />
+          ) : (
+            <p className="text-text-tertiary">Recap not found</p>
+          )}
         </div>
       </div>
     );

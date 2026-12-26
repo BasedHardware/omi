@@ -1,6 +1,7 @@
 """Reservation evidence, shared storage, and state policy contracts (no network)."""
 
 import json
+from dataclasses import asdict
 import asyncio
 import time
 import logging
@@ -8,6 +9,7 @@ import logging
 import httpx
 import fakeredis.aioredis
 import pytest
+import redis.asyncio
 
 from config import vertex_reservations as vr
 from utils.llm import vertex_pt_routing as ptr
@@ -15,6 +17,73 @@ from utils.llm.vertex_reservation_state import ReservationState, effective_state
 from utils.llm.desktop_reservation_policy import desktop_lane, admission, refusal_body
 
 OLD, NEW = 'gemini-2.5-flash', 'gemini-3.8-flash'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['inconclusive', 'exception'])
+async def test_non_teaching_probe_preserves_completed_failure_window(monkeypatch, outcome):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.delenv(ptr.PT_MODEL_OVERRIDE_ENV, raising=False)
+    monkeypatch.delenv(vr.STATE_OVERRIDE_ENV, raising=False)
+    client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    store = ReservationState(client)
+    seconds, micros = await client.time()
+    now = seconds + micros / 1_000_000
+    evidence = {OLD: asdict(failures(now - 2400)), NEW: asdict(vr.Evidence(success_at=now - 100))}
+    await client.set(store.key(), json.dumps({'evidence': evidence}))
+    transact = AsyncMock(wraps=store.transact)
+    monkeypatch.setattr(store, 'transact', transact)
+
+    async def probe(*args):
+        if outcome == 'exception':
+            raise RuntimeError('synthetic inconclusive probe')
+        return outcome
+
+    try:
+        await store._run_probe(OLD, probe, store.key())
+        transact.assert_not_awaited()
+        states, _ = await store.transact(OLD, 'inconclusive')
+        assert states[OLD] == vr.State.INACTIVE
+        assert json.loads(await client.get(store.key()))['evidence'] == evidence
+    finally:
+        await store.aclose()
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('outcome', ['inconclusive', 'exception'])
+async def test_non_teaching_probe_advances_discovery_without_waiting_for_snapshot_expiry(monkeypatch, outcome):
+    monkeypatch.delenv(ptr.PT_MODEL_OVERRIDE_ENV, raising=False)
+    monkeypatch.delenv(vr.STATE_OVERRIDE_ENV, raising=False)
+    client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    store = ReservationState(client)
+    calls = []
+
+    async def probe(model, location):
+        calls.append(model)
+        if model == OLD:
+            if outcome == 'exception':
+                raise RuntimeError('synthetic inconclusive probe')
+            return outcome
+        return 'dedicated_success'
+
+    try:
+        assert set((await store.refresh(probe, apply_overrides=False)).values()) == {vr.State.UNKNOWN}
+        await asyncio.gather(*store._probe_tasks)
+        # A completed non-teaching probe invalidates the cold snapshot while its
+        # global lease remains held; the next refresh can claim the other model.
+        assert store._snapshot == {}
+        assert (await store.refresh(probe, apply_overrides=False))[NEW] == vr.State.UNKNOWN
+        await asyncio.gather(*store._probe_tasks)
+        assert (await store.refresh(apply_overrides=False))[NEW] == vr.State.ACTIVE
+        assert calls == [OLD, NEW]
+        evidence = json.loads(await client.get(store.key()))['evidence']
+        assert evidence[OLD] == asdict(vr.Evidence())
+        assert evidence[NEW]['success_at'] > 0
+    finally:
+        await store.aclose()
+        await client.aclose()
 
 
 def failures(start=1000):
@@ -33,6 +102,25 @@ def test_unknown_active_inactive_and_immediate_recovery():
     observations[OLD] = vr.observe(observations[OLD], now=2802, outcome='dedicated_success')
     assert observations[OLD].failure_count == 0
     assert vr.observed_state(OLD, observations, now=2802)[0] == vr.State.ACTIVE
+
+
+def test_moved_order_can_revert_active_until_old_success_expires():
+    observations = {OLD: failures(), NEW: vr.Evidence(success_at=2800)}
+    assert vr.observed_state(OLD, observations, now=2801) == (vr.State.INACTIVE, 'exclusive_order_moved')
+    # Keep successor proof fresh: it cannot retire the old order alone once
+    # failure continuity expires. The old success remains valid for 24 hours.
+    for now in (3701, 100 + vr.ACTIVE_FRESH_SECONDS):
+        observations[NEW] = vr.Evidence(success_at=now)
+        assert vr.observed_state(OLD, observations, now=now) == (vr.State.ACTIVE, 'dedicated_success')
+        states = {model: vr.observed_state(model, observations, now=now)[0] for model in (OLD, NEW)}
+        assert ptr.managed_generation_action(OLD, states) == vr.Action('dedicated', OLD)
+    now = 101 + vr.ACTIVE_FRESH_SECONDS
+    observations[NEW] = vr.Evidence(success_at=now)
+    assert vr.observed_state(OLD, observations, now=now) == (vr.State.UNKNOWN, 'insufficient_evidence')
+    # UNKNOWN old + ACTIVE target already skips 2.5; loss of both observations
+    # retains the deliberate attempt-then-fallback behavior.
+    assert ptr.managed_generation_action(OLD, {OLD: vr.State.UNKNOWN, NEW: vr.State.ACTIVE}) == vr.LUNA
+    assert ptr.managed_generation_action(OLD, {}) == vr.Action('dedicated', OLD)
 
 
 @pytest.mark.parametrize('initial_success', [0, 100])
@@ -77,11 +165,11 @@ def test_expired_evidence_reverts_unknown_and_order_move_back_uses_same_reducer(
 
 
 @pytest.mark.parametrize('state', list(vr.State))
-@pytest.mark.parametrize('lane', list(vr.POLICIES))
+@pytest.mark.parametrize('lane', list(vr.INACTIVE_DESTINATIONS))
 def test_every_lane_disposition(state, lane):
     expected = 'dedicated'
     if state == vr.State.INACTIVE:
-        expected = 'refuse' if lane == 'macos_legacy_tasks' else 'shared'
+        expected = 'refuse' if lane == 'macos_legacy_tasks' else 'luna'
     assert vr.policy(OLD, state, lane=lane).kind == expected
     assert vr.policy(NEW, state, lane=lane).kind == ('dedicated' if state == vr.State.ACTIVE else 'shared')
     assert vr.policy('gemini-2.5-flash-lite', state, lane=lane).kind == 'shared'
@@ -215,10 +303,10 @@ def test_refusal_is_terminal_tool_shape_for_shipped_client_decoders(streaming):
 def test_observe_and_enforce(caplog, monkeypatch):
     monkeypatch.setenv('OMI_VERTEX_LEGACY_TASK_MIN_CAPABLE_MACOS_BUILD', '12435')
     with caplog.at_level(logging.INFO):
-        assert admission(OLD, vr.State.INACTIVE, 'macos_legacy_tasks', 'observe') == 'would_refuse'
+        assert admission(OLD, vr.State.INACTIVE, 'macos_legacy_tasks', 'observe') == 'refuse'
         assert admission(OLD, vr.State.INACTIVE, 'macos_legacy_tasks', 'enforce') == 'refuse'
         assert admission(OLD, vr.State.UNKNOWN, 'macos_legacy_tasks', 'enforce') == 'dedicated'
-    assert 'action=would_refuse' in caplog.text
+    assert 'action=refuse' in caplog.text
 
 
 def test_declaration_change_invalidates_the_evidence_namespace(monkeypatch):
@@ -386,7 +474,8 @@ async def test_owned_store_closes_redis_and_undeclared_models_never_promote(monk
 def test_nonreservation_pin_changes_capacity_but_cannot_fabricate_admission_evidence():
     env = {'OMI_VERTEX_PT_MODEL': 'gemini-3.1-flash-lite'}
     routing = effective_states({}, env)
-    assert ptr.reservation_capacity(OLD, routing, override=env['OMI_VERTEX_PT_MODEL']) == 'shared'
+    with pytest.raises(ValueError, match='gateway Luna'):
+        ptr.reservation_capacity(OLD, routing, override=env['OMI_VERTEX_PT_MODEL'])
     assert effective_states({}, env, admission=True)[OLD] == vr.State.UNKNOWN
     assert effective_states({OLD: vr.State.INACTIVE}, env, admission=True)[OLD] == vr.State.INACTIVE
     env[vr.STATE_OVERRIDE_ENV] = json.dumps({OLD: 'inactive'})
@@ -499,3 +588,71 @@ async def test_pin_during_probe_prevents_stale_publication(monkeypatch):
     assert json.loads(await client.get(store.key()))['evidence'][OLD]['success_at'] == 0
     await store.aclose()
     await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('stall', ['checkout', 'WATCH', 'GET'])
+async def test_reservation_pool_recovers_after_stall(monkeypatch, stall, caplog):
+    client = fakeredis.aioredis.FakeRedis(
+        decode_responses=True, connection_pool_class=redis.asyncio.BlockingConnectionPool, max_connections=4
+    )
+    pool = client.connection_pool
+    store = ReservationState(client)
+    send = pool.connection_class.send_command
+    stalled = 0
+
+    async def stall_command(conn, command, *args, **kwargs):
+        nonlocal stalled
+        if command == stall:
+            stalled += 1
+            await asyncio.Event().wait()
+        if command == 'UNWATCH':
+            # The outage persists through redis-py's cleanup after cancellation.
+            raise redis.exceptions.TimeoutError()
+        return await send(conn, command, *args, **kwargs)
+
+    async def stall_checkout(conn):
+        nonlocal stalled
+        stalled += 1
+        await asyncio.Event().wait()
+
+    try:
+        with monkeypatch.context() as patch:
+            if stall == 'checkout':
+                patch.setattr(pool, 'ensure_connection', stall_checkout)
+            else:
+                patch.setattr(pool.connection_class, 'send_command', stall_command)
+            assert await asyncio.gather(*(store.transact() for _ in range(4))) == [({}, None)] * 4
+            assert stalled == 4
+
+        for _ in range(2):
+            states, _ = await store.transact(OLD, 'dedicated_success')
+            assert states[OLD] == vr.State.ACTIVE
+        connections = [await pool.get_connection('WATCH') for _ in range(4)]
+        # All slots are held. Expire on the first blocked wait, without timing healthy checkouts.
+        pool.timeout = 0
+        assert await store.transact() == ({}, None)
+        assert 'detail=pool_timeout' in caplog.text
+        for conn in connections:
+            await pool.release(conn)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'error, detail',
+    [
+        (redis.exceptions.ConnectionError, 'transport'),
+        (redis.exceptions.TimeoutError, 'transport_timeout'),
+        (RuntimeError, 'other'),
+    ],
+)
+async def test_store_failure_detail_is_bounded(error, detail, caplog):
+    class Broken:
+        def pipeline(self, **kwargs):
+            raise error('private sentinel')
+
+    assert await ReservationState(Broken()).transact() == ({}, None)
+    assert f'reason=connection_lost detail={detail}' in caplog.text
+    assert 'private sentinel' not in caplog.text

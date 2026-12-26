@@ -5,6 +5,7 @@
 import { app } from 'electron'
 import { join } from 'path'
 import { readFileSync, writeFileSync } from 'fs'
+import { atomicWriteFileSync } from './mcp/atomicWrite'
 import { DEFAULT_RECORD_HOTKEY } from './shortcuts'
 import { OVERLAY_ACCELERATOR } from './overlay/shortcut'
 import type { MeetingMode, MeetingSettings } from '../shared/types'
@@ -366,13 +367,18 @@ export function onAppSettingsChanged(listener: SettingsListener): () => void {
 // Merge a patch over the current settings, update the cache, and persist. Returns
 // the written value.
 export function setAppSettings(patch: Partial<AppSettings>): AppSettings {
-  const next = sanitizeAppSettings({ ...getAppSettings(), ...patch })
-  cache = next
+  const previous = getAppSettings()
+  const next = sanitizeAppSettings({ ...previous, ...patch })
+  const changingChannel = next.betaUpdatesEnabled !== previous.betaUpdatesEnabled
   try {
-    writeFileSync(file(), JSON.stringify(next), 'utf-8')
+    // Changing channels cancels the current download. Commit the choice first.
+    if (changingChannel) atomicWriteFileSync(file(), JSON.stringify(next), 0o600)
+    else writeFileSync(file(), JSON.stringify(next), 'utf-8')
   } catch (e) {
     console.warn('[app-settings] failed to persist:', e)
+    if (changingChannel) return previous
   }
+  cache = next
   // A listener blowing up must not lose the caller its write.
   for (const l of listeners) {
     try {

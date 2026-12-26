@@ -28,7 +28,7 @@ import type { DesktopActionQueueItem } from "./desktop-action-queue.js";
 import type { DesktopContextPacketBuildInput } from "./desktop-context-packet.js";
 import type { ResolveSurfaceSessionResult, SurfaceRef } from "./surface-session.js";
 import type { AgentStore } from "./types.js";
-import type { ContextSnapshotProjection, JitCostEvidenceProjection } from "../protocol.js";
+import type { ContextSnapshotProjection } from "../protocol.js";
 import type {
   DesktopArtifactDelivery,
   DesktopAttentionOverride,
@@ -98,9 +98,14 @@ export interface ExecuteAgentRunInput extends KernelSessionResolutionInput {
    * QA-only source-owned prompt projection. It is persisted with this run's
    * input, never merged into adapter metadata or inherited by child runs.
    */
-  jitCostEvidenceProjection?: JitCostEvidenceProjection;
   /** Revokes adapter execution when the authorizing parent invocation expires. */
   authoritySignal?: AbortSignal;
+  /**
+   * Wall-clock deadline for this run in milliseconds, covering every attempt.
+   * `0` disables the deadline for this run. Omitted means the kernel default
+   * (`AgentRuntimeKernelOptions.runTimeoutMs`).
+   */
+  timeoutMs?: number;
 }
 
 export interface BeginExternalSurfaceRunInput {
@@ -496,4 +501,11 @@ export interface AgentRuntimeKernelOptions {
     adapterId: string;
     executionRole: AgentExecutionRole;
   };
+  /**
+   * Default wall-clock deadline for a run, in milliseconds, covering every
+   * attempt. A hung adapter prompt otherwise pins a worker until the user
+   * cancels or the daemon restarts. `0` disables the deadline. Defaults to
+   * `OMI_AGENT_RUN_TIMEOUT_MS` or `DEFAULT_RUN_TIMEOUT_MS`.
+   */
+  runTimeoutMs?: number;
 }

@@ -1,0 +1,39 @@
+-- Compare the two journal settings within the same iOS build, device model and recording mode.
+-- Missing measurements contribute neither numerator nor denominator for their metric.
+SELECT
+    build, device_model, recording_mode, journal,
+    uniqExact(distinct_id) AS accounts,
+    count() AS samples,
+    sum(observed_ms) / 3600000 AS observed_hours,
+    100 * sum(cpu_ms) / nullIf(sumIf(observed_ms, isNotNull(cpu_ms)), 0) AS cpu_pct,
+    avgIf(greatest(rss_start_bytes, rss_end_bytes),
+        isNotNull(rss_start_bytes) AND isNotNull(rss_end_bytes)) / 1048576 AS mean_peak_endpoint_mib,
+    sum(unplugged_endpoint_drop_pp) * 3600000 /
+        nullIf(sumIf(observed_ms, isNotNull(unplugged_endpoint_drop_pp)), 0) AS battery_pp_per_unplugged_hour,
+    sum(wal_written_bytes) * 3600000 / nullIf(sumIf(observed_ms, isNotNull(wal_written_bytes)), 0) AS wal_written_bytes_per_hour,
+    sum(batch_body_attempted_bytes) * 3600000 / nullIf(sumIf(observed_ms, isNotNull(batch_body_attempted_bytes)), 0) AS batch_body_attempted_bytes_per_hour,
+    sum(ble_bytes) * 3600000 / nullIf(sumIf(observed_ms, isNotNull(ble_bytes)), 0) AS ble_bytes_per_hour,
+    sum(websocket_bytes) * 3600000 / nullIf(sumIf(observed_ms, isNotNull(websocket_bytes)), 0) AS websocket_bytes_per_hour
+FROM (
+    SELECT
+        distinct_id,
+        toString(properties.observation_build) AS build,
+        toString(properties.$device_model) AS device_model,
+        toString(properties.mode) AS recording_mode,
+        toString(properties.wal_journal_setting) AS journal,
+        toFloat64OrNull(toString(properties.observed_ms)) AS observed_ms,
+        toFloat64OrNull(toString(properties.cpu_ms)) AS cpu_ms,
+        toFloat64OrNull(toString(properties.rss_start_bytes)) AS rss_start_bytes,
+        toFloat64OrNull(toString(properties.rss_end_bytes)) AS rss_end_bytes,
+        toFloat64OrNull(toString(properties.unplugged_endpoint_drop_pp)) AS unplugged_endpoint_drop_pp,
+        toFloat64OrNull(toString(properties.wal_written_bytes)) AS wal_written_bytes,
+        toFloat64OrNull(toString(properties.batch_body_attempted_bytes)) AS batch_body_attempted_bytes,
+        toFloat64OrNull(toString(properties.ble_bytes)) AS ble_bytes,
+        toFloat64OrNull(toString(properties.websocket_bytes)) AS websocket_bytes
+    FROM events
+    WHERE event = 'Mobile Recording Resource Sample'
+      AND timestamp >= now() - INTERVAL 7 DAY
+      AND properties.wal_journal_setting IN ('on', 'off')
+)
+GROUP BY build, device_model, recording_mode, journal
+ORDER BY build, device_model, recording_mode, journal

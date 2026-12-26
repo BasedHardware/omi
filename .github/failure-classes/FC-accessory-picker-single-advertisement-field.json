@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "FC-accessory-picker-single-advertisement-field",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A product the app pairs through Apple's accessory picker (AccessorySetupKit) must not be findable by one advertisement field alone, and an empty sheet must say whether discovery saw anything. The picker matches each descriptor against the advertisement with its own matcher, which can miss a field that a Bluetooth scanner app shows, since such apps merge the primary advertisement with the scan response. A product with one descriptor then gets an empty sheet with no error, no event and no log the app can read, on some units or phones only (omi#27313: Limitless Pendants advertising service 632DE001 for nRF Connect, absent from the sheet, while 60 others paired in the same week).",
+  "canonical_prevention": "Give each product a second descriptor on a different field where Apple allows it (a name substring needs a company id or service UUID beside it), offered only where the app filters finds (iOS 26.1+ filterDiscoveryResults). There, iOS reports each accessory once however many descriptors match it, and on iOS 26.3 hands back an empty descriptor, so each find is classified from its advertisement (service first, then name with company id). Every descriptor field must be declared in both Info plists and map to the same device type in Swift and Dart. Each pick reports bounded counts of what discovery found per descriptor, so the next empty sheet separates 'no descriptor matched' from 'the app filtered every find away'.",
+  "canonical_prevention_artifact": [
+    "app/ios/test/omi_accessory_picker_policy_test.rb",
+    "app/ios/test/omi_accessory_catalog_test.swift",
+    "app/test/services/devices/accessory_setup_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/ios/Runner/Ble/OmiAccessorySetupPlugin.swift",
+    "app/ios/Runner/Ble/OmiBlePairingPolicy.swift",
+    "app/ios/Runner/Info.plist",
+    "app/ios/Runner/Info-Dev.plist",
+    "app/lib/services/devices/accessory_setup.dart"
+  ],
+  "status": "open"
+}

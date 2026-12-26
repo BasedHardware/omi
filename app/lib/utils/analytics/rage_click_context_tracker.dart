@@ -1,172 +1,144 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-typedef RageClickContextCallback = void Function({String? screenName, required String target});
+typedef RageClickContextCallback = void Function({required String target});
 
-/// Adds Flutter screen and control context to native iOS rage-click events.
+/// Adds the tapped Flutter control to native iOS rage-click events.
 ///
 /// PostHog's iOS detector sees Flutter as one `FlutterView`, so its native
 /// element hierarchy cannot name the Dart widget that was tapped. This widget
-/// resolves each pointer against Flutter's semantics tree and registers the
-/// result as PostHog super properties. A rage click is detected on the third
+/// resolves each pointer against the render objects under it and registers the
+/// result as the `target` super property. A rage click is detected on the third
 /// nearby tap, so the matching context from the earlier taps is already native.
-class RageClickContextTracker extends StatefulWidget {
+///
+/// Only the control's role leaves the phone (`button`, `link`, `text_field`,
+/// `slider`, `tap_target`, else `unlabeled_surface`). Rendered text, semantics
+/// labels, identifiers and tooltips can hold a person's name, email or
+/// conversation title, so they are never read. The screen comes only from
+/// code-defined page names (`AnalyticsManager.pageOpened`, the Home tabs), kept
+/// in step with the route stack by [ScreenContextObserver].
+///
+/// It reads the semantics annotations already present in the render tree
+/// instead of holding a `SemanticsHandle`: a held handle makes every frame of
+/// the app compile the semantics tree (about 15% of UI-thread frame work while
+/// scrolling a list, measured in `test/perf/rage_click_semantics_cost_test.dart`).
+class RageClickContextTracker extends StatelessWidget {
   const RageClickContextTracker({super.key, required this.child, this.onContext});
 
   final Widget child;
   final RageClickContextCallback? onContext;
 
-  @override
-  State<RageClickContextTracker> createState() => _RageClickContextTrackerState();
-}
-
-class _RageClickContextTrackerState extends State<RageClickContextTracker> {
-  late final SemanticsHandle _semanticsHandle;
-
-  @override
-  void initState() {
-    super.initState();
-    _semanticsHandle = SemanticsBinding.instance.ensureSemantics();
-  }
-
-  @override
-  void dispose() {
-    _semanticsHandle.dispose();
-    super.dispose();
-  }
-
   void _onPointerDown(PointerDownEvent event) {
-    final context = resolveRageClickContext(event.position, viewId: event.viewId);
-    if (context == null) return;
+    final target = resolveRageClickTarget(event.position, viewId: event.viewId);
+    if (target == null) return;
 
-    final callback = widget.onContext ?? AnalyticsManager().setInteractionContext;
-    callback(screenName: context.screenName, target: context.target);
+    final callback = onContext ?? AnalyticsManager().setInteractionContext;
+    callback(target: target);
   }
 
   @override
   Widget build(BuildContext context) {
-    return Listener(behavior: HitTestBehavior.translucent, onPointerDown: _onPointerDown, child: widget.child);
+    return Listener(behavior: HitTestBehavior.translucent, onPointerDown: _onPointerDown, child: child);
   }
-}
-
-@immutable
-class RageClickContext {
-  const RageClickContext({required this.screenName, required this.target});
-
-  final String? screenName;
-  final String target;
 }
 
 @visibleForTesting
-RageClickContext? resolveRageClickContext(Offset position, {required int viewId}) {
-  RenderView? matchingView;
-  for (final renderView in RendererBinding.instance.renderViews) {
-    if (renderView.flutterView.viewId == viewId) {
-      matchingView = renderView;
-      break;
+String? resolveRageClickTarget(Offset position, {required int viewId}) {
+  final result = HitTestResult();
+  RendererBinding.instance.hitTestInView(result, position, viewId);
+  // Deepest first; the root is last.
+  final path = <RenderObject>[
+    for (final entry in result.path)
+      if (entry.target is RenderObject) entry.target as RenderObject,
+  ];
+  if (path.isEmpty) return null;
+
+  final routeIndex = path.indexWhere((o) => o is SemanticsAnnotationsMixin && o.properties.scopesRoute == true);
+  final inRoute = routeIndex < 0 ? path : path.sublist(0, routeIndex);
+  return _findTarget(inRoute) ?? 'unlabeled_surface';
+}
+
+String? _findTarget(List<RenderObject> path) {
+  // The control's kind, nearest first; a plain tap handler only when no node
+  // says what it is (Material buttons put their gesture handler below the
+  // node that marks them as a button).
+  for (final node in path) {
+    if (node is SemanticsAnnotationsMixin) {
+      final p = node.properties;
+      if (p.button == true) return 'button';
+      if (p.link == true) return 'link';
+      if (p.textField == true) return 'text_field';
+      if (p.slider == true) return 'slider';
     }
+    if (node is RenderEditable) return 'text_field';
   }
-
-  final root = matchingView?.owner?.semanticsOwner?.rootSemanticsNode;
-  if (root == null) return null;
-
-  // Pointer events use logical pixels while the root semantics node uses the
-  // physical view coordinate space.
-  final semanticsPosition = position * matchingView!.flutterView.devicePixelRatio;
-  final hitNode = _deepestNodeAt(root, semanticsPosition);
-  if (hitNode == null) return null;
-
-  final routeScope = _nearestRouteScope(hitNode);
-  final screenName = _findRouteName(routeScope ?? root);
-  final target = _findTarget(hitNode, stopAt: routeScope?.parent) ?? 'unlabeled_surface';
-  return RageClickContext(screenName: screenName, target: target);
-}
-
-SemanticsNode? _deepestNodeAt(SemanticsNode node, Offset positionInParent) {
-  var localPosition = positionInParent;
-  final transform = node.transform;
-  if (transform != null) {
-    final inverse = Matrix4.identity();
-    if (inverse.copyInverse(transform) == 0) return null;
-    localPosition = MatrixUtils.transformPoint(inverse, positionInParent);
-  }
-
-  if (!node.rect.contains(localPosition) || node.flagsCollection.isHidden) return null;
-
-  final children = <SemanticsNode>[];
-  node.visitChildren((child) {
-    children.add(child);
-    return true;
-  });
-  for (final child in children.reversed) {
-    final hit = _deepestNodeAt(child, localPosition);
-    if (hit != null) return hit;
-  }
-  return node;
-}
-
-SemanticsNode? _nearestRouteScope(SemanticsNode node) {
-  SemanticsNode? current = node;
-  while (current != null) {
-    if (current.flagsCollection.scopesRoute) return current;
-    current = current.parent;
+  for (final node in path) {
+    if (node is SemanticsAnnotationsMixin && node.properties.onTap != null) return 'tap_target';
+    if (node is RenderSemanticsGestureHandler && node.onTap != null) return 'tap_target';
   }
   return null;
 }
 
-String? _findRouteName(SemanticsNode root) {
-  final data = root.getSemanticsData();
-  if (data.flagsCollection.namesRoute) {
-    final name = _normalize(data.label);
-    if (name != null) return name;
+/// Keeps the code-defined `screen` analytics name on the page in view after a
+/// route closes, instead of the last page that was named.
+///
+/// Each name change is saved, a microtask later, against the route then on
+/// top. A page named just before its push (most `pageOpened` callers) lands on
+/// its own route; a Home tab, or a page named in `initState` or `build`, lands
+/// on the route already showing. A pushed route starts with the name of the
+/// page beneath it. When a route closes, the saved name of the route now on
+/// top comes back, or the generic `unnamed_screen` when it has none, as after a
+/// sign-out reset.
+class ScreenContextObserver extends NavigatorObserver {
+  ScreenContextObserver({ValueListenable<String?>? current, void Function(String name)? restore})
+      : _current = current ?? AnalyticsManager.currentScreen,
+        _restore = restore ?? ((name) => AnalyticsManager().setInteractionContext(screenName: name, target: 'screen')) {
+    _current.addListener(_changed);
   }
 
-  String? result;
-  root.visitChildren((child) {
-    result ??= _findRouteName(child);
-    return result == null;
-  });
-  return result;
-}
+  final ValueListenable<String?> _current;
+  final void Function(String name) _restore;
+  Expando<String> _names = Expando();
+  Route<dynamic>? _top;
 
-String? _findTarget(SemanticsNode node, {SemanticsNode? stopAt}) {
-  SemanticsNode? current = node;
-  while (current != null && current != stopAt) {
-    final data = current.getSemanticsData();
-    final identifier = _normalize(data.identifier);
-    if (identifier != null) return identifier;
-
-    final label = _normalize(data.label);
-    if (label != null &&
-        (data.hasAction(SemanticsAction.tap) ||
-            data.flagsCollection.isButton ||
-            data.flagsCollection.isLink ||
-            data.flagsCollection.isTextField)) {
-      return label;
-    }
-
-    final tooltip = _normalize(data.tooltip);
-    if (tooltip != null) return tooltip;
-    current = current.parent;
+  void _changed() {
+    // A sign-out reset clears the name; forget every page's saved name with it.
+    if (_current.value == null) _names = Expando();
+    _save();
   }
 
-  current = node;
-  while (current != null && current != stopAt) {
-    final data = current.getSemanticsData();
-    if (data.flagsCollection.isButton) return 'button';
-    if (data.flagsCollection.isLink) return 'link';
-    if (data.flagsCollection.isTextField) return 'text_field';
-    if (data.flagsCollection.isSlider) return 'slider';
-    if (data.hasAction(SemanticsAction.tap)) return 'tap_target';
-    current = current.parent;
-  }
-  return null;
-}
+  void _save() => scheduleMicrotask(() {
+        final top = _top;
+        if (top != null) _names[top] = _current.value;
+      });
 
-String? _normalize(String value) {
-  final normalized = value.replaceAll(RegExp(r'\s+'), ' ').trim();
-  if (normalized.isEmpty) return null;
-  return normalized.length <= 80 ? normalized : '${normalized.substring(0, 77)}...';
+  void _closed(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route != _top) return;
+    _top = previousRoute;
+    if (previousRoute != null) _restore(_names[previousRoute] ?? 'unnamed_screen');
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _top = route;
+    _save();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute != _top || newRoute == null) return;
+    _top = newRoute;
+    _save();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => _closed(route, previousRoute);
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) => _closed(route, previousRoute);
 }

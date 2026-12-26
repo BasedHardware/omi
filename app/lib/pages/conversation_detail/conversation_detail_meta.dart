@@ -1,5 +1,8 @@
 import 'package:omi/backend/schema/conversation_speakers.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/pages/episodes/episode_presentation.dart';
+import 'package:omi/ui/format/speaker_names.dart';
+import 'package:omi/utils/constants.dart';
 
 /// The facts the conversation header states, computed apart from the widgets
 /// so the rules stay testable.
@@ -11,28 +14,27 @@ abstract final class ConversationDetailMeta {
   /// A speaker id is a person only when the server says so ([speakers] is countable): capture
   /// restarts its numbering per reconnect and uploaded chunk, so a long recording's raw ids can
   /// run into the thousands. Otherwise unnamed voices are not counted, and [uncounted] says some
-  /// spoke.
+  /// spoke. Speech the diarizer placed with no voice is not one more person.
   static ({List<String> named, int unnamed, bool uncounted}) participants(
     List<TranscriptSegment> segments, {
     required String you,
     String? Function(String personId)? personName,
     ConversationSpeakers? speakers,
   }) {
-    final named = <String>[];
+    final named = EpisodePresentation.participants(segments, const [], SpeakerNames.contextFreeL10n(),
+        ownerLabel: you, personName: personName);
     final unnamedIds = <int>{};
-    if (segments.any((segment) => segment.isUser)) named.add(you);
+    var unplaced = false;
     for (final segment in segments) {
-      if (segment.isUser) continue;
+      if (segment.isUser || segment.speakerId == omiSpeakerId) continue;
       final personId = segment.personId;
       final name = personId == null ? null : personName?.call(personId)?.trim();
       if (name == null || name.isEmpty) {
-        unnamedIds.add(segment.speakerId);
-      } else if (!named.contains(name)) {
-        named.add(name);
+        segment.isUnplacedSpeech ? unplaced = true : unnamedIds.add(segment.speakerId);
       }
     }
-    if (speakers == null || !speakers.countable) {
-      return (named: named, unnamed: 0, uncounted: unnamedIds.isNotEmpty);
+    if (speakers == null || !speakers.countable || unnamedIds.length > SpeakerNames.maxUnnamedVoices) {
+      return (named: named, unnamed: 0, uncounted: unnamedIds.isNotEmpty || unplaced);
     }
     final participants = speakers.participantSpeakerIds.toSet();
     return (named: named, unnamed: unnamedIds.where(participants.contains).length, uncounted: false);

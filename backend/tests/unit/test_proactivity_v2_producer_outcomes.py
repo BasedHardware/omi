@@ -3,10 +3,14 @@
 from datetime import timedelta
 from types import SimpleNamespace
 
+import pytest
+
 import database.action_items as tasks
 import database.chat as chat
 from database import proactivity as ledger
 from database import proactivity_producers as mapping
+from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
+from tests.support.synthetic_proactivity_producers import synthetic_producers  # noqa: F401
 from tests.unit.test_proactivity_v2_budget import NOW, store
 from tests.unit.test_proactivity_v2_ledger import outcome, ready
 
@@ -99,11 +103,13 @@ def test_followup_publish_source_guard_checks_inside_transaction(store):
     assert store.rows[('users', 'u', ledger.ITEMS, item['item_id'])]['state'] == 'claimed'
 
 
+@pytest.mark.usefixtures('direct_account_writes')
 def test_canonical_mentor_human_persistence_observes_after_commit(monkeypatch):
     import inspect
 
     events = []
-    messages = SimpleNamespace(add=lambda payload: events.append('persisted'))
+    message = SimpleNamespace(create=lambda payload: events.append('persisted'))
+    messages = SimpleNamespace(document=lambda: message)
     owner = SimpleNamespace(collection=lambda name: messages)
     monkeypatch.setattr(
         chat, 'db', SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda uid: owner))
@@ -116,7 +122,10 @@ def test_canonical_mentor_human_persistence_observes_after_commit(monkeypatch):
 
 def test_canonical_task_completion_observation_is_post_commit(monkeypatch):
     saved, events = {}, []
-    document = SimpleNamespace(get=lambda: SimpleNamespace(exists=True), update=lambda values: saved.update(values))
+    document = SimpleNamespace(
+        get=lambda: SimpleNamespace(exists=True, to_dict=lambda: {'completed': False}),
+        update=lambda values: saved.update(values),
+    )
     owner = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda task_id: document))
     monkeypatch.setattr(
         tasks, 'db', SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda uid: owner))

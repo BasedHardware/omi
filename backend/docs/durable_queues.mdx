@@ -65,7 +65,6 @@ cursor), `desktop_dispatches` / `desktop_artifact_deliveries` /
 | `candidate_integration_outbox` | `database/candidates.py`, `utils/task_intelligence/candidate_service.py` | Y — per-item claim | N — `failed` is retried forever; no DL | P — doc id = `candidate_id`; `set` overwrites | N | N | Y |
 | `conversation_finalization_jobs` | `database/conversation_finalization_jobs.py` | Y — per-job lease | Y — Cloud Tasks attempt fence → `dead_letter` + `last_failure_code` | Y — seed `(uid, conversation_id, revision)` | N | Y — `listen_finalization_oldest_nonterminal_age_seconds` (not `omi_queue_*`) | Y |
 | daily-summary hour-group loop | `utils/other/notifications.py` | N — one hour-group exception aborts later hours (#12530) | N | P — per-uid per-day Redis lock | N | N | N — top-level `except` logs and returns |
-| daily memory sweep | `utils/memory/daily_memory_sweep_inventory.py`, `daily_memory_sweep.py` | P — per-UID with page cap (#12533) | P — retry collection, not a typed DL | Y — receipts / invocation fences | P — retries first | N | P |
 
 ### Other durable work found (not the seven named in the brief)
 
@@ -74,6 +73,7 @@ cursor), `desktop_dispatches` / `desktop_artifact_deliveries` /
 | `task_recurrence_inbox` | `database/recurrence_inbox.py` | Per-receipt drain; no DL; identity-keyed `receipt_id` |
 | `frame_deletion_outbox` | `database/frame_requests.py` | Per-item cleanup; exponential backoff; unbounded attempts |
 | `sync_jobs` | `database/sync_jobs.py`, Cloud Tasks | Redis job + GCP queue library, not a hand-rolled Firestore batch loop |
+| `conversation_search_index_jobs` | `database/conversation_search_index_jobs.py`, `utils/conversations/search_index_retry.py` | One row per conversation; precondition claim; exponential backoff to 1 h; unbounded attempts |
 
 Cloud Tasks (`sync-jobs`, `sync-backfill`, `audio-merge`, `account-deletion`,
 `conversation-finalization`) is a platform library, not a second Python queue
@@ -90,7 +90,7 @@ outside `FC-batch-fault-domain-head-of-line-poison`'s four sibling incidents.
 |---|---|---|
 | Notification settings sync (`NotificationSettingsSyncCoordinator`) | `Desktop/Sources/ProactiveAssistants/Services/NotificationSettingsSyncCoordinator.swift` | UserDefaults pending flag + revision; not a multi-row batch outbox. There is no `NotificationSettingsSyncQueue` type. |
 | Canonical capture outbox (`StagedTaskStorage` + `CandidateOutboxRetryPolicy`) | `Rewind/Core/StagedTaskStorage.swift`, `TaskExtraction/ScreenCandidateAdapter.swift` | App-local GRDB; already has poison-row policy. Substrate for this language would be a third implementation. |
-| Suggested / dashboard / JIT feedback outboxes | `SuggestedTasksStore.swift`, `DashboardIntelligenceStore.swift`, `JITTriggerFeedbackClient.swift` | UserDefaults JSON blobs, owner-scoped, UI attribution |
+| Suggested / dashboard outboxes | `SuggestedTasksStore.swift`, `DashboardIntelligenceStore.swift` | UserDefaults JSON blobs, owner-scoped, UI attribution |
 | Kernel journal / chat-first deferral drivers | `Chat/KernelJournalBackendSyncDriver.swift`, `Chat/ChatFirstDeferralOutboxDriver.swift` | Transport only; durable store is the agent SQLite outboxes above |
 | WAL cloud sync, screen activity, transcription retry, action-item unsynced | `WAL/WALService.swift`, `ScreenActivitySyncService.swift`, `TranscriptionRetryService.swift`, `Stores/TasksStore.swift` | Domain-specific file/GRDB pipelines, not ordered batch outboxes |
 | In-memory: `ChatMessageRatingQueue`, `DeviceCommandQueue` | Chat / Bluetooth | Not durable |
@@ -125,7 +125,12 @@ Remaining exceptions, called out because they must not change product semantics:
   `utils/durable_queue_policy.py`. Age is sampled store-wide on the periodic
   tick from `get_finalization_job_summary`. The existing
   `listen_finalization_oldest_nonterminal_age_seconds` covers only `queued` and
-  `leased` (system-owned work). User-reconnect waiting is reported separately by
+  `leased` (system-owned work), without missing-audio waits whose recheck is on
+  time; those have `listen_finalization_archive_waits` and
+  `listen_finalization_oldest_archive_wait_age_seconds`, watched by
+  `omi-finalization-archive-waits`. `omi_queue_oldest_ready_age_seconds` for
+  this queue is the same age, so `omi-queue-oldest-ready` leaves those waits out
+  too. User-reconnect waiting is reported separately by
   `listen_finalization_oldest_blocked_byok_age_seconds`, with no alert. BYOK
   expired ownership returns transactionally to `blocked_byok`; legacy recovery
   scans at most 50 rows per active status with rotating cursors and the existing
@@ -137,14 +142,22 @@ Remaining exceptions, called out because they must not change product semantics:
 - `frame_deletion_outbox` still retries storage deletes without a hard stop
   (user objects must keep converging). Drain is `drain_isolated`; failures
   record `last_error_text`.
+- `conversation_search_index_jobs` retries failed conversation search-index
+  writes without a hard stop: the index must keep converging on the stored
+  conversation. A tick starts only with the fleet's Redis slot, starts at most one
+  attempt a second and stops after three failures in a row. A document the
+  index refuses as malformed is counted (`retry_refused`) and its row is dropped. A row stays pending
+  (`retry_deferred`, not a failure) when the conversation changed during the attempt, or when it needs an
+  upsert while `TYPESENSE_CONVERSATION_INDEX_WRITES` is off; removals run either way. Go writes the
+  same row shape; its 60 s convergence target needs a faster tick than this one,
+  so `CONVERSATION_SEARCH_INDEX_INTENTS` stays unset. Kill switch:
+  `CONVERSATION_SEARCH_INDEX_RETRY_ENABLED`.
 - `task_recurrence_inbox` drain uses `drain_isolated`; receipts already adopt
   by identity. Retry stays pending rather than a new status enum.
 - Daily-summary hour groups are ephemeral (no durable row). One hour-group
   failure never aborts later hours; `send_daily_summary_notification` returns
   a typed non-success outcome when any hour rejects, including per-user send
   failures and an hour whose every timezone-chunk read failed.
-- Daily-sweep cleanup **and** the #12533 per-UID process loop drain through
-  `drain_sweep_uids` in `daily_memory_sweep_queue.py`.
 - Kernel SQLite outboxes publish oldest-ready age through
   `getJournalObservability`'s store-wide `MIN(created_at_ms)` union, not
   `omi_queue_*`.

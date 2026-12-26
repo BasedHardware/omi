@@ -111,6 +111,14 @@ void main() {
     });
   });
 
+  test('a cancelled job is its own status, not a pending one that offers Cancel again', () {
+    final job = ImportJobResponse.fromJson({'job_id': 'j1', 'status': 'cancelled'});
+
+    expect(job.status, ImportJobStatus.cancelled);
+    expect(job.isProcessing, isFalse);
+    expect(ImportJobResponse.fromJson({'job_id': 'j2', 'status': 'processing'}).isProcessing, isTrue);
+  });
+
   test('the transcript picker accepts exactly the formats the server imports', () {
     expect(transcriptImportExtensions, ['zip', 'srt', 'vtt', 'txt']);
   });

@@ -42,6 +42,7 @@ void main() {
   late List<String> spoken;
   var now = DateTime.utc(2026, 9, 26);
   var probed = false;
+  late List<String> sessionEvents;
 
   setUp(() async {
     AnalyticsManager.resetForTesting();
@@ -64,6 +65,7 @@ void main() {
     spoken = [];
     now = DateTime.utc(2026, 9, 26);
     probed = false;
+    sessionEvents = [];
   });
 
   tearDown(() {
@@ -78,6 +80,8 @@ void main() {
     Future<Duration> Function(ProgressiveTtsAudioSource source)? playStream,
     Future<void> Function()? stopPlayback,
     Duration? streamStallTimeout,
+    Future<void> Function()? initialize,
+    Future<VoicePlaybackOutputSnapshot> Function()? probe,
     VoicePlaybackOutputSnapshot output = const VoicePlaybackOutputSnapshot(
       headphonesConnected: true,
       checkFailed: false,
@@ -98,8 +102,13 @@ void main() {
       stopSpeak: () async {},
       probeOutput: () async {
         probed = true;
+        sessionEvents.add('probe');
+        if (probe != null) return probe();
         return output;
       },
+      initialize: initialize,
+      configureSession: () async => sessionEvents.add('configure'),
+      setSessionActive: (active) async => sessionEvents.add(active ? 'activate' : 'deactivate'),
       now: () => now,
       delay: (duration) {
         expect(duration, const Duration(milliseconds: 500));
@@ -143,6 +152,102 @@ void main() {
     await pumpEventQueue();
     await releaseDelays();
     await flush();
+  }
+
+  test('retired cleanup cannot stop a replacement response after a native stop settles', () async {
+    SharedPreferencesUtil().voiceResponseMode = 2;
+    final stopped = Completer<void>();
+    var holdStop = false;
+    var fallbackStops = 0;
+    service.debugHooks = VoicePlaybackDebugHooks(
+      probeOutput: () async => const VoicePlaybackOutputSnapshot(
+          headphonesConnected: true, checkFailed: false, route: VoiceReplyPlaybackOutputRoute.bluetooth),
+      stopPlayback: () => holdStop ? stopped.future : Future.value(),
+      stopSpeak: () async => fallbackStops++,
+    );
+    await service.beginResponse(messageId: 'old');
+    holdStop = true;
+    final cleanup = service.interruptResponse(messageId: 'old', source: VoiceReplyPlaybackInterruptSource.streamError);
+    await pumpEventQueue();
+    holdStop = false;
+    await service.beginResponse(messageId: 'replacement');
+    stopped.complete();
+    await cleanup;
+    expect(fallbackStops, 0, reason: 'old cleanup cannot stop fallback belonging to a newer response');
+  });
+
+  for (final skip in ['mode off', 'no headphones', 'revoked admission']) {
+    test('skipped $skip attempt must not abandon existing response cleanup', () async {
+      SharedPreferencesUtil().voiceResponseMode = 2;
+      final stopped = Completer<void>();
+      var holdStop = false;
+      var headphones = true;
+      var fallbackStops = 0;
+      service.debugHooks = VoicePlaybackDebugHooks(
+        probeOutput: () async => VoicePlaybackOutputSnapshot(
+            headphonesConnected: headphones, checkFailed: false, route: VoiceReplyPlaybackOutputRoute.bluetooth),
+        stopPlayback: () => holdStop ? stopped.future : Future<void>.value(),
+        stopSpeak: () async => fallbackStops++,
+      );
+      await service.beginResponse(messageId: 'old');
+      holdStop = true;
+      final cleanup =
+          service.interruptResponse(messageId: 'old', source: VoiceReplyPlaybackInterruptSource.streamError);
+      await pumpEventQueue();
+      holdStop = false;
+      if (skip == 'mode off') SharedPreferencesUtil().voiceResponseMode = 0;
+      if (skip == 'no headphones') {
+        SharedPreferencesUtil().voiceResponseMode = 1;
+        headphones = false;
+      }
+      await service.beginResponse(messageId: 'not-admitted', canBegin: () => skip != 'revoked admission');
+      stopped.complete();
+      await cleanup;
+      expect(fallbackStops, 1,
+          reason: 'A skipped attempt owns no playback; existing cleanup must still stop fallback and release audio');
+    });
+  }
+
+  for (final skip in ['mode off', 'no headphones', 'revoked admission']) {
+    test('skipped $skip attempt must let an admitted begin finish clearing prior audio', () async {
+      SharedPreferencesUtil().voiceResponseMode = 2;
+      final cancelEntered = Completer<void>();
+      final cancelDone = Completer<void>();
+      final response = Completer<TtsAudioStream?>();
+      var headphones = true;
+      var playerStops = 0;
+      service.debugHooks = VoicePlaybackDebugHooks(
+        probeOutput: () async => VoicePlaybackOutputSnapshot(
+            headphonesConnected: headphones, checkFailed: false, route: VoiceReplyPlaybackOutputRoute.bluetooth),
+        stopPlayback: () async => playerStops++,
+        synthesizeStream: ({required text, voiceId}) => TtsSynthesisRequest(
+          response: response.future,
+          cancel: () {
+            if (!cancelEntered.isCompleted) cancelEntered.complete();
+            return cancelDone.future;
+          },
+        ),
+      );
+      await service.beginResponse(messageId: 'old');
+      service.updateStreamingResponse(messageId: 'old', fullText: _firstSentence, isFinal: true);
+      await pumpEventQueue();
+      final preparing = service.beginResponse(messageId: 'preparing-replacement');
+      await cancelEntered.future;
+      if (skip == 'mode off') SharedPreferencesUtil().voiceResponseMode = 0;
+      if (skip == 'no headphones') {
+        SharedPreferencesUtil().voiceResponseMode = 1;
+        headphones = false;
+      }
+      await service.beginResponse(messageId: 'not-admitted', canBegin: () => skip != 'revoked admission');
+      cancelDone.complete();
+      await preparing;
+      try {
+        expect(playerStops, 2, reason: 'A skipped begin cannot abandon prior audio cleanup already in progress');
+      } finally {
+        response.complete(null);
+        await pumpEventQueue();
+      }
+    });
   }
 
   test('mode off emits skipped once and does not probe output', () async {
@@ -237,6 +342,94 @@ void main() {
     expect(playbackEvents().single['outcome'], 'skipped');
     expect(playbackEvents().single['skip_reason'], 'headphone_check_failed');
     expect(playbackEvents().single['output_route'], 'unknown');
+  });
+
+  test('configures and activates the playback session before probing, then deactivates on skip', () async {
+    SharedPreferencesUtil().voiceResponseMode = 1;
+    await install(
+      output: const VoicePlaybackOutputSnapshot(
+        headphonesConnected: false,
+        checkFailed: false,
+        route: VoiceReplyPlaybackOutputRoute.speaker,
+      ),
+      synthesize: (_, {voiceId}) async => _mp3,
+    );
+
+    await service.beginResponse(messageId: 'speaker-only');
+    await flush();
+
+    expect(sessionEvents, ['configure', 'activate', 'probe', 'deactivate']);
+    expect(service.isSpeaking, isFalse);
+    expect(playbackEvents().single['skip_reason'], 'no_headphones');
+  });
+
+  test('headphones found on the active playback route keep the session for playback', () async {
+    SharedPreferencesUtil().voiceResponseMode = 1;
+    await install(synthesize: (_, {voiceId}) async => _mp3);
+
+    await service.beginResponse(messageId: 'headphones');
+    service.updateStreamingResponse(messageId: 'headphones', fullText: _firstSentence, isFinal: true);
+    await finishPlayback();
+
+    expect(sessionEvents.take(3), ['configure', 'activate', 'probe']);
+    expect(plays, [_mp3]);
+    expect(playbackEvents().single['outcome'], 'played');
+  });
+
+  test('a superseding skip releases the session an older stuck probe activated', () async {
+    SharedPreferencesUtil().voiceResponseMode = 1;
+    final stuckProbe = Completer<VoicePlaybackOutputSnapshot>();
+    var probes = 0;
+    const speaker = VoicePlaybackOutputSnapshot(
+      headphonesConnected: false,
+      checkFailed: false,
+      route: VoiceReplyPlaybackOutputRoute.speaker,
+    );
+    await install(
+      synthesize: (_, {voiceId}) async => _mp3,
+      probe: () => ++probes == 1 ? stuckProbe.future : Future.value(speaker),
+    );
+
+    final stuck = service.beginResponse(messageId: 'stuck');
+    await pumpEventQueue();
+    await service.beginResponse(messageId: 'retry');
+
+    expect(sessionEvents, ['configure', 'activate', 'probe', 'configure', 'probe', 'deactivate']);
+
+    stuckProbe.complete(speaker);
+    await stuck;
+    await flush();
+
+    expect(sessionEvents.last, 'deactivate');
+    expect(sessionEvents.where((event) => event == 'activate'), hasLength(1));
+    expect(playbackEvents().single['skip_reason'], 'no_headphones');
+  });
+
+  test('concurrent callers share one initialization and wait for it', () async {
+    SharedPreferencesUtil().voiceResponseMode = 1;
+    final initGate = Completer<void>();
+    var initCalls = 0;
+    await install(
+      synthesize: (_, {voiceId}) async => _mp3,
+      initialize: () {
+        initCalls++;
+        return initGate.future;
+      },
+    );
+
+    final first = service.beginResponse(messageId: 'first');
+    final second = service.beginResponse(messageId: 'second');
+    await pumpEventQueue();
+
+    expect(initCalls, 1);
+    expect(sessionEvents, isEmpty);
+    expect(probed, isFalse);
+
+    initGate.complete();
+    await Future.wait([first, second]);
+
+    expect(initCalls, 1);
+    expect(sessionEvents, ['configure', 'activate', 'probe']);
   });
 
   test('played reports chunk counts, route, and latency to first play', () async {

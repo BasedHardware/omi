@@ -80,12 +80,14 @@ class _FeatureScreenState extends State<FeatureScreen> {
     return Scaffold(
       backgroundColor: OmiColors.surface0,
       body: SafeArea(
-        child: Column(
-          children: [
-            _buildHeader(),
-            Expanded(child: _buildContent()),
-            _buildFooter(),
-          ],
+        child: OmiReadableWidth(
+          child: Column(
+            children: [
+              _buildHeader(),
+              Expanded(child: _buildContent()),
+              _buildFooter(),
+            ],
+          ),
         ),
       ),
     );

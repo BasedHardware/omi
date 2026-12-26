@@ -1,9 +1,16 @@
+import asyncio
 import copy
 import hashlib
 import json
+import os
+import sys
+from collections import OrderedDict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from functools import wraps
-from typing import Any, Callable, Dict, List, Optional, TypedDict, cast
+from threading import RLock
+from typing import Any, Callable, Dict, Iterator, List, Optional, TypedDict, cast
 from database.dream_dirty import after_write
 
 try:
@@ -18,8 +25,12 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from google.cloud.firestore_v1 import transactional  # type: ignore[reportUnknownVariableType]  # firestore transactional decorator is untyped
 
-from config.memory_confidence import SOURCE_SIGNAL_CAPTURE_PRIORS
-from database import memory_ledger
+from utils.memory.index_window_cursor import BookmarkDict, decode_cursor, query_scope
+from utils.observability.fallback import record_fallback
+
+from config import firestore_read_levers
+from database import memory_ledger, memory_source_index
+from database.released_memory_projection import projected_stream_list
 from database.firestore_index_registry import (
     CANONICAL_MEMORIES_CAPTURED_RANGE_QUERY,
     MEMORIES_CREATED_RANGE_QUERY,
@@ -27,12 +38,32 @@ from database.firestore_index_registry import (
     UNIVERSAL_HISTORICAL_UPDATED_LIST_SCAN_QUERY,
 )
 from database.memory_collections import MemoryCollections
-from database.legal_holds import external_write_fence
+from database.memory_list_index import (
+    MemoryListIndexState,
+    memory_passes_list_visibility as _memory_passes_list_visibility,
+    merge_memory_list_index_docs,
+)
+from database.legal_holds import (
+    assert_destructive_operation_transaction,
+    assert_legal_hold_inactive_transaction,
+    assert_no_destructive_operation_transaction,
+    current_destructive_operation_token,
+    destructive_gate_active,
+    external_write_fence,
+)
 from database import short_term_memories as short_term_db
 from ._client import get_firestore_client
 from models.memories import confidence_fields_for_evidence, merge_evidence_sets
+from models.pre_pairing_quarantine import PAIRING_READ_FIELDS, is_pre_pairing_quarantined
 from utils import encryption
-from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_get_all, budgeted_stream_list
+from utils.metrics import MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL
+from utils.other.list_budget import (
+    ListReadBudget,
+    ListReadBudgetExhausted,
+    budgeted_document_get,
+    budgeted_get_all,
+    budgeted_stream_list,
+)
 from utils.other.portability_read import current_portability_read, verified_encrypted_read
 from .helpers import set_data_protection_level, prepare_for_write, prepare_for_read
 import logging
@@ -43,6 +74,183 @@ logger = logging.getLogger(__name__)
 
 memories_collection = 'memories'
 users_collection = 'users'
+
+
+def _historical_scan_memo_cap(name: str, default: int) -> int:
+    try:
+        return max(0, int(os.environ.get(name, str(default))))
+    except ValueError:
+        return default
+
+
+def _historical_scan_memo_bytes(value: Any) -> int:
+    """Recursively size retained Firestore payload containers, counting shared objects once."""
+    seen: set[int] = set()
+
+    def size(item: Any) -> int:
+        if id(item) in seen:
+            return 0
+        seen.add(id(item))
+        total = sys.getsizeof(item)
+        if isinstance(item, dict):
+            total += sum(size(key) + size(child) for key, child in item.items())
+        elif isinstance(item, (list, tuple)):
+            total += sum(size(child) for child in item)
+        return total
+
+    return size(value)
+
+
+def _historical_scan_task() -> Any:
+    try:
+        return asyncio.current_task()
+    except RuntimeError:  # Blocking executor threads have no event loop.
+        return None
+
+
+class _HistoricalScanMemo:
+    def __init__(self, uid: str) -> None:
+        self.uid = uid
+        self.owner_task = _historical_scan_task()
+        self.entries: OrderedDict[tuple[Any, ...], tuple[Any, Any, Any, Any, int]] = OrderedDict()
+        self.max_entries = _historical_scan_memo_cap('FIRESTORE_HISTORICAL_SCAN_MEMO_MAX_ENTRIES', 64)
+        self.max_bytes = _historical_scan_memo_cap('FIRESTORE_HISTORICAL_SCAN_MEMO_MAX_BYTES', 8 * 1024 * 1024)
+        self.payload_bytes = 0
+        self.generation = 0
+        self.writers = 0
+        self.closed = False
+        self.lock = RLock()
+
+    def clear(self) -> None:
+        # Called under lock, including on entry/exit of each writer. Generations
+        # prevent an in-flight pre-write scan from repopulating after a fence.
+        self.entries.clear()
+        self.payload_bytes = 0
+        self.generation += 1
+
+
+_historical_scan_memo: ContextVar[Optional[_HistoricalScanMemo]] = ContextVar('historical_scan_memo', default=None)
+
+
+@contextmanager
+def historical_scan_memo_scope(uid: str) -> Iterator[None]:
+    """Wrap exactly one sync-task attempt; never initialize implicitly on a read.
+
+    Explicitly copied executor contexts may participate in this attempt. A
+    different asyncio task cannot reuse the owner's entries, and a context
+    retained after scope exit sees a closed memo. Each retry needs a fresh scope.
+    No scope (or lever off) preserves the original Firestore path.
+    """
+    if not firestore_read_levers.lever_enabled('historical_scan_memo', uid):
+        yield
+        return
+    previous = _historical_scan_memo.get()
+    if previous is not None:
+        with previous.lock:
+            previous.clear()
+    memo = _HistoricalScanMemo(uid)
+    token = _historical_scan_memo.set(memo)
+    try:
+        yield
+    finally:
+        with memo.lock:
+            memo.closed = True
+            memo.clear()
+        _historical_scan_memo.reset(token)
+        if previous is not None:
+            # Nested scopes must not restore pages from before their writes.
+            with previous.lock:
+                previous.clear()
+
+
+@contextmanager
+def historical_scan_memo_suspended() -> Iterator[None]:
+    """Read fresh pages: a scan that builds the source index must postdate its epoch read.
+
+    Reads only. A write inside this block would not fence the outer memo.
+    """
+    token = _historical_scan_memo.set(None)
+    try:
+        yield
+    finally:
+        _historical_scan_memo.reset(token)
+
+
+def _active_historical_scan_memo(uid: str) -> Optional[_HistoricalScanMemo]:
+    memo = _historical_scan_memo.get()
+    if memo is None or memo.closed or memo.uid != uid:
+        return None
+    task = _historical_scan_task()
+    if task is not None and task is not memo.owner_task:
+        return None
+    return memo
+
+
+def _historical_scan_write(function: Callable[..., Any]) -> Callable[..., Any]:
+    """Fence the complete synchronous write, including transaction callbacks/retries.
+
+    Also invalidates the owner's historical source index around the write. Use
+    ``_historical_scan_write_without_new_sources`` only for a write that can
+    never add a conversation reference, make a hidden row live again, or move
+    a row that stays live in the scan's ``updated_at``/``created_at`` order.
+    """
+    memo_fenced = _historical_scan_write_without_new_sources(function)
+
+    @wraps(function)
+    def wrapped(uid: str, *args: Any, **kwargs: Any) -> Any:
+        with memory_source_index.fence(uid, kwargs.get('firestore_client')):
+            return memo_fenced(uid, *args, **kwargs)
+
+    return wrapped
+
+
+def _historical_scan_write_without_new_sources(function: Callable[..., Any]) -> Callable[..., Any]:
+    """Memo fence only: deletes, invalidation, unlocks, re-encryption and flags.
+
+    These shrink (or keep) the set of conversation ids live historical rows
+    name and leave every still-live row's timestamps alone, so a concurrent
+    scan cannot miss a row and a stored index stays a valid superset.
+    """
+
+    @wraps(function)
+    def wrapped(uid: str, *args: Any, **kwargs: Any) -> Any:
+        # Invalidate even if rollout changed to OFF after this scope was opened.
+        memo = _historical_scan_memo.get()
+        if memo is None or memo.closed or memo.uid != uid:
+            return function(uid, *args, **kwargs)
+        with _historical_scan_mutation(memo):
+            return function(uid, *args, **kwargs)
+
+    return wrapped
+
+
+def _historical_scan_transaction_write(function: Callable[..., Any]) -> Callable[..., Any]:
+    """Wrap outside @transactional so the fence covers commit and retries too."""
+
+    @wraps(function)
+    def wrapped(transaction: Any, uid: str, *args: Any, **kwargs: Any) -> Any:
+        client = kwargs.get('firestore_client') or getattr(transaction, '_client', None)
+        with memory_source_index.fence(uid, client):
+            memo = _historical_scan_memo.get()
+            if memo is None or memo.closed or memo.uid != uid:
+                return function(transaction, uid, *args, **kwargs)
+            with _historical_scan_mutation(memo):
+                return function(transaction, uid, *args, **kwargs)
+
+    return wrapped
+
+
+@contextmanager
+def _historical_scan_mutation(memo: _HistoricalScanMemo) -> Iterator[None]:
+    with memo.lock:
+        memo.clear()
+        memo.writers += 1
+    try:
+        yield
+    finally:
+        with memo.lock:
+            memo.clear()
+            memo.writers -= 1
 
 
 def _account_write_gated(function: Callable[..., Any]) -> Callable[..., Any]:
@@ -58,7 +266,12 @@ def _destination_account_write_gated(function: Callable[..., Any]) -> Callable[.
     @wraps(function)
     def wrapped(prev_uid: str, new_uid: str, *args: Any, **kwargs: Any) -> Any:
         with external_write_fence(new_uid, firestore_client=kwargs.get("firestore_client")):
-            return function(prev_uid, new_uid, *args, **kwargs)
+            with memory_source_index.fence(new_uid, kwargs.get("firestore_client")):
+                memo = _historical_scan_memo.get()
+                if memo is None or memo.closed or memo.uid != new_uid:
+                    return function(prev_uid, new_uid, *args, **kwargs)
+                with _historical_scan_mutation(memo):
+                    return function(prev_uid, new_uid, *args, **kwargs)
 
     return wrapped
 
@@ -129,6 +342,7 @@ def _get_db(firestore_client: Any = None) -> Any:
     return firestore_client if firestore_client is not None else get_firestore_client()
 
 
+@_historical_scan_write_without_new_sources  # only caller sets kg_extracted, never a source
 def _update_memory_if_exists(
     uid: str,
     memory_id: str,
@@ -229,6 +443,10 @@ _MEMORY_LIST_INDEX_FIELDS = (
     'invalid_at',
     'visibility',
     'capture_device_ids',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'hidden',
+    'suppressed',
 )
 _MEMORY_LIST_CANDIDATE_WINDOW_MAX = 5000
 # Cap for the scoring_desc visible-page scan. Covers skip+page plus slack for
@@ -244,48 +462,47 @@ _MEMORY_LIST_CANDIDATE_WINDOW_MAX = 5000
 _MEMORY_SCORING_VISIBLE_PAGE_SCAN_SLACK = 2000
 
 
-def _memory_passes_list_visibility(memory: Dict[str, Any], *, include_invalidated: bool) -> bool:
-    """Return whether a historical memory row should appear in list/read results.
-
-    Product rule: exclude user-rejected rows (``user_review is False``) and, unless
-    ``include_invalidated``, exclude superseded/retracted rows (``invalid_at`` set).
-
-    This cannot be expressed as a Firestore ``where`` without changing results for
-    legacy documents: inequality / ``not-in`` / ``!=`` exclude docs missing the
-    field, while ``== None`` only matches an explicit null — not a missing field.
-    Missing ``user_review`` and missing ``invalid_at`` both mean "still visible"
-    (see #4498). Closest safe query: omit those predicates and filter here.
-    """
-    return memory.get('user_review') is not False and (include_invalidated or memory.get('invalid_at') is None)
-
-
-def _memory_list_sort_key(memory: Dict[str, Any]) -> tuple[float, str]:
-    value = memory.get('updated_at') or memory.get('created_at')
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
-        except ValueError:
-            value = None
-    if not isinstance(value, datetime):
-        timestamp = float('-inf')
-    else:
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        timestamp = value.timestamp()
-    return (-timestamp, str(memory.get('id') or ''))
-
-
 def _stream_memory_list_index_window(
     memories_ref: Any,
     order_field: str,
     candidate_limit: int,
     *,
     budget: Optional[ListReadBudget] = None,
+    cursor_snapshot: Any = None,
+    uid: Optional[str] = None,
+    cursor: Optional[str] = None,
+    full_documents: bool = False,
 ) -> List[Any]:
+    if uid is not None and cursor is not None and firestore_read_levers.lever_enabled("memory_list_index_window", uid):
+        try:
+            position = decode_cursor(cursor, query_scope({"uid": uid, "order": order_field})) if cursor else None
+        except ValueError:
+            record_fallback(
+                component='firestore_read',
+                from_mode='cursor_page',
+                to_mode='offset_read',
+                reason='other',
+                outcome='degraded',
+                log=logger,
+            )
+        else:
+            query = memories_ref if full_documents else memories_ref.select(list(_MEMORY_LIST_INDEX_FIELDS))
+            query = query.order_by(order_field, direction=firestore.Query.DESCENDING).order_by("__name__")
+            if position is not None:
+                stamp, memory_id = position
+                query = query.start_after(
+                    BookmarkDict({order_field: stamp, "__name__": memories_ref.document(memory_id)})
+                )
+            # The route clamps its requested page to 1..500. No offset or hidden-row slack.
+            return projected_stream_list(
+                query.limit(max(1, min(int(candidate_limit), 500))), budget, surface='list_window'
+            )
     query = memories_ref.select(list(_MEMORY_LIST_INDEX_FIELDS)).order_by(
         order_field, direction=firestore.Query.DESCENDING
     )
-    return budgeted_stream_list(query.limit(candidate_limit), budget)
+    if cursor_snapshot is not None:
+        query = query.start_after(cursor_snapshot)
+    return projected_stream_list(query.limit(candidate_limit), budget, surface='list_window')
 
 
 def _merge_memory_list_index_docs(
@@ -293,21 +510,10 @@ def _merge_memory_list_index_docs(
     *,
     include_invalidated: bool,
 ) -> List[Dict[str, Any]]:
-    by_id: Dict[str, Dict[str, Any]] = {}
-    for doc in candidate_docs:
-        payload = _typed_doc(doc)
-        doc_id = getattr(doc, 'id', None) or payload.get('id')
-        if not isinstance(doc_id, str) or not doc_id:
-            continue
-        payload.setdefault('id', doc_id)
-        by_id.setdefault(doc_id, payload)
-    return sorted(
-        (
-            memory
-            for memory in by_id.values()
-            if _memory_passes_list_visibility(memory, include_invalidated=include_invalidated)
-        ),
-        key=_memory_list_sort_key,
+    return merge_memory_list_index_docs(
+        candidate_docs,
+        include_invalidated=include_invalidated,
+        typed_doc=_typed_doc,
     )
 
 
@@ -322,16 +528,24 @@ def list_memory_updated_or_created_index(
     *,
     firestore_client: Any = None,
     budget: Optional[ListReadBudget] = None,
+    index_state: Optional[MemoryListIndexState] = None,
 ) -> List[Dict[str, Any]]:
     """Newest-first historical index rows without content or decrypt.
 
     Streams two candidate windows of ``min(limit+offset, 5000)`` metadata
     documents (``updated_at`` DESC and ``created_at`` DESC), merges them, and
-    returns the requested slice. Callers hydrate only the page they will emit.
+    returns the requested slice. A window that hidden rows leave short of
+    ``limit+offset`` visible rows grows to double size via snapshot seeks, by at most the
+    scoring scan's flat slack beyond the rows the page needs.
+    Callers hydrate only the page they will emit.
     With a ``budget`` both windows charge their fetched rows and each stream
     gets the budget's per-RPC timeout (#11831).
     """
     database = _get_db(firestore_client)
+    if index_state is not None:
+        if index_state.uid != uid or (index_state.client is not None and index_state.client is not database):
+            raise ValueError("Memory list index state cannot cross users or clients")
+        index_state.client = database
     memories_ref = database.collection(users_collection).document(uid).collection(memories_collection)
     if categories:
         memories_ref = memories_ref.where(filter=FieldFilter('category', 'in', categories))
@@ -340,10 +554,96 @@ def list_memory_updated_or_created_index(
     if end_date:
         memories_ref = memories_ref.where(filter=FieldFilter('created_at', '<=', end_date))
     candidate_limit = max(1, min(int(limit) + max(int(offset), 0), _MEMORY_LIST_CANDIDATE_WINDOW_MAX))
-    candidate_docs = _stream_memory_list_index_window(memories_ref, 'updated_at', candidate_limit, budget=budget)
-    candidate_docs.extend(_stream_memory_list_index_window(memories_ref, 'created_at', candidate_limit, budget=budget))
+    window_cap = candidate_limit + _MEMORY_SCORING_VISIBLE_PAGE_SCAN_SLACK
+    candidate_docs: List[Any] = []
+    for order_field in ('updated_at', 'created_at'):
+        # Hidden rows (user-rejected, invalidated) take window slots. A window short of
+        # visible rows returns a short page that callers read as end-of-data, so grow it
+        # until it holds the page, its order is exhausted, or it spends the flat slack.
+        window_limit = candidate_limit
+        window_docs: List[Any] = []
+        # Date inequalities can normalize additional SDK order fields for a
+        # snapshot cursor. Preserve the released prefix query for those callers.
+        incremental = (
+            start_date is None
+            and end_date is None
+            and os.getenv('OMI_MEMORY_INCREMENTAL_INDEX_WINDOWS_ENABLED', '').strip().lower() != 'false'
+        )
+        while True:
+            if incremental and index_state is not None and not categories:
+                retained = index_state.windows.setdefault(order_field, [])
+                if len(retained) < window_limit and order_field not in index_state.exhausted:
+                    batch_limit = window_limit - len(retained)
+                    batch = _stream_memory_list_index_window(
+                        memories_ref,
+                        order_field,
+                        batch_limit,
+                        budget=budget,
+                        cursor_snapshot=retained[-1] if retained else None,
+                    )
+                    retained.extend(batch)
+                    if len(batch) < batch_limit:
+                        index_state.exhausted.add(order_field)
+                # Preserve this round's exact prefix even when a previous
+                # hidden-row expansion retained more metadata.
+                window_docs = retained[:window_limit]
+                exhausted = len(window_docs) < window_limit
+            elif incremental:
+                # Retain each fetched prefix and seek after its last snapshot.
+                # Projection contains both ordering fields; snapshots also carry
+                # the implicit document-name tiebreaker used by Firestore.
+                batch_limit = window_limit - len(window_docs)
+                batch = _stream_memory_list_index_window(
+                    memories_ref,
+                    order_field,
+                    batch_limit,
+                    budget=budget,
+                    cursor_snapshot=window_docs[-1] if window_docs else None,
+                )
+                window_docs.extend(batch)
+                exhausted = len(batch) < batch_limit
+            else:
+                window_docs = _stream_memory_list_index_window(memories_ref, order_field, window_limit, budget=budget)
+                exhausted = len(window_docs) < window_limit
+            visible = sum(
+                1
+                for doc in window_docs
+                if _memory_passes_list_visibility(_typed_doc(doc), include_invalidated=include_invalidated)
+            )
+            if visible >= candidate_limit or exhausted or window_limit >= window_cap:
+                break
+            window_limit = min(window_limit * 2, window_cap)
+        candidate_docs.extend(window_docs)
     memories = _merge_memory_list_index_docs(candidate_docs, include_invalidated=include_invalidated)
     return memories[max(0, int(offset)) : max(0, int(offset)) + max(1, int(limit))]
+
+
+def scan_memory_list_index_window(
+    uid: str,
+    *,
+    order_field: str,
+    limit: int,
+    cursor: Optional[str] = None,
+    firestore_client: Any = None,
+    budget: Optional[ListReadBudget] = None,
+) -> tuple[list[dict[str, Any]], list[tuple[datetime, str]], bool]:
+    """Public storage seam for one raw cursor window, preserving exact timestamps."""
+    bounded_limit = max(1, min(int(limit), 500))
+    database = _get_db(firestore_client)
+    collection = database.collection(users_collection).document(uid).collection(memories_collection)
+    docs = _stream_memory_list_index_window(
+        collection, order_field, bounded_limit, uid=uid, cursor=cursor, full_documents=True, budget=budget
+    )
+    payloads = []
+    positions = []
+    for doc in docs:
+        raw = _typed_doc(doc)
+        raw['id'] = doc.id
+        payloads.append(raw)
+        order_raw = raw.get(order_field)
+        order_time = order_raw if isinstance(order_raw, datetime) else datetime.fromtimestamp(0, tz=timezone.utc)
+        positions.append((order_time, doc.id))
+    return payloads, positions, len(docs) < bounded_limit
 
 
 def _fetch_memory_docs_by_ids(
@@ -615,6 +915,26 @@ def _historical_scan_page(
     are charged (#11831).
     """
     database = _get_db(firestore_client)
+    memo = None
+    memo_key: tuple[Any, ...] = ()
+    generation = -1
+    if firestore_read_levers.lever_enabled('historical_scan_memo', uid):
+        memo = _active_historical_scan_memo(uid)
+    if memo is not None:
+        # Retain the identity-bearing objects with each entry to prevent id reuse.
+        # Budget identity is deliberately conservative: separate budgets/modes
+        # never share pages, even when their initial allowances happen to match.
+        memo_key = (uid, order_field, id(query_spec), start_after, limit, id(database), id(budget))
+        with memo.lock:
+            generation = memo.generation
+            cached = memo.entries.get(memo_key) if not memo.writers else None
+            if cached is not None:
+                if budget is not None:
+                    budget.check()
+                    budget.rpc_timeout()
+                # Consumers mutate historical payloads during adaptation. Keep
+                # a private snapshot; a hit performs no RPC or budget charge.
+                return copy.deepcopy(cached[3])
     memories_ref = database.collection(users_collection).document(uid).collection(memories_collection)
     bounded_limit = max(1, min(int(limit or 100), _HISTORICAL_SCAN_PAGE_MAX))
     query = query_spec.build(memories_ref, {}, field_filter_factory=FieldFilter)
@@ -629,7 +949,7 @@ def _historical_scan_page(
                 '__name__': memories_ref.document(cursor_memory_id),
             }
         )
-    snapshots = budgeted_stream_list(query.limit(bounded_limit), budget)
+    snapshots = projected_stream_list(query.limit(bounded_limit), budget, surface='historical_scan')
     payloads: list[dict[str, Any]] = []
     cursors: list[HistoricalScanCursor] = []
     for snapshot in snapshots:
@@ -646,6 +966,29 @@ def _historical_scan_page(
         payloads.append(payload)
         cursors.append((order_time, doc_id))
     exhausted = len(snapshots) < bounded_limit
+    if memo is not None:
+        # Size the retained snapshot itself: deepcopy can change container
+        # capacity, and callers own (and may mutate) the original payloads.
+        result = copy.deepcopy((payloads, cursors, exhausted))
+        payload_bytes = _historical_scan_memo_bytes(result)
+        with memo.lock:
+            if (
+                not memo.closed
+                and not memo.writers
+                and generation == memo.generation
+                and memo.max_entries > 0
+                and payload_bytes <= memo.max_bytes
+            ):
+                old = memo.entries.pop(memo_key, None)
+                if old is not None:
+                    memo.payload_bytes -= old[4]
+                while memo.entries and (
+                    len(memo.entries) >= memo.max_entries or memo.payload_bytes + payload_bytes > memo.max_bytes
+                ):
+                    _, evicted = memo.entries.popitem(last=False)
+                    memo.payload_bytes -= evicted[4]
+                memo.entries[memo_key] = (query_spec, database, budget, result, payload_bytes)
+                memo.payload_bytes += payload_bytes
     return payloads, cursors, exhausted
 
 
@@ -729,6 +1072,7 @@ def get_non_filtered_memories(
 @set_data_protection_level(data_arg_name='data')
 @prepare_for_write(data_arg_name='data', prepare_func=_prepare_data_for_write)
 @after_write('memories')
+@_historical_scan_write
 def create_memory(uid: str, data: Dict[str, Any], *, firestore_client: Any = None) -> Dict[str, Any]:
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
@@ -757,6 +1101,7 @@ def create_memory(uid: str, data: Dict[str, Any], *, firestore_client: Any = Non
 @set_data_protection_level(data_arg_name='data')
 @prepare_for_write(data_arg_name='data', prepare_func=_prepare_data_for_write)
 @after_write('memories')
+@_historical_scan_write
 def save_memories(uid: str, data: List[Dict[str, Any]], *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
     if not data:
         return
@@ -797,6 +1142,7 @@ def save_memories(uid: str, data: List[Dict[str, Any]], *, firestore_client: Any
     )
 
 
+@_historical_scan_transaction_write
 @transactional
 def _set_memory_transaction(  # type: ignore[reportUnusedFunction]  # reserved: pre-ledger transactional write path
     transaction: Any, uid: str, memory_ref: Any, memory: Dict[str, Any]
@@ -806,6 +1152,7 @@ def _set_memory_transaction(  # type: ignore[reportUnusedFunction]  # reserved: 
     transaction.set(memory_ref, _merge_memory_for_write(uid, existing_data, memory))
 
 
+@_historical_scan_transaction_write
 @transactional
 def _set_memories_transaction(  # type: ignore[reportUnusedFunction]  # reserved: pre-ledger transactional write path
     transaction: Any, uid: str, refs_and_data: List[tuple[Any, Dict[str, Any]]]
@@ -865,6 +1212,7 @@ def _merge_evidence(  # type: ignore[reportUnusedFunction]  # reserved: thin ali
     return merge_evidence_sets(existing, incoming)
 
 
+@_historical_scan_write_without_new_sources
 def delete_memories(uid: str, *, firestore_client: Any = None) -> None:
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
@@ -886,15 +1234,46 @@ def delete_memories(uid: str, *, firestore_client: Any = None) -> None:
 
 
 @prepare_for_read(decrypt_func=cast(_DecryptFunc, _prepare_memory_for_read))
-def get_memory(uid: str, memory_id: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
+def get_memory(
+    uid: str, memory_id: str, *, firestore_client: Any = None, budget: Optional[ListReadBudget] = None
+) -> Optional[Dict[str, Any]]:
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
     memories_ref = user_ref.collection(memories_collection)
     memory_ref = memories_ref.document(memory_id)
-    snapshot = memory_ref.get()
+    snapshot = budgeted_document_get(memory_ref, budget)
     raw: object = snapshot.to_dict()
     memory_data: Optional[Dict[str, Any]] = cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
+    if memory_data is not None and (
+        is_pre_pairing_quarantined(memory_data)
+        or memory_data.get('hidden') is True
+        or memory_data.get('suppressed') is True
+    ):
+        return None
     return memory_data
+
+
+def _is_hidden_memory_dict(memory_data: Optional[Dict[str, Any]]) -> bool:
+    if not isinstance(memory_data, dict):
+        return False
+    return (
+        is_pre_pairing_quarantined(memory_data)
+        or memory_data.get('hidden') is True
+        or memory_data.get('suppressed') is True
+    )
+
+
+HISTORICAL_SEARCH_WINDOW = 32
+
+
+@prepare_for_read(decrypt_func=cast(_DecryptFunc, _prepare_memory_for_read))
+def recent_search_memories(uid: str, *, budget: Optional[ListReadBudget], firestore_client: Any = None) -> list[dict]:
+    collection = _get_db(firestore_client).collection(users_collection).document(uid).collection(memories_collection)
+    query = collection.order_by('created_at', direction=firestore.Query.DESCENDING).limit(HISTORICAL_SEARCH_WINDOW)
+    rows = budgeted_stream_list(query, budget)
+    if not rows and budget is not None and not budget.strict_documents:
+        budget.charge(1)
+    return [{**payload, 'id': row.id} for row in rows if not _is_hidden_memory_dict((payload := _typed_doc(row)))]
 
 
 def get_memories_by_ids(
@@ -921,8 +1300,11 @@ def get_memories_by_ids(
         memories: List[Dict[str, Any]] = []
         for doc in docs:
             if doc.exists:
-                memory_data = _prepare_memory_for_read(_typed_doc(doc), uid)
-                if memory_data:
+                raw_doc = _typed_doc(doc)
+                if _is_hidden_memory_dict(raw_doc):
+                    continue
+                memory_data = _prepare_memory_for_read(raw_doc, uid)
+                if memory_data and not _is_hidden_memory_dict(memory_data):
                     memories.append(memory_data)
         return memories
 
@@ -939,6 +1321,7 @@ def get_memories_by_ids(
     return _memories_from_docs(docs)
 
 
+@_historical_scan_write
 def review_memory(uid: str, memory_id: str, value: bool, *, firestore_client: Any = None) -> None:
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
@@ -951,6 +1334,7 @@ def set_memory_kg_extracted(uid: str, memory_id: str, *, firestore_client: Any =
     _update_memory_if_exists(uid, memory_id, {'kg_extracted': True}, 'kg_extracted', firestore_client=firestore_client)
 
 
+@_historical_scan_write
 def change_memory_visibility(uid: str, memory_id: str, value: str, *, firestore_client: Any = None) -> None:
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
@@ -960,6 +1344,7 @@ def change_memory_visibility(uid: str, memory_id: str, value: str, *, firestore_
 
 
 @after_write('memories')
+@_historical_scan_write
 def update_memory_fields(uid: str, memory_id: str, data: Dict[str, Any], *, firestore_client: Any = None) -> None:
     """Updates specified fields for a memory and sets the updated_at timestamp."""
     if not data:
@@ -975,6 +1360,7 @@ def update_memory_fields(uid: str, memory_id: str, data: Dict[str, Any], *, fire
     memory_ref.update(update_payload)
 
 
+@_historical_scan_write
 def add_evidence(uid: str, memory_id: str, evidence: Dict[str, Any], *, firestore_client: Any = None) -> None:
     """Append one provenance Evidence row to a memory if it is not already present."""
     database = _get_db(firestore_client)
@@ -1002,12 +1388,83 @@ def add_evidence(uid: str, memory_id: str, evidence: Dict[str, Any], *, firestor
     memory_ref.update(update_payload)
 
 
+# What extraction derived from the conversation's own words. An edit changes only ``content``.
+_EXTRACTED_FIELDS: Dict[str, Any] = {
+    'headline': None,
+    'predicate': None,
+    'arguments': {},
+    'qualifiers': {},
+    'object_entity_ids': [],
+    'capture_context': None,
+    'uncertainty_reasons': [],
+    'kg_extracted': False,
+}
+
+
+# The device that recorded the conversation, once no other conversation backs the row.
+_DEVICE_FIELDS: Dict[str, Any] = {'capture_device_ids': [], 'primary_capture_device': None}
+
+
+@after_write('memories')
+@_historical_scan_write
+def detach_conversation(
+    uid: str, memory_id: str, conversation_id: str, *, gate_token: Optional[str], firestore_client: Any = None
+) -> None:
+    """Unlink a row the person wrote or edited from a conversation that is being deleted."""
+    database = _get_db(firestore_client)
+    memory_ref = database.collection(users_collection).document(uid).collection(memories_collection).document(memory_id)
+    if _detach_conversation_transaction(database.transaction(), database, memory_ref, uid, conversation_id, gate_token):
+        MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL.inc()
+
+
+@transactional
+def _detach_conversation_transaction(
+    transaction: Any, database: Any, memory_ref: Any, uid: str, conversation_id: str, gate_token: Optional[str]
+) -> bool:
+    if gate_token is None:
+        assert_legal_hold_inactive_transaction(transaction, database, uid=uid)
+        assert_no_destructive_operation_transaction(transaction, database, uid=uid)
+    else:
+        assert_destructive_operation_transaction(
+            transaction, database, uid=uid, kind='explicit_memory_deletion', token=gate_token
+        )
+    doc_snapshot = memory_ref.get(transaction=transaction)
+    if not doc_snapshot.exists:
+        return False
+    stored = _prepare_memory_for_read(_typed_doc(doc_snapshot), uid) or {}
+    original = cast(List[Any], stored.get('evidence') or [])
+    evidence = [
+        entry
+        for entry in original
+        if not isinstance(entry, dict)
+        or conversation_id
+        not in (cast(Dict[str, Any], entry).get('source_id'), cast(Dict[str, Any], entry).get('conversation_id'))
+    ]
+    if len(evidence) == len(original) and conversation_id not in (
+        stored.get('conversation_id'),
+        stored.get('memory_id'),
+    ):
+        return False
+    erased = _EXTRACTED_FIELDS if evidence else {**_EXTRACTED_FIELDS, **_DEVICE_FIELDS}
+    update_payload: Dict[str, Any] = {
+        **{field: empty for field, empty in erased.items() if field in stored},
+        **{field: None for field in ('conversation_id', 'memory_id') if stored.get(field) == conversation_id},
+        'evidence': evidence,
+        'updated_at': datetime.now(timezone.utc),
+    }
+    if stored.get('data_protection_level') == 'enhanced':
+        update_payload = _encrypt_memory_data(update_payload, uid)
+    transaction.update(memory_ref, update_payload)
+    return True
+
+
 def recompute_evidence(uid: str, memory_id: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]:
     """Placeholder hook for later veracity/tombstone recomputation tickets."""
     memory = get_memory(uid, memory_id, firestore_client=firestore_client)
     return (memory or {}).get('evidence', [])
 
 
+@_historical_scan_write
 def edit_memory(uid: str, memory_id: str, value: str, *, firestore_client: Any = None) -> Optional[Dict[str, Any]]:
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
@@ -1045,172 +1502,28 @@ def edit_memory(uid: str, memory_id: str, value: str, *, firestore_client: Any =
     )
 
 
-def refine_memory(
-    uid: str, memory_id: str, arg_changes: Dict[str, Any], *, firestore_client: Any = None
-) -> Optional[Dict[str, Any]]:
-    database = _get_db(firestore_client)
-    user_ref = database.collection(users_collection).document(uid)
-    memories_ref = user_ref.collection(memories_collection)
-    memory_ref = memories_ref.document(memory_id)
-    update_time = datetime.now(timezone.utc)
-
-    def write_projection(transaction: Any) -> None:
-        snapshot = memory_ref.get(transaction=transaction)
-        if not snapshot.exists:
-            return
-        update_payload = projection_update_for_refine(_typed_doc(snapshot) or {}, arg_changes, update_time)
-        transaction.update(memory_ref, update_payload)
-
-    return memory_ledger.append_commit(
-        uid,
-        None,
-        [memory_ledger.refine_fact(memory_id, arg_changes)],
-        commit_time=update_time,
-        projection_writer=write_projection,
-        use_current_head=True,
-    )
-
-
-@set_data_protection_level(data_arg_name='new_memory')
-@prepare_for_write(data_arg_name='new_memory', prepare_func=_prepare_data_for_write)
-def merge_contradict_memory(
-    uid: str,
-    new_memory: Dict[str, Any],
-    superseded_ids: List[str],
-    valid_interval: Optional[Dict[str, Any]] = None,
-    *,
-    firestore_client: Any = None,
-) -> Dict[str, Any]:
-    database = _get_db(firestore_client)
-    user_ref = database.collection(users_collection).document(uid)
-    memories_ref = user_ref.collection(memories_collection)
-    new_ref = memories_ref.document(new_memory['id'])
-    superseded_refs = [memories_ref.document(memory_id) for memory_id in superseded_ids]
-    update_time = datetime.now(timezone.utc)
-    valid_interval = valid_interval or {}
-    invalid_at = valid_interval.get('valid_to') or update_time
-
-    def build_commit(transaction: Any) -> Dict[str, Any]:
-        new_snapshot = new_ref.get(transaction=transaction)
-        existing_new: Optional[Dict[str, Any]] = _typed_doc(new_snapshot) if new_snapshot.exists else None
-        merged_new = _merge_memory_for_write(uid, existing_new, new_memory)
-
-        def write_projection(write_transaction: Any) -> None:
-            write_transaction.set(new_ref, merged_new)
-            for memory_ref in superseded_refs:
-                write_transaction.update(
-                    memory_ref,
-                    {
-                        'invalid_at': invalid_at,
-                        'superseded_by': merged_new['id'],
-                        'updated_at': update_time,
-                    },
-                )
-
-        return {
-            'mutations': [memory_ledger.add_fact(merged_new)]
-            + [
-                memory_ledger.supersede_fact(
-                    memory_id,
-                    by=merged_new['id'],
-                    kind='contradict',
-                    valid_interval=valid_interval,
-                )
-                for memory_id in superseded_ids
-            ],
-            'projection_writer': write_projection,
-        }
-
-    return memory_ledger.append_commit_with_builder(
-        uid,
-        None,
-        build_commit,
-        use_current_head=True,
-        firestore_client=database,
-    )
-
-
-def projection_update_for_refine(
-    memory_data: Dict[str, Any], arg_changes: Dict[str, Any], updated_at: datetime
-) -> Dict[str, Any]:
-    update_payload: Dict[str, Any] = {'updated_at': updated_at}
-    arguments = copy.deepcopy(memory_data.get('arguments') or {})
-    for key, change in arg_changes.items():
-        value: Any = change
-        if isinstance(change, dict) and 'to' in change:
-            value = cast(Dict[str, Any], change).get('to')
-        if key == 'content':
-            update_payload['content'] = value
-        elif key == 'edited':
-            update_payload['edited'] = value
-        else:
-            arguments[key] = value
-    update_payload['arguments'] = arguments
-    return update_payload
-
-
-def invalidate_memory(
-    uid: str,
-    memory_id: str,
-    superseded_by: Optional[str] = None,
-    invalid_at: Optional[datetime] = None,
-    *,
-    firestore_client: Any = None,
-) -> Optional[Dict[str, Any]]:
-    """Soft-invalidate a memory that has been superseded or retracted.
-
-    Unlike delete_memory this keeps the document (history) but stamps invalid_at so
-    every retrieval path excludes it — the "constantly updated brain" stops surfacing
-    a fact the moment it stops being true. Callers should also drop the Pinecone vector
-    so the memory disappears from semantic search too.
-    """
-    if invalid_at is None:
-        invalid_at = datetime.now(timezone.utc)
-    database = _get_db(firestore_client)
-    user_ref = database.collection(users_collection).document(uid)
-    memories_ref = user_ref.collection(memories_collection)
-    memory_ref = memories_ref.document(memory_id)
-    update_payload: Dict[str, Any] = {'invalid_at': invalid_at, 'updated_at': datetime.now(timezone.utc)}
-    if superseded_by is not None:
-        update_payload['superseded_by'] = superseded_by
-
-    if superseded_by is not None:
-        ledger_mutation = memory_ledger.supersede_fact(
-            memory_id,
-            by=superseded_by,
-            kind='contradict',
-            valid_interval={'valid_to': invalid_at},
-        )
-    else:
-        ledger_mutation = memory_ledger.retract_fact(memory_id, reason='invalidated')
-
-    def write_projection(transaction: Any) -> None:
-        try:
-            transaction.update(memory_ref, update_payload)
-        except FirestoreNotFound:
-            # Missing legacy projection docs are already invalidated from the caller's
-            # perspective. Keep the operation idempotent; the ledger mutation still
-            # records the invalidation for canonical state.
-            return
-
-    return memory_ledger.append_commit(
-        uid,
-        None,
-        [ledger_mutation],
-        commit_time=invalid_at,
-        projection_writer=write_projection,
-        use_current_head=True,
-    )
-
-
+@_historical_scan_write_without_new_sources
 def delete_memory(uid: str, memory_id: str, *, firestore_client: Any = None) -> None:
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
     memories_ref = user_ref.collection(memories_collection)
     memory_ref = memories_ref.document(memory_id)
-    memory_ref.delete()
+    if destructive_gate_active(uid, kind='explicit_memory_deletion'):
+        token = current_destructive_operation_token(uid, kind='explicit_memory_deletion')
+        _delete_memory_transaction(database.transaction(), database, memory_ref, uid, token)
+    else:
+        memory_ref.delete()
 
 
+@transactional
+def _delete_memory_transaction(transaction: Any, database: Any, ref: Any, uid: str, token: str) -> None:
+    assert_destructive_operation_transaction(
+        transaction, database, uid=uid, kind='explicit_memory_deletion', token=token
+    )
+    transaction.delete(ref)
+
+
+@_historical_scan_write_without_new_sources
 def delete_memories_batch(uid: str, memory_ids: List[str], *, firestore_client: Any = None) -> None:
     """Delete multiple memories in a single batched Firestore write.
 
@@ -1236,6 +1549,7 @@ def delete_memories_batch(uid: str, memory_ids: List[str], *, firestore_client: 
         batch.commit()
 
 
+@_historical_scan_write_without_new_sources
 def delete_all_memories(uid: str, *, firestore_client: Any = None) -> None:
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
@@ -1254,93 +1568,6 @@ def delete_all_memories(uid: str, *, firestore_client: Any = None) -> None:
             count = 0
     if count > 0:
         batch.commit()
-
-
-def ripple_source_deletion(uid: str, source_id: str, *, firestore_client: Any = None) -> Dict[str, Any]:
-    database = _get_db(firestore_client)
-    user_ref = database.collection(users_collection).document(uid)
-    memories_ref = user_ref.collection(memories_collection)
-    now = datetime.now(timezone.utc)
-    affected: List[Dict[str, Any]] = []
-
-    for doc in memories_ref.stream():
-        raw_memory = _typed_doc(doc)
-        memory = _prepare_memory_for_read(raw_memory, uid) or raw_memory
-        evidence = _evidence_for_source_ripple(memory, source_id, doc.id)
-        if not _evidence_has_source(evidence, source_id):
-            continue
-        tombstoned_evidence = tombstone_evidence_for_source(evidence, source_id, now)
-        active_evidence = active_evidence_items(tombstoned_evidence)
-        affected.append(
-            {
-                'ref': doc.reference,
-                'id': doc.id,
-                'memory': memory,
-                'evidence': tombstoned_evidence,
-                'active_evidence': active_evidence,
-            }
-        )
-
-    if not affected:
-        short_term_ids = short_term_db.tombstone_source(uid, source_id)
-        return {
-            'updated_memory_ids': [],
-            'retracted_memory_ids': [],
-            'tombstoned_evidence_ids': [],
-            'vector_delete_ids': [],
-            'short_term_tombstoned_ids': short_term_ids,
-            'commit': None,
-        }
-
-    retracted_ids = [item['id'] for item in affected if not item['active_evidence']]
-    updated_ids = [item['id'] for item in affected if item['active_evidence']]
-    tombstoned_evidence_ids: List[Any] = [
-        cast(Dict[str, Any], evidence).get('evidence_id')
-        for item in affected
-        for evidence in item['evidence']
-        if isinstance(evidence, dict)
-        and cast(Dict[str, Any], evidence).get('source_id') == source_id
-        and cast(Dict[str, Any], evidence).get('evidence_id')
-    ]
-
-    def write_projection(transaction: Any) -> None:
-        for item in affected:
-            if item['active_evidence']:
-                update_payload = _source_survival_update(item['memory'], item['evidence'], item['active_evidence'], now)
-            else:
-                update_payload = _payload_tombstone_update(item['evidence'], now)
-            transaction.update(
-                item['ref'],
-                _prepare_data_for_write(update_payload, uid, item['memory'].get('data_protection_level', 'standard')),
-            )
-
-    mutations: List[Dict[str, Any]] = []
-    for item in affected:
-        for evidence in item['evidence']:
-            if isinstance(evidence, dict):
-                ev = cast(Dict[str, Any], evidence)
-                if ev.get('source_id') == source_id and ev.get('evidence_id'):
-                    mutations.append(memory_ledger.tombstone_evidence(item['id'], ev['evidence_id'], now))
-        if not item['active_evidence']:
-            mutations.append(memory_ledger.retract_fact(item['id'], reason='source_tombstoned'))
-
-    commit_result = memory_ledger.append_commit(
-        uid,
-        None,
-        mutations,
-        commit_time=now,
-        projection_writer=write_projection,
-        use_current_head=True,
-    )
-    short_term_ids = short_term_db.tombstone_source(uid, source_id)
-    return {
-        'updated_memory_ids': updated_ids,
-        'retracted_memory_ids': retracted_ids,
-        'tombstoned_evidence_ids': tombstoned_evidence_ids,
-        'vector_delete_ids': retracted_ids,
-        'short_term_tombstoned_ids': short_term_ids,
-        'commit': (commit_result or {}).get('commit'),
-    }
 
 
 def tombstone_evidence_for_source(
@@ -1368,79 +1595,62 @@ def active_evidence_items(evidence: List[Dict[str, Any]]) -> List[Dict[str, Any]
     ]
 
 
-def _source_survival_update(
-    memory: Dict[str, Any],
-    tombstoned_evidence: List[Dict[str, Any]],
-    active_evidence: List[Dict[str, Any]],
-    updated_at: datetime,
-) -> Dict[str, Any]:
-    update_payload: Dict[str, Any] = {
-        'evidence': tombstoned_evidence,
-        'updated_at': updated_at,
-        'redaction_status': 'active',
-    }
-    update_payload.update(
-        confidence_fields_for_evidence(
-            active_evidence,
-            memory.get('subject_attribution', 'unknown'),
-            existing_capture_confidence=memory.get('capture_confidence'),
-        )
-    )
-    return update_payload
-
-
-def _payload_tombstone_update(tombstoned_evidence: List[Dict[str, Any]], updated_at: datetime) -> Dict[str, Any]:
-    return {
-        'content': None,
-        'headline': None,
-        'arguments': {},
-        'evidence': tombstoned_evidence,
-        'invalid_at': updated_at,
-        'redaction_status': 'payload_tombstoned',
-        'updated_at': updated_at,
-    }
-
-
-def _evidence_has_source(evidence: List[Dict[str, Any]], source_id: str) -> bool:
-    return any(
-        isinstance(item, dict)  # type: ignore[reportUnnecessaryIsInstance]  # defensive: legacy evidence rows may not be dicts
-        and item.get('source_id') == source_id
-        for item in evidence or []
-    )
-
-
-def _evidence_for_source_ripple(memory: Dict[str, Any], source_id: str, memory_id: str) -> List[Dict[str, Any]]:
-    evidence: List[Any] = memory.get('evidence') or []
-    if evidence or memory.get('memory_id') != source_id:
-        return evidence
-    return [
-        {
-            'evidence_id': f'legacy:{source_id}:{memory_id}',
-            'source_id': source_id,
-            'source_type': 'conversation',
-            'source_signal': 'legacy',
-            'independence_group': source_id,
-            'capture_confidence': SOURCE_SIGNAL_CAPTURE_PRIORS['legacy'],
-            'redaction_status': 'active',
-        }
-    ]
-
-
-def get_memory_ids_for_conversation(uid: str, conversation_id: str, *, firestore_client: Any = None) -> List[str]:
+def get_memory_ids_for_conversation(
+    uid: str,
+    conversation_id: str,
+    *,
+    firestore_client: Any = None,
+    budget: Optional[ListReadBudget] = None,
+    limit: Optional[int] = None,
+) -> List[str]:
     """Get all memory IDs associated with a conversation."""
     database = _get_db(firestore_client)
     user_ref = database.collection(users_collection).document(uid)
     memories_ref = user_ref.collection(memories_collection)
     query = memories_ref.where(filter=FieldFilter('memory_id', '==', conversation_id))
 
-    memory_ids = [doc.id for doc in query.stream()]
-    return memory_ids
+    if limit is not None:
+        query = query.limit(limit)
+    return [doc.id for doc in budgeted_stream_list(query, budget)]
 
 
-def delete_memories_for_conversation(uid: str, memory_id: str, *, firestore_client: Any = None) -> Dict[str, Any]:
-    result = ripple_source_deletion(uid, memory_id, firestore_client=firestore_client)
-    logger.info(f"delete_memories_for_conversation {memory_id} {len(result['retracted_memory_ids'])}")
-    return result
+def linked_conversation_ids(
+    uid: str, conversation_ids: set[str], *, firestore_client: Any, transaction: Any
+) -> set[str]:
+    """Read only source fields and fail closed if stored evidence cannot be inspected."""
+    user = firestore_client.collection(users_collection).document(uid)
+    canonical = MemoryCollections(uid=uid)
+    linked: set[str] = set()
+    # Legacy evidence may be encrypted and Firestore cannot query fields inside arrays of maps.
+    for collection, fields in (
+        (
+            user.collection(memories_collection),
+            ('memory_id', 'conversation_id', 'evidence', 'data_protection_level'),
+        ),
+        (user.collection(short_term_db.short_term_collection), ('evidence',)),
+        (firestore_client.collection(canonical.memory_items), ('source_refs', 'evidence')),
+        (firestore_client.collection(canonical.memory_evidence), ('conversation_id', 'source_id')),
+    ):
+        for snapshot in collection.select(fields).stream(transaction=transaction):
+            row = _prepare_memory_for_read(snapshot.to_dict(), uid) or {}
+            for source_id in (row.get('memory_id'), row.get('conversation_id'), row.get('source_id')):
+                if isinstance(source_id, str) and source_id in conversation_ids:
+                    linked.add(source_id)
+            for field in ('evidence', 'source_refs'):
+                references = row.get(field)
+                if references is None:
+                    continue
+                if not isinstance(references, list):
+                    raise ValueError('Stored memory source references are unreadable')
+                for ref in references:
+                    if not isinstance(ref, dict):
+                        raise ValueError('Stored memory source reference is unreadable')
+                    for source_id in (ref.get('conversation_id'), ref.get('source_id')):
+                        if isinstance(source_id, str) and source_id in conversation_ids:
+                            linked.add(source_id)
+            if linked == conversation_ids:
+                return linked
+    return linked
 
 
 class MemoryUnlockCount(int):
@@ -1455,6 +1665,7 @@ class MemoryUnlockCount(int):
 
 
 @_account_write_gated
+@_historical_scan_write_without_new_sources
 def unlock_all_memories(uid: str, *, firestore_client: Any = None, limit: Optional[int] = None) -> int:
     """
     Unlock both released legacy rows and canonical product-memory rows.
@@ -1504,19 +1715,20 @@ def get_memories_to_migrate(uid: str, target_level: str, *, firestore_client: An
     """
     database = _get_db(firestore_client)
     memories_ref = database.collection(users_collection).document(uid).collection(memories_collection)
-    all_memories = memories_ref.select(['data_protection_level']).stream()
+    all_memories = memories_ref.select(['data_protection_level', *PAIRING_READ_FIELDS]).stream()
 
     to_migrate: List[Dict[str, Any]] = []
     for doc in all_memories:
         doc_data = _typed_doc(doc)
         current_level = doc_data.get('data_protection_level', 'standard')
-        if target_level != current_level:
+        if target_level != current_level and not is_pre_pairing_quarantined(doc_data):
             to_migrate.append({'id': doc.id, 'type': 'memory'})
 
     return to_migrate
 
 
 @_account_write_gated
+@_historical_scan_write_without_new_sources
 def migrate_memories_level_batch(
     uid: str, memory_ids: List[str], target_level: str, *, firestore_client: Any = None
 ) -> None:
@@ -1538,20 +1750,15 @@ def migrate_memories_level_batch(
         memory_data = _typed_doc(doc_snapshot)
         current_level = memory_data.get('data_protection_level', 'standard')
 
-        if current_level == target_level:
+        if current_level == target_level or is_pre_pairing_quarantined(memory_data):
             continue
 
         # Decrypt the data first (if needed) to get a clean slate.
-        plain_data = _prepare_memory_for_read(memory_data, uid)
-
-        plain_content = cast(Dict[str, Any], plain_data).get('content')
-        migrated_content = plain_content
-        if target_level == 'enhanced':
-            if isinstance(plain_content, str):
-                migrated_content = encryption.encrypt(plain_content, uid)
+        plain_data = _prepare_memory_for_read(memory_data, uid) or {}
+        content = {key: plain_data[key] for key in ('content', 'evidence') if key in plain_data}
 
         # Update the document with the migrated data and the new protection level.
-        update_data = {'data_protection_level': target_level, 'content': migrated_content}
+        update_data = {'data_protection_level': target_level, **_prepare_data_for_write(content, uid, target_level)}
         batch.update(doc_snapshot.reference, update_data)
         batch_count += 1
         if batch_count >= BATCH_LIMIT:

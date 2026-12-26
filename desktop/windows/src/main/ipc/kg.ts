@@ -53,6 +53,11 @@ function getQueue(): KgWriteQueue {
   return writeQueue
 }
 
+/** Run `clear` with no graph in memory and no graph write running. */
+export function withKgGraphCleared<T>(clear: () => Promise<T>): Promise<T> {
+  return getQueue().runCleared(clear)
+}
+
 // ---------------------------------------------------------------------------
 // IPC handlers
 // ---------------------------------------------------------------------------
@@ -61,7 +66,7 @@ export function registerKgHandlers(): void {
   // Terminate the worker thread before Electron quits so the process does not
   // hang waiting for the background thread and the SQLite connection it holds.
   app.on('before-quit', () => {
-    writeQueue?.terminate()
+    void writeQueue?.terminate()
     writeQueue = null
   })
 

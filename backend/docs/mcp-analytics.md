@@ -6,7 +6,7 @@ permanent compatibility alias) produces three telemetry surfaces:
 1. A 100% structured `mcp_request` log line per POST — the per-request metrics
    source, consumed through Cloud Logging log-based metrics (not PostHog).
 2. A sampled `MCP Tool Call` PostHog event per attempted `tools/call`.
-3. A deduplicated `MCP Active` PostHog event marking daily active users.
+3. A deduplicated `MCP Active` PostHog event marking daily active users per client.
 
 Request-level volume is deliberately kept out of PostHog: at ~600k POSTs/day,
 per-request events are the dominant capture cost, so POST telemetry lives only
@@ -20,7 +20,7 @@ MCP events are captured through a dedicated PostHog client configured with
 `POSTHOG_EVENTS_API_KEY`; when that key is unset, capture falls back to the
 generic event client (`POSTHOG_PROJECT_API_KEY`, then `POSTHOG_API_KEY`). The
 events key is scoped to MCP only — non-MCP integration events never use it,
-and feature-flag/JIT decisions always use `POSTHOG_PROJECT_API_KEY` directly.
+and server-side feature-flag decisions use `POSTHOG_PROJECT_API_KEY` directly.
 
 ## `mcp_request` structured log
 
@@ -78,6 +78,7 @@ dashboards; do not rename its properties without a dashboard migration.
 | `tool` | Allowlisted MCP tool name from the registry, otherwise `unknown`. |
 | `operation` | Closed operation grouping from the registry: `memory_get` (also `get_user_profile`), `memory_list`, `memory_search`, `memories_batch` (`create_memories`), `conversation_get` (singular and `get_conversations_by_ids`), `conversation_list`, `conversation_search`, `action_item_list`, `action_item_search`, `x_post_list`, `x_post_search`, `goal_list`, `chat_message_list`, `screen_activity_get`, `people_list`, `daily_summary_list`, or `other` (the remaining write tools). |
 | `client` | `chatgpt`, `claude`, `other_registered`, `api_key`, or `unknown`; never the raw OAuth client ID. |
+| `agent` | Which agent made the call, from the closed set in `config/mcp_agents.py`: for API keys, the agent named by a mobile Connect an Agent key (`grok_bot`, `instinct`, `codex`, ...), `custom` for a person's own agent, or `manual_key` for a key named anywhere else; for OAuth, the registered client (`chatgpt`, `claude`, `muse`) or metadata document (`claude_code`, `codex`, `chatgpt`), else `other_oauth`. Never the raw key name or client ID. |
 | `transport` | `hosted_oauth`, `api_key`, or `unknown`. |
 | `outcome` | `success` or `error`. |
 | `authorization_outcome` | `allowed`, `denied`, or `not_applicable`. |
@@ -99,13 +100,56 @@ complete. The rate comes from `MCP_TOOL_CALL_USER_SAMPLE_RATE` (default
 back to the default. Sampling fails open — a misconfigured sampler never
 blocks tool calls.
 
+## Per-tool Prometheus metrics
+
+`MCP Tool Call` is sampled per user and has no response size. Every hosted
+`tools/call` also updates these unsampled series
+(`backend/utils/mcp_server/tool_metrics.py`). Every label is bounded: `tool` is allowlisted to
+the registry (anything else is `unknown`), and `client` is the analytics client family
+(`chatgpt`, `claude`, `other_registered`, `api_key`, `unknown`). REST twins are not counted.
+
+| Series | Labels | Meaning |
+| --- | --- | --- |
+| `omi_mcp_tool_calls_total` | `tool`, `client`, `outcome`, `error_category` | Every tools/call; `error_category` adds `capped` (daily cap or usage budget) to the PostHog set |
+| `omi_mcp_tool_duration_seconds` | `tool` | Wall time from admission to result (buckets to 120s; calls rejected before dispatch are not observed) |
+| `omi_mcp_tool_response_chars` | `tool` | Compact JSON characters in a successful result |
+| `omi_mcp_tool_truncated_results_total` | `tool` | Successful results with `truncated=true` (more to page) |
+
+```promql
+# Error rate by tool
+sum by (tool) (rate(omi_mcp_tool_calls_total{outcome="error"}[1h]))
+  / sum by (tool) (rate(omi_mcp_tool_calls_total[1h]))
+
+# p95 latency by tool
+histogram_quantile(0.95, sum by (tool, le) (rate(omi_mcp_tool_duration_seconds_bucket[1h])))
+
+# Share of detail reads that were cut short and need another page
+sum(rate(omi_mcp_tool_truncated_results_total{tool="get_conversation_by_id"}[1d]))
+  / sum(rate(omi_mcp_tool_calls_total{tool="get_conversation_by_id",outcome="success"}[1d]))
+```
+
 ## `MCP Active`
 
-At most one event per UID per UTC day, used for DAU/WAU. A Redis marker
-`mcp:active:{YYYYMMDD}:{uid}` is claimed with `SET NX EX 172800` (two days, so
+At most one event per UID + normalized client per UTC day. A Redis marker
+`mcp:active:{YYYYMMDD}:{uid}:{client_name}` is claimed with `SET NX EX 172800` (two days, so
 a late-UTC-day claim survives into the next day boundary); only the claiming
 request emits the event. Redis failures fail open — the marker lookup throws,
-the event is skipped, and the request is unaffected.
+the event is skipped, and the request is unaffected. The bounded process-local cache uses the
+same UID/client pair and resets on UTC rollover; Redis remains the cross-instance authority.
+Client names are checked against the existing closed enum before either dedupe layer.
+
+Ingestion keeps every row once the checked-in keep-list in
+`contracts/analytics/posthog.json` is applied. From 2026-10-17 until that apply it
+kept 2% of accounts, so account counts for that period need the `omi_sample_pct`
+weight and per-account funnels read low.
+
+DAU/WAU queries must use **distinct users** (`COUNT(DISTINCT distinct_id)`), never
+raw event counts. A user active in two clients emits two events but counts once globally;
+client breakdowns count distinct users within each client and cannot be summed for a
+global DAU. The first tool/transport now belongs to that client's first claiming POST.
+No event name, property name, UID distinct-ID contract or sampling policy changes.
+Old UID-only markers are not consulted: during the first rollout day, a previously
+active user may emit an additional event for each client; distinct-user queries remain valid.
 
 | Property | Values / meaning |
 | --- | --- |
@@ -138,3 +182,32 @@ the `updated_since` feed on action-items, the explicit
 deletion/tombstone semantics — is documented in
 [`mcp-rest-sync.md`](./mcp-rest-sync.md). Incremental sync stays permanently
 unsupported on those surfaces until first-class revisions exist.
+
+## Agent labels and key lifecycle
+
+`config/mcp_agents.py` maps every credential to one bounded `agent` label (see
+the `MCP Tool Call` table). The mobile app names each Connect an Agent key
+`"<Agent> (Omi app)"`; a known name maps to its label and any other name is
+`custom`, so a name a person typed never reaches analytics. The label is cached
+with the key's auth context in Redis and carried on `MCP Tool Call` and the
+`MCP Daily Activity` rollup (`agent`, the label with the most calls that day,
+and `agent_count`; schema stays 1 because both fields are additive).
+
+Two events (`utils/mcp_key_telemetry.py`, PostHog family `mcp`) measure keys
+that are made but never used:
+
+| Event | When | Properties |
+| --- | --- | --- |
+| `MCP Key Created` | `POST /v1/mcp/keys` made a key | `agent`, `source_platform` |
+| `MCP Key First Used` | The key authenticated for the first time (its `last_used_at` was empty), on the REST or hosted MCP path | `agent`, `hours_since_created` (whole hours, capped at one year; `-1` when unknown), `source_platform` |
+
+Never-used keys per agent = `MCP Key Created` minus `MCP Key First Used`, by
+`agent`, over a window that ends at least a day before the read. The mobile
+prompt makes its key before the agent picks a way in, and an agent that signs
+in with OAuth (option 1) leaves that key unused on purpose, so the difference
+counts OAuth handoffs as well as failed or abandoned key setups. Read it next to
+the OAuth grants (`MCP Tool Call` with `transport` `hosted_oauth`, by `agent`)
+before calling a key path broken. A first use
+read from a cached auth context is not reported again, so the event fires once
+per key in practice; a Redis cache miss after the first use sees `last_used_at`
+set and stays quiet.

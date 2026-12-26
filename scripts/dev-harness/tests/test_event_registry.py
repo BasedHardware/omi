@@ -75,6 +75,28 @@ def test_wire_change_or_removal_cannot_silently_break_old_consumers():
     assert registry.validate(doc, prior=prior)
 
 
+def test_released_event_can_add_an_optional_integer_without_changing_existing_calls():
+    prior = source()
+    doc = copy.deepcopy(prior)
+    fields = doc['events'][0]['properties']
+    fields['elapsedMs'] = {'type': 'int', 'wire_name': 'elapsed_ms', 'optional': True}
+    assert registry.validate(doc, prior=prior) == []
+    fields['elapsedMs'].pop('optional')
+    assert registry.validate(doc, prior=prior)
+    fields['elapsedMs'].update(type='String', optional=True)
+    assert registry.validate(doc, prior=prior)
+
+
+def test_released_event_can_add_an_optional_boolean_without_changing_existing_calls():
+    prior = source()
+    doc = copy.deepcopy(prior)
+    fields = doc['events'][0]['properties']
+    fields['hasOmi'] = {'type': 'bool', 'wire_name': 'has_omi', 'optional': True}
+    assert registry.validate(doc, prior=prior) == []
+    fields['hasOmi'].pop('optional')
+    assert registry.validate(doc, prior=prior)
+
+
 def test_legacy_and_unadopted_new_files_remain_free_but_adopted_calls_fail():
     path = 'app/lib/utils/analytics/analytics_manager.dart'
     assert not registry.raw_violations(path, 'analytics.track("new")', 'analytics.track("old")', [])
@@ -170,3 +192,20 @@ def test_backend_payload_inventory_cannot_admit_arbitrary_fields_or_other_events
     doc = source()
     doc['events'][0]['backend_properties'] = registry.BILLING_BACKEND_PROPERTIES
     assert registry.validate(doc)
+
+
+def test_saved_reconnect_query_separates_attempts_outcomes_and_zero_denominators():
+    import sqlite3
+    consumer = json.loads((ROOT / 'contracts/analytics/consumers/saved-pendant-reconnect.json').read_text())
+    query = (ROOT / consumer['outcomes_query']).read_text()
+    with sqlite3.connect(':memory:') as db:
+        db.execute('CREATE TABLE events(event TEXT, app_namespace TEXT, build_number TEXT, trigger TEXT, result TEXT)')
+        rows = [('launch', 'attempted'), ('launch', 'failed_timeout'), ('launch', 'connected'),
+                ('resume', 'attempted'), ('native_retry', 'connected')]
+        db.executemany('INSERT INTO events VALUES (?, ?, ?, ?, ?)',
+                       [('Saved Pendant Reconnect', 'mobile-test', '1', trigger, result) for trigger, result in rows])
+        db.execute("INSERT INTO events VALUES ('Saved Pendant Reconnect', 'desktop-test', '1', 'launch', 'attempted')")
+        result = db.execute(query, {'app_namespace': 'mobile-test', 'build_number': '1'}).fetchall()
+        assert result == [('dart', 2, 1, 0.5), ('native', 0, 1, None)]
+        db.execute('DELETE FROM events')
+        assert db.execute(query, {'app_namespace': 'mobile-test', 'build_number': '1'}).fetchall() == []

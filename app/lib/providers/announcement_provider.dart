@@ -6,6 +6,14 @@ import 'package:omi/models/announcement.dart';
 import 'package:omi/providers/base_provider.dart';
 
 class AnnouncementProvider extends BaseProvider {
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
   List<Announcement> _pendingAnnouncements = [];
   List<Announcement> get pendingAnnouncements => _pendingAnnouncements;
 
@@ -23,10 +31,11 @@ class AnnouncementProvider extends BaseProvider {
   }) async {
     try {
       final packageInfo = await PackageInfo.fromPlatform();
+      if (_disposed) return false;
       final appVersion = '${packageInfo.version}+${packageInfo.buildNumber}';
       final platform = defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
 
-      _pendingAnnouncements = await getPendingAnnouncements(
+      final pending = await getPendingAnnouncements(
         appVersion: appVersion,
         platform: platform,
         trigger: trigger,
@@ -34,6 +43,8 @@ class AnnouncementProvider extends BaseProvider {
         deviceModel: deviceModel,
       );
 
+      if (_disposed) return false;
+      _pendingAnnouncements = pending;
       notifyListeners();
       return _pendingAnnouncements.isNotEmpty;
     } catch (e) {
@@ -47,7 +58,7 @@ class AnnouncementProvider extends BaseProvider {
   Future<bool> markAnnouncementDismissed(String announcementId, {bool ctaClicked = false}) async {
     try {
       final success = await dismissAnnouncement(announcementId, ctaClicked: ctaClicked);
-      if (success) {
+      if (success && !_disposed) {
         _pendingAnnouncements.removeWhere((a) => a.id == announcementId);
         notifyListeners();
       }

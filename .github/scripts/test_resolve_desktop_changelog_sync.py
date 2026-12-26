@@ -52,7 +52,7 @@ class ResolveDesktopChangelogSyncTests(unittest.TestCase):
         git(root, "commit", "-m", "base")
         return root
 
-    def test_later_planned_source_does_not_reuse_older_consolidate(self) -> None:
+    def test_later_planned_source_resumes_the_landed_consolidate_on_its_own_source(self) -> None:
         repo = self._repo()
         base = git(repo, "rev-parse", "HEAD")
         git(repo, "checkout", "-b", "changelog-side")
@@ -83,13 +83,16 @@ class ResolveDesktopChangelogSyncTests(unittest.TestCase):
         )
         elapsed = time.monotonic() - started
         self.assertLess(elapsed, 5.0, "must not O(n) scan main history")
-        self.assertEqual(result["mode"], "missing")
-        self.assertFalse(result["already_on_main"])
-        self.assertEqual(result["commit"], "")
+        self.assertEqual(result["mode"], "already-on-main")
+        self.assertTrue(result["already_on_main"])
+        self.assertEqual(result["commit"], cons)
+        self.assertEqual(result["source_sha"], base)
+        self.assertEqual(result["pr_url"], "https://github.com/BasedHardware/omi/pull/10787")
 
-    def test_parent_mismatch_rejects_when_unreleased_fragments_advance(self) -> None:
-        """Codex P2: do not reuse old consolidate when planned source gained fragments."""
+    def test_new_fragments_wait_for_the_next_version_with_their_own_source(self) -> None:
+        """The landed notes ship with the source they describe, never with newer code."""
         repo = self._repo()
+        base = git(repo, "rev-parse", "HEAD")
         git(repo, "checkout", "-b", "changelog-side")
         (repo / "c").write_text("c\n", encoding="utf-8")
         git(repo, "add", "c")
@@ -117,9 +120,13 @@ class ResolveDesktopChangelogSyncTests(unittest.TestCase):
             main_ref="main",
             repository_slug="BasedHardware/omi",
         )
-        self.assertEqual(result["mode"], "missing")
-        self.assertEqual(result["commit"], "")
-        self.assertFalse(result["already_on_main"])
+        self.assertEqual(result["commit"], cons)
+        self.assertEqual(result["source_sha"], base)
+        following = resolve.resolve_changelog_sync(
+            repo, planned_source_sha=tip, version="0.12.144", main_ref="main"
+        )
+        self.assertEqual(following["mode"], "missing")
+        self.assertEqual(following["commit"], "")
 
     def test_missing_when_no_consolidate(self) -> None:
         repo = self._repo()

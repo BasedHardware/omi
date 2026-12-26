@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/person.dart';
@@ -11,15 +12,17 @@ import 'package:omi/pages/settings/person_name_dialog.dart';
 import 'package:omi/pages/settings/widgets/people_list.dart';
 import 'package:omi/pages/settings/widgets/person_avatar.dart';
 import 'package:omi/pages/settings/widgets/person_confidence.dart';
+import 'package:omi/pages/settings/widgets/person_voice_status.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 
-/// One person: what Omi knows about them (conversations, talk time, voice samples) and every
-/// conversation they are in, newest first.
+/// One person: what Omi knows about them (conversations, talk time, whether it knows their voice and
+/// what is in the way, voice samples) and every conversation they are in, newest first.
 class PersonDetailPage extends StatefulWidget {
   const PersonDetailPage({super.key, required this.personId});
 
@@ -87,7 +90,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
     await routeToPage(context, ConversationDetailPage(conversation: conversation));
   }
 
-  Future<void> _confirmDeleteSample(PeopleProvider provider, int personIdx, Person person, int sampleIdx) async {
+  Future<void> _confirmDeleteSample(PeopleProvider provider, Person person, String sampleUrl) async {
     final connectivity = Provider.of<ConnectivityProvider>(context, listen: false);
     if (!connectivity.isConnected) {
       ConnectivityProvider.showNoInternetDialog(context);
@@ -100,12 +103,12 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
       confirmLabel: context.l10n.delete,
       destructive: true,
     );
-    if (confirmed) await provider.deletePersonSample(personIdx, sampleIdx);
+    if (confirmed) await provider.deletePersonSample(person.id, sampleUrl);
   }
 
   /// A pinned person gets the name-bearing confirm; this is the only way to delete one.
   Future<void> _confirmDeletePerson(PeopleProvider provider, Person person) async {
-    if (await confirmAndDeletePeople(context, provider, [person]) && mounted) Navigator.of(context).pop();
+    if (await confirmAndDeletePeople(context, provider, [person]) && mounted) omiPop(context);
   }
 
   /// Pull-to-refresh: the person's stats and the first page of conversations.
@@ -165,21 +168,17 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
           children: [
             _Header(person: person),
             const SizedBox(height: OmiSpacing.lg),
-            Row(
-              children: [
-                _Stat(value: person.conversationCount?.toString() ?? '–', label: l10n.conversations),
-                const SizedBox(width: OmiSpacing.xs),
-                _Stat(
-                  value: person.talkSeconds == null ? '–' : OmiDuration.compact(person.talkSeconds!.round(), l10n),
-                  label: l10n.personTalkTime,
-                ),
-                const SizedBox(width: OmiSpacing.xs),
-                _Stat(
-                  value: person.lastHeardAt == null ? '–' : dates.dayHeader(person.lastHeardAt!),
-                  label: l10n.personLastHeard,
-                ),
-              ],
-            ),
+            _Stats(children: [
+              _Stat(value: person.conversationCount?.toString() ?? '–', label: l10n.conversations),
+              _Stat(
+                value: person.talkSeconds == null ? '–' : OmiDuration.compact(person.talkSeconds!.round(), l10n),
+                label: l10n.personTalkTime,
+              ),
+              _Stat(
+                value: person.lastHeardAt == null ? '–' : dates.dayHeader(person.lastHeardAt!),
+                label: l10n.personLastHeard,
+              ),
+            ]),
             const SizedBox(height: OmiSpacing.xl),
             OmiSettingsGroup(
               children: [
@@ -193,16 +192,14 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
               ],
             ),
             const SizedBox(height: OmiSpacing.xl),
-            OmiSectionHeader(l10n.speechProfile),
+            OmiSectionHeader(l10n.personVoiceSection),
             _Card(
               children: [
-                if (samples.isEmpty)
+                // A legacy person with samples and no learning or readiness state: the samples say it all.
+                if (samples.isEmpty || person.voiceLearningState != 'unknown' || person.voiceReadiness != 'unknown')
                   Padding(
                     padding: const EdgeInsets.all(OmiSpacing.md),
-                    child: Text(
-                      l10n.voiceSettingsSaveOthersSubtitle,
-                      style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-                    ),
+                    child: PersonVoiceStatus(person: person),
                   ),
                 for (final (j, sample) in samples.indexed)
                   PersonSampleRow(
@@ -212,7 +209,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
                         provider.currentPlayingIndex == j &&
                         provider.isPlaying,
                     onPlayPause: () => provider.playPause(index, j, sample),
-                    onDelete: () => _confirmDeleteSample(provider, index, person, j),
+                    onDelete: () => _confirmDeleteSample(provider, person, sample),
                   ),
               ],
             ),
@@ -292,19 +289,31 @@ class _ConfidencePill extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
             decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.pillAll),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            // Two lines when large text leaves no room for both.
+            child: Wrap(
+              runAlignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                PersonConfidenceMeter(person: person, size: OmiLevelMeterSize.medium),
-                const SizedBox(width: OmiSpacing.xs),
-                Text(label, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w500)),
-                Container(
-                  width: 1,
-                  height: 16,
-                  margin: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
-                  color: OmiColors.border,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    PersonConfidenceMeter(person: person, size: OmiLevelMeterSize.medium),
+                    const SizedBox(width: OmiSpacing.xs),
+                    Flexible(child: Text(label, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w500))),
+                  ],
                 ),
-                Text(why, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 1,
+                      height: 16,
+                      margin: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
+                      color: OmiColors.border,
+                    ),
+                    Flexible(child: Text(why, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))),
+                  ],
+                ),
               ],
             ),
           ),
@@ -373,7 +382,7 @@ class _ConversationRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      conversation.structured.title,
+                      presentableConversationTitleOrFallback(conversation, context.l10n),
                       style: OmiType.body,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -392,6 +401,20 @@ class _ConversationRow extends StatelessWidget {
   }
 }
 
+/// Three figures side by side; one under the other at the accessibility text sizes, where a third of
+/// the page holds one letter.
+class _Stats extends StatelessWidget {
+  const _Stats({required this.children});
+
+  final List<_Stat> children;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isLargeText(context)) return Column(spacing: OmiSpacing.xs, children: children);
+    return Row(spacing: OmiSpacing.xs, children: [for (final stat in children) Expanded(child: stat)]);
+  }
+}
+
 class _Stat extends StatelessWidget {
   const _Stat({required this.value, required this.label});
 
@@ -400,23 +423,22 @@ class _Stat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: MergeSemantics(
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs, vertical: OmiSpacing.sm),
-          decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
-          child: Column(
-            children: [
-              Text(value, style: OmiType.headline, maxLines: 1, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
+    return MergeSemantics(
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs, vertical: OmiSpacing.sm),
+        decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
+        child: Column(
+          children: [
+            Text(value, style: OmiType.headline, maxLines: 1, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
         ),
       ),
     );
@@ -438,21 +460,32 @@ class PersonSampleRow extends StatelessWidget {
   final String title;
   final String? transcript;
   final bool playing;
-  final VoidCallback onPlayPause;
+
+  /// Throws when the sample cannot be loaded.
+  final Future<void> Function() onPlayPause;
   final VoidCallback onDelete;
+
+  Future<void> _playPause(BuildContext context) async {
+    try {
+      await onPlayPause();
+    } catch (e) {
+      Logger.debug('Voice sample did not play: ${e.runtimeType}');
+      if (context.mounted) OmiFeedback.error(context, context.l10n.errorLoadingAudio);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final hasTranscript = transcript != null && transcript!.isNotEmpty;
     return InkWell(
-      onTap: onPlayPause,
+      onTap: () => _playPause(context),
       child: Row(
         children: [
           OmiIconButton(
             icon: Icon(playing ? Icons.pause : Icons.play_arrow),
             label: playing ? l10n.pausePlayback : l10n.play,
-            onPressed: onPlayPause,
+            onPressed: () => _playPause(context),
           ),
           Expanded(
             child: Padding(

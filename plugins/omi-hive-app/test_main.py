@@ -51,6 +51,7 @@ def load_app():
     fastapi.Request = Request
     fastapi.HTTPException = HTTPException
     fastapi.Query = lambda default=None, **kwargs: default
+    fastapi.Depends = lambda *a, **k: None
     fastapi.Form = lambda default=None, **kwargs: default
 
     staticfiles = ModuleType("fastapi.staticfiles")

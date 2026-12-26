@@ -4,6 +4,7 @@ Verifies that is_locked conversations/memories/action_items are properly guarded
 in the Developer API write endpoints and knowledge graph rebuild.
 """
 
+from contextlib import nullcontext
 from unittest.mock import patch, MagicMock
 import os
 import pytest
@@ -14,6 +15,8 @@ from tests.unit.memory_import_isolation import (
     restore_sys_modules,
     snapshot_sys_modules,
 )
+
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
@@ -57,6 +60,8 @@ _stubs = [
     'firebase_admin.auth',
     'google.cloud.firestore',
     'google.cloud.firestore_v1',
+    # Real code imports Or from this submodule; a plain stub parent cannot serve submodules.
+    'google.cloud.firestore_v1.base_query',
     'google.cloud.firestore_v1.FieldFilter',
     'pinecone',
     'typesense',
@@ -292,6 +297,18 @@ class TestDevApiConversationLockEnforcement:
         assert exc_info.value.status_code == 402
         assert 'paid plan' in exc_info.value.detail.lower()
 
+    def test_delete_conversation_answers_a_hidden_recording_as_missing(self):
+        import database.conversations as conversations_db
+
+        from routers.developer import delete_conversation_endpoint
+        from fastapi import HTTPException
+
+        for mark in ({'pre_pairing_quarantined': True}, {'home_hidden_reason': 'pre_account_untrusted_capture'}):
+            conversations_db.get_conversation = MagicMock(return_value={**_make_conversation(locked=True), **mark})
+            with pytest.raises(HTTPException) as exc_info:
+                delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
+            assert (exc_info.value.status_code, exc_info.value.detail) == (404, 'Conversation not found')
+
     def test_delete_conversation_allows_unlocked(self):
         """D2: DELETE should proceed for unlocked conversations."""
         import database.conversations as conversations_db
@@ -301,9 +318,15 @@ class TestDevApiConversationLockEnforcement:
 
         from routers.developer import delete_conversation_endpoint
 
-        result = delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
+        # Deletion also erases the conversation's WAL handoff objects in GCS.
+        with (
+            patch('database.legal_holds.destructive_operation_gate', lambda *a, **k: nullcontext()),
+            patch('database.batch_pipeline_purge.purge_record_wal_owner') as wal_purge,
+        ):
+            result = delete_conversation_endpoint(conversation_id='conv-1', uid='test-uid')
         assert result == {"success": True}
         conversations_db.delete_conversation.assert_called_once_with('test-uid', 'conv-1')
+        wal_purge.assert_any_call('test-uid', 'conv-1')
 
 
 # =============================================================================

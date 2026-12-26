@@ -18,7 +18,8 @@ class TodoistService {
   }
 
   /// Start OAuth authentication flow (get URL from backend)
-  Future<bool> authenticate() => launchIntegrationOAuth(() => getOAuthUrl('todoist'));
+  Future<bool> authenticate({bool Function()? isCurrent}) =>
+      launchIntegrationOAuth(() => getOAuthUrl('todoist'), isCurrent: isCurrent);
 
   /// Handle OAuth callback (tokens stored in backend Firebase)
   Future<bool> handleCallback() async {
@@ -51,13 +52,16 @@ class TodoistService {
   }
 
   /// Disconnect from Todoist (remove from Firebase)
-  Future<void> disconnect() async {
+  /// False when the account is still connected.
+  Future<bool> disconnect() async {
     try {
-      await deleteTaskIntegration('todoist');
+      if (!await deleteTaskIntegration('todoist')) return false;
       _isAuthenticated = false;
       Logger.debug('✓ Disconnected from Todoist');
+      return true;
     } catch (e) {
       Logger.debug('Error disconnecting from Todoist: $e');
+      return false;
     }
   }
 }

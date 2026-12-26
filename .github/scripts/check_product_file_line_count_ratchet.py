@@ -11,15 +11,25 @@ Exceptional growth must be declared in pull-request metadata:
 
 ``Line-Count-Exception: path | BASE -> CURRENT | reason``
 
-The declaration approves a *growth allowance* of ``CURRENT - BASE`` lines for
-that path. The check passes while the diff's actual growth stays within that
-allowance, so a correct declaration survives the target branch moving under an
-open pull request: both absolute counts shift with the base, but the delta the
-author actually authored does not. Growth beyond the declared allowance, and
-duplicate, unsupported-path, or malformed declarations, fail closed. A
+A declaration approves a growth allowance of ``CURRENT - BASE`` lines for that
+path. Only the endpoints drift when the target branch moves; the signed delta
+does not -- except when the target branch edits the same file. Re-integrating it
+(a merge, or an update of the branch) then moves the delta by a line or two, and a
+declaration that was correct on the previous head reads as an overrun on the next
+one. The three pull requests that failed this way in the 24 hours to 2026-12-02
+drifted by 1, 4, and 1 line, and each needed nothing more than a refreshed number,
+which cannot be authored into the commit. The comparison therefore allows
+``MERGE_DRIFT_TOLERANCE`` lines of that drift. Growth beyond the allowance and that
+tolerance still fails closed and names the exact replacement declaration;
+duplicate, unsupported-path, or malformed declarations fail closed too. A
 declaration the diff no longer needs -- because the target branch absorbed an
-equivalent edit, or the author trimmed the growth away -- is reported as a
-warning rather than a failure.
+equivalent edit, or the author trimmed the growth away -- is reported as a warning
+rather than a failure.
+
+A new hand-written Dart file under ``app/lib`` (absent at ``--base``) may hold at
+most ``NEW_APP_FILE_LIMIT`` lines, and no declaration raises that: split it. The
+app's god-files (``local_wal_sync.dart`` past 5,000 lines) each started small and
+grew one exception at a time (SCA-9455). Existing files keep the regime above.
 """
 
 from __future__ import annotations
@@ -33,6 +43,12 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 THRESHOLD = 1500
+NEW_APP_FILE_LIMIT = 500
+# Lines the signed delta may move on an unchanged author change when the target branch re-integrates
+# its own edits to the same file. Measured drift: #26700 +1, #26332 +4, #26205 +1 in the 24 hours to
+# 2026-12-02. The declaration's endpoints cannot be authored into a commit, so a rerun of the same
+# head reads the moved delta; this bound absorbs the churn without giving up the allowance check.
+MERGE_DRIFT_TOLERANCE = 4
 EXCEPTION_PREFIX = "Line-Count-Exception:"
 EXCEPTION_RE = re.compile(
     r"^Line-Count-Exception:\s*(?P<path>[^|]+?)\s*\|\s*"
@@ -162,30 +178,35 @@ def synthetic_merge_tree(root: Path, base: str, head: str) -> str:
     return tree
 
 
-def source_count_at_ref(root: Path, ref: str, relative: str) -> int | None:
-    exists = subprocess.run(
-        ["git", "cat-file", "-e", f"{ref}:{relative}"],
-        cwd=root,
-        check=False,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env=clean_git_env(),
-    )
-    if exists.returncode:
-        return None
+def source_counts_at_refs(root: Path, wanted: list[tuple[str, str]]) -> dict[tuple[str, str], int | None]:
+    """Line count of each (ref, path), or None where the ref has no such file, from one git process for all of them."""
     result = subprocess.run(
-        ["git", "show", f"{ref}:{relative}"],
+        ["git", "cat-file", "--batch"],
         cwd=root,
         check=False,
+        input="".join(f"{ref}:{relative}\n" for ref, relative in wanted).encode("utf-8"),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
         env=clean_git_env(),
     )
     if result.returncode:
-        raise ValueError(f"cannot read {relative} at {ref}: {result.stderr.strip()}")
-    return line_count_text(result.stdout)
+        raise ValueError(f"cannot read source files: {result.stderr.decode('utf-8', 'replace').strip()}")
+    counts: dict[tuple[str, str], int | None] = {}
+    output, offset = result.stdout, 0
+    for ref, relative in wanted:
+        end = output.index(b"\n", offset)
+        header = output[offset:end]
+        offset = end + 1
+        if header.endswith(b" missing"):
+            counts[ref, relative] = None
+            continue
+        _, kind, size = header.rsplit(b" ", 2)
+        if kind != b"blob":
+            raise ValueError(f"cannot read {relative} at {ref}: it is a {kind.decode()}, not a file")
+        source = output[offset : offset + int(size)].decode("utf-8")
+        offset += int(size) + 1
+        counts[ref, relative] = line_count_text(source.replace("\r\n", "\n").replace("\r", "\n"))
+    return counts
 
 
 def read_changed_files(path: Path) -> set[str]:
@@ -246,13 +267,23 @@ def evaluate_changes(
 ) -> list[str]:
     failures: list[str] = []
     used: set[str] = set()
+    measured = {*changed_product_sources(changed), *(path for path in exceptions if path in changed)}
+    refs = [base] if candidate_ref is None else [base, candidate_ref]
+    at_refs = source_counts_at_refs(root, [(ref, path) for ref in refs for path in sorted(measured)])
     for relative in changed_product_sources(changed):
-        current = (
-            source_count_at_ref(root, candidate_ref, relative)
-            if candidate_ref is not None
-            else source_count(root, relative)
-        )
-        base_value = source_count_at_ref(root, base, relative)
+        current = at_refs[candidate_ref, relative] if candidate_ref is not None else source_count(root, relative)
+        base_value = at_refs[base, relative]
+        if (
+            base_value is None
+            and current is not None
+            and current > NEW_APP_FILE_LIMIT
+            and relative.startswith(APP_LIB_ROOT)
+        ):
+            failures.append(
+                f"{relative}: a new app/lib file has {current} lines; new files may hold at most {NEW_APP_FILE_LIMIT}. "
+                "Split it by responsibility; a Line-Count-Exception does not apply to new files."
+            )
+            continue
         if not requires_exception(base_value, current):
             continue
         expected_base = base_value or 0
@@ -264,16 +295,27 @@ def evaluate_changes(
             )
             continue
         used.add(relative)
-        # Compare growth, not endpoints. The target branch moves under an open pull request, so the
-        # absolute counts a correct declaration was written against go stale with no author action,
-        # while the growth the author is actually asking approval for does not.
+        # Compare growth, not endpoints: the target branch moves under an open pull request, so the
+        # absolute counts a correct declaration was written against go stale with no author action.
+        # Re-integrating the target's own edits to this file moves the delta itself by a line or two,
+        # so the allowance carries a measured drift tolerance; past it the declaration fails.
         declared_growth = exception.current_count - exception.base_count
         actual_growth = current - expected_base
-        if actual_growth > declared_growth:
+        refreshed = (
+            f"'Line-Count-Exception: {relative} | {expected_base} -> {current} | {exception.reason}'"
+        )
+        if actual_growth > declared_growth + MERGE_DRIFT_TOLERANCE:
             failures.append(
                 f"PR body line {exception.line_number}: {relative} declares growth of {declared_growth} line(s) "
                 f"({exception.base_count} -> {exception.current_count}), but the diff grows {actual_growth} line(s) "
-                f"({expected_base} -> {current})"
+                f"({expected_base} -> {current}), past the {MERGE_DRIFT_TOLERANCE}-line merge-drift tolerance. "
+                f"Raise the declaration to {refreshed}."
+            )
+        elif actual_growth > declared_growth:
+            print(
+                f"NOTE: PR body line {exception.line_number}: {relative} grew {actual_growth} line(s) "
+                f"({expected_base} -> {current}) past the declared allowance of {declared_growth}, within the "
+                f"{MERGE_DRIFT_TOLERANCE}-line merge-drift tolerance. Refresh the stale endpoints with {refreshed}."
             )
 
     # An approval nobody needs is not a defect, and whether one is still needed is not stable while the
@@ -285,12 +327,8 @@ def evaluate_changes(
         if relative not in changed:
             print(f"WARN: PR body line {exception.line_number}: unused exception for unchanged source {relative}")
             continue
-        current = (
-            source_count_at_ref(root, candidate_ref, relative)
-            if candidate_ref is not None
-            else source_count(root, relative)
-        )
-        base_value = source_count_at_ref(root, base, relative)
+        current = at_refs[candidate_ref, relative] if candidate_ref is not None else source_count(root, relative)
+        base_value = at_refs[base, relative]
         print(
             f"WARN: PR body line {exception.line_number}: unused exception for {relative}; current/base counts "
             f"{current}/{base_value or 0} do not require approval"

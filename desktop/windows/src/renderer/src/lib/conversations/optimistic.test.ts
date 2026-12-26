@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { removeRows, restoreRows, mergeApplied, shouldCommit } from './optimistic'
+import { removeRows, mergeApplied, shouldCommit } from './optimistic'
 import type { ConversationRow } from '../pageCache'
 
 function row(id: string, sortAt: number, source: 'cloud' | 'local' = 'cloud'): ConversationRow {
   return { id, title: id, subtitle: '', preview: '', source, sortAt }
 }
 
-describe('removeRows / restoreRows (delete undo window)', () => {
+describe('removeRows (delete undo window)', () => {
   const rows = [row('c', 300), row('b', 200), row('a', 100)] // sortAt-desc
 
   it('removes the targeted ids (M1: deleted cloud row must disappear immediately)', () => {
@@ -20,18 +20,6 @@ describe('removeRows / restoreRows (delete undo window)', () => {
 
   it('is a no-op for an empty id set (returns same reference)', () => {
     expect(removeRows(rows, [])).toBe(rows)
-  })
-
-  it('undo restores removed rows in the correct sortAt-desc position', () => {
-    const removed = [row('b', 200)]
-    const after = removeRows(rows, ['b'])
-    const restored = restoreRows(after, removed)
-    expect(restored.map((r) => r.id)).toEqual(['c', 'b', 'a'])
-  })
-
-  it('undo does not duplicate a row that is already present', () => {
-    const restored = restoreRows(rows, [row('b', 200)])
-    expect(restored.map((r) => r.id)).toEqual(['c', 'b', 'a'])
   })
 })
 
