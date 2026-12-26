@@ -21,9 +21,9 @@ or with cloud storage off; conversations that are deleted, merging or unresolved
 erasure or erased, whatever the person's setting is now; and recordings with a file that is gone from staging while
 another copy exists, because a save would settle that file as ``staged_missing`` for good. ``mark`` repeats the checks
 of people and conversations and reads --leave-out again for each step, and the save repeats its own checks for each
-recording. The save knows neither legal holds nor --leave-out. ``names_unmatched`` counts the names there that fit
-nobody with a recording. Replace that file in one move, never in place. A list or --leave-out file older than a day is
-refused: rebuild both and run again with the same journal.
+recording. ``undo --leave-out`` applies legal holds and that file to marks already set. ``names_unmatched`` counts the
+names there that fit nobody with a recording. Replace that file in one move, never in place. A list or --leave-out file
+older than a day is refused: rebuild both and run again with the same journal.
 
 ``mark`` needs ``--leave-out-recordings FILE SHA256`` or ``--no-recordings-left-out``. The file names single recordings,
 one {"uid", "session"} a line, and is read once, at the start. ``recordings_left_out`` were taken off the list,
@@ -63,10 +63,10 @@ reason to end). It needs ``--saver-starts TIME``, when saving is expected to beg
 deletes before two hours after that is not marked (``expiring``, ``left_out_expiring``). If the start moves to a later
 time, take the marks back and mark again.
 
-The save knows neither legal holds nor --leave-out, and the marks may wait for days. So take back what must be left out
-by now before the saver starts and after every change of that file: ``undo --leave-out FILE``. It says how many ``names``
-the file has. Compare that with the last time. It also takes back recordings with a file that is due for erasure or
-erased since the mark, because storage was off, even if it is on again.
+The marks may wait for days. So right before the saver starts, and again after every change of the --leave-out file, run
+``undo --leave-out FILE``: it takes back what must be left out by now. It says how many ``names`` the file has. Compare
+that with the last time. It also takes back recordings with a file that is due for erasure or erased since the mark,
+because storage was off, even if it is on again.
 
 ``mark --apply`` needs --limit. The dry run counts what a run with the same --limit would mark at most.
 
