@@ -536,7 +536,13 @@ def decode_unit_evidence(
             for part, output in parts:
                 mapped = {}
                 segments = projection_segments(
-                    part, binding, output, batch_segment_id=unit, policy=policy, owners=mapped
+                    part,
+                    binding,
+                    output,
+                    batch_segment_id=unit,
+                    policy=policy,
+                    owners=mapped,
+                    go=isinstance(item, go_units.GoUnit),
                 )
                 reconstructed.update((s.id, s) for s in segments)
                 # Projection uses the decoded result clock, which may differ
