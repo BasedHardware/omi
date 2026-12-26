@@ -202,7 +202,9 @@ def follow_person(lines: list, ledger: dict[str, list[str]], rows: dict[str, dic
 
 def protected_donor(row: dict, aliases: list[str]) -> bool:
     """Keep manual, edited, linked or curated rows. Uncertain historical edits stay kept."""
-    if row.get('source') not in (None, 'legacy', 'conversation') or len(aliases) > 1:
+    updated = row.get('updated_at')
+    by_notes = bool(updated) and updated == row.get('notes_written_at')  # The notes' own rewording is no edit.
+    if row.get('source') not in (None, 'legacy', 'conversation') or (len(aliases) > 1 and not by_notes):
         return True
     if any(
         row.get(field)
@@ -218,10 +220,10 @@ def protected_donor(row: dict, aliases: list[str]) -> bool:
         )
     ):
         return True
-    created, updated = row.get('created_at'), row.get('updated_at')
+    created = row.get('created_at')
     # All user updates stamp updated_at, including pre-receipt edits. Export and
     # completion updates can also do so: retain these ambiguous rows conservatively.
-    return not created or not updated or updated != created
+    return not created or not updated or (updated != created and not by_notes)
 
 
 def retired(row: dict) -> bool:
@@ -266,13 +268,22 @@ def repeats(row: dict, keys: dict[str, list[str]], kept: dict[str, dict], read: 
 
 
 def current_receipt(rows: dict[str, dict], receipt: dict) -> dict:
-    """The receipt, or nothing if it lacks a task the notes wrote.
+    """The receipt, or only the owner's recorded removals if it lacks a task the notes wrote.
 
     A reprocess replaced them all since, so its missing ones do not mean that their owner removed them.
     """
     recorded = {task_id for task_ids in (receipt.get('keys') or {}).values() for task_id in task_ids}
     by_notes = {i for i, row in rows.items() if row.get('source') == 'conversation' and not row.get('candidate_id')}
-    return {} if by_notes - recorded else receipt
+    if not by_notes - recorded:
+        return receipt
+    if not (removed := receipt.get('removed')):
+        return {}
+    keys = {identity: [i for i in ids if i in removed] for identity, ids in (receipt.get('keys') or {}).items()}
+    return {
+        'generation': receipt.get('generation', 0),
+        'keys': {k: v for k, v in keys.items() if v},
+        'removed': removed,
+    }
 
 
 def kept_wordings(
