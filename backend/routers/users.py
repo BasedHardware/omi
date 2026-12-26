@@ -172,6 +172,7 @@ from database import (
     session_audio_purge_jobs,
     speaker_evidence_verification as evidence_verification,
 )
+from database.speaker_auto_enroll import NewerPrivacyChoiceSaved
 from database.speaker_evidence_verification import observe_sweep
 from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
 from utils.hidden_paywall_signups import start_hidden_signup_check
@@ -717,6 +718,9 @@ def set_private_cloud_sync(request: Request, value: bool, uid: str = Depends(aut
     trace = trace_context(dict(request.scope.get('headers', ())))
     try:
         set_user_private_cloud_sync_enabled(uid, value, request_deadline=deadline, trace_id=trace[0] if trace else '-')
+    except NewerPrivacyChoiceSaved:
+        # Not a 503: a client repeats that, and the repeat would undo the later choice.
+        raise HTTPException(status_code=409, detail={'code': 'privacy_choice_superseded'}) from None
     except Exception as error:
         retryable = (rpc_deadline.RpcDeadlineExceeded, DeadlineExceeded, ServiceUnavailable)
         # The SDK's rollback can mask a begin or commit deadline with its own error.
@@ -2470,7 +2474,7 @@ def regenerate_daily_summary(
     conversations_data = recap_window.recorded_rows(uid, summary)
     if conversations_data is None:
         conversations_data = conversations_db.get_conversations(
-            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at', complete=True
         )
     else:
         start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)

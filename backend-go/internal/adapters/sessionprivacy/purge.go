@@ -191,7 +191,9 @@ func (s Store) purgeRefusedStaging(ctx context.Context, e Eraser) (bool, error) 
 		if err = work.remove(ctx, uid, key); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=NULL,staging_wait_reason=NULL,staging_wait_since=NULL,object_uri=NULL,object_generation=NULL
+		// Without its due time only audio_state still says that the owner had cloud sync off.
+		_, err = tx.Exec(ctx, `UPDATE session_chunks SET staging_purge_at=NULL,staging_wait_reason=NULL,staging_wait_since=NULL,object_uri=NULL,object_generation=NULL,
+			audio_state=CASE WHEN state='complete' AND audio_state IS DISTINCT FROM 'saved' THEN 'sync_off' ELSE audio_state END
 			WHERE uid=$1 AND chunk_key=$2`, uid, key)
 		return err
 	})
@@ -227,6 +229,17 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	}
 	if !fenced {
 		return nil, fencePurge(ctx, tx, uid, conversation)
+	}
+	if conversation != "" {
+		// Python sends a notice for every conversation its owner deletes. Without audio here there is
+		// nothing to erase, so do not take the account's erase gate.
+		var known bool
+		if err = tx.QueryRow(ctx, knownPurgeSQL, uid, conversation).Scan(&known); err != nil {
+			return nil, err
+		}
+		if !known {
+			return nil, finishPurge(ctx, tx, uid, conversation)
+		}
 	}
 	if err = work.permit(ctx, uid); err != nil {
 		return err, nil
@@ -335,6 +348,10 @@ const purgeChunksSQL = `SELECT chunk_key FROM (
 	SELECT c.chunk_key FROM session_chunks c WHERE c.uid=$1 AND c.session_id IS NULL AND c.state='silent'
 		AND c.metadata->>'conversation_id'=$2
 ) page ORDER BY chunk_key LIMIT $3`
+
+const knownPurgeSQL = `SELECT EXISTS(SELECT FROM sessions WHERE ` + matchesPurge + `)
+	OR EXISTS(SELECT FROM session_chunks WHERE uid=$1 AND session_id IS NULL AND state='silent' AND metadata->>'conversation_id'=$2)
+	OR EXISTS(SELECT FROM session_record_retention WHERE uid=$1 AND conversation_id=$2)`
 
 // Save the debit in the same transaction that removes its only evidence.
 // The session is already fenced, so use its last flushed revision here.
