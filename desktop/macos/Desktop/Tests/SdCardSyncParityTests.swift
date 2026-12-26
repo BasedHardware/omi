@@ -21,7 +21,7 @@ final class SdCardSyncParityTests: XCTestCase {
   }
 
   private func finishSyncBody(from source: String) throws -> String {
-    guard let start = source.range(of: "func finishSync()") else {
+    guard let start = source.range(of: "func finishSync(") else {
       throw XCTSkip("finishSync() not found")
     }
     let tail = source[start.lowerBound...]
@@ -122,22 +122,22 @@ final class SdCardSyncParityTests: XCTestCase {
   func testStorageSyncFinishSyncUploadsAfterDownload() throws {
     try assertSyncToCloudAfterDownload(
       in: try storageSyncSource(),
-      uploadCall: "await walService.syncToCloud()",
+      uploadCall: "await store.syncToCloud()",
       file: "StorageSyncService.swift")
     try assertSyncToCloudBeforeTeardown(
       in: try storageSyncSource(),
-      uploadCall: "await walService.syncToCloud()",
+      uploadCall: "await store.syncToCloud()",
       file: "StorageSyncService.swift")
   }
 
   func testWifiSyncFinishSyncUploadsAfterDownload() throws {
     try assertSyncToCloudAfterDownload(
       in: try wifiSyncSource(),
-      uploadCall: "await activeWalService.syncToCloud()",
+      uploadCall: "await store.syncToCloud()",
       file: "WifiSyncService.swift")
     try assertSyncToCloudAfterTeardown(
       in: try wifiSyncSource(),
-      uploadCall: "await activeWalService.syncToCloud()",
+      uploadCall: "await store.syncToCloud()",
       file: "WifiSyncService.swift")
   }
 }

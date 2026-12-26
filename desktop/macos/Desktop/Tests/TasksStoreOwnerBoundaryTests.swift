@@ -495,7 +495,10 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
     await gate.waitUntilStarted()
     illegallyMutateOwnerDefaults(to: "owner-b", defaults: defaults)
     await gate.release()
-    await operation.value
+    // toggleTask now reports whether the mutation took effect; a revoked lease
+    // must surface as false rather than an unused result.
+    let toggled = await operation.value
+    XCTAssertFalse(toggled)
 
     XCTAssertEqual(store.incompleteTasks.map(\.id), [task.id])
     XCTAssertTrue(store.completedTasks.isEmpty)
@@ -580,7 +583,10 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
     await transitionEffectiveOwner(to: nil)
     await transitionEffectiveOwner(to: "owner-a")
     await gate.release()
-    await operation.value
+    // toggleTask now reports whether the mutation took effect; the lease must
+    // not survive the generation change, so the toggle reports false.
+    let revokedByGeneration = await operation.value
+    XCTAssertFalse(revokedByGeneration)
 
     XCTAssertEqual(probe.localWrites, 0)
     XCTAssertEqual(probe.dashboardRefreshes, 0)
@@ -640,7 +646,11 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
     store.overdueTasks = [ownerBDashboard]
     store.error = nil
     await gate.release()
-    await operation.value
+    // The backend call returned after the owner swap made the captured lease
+    // stale; the toggle bails before syncing or touching arrays, so it reports
+    // that it did not take effect (callers must not mirror the summary).
+    let tookEffect = await operation.value
+    XCTAssertFalse(tookEffect)
 
     XCTAssertEqual(probe.localWrites, 1)
     XCTAssertEqual(probe.remoteRequests, 1)
@@ -726,6 +736,35 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
     XCTAssertEqual(store.incompleteTasks.map(\.id), [ownerBSentinel.id])
     XCTAssertFalse(store.isLoadingIncomplete)
     XCTAssertNil(store.error)
+  }
+
+  @MainActor
+  func testCancelledLoadDoesNotBlockTheNextOne() async {
+    let store = TasksStore.shared
+    await prepareOwnerBoundaryTest(store: store)
+    let gate = TasksStorePauseGate()
+    let operations = { (page: [TaskActionItem], suspend: Bool) in
+      TasksStore.OwnerBoundOperations(
+        fetchPage: { _, _, _, _ in
+          if suspend { await gate.pause() }
+          return .init(items: page, hasMore: false)
+        },
+        syncPage: { _, _, _ in },
+        hardDeleteAbsent: { _, _ in 0 },
+        loadIncomplete: { _ in page })
+    }
+    let abandoned = Task { @MainActor in
+      await store.loadIncompleteTasks(allowInitialReconciliation: false, operations: operations([], true))
+    }
+    await gate.waitUntilStarted()
+    abandoned.cancel()
+    await gate.release()
+    await abandoned.value
+
+    XCTAssertFalse(store.isLoadingIncomplete)
+    await store.loadIncompleteTasks(
+      allowInitialReconciliation: false, operations: operations([task(id: "from-phone")], false))
+    XCTAssertEqual(store.incompleteTasks.map(\.id), ["from-phone"])
   }
 
   @MainActor

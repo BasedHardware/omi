@@ -1,7 +1,7 @@
 """A local window refusal must not strand live sessions behind a serving bench."""
 
 import asyncio
-import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -12,6 +12,7 @@ import routers.listen.receiver as receiver_module
 from routers.listen.receiver import ListenReceiver
 from tests.unit.test_parakeet_window_live import runtime, _flush_capture
 from tests.unit.test_parakeet_failover_exhausted import Replacement, setup_chain
+from tests.unit.fixtures.live_stt_registry import enabled_live_targets
 from utils.observability import fallback
 from utils.stt import live_chain, live_router, parakeet_window as window, streaming as st
 from utils.stt.live_metrics import CHAIN_EXHAUSTED, WINDOW_ADMISSION
@@ -24,6 +25,7 @@ def _stt_failover_recovery_on(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def serving(monkeypatch, runtime):
+    enabled_live_targets(monkeypatch)
     monkeypatch.setenv('STT_ROUTING_MODE', 'shadow')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '0')
     monkeypatch.setenv('PARAKEET_WINDOW_MAX_SESSIONS', '8')
@@ -33,7 +35,7 @@ def serving(monkeypatch, runtime):
     monkeypatch.setattr(live_router, '_capacity_until', {})
 
 
-def host():
+def host(websocket=None):
     return SimpleNamespace(
         stt_service=st.STTService.modulate,
         stt_language='en',
@@ -45,14 +47,16 @@ def host():
         is_multi_channel=False,
         use_custom_stt=False,
         session_id='synthetic',
-        request=SimpleNamespace(uid='synthetic', vad_gate_override=False, websocket=AsyncMock()),
+        request=SimpleNamespace(
+            uid='synthetic', vad_gate_override=False, websocket=AsyncMock() if websocket is None else websocket
+        ),
         state=SimpleNamespace(active=True, stt_terminal_failure=False),
         client_device_context=SimpleNamespace(platform='ios'),
     )
 
 
-def dead_receiver():
-    actual = ListenReceiver(host(), [], {})
+def dead_receiver(websocket=None):
+    actual = ListenReceiver(host(websocket), [], {})
     previous = Replacement(lambda _: None)
     previous.is_connection_dead = True
     previous.typed_death_reason = 'modulate_serve_error'
@@ -82,15 +86,11 @@ async def test_capacity_refusal_reaches_serving_benched_soniox(monkeypatch):
 @pytest.mark.parametrize('revision', ['6a26acc', 'afa7800', '0ba6edb'])
 @pytest.mark.parametrize('previous_soniox', [False, True])
 async def test_historical_open_window_and_soniox_exhaust_with_failed_modulate(revision, previous_soniox):
-    source = subprocess.run(
-        ['git', 'show', f'{revision}:backend/utils/stt/live_chain.py'],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    fixture = Path(__file__).resolve().parents[1] / 'fixtures' / 'live_chain_history' / f'{revision}.py'
+    source = fixture.read_text(encoding='utf-8')
     source = source.replace('fallback_reason_for_typed_death', 'fallback_metric_reason')
     namespace = {'__name__': f'historical_chain_{revision}'}
-    exec(compile(source, f'{revision}/live_chain.py', 'exec'), namespace)
+    exec(compile(source, str(fixture), 'exec'), namespace)
     # Historical source predates the additive cohort label. Bind its counter
     # to a child without changing the historical selection/recovery behavior.
     namespace['CHAIN_EXHAUSTED'] = CHAIN_EXHAUSTED.labels(demand_cohort='ineligible')

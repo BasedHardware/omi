@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
+import 'package:omi/services/integrations/connection_wait.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -9,6 +12,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/settings/asana_settings_page.dart';
 import 'package:omi/pages/settings/clickup_settings_page.dart';
+import 'package:omi/pages/settings/connection_row.dart';
 import 'package:omi/pages/settings/google_tasks_settings_page.dart';
 import 'package:omi/pages/settings/integration_selection_card.dart';
 import 'package:omi/pages/settings/todoist_settings_page.dart';
@@ -23,7 +27,6 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 
 enum TaskIntegrationApp { appleReminders, todoist, clickup, asana, googleTasks, trello, monday }
@@ -135,9 +138,12 @@ extension TaskIntegrationAppExtension on TaskIntegrationApp {
 }
 
 class TaskIntegrationsPage extends StatefulWidget {
-  const TaskIntegrationsPage({super.key, this.authenticate});
+  const TaskIntegrationsPage({super.key, this.authenticate, this.reminders});
 
   final Future<bool> Function(TaskIntegrationApp app)? authenticate;
+
+  /// Replaces the phone's Reminders in tests.
+  final AppleRemindersService? reminders;
 
   @override
   State<TaskIntegrationsPage> createState() => _TaskIntegrationsPageState();
@@ -145,8 +151,22 @@ class TaskIntegrationsPage extends StatefulWidget {
 
 class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with WidgetsBindingObserver {
   TaskIntegrationApp? _pendingAuthApp;
-  bool _startingAuth = false;
+  late final _reminders = widget.reminders ?? AppleRemindersService();
   bool _selectingPending = false;
+  ConnectionWait? _connectionWait;
+
+  /// Each selection owns everything it starts: the confirmation dialog, the
+  /// browser launch, polling and the default save. A newer selection, a
+  /// departed page or an account change retires it, so a late result from an
+  /// older attempt can never select an app the user has moved on from.
+  int _selectionAttempt = 0;
+
+  bool Function() _ownSelection({bool claim = false}) {
+    final attempt = claim ? ++_selectionAttempt : _selectionAttempt;
+    final uid = SharedPreferencesUtil().uid;
+    return () => mounted && _selectionAttempt == attempt && SharedPreferencesUtil().uid == uid;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -159,6 +179,7 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
 
   @override
   void dispose() {
+    _connectionWait?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -167,7 +188,11 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       // Refresh when app comes back from background (e.g., after OAuth)
-      _loadFromBackend(forceRefresh: true);
+      if (_connectionWait?.isActive == true) {
+        _connectionWait!.refresh();
+      } else {
+        _loadFromBackend(forceRefresh: true);
+      }
     }
   }
 
@@ -175,66 +200,109 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
     if (!mounted) return;
     final provider = context.read<TaskIntegrationProvider>();
     await provider.loadFromBackend(forceRefresh: forceRefresh);
-    if (!mounted || provider.hasLoadError || provider.isLoading || _selectingPending) return;
-    final pending = _pendingAuthApp;
-    if (pending != null && provider.isAppConnected(pending)) {
-      _selectingPending = true;
-      final selected = await provider.setSelectedApp(pending);
-      _selectingPending = false;
-      if (!mounted) return;
-      if (selected) {
-        setState(() => _pendingAuthApp = null);
-        OmiFeedback.confirm(context, context.l10n.connectedToApp(pending.displayName));
-      } else {
+  }
+
+  void _waitForTaskConnection(TaskIntegrationApp pending, bool Function() isCurrent) {
+    if (_selectingPending) return;
+    _connectionWait?.cancel();
+    final provider = context.read<TaskIntegrationProvider>();
+    late final ConnectionWait wait;
+    wait = ConnectionWait(
+      isCurrent: () => isCurrent() && _pendingAuthApp == pending,
+      // A probe is one provider status read; it must outlive that read's own budget.
+      probeTimeout: provider.statusTimeout + const Duration(seconds: 5),
+      probe: () async {
+        await provider.loadFromBackend(forceRefresh: true, silent: true);
+        if (provider.hasLoadError) return ConnectionProbe.failed;
+        if (provider.isLoading) return ConnectionProbe.pending;
+        return switch (provider.statusOf(pending)) {
+          ConnectionStatus.connected || ConnectionStatus.chooseList => ConnectionProbe.connected,
+          ConnectionStatus.reconnect || ConnectionStatus.notConnected => ConnectionProbe.pending,
+        };
+      },
+    );
+    _connectionWait = wait;
+    unawaited(wait.start().then((outcome) async {
+      if (!mounted || !isCurrent() || !identical(_connectionWait, wait)) return;
+      if (outcome == ConnectionWaitOutcome.connected) {
+        // Signed in but nowhere to send tasks: the row says so, and picking a list finishes it.
+        if (!provider.isAppConnected(pending)) {
+          setState(() => _pendingAuthApp = null);
+          return;
+        }
+        setState(() => _selectingPending = true);
+        final bool selected;
+        try {
+          selected = await provider.setSelectedApp(pending);
+        } finally {
+          if (mounted) setState(() => _selectingPending = false);
+        }
+        if (!mounted || !isCurrent() || !identical(_connectionWait, wait)) return;
+        if (selected) {
+          setState(() => _pendingAuthApp = null);
+          OmiFeedback.confirm(context, context.l10n.connectedToApp(pending.displayName));
+        } else {
+          OmiFeedback.error(context, context.l10n.connectionErrorDesc);
+        }
+      } else if (outcome != ConnectionWaitOutcome.cancelled) {
         OmiFeedback.error(context, context.l10n.connectionErrorDesc);
       }
-    }
+    }));
   }
 
-  bool _shouldShowSettingsIcon() {
-    final selected = context.read<TaskIntegrationProvider>().selectedApp;
-    final hasSettings = (selected == TaskIntegrationApp.asana && AsanaService().isAuthenticated) ||
-        (selected == TaskIntegrationApp.clickup && ClickUpService().isAuthenticated) ||
-        (selected == TaskIntegrationApp.todoist && TodoistService().isAuthenticated) ||
-        (selected == TaskIntegrationApp.googleTasks && GoogleTasksService().isAuthenticated);
-    return hasSettings;
-  }
+  bool _isSignedIn(TaskIntegrationApp app) => switch (context.read<TaskIntegrationProvider>().statusOf(app)) {
+        ConnectionStatus.connected || ConnectionStatus.chooseList => true,
+        _ => false,
+      };
 
-  void _openSelectedAppSettings() {
-    final selected = context.read<TaskIntegrationProvider>().selectedApp;
-    if (selected == TaskIntegrationApp.asana && AsanaService().isAuthenticated) {
-      PlatformManager.instance.analytics.taskIntegrationSettingsOpened(appName: 'asana');
-      routeToPage(context, const AsanaSettingsPage());
-    } else if (selected == TaskIntegrationApp.clickup && ClickUpService().isAuthenticated) {
-      PlatformManager.instance.analytics.taskIntegrationSettingsOpened(appName: 'clickup');
-      routeToPage(context, const ClickUpSettingsPage());
-    } else if (selected == TaskIntegrationApp.todoist && TodoistService().isAuthenticated) {
-      PlatformManager.instance.analytics.taskIntegrationSettingsOpened(appName: 'todoist');
-      routeToPage(context, const TodoistSettingsPage());
-    } else if (selected == TaskIntegrationApp.googleTasks && GoogleTasksService().isAuthenticated) {
-      PlatformManager.instance.analytics.taskIntegrationSettingsOpened(appName: 'google_tasks');
-      routeToPage(context, const GoogleTasksSettingsPage());
-    }
+  /// The settings page of [app] once it is signed in, or null when there is nothing to set.
+  Widget? _settingsPage(TaskIntegrationApp app) {
+    if (!_isSignedIn(app)) return null;
+    return switch (app) {
+      TaskIntegrationApp.asana => const AsanaSettingsPage(),
+      TaskIntegrationApp.clickup => const ClickUpSettingsPage(),
+      TaskIntegrationApp.todoist => const TodoistSettingsPage(),
+      TaskIntegrationApp.googleTasks => const GoogleTasksSettingsPage(),
+      _ => null,
+    };
   }
 
   Future<void> _selectApp(TaskIntegrationApp app) async {
+    if (_selectingPending) return;
     if (!app.isAvailable) {
       _showComingSoonDialog(app);
       return;
+    }
+    final connects = !_isSignedIn(app);
+    // Apple Reminders asks the phone for access first, further down.
+    if (connects && app != TaskIntegrationApp.appleReminders) {
+      if (!await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration)) return;
+      if (!mounted || _selectingPending) return;
+    }
+    final isCurrent = _ownSelection(claim: true);
+    if (_pendingAuthApp != null && _pendingAuthApp != app) {
+      _connectionWait?.cancel();
+      _connectionWait = null;
+      setState(() => _pendingAuthApp = null);
     }
 
     // Check if Apple Reminders requires permission
     if (app == TaskIntegrationApp.appleReminders) {
       final provider = context.read<TaskIntegrationProvider>();
-      final remindersService = AppleRemindersService();
+      final remindersService = _reminders;
       final hasPermission = await remindersService.hasPermission();
+      if (!mounted || !isCurrent()) return;
       if (!hasPermission) {
         final granted = await remindersService.requestPermission();
+        if (!mounted || !isCurrent()) return;
         if (granted) {
+          await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration);
+          if (!mounted || !isCurrent()) return;
           // Update the provider's cached permission status with the granted result
           await provider.updateAppleRemindersPermission(granted: true);
           // Save connected status to backend so auto-sync works
           await provider.saveConnectionDetails(app.key, {'connected': true});
+          if (!mounted || !isCurrent()) return;
           await provider.setSelectedApp(app);
           PlatformManager.instance.analytics.taskIntegrationEnabled(appName: app.key, success: true);
           Logger.debug('✓ Task integration enabled: ${app.displayName} (${app.key})');
@@ -250,33 +318,43 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
         }
         return;
       }
+      if (connects) {
+        await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration);
+        if (!mounted || !isCurrent()) return;
+      }
       // Permission already granted - ensure backend knows it's connected
       await provider.saveConnectionDetails(app.key, {'connected': true});
+      if (!mounted || !isCurrent()) return;
       await provider.setSelectedApp(app);
       return;
     }
 
-    final (authenticated, authenticate) = switch (app) {
-      TaskIntegrationApp.todoist => (TodoistService().isAuthenticated, TodoistService().authenticate),
-      TaskIntegrationApp.asana => (AsanaService().isAuthenticated, AsanaService().authenticate),
-      TaskIntegrationApp.googleTasks => (GoogleTasksService().isAuthenticated, GoogleTasksService().authenticate),
-      TaskIntegrationApp.clickup => (ClickUpService().isAuthenticated, ClickUpService().authenticate),
-      _ => (false, () async => false),
-    };
-    if (!authenticated) {
-      if (_startingAuth) return;
-      _startingAuth = true;
-      if (!await _showAuthDialog(app) || !mounted) {
-        _startingAuth = false;
-        return;
+    final status = context.read<TaskIntegrationProvider>().statusOf(app);
+    if (status == ConnectionStatus.chooseList) {
+      unawaited(routeToPage(context, _settingsPage(app)!));
+      return;
+    }
+    if (status != ConnectionStatus.connected) {
+      final authenticate = switch (app) {
+        TaskIntegrationApp.todoist => TodoistService().authenticate,
+        TaskIntegrationApp.asana => AsanaService().authenticate,
+        TaskIntegrationApp.googleTasks => GoogleTasksService().authenticate,
+        TaskIntegrationApp.clickup => ClickUpService().authenticate,
+        _ => ({bool Function()? isCurrent}) async => false,
+      };
+      if (!await _showAuthDialog(app) || !mounted || !isCurrent()) return;
+      bool started;
+      try {
+        started = await (widget.authenticate?.call(app) ?? authenticate(isCurrent: isCurrent));
+      } catch (e) {
+        Logger.debug('Task integration authorization failed to start: $e');
+        started = false;
       }
-      final started = await (widget.authenticate?.call(app) ?? authenticate());
-      _startingAuth = false;
-      if (!mounted) return;
+      if (!mounted || !isCurrent()) return;
       if (started) {
         setState(() => _pendingAuthApp = app);
         OmiFeedback.info(context, context.l10n.completeAuthBrowser);
-        await _loadFromBackend(forceRefresh: true);
+        _waitForTaskConnection(app, isCurrent);
       } else {
         PlatformManager.instance.analytics.taskIntegrationAuthFailed(appName: app.key);
         OmiFeedback.error(context, context.l10n.failedToStartAppAuth(app.displayName));
@@ -286,7 +364,8 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
 
     // Save to backend via provider
     final saved = await context.read<TaskIntegrationProvider>().setSelectedApp(app);
-    if (!saved && mounted) OmiFeedback.error(context, context.l10n.connectionErrorDesc);
+    if (!mounted || !isCurrent()) return;
+    if (!saved) OmiFeedback.error(context, context.l10n.connectionErrorDesc);
 
     // Log app selection
     if (saved) Logger.debug('✓ Task integration selected: ${app.displayName} (${app.key})');
@@ -308,11 +387,6 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
       message: context.l10n.integrationComingSoon(app.displayName),
       okLabel: context.l10n.gotIt,
     );
-  }
-
-  bool _isAppConnected(TaskIntegrationApp app) {
-    // Use provider to get connection status so it updates reactively
-    return context.read<TaskIntegrationProvider>().isAppConnected(app);
   }
 
   String _getHeroTag(TaskIntegrationApp app) {
@@ -343,44 +417,20 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
   }
 
   Widget _buildAppTile(TaskIntegrationApp app, bool isLoading) {
-    final isSelected = context.read<TaskIntegrationProvider>().selectedApp == app;
+    final provider = context.read<TaskIntegrationProvider>();
+    final isSelected = provider.selectedApp == app;
     final isAvailable = app.isAvailable;
-    final isConnected = _isAppConnected(app);
-    final statusError =
-        app != TaskIntegrationApp.appleReminders && context.read<TaskIntegrationProvider>().hasLoadError;
-
-    final VoidCallback? onTap = isAvailable && !isLoading
-        ? () {
-            if (statusError) {
-              _loadFromBackend(forceRefresh: true);
-              return;
-            }
-            // If already connected and selected, open settings
-            if (isConnected && isSelected) {
-              if (app == TaskIntegrationApp.asana) {
-                routeToPage(context, const AsanaSettingsPage());
-              } else if (app == TaskIntegrationApp.clickup) {
-                routeToPage(context, const ClickUpSettingsPage());
-              } else if (app == TaskIntegrationApp.todoist) {
-                routeToPage(context, const TodoistSettingsPage());
-              } else if (app == TaskIntegrationApp.googleTasks) {
-                routeToPage(context, const GoogleTasksSettingsPage());
-              }
-            } else {
-              _selectApp(app);
-            }
-          }
-        : null;
+    final isRead = app == TaskIntegrationApp.appleReminders || (!isLoading && !provider.hasLoadError);
+    final status = isAvailable && isRead ? provider.statusOf(app) : null;
+    final isConnected = status == ConnectionStatus.connected;
 
     final Widget trailing;
     if (!isAvailable) {
       trailing = IntegrationStatusChip(context.l10n.comingSoon, tone: IntegrationChipTone.muted);
-    } else if (isLoading && app != TaskIntegrationApp.appleReminders) {
-      trailing = _buildShimmerButton();
-    } else if (statusError) {
-      trailing = IntegrationStatusChip(context.l10n.tryAgain, tone: IntegrationChipTone.muted);
-    } else if (!isConnected) {
-      trailing = IntegrationStatusChip(context.l10n.connect);
+    } else if (status == null) {
+      trailing = isLoading
+          ? _buildShimmerButton()
+          : IntegrationStatusChip(context.l10n.tryAgain, tone: IntegrationChipTone.muted);
     } else if (isSelected) {
       // Radio mark for connected services
       trailing = FaIcon(FontAwesomeIcons.solidCircleCheck, color: OmiColors.success, size: 24);
@@ -392,55 +442,43 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
       );
     }
 
-    return MergeSemantics(
-      child: Semantics(
-        button: true,
-        selected: isConnected ? isSelected : null,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: OmiSpacing.md),
-            child: Row(
-              children: [
-                // App Icon (with Hero animation for banner icons)
-                ExcludeSemantics(
-                  child: Hero(
-                    tag: _getHeroTag(app),
-                    child: SizedBox(
-                      width: 40,
-                      height: 40,
-                      child: app.logoPath != null
-                          ? ClipRRect(
-                              borderRadius: OmiRadius.smAll,
-                              child: Image.asset(app.logoPath!, width: 40, height: 40, fit: BoxFit.contain),
-                            )
-                          : Container(
-                              decoration: BoxDecoration(
-                                color: isAvailable ? app.iconColor.withValues(alpha: 0.2) : OmiColors.surface2,
-                                borderRadius: OmiRadius.smAll,
-                              ),
-                              child: FaIcon(
-                                app.icon,
-                                color: isAvailable ? app.iconColor : OmiColors.textTertiary,
-                                size: 24,
-                              ),
-                            ),
-                    ),
-                  ),
+    return ConnectionRow(
+      // Hero animation for banner icons
+      leading: Hero(
+        tag: _getHeroTag(app),
+        child: app.logoPath != null
+            ? ClipRRect(
+                borderRadius: OmiRadius.smAll,
+                child: Image.asset(app.logoPath!, width: 40, height: 40, fit: BoxFit.contain),
+              )
+            : Container(
+                decoration: BoxDecoration(
+                  color: isAvailable ? app.iconColor.withValues(alpha: 0.2) : OmiColors.surface2,
+                  borderRadius: OmiRadius.smAll,
                 ),
-                const SizedBox(width: OmiSpacing.md),
-                Expanded(
-                  child: Text(
-                    app.displayName,
-                    style: OmiType.body.copyWith(color: isAvailable ? OmiColors.textPrimary : OmiColors.textTertiary),
-                  ),
-                ),
-                trailing,
-              ],
-            ),
-          ),
-        ),
+                child: FaIcon(app.icon, color: isAvailable ? app.iconColor : OmiColors.textTertiary, size: 24),
+              ),
       ),
+      title: app.displayName,
+      enabled: isAvailable,
+      status: status,
+      selected: isConnected ? isSelected : null,
+      trailing: trailing,
+      onTap: isAvailable && !isLoading
+          ? () {
+              if (status == null) {
+                _loadFromBackend(forceRefresh: true);
+                return;
+              }
+              // If already connected and selected, open settings
+              if (isConnected && isSelected) {
+                final settings = _settingsPage(app);
+                if (settings != null) routeToPage(context, settings);
+              } else {
+                _selectApp(app);
+              }
+            }
+          : null,
     );
   }
 
@@ -448,7 +486,8 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
   Widget build(BuildContext context) {
     // Watch provider to rebuild when it changes
     final provider = context.watch<TaskIntegrationProvider>();
-    final isLoading = provider.isLoading || !provider.hasLoaded;
+    final isLoading = provider.isLoading || !provider.hasLoaded || _selectingPending;
+    final selectedSettings = _settingsPage(provider.selectedApp);
 
     return Scaffold(
       appBar: AppBar(
@@ -456,11 +495,14 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
         title: Text(context.l10n.taskIntegrations),
         actions: [
           // Settings icon for apps that have configuration options
-          if (_shouldShowSettingsIcon())
+          if (selectedSettings != null)
             OmiIconButton(
               icon: const Icon(Icons.settings),
               label: context.l10n.configureSettings,
-              onPressed: _openSelectedAppSettings,
+              onPressed: () {
+                PlatformManager.instance.analytics.taskIntegrationSettingsOpened(appName: provider.selectedApp.key);
+                routeToPage(context, selectedSettings);
+              },
             ),
         ],
       ),
@@ -473,9 +515,15 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
               if (provider.hasLoadError)
                 Semantics(liveRegion: true, child: Text(context.l10n.connectionErrorDesc, style: OmiType.subhead)),
               if (_pendingAuthApp != null) ...[
-                Text(context.l10n.completeAuthBrowser, style: OmiType.subhead),
+                Text(
+                    _selectingPending
+                        ? context.l10n.saving
+                        : !provider.hasLoadError && provider.isAppConnected(_pendingAuthApp!)
+                            ? context.l10n.connectedToApp(_pendingAuthApp!.displayName)
+                            : context.l10n.completeAuthBrowser,
+                    style: OmiType.subhead),
                 TextButton(
-                    onPressed: isLoading ? null : () => _loadFromBackend(forceRefresh: true),
+                    onPressed: isLoading ? null : () => _waitForTaskConnection(_pendingAuthApp!, _ownSelection()),
                     child: Text(context.l10n.tryAgain)),
               ],
               // App List
@@ -484,7 +532,7 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
                   children: TaskIntegrationApp.values
                       .where((app) {
                         // Hide Apple Reminders on Android
-                        if (app == TaskIntegrationApp.appleReminders && !PlatformService.isApple) {
+                        if (app == TaskIntegrationApp.appleReminders && !_reminders.isAvailable) {
                           return false;
                         }
                         return true;

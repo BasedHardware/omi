@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:omi/models/stt_response_schema.dart';
+import 'package:omi/services/sockets/pure_polling.dart';
 import 'package:omi/services/sockets/transcription_polling_service.dart';
 
 void main() {
@@ -42,7 +43,17 @@ void main() {
     });
   });
 
-  test('does not retry a 4xx response', () {
+  Future<SttProviderFailure> failureFor(http.Response response) async {
+    final client = MockClient((request) async => response);
+    try {
+      await providerWith(client).transcribe(audio);
+    } on SttProviderFailure catch (failure) {
+      return failure;
+    }
+    fail('a failed request must throw: a null result tells polling there was no speech');
+  }
+
+  test('a 4xx is sent once and reported as refused audio, never as silence', () {
     fakeAsync((async) {
       var calls = 0;
       final client = MockClient((request) async {
@@ -50,14 +61,64 @@ void main() {
         return http.Response('bad request', 400);
       });
 
-      var completed = false;
-      providerWith(client).transcribe(audio).then((_) => completed = true);
+      Object? error;
+      providerWith(client).transcribe(audio).catchError((Object e) {
+        error = e;
+        return null;
+      });
 
       async.elapse(const Duration(seconds: 10));
 
       expect(calls, 1);
-      expect(completed, isTrue);
+      expect(error, isA<SttProviderFailure>());
+      expect((error! as SttProviderFailure).kind, SttFailureKind.rejected);
+      expect((error! as SttProviderFailure).statusCode, 400);
     });
+  });
+
+  test('a 5xx that outlasts the in-call retries is retryable, not silence', () {
+    fakeAsync((async) {
+      var calls = 0;
+      final client = MockClient((request) async {
+        calls++;
+        return http.Response('down', 503);
+      });
+
+      Object? error;
+      providerWith(client).transcribe(audio).catchError((Object e) {
+        error = e;
+        return null;
+      });
+
+      async.elapse(const Duration(seconds: 10));
+
+      expect(calls, 3);
+      expect((error! as SttProviderFailure).kind, SttFailureKind.retryable);
+    });
+  });
+
+  test('a rate limit is retryable and carries the Retry-After', () async {
+    final failure = await failureFor(http.Response('slow down', 429, headers: {'retry-after': '7'}));
+    expect(failure.kind, SttFailureKind.retryable);
+    expect(failure.retryAfter, const Duration(seconds: 7));
+  });
+
+  test('a wrong key or endpoint needs attention', () async {
+    for (final status in [401, 402, 403, 404]) {
+      final failure = await failureFor(http.Response('no', status));
+      expect(failure.kind, SttFailureKind.needsAttention, reason: 'HTTP $status');
+    }
+  });
+
+  test('a 200 the schema cannot read is refused audio, so it is never sent and billed again', () async {
+    final failure = await failureFor(http.Response('<html>not json</html>', 200));
+    expect(failure.kind, SttFailureKind.rejected);
+    expect(failure.reason, 'unreadable_response');
+  });
+
+  test('a failure never carries the response body', () async {
+    final failure = await failureFor(http.Response('secret transcript text', 422));
+    expect(failure.toString(), isNot(contains('secret')));
   });
 
   test('gives up after the max attempts and rethrows', () {

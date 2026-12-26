@@ -51,6 +51,7 @@ def sa():
         "database": _pkg("database"),
         "utils": _pkg("utils"),
         "utils.llm": _pkg("utils.llm"),
+        "utils.ladder_v1": _leaf("utils.ladder_v1", ["feature_allowed"]),
         "utils.retrieval": _pkg("utils.retrieval"),
         "utils.retrieval.tools": _pkg("utils.retrieval.tools"),
         # Leaf modules screen_activity_tools binds at import.
@@ -64,6 +65,7 @@ def sa():
     with stub_modules(fakes):
         load_module_fresh("utils.model_text", str(_BACKEND / "utils" / "model_text.py"))
         load_module_fresh("utils.user_clock", str(_BACKEND / "utils" / "user_clock.py"))
+        load_module_fresh("utils.retrieval.chat_scope", str(_BACKEND / "utils" / "retrieval" / "chat_scope.py"))
         module = load_module_fresh(
             "utils.retrieval.tools.screen_activity_tools",
             os.path.join(str(_BACKEND), "utils", "retrieval", "tools", "screen_activity_tools.py"),

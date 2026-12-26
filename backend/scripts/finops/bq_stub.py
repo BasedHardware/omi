@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 
 
@@ -24,7 +25,9 @@ def parse_args(argv: list[str]) -> dict:
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a.startswith("--"):
+        if a in ("-f", "-t"):
+            flags[a[1:]] = True
+        elif a.startswith("--"):
             if "=" in a:
                 k, v = a[2:].split("=", 1)
                 flags[k] = v
@@ -61,6 +64,8 @@ def cmd_query(flags: dict) -> None:
         job_config.dry_run = True
     if flags.get("maximum_bytes_billed"):
         job_config.maximum_bytes_billed = int(flags["maximum_bytes_billed"])
+    if flags.get("job_timeout_ms"):
+        job_config.job_timeout_ms = int(flags["job_timeout_ms"])
     job = c.query(sql, job_config=job_config, job_id_prefix="finops_stub_")
     if flags.get("dry_run"):
         print(json.dumps({"dryRun": True, "totalBytesProcessed": job.total_bytes_processed}))
@@ -92,25 +97,28 @@ def csv_writer(rows: list[dict]) -> str:
     return buf.getvalue()
 
 
+def stage_table(ref: str) -> str:
+    ref = ref.replace(":", ".", 1)
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT")
+    if not project or not re.fullmatch(re.escape(project) + r"\.omi_finops\._stage_[a-z0-9_]+_[0-9a-f]{12}", ref):
+        die("expected a FinOps staging table in the current project")
+    return ref
+
+
 def cmd_load(flags: dict) -> None:
     from google.cloud import bigquery
 
     pos = flags["positional"]
-    if len(pos) < 3:
-        die("load requires <table_ref> <path> <schema>")
-    ref, path, schema = pos[0], pos[1], pos[2]
+    if len(pos) != 2 or not flags.get("noautodetect") or flags.get("replace"):
+        die("load requires --noautodetect <existing stage> <path>")
+    ref, path = stage_table(pos[0]), pos[1]
     c = client()
-    cols = []
-    for spec in schema.split(","):
-        name, typ = spec.split(":", 1)
-        typ = {"FLOAT": "FLOAT64", "BOOLEAN": "BOOL"}.get(typ, typ)
-        cols.append(bigquery.SchemaField(name, typ))
     cfg = bigquery.LoadJobConfig()
-    cfg.schema = cols
     cfg.source_format = bigquery.SourceFormat.NEWLINE_DELIMITED_JSON
-    cfg.write_disposition = bigquery.WriteDisposition.WRITE_TRUNCATE
+    cfg.create_disposition = bigquery.CreateDisposition.CREATE_NEVER
+    cfg.write_disposition = bigquery.WriteDisposition.WRITE_APPEND
     with open(path, "rb") as fh:
-        job = c.load_table_from_file(fh, ref.replace(":", ".", 1), job_config=cfg, job_id_prefix="finops_stub_")
+        job = c.load_table_from_file(fh, ref, job_config=cfg, job_id_prefix="finops_stub_")
     job.result()
     sys.stderr.write("loaded %s\n" % ref)
 
@@ -169,18 +177,11 @@ def cmd_mk(flags: dict) -> None:
 
 
 def cmd_rm(flags: dict) -> None:
-    from google.cloud import bigquery
-
     pos = flags["positional"]
-    if flags.get("t") and pos:
-        ref = pos[-1].replace(":", ".", 1)
-        try:
-            client().delete_table(ref, not_found_ok=True)
-            sys.stderr.write("deleted %s\n" % ref)
-        except Exception as e:  # noqa: BLE001
-            sys.stderr.write("rm %s ignored: %s\n" % (ref, e))
-        return
-    die("unsupported rm form")
+    if not (flags.get("f") and flags.get("t") and len(pos) == 1):
+        die("unsupported rm form")
+    ref = stage_table(pos[0])
+    client().delete_table(ref, not_found_ok=True)
 
 
 def main() -> None:

@@ -236,6 +236,7 @@ def test_high_offset_read_hydrates_only_the_emitted_page(service_mod, monkeypatc
     )
     # Visible historical: skip tombstone overrides so the page is hydrated.
     service.db_client.docs.clear()
+    monkeypatch.setattr(service_mod, "has_markers", lambda *args, **kwargs: False)
     service.canonical_statuses = MagicMock(return_value={})
 
     page = service.read(uid, limit=10, offset=250)

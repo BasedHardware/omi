@@ -48,8 +48,7 @@ can starve historical work; watch oldest backfill age and upstream fresh/
 backfill delivery deadlines (open <=1min, normal p95 <=5min, ceiling <=60min).
 If those gates fail, stop expansion and restore dedicated backfill capacity or
 reduce admitted backfill, rather than letting historical work jump queued live
-requests. This PR does not admit the dedicated record worker onto live GPUs:
-that worker still rejects shared-live mode. Stage C does zero ASR.
+requests. The dedicated record worker never runs on live GPUs. Stage C does zero ASR.
 The older streaming-shaped HTTP caller marks `X-Omi-STT-Surface: live-stream`;
 only packing-enabled service pods promote that marker to live priority, so its
 dark-merge behavior is unchanged. Modern windows keep their `live-window` marker.
@@ -95,6 +94,22 @@ nonzero DCGM in the final loaded sample, plus live-first/progress acceptance.
 Never increase admission from 2/35 merely because an average GPU is low.
 
 ## Daily train and rollback
+
+Two open blockers (swarm review 2026-10-18, still present 2026-10-20):
+
+- **Caller timeout (blocks step 3).** A packed >120s file is N serial quanta,
+  each waiting behind any queued live work, then whole-file v2 diarization, all
+  inside one HTTP response. The production pre-recorded client reads for 120s
+  (`_PARAKEET_TIMEOUT` in `utils/stt/pre_recorded.py`), retries the whole file
+  once, and completed quanta are not checkpointed. Before any caller reaches a
+  packing pod, either its read timeout covers worst-case quanta plus v2
+  diarization, or completed quanta are checkpointed. The 360s probe uses its
+  own client and is not evidence for this.
+- **Queue-age signal (blocks step 4).** The demand HPA takes each pod's max
+  queue age and then averages it across pods (`Pods`/`AverageValue`). On the
+  min3 floor, one pod at 60s backfill age and two at 0 read 20s, under the 30s
+  target. Before `autoscaling.demand.enabled=true`, use a fleet-max (External)
+  signal, or show in dev that one hot pod scales.
 
 1. Merge dark, then deploy the immutable image through the normal Parakeet
    workflow. Preserve every existing caller, HPA limit and floor. Capture the

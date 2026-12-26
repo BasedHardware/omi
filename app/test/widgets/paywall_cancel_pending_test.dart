@@ -19,10 +19,15 @@ class _Usage extends UsageProvider {
   Future<void> loadAvailablePlans() async {}
 
   @override
-  Future<void> fetchSubscription() async {}
+  Future<void> fetchSubscription({bool fresh = false}) async {}
 
   @override
-  Future<Map<String, dynamic>?> createUserCheckoutSession({required String priceId, String? promotionCode}) async {
+  Future<Map<String, dynamic>?> createUserCheckoutSession(
+      {required String priceId,
+      String? promotionCode,
+      int? trialDays,
+      String? currency,
+      bool superwallPaywall = false}) async {
     sessions.add(priceId);
     if (sessionError != null) throw sessionError!;
     return sessionResult;
@@ -44,9 +49,7 @@ _Usage _plusPending({String currentPriceId = 'price_plus_m', bool includeCurrent
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     ),
   );
   usage.debugSetAvailablePlans({
@@ -194,4 +197,51 @@ void main() {
     expect(failed, PaywallCheckoutOutcome.failed);
     expect(messages, [l10n.anErrorOccurredTryAgain]);
   });
+
+  for (final (locale, status, existing) in [
+    for (final locale in const [Locale('en'), Locale('de'), Locale('ar')]) ...[
+      (
+        locale,
+        409,
+        'You already have a subscription. Manage your existing subscription instead of starting a new checkout.'
+      ),
+      (locale, 400, 'User already has an active subscription (pending sync)'),
+    ]
+  ]) {
+    testWidgets('an existing plan ($status) is localized in ${locale.languageCode}, never resubscribe', (tester) async {
+      final usage = _Usage()..sessionResult = {'error': true, 'status_code': status, 'detail': existing};
+      addTearDown(usage.dispose);
+      final messages = <String>[];
+      late BuildContext pageContext;
+      await tester.pumpWidget(
+        ChangeNotifierProvider<UsageProvider>.value(
+          value: usage,
+          child: MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            locale: locale,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(body: Builder(builder: (context) {
+              pageContext = context;
+              return const SizedBox.shrink();
+            })),
+          ),
+        ),
+      );
+      final l10n = AppLocalizations.of(pageContext);
+
+      final outcome = await PaywallCheckout.start(
+        pageContext,
+        priceId: 'price_plus_m',
+        plan: 'plus',
+        interval: 'month',
+        source: 'outline_paywall',
+        surface: messages.add,
+      );
+
+      expect(outcome, PaywallCheckoutOutcome.failed);
+      expect(messages, [l10n.checkoutExistingSubscription]);
+      expect(messages, isNot(contains(existing)), reason: 'never surface raw server English for an existing plan');
+      expect(messages, isNot(contains(l10n.resubscribeFirstToChangePlans)));
+    });
+  }
 }

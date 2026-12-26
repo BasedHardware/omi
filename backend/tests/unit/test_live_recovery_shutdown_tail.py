@@ -808,7 +808,10 @@ async def test_written_tail_packet_is_never_metered_under_held_confirmation(monk
         baseline = soniox._ws.byte_count
         await until(lambda: soniox._ws.byte_count >= baseline + len(first))
         ws.feed_audio(second)
-        await until(lambda: bool(leg.tail))
+        # The first packet stays in the tail awaiting its held write
+        # confirmation, so `leg.tail` is already non-empty: wait for the
+        # receiver to actually accept the second packet before disconnecting.
+        await until(lambda: sum(len(packet.data) for packet in leg.tail) >= len(first) + len(second))
         ws.disconnect()
         await asyncio.wait_for(run_task, timeout=10)
         skipped = REPLAY_SKIPPED.labels(**labels)._value.get() - skipped_before
@@ -997,7 +1000,7 @@ async def test_stalled_soniox_queue_during_drain_reports_local_capacity(monkeypa
         raw._send_queue.put_nowait(b'\x01\x00')
     try:
         assert not await raw.wait_send_capacity()
-        assert raw.typed_death_reason == 'capacity_full'
+        assert raw.typed_death_reason == 'replay_send_stalled'
         assert raw.is_connection_dead
     finally:
         await stop([raw])

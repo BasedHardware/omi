@@ -231,66 +231,6 @@ final class APIClientRoutingTests: XCTestCase {
     )
   }
 
-  func testJITQATranscriptionBackendIsResolvedAtUseTime() {
-    let original = ProcessInfo.processInfo.environment["OMI_PYTHON_API_URL"]
-    defer {
-      if let original {
-        setenv("OMI_PYTHON_API_URL", original, 1)
-      } else {
-        unsetenv("OMI_PYTHON_API_URL")
-      }
-    }
-
-    setenv("OMI_PYTHON_API_URL", "http://127.0.0.1:18080", 1)
-    XCTAssertEqual(TranscriptionService.pythonBackendBaseURL, "http://127.0.0.1:18080/")
-
-    setenv("OMI_PYTHON_API_URL", "https://api.omiapi.com", 1)
-    XCTAssertEqual(TranscriptionService.pythonBackendBaseURL, "https://api.omiapi.com/")
-  }
-
-  func testJITQAExactTuplesResolveAcrossPythonDesktopAndAuthAuthorities() {
-    let bundleIdentifier = "com.omi.omi-jit-qa"
-    let tuples = [
-      (
-        python: "http://127.0.0.1:18080", desktop: "http://127.0.0.1:18081",
-        auth: "http://127.0.0.1:18080"
-      ),
-      (
-        python: "https://api.omiapi.com",
-        desktop: "https://desktop-backend-dt5lrfkkoa-uc.a.run.app",
-        auth: "https://api.omiapi.com"
-      ),
-    ]
-
-    for tuple in tuples {
-      XCTAssertEqual(
-        DesktopBackendEnvironment.pythonBaseURL(
-          useDevelopmentBackends: true,
-          bundleIdentifier: bundleIdentifier,
-          environmentValue: tuple.python
-        ),
-        "\(tuple.python)/"
-      )
-      XCTAssertEqual(
-        DesktopBackendEnvironment.rustBackendURL(
-          useDevelopmentBackends: true,
-          bundleIdentifier: bundleIdentifier,
-          environmentValue: tuple.desktop,
-          launchEnvironmentValue: tuple.desktop
-        ),
-        "\(tuple.desktop)/"
-      )
-      XCTAssertEqual(
-        DesktopBackendEnvironment.authBaseURL(
-          useDevelopmentBackends: true,
-          bundleIdentifier: bundleIdentifier,
-          environmentValue: tuple.auth
-        ),
-        "\(tuple.auth)/"
-      )
-    }
-  }
-
   func testBundleEnvironmentDoesNotOverwriteExplicitLaunchBackendURLs() {
     let launchEnvironment = [
       "OMI_DESKTOP_API_URL": "http://127.0.0.1:10343",
@@ -704,6 +644,7 @@ final class APIClientRoutingTests: XCTestCase {
     let session = URLSession(configuration: config)
     let client = APIClient(session: session)
     await client.setTestAuthHeader("Bearer test-token")
+    await client.setTestDeviceIdHash("20195001")
     return client
   }
 
@@ -723,6 +664,29 @@ final class APIClientRoutingTests: XCTestCase {
   }
 
   // -- Conversations (GET, DELETE → Python) --
+
+  func testSourceClicksMarkOnlyResolutionNotPendingSelectionOrPoll() async {
+    let client = await makeTestClient()
+    let start = URLCapture.capturedRequests.count
+    _ = try? await client.openSourceConversation(id: "test-123")
+    _ = try? await client.getConversation(id: "test-123")
+    _ = try? await client.getConversation(id: "test-123", polling: true)
+    _ = try? await client.openSourceConversation(id: "test-123")
+    let markers = URLCapture.capturedRequests.dropFirst(start).map { request in
+      request.headers.first { $0.key.lowercased() == "x-omi-recording-detail" }?.value
+    }
+    XCTAssertEqual(markers, ["1", nil, nil, "1"])
+  }
+
+  func testOnlyExplicitConversationOpenMarksDetail() async {
+    let client = await makeTestClient()
+    for (poll, userOpen) in [(false, false), (false, true), (true, true)] {
+      _ = try? await client.getConversation(id: "test-123", polling: poll, userOpen: userOpen)
+      let request = URLCapture.capturedRequests.last
+      let mark = request?.headers.first { $0.key.lowercased() == "x-omi-recording-detail" }?.value
+      XCTAssertEqual(mark, userOpen && !poll ? "1" : nil)
+    }
+  }
 
   func testGetConversationRoutesToPython() async {
     let client = await makeTestClient()
@@ -751,7 +715,7 @@ final class APIClientRoutingTests: XCTestCase {
 
   func testDeleteConversationRoutesToPython() async {
     let client = await makeTestClient()
-    try? await client.deleteConversation(id: "conv-456")
+    _ = try? await client.deleteConversation(id: "conv-456")
     assertRoutes(
       URLCapture.capturedRequests, host: "python-test", port: 9001,
       pathContains: "v1/conversations/conv-456?cascade=true", method: "DELETE",
@@ -842,6 +806,19 @@ final class APIClientRoutingTests: XCTestCase {
   }
 
   // -- Goals: manual URL path (PATCH → Python) --
+
+  func testGoalContextIncludesEndedGoalsWithoutPopulatingActiveCache() async throws {
+    URLCapture.setResponse(statusCode: 200, body: Data("[]".utf8))
+    let client = await makeTestClient()
+    _ = try await client.getGoalsIncludingEnded()
+    _ = try await client.getGoals()
+
+    let requests = URLCapture.capturedRequests
+    XCTAssertEqual(requests.map(\.method), ["GET", "GET"])
+    XCTAssertEqual(requests.map(\.url.path), ["/v1/goals/all", "/v1/goals/all"])
+    XCTAssertEqual(requests.first?.url.query, "include_ended=true")
+    XCTAssertNil(requests.last?.url.query)
+  }
 
   func testUpdateGoalProgressRoutesToPython() async {
     let client = await makeTestClient()
@@ -955,16 +932,6 @@ final class APIClientRoutingTests: XCTestCase {
       URLCapture.capturedRequests, host: "python-test", port: 9001,
       pathContains: "v1/users/me/subscription", method: "GET",
       label: "getUserSubscription")
-  }
-
-  func testGetReferralLinkRoutesToAuthAuthority() async {
-    setenv("OMI_AUTH_API_URL", "http://auth-test:9003", 1)
-    let client = await makeTestClient()
-    _ = try? await client.getReferralLink() as ReferralLinkResponse
-    assertRoutes(
-      URLCapture.capturedRequests, host: "auth-test", port: 9003,
-      pathContains: "v1/users/me/referral", method: "GET",
-      label: "getReferralLink")
   }
 
   // MARK: - Routing behavior: Rust-routed endpoints (customBaseURL: rustBackendURL)
@@ -1274,5 +1241,9 @@ final class APIClientRoutingTests: XCTestCase {
 extension APIClient {
   func setTestAuthHeader(_ header: String) async {
     self.testAuthHeader = header
+  }
+
+  func setTestDeviceIdHash(_ hash: String) async {
+    transport.testDeviceIdHash = hash
   }
 }

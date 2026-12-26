@@ -14,7 +14,10 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/experiments/pendant_reconnect_nudge.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/devices.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/wals/sync_wake_scope.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
@@ -43,12 +46,16 @@ class _RecordingAdapter implements AnalyticsAdapter {
 
 class _CaptureIntent extends ChangeNotifier implements CaptureProvider {
   int cleared = 0;
+  final reconnectDevices = <String?>[];
   int chargeStarts = 0;
   @override
   void onChargingStarted() => chargeStarts++;
   @override
-  void updateRecordingDevice(BtDevice? device) {
-    if (device == null) cleared++;
+  void updateRecordingDevice(BtDevice? device, {String? reconnectDeviceId}) {
+    if (device == null) {
+      cleared++;
+      reconnectDevices.add(reconnectDeviceId);
+    }
   }
 
   @override
@@ -163,6 +170,25 @@ void main() {
   });
 
   tearDown(AnalyticsManager.resetForTesting);
+
+  for (final type in [DeviceType.omi, DeviceType.openglass]) {
+    test('only a normalized pendant disconnect starts an absence ($type)', () async {
+      final prefs = SharedPreferencesUtil();
+      final previousUid = prefs.uid;
+      final uid = 'survey-disconnect-$type';
+      prefs.uid = uid;
+      addTearDown(() => prefs.uid = previousUid);
+      final raw = _device('survey-disconnect');
+      final provider = DeviceProvider()
+        ..connectedDevice = raw
+        ..pairedDevice = raw.copyWith(type: type);
+      addTearDown(provider.dispose);
+
+      provider.onDeviceDisconnected(captureLinkAlreadyHandled: true);
+      final later = PendantAbsence(now: () => DateTime.now().add(const Duration(days: 4)));
+      expect(later.eligibleDays(uid, paired: raw, connected: false), type == DeviceType.omi ? 4 : null);
+    });
+  }
 
   for (final emptyRead in [false, true]) {
     for (final recoverViaNotify in [false, true]) {
@@ -297,6 +323,95 @@ void main() {
     expect(capture.chargeStarts, 2, reason: 'a real unplug and replug remains a resume trigger');
   });
 
+  BtDevice pairNudgeFixture() {
+    final prefs = SharedPreferencesUtil();
+    final previousUid = prefs.uid;
+    final device = _device('long-lived-pendant');
+    prefs.uid = 'fixture-1';
+    prefs.btDevice = device;
+    prefs.saveStringList('pairedDeviceIds:fixture-1', [device.id]);
+    addTearDown(() async {
+      await prefs.btDeviceForget(device.id);
+      await prefs.remove('pairedDeviceIds:fixture-1');
+      prefs.uid = previousUid;
+    });
+    return device;
+  }
+
+  test('reconnect nudge measures the 72-hour gap from live pendant link loss', () {
+    final connectedAt = DateTime(2026, 11, 27, 12);
+    final disconnectedAt = connectedAt.add(const Duration(hours: 12));
+    final preferences = SharedPreferencesUtil();
+    final device = pairNudgeFixture();
+    final provider = DeviceProvider(clock: () => disconnectedAt)
+      ..pairedDevice = device
+      ..connectedDevice = device
+      ..isConnected = true;
+    addTearDown(provider.dispose);
+
+    bool eligibleAt(DateTime now) =>
+        PendantReconnectNudge.evaluate(
+          enabled: true,
+          uid: preferences.uid,
+          hasPairedPendant: PendantAbsence.isPendant(device),
+          now: now,
+          lastConnectedAt: preferences.pendantOfflineSince,
+          lastShownAt: 0,
+          lastEnrolledAt: 0,
+          lastDropoffSurfaceDay: '',
+          lastSyncAlertAt: 0,
+          createdAt: null,
+          paying: null,
+        ) !=
+        null;
+
+    provider.onDeviceConnectionStateChanged(device.id, DeviceConnectionState.disconnected);
+
+    expect(preferences.pendantOfflineSince, disconnectedAt.millisecondsSinceEpoch);
+    expect(eligibleAt(connectedAt.add(const Duration(hours: 72))), isFalse);
+    expect(eligibleAt(disconnectedAt.add(const Duration(hours: 72))), isTrue);
+  });
+
+  test('manual disconnect, duplicate loss and reconnect bound one offline interval', () async {
+    final prefs = SharedPreferencesUtil();
+    final device = pairNudgeFixture();
+    var now = DateTime.utc(2026, 12, 1);
+    final provider = DeviceProvider(clock: () => now)
+      ..connectedDevice = device
+      ..setIsConnected(true);
+    addTearDown(provider.dispose);
+    now = now.add(const Duration(hours: 12));
+    provider.setIsConnected(false);
+    final end = now.millisecondsSinceEpoch;
+    expect(prefs.pendantOfflineSince, end);
+    now = now.add(const Duration(hours: 60));
+    await provider.setConnectedDevice(null);
+    expect(prefs.pendantOfflineSince, end);
+    provider.connectedDevice = device;
+    provider.setIsConnected(true);
+    expect(prefs.pendantOfflineSince, 0);
+    await provider.setConnectedDevice(null);
+    expect(prefs.pendantOfflineSince, now.millisecondsSinceEpoch);
+  });
+
+  test('loss of an unconnected pairing or a non-pendant link leaves the nudge stamp alone', () {
+    final connectedAt = DateTime(2026, 11, 27, 12);
+    final preferences = SharedPreferencesUtil();
+    final device = pairNudgeFixture();
+    final provider = DeviceProvider(clock: () => connectedAt.add(const Duration(hours: 12)));
+    addTearDown(provider.dispose);
+
+    provider.pairedDevice = device;
+    provider.onDeviceConnectionStateChanged(device.id, DeviceConnectionState.disconnected);
+    expect(preferences.pendantOfflineSince, 0);
+
+    final watch = BtDevice(id: 'connected-watch', name: 'Watch', type: DeviceType.appleWatch, rssi: -50);
+    provider.pairedDevice = watch;
+    provider.connectedDevice = watch;
+    provider.onDeviceConnectionStateChanged(watch.id, DeviceConnectionState.disconnected);
+    expect(preferences.pendantOfflineSince, 0);
+  });
+
   test('disconnect emits Device Disconnected Detailed from the freshest persisted event', () async {
     final analytics = _RecordingAdapter();
     AnalyticsManager.configure(analytics);
@@ -355,6 +470,95 @@ void main() {
       expect(capture.cleared, recovery ? 0 : 1);
     });
   }
+
+  for (final reason in [
+    'connection_timeout',
+    'remote_device_terminated',
+    'gatt_status_8',
+    'gatt_status_19',
+    'manual',
+    'pairing_lost',
+    'unknown',
+    'clean_disconnect',
+    'capture_recovery',
+    'cccd_timeout',
+    'cccd_timeout_exhausted'
+  ]) {
+    test('capture receives $reason immediately even when reconnect cancels the UI debounce', () async {
+      const id = 'AA:AA:AA:AA:AA:13';
+      final capture = _CaptureIntent();
+      final provider = DeviceProvider(bleDiagnosticsLoader: (_) async => throw StateError('no diagnostics'));
+      addTearDown(provider.dispose);
+      addTearDown(capture.dispose);
+      addTearDown(() => BleBridge.instance.clearPeripheralForTesting(id));
+      provider.captureProvider = capture;
+      provider.pairedDevice = _device(id);
+      BleBridge.instance.onPeripheralDisconnected(id, reason);
+      provider.onDeviceConnectionStateChanged(id, DeviceConnectionState.disconnected);
+      final recovery = ['capture_recovery', 'cccd_timeout', 'cccd_timeout_exhausted'].contains(reason);
+      expect(capture.cleared, recovery ? 0 : 1);
+      if (!recovery) {
+        expect(
+            capture.reconnectDevices.single,
+            ['connection_timeout', 'remote_device_terminated', 'gatt_status_8', 'gatt_status_19'].contains(reason)
+                ? id
+                : null);
+      }
+      provider.onDeviceConnectionStateChanged(id, DeviceConnectionState.connected);
+      expect(capture.cleared, recovery ? 0 : 1);
+      if (recovery) expect(capture.reconnectDevices, isEmpty);
+    });
+  }
+
+  test('manual intent while already disconnected cannot poison the next connection', () async {
+    const id = 'AA:AA:AA:AA:AA:14';
+    final capture = _CaptureIntent();
+    final provider = DeviceProvider(bleDiagnosticsLoader: (_) async => throw StateError('no diagnostics'));
+    addTearDown(provider.dispose);
+    addTearDown(capture.dispose);
+    addTearDown(() => BleBridge.instance.clearPeripheralForTesting(id));
+    provider.captureProvider = capture;
+    provider.markDisconnectIntentional(id);
+    expect(capture.reconnectDevices, [null]);
+    await provider.setConnectedDevice(_device(id));
+    capture.reconnectDevices.clear();
+    BleBridge.instance.onPeripheralDisconnected(id, 'connection_timeout');
+    provider.onDeviceConnectionStateChanged(id, DeviceConnectionState.disconnected);
+    expect(capture.reconnectDevices, [id]);
+  });
+
+  test('manual intent on a live link survives metadata refresh and excludes grace', () async {
+    const id = 'AA:AA:AA:AA:AA:15';
+    final capture = _CaptureIntent();
+    final provider = DeviceProvider(bleDiagnosticsLoader: (_) async => throw StateError('no diagnostics'));
+    addTearDown(provider.dispose);
+    addTearDown(capture.dispose);
+    addTearDown(() => BleBridge.instance.clearPeripheralForTesting(id));
+    provider.captureProvider = capture;
+    await provider.setConnectedDevice(_device(id));
+    provider.markDisconnectIntentional(id.toLowerCase());
+    expect(capture.reconnectDevices, [null]);
+    await provider.setConnectedDevice(_device(id));
+    BleBridge.instance.onPeripheralDisconnected(id, 'connection_timeout');
+    provider.onDeviceConnectionStateChanged(id, DeviceConnectionState.disconnected);
+    expect(capture.reconnectDevices, [null, null]);
+  });
+
+  test('manual forget immediately retires an already admitted reconnect grace', () async {
+    const id = 'AA:AA:AA:AA:AA:16';
+    final capture = _CaptureIntent();
+    final provider = DeviceProvider(bleDiagnosticsLoader: (_) async => throw StateError('no diagnostics'));
+    addTearDown(provider.dispose);
+    addTearDown(capture.dispose);
+    addTearDown(() => BleBridge.instance.clearPeripheralForTesting(id));
+    provider.captureProvider = capture;
+    await provider.setConnectedDevice(_device(id));
+    BleBridge.instance.onPeripheralDisconnected(id, 'connection_timeout');
+    provider.onDeviceConnectionStateChanged(id, DeviceConnectionState.disconnected);
+    expect(capture.reconnectDevices, [id]);
+    provider.markDisconnectIntentional(id);
+    expect(capture.reconnectDevices, [id, null]);
+  });
 
   test('unreadable diagnostics still emit with unknown reason fields', () async {
     final analytics = _RecordingAdapter();

@@ -27,12 +27,15 @@ import logging
 import os
 import time
 import uuid
+from config.reliability_experiments import enabled as experiment
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, Optional, Set, cast
 
+from config.home_processing import ownership_enabled
 from config.sync_telemetry import bounded_correlation_ref, bounded_exception_class, bounded_sync_phase
-from database import sync_dead_letters
+from database.redis_claims import claim_key
 from database.redis_db import r
 from utils.observability.fallback import record_fallback
 from utils.sync import stage as sync_stage
@@ -153,6 +156,12 @@ def get_sync_ledger_fence_mode() -> SyncLedgerFenceMode:
         return SyncLedgerFenceMode.STANDBY
 
 
+def sync_ledger_fence_standby_configured() -> bool:
+    """Whether standby is the configured mode, not an invalid setting failing closed to it."""
+    raw = os.getenv(SYNC_LEDGER_FENCE_MODE_ENV, SyncLedgerFenceMode.LEGACY.value).strip().lower()
+    return raw == SyncLedgerFenceMode.STANDBY.value
+
+
 def sync_job_uses_ledger_fence(job: Dict[str, Any]) -> bool:
     """Whether this persisted job was admitted after the active cutover."""
     return job.get('ledger_fence_mode') == SyncLedgerFenceMode.ACTIVE.value
@@ -188,10 +197,18 @@ def create_sync_job(
     content_id: Optional[str] = None,
     dispatch_mode: str = 'inline',
     ledger_fence_mode: str = SyncLedgerFenceMode.LEGACY.value,
+    recording_ids: list[str] | None = None,
+    target_conversation_id: str | None = None,
+    end_id: str | None = None,
+    end_through_s: float | None = None,
+    policy=None,
 ) -> Dict[str, Any]:
     """Create a new sync job and store in Redis. Returns the job dict."""
     if job_id is None:
         job_id = str(uuid.uuid4())
+    from config.policy import resolve_batch_policy
+
+    policy = policy or resolve_batch_policy(uid)
     now = time.time()
     job: Dict[str, Any] = {
         'job_id': job_id,
@@ -208,6 +225,8 @@ def create_sync_job(
         'successful_segments': 0,
         'failed_segments': 0,
         'result': None,
+        'recording_ids': sorted(set(recording_ids or [])),
+        'target_conversation_id': target_conversation_id,
         'error': None,
         'reason_code': None,
         'retry_after': None,
@@ -220,12 +239,16 @@ def create_sync_job(
         # revision from fencing a job started before the hard old-revision
         # retirement, and prevents a later configuration regression from
         # silently downgrading a fenced job to legacy behavior.
+        'policy': policy.to_dict(),
+        'policy_source': 'admission',
         'ledger_fence_mode': (
             SyncLedgerFenceMode.ACTIVE.value
             if ledger_fence_mode == SyncLedgerFenceMode.ACTIVE.value
             else SyncLedgerFenceMode.LEGACY.value
         ),
     }
+    if end_id:
+        job.update(end_id=end_id, end_through_s=end_through_s)
     key = _key(f'{JOB_KEY_PREFIX}{job_id}')
     r.set(key, json.dumps(job, default=str), ex=JOB_TTL_SECONDS)
     index_key = _key(f'pending_sync_jobs:{uid}')
@@ -265,6 +288,59 @@ def get_sync_job(job_id: str) -> Optional[Dict[str, Any]]:
     return cast(Dict[str, Any], raw) if isinstance(raw, dict) else None
 
 
+def load_sync_job_policy(job_id: str, *, policy=None) -> Optional[Dict[str, Any]]:
+    """Admission-only policy repair; status, worker and projection reads stay pure.
+
+    An admitting caller may supply an already recorded admission part or
+    resolve once here. Non-admission roles do not call this mutating helper.
+    """
+    data = r.get(_key(f'{JOB_KEY_PREFIX}{job_id}'))
+    if not data:
+        return None
+    try:
+        raw = json.loads(_as_redis_text(data))
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    if isinstance(raw.get('policy'), dict) or not isinstance(raw.get('uid'), str):
+        return raw
+    return _pin_legacy_job_policy(job_id, raw, _as_redis_text(data), policy=policy)
+
+
+def _pin_legacy_job_policy(job_id: str, job: Dict[str, Any], raw: str, *, policy=None) -> Optional[Dict[str, Any]]:
+    """CAS an old job's first policy without losing progress or resetting TTL."""
+    from config.policy import resolve_batch_policy
+    from config.policy.telemetry import record_policy_source
+
+    policy = policy or resolve_batch_policy(job['uid'], source='fallback')
+    original_uid = job['uid']
+    script = (
+        "if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end "
+        "redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL') return 1"
+    )
+    key = _key(f'{JOB_KEY_PREFIX}{job_id}')
+    for _ in range(3):
+        updated = {**job, 'policy': policy.to_dict(), 'policy_source': 'fallback'}
+        if r.eval(script, 1, key, raw, json.dumps(updated, default=str)) == 1:
+            record_policy_source('fallback', policy.policy_id)
+            return updated
+        current = r.get(key)
+        if not current:
+            return None
+        try:
+            raw = _as_redis_text(current)
+            decoded = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(decoded, dict) or decoded.get('uid') != original_uid:
+            return None
+        job = decoded
+        if isinstance(job.get('policy'), dict):
+            return job  # A concurrent reader's persisted snapshot wins.
+    raise RuntimeError('sync job policy persistence contended')  # Never expose an unrecorded policy.
+
+
 def is_sync_job_stale(job: Dict[str, Any], *, now: Optional[float] = None) -> bool:
     """Return whether a 'processing' job has gone silent past the stale bound.
 
@@ -280,15 +356,59 @@ def is_sync_job_stale(job: Dict[str, Any], *, now: Optional[float] = None) -> bo
     job no attempt ever started qualifies: a worker re-queuing between Cloud
     Tasks retries (mark_job_queued_for_retry) sets ``attempt``/``started_at``,
     and that pending retry must never be flipped terminal by a poll, however
-    long its backoff.
+    long its backoff — unless an overdue ``deferred_until`` marker proves the
+    budget-deferral chain already consumed the whole attempt contract, in
+    which case no queue retry is coming and the marker's horizon is the
+    recovery bound.
     """
     # The UID owner/sweeper, not a polling reader, owns liveness for accepted
     # sequenced jobs. Waiting in the per-UID queue is expected to exceed the
     # direct Cloud Tasks dispatch-stale threshold for a heavy account.
     if job.get('dispatch_mode') == 'sequenced':
         return False
+    reference_time = time.time() if now is None else now
+    # Marker read before any status branching: a budget expiry can land during
+    # staged-file download or other post-lock work before the attempt marks the
+    # job processing, and the delayed replacement is scheduled past the
+    # preserved run lock's TTL — beyond the queued dispatch-stale threshold.
+    # Whether the deferral caught the job queued or processing, the silence
+    # until the replacement is due is planned, not a lost dispatch: a poll in
+    # the unlocked gap must not finalize it in either state.
+    raw_deferred_until = job.get('deferred_until')
+    deferred_until = (
+        float(raw_deferred_until)
+        if isinstance(raw_deferred_until, (int, float)) and not isinstance(raw_deferred_until, bool)
+        else None
+    )
+    deferred = deferred_until is not None
     status = job.get('status')
     if status == 'processing':
+        if deferred and reference_time < deferred_until:
+            return False
+        threshold = STALE_THRESHOLD_SECONDS
+    elif (
+        status == 'queued'
+        and job.get('dispatch_mode') == 'cloud_tasks'
+        and deferred
+        and reference_time < deferred_until
+    ):
+        # The replacement is deliberately scheduled ~31 minutes out (past the
+        # preserved lock's TTL); the 30-minute queued-dispatch-stale threshold
+        # would classify it dispatch-lost before it is due. Guard the window
+        # exactly as the processing branch does, then resume normal
+        # queued-dispatch staleness once the replacement is overdue.
+        return False
+    elif status == 'queued' and job.get('dispatch_mode') == 'cloud_tasks' and deferred:
+        # Overdue deferred marker: the final replacement either exhausted the
+        # attempt contract (deferrals_exhausted) or was never scheduled, and no
+        # sequencer owner or run lock remains to resume the job. A prior
+        # retryable failure (mark_job_queued_for_retry) leaves attempt/started_at
+        # populated, but that pending queue retry can never run — the queue's
+        # attempts were already spent earning those deferrals — so the
+        # never-stale pending-retry exemption must not strand the job and its
+        # content claim until the Redis TTL. The overdue marker itself is the
+        # recovery signal: make the queued state stale on the processing
+        # threshold, the same bound the marker-horizon comment above promises.
         threshold = STALE_THRESHOLD_SECONDS
     elif (
         status == 'queued'
@@ -302,7 +422,6 @@ def is_sync_job_stale(job: Dict[str, Any], *, now: Optional[float] = None) -> bo
     updated_at = job.get('updated_at') or job.get('created_at')
     if not isinstance(updated_at, (int, float)):
         return False
-    reference_time = time.time() if now is None else now
     return reference_time - updated_at > threshold
 
 
@@ -322,29 +441,6 @@ def sync_job_run_lock_present(job_id: str) -> bool:
     return bool(r.exists(_key(f'{RUN_LOCK_KEY_PREFIX}{job_id}')))
 
 
-def _backfill_dead_letter_pending(job_id: str, job: Optional[Dict[str, Any]], reason_code: Any) -> None:
-    """Write the durable pending record before a backfill terminal Redis publish.
-
-    A Firestore failure must propagate: terminalizing Redis without the
-    durable record is worse than retrying the publish.
-    """
-    if not isinstance(job, dict) or job.get('lane') != 'backfill':
-        return
-    sync_dead_letters.record_dead_letter_pending(
-        job_id=job_id,
-        uid=job.get('uid'),
-        conversation_id=job.get('conversation_id'),
-        failure_code=sync_dead_letters.dead_letter_failure_code(reason_code),
-    )
-
-
-def _backfill_dead_letter_confirmed(job_id: str, job: Optional[Dict[str, Any]]) -> None:
-    """Confirm the pending record after a winning backfill terminal CAS."""
-    if not isinstance(job, dict) or job.get('lane') != 'backfill':
-        return
-    sync_dead_letters.confirm_dead_letter(job_id)
-
-
 # Match SyncLocalFilesResultResponse's wire fields. The two internal strike
 # fields must survive terminal polling/task cleanup races; they are not wire
 # fields but prevent repeated persistence failures from retrying indefinitely.
@@ -357,6 +453,8 @@ _TERMINAL_RESULT_FIELDS = frozenset(
         'errors',
         'repeat_failure_key',
         'repeat_failure_fingerprint',
+        'frame_outcomes_v1',
+        'speech_detected_no_text',
     )
 )
 
@@ -380,10 +478,37 @@ def _compact_terminal_job(job: Dict[str, Any]) -> None:
         job['result'] = compact if compact or not result else {'new_memories': []}
 
 
+def receipt_channel(uid: str) -> str:
+    return _key(f'sync_receipt_ready:{uid}')
+
+
+RECEIPT_NOTE_TTL_SECONDS = 3600
+
+
+def receipt_note_key(uid: str, job_id: str) -> str:
+    return _key(f'sync_receipt_done:{uid}:{job_id}')
+
+
+def leave_receipt_note(uid: str, job_id: str) -> None:
+    """Record that this job finished, before its wake is published.
+
+    A waiter that subscribes after the wake finds the note; one that subscribed before gets the wake.
+    Callers must already have admitted this account under receipt_long_poll before writing any note or wake.
+    """
+    r.set(receipt_note_key(uid, job_id), '1', ex=RECEIPT_NOTE_TTL_SECONDS)
+
+
 def _cleanup_terminal_segments(job_id: str, job: Optional[Dict[str, Any]]) -> None:
     """Only a winning terminal CAS authorizes removal of retry checkpoints."""
     if job is None or job.get('status') not in TERMINAL_STATUSES:
         return
+    if experiment('receipt_long_poll', job.get('uid')):
+        try:
+            leave_receipt_note(job['uid'], job_id)
+            r.publish(receipt_channel(job['uid']), job_id)
+        except Exception as error:
+            # The terminal CAS is authoritative. The phone's paced poll recovers a missed wake.
+            logger.warning('sync receipt wake unavailable exception_type=%s', type(error).__name__)
     try:
         r.delete(_key(f'{PROCESSED_SEGMENTS_KEY_PREFIX}{job_id}'))
     except Exception as error:
@@ -672,6 +797,11 @@ def fenced_mark_job_processing(
         {
             'status': 'processing',
             'started_at': started_at,
+            # The budget-deferral marker guards the planned-silence window
+            # while the delayed replacement waits; the delivery that is now
+            # running IS that replacement arriving, so its transition to
+            # processing retires the marker instead of leaving it to expire.
+            'deferred_until': None,
         },
         now=started_at,
         allowed_current_statuses={'queued', 'processing'},
@@ -685,6 +815,7 @@ def mark_job_processing(job_id: str) -> Optional[Dict[str, Any]]:
         {
             'status': 'processing',
             'started_at': time.time(),
+            'deferred_until': None,
         },
     )
 
@@ -729,6 +860,13 @@ def _sync_job_finalization_updates(
             ),
         },
     )
+
+
+def _publish_end_checkpoint(finalized, result, status, total):
+    if status == 'completed' and finalized.get('end_id'):
+        from utils.conversations.end_checkpoint_receipt import batch_completed
+
+        batch_completed(finalized, result, total)
 
 
 def _log_sync_job_finalized(
@@ -789,14 +927,10 @@ def finalize_sync_job(
     written into the stored result or returned document.
     """
     status, total, failed, updates = _sync_job_finalization_updates(result, completed_at=time.time())
-    dead_letter = status in ('failed', 'partial_failure')
-    if dead_letter:
-        _backfill_dead_letter_pending(job_id, get_sync_job(job_id), result.get('reason_code'))
 
     finalized = update_sync_job(job_id, updates)
     if finalized is not None:
-        if dead_letter:
-            _backfill_dead_letter_confirmed(job_id, finalized)
+        _publish_end_checkpoint(finalized, result, status, total)
         _log_sync_job_finalized(
             finalized=finalized,
             result=result,
@@ -832,9 +966,6 @@ def _fenced_finalize_sync_job(
     """
     completed_at = time.time() if now is None else now
     status, total, failed, updates = _sync_job_finalization_updates(result, completed_at=completed_at)
-    dead_letter = status in ('failed', 'partial_failure')
-    if dead_letter:
-        _backfill_dead_letter_pending(job_id, get_sync_job(job_id), result.get('reason_code'))
     mutation = fenced_update_sync_job(
         job_id,
         run_lock_token,
@@ -843,8 +974,7 @@ def _fenced_finalize_sync_job(
         allowed_current_statuses=allowed_current_statuses,
     )
     if mutation.applied and mutation.job is not None:
-        if dead_letter:
-            _backfill_dead_letter_confirmed(job_id, mutation.job)
+        _publish_end_checkpoint(mutation.job, result, status, total)
         _log_sync_job_finalized(
             finalized=mutation.job,
             result=result,
@@ -928,7 +1058,6 @@ def mark_job_failed(
     retry_after: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     """Mark job as failed with error message."""
-    _backfill_dead_letter_pending(job_id, get_sync_job(job_id), reason_code)
     finalized = update_sync_job(
         job_id,
         {
@@ -940,8 +1069,6 @@ def mark_job_failed(
             'retry_after': retry_after,
         },
     )
-    if finalized is not None:
-        _backfill_dead_letter_confirmed(job_id, finalized)
     return finalized
 
 
@@ -956,7 +1083,6 @@ def fenced_mark_job_failed(
 ) -> FencedSyncJobMutation:
     """Publish an explicit failure only while the caller retains the run lock."""
     completed_at = time.time() if now is None else now
-    _backfill_dead_letter_pending(job_id, get_sync_job(job_id), reason_code)
     mutation = fenced_update_sync_job(
         job_id,
         run_lock_token,
@@ -971,51 +1097,16 @@ def fenced_mark_job_failed(
         now=completed_at,
         allowed_current_statuses={'queued', 'processing'},
     )
-    if mutation.applied:
-        _backfill_dead_letter_confirmed(job_id, mutation.job)
     return mutation
 
 
-def mark_job_queued_for_retry(job_id: str, attempt: int, error: str) -> Optional[Dict[str, Any]]:
-    """Reset a job to 'queued' before a Cloud Tasks retry.
-
-    Queued jobs are exempt from stale finalization, so app polling during a
-    retry backoff cannot flip a pending Cloud Tasks retry to terminal failed.
-    """
-    return update_sync_job(
-        job_id,
-        {
-            'status': 'queued',
-            'attempt': attempt,
-            'last_error': error,
-        },
-    )
-
-
-def fenced_mark_job_queued_for_retry(
-    job_id: str,
-    run_lock_token: str,
-    attempt: int,
-    error: str,
-    *,
-    now: Optional[float] = None,
-) -> FencedSyncJobMutation:
-    """Return a job to the Cloud Tasks queue only while its owner is current."""
-    return fenced_update_sync_job(
-        job_id,
-        run_lock_token,
-        {
-            'status': 'queued',
-            'attempt': attempt,
-            'last_error': error,
-        },
-        now=now,
-        allowed_current_statuses={'queued', 'processing'},
-    )
-
-
 _ACQUIRE_LOCK_WITH_EPOCH_SCRIPT = """
-if redis.call('get', KEYS[1]) ~= false then
+local held = redis.call('get', KEYS[1])
+if held then
+    -- The reply of this very attempt was lost: it already holds the lock.
+    if string.sub(held, -#ARGV[1] - 1) == ':' .. ARGV[1] then
+        return {1, held}
+    end
     return {0}
 end
 local epoch = redis.call('incr', KEYS[2])
@@ -1045,7 +1136,7 @@ def get_sync_job_run_lock_epoch(token: str) -> int:
     return epoch if epoch > 0 else 0
 
 
-def try_acquire_job_run_lock(job_id: str) -> Optional[str]:
+def try_acquire_job_run_lock(job_id: str, lease_seconds: int = RUN_LOCK_TTL_SECONDS) -> Optional[str]:
     """Acquire a generic compare-delete run lock, or return ``None`` if held.
 
     Audio merge and account-deletion tasks share this primitive but do not have
@@ -1053,7 +1144,7 @@ def try_acquire_job_run_lock(job_id: str) -> Optional[str]:
     durable lease epoch.
     """
     token = str(uuid.uuid4())
-    acquired = r.set(_key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), token, nx=True, ex=RUN_LOCK_TTL_SECONDS)
+    acquired = claim_key(r, _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'), lease_seconds, value=token)
     return token if acquired else None
 
 
@@ -1065,7 +1156,7 @@ def try_acquire_sync_job_run_lock(job_id: str) -> Optional[str]:
     a delayed old bind to win a durable ownership race. Existing callers keep
     using the opaque token for renew/release/fenced job mutations.
     """
-    response = r.eval(
+    args = (
         _ACQUIRE_LOCK_WITH_EPOCH_SCRIPT,
         2,
         _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'),
@@ -1073,6 +1164,13 @@ def try_acquire_sync_job_run_lock(job_id: str) -> Optional[str]:
         str(uuid.uuid4()),
         RUN_LOCK_TTL_SECONDS,
     )
+    try:
+        response = r.eval(*args)
+    except Exception as error:
+        try:
+            response = r.eval(*args)
+        except Exception:
+            raise error from None
     if not isinstance(response, (list, tuple)) or not response:
         raise RuntimeError('sync job run-lock acquisition returned an invalid Redis response')
     acquired = _as_redis_text(response[0])
@@ -1117,7 +1215,7 @@ return 0
 """
 
 
-def renew_job_run_lock(job_id: str, token: str) -> bool:
+def renew_job_run_lock(job_id: str, token: str, lease_seconds: int = RUN_LOCK_TTL_SECONDS) -> bool:
     """Renew a run lease only when *token* still owns it.
 
     Redis errors deliberately propagate: a caller must distinguish an
@@ -1130,7 +1228,7 @@ def renew_job_run_lock(job_id: str, token: str) -> bool:
             1,
             _key(f'{RUN_LOCK_KEY_PREFIX}{job_id}'),
             token,
-            RUN_LOCK_TTL_SECONDS,
+            lease_seconds,
         )
     )
 
@@ -1217,6 +1315,20 @@ def get_processed_segments(job_id: str) -> Set[str]:
         return set()
 
 
+def was_marked_once(job_id: str, tag: str) -> bool:
+    """Read side of try_mark_once; strict bool, fails closed on Redis error.
+
+    A read drives decisions (the sync empty-success guard), not idempotent
+    side effects, so an unreadable marker reports absent instead of assuming
+    the side effect already ran.
+    """
+    try:
+        return bool(r.get(_key(f'{ONCE_KEY_PREFIX}{job_id}:{tag}')))
+    except Exception as e:
+        logger.warning('was_marked_once failed for %s:%s: %s', job_id, tag, e)
+        return False
+
+
 def try_mark_once(job_id: str, tag: str) -> bool:
     """SETNX guard so per-job side effects (fair-use metering, usage recording)
     run at most once across Cloud Tasks retries.
@@ -1237,10 +1349,11 @@ def try_mark_once(job_id: str, tag: str) -> bool:
         return True
 
 
-def pending_sync_jobs(uid: str) -> list[dict[str, Any]]:
+def pending_sync_jobs(uid: str, *, listed_conversation_ids: set[str] | None = None) -> list[dict[str, Any]]:
     """Read at most 100 owner-indexed Redis jobs, without scanning global keys."""
-    from datetime import datetime, timezone
-
+    enabled = ownership_enabled(uid)
+    represented = set(listed_conversation_ids or ())
+    seen_recordings: set[tuple[str, str]] = {('conversation', cid) for cid in represented}
     index_key = _key(f'pending_sync_jobs:{uid}')
     ids = r.zrevrange(index_key, 0, 99) or []
     result = []
@@ -1255,12 +1368,39 @@ def pending_sync_jobs(uid: str) -> list[dict[str, Any]]:
         conversations = sorted(
             set(job_result.get('new_memories') or []) | set(job_result.get('updated_memories') or [])
         )
+        recording_count = 1
+        if enabled:
+            target = job.get('target_conversation_id')
+            if target:
+                conversations = sorted(set(conversations) | {target})
+            # Suppress only a completely represented job. Empty and partial
+            # ownership cannot prove that its remaining recordings are listed.
+            if listed_conversation_ids is not None and conversations and set(conversations).issubset(represented):
+                continue
+            # Several chunk uploads may still be separate jobs for one recording.
+            # Dedupe representation only; raw writer-lease readers keep every job.
+            recording_ids = job.get('recording_ids') or []
+            keys = (
+                {('recording', rid) for rid in recording_ids}
+                if recording_ids
+                else {('conversation', cid) for cid in conversations}
+            )
+            recording_count = len(keys) or 1
+            if listed_conversation_ids is not None and keys:
+                unseen = keys - seen_recordings
+                if not unseen:
+                    continue
+                recording_count = len(unseen)
+                seen_recordings.update(unseen)
+            if listed_conversation_ids is not None:
+                conversations = [cid for cid in conversations if cid not in represented]
         result.append(
             {
                 'id': 'sync:' + job_id,
                 'kind': 'sync_job',
                 'state': 'queued' if job['status'] == 'queued' else 'transcribing',
                 'conversation_ids': conversations,
+                **({'recording_count': recording_count} if enabled else {}),
                 'started_at': datetime.fromtimestamp(start, timezone.utc),
                 'duration_seconds': 0,
                 'updated_at': datetime.fromtimestamp(job['updated_at'], timezone.utc),

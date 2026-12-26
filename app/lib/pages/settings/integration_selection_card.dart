@@ -73,33 +73,6 @@ class IntegrationSelectionEmpty extends StatelessWidget {
   }
 }
 
-/// "Connected as …" banner above a task-integration picker.
-class IntegrationConnectedBanner extends StatelessWidget {
-  const IntegrationConnectedBanner(this.message, {super.key});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(OmiSpacing.sm),
-      margin: const EdgeInsets.only(bottom: OmiSpacing.md),
-      decoration: BoxDecoration(
-        color: OmiColors.successSurface,
-        borderRadius: OmiRadius.smAll,
-        border: Border.all(color: OmiColors.success.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.check_circle, color: OmiColors.success, size: 16),
-          const SizedBox(width: OmiSpacing.xs),
-          Expanded(child: Text(message, style: OmiType.footnote.copyWith(color: OmiColors.success))),
-        ],
-      ),
-    );
-  }
-}
-
 enum IntegrationChipTone { accent, muted, danger }
 
 /// The small pill at the end of an integration row ("Connect", "Disconnect", "Coming Soon"). The row

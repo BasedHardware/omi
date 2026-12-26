@@ -11,7 +11,6 @@ import { DbRecoveryNotice } from './components/ui/DbRecoveryNotice'
 import { DegradedModeNotice } from './components/ui/DegradedModeNotice'
 import { RewindCaptureNotice } from './components/ui/RewindCaptureNotice'
 import { ToastHost } from './components/ui/ToastHost'
-import { purgeAppMemoriesOnce } from './lib/appMemories'
 import { AppStateProvider } from './state/AppStateProvider'
 import { useAppState } from './state/appState'
 import { SourcePicker } from './components/SourcePicker'
@@ -72,27 +71,6 @@ function AppShellInner(): React.JSX.Element {
   useEffect(() => {
     window.omi?.setTitleBarSurface?.(isHome)
   }, [isHome])
-
-  // JIT evidence navigation is routed by the main process so the insight toast
-  // cannot manufacture or dereference an href in its secondary window.
-  useEffect(() => {
-    if (IS_SECONDARY_WINDOW) return
-    return window.omi.onRewindFocusFrame((frameId) => {
-      if (!Number.isInteger(frameId) || frameId < 0) return
-      navigate(`/rewind?frame_id=${encodeURIComponent(String(frameId))}`)
-    })
-  }, [navigate])
-
-  useEffect(() => {
-    if (IS_SECONDARY_WINDOW) return
-    return window.omi.onProactivityNavigate?.((target) => {
-      if (!target.id) return
-      if (target.kind === 'conversation')
-        navigate(`/conversations/${encodeURIComponent(target.id)}`)
-      if (target.kind === 'action_item')
-        navigate(`/tasks?proactivity_task=${encodeURIComponent(target.id)}`)
-    })
-  }, [navigate])
 
   // Honor the one-shot destination requested when onboarding completes. The
   // shell mounts at /home after the
@@ -212,13 +190,6 @@ function useMicaChrome(): void {
 }
 
 function AppShell(): React.JSX.Element {
-  // One-time cleanup of legacy "Uses <App>" memories (macOS parity — app data
-  // lives in the local KG, not in memories). Guarded internally so it runs at
-  // most once per install; best-effort, never blocks the UI.
-  useEffect(() => {
-    void purgeAppMemoriesOnce()
-  }, [])
-
   return (
     <AppStateProvider>
       <AppShellInner />
@@ -366,6 +337,8 @@ function App(): React.JSX.Element {
               <>
                 <TitleBar variant="overlay" />
                 <Login />
+                {/* The shell's host is not mounted here; a failed sign-in still has to say so. */}
+                <ToastHost />
               </>
             )
           }

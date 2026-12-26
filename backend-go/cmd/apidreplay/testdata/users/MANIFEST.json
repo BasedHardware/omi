@@ -1,0 +1,80 @@
+{
+  "cases": [
+    {
+      "id": "users-w1-geolocation-address-replaces-cache",
+      "sha256": "d2d464c8c22e92eb2507c798681fcd44780042db98456ef223835d2403320dd9"
+    },
+    {
+      "id": "users-w1-geolocation-invalid-coordinates",
+      "sha256": "16d288d1cd304ba00cfd23929744e7ba465b9c9c17372e21426b702e7b898a4a"
+    },
+    {
+      "id": "users-w1-geolocation-locked-content-flag-off",
+      "sha256": "0a7090ecf69b8d4a7fce0487e03b7f589afc29db0809a344f2460516f4af1432"
+    },
+    {
+      "id": "users-w1-geolocation-owner-deleting",
+      "sha256": "534cf261e6d4ead154c0e6362059a2d07ecd43d3045e48195c3f7f345ba28396"
+    },
+    {
+      "id": "users-w1-geolocation-pusher-payload",
+      "sha256": "b37b612bdf98e061373f724fe25dee2ed34b572ad84f2a1a674a740014dc0185"
+    },
+    {
+      "id": "users-w1-geolocation-throttle-held",
+      "sha256": "c85bb2690dff7603b90a6e239548090741f505c55fe1c063b4f731228dfbbcf3"
+    },
+    {
+      "id": "users-w1-geolocation-unchanged",
+      "sha256": "34c93ddcbb1eceda28466deba086989128ae180e4f1756fd51bf30031ea220e5"
+    },
+    {
+      "id": "users-w1-onboarding-empty-body",
+      "sha256": "93193f40b3f065c30be9e2a13963ace3d70590a99027a6aaa62a00b8551bdac9"
+    },
+    {
+      "id": "users-w1-onboarding-malformed-byok",
+      "sha256": "4a5e0e0d31f2fc4b0af80808119968c20f3d9d39818f5c2b4d1b6a3ea484ea07"
+    },
+    {
+      "id": "users-w1-onboarding-malformed-json",
+      "sha256": "0a5f248ba2642c2cc6e7fc425eaf40c4244302e9e0f5a563115eefe7b09193d6"
+    },
+    {
+      "id": "users-w1-onboarding-model-failure",
+      "sha256": "4ebb45708644e9b88d9286b8949371b7581aff612b41ce81c44a5a5a33667c68"
+    },
+    {
+      "id": "users-w1-onboarding-new-user",
+      "sha256": "ffde37163b56a666ce1d5f643593a026ae7ec2ccfd1e8ed4ee36f7d0577b0fd1"
+    },
+    {
+      "id": "users-w1-onboarding-owner-deleting",
+      "sha256": "ffe167d3417c53e52d0fe5320c20cb00f2e70009e30605a578da3a57a9f37c75"
+    },
+    {
+      "id": "users-w1-onboarding-partial-merge",
+      "sha256": "068693453e589ce2a69d64e10fe49fa3bd71195f1e2c12bcd798a51dcd96a810"
+    },
+    {
+      "id": "users-w1-onboarding-throttle-held",
+      "sha256": "7ab017215cc63576f50447b17b58f11cf8073124659b5195ca6ec4c85cbcbe48"
+    }
+  ],
+  "python": {
+    "commit": "6bd5fd2e81d8089784cc555230f814b9bef27ca0",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/users.py": "7afaf613cb446e0227f4b3e22cb6d8124c11f47bf98a7bebb38fd9bf372de220",
+    "backend/models/users.py": "0c40b0415793a3552a127edb59b21cc6c9246c0cc38eca47cd2c133653a427c1",
+    "backend/routers/budget_choice.py": "a4bee59064f43b8edc845df9660571384d23217daf2517a4fc15043320de4e83",
+    "backend/routers/dream_cohort.py": "b08a16a9b6bb95cb430187caa7b3a38e6b4f79386c68c74598cb682cbbbfb1da",
+    "backend/routers/dream_report.py": "73d5b271c76cd8c98a1a5495098ee89667b6b812e4b33d0c8a0773cfb9ce67df",
+    "backend/routers/notifications.py": "448e378dbef40d6947cd949eb780ad11b9d1f28e90e68a8bf5a71b699d665c33",
+    "backend/routers/users.py": "c95ec34b8cc95e072c9f8caa606321558f143bccbb9cb044aeb0b29168eeaf46",
+    "backend/utils/user_language.py": "9cd09665752a56fef5140f6a9eaa20bcbec94e19144e8483407c548918029369"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "users"
+}

@@ -6,6 +6,9 @@ so unrelated edits survive and conflicting later edits return 409. No deletes
 of memories or person records. Entity merges retain a redirect node.
 """
 
+from contextlib import nullcontext
+from database.action_item_fence import fenced_action_item_commit
+
 import copy
 import hashlib
 import re
@@ -17,19 +20,25 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import BaseModel, ConfigDict, Field
 
 from database import (
+    action_items,
     entities,
     memory_ledger,
+    transcript_pointer,
     review_memory_hygiene,
     review_queries,
     review_store as store,
 )
+from database.people_generation import bump_people_generation
 from database.action_items_cache import bump_action_items_list_version
 from database import review_exact_undo
 from database.review_field_states import read_field_state, write_field_state
+from utils import dream_telemetry
 from utils.dream_metrics import record_undo
 from utils.review_projection import sync_conversations
-from config.dream_agent import dream_journal_key, eligible
+from config.dream_agent import canary_uid, dream_journal_key, eligible
 from database.read_boundary import parse_payload_strict
+from database.review_change_sources import without_marked
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.review import ReviewChange, ReviewChangeDiff, ReviewChangesResponse
 
 WINDOW = timedelta(days=30)
@@ -61,6 +70,15 @@ def _wire(data: dict) -> ReviewChange:
         data['change'],
         document_path='review_changes/' + store.safe_id(data['change'].get('change_id', 'unknown')),
     )
+
+
+def _mirror_completion(uid: str, edits: list[dict], state: str) -> None:
+    """Tick or reopen the copy of each task that its conversation lists, as every other task write does."""
+    for edit in edits:
+        if edit['collection'] == 'action_items' and 'completed' in edit[state]:
+            action_items.mirror_completion_to_conversation(
+                uid, edit['document_id'], edit[state]['completed'].get('value')
+            )
 
 
 def agent_change_allowed(uid: str, edit_key: str) -> bool:
@@ -127,6 +145,7 @@ def record_agent_change(
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change.change_id))
     marker = store.user(uid).collection('review_do_not_redo').document(store.safe_id(edit_key))
     result = {}
+    applied = True
 
     def build(tx):
         existing = store.decode_doc(uid, ref.get(transaction=tx).to_dict())
@@ -147,8 +166,16 @@ def record_agent_change(
                 raise store.ReviewConflict('Entity changed while preparing merge')
             if data is None and edit.collection in {'entity_pages', 'dream_vocabulary'}:
                 data = {}
+            if (data is None or data.get('deleted')) and edit.collection in {
+                'conversations',
+                'memory_items',
+                'memories',
+            }:
+                raise store.ReviewStale('Edit target deleted')
             if data is None or data.get('deleted') or data.get('is_dismissed') or data.get('discarded'):
-                raise store.ReviewNotFound('Edit target not found')
+                raise store.ReviewConflict('Edit target unavailable')
+            if is_pre_pairing_quarantined(data):
+                raise store.ReviewConflict('Edit target unavailable')
             records.append(
                 {
                     'collection': edit.collection,
@@ -181,19 +208,36 @@ def record_agent_change(
                     transaction.set(target, edit.patch)
                 else:
                     transaction.update(target, edit.patch)
+                if edit.collection == 'people':
+                    bump_people_generation(transaction, target)
             transaction.set(ref, store.encode_doc(uid, journal))
 
         return {'mutations': mutations, 'projection_writer': write}
 
     try:
-        memory_ledger.append_commit_with_builder(
-            uid, None, build, use_current_head=True, firestore_client=store.client()
-        )
+        with (
+            fenced_action_item_commit(uid)
+            if any(edit.collection == 'action_items' for edit in edits)
+            else nullcontext()
+        ):
+            try:
+                transcript_pointer.run_preloaded_operation(
+                    memory_ledger.append_commit_with_builder,
+                    uid,
+                    None,
+                    build,
+                    use_current_head=True,
+                    firestore_client=store.client(),
+                )
+            except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
+                raise store.ReviewConflict('Transcript unavailable') from None
     except _Unchanged:
-        pass
+        applied = False
     sync_conversations(uid, edits, firestore_client=store.client())
     if edits and any(edit.collection == 'action_items' for edit in edits):
         bump_action_items_list_version(uid)
+    if applied:  # a retry must not tick a task the person has reopened since
+        _mirror_completion(uid, result['edits'], 'after')
     return _wire(result)
 
 
@@ -211,13 +255,15 @@ def merge_review_entities(
     # only their canonical identity, preserving stable person ids on undo.
     @firestore.transactional
     def ensure_nodes(tx):
-        store.validate_records(uid, tx, expected_records)
         rows = []
         nodes = {}
+        bootstrapped = set()
+        fences = dict(expected_records or {})
         for entity_id in (left, right):
             ref = store.user(uid).collection('knowledge_nodes').document(entity_id)
             node = ref.get(transaction=tx).to_dict()
-            if node is None and entity_id.startswith('person:'):
+            path = 'knowledge_nodes/' + entity_id
+            if entity_id.startswith('person:') and (node is None or (path in fences and fences[path] is None)):
                 person = (
                     store.user(uid)
                     .collection('people')
@@ -228,36 +274,41 @@ def merge_review_entities(
                 if not person or person.get('is_dismissed'):
                     raise store.ReviewNotFound('Person not found')
                 name = person.get('name') or entity_id
-                rows.append(
-                    (
-                        ref,
-                        {
-                            'id': entity_id,
-                            'label': name,
-                            'label_lower': name.lower(),
-                            'node_type': 'person',
-                            'aliases': [],
-                            'aliases_lower': [],
-                            'memory_ids': [],
-                        },
-                    )
-                )
+                bootstrap = {
+                    'id': entity_id,
+                    'label': name,
+                    'label_lower': name.lower(),
+                    'node_type': 'person',
+                    'aliases': [],
+                    'aliases_lower': [],
+                    'memory_ids': [],
+                }
+                if node is None:
+                    rows.append((ref, bootstrap))
+                elif node == bootstrap:
+                    # A gate retry may see exactly the canonical node the first
+                    # attempt minted. All other fields and witnesses stay fenced.
+                    fences[path] = bootstrap
+                    bootstrapped.add(entity_id)
             nodes[entity_id] = node
+        store.validate_records(uid, tx, fences)
         for ref, node in rows:
             tx.set(ref, node)
             nodes[ref.id] = node
-        return nodes, {ref.id for ref, _ in rows}
+            bootstrapped.add(ref.id)
+        return nodes, bootstrapped
 
     nodes, created = ensure_nodes(store.client().transaction())
     a, b = nodes.get(left), nodes.get(right)
     fences = dict(expected_records or {})
     for entity_id in created:
         path = 'knowledge_nodes/' + entity_id
-        # Only the node this transaction minted may replace its missing
-        # witness. Never bless a fresh reread or discard unrelated null fences.
+        # Only an exact canonical bootstrap may replace its missing witness.
         fences[path] = nodes[entity_id]
-    if left == right or not a or not b or a.get('redirect_entity_id') or b.get('redirect_entity_id'):
-        raise store.ReviewConflict('Two current distinct entity nodes are required')
+    if left == right:
+        raise store.ReviewStale('Two current distinct entity nodes are required')
+    if not a or not b or a.get('redirect_entity_id') or b.get('redirect_entity_id'):
+        raise store.ReviewConflict('Entity changed while preparing merge')
     merged = entities.apply_entity_mutations({left: a, right: b}, [memory_ledger.merge_entities(left, right)])[left]
     aliases = merged.get('aliases', [])
     return record_agent_change(
@@ -287,9 +338,24 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
     ref = store.user(uid).collection('review_changes').document(store.safe_id(change_id))
     data = store.decode_doc(uid, ref.get().to_dict())
 
-    def tracked(change):
-        if undone and data and not data['change']['undone']:
+    # Before anything else: an already settled change is returned with its text.
+    if data and data['created_at'] >= now - WINDOW and not without_marked(uid, [data]):
+        raise store.ReviewConflict('Edit target no longer available')
+
+    # The canary undoes its own fixture every run; it is not an owner decision.
+    counted = uid != canary_uid()
+
+    def tracked(change, transitioned=None):
+        if counted and undone and data and not data['change']['undone']:
             record_undo(change)
+        # The main path knows its transaction committed a transition; special paths
+        # compare with the pre-read state.
+        if transitioned is None:
+            transitioned = bool(data) and bool(data['change']['undone']) != undone
+        kind = dream_telemetry.change_kind(data or result) if counted and transitioned else None
+        if kind:
+            source = data or result
+            dream_telemetry.record_outcome(kind, 'undo' if undone else 'redo', applied_at=source.get('created_at'))
         return change
 
     if data and data.get('memory_hygiene'):
@@ -347,8 +413,10 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
             target = store.user(uid).collection(edit['collection']).document(edit['document_id'])
             current = target.get(transaction=tx).to_dict()
             exact = review_exact_undo.validate_row(data, edit['collection'], edit['document_id'], current, expected)
-            if current is None or (
-                not exact and (current.get('deleted') or current.get('is_dismissed') or current.get('discarded'))
+            if (
+                current is None
+                or is_pre_pairing_quarantined(current)
+                or (not exact and (current.get('deleted') or current.get('is_dismissed') or current.get('discarded')))
             ):
                 raise store.ReviewConflict('Edit target no longer available')
             if (
@@ -364,6 +432,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                     .to_dict()
                 )
                 from database.conversations import decode_transcript_segments_verified
+                from utils.agent_capabilities.transcripts import line_index, line_places
 
                 def decode(state):
                     return decode_transcript_segments_verified(
@@ -378,8 +447,9 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                     if index >= min(len(before_segments), len(after_segments))
                     or before_segments[index].get('text') != after_segments[index].get('text')
                 }
+                places = line_places(after_segments if expected == 'after' else before_segments)
                 if any(
-                    not row['undone'] and row['segment_index'] in touched
+                    not row['undone'] and line_index(places, row) in touched
                     for row in store.require_doc(uid, overlay)['source']
                 ):
                     raise store.ReviewConflict('Transcript has a dependent newer correction')
@@ -389,7 +459,14 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                 # A full-row fence permits exact replacement without DELETE_FIELD
                 # transforms. Missing fields stay missing, including after Redo.
                 exact_restores[target.path] = review_exact_undo.restored_row(current, edit[destination])
-            rows.append((target, {key: write_field_state(value) for key, value in edit[destination].items()}, current))
+            rows.append(
+                (
+                    edit['collection'],
+                    target,
+                    {key: write_field_state(value) for key, value in edit[destination].items()},
+                    current,
+                )
+            )
         change = dict(data['change'], undone=undone)
         result['change'] = change
         merge = data.get('entity_merge')
@@ -397,7 +474,7 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         if merge:
             if undone:
                 restored = []
-                for target, patch, current in rows:
+                for _, target, patch, current in rows:
                     restored_doc = copy.deepcopy(current)
                     for key, value in patch.items():
                         if value is firestore.DELETE_FIELD:
@@ -410,7 +487,9 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
                 mutations = [memory_ledger.merge_entities(*merge, evidence={'review_change_id': change_id})]
 
         def write(transaction):
-            for target, patch, _ in rows:
+            for collection, target, patch, _ in rows:
+                if collection == 'people':
+                    bump_people_generation(transaction, target)
                 identity = target.path
                 if identity in exact_restores:
                     transaction.set(target, exact_restores[identity])
@@ -424,15 +503,29 @@ def set_undone(uid: str, change_id: str, undone: bool, *, now: datetime | None =
         return {'mutations': mutations, 'projection_writer': write}
 
     try:
-        memory_ledger.append_commit_with_builder(
-            uid, None, build, use_current_head=True, firestore_client=store.client()
-        )
+        with (
+            fenced_action_item_commit(uid)
+            if any(edit.get('collection') == 'action_items' for edit in (data or {}).get('edits', []))
+            else nullcontext()
+        ):
+            try:
+                transcript_pointer.run_preloaded_operation(
+                    memory_ledger.append_commit_with_builder,
+                    uid,
+                    None,
+                    build,
+                    use_current_head=True,
+                    firestore_client=store.client(),
+                )
+            except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
+                raise store.ReviewConflict('Transcript unavailable') from None
     except _Unchanged:
         return _wire(result)
     sync_conversations(uid, result['edits'], firestore_client=store.client())
     if any(edit.get('collection') == 'action_items' for edit in result.get('edits', [])):
         bump_action_items_list_version(uid)
-    return tracked(_wire(result))
+    _mirror_completion(uid, result['edits'], 'before' if undone else 'after')
+    return tracked(_wire(result), transitioned=True)
 
 
 _DIFF_CONTEXT = 120
@@ -457,11 +550,12 @@ def list_changes(uid: str, cursor: str | None = None, *, now: datetime | None = 
     user = store.user(uid).get().to_dict() or {}
     show_dream = eligible(uid, user)
     changes = []
-    for row in rows[:30]:
-        if row.get('phase', 'applied') != 'applied':
-            continue
-        if not show_dream and dream_journal_key(row.get('edit_key')):
-            continue
+    shown = [
+        row
+        for row in rows[:30]
+        if row.get('phase', 'applied') == 'applied' and (show_dream or not dream_journal_key(row.get('edit_key')))
+    ]
+    for row in without_marked(uid, shown):
         change = _wire(row)
         diff = extract_change_diff(row)
         if diff is not None:

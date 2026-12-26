@@ -1,0 +1,39 @@
+WITH
+    toDate(toTimeZone(now(), 'America/New_York')) AS local_today,
+    calendar AS (
+        SELECT addDays(local_today - 30, number) AS signup_day
+        FROM numbers(31)
+    ),
+    accounts_in_window AS (
+        SELECT
+            person_id,
+            minIf(timestamp, event = 'Account Created') AS signed_up_at,
+            toDate(toTimeZone(signed_up_at, 'America/New_York')) AS signup_day,
+            toDate(signed_up_at) AS d0,
+            groupUniqArrayIf(toDate(timestamp), event IN ('Conversation List Item Clicked', 'Conversation Detail Opened')) AS rd,
+            length(arrayFilter(d -> d >= d0 AND d < d0 + 7, rd)) AS rd7
+        FROM events
+        WHERE timestamp >= now() - INTERVAL 32 DAY
+          AND timestamp <= now()
+          AND event IN ('Account Created', 'Conversation List Item Clicked', 'Conversation Detail Opened')
+        GROUP BY person_id
+        HAVING countIf(event = 'Account Created') > 0
+           AND signup_day BETWEEN local_today - 30 AND local_today
+    ),
+    daily AS (
+        SELECT
+            signup_day,
+            count() AS accounts,
+            countIf(rd7 >= 2) AS read2,
+            countIf(rd7 >= 1) AS read1
+        FROM accounts_in_window
+        GROUP BY signup_day
+    )
+SELECT
+    calendar.signup_day AS signup_day,
+    round(100 * daily.read2 / nullIf(daily.accounts, 0), 1) AS pct_read_2plus_days,
+    round(100 * daily.read1 / nullIf(daily.accounts, 0), 1) AS pct_read_any_day,
+    coalesce(daily.accounts, 0) AS accounts
+FROM calendar
+LEFT JOIN daily ON calendar.signup_day = daily.signup_day
+ORDER BY calendar.signup_day

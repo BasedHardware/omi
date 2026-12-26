@@ -30,8 +30,8 @@ GPU peak below is Torch allocated memory, not total device framebuffer.
 
 Batch 8 gives 1.62x batch-1 throughput. Batch 32 adds only 3.6% over batch 8 while
 roughly doubling peak allocation. Keep ceiling 8; the dedicated padded budget
-is 272 seconds to fit eight 34s context windows. Shared-live remains capped at
-120 seconds and the local multi-model factory refuses live placement. These
+is 272 seconds to fit eight 34s context windows. The shared-live pool kind is
+retired and the local multi-model factory refuses live placement. These
 are window-batching measurements; model inputs have no owner metadata, while
 hermetic chain tests verify restoration to separate owner/item results.
 
@@ -72,12 +72,13 @@ compacted/windowed candidate measured .002470 RTF but WER **24.83%**, versus
 496→617; 26 words crossed compacted timeline seams and could not be mapped
 safely. Compact whole-file also worsened WER (29.79% versus 28.44%).
 
-**Keep `TRANSCRIPTION_FINAL_PASS_VAD_COMPACTION_ENABLED=false`.** The implemented
-wrapper abstains to original audio on VAD/mapping failure; these unguarded
-candidate scores are not its post-fallback output. On this corpus, mapping
-abstention can cause an extra ASR request, so no cost/latency saving is accepted.
-Pyannote DER after compaction remains unmeasured. Improve segmentation/join
-handling and repeat word/speaker quality gates before enabling the flag.
+**`TRANSCRIPTION_FINAL_PASS_VAD_COMPACTION_ENABLED` was retired 2026-11-22**
+after serving off on every surface; the benchmark verdict above is why it never
+shipped. The implemented wrapper abstains to original audio on VAD/mapping
+failure; these unguarded candidate scores are not its post-fallback output. On
+this corpus, mapping abstention can cause an extra ASR request, so no
+cost/latency saving is accepted. Pyannote DER after compaction remains
+unmeasured.
 
 ## Receipts and reproduction
 

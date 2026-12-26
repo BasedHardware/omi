@@ -78,13 +78,15 @@ struct SettingsPage: View {
         VStack(spacing: 0) {
           // The selected sidebar row already names the destination. Repeating
           // it as a large page title consumed a row without adding context.
-          SettingsContentView(
-            appState: appState,
-            selectedSection: $selectedSection,
-            highlightedSettingId: $highlightedSettingId,
-            chatProvider: chatProvider,
-            showResetOnboardingConfirm: $showResetOnboardingConfirm
-          )
+          AccountScopedContent {
+            SettingsContentView(
+              appState: appState,
+              selectedSection: $selectedSection,
+              highlightedSettingId: $highlightedSettingId,
+              chatProvider: chatProvider,
+              showResetOnboardingConfirm: $showResetOnboardingConfirm
+            )
+          }
           .padding(.horizontal, SettingsGlassMetrics.paneHorizontalPadding)
           .padding(.top, SettingsGlassMetrics.paneTopPadding)
           .padding(.bottom, SettingsGlassMetrics.paneBottomPadding)
@@ -193,10 +195,10 @@ struct SettingsContentView: View {
   @AppStorage(DefaultsKey.meetingNoteScreenshotsEnabled.rawValue)
   var meetingNoteScreenshotsEnabled: Bool = true
 
-  // Guards against the read-on-appear (`loadMeetingNoteScreenshotsSetting`) reconciling
-  // `meetingNoteScreenshotsEnabled` with the server's value from also being mistaken for a user
-  // edit and PATCHed straight back — see the toggle's `onChange` in SettingsContentView+Rewind.swift.
-  @State var isSyncingMeetingNoteScreenshotsFromServer = false
+  @AppStorage(DefaultsKey.meetingMemoryBriefsEnabled.rawValue)
+  var meetingMemoryBriefsEnabled: Bool = false
+  @State var meetingBriefAccessRequestGeneration = 0
+  @State var meetingBriefCalendarAccessUnavailable = false
 
   // The sole ambient-audio preference. Runtime activity remains on AppState.
   @AppStorage(AssistantSettings.audioRecordingModeDefaultsKey) var audioRecordingModeRaw =
@@ -254,11 +256,11 @@ struct SettingsContentView: View {
   @AppStorage("settingsShowProfileAndStats") var showProfileAndStats = false
 
   // AI User Profile
-  @State var aiProfileId: Int64?
   @State var aiProfileText: String?
   @State var aiProfileGeneratedAt: Date?
   @State var aiProfileDataSourcesUsed: Int = 0
   @State var isGeneratingAIProfile = false
+  @State var aiProfileError: String?
   @State var isEditingAIProfile = false
   @State var isConfirmingAIProfileDelete = false
   @State var isConfirmingNudgeReset = false
@@ -270,7 +272,14 @@ struct SettingsContentView: View {
 
   // Notification settings (from backend)
   @State var dailySummaryEnabled: Bool = true
+  /// The value the account last confirmed for `dailySummaryEnabled`, or `nil` until Settings has
+  /// read it. A failed save puts the toggle back; see `updateDailySummarySettings(enabled:)`.
+  @State var savedDailySummaryEnabled: Bool?
+  @State var dailySummaryEnabledError: String?
+  @State var dailySummaryEnabledSaving = false
   @State var dailySummaryHour: Int = 22
+  /// The hour the account last confirmed; a failed save puts it back.
+  @State var savedDailySummaryHour: Int?
   @State var dailySummaryDepth: DailySummaryDepth = .brief
   @State var savedDailySummaryDepth: DailySummaryDepth = .brief
   @State var dailySummaryDepthSaving = false
@@ -290,13 +299,25 @@ struct SettingsContentView: View {
 
   // Privacy settings (from backend)
   @State var recordingPermissionEnabled: Bool = false
-  @State var privateCloudSyncEnabled: Bool = true
+  @State var savedRecordingPermissionEnabled: Bool?
+  @State var recordingPermissionError: String?
+  @State var recordingPermissionSaving = false
+  @State var privateCloudSyncSetting = PrivateCloudSyncSetting()
+  @State var privateCloudSyncAuthorization: RuntimeOwnerAuthorizationSnapshot?
   @State var isTrackingExpanded: Bool = false
 
   // Transcription settings (from backend)
   @State var singleLanguageMode: Bool = false
+  /// The custom vocabulary the account last confirmed it holds, or `nil` until Settings has read it.
+  /// A failed save puts it back; see `TranscriptionVocabularySaver`.
+  @State var savedVocabularyList: [String]?
+  @State var vocabularySaveError: String?
   @State var newVocabularyWord: String = ""
   @State var vocabularyList: [String] = []
+  /// Whether `vocabularyList` was read from the account rather than shown from the local copy.
+  /// A save replaces the account's whole list; see `TranscriptionVocabularyWriter`.
+  @State var vocabularyLoadedFromAccount: Bool = false
+  @State var isReadingVocabulary: Bool = false
 
   // Language setting
   @State var userLanguage: String = "en"
@@ -370,7 +391,6 @@ struct SettingsContentView: View {
   // Language auto-detect state (from local settings)
   @State var transcriptionAutoDetect: Bool = true
   @State var transcriptionLanguage: String = "en"
-  @State var vadGateEnabled: Bool = false
 
   @AppStorage("conversationsCompactView") var conversationsCompactView = true
   @AppStorage("speakNotificationsAloud") var speakNotificationsAloud = false
@@ -419,7 +439,6 @@ struct SettingsContentView: View {
     case floatingBar = "Floating Bar"
     case shortcuts = "Shortcuts"
     case advanced = "Advanced"
-    case referral = "Refer a Friend"
     case about = "About"
     /// The established page that had no door. It was only ever written by the sidebar the glass
     /// shell stopped rendering, so `PermissionsPage` kept working with nothing on screen that
@@ -604,7 +623,6 @@ struct SettingsContentView: View {
     _meetingSummaryNotificationsEnabled = State(
       initialValue: MeetingSummaryNotificationSettings.isEnabled)
     _memoryExcludedApps = State(initialValue: MemoryAssistantSettings.shared.excludedApps)
-    _vadGateEnabled = State(initialValue: settings.vadGateEnabled)
     _transcriptionLanguage = State(initialValue: settings.transcriptionLanguage)
     _transcriptionAutoDetect = State(initialValue: settings.transcriptionAutoDetect)
   }
@@ -658,8 +676,6 @@ struct SettingsContentView: View {
           shortcutsSection
         case .advanced:
           advancedSection
-        case .referral:
-          referralSection
         case .about:
           aboutSection
         case .permissions:
@@ -737,6 +753,7 @@ struct SettingsContentView: View {
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
       // Refresh notification permission when app becomes active (user may have changed it in System Settings)
       appState.refreshNotificationPermissionAfterSystemSettings()
+      if viewModel.openedCustomerPortal { loadSubscriptionInfo() }
     }
     .sheet(item: $activeBillingWebFlow) { flow in
       BillingWebFlowSheet(flow: flow) { outcome in

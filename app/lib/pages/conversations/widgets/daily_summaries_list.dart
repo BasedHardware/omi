@@ -298,7 +298,7 @@ class DailySummariesListState extends State<DailySummariesList> {
   String _statsLabel(DailySummary summary) {
     final l10n = context.l10n;
     return [
-      if (summary.stats.totalConversations > 0) l10n.conversationCount(summary.stats.totalConversations),
+      if (summary.conversationCount > 0) l10n.conversationCount(summary.conversationCount),
       if (summary.stats.actionItemsCount > 0) l10n.taskCount(summary.stats.actionItemsCount),
     ].join(' · ');
   }
@@ -352,7 +352,11 @@ class DailySummariesListState extends State<DailySummariesList> {
                     decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
                     alignment: Alignment.center,
                     child: ExcludeSemantics(
-                      child: Text(summary.dayEmoji, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w500)),
+                      child: Text(
+                        summary.dayEmoji,
+                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w500),
+                        textScaler: TextScaler.noScaling,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -14,12 +16,48 @@ import 'chat_block_chrome.dart';
 /// Mobile has no goal detail route (goals live as a flat list behind
 /// [GoalsProvider] and are rendered inline by the goals widget), so the block
 /// opens a bottom sheet with the resolved goal's title and progress instead of
-/// inventing a navigation destination. A goal that is not in the loaded list
-/// renders the unavailable state rather than a dead button.
-class GoalLinkBlock extends StatelessWidget {
+/// inventing a navigation destination. A goal missing from the loaded list asks for
+/// the list once more (chat may have just made it); only a list that was read and
+/// does not hold it renders the unavailable state. When the list could not be read the
+/// card still names its goal, and a tap reads the list again.
+class GoalLinkBlock extends StatefulWidget {
   const GoalLinkBlock({super.key, required this.block});
 
   final GoalLinkContentBlock block;
+
+  @override
+  State<GoalLinkBlock> createState() => _GoalLinkBlockState();
+}
+
+class _GoalLinkBlockState extends State<GoalLinkBlock> {
+  GoalLinkContentBlock get block => widget.block;
+  bool _reread = false;
+  Future<void>? _reading;
+  bool _opening = false;
+
+  Future<void> _load(GoalsProvider provider) async {
+    _reread = true;
+    final reading = _reading ??= provider.loadGoals();
+    await reading;
+    if (mounted) setState(() => _reading = null);
+  }
+
+  Future<void> _open(GoalsProvider provider) async {
+    var goal = _resolve(provider);
+    if (goal == null) {
+      setState(() => _opening = true);
+      await _load(provider);
+      if (!mounted) return;
+      setState(() => _opening = false);
+      goal = _resolve(provider);
+    }
+    if (goal != null) return _showGoalSheet(context, goal);
+    if (provider.loadFailed) {
+      ChatBlockLookup.failed.show(context, onRetry: () {
+        if (mounted) _open(provider);
+      });
+    }
+  }
 
   Goal? _resolve(GoalsProvider provider) {
     for (final goal in provider.goals) {
@@ -34,7 +72,12 @@ class GoalLinkBlock extends StatelessWidget {
     return Consumer<GoalsProvider>(
       builder: (context, provider, _) {
         final goal = _resolve(provider);
-        if (goal == null && !provider.isLoading) {
+        final settled = goal == null && !provider.isLoading && _reading == null;
+        if (settled && !_reread) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && !_reread) unawaited(_load(provider));
+          });
+        } else if (settled && !provider.loadFailed) {
           return ChatBlockUnavailable(
             key: Key('chat-block-goalLink-${block.id}-unavailable'),
             icon: Icons.flag_outlined,
@@ -50,8 +93,8 @@ class GoalLinkBlock extends StatelessWidget {
           summary: block.summary,
           actionTitle: l10n.chatBlockOpenInGoals,
           actionKey: Key('chat-block-goalLink-${block.id}-open'),
-          isOpening: goal == null,
-          onAction: goal == null ? null : () => _showGoalSheet(context, goal),
+          isOpening: _opening,
+          onAction: () => unawaited(_open(provider)),
         );
       },
     );

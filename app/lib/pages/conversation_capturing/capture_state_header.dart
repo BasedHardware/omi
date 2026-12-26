@@ -23,15 +23,21 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
   /// How long audio has been buffered offline, for [CaptureDisplayState.bufferingOffline].
   final Duration? bufferingFor;
 
-  static bool _isLive(CaptureDisplayState state) =>
-      state == CaptureDisplayState.listening ||
-      state == CaptureDisplayState.capturing ||
-      state == CaptureDisplayState.recording;
-
-  /// The transcription-outage sentence is far longer than the one-word states,
-  /// so it wraps (smaller, up to three lines) instead of ellipsizing away the
-  /// "recording continues" half — the half the reader needs most.
-  static bool _isSentenceStatus(CaptureDisplayState state) => state == CaptureDisplayState.transcriptionUnavailable;
+  /// The status dot: the live mark while audio is being kept (offline and not transcribing still
+  /// record), the warning colour only when the pendant's audio is being lost, grey otherwise.
+  static Color _dotColor(CaptureDisplayState state) => switch (state) {
+        CaptureDisplayState.noAudio => OmiColors.warning,
+        CaptureDisplayState.listening ||
+        CaptureDisplayState.capturing ||
+        CaptureDisplayState.recording ||
+        CaptureDisplayState.bufferingOffline ||
+        CaptureDisplayState.checkSttKey ||
+        CaptureDisplayState.sttAudioRefused ||
+        CaptureDisplayState.phoneWarm ||
+        CaptureDisplayState.transcriptionUnavailable =>
+          OmiColors.live,
+        _ => OmiColors.textTertiary,
+      };
 
   /// Key for the back button, for tests.
   final Key? backKey;
@@ -48,11 +54,10 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
           height: 8,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: _isLive(state) ? OmiColors.danger : OmiColors.warning,
+            color: _dotColor(state),
           ),
         ),
     };
-    final sentenceStatus = _isSentenceStatus(state);
     return AppBar(
       automaticallyImplyLeading: false,
       backgroundColor: OmiColors.surface0,
@@ -70,17 +75,12 @@ class ConversationStateAppBar extends StatelessWidget implements PreferredSizeWi
                   const SizedBox(width: OmiSpacing.xs),
                   Flexible(
                     child: Text(
-                      // A sentence status keeps all its room; a source adds to a one-word state only.
-                      sourceLabel == null || sentenceStatus
+                      sourceLabel == null
                           ? captureStateLabel(context.l10n, state, bufferingFor: bufferingFor)
                           : context.l10n.captureStatusWithSource(
                               captureStateLabel(context.l10n, state, bufferingFor: bufferingFor), sourceLabel!),
-                      style: sentenceStatus
-                          ? OmiType.footnote.copyWith(fontWeight: FontWeight.w600, height: 1.25)
-                          : sourceLabel == null
-                              ? OmiType.headline
-                              : OmiType.headline.copyWith(height: 1.15),
-                      maxLines: sentenceStatus ? 3 : (sourceLabel == null ? 1 : 2),
+                      style: sourceLabel == null ? OmiType.headline : OmiType.headline.copyWith(height: 1.15),
+                      maxLines: sourceLabel == null ? 1 : 2,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.center,
                     ),

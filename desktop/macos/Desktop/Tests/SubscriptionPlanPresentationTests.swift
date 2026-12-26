@@ -45,10 +45,32 @@ final class SubscriptionPlanPresentationTests: XCTestCase {
     XCTAssertEqual(SubscriptionPlanPresentation.resubscribeFirst, "Resubscribe first to change plans.")
   }
 
+  func testRenewalConfirmationIsDroppedOnceThePlanNoLongerRenews() {
+    let line = "Your Plus plan will renew on Nov 3, 2026."
+    XCTAssertEqual(
+      SubscriptionPlanPresentation.confirmation(line, cancelAtPeriodEnd: false, hasPaidPlan: true), line)
+    XCTAssertNil(SubscriptionPlanPresentation.confirmation(line, cancelAtPeriodEnd: true, hasPaidPlan: true))
+    XCTAssertNil(SubscriptionPlanPresentation.confirmation(line, cancelAtPeriodEnd: false, hasPaidPlan: false))
+  }
+
   func testUnknownPlanUsesNeutralCopyAndNoPaidCapability() {
     let plan = SubscriptionPlanType(rawValue: "future_plan_123")
 
     XCTAssertEqual(plan.displayName, "Plan unavailable")
     XCTAssertFalse(plan.hasPaidCapability)
+  }
+
+  func testCheckoutConflictIsAnExistingSubscriptionNotAPendingCancellation() {
+    let existing =
+      "You already have a subscription. Manage your existing subscription instead of starting a new checkout."
+    XCTAssertEqual(
+      SubscriptionPlanPresentation.checkoutErrorMessage(.httpError(statusCode: 409, detail: existing)), existing)
+    XCTAssertEqual(
+      SubscriptionPlanPresentation.checkoutErrorMessage(.httpError(statusCode: 409)), "Failed to open checkout.")
+    XCTAssertEqual(
+      SubscriptionPlanPresentation.upgradeErrorMessage(.httpError(statusCode: 409, detail: "anything")),
+      SubscriptionPlanPresentation.resubscribeFirst)
+    XCTAssertEqual(
+      SubscriptionPlanPresentation.upgradeErrorMessage(.httpError(statusCode: 400, detail: "Bad promo")), "Bad promo")
   }
 }

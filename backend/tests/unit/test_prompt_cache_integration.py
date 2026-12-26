@@ -21,7 +21,7 @@ import importlib
 import importlib.util
 from datetime import timedelta, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 os.environ.setdefault(
     "ENCRYPTION_SECRET",
@@ -347,11 +347,6 @@ _load_module_from_file("utils.observability.fallback", BACKEND_DIR / "utils" / "
 # loaded from file or those imports fail.
 _load_module_from_file("utils.observability.journeys", BACKEND_DIR / "utils" / "observability" / "journeys.py")
 
-# Real (import-light) web_search gate. agentic.py now imports WEB_SEARCH_TOOL and
-# request_tools_after_private_taint from this sibling. utils.retrieval is stubbed
-# with an empty __path__, so the module must be loaded from file like safety.
-_load_module_from_file("utils.retrieval.web_search_gate", BACKEND_DIR / "utils" / "retrieval" / "web_search_gate.py")
-
 # Stub firebase_admin (used by endpoints.py and auth)
 firebase_mod = _stub_module("firebase_admin")
 firebase_mod.auth = MagicMock()
@@ -427,8 +422,8 @@ def _get_agentic_module():
     ``utils.retrieval.agentic`` (``test_device_tools.py`` imports it at module
     scope, and collection order puts it first), that real module is dropped
     from ``sys.modules`` before loading — reusing it would bind ``CORE_TOOLS``
-    to the real tool objects, whose runtime names (``look_at_frame``, pydantic
-    ``title``-bearing schemas) do not match this harness's mock expectations.
+    to the real tool objects, whose schema shape does not match this harness's
+    mock expectations.
     Direct references captured by the other file keep working.
     """
     global _AGENTIC_MODULE_CACHE
@@ -458,6 +453,7 @@ def _get_agentic_module():
         "delete_memory",
         "get_conversations_tool",
         "search_conversations_tool",
+        "get_daily_recaps_tool",
         "get_memories_tool",
         "search_memories_tool",
         "get_action_items_tool",
@@ -479,35 +475,20 @@ def _get_agentic_module():
         "create_chart_tool",
         "get_screen_activity_tool",
         "search_screen_activity_tool",
-        "look_at_frame_tool",
         "save_user_preference_tool",
         "fetch_url_tool",
         "traverse_knowledge_graph_tool",
-        "get_entity_timeline_tool",
-        "search_knowledge",
-        "read_playbook",
-        "search_historical_facts",
-        "save_playbook",
-        "create_standing_trigger",
-        "close_fact_tool",
         "process_recent_conversations",
     ]
-    # ``close_fact_tool`` is the module attribute (matching the import
-    # statement in agentic.py), but the real LangChain tool overrides its
-    # runtime name to "close_fact" (see @tool("close_fact") in
-    # knowledge_ledger_write_tools.py). Mock the divergence explicitly so the
-    # stubbed CORE_TOOLS carries the same name the real JIT gating keys off.
-    tool_name_overrides = {"close_fact_tool": "close_fact"}
     for name in tool_names:
         mock_tool = MagicMock()
-        mock_tool.name = tool_name_overrides.get(name, name)
+        mock_tool.name = name
         # Add args_schema for _convert_tools to work
         mock_schema = MagicMock()
         mock_schema.schema.return_value = {"properties": {"query": {"type": "string"}}, "required": ["query"]}
         mock_tool.args_schema = mock_schema
         mock_tool.description = f"Mock tool: {name}"
         setattr(tools_pkg, name, mock_tool)
-    tools_pkg.frame_request_runtime_config = MagicMock(return_value={})
 
     # Stub sub-modules
     _stub_module("utils.retrieval.tools.preference_tools")
@@ -734,10 +715,10 @@ def test_static_prefix_exceeds_minimum_cache_tokens():
 # ---------------------------------------------------------------------------
 
 
-def test_core_tools_has_39_tools():
-    """CORE_TOOLS includes the three JIT-gated ledger write verbs; web search remains server-built-in."""
+def test_core_tools_has_32_tools():
+    """The stable core tool set excludes retired on-demand ledger and frame tools."""
     agentic_mod = _get_agentic_module()
-    assert len(agentic_mod.CORE_TOOLS) == 39, f"CORE_TOOLS has {len(agentic_mod.CORE_TOOLS)} tools, expected 39"
+    assert len(agentic_mod.CORE_TOOLS) == 32, f"CORE_TOOLS has {len(agentic_mod.CORE_TOOLS)} tools, expected 32"
 
 
 def test_core_tools_list_creates_independent_copy():
@@ -760,9 +741,9 @@ def test_core_tools_list_creates_independent_copy():
     mock_app_tool.name = "custom_app_tool"
     tools_a.append(mock_app_tool)
 
-    assert len(tools_a) == 40
-    assert len(tools_b) == 39
-    assert len(agentic_mod.CORE_TOOLS) == 39, "CORE_TOOLS was mutated!"
+    assert len(tools_a) == 33
+    assert len(tools_b) == 32
+    assert len(agentic_mod.CORE_TOOLS) == 32, "CORE_TOOLS was mutated!"
 
 
 def test_core_tools_order_matches_exports():
@@ -775,6 +756,7 @@ def test_core_tools_order_matches_exports():
     expected_names = [
         "get_conversations_tool",
         "search_conversations_tool",
+        "get_daily_recaps_tool",
         "get_memories_tool",
         "search_memories_tool",
         "get_action_items_tool",
@@ -800,17 +782,9 @@ def test_core_tools_order_matches_exports():
         "create_chart_tool",
         "get_screen_activity_tool",
         "search_screen_activity_tool",
-        "look_at_frame_tool",
         "save_user_preference_tool",
         "fetch_url_tool",
         "traverse_knowledge_graph_tool",
-        "get_entity_timeline_tool",
-        "search_knowledge",
-        "read_playbook",
-        "search_historical_facts",
-        "save_playbook",
-        "create_standing_trigger",
-        "close_fact",
         "process_recent_conversations",
     ]
 
@@ -855,69 +829,6 @@ def test_convert_tools_produces_valid_openai_schemas():
         props = function['parameters'].get('properties', {})
         assert 'config' not in props, f"Tool {function['name']} should not expose 'config' parameter"
         assert 'defer_loading' not in schema, f"Core tool {function['name']} should not have defer_loading"
-
-
-def test_entity_timeline_is_registered_with_schema_and_display_status():
-    """The timeline tool is a stable core tool across schema, registry, and UI status."""
-    agentic_mod = _get_agentic_module()
-
-    timeline_tool = next(tool for tool in agentic_mod.CORE_TOOLS if tool.name == "get_entity_timeline_tool")
-    tool_schemas, tool_registry = agentic_mod._convert_tools(agentic_mod.CORE_TOOLS)
-
-    timeline_schema = next(schema for schema in tool_schemas if _openai_tool_name(schema) == timeline_tool.name)
-    raw_schema = timeline_tool.args_schema.schema()
-    assert timeline_schema["function"]["parameters"]["properties"] == raw_schema["properties"]
-    assert timeline_schema["function"]["parameters"]["required"] == raw_schema["required"]
-    assert tool_registry[timeline_tool.name] is timeline_tool
-    assert agentic_mod.get_tool_display_name(timeline_tool.name) == "Reviewing entity timeline"
-
-
-def test_knowledge_ledger_tools_are_registered_with_progressive_disclosure_names():
-    """Ledger search and body retrieval stay in the stable cached tool prefix."""
-    agentic_mod = _get_agentic_module()
-
-    tool_schemas, tool_registry = agentic_mod._convert_tools(agentic_mod.CORE_TOOLS)
-    schema_names = {_openai_tool_name(schema) for schema in tool_schemas}
-    for name, display in (
-        ("search_knowledge", "Searching current knowledge"),
-        ("read_playbook", "Reading playbook"),
-        ("search_historical_facts", "Searching historical facts"),
-    ):
-        assert name in schema_names
-        assert name in tool_registry
-        assert agentic_mod.get_tool_display_name(name) == display
-
-
-def test_historical_fact_tool_is_registered_after_policy_ratification():
-    """The agent owns explicit history retrieval; rejected rows remain opt-in audit data."""
-    agentic_mod = _get_agentic_module()
-
-    tool = next(tool for tool in agentic_mod.CORE_TOOLS if tool.name == "search_historical_facts")
-    assert "search_historical_facts" in agentic_mod.STANDARD_TOOL_NAMES
-    assert agentic_mod.get_tool_display_name(tool.name) == "Searching historical facts"
-
-
-def test_ledger_write_verbs_are_registered_as_jit_only_with_display_names():
-    """The three dormant ledger write verbs are wired as JIT-gated chat tools.
-
-    ``close_fact_tool`` is the Python identifier this stub mocks under; the
-    real tool's runtime name is ``close_fact`` (see JIT_ONLY_TOOL_NAMES in
-    ``utils/retrieval/agentic.py``), matching how ``look_at_frame_tool`` is
-    mocked here under its identifier while its real name is ``look_at_frame``.
-    """
-    agentic_mod = _get_agentic_module()
-
-    tool_schemas, tool_registry = agentic_mod._convert_tools(agentic_mod.CORE_TOOLS)
-    schema_names = {_openai_tool_name(schema) for schema in tool_schemas}
-    for name, display in (
-        ("save_playbook", "Saving playbook"),
-        ("create_standing_trigger", "Creating standing trigger"),
-        ("close_fact", "Closing fact"),
-    ):
-        assert name in schema_names
-        assert name in tool_registry
-        assert name in agentic_mod.JIT_ONLY_TOOL_NAMES
-        assert agentic_mod.get_tool_display_name(name) == display
 
 
 def test_convert_tools_exposes_app_tools_directly():
@@ -1058,113 +969,6 @@ def test_page_context_in_dynamic_section():
 # ---------------------------------------------------------------------------
 # Tests: Anthropic cache_control includes TTL
 # ---------------------------------------------------------------------------
-
-
-def test_anthropic_cache_control_has_ttl():
-    """
-    The cache_control dict in _run_anthropic_agent_stream must include
-    ttl="1h" so that interactive chat sessions (with gaps >5min between
-    turns) get cache hits instead of re-writing on every request.
-
-    Regression: Anthropic changed default TTL from 1h→5m on 2026-03-06.
-    """
-    agentic_mod = _get_agentic_module()
-
-    # Inspect the source to find the system_blocks construction
-    import inspect
-
-    src = inspect.getsource(agentic_mod._run_anthropic_agent_stream)
-    assert '"ttl": "1h"' in src or "'ttl': '1h'" in src, (
-        "cache_control must include ttl='1h' to avoid 5-min default "
-        f"(source excerpt: ...{src[src.find('cache_control'):src.find('cache_control')+120]}...)"
-    )
-    assert "ephemeral" in src, "cache type must be ephemeral"
-
-
-def test_anthropic_cache_control_not_5min_default():
-    """
-    Guard against regression: ensure we are NOT relying on the 5-minute
-    default TTL that Anthropic introduced in March 2026.
-    """
-    agentic_mod = _get_agentic_module()
-    import inspect
-
-    src = inspect.getsource(agentic_mod._run_anthropic_agent_stream)
-    # The old (broken) pattern was just {"type": "ephemeral"} with no ttl field
-    # Find the cache_control line(s)
-    lines_with_cache_ctrl = [l for l in src.splitlines() if "cache_control" in l]
-    for line in lines_with_cache_ctrl:
-        # Must NOT be the bare {"type": "ephemeral"} form
-        if '"type": "ephemeral"' in line or "'type': 'ephemeral'" in line:
-            assert "ttl" in line, f"cache_control line missing ttl field: {line.strip()}"
-
-
-async def test_anthropic_agent_loop_moves_automatic_cache_breakpoint_across_tool_iterations():
-    """The production loop asks Anthropic to cache the latest cacheable message on every call."""
-    agentic_mod = _get_agentic_module()
-    calls = []
-    responses = [
-        types.SimpleNamespace(
-            stop_reason="tool_use",
-            content=[
-                types.SimpleNamespace(
-                    type="tool_use",
-                    id="tool-1",
-                    name="lookup",
-                    input={"query": "omi"},
-                )
-            ],
-        ),
-        types.SimpleNamespace(stop_reason="end_turn", content=[]),
-    ]
-
-    class FakeStream:
-        def __init__(self, response):
-            self.response = response
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *_args):
-            return None
-
-        def __aiter__(self):
-            async def events():
-                if False:
-                    yield None
-
-            return events()
-
-        async def get_final_message(self):
-            return self.response
-
-    def stream(**kwargs):
-        calls.append(kwargs)
-        return FakeStream(responses[len(calls) - 1])
-
-    callback = agentic_mod.AsyncStreamingCallback()
-    safety_guard = MagicMock()
-    safety_guard.should_warn_user.return_value = None
-    safety_guard.get_stats.return_value = {}
-
-    with patch.object(agentic_mod.anthropic_client.messages, "stream", side_effect=stream), patch.object(
-        agentic_mod, "_execute_tool", new=AsyncMock(return_value="tool result")
-    ):
-        await agentic_mod._run_anthropic_agent_stream(
-            "SYSTEM",
-            [{"role": "user", "content": "question"}],
-            [],
-            {"lookup": MagicMock()},
-            callback,
-            [],
-            safety_guard,
-            {},
-        )
-
-    assert len(calls) == 2
-    assert all(call["cache_control"] == {"type": "ephemeral", "ttl": "1h"} for call in calls)
-    assert calls[0]["system"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
-    assert calls[1]["messages"][-1]["content"][0]["type"] == "tool_result"
 
 
 # ---------------------------------------------------------------------------
@@ -1429,86 +1233,6 @@ def test_platform_section_appended_on_langsmith_path(monkeypatch):
     assert "<user_platform>" in prompt and "Windows PC" in prompt
 
     assert fn("uid_test", platform=None) == "RENDERED PROMPT"
-
-
-def test_jit_conversation_retrieval_prompt_is_default_off_and_byte_stable():
-    chat_mod = _get_chat_module()
-    fn = chat_mod._get_agentic_qa_prompt
-    gate_mod = _load_module_from_file(
-        "utils.retrieval.tools.conversation_jit_gate",
-        BACKEND_DIR / "utils" / "retrieval" / "tools" / "conversation_jit_gate.py",
-    )
-
-    _set_user(chat_mod, "TestUser", "UTC")
-    baseline = fn("uid_test")
-
-    assert gate_mod.append_jit_conversation_retrieval_prompt(baseline, enabled=False) == baseline
-    assert "<jit_conversation_retrieval>" not in baseline
-
-
-def test_enabled_jit_prompt_requires_bounded_summary_triage_reformulation_and_hydration():
-    chat_mod = _get_chat_module()
-    fn = chat_mod._get_agentic_qa_prompt
-    gate_mod = _load_module_from_file(
-        "utils.retrieval.tools.conversation_jit_gate",
-        BACKEND_DIR / "utils" / "retrieval" / "tools" / "conversation_jit_gate.py",
-    )
-
-    _set_user(chat_mod, "TestUser", "UTC")
-    prompt = gate_mod.append_jit_conversation_retrieval_prompt(fn("uid_test"), enabled=True)
-    section = prompt[prompt.index("<jit_conversation_retrieval>") :]
-    normalized_section = " ".join(section.split())
-
-    golden = json.loads(
-        (BACKEND_DIR / "testing/jit_processing/fixtures/retrieval_golden_set.json").read_text(encoding="utf-8")
-    )
-    categories = {case["category"] for case in golden["cases"]}
-    golden_shape_markers = {
-        "literal": "literal query",
-        "paraphrased": "semantic paraphrase",
-        "entity": "person/entity query",
-        "temporal": "date-only",
-        "multi-conversation": "at most four bounded summary searches in parallel",
-        "ambiguous-person": "person name is ambiguous",
-        "not-found": 'Before returning "not found", reformulate once',
-    }
-    assert categories == set(golden_shape_markers)
-
-    for required_contract in (
-        "Triage summaries before transcripts",
-        *golden_shape_markers.values(),
-        "hydrate only the relevant conversation IDs",
-        "at most 24 transcript segments",
-        "released [index] inline syntax",
-        "structured evidence envelope",
-        "degrade honestly when evidence is missing or partial",
-    ):
-        assert required_contract in normalized_section
-
-
-def test_enabled_jit_prompt_is_appended_on_langsmith_path(monkeypatch):
-    chat_mod = _get_chat_module()
-    fn = chat_mod._get_agentic_qa_prompt
-    gate_mod = _load_module_from_file(
-        "utils.retrieval.tools.conversation_jit_gate",
-        BACKEND_DIR / "utils" / "retrieval" / "tools" / "conversation_jit_gate.py",
-    )
-
-    _set_user(chat_mod, "TestUser", "UTC")
-    prompts_mod = sys.modules["utils.observability.langsmith_prompts"]
-    cached = MagicMock()
-    cached.template_text = "TEMPLATE"
-    cached.prompt_name = "test-prompt"
-    cached.prompt_commit = "abc123"
-    cached.source = "langsmith"
-    monkeypatch.setattr(prompts_mod, "get_agentic_system_prompt_template", MagicMock(return_value=cached))
-    monkeypatch.setattr(prompts_mod, "render_prompt", MagicMock(return_value="RENDERED PROMPT"))
-
-    prompt = gate_mod.append_jit_conversation_retrieval_prompt(fn("uid_test", platform="macos"), enabled=True)
-
-    assert prompt.startswith("RENDERED PROMPT\n\n<user_platform>")
-    assert prompt.index("</user_platform>") < prompt.index("<jit_conversation_retrieval>")
-    assert prompt.endswith("</jit_conversation_retrieval>")
 
 
 # ---------------------------------------------------------------------------

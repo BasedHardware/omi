@@ -34,6 +34,7 @@ TRANSCRIPT_EXCERPT = "he said the quiet part out loud"
 def finalizer_that_fails_on_geolocation(monkeypatch):
     """Let the finalizer reach its try block, then fail inside it with a telltale message."""
     monkeypatch.setenv("BATCH_PIPELINE_LIVE_ADMISSION_ENABLED", "false")
+    # This fixture has no live owner; retain the enabled scheduling prelude.
 
     async def fake_run_blocking(_executor, function, *args, **kwargs):
         if function is finalizer.conversations_db.get_conversation:

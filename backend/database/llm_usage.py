@@ -30,7 +30,7 @@ _UNATTRIBUTED_PLAN = '_unattributed'
 _COST_STATUSES = {'complete', 'partial', 'missing', 'excluded'}
 
 
-def _canonical_plan_id(value: object) -> str | None:
+def canonical_usage_plan_id(value: object) -> str | None:
     """Return a catalog plan id, or ``None`` for an unknown wire value."""
     raw = value.value if isinstance(value, PlanType) else value
     if not isinstance(raw, str):
@@ -75,7 +75,7 @@ def resolve_usage_plan_id(uid: str, *, firestore_client: Any | None = None) -> s
     subscription = raw.get('subscription')
     if not isinstance(subscription, dict):
         return None
-    return _canonical_plan_id(subscription.get('plan'))
+    return canonical_usage_plan_id(subscription.get('plan'))
 
 
 def _plan_key(uid: str, firestore_client: Any | None) -> str:
@@ -89,7 +89,7 @@ def nest_usage_fields(update: Dict[str, Any]) -> Dict[str, Any]:
     usage documents are written with ``set(merge=True)`` because they must be created on first use, so a
     key like ``chat.gpt-4o.input_tokens`` lands as ONE top-level field whose name contains dots — the
     counter still increments correctly, but nothing is nested, and every reader that walks
-    ``feature -> model -> counter`` (``get_usage_summary``, ``_aggregate_summary``,
+    ``feature -> model -> counter`` (``_aggregate_summary``,
     ``get_plan_usage_report``) skips it and reports empty usage.
 
     Every dot in these keys is a separator by construction: the model name, the cost-exclusion label and
@@ -171,71 +171,42 @@ def _record_plan_bucket(
         update[f'{prefix}.call_count'] = firestore.Increment(1)
 
 
-def record_llm_usage(
-    uid: str,
+def build_llm_usage_update(
     feature: str,
     model: str,
     input_tokens: int,
     output_tokens: int,
     *,
+    now: datetime,
+    plan_id: str | None,
     cache_read_tokens: int = 0,
     cache_write_tokens: int = 0,
-    surface: str | None = None,
-    turn_id: str | None = None,
     cost_usd: float | None = None,
     cost_status: str = 'missing',
     cost_exclusion: str | None = None,
-    firestore_client: Any | None = None,
-) -> None:
-    """
-    Record LLM token usage for a user and feature.
+) -> Dict[str, Any]:
+    """Build a daily usage merge from a trusted plan snapshot and a completion.
 
-    Uses Firestore atomic increments for safe concurrent updates.
-
-    Args:
-        uid: User ID
-        feature: Feature name (e.g., "chat", "rag", "conversation_processing")
-        model: Model name (e.g., "gpt-x-luna", "gpt-5-nano")
-        input_tokens: Number of input/prompt tokens
-        output_tokens: Number of output/completion tokens
+    A keyed caller can stage the merge in the same fenced transaction that
+    settles its receipt, using the plan it has already read in the transaction.
     """
     if input_tokens == 0 and output_tokens == 0:
-        return
+        return {}
     if cost_status == 'complete' and cost_usd is None:
         raise ValueError('complete cost attribution requires cost_usd')
-
-    now = datetime.now(timezone.utc)
-    doc_id = f"{now.year}-{now.month:02d}-{now.day:02d}"
-
-    client = _usage_client(firestore_client)
-    user_ref = client.collection("users").document(uid)
-    usage_ref = user_ref.collection("llm_usage").document(doc_id)
-
-    # Use nested field paths for atomic increments
-    # Structure: {feature}.{model}.{input_tokens|output_tokens}
-    # Firestore doesn't allow '.', '/', '[', ']', '*', '`', '~' in field names
-    if not model:
-        model = "unknown"
-
-    safe_model = (
-        model.replace(".", "_")
-        .replace("/", "_")
-        .replace("~", "_")
-        .replace("*", "_")
-        .replace("[", "_")
-        .replace("]", "_")
-        .replace("`", "_")
-    )
-
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError('LLM usage timestamp must be timezone-aware')
+    now = now.astimezone(timezone.utc)
+    safe_model = _usage_model_key(model)
     update_data: Dict[str, Any] = {
         f"{feature}.{safe_model}.input_tokens": firestore.Increment(input_tokens),
         f"{feature}.{safe_model}.output_tokens": firestore.Increment(output_tokens),
         f"{feature}.{safe_model}.call_count": firestore.Increment(1),
-        "date": doc_id,  # Store date as a field for collection-group queries
-        "last_updated": datetime.now(timezone.utc),
+        "date": now.date().isoformat(),
+        "last_updated": now,
     }
 
-    plan_key = _plan_key(uid, firestore_client)
+    plan_key = canonical_usage_plan_id(plan_id) or _UNATTRIBUTED_PLAN
     plan_prefix = f'plan_usage.{plan_key}.{feature}.{safe_model}'
     update_data[f'{plan_prefix}.input_tokens'] = firestore.Increment(input_tokens)
     update_data[f'{plan_prefix}.output_tokens'] = firestore.Increment(output_tokens)
@@ -253,32 +224,77 @@ def record_llm_usage(
         if feature == 'chat_agent':
             update_data[f'{prefix}.cache_read_tokens'] = firestore.Increment(cache_read_tokens)
             update_data[f'{prefix}.cache_write_tokens'] = firestore.Increment(cache_write_tokens)
-    if feature == 'chat_agent' and surface in {'app', 'telegram', 'imessage', 'other'}:
+    return nest_usage_fields(update_data)
+
+
+def _usage_model_key(model: str) -> str:
+    return (model or 'unknown').translate(str.maketrans(dict.fromkeys('./~*[]`', '_')))
+
+
+def record_llm_usage(
+    uid: str,
+    feature: str,
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    *,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
+    surface: str | None = None,
+    turn_id: str | None = None,
+    cost_usd: float | None = None,
+    cost_status: str = 'missing',
+    cost_exclusion: str | None = None,
+    firestore_client: Any | None = None,
+) -> None:
+    """Record one completion's token usage with Firestore atomic increments."""
+    if input_tokens == 0 and output_tokens == 0:
+        return
+    if cost_status == 'complete' and cost_usd is None:
+        raise ValueError('complete cost attribution requires cost_usd')
+
+    now = datetime.now(timezone.utc)
+    update_data = build_llm_usage_update(
+        feature,
+        model,
+        input_tokens,
+        output_tokens,
+        now=now,
+        plan_id=resolve_usage_plan_id(uid, firestore_client=firestore_client),
+        cache_read_tokens=cache_read_tokens,
+        cache_write_tokens=cache_write_tokens,
+        cost_usd=cost_usd,
+        cost_status=cost_status,
+        cost_exclusion=cost_exclusion,
+    )
+    client = _usage_client(firestore_client)
+    usage_ref = client.collection('users').document(uid).collection('llm_usage').document(update_data['date'])
+    if feature == 'chat_agent' and surface in {'app', 'telegram', 'imessage', 'whatsapp', 'other'}:
+        safe_model = _usage_model_key(model)
         counters = {
-            'input_tokens': input_tokens,
-            'output_tokens': output_tokens,
-            'cache_read_tokens': cache_read_tokens,
-            'cache_write_tokens': cache_write_tokens,
-            'call_count': 1,
+            'input_tokens': firestore.Increment(input_tokens),
+            'output_tokens': firestore.Increment(output_tokens),
+            'cache_read_tokens': firestore.Increment(cache_read_tokens),
+            'cache_write_tokens': firestore.Increment(cache_write_tokens),
+            'call_count': firestore.Increment(1),
         }
-        for field, value in counters.items():
-            update_data[f'chat_agent_surfaces.{surface}.{safe_model}.{field}'] = firestore.Increment(value)
+        update_data['chat_agent_surfaces'] = {surface: {safe_model: counters}}
         if turn_id:
             batch = client.batch()
-            batch.set(usage_ref, nest_usage_fields(update_data), merge=True)
+            batch.set(usage_ref, update_data, merge=True)
             turn_ref = usage_ref.collection('chat_agent_turns').document(hashlib.sha256(turn_id.encode()).hexdigest())
             batch.set(
                 turn_ref,
                 {
                     'surface': surface,
                     'updated_at': now,
-                    'models': {safe_model: {k: firestore.Increment(v) for k, v in counters.items()}},
+                    'models': {safe_model: counters},
                 },
                 merge=True,
             )
             batch.commit()
             return
-    usage_ref.set(nest_usage_fields(update_data), merge=True)
+    usage_ref.set(update_data, merge=True)
 
 
 @transactional  # pyright: ignore[reportUntypedFunctionDecorator]
@@ -478,44 +494,6 @@ def _aggregate_summary(data: Dict[str, Any]) -> Dict[str, Dict[str, int]]:
     return summary
 
 
-def get_usage_summary(uid: str, days: int = 30) -> Dict[str, Dict[str, int]]:
-    """
-    Get aggregated LLM usage summary for the last N days.
-
-    Args:
-        uid: User ID
-        days: Number of days to aggregate
-
-    Returns:
-        Dict with total usage by feature
-    """
-    user_ref = db.collection("users").document(uid)
-    usage_collection = user_ref.collection("llm_usage")
-
-    # Query last N days
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-    cutoff_id = f"{cutoff.year}-{cutoff.month:02d}-{cutoff.day:02d}"
-
-    # The value of a `__name__` filter must be a Key, not a string: Firestore answers
-    # `400 __key__ filter value must be a Key` otherwise, so this raised on every call.
-    docs = usage_collection.where("__name__", ">=", usage_collection.document(cutoff_id)).stream()
-
-    # Aggregate by feature
-    summary: Dict[str, Dict[str, int]] = {}
-
-    for doc in docs:
-        data = _typed_doc(doc)
-        partial = _aggregate_summary(data)
-        for feature, tokens in partial.items():
-            if feature not in summary:
-                summary[feature] = {"input_tokens": 0, "output_tokens": 0, "call_count": 0}
-            summary[feature]["input_tokens"] += tokens["input_tokens"]
-            summary[feature]["output_tokens"] += tokens["output_tokens"]
-            summary[feature]["call_count"] += tokens["call_count"]
-
-    return summary
-
-
 def _features_from_summary(summary: Dict[str, Dict[str, int]], limit: int) -> List[Dict[str, Any]]:
     features: List[Dict[str, Any]] = []
     for feature, tokens in summary.items():
@@ -532,22 +510,6 @@ def _features_from_summary(summary: Dict[str, Dict[str, int]], limit: int) -> Li
 
     features.sort(key=lambda x: x["total_tokens"], reverse=True)
     return features[:limit]
-
-
-def get_top_features(uid: str, days: int = 30, limit: int = 3) -> List[Dict[str, Any]]:
-    """
-    Get top features by total token usage.
-
-    Args:
-        uid: User ID
-        days: Number of days to aggregate
-        limit: Number of top features to return
-
-    Returns:
-        List of dicts with feature name and total tokens, sorted by usage
-    """
-    summary = get_usage_summary(uid, days)
-    return _features_from_summary(summary, limit)
 
 
 def get_global_top_features(days: int = 30, limit: int = 3) -> List[Dict[str, Any]]:
@@ -776,7 +738,7 @@ def get_plan_usage_report(uid: str, days: int = 30) -> Dict[str, Dict[str, Any]]
     usage_collection = db.collection('users').document(uid).collection('llm_usage')
     report: Dict[str, Dict[str, Any]] = {}
 
-    # A `__name__` filter takes a Key, not a string (see get_usage_summary above).
+    # A `__name__` filter takes a Key, not a string.
     for doc in usage_collection.where('__name__', '>=', usage_collection.document(cutoff_id)).stream():
         data = _typed_doc(doc)
         plan_usage = data.get('plan_usage')

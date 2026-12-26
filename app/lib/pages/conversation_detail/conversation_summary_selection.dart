@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/utils/note_citations.dart';
@@ -17,6 +19,10 @@ class ConversationSummarySelection {
 
   /// Renderable first-party sections; app outputs and edited overviews keep their flat path.
   final List<Section> sections;
+
+  /// Passes of [firstParty] that ran the citation repair over every note section (foreground work budget).
+  @visibleForTesting
+  static int citationRepairPassesForTesting = 0;
 
   const ConversationSummarySelection(
       {required this.content, required this.kind, this.appId, this.resultIndex, this.sections = const []});
@@ -79,22 +85,52 @@ class ConversationSummarySelection {
     ];
   }
 
+  static final _firstPartyMemo = Expando<(Object, ConversationSummarySelection)>('firstParty');
+
   /// Omi's own summary: the compatibility overview or the section projection, else empty.
+  /// Built once per conversation content: every chip, tab and edit check asks for it, and
+  /// the citation repair it runs is a regex pass over the whole summary.
   static ConversationSummarySelection firstParty(ServerConversation conversation) {
-    final knownIDs = conversation.transcriptSegments.map((segment) => segment.id);
+    final structured = conversation.structured;
+    final segments = conversation.transcriptSegments;
+    final sections = structured.sections;
+    final key = (
+      structured.overview,
+      sections,
+      Object.hashAll(sections.map((s) => Object.hash(s.heading, s.bodyMarkdown, s.kind, s.sourceSegmentIds))),
+      segments,
+      Object.hashAll(segments.map((segment) => segment.id)),
+    );
+    final memo = _firstPartyMemo[conversation];
+    if (memo != null && memo.$1 == key) return memo.$2;
+    final selection = _firstParty(conversation);
+    _firstPartyMemo[conversation] = (key, selection);
+    return selection;
+  }
+
+  static ConversationSummarySelection _firstParty(ServerConversation conversation) {
+    citationRepairPassesForTesting++;
+    final knownIDs = conversation.transcriptSegments.map((segment) => segment.id).where((id) => id.isNotEmpty);
     String presentable(String text) => repairNoteCitations(text, knownIDs).text;
     final overview = conversation.structured.overview.trim();
     final projectedSections = renderSections(conversation.structured.sections);
     final validIDs = knownIDs.toSet();
-    final sections = conversation.structured.sections
-        .where((section) => section.bodyMarkdown.trim().isNotEmpty)
-        .map((section) => Section(
-              heading: presentable(section.heading),
-              bodyMarkdown: presentable(section.bodyMarkdown),
-              kind: section.kind,
-              sourceSegmentIds: (section.sourceSegmentIds ?? []).where(validIDs.contains).toSet().toList(),
-            ))
-        .toList(growable: false);
+    final sections =
+        conversation.structured.sections.where((section) => section.bodyMarkdown.trim().isNotEmpty).map((section) {
+      final heading = repairNoteCitations(section.heading, knownIDs);
+      final body = repairNoteCitations(section.bodyMarkdown, knownIDs);
+      // Inline citations the repair removes join the typed provenance (macOS presentableSection),
+      // so a legacy note whose only evidence was `[s01234]` keeps its transcript pointer.
+      return Section(
+        heading: heading.text,
+        bodyMarkdown: body.text,
+        kind: section.kind,
+        sourceSegmentIds: [...?section.sourceSegmentIds, ...heading.sourceIDs, ...body.sourceIDs]
+            .where(validIDs.contains)
+            .toSet()
+            .toList(),
+      );
+    }).toList(growable: false);
     if (projectedSections.isNotEmpty && overview == projectedSections) {
       return ConversationSummarySelection(
           content: presentable(projectedSections), kind: ConversationSummaryKind.sections, sections: sections);

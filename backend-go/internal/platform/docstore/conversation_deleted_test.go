@@ -1,0 +1,24 @@
+package docstore
+
+import (
+	"testing"
+	"time"
+)
+
+func TestConversationTombstoneMarksMergedSources(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		row  map[string]any
+		want bool
+	}{
+		{"plain", map[string]any{"external_data": map[string]any{"recording_session_id": "r"}}, false},
+		{"no external data", map[string]any{}, false},
+		{"absorbed donor", map[string]any{"sync_merged_from": []any{"donor"}}, true},
+		{"manual merge", map[string]any{"external_data": map[string]any{"merge_metadata": map[string]any{"source_conversation_ids": []any{"a", "b"}}}}, true},
+	} {
+		marker := ConversationTombstone("id", tc.row, time.Now())
+		if got := marker["has_merged_sources"] == true; got != tc.want || marker["external_data"] != nil {
+			t.Fatalf("%s: marker %v", tc.name, marker)
+		}
+	}
+}

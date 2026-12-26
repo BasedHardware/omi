@@ -17,15 +17,6 @@ enum DesktopHomeSignedInStartup {
       return
     }
 
-    // Canonical mirror synchronization remains independent of screen proactivity.
-    if let authorizationSnapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot() {
-      Task {
-        let flags = await JITRolloutClient.shared.jitProactivityFlags(authorizationSnapshot: authorizationSnapshot)
-        guard flags.permitsNewLane else { return }
-        _ = try? await KnowledgeLedgerMirrorCoordinator.shared.sync(authorizationSnapshot: authorizationSnapshot)
-      }
-    }
-
     if !AppBuild.usesLazyDevPermissions
       && !UserDefaults.standard.bool(forKey: .hasCompletedFileIndexing)
     {
@@ -33,19 +24,18 @@ enum DesktopHomeSignedInStartup {
     }
 
     if !UserDefaults.standard.bool(forKey: .screenAnalysisAutoStartFixedV2) {
-      UserDefaults.standard.set(true, forKey: .screenAnalysisEnabled)
-      AssistantSettings.shared.screenAnalysisEnabled = true
+      let enabled = SettingsSyncManager.shared.restoreScreenAnalysisDefaultForMigration()
       UserDefaults.standard.set(true, forKey: .screenAnalysisAutoStartFixedV2)
-      log("DesktopHomeView: Applied screenAnalysisAutoStart v2 migration — reset to enabled")
+      log("DesktopHomeView: Applied screenAnalysisAutoStart v2 migration preserving local off")
       SettingsSyncManager.shared.pushPartialUpdate(
-        SettingsSyncManager.screenAnalysisEnabledUpdate(true))
+        SettingsSyncManager.screenAnalysisEnabledUpdate(enabled))
     }
 
     if RewindCaptureState.shouldRepairQuietBundleCaptureDefault(
       usesLazyDevPermissions: AppBuild.usesLazyDevPermissions,
       migrationApplied: UserDefaults.standard.bool(forKey: .screenAnalysisAutoStartFixedV3)
     ) {
-      AssistantSettings.shared.screenAnalysisEnabled = true
+      SettingsSyncManager.shared.restoreScreenAnalysisDefaultForMigration()
       UserDefaults.standard.set(true, forKey: .screenAnalysisAutoStartFixedV3)
       log("DesktopHomeView: Restored screen capture default for quiet named bundle")
     }
@@ -54,7 +44,6 @@ enum DesktopHomeSignedInStartup {
 
     FloatingControlBarManager.shared.setup(appState: appState, chatProvider: chatProvider)
     FloatingControlBarManager.shared.presentForLaunch(context: .normalSignedInDesktop)
-    ProactivityFeedConsumer.shared.start()
 
     if let barState = FloatingControlBarManager.shared.barState {
       PushToTalkManager.shared.setup(barState: barState)
@@ -70,13 +59,11 @@ enum DesktopHomeSignedInStartup {
 
   static func loadDataIfAdmitted(
     loadAllData: () async -> Void,
-    scheduleConversationWarmup: () -> Void,
-    scheduleAgentVMProvisioning: () -> Void
+    scheduleConversationWarmup: () -> Void
   ) async {
     await AccountCutoverControlManager.shared.prepareSignedInShell()
     guard AccountCutoverControlManager.shared.isProductShellAdmitted else { return }
     await loadAllData()
     scheduleConversationWarmup()
-    scheduleAgentVMProvisioning()
   }
 }

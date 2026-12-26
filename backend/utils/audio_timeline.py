@@ -6,14 +6,13 @@ and persisted segment offsets are projections of it. Provider timestamps are
 translated through the *actual accepted provider-send spans*, never by
 subtracting a wall-clock delta or extrapolating from the last callback.
 
-Timeline projections use caller-supplied arrival observations; the optional
-translator reads its mode and reports bounded shadow failures. ``project(sample)``
-is piecewise sample-linear with an
+Timeline projections use caller-supplied arrival observations.
+``project(sample)`` is piecewise sample-linear with an
 arrival-time anchor at the first accepted decoded frame and at each explicitly
 observed inter-arrival hiatus; anchors are never stored as a second playback
 index (stored segment and blob offsets are already projected).
 
-Known shadow-validation limits: an interval beginning exactly at the latest
+Known placement-validation limits: an interval beginning exactly at the latest
 accepted send's end may receive a one-sample tail before a later send reveals
 a capture gap, so its placement can depend on callback order. Speech labels
 come from chunk-level approximations of buffered VAD windows; a window that
@@ -23,10 +22,9 @@ the candidate's exact samples.
 
 from __future__ import annotations
 
-import logging
 import math
-import time
 import uuid
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from collections import deque
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, cast
@@ -42,9 +40,6 @@ from utils.stt.committed_words import (
     PROVIDER_WORDS_ABSTAIN_KEY,
     project_provider_words,
 )
-
-logger = logging.getLogger(__name__)
-_last_shadow_error_log = float('-inf')
 
 # Measured inter-arrival gap beyond which a new anchor is set. This is a jitter
 # guard, not a semantic silence boundary: a client still sending PCM silence
@@ -116,7 +111,7 @@ def segment_wall_window(conversation: Mapping, start: float, end: float) -> Opti
     return (started + start_f, started + end_f)
 
 
-def _validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tuple[float, float]]]:
+def validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tuple[float, float]]]:
     """Union-merge the validated ``chunk_spans`` of every audio file.
 
     Returns None when no file carries spans (legacy lists) or any span is
@@ -150,6 +145,19 @@ def _validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tup
     return merged
 
 
+def windows_covered(audio_files: Optional[Sequence], windows: Sequence[Tuple[float, float]]) -> Optional[bool]:
+    """``covered_window`` for every window, validating the spans once. None: no valid spans, so nothing is known."""
+    spans = validated_chunk_spans(audio_files)
+    if spans is None:
+        return None
+    starts = [start for start, _ in spans]
+    for start, end in windows:
+        at = bisect_right(starts, start) - 1
+        if end <= start or at < 0 or spans[at][1] < end - COVERAGE_TOLERANCE_SECONDS:
+            return False
+    return True
+
+
 def covered_window(
     audio_files: Optional[Sequence], abs_start: float, abs_end: float, *, tolerance: float = COVERAGE_TOLERANCE_SECONDS
 ) -> bool:
@@ -161,7 +169,7 @@ def covered_window(
     """
     if abs_end <= abs_start:
         return False
-    spans = _validated_chunk_spans(audio_files)
+    spans = validated_chunk_spans(audio_files)
     if spans is None:
         return False
     remaining_start, remaining_end = abs_start, abs_end
@@ -195,7 +203,7 @@ def coverage_outcome(conversation: Mapping, start: float, end: float) -> Coverag
         return 'no_audio'
     if not audio_files:
         return 'pending_upload'
-    spans = _validated_chunk_spans(audio_files)
+    spans = validated_chunk_spans(audio_files)
     if spans is None:
         return 'unsupported'
     abs_start, abs_end = window
@@ -224,6 +232,8 @@ class CaptureTimeline:
     compacted_below_sample: Optional[int] = None
     # Snapshot admission at construction; runtime toggles affect new clocks.
     max_anchors: int = field(default_factory=capture_anchor_limit)
+    # Latest arrival stamped on an archived zero-sample frame before the clock was anchored.
+    leading_empty_wall: Optional[float] = None
 
     def accept(self, pcm: bytes, arrival_wall: float, arrival_monotonic: float) -> Tuple[int, int, bool]:
         """Account one accepted decoded frame; returns (start, end, new_anchor)."""
@@ -237,6 +247,9 @@ class CaptureTimeline:
         first_sample_wall = arrival_wall - samples / self.sample_rate
         new_anchor = False
         if not self.anchors:
+            if self.leading_empty_wall is not None:
+                # Never project the first audio frame behind an already archived empty frame.
+                first_sample_wall = max(first_sample_wall, self.leading_empty_wall)
             self.anchors.append((start, first_sample_wall))
             new_anchor = True
         else:
@@ -289,6 +302,21 @@ class CaptureTimeline:
             else:
                 break
         return anchor_wall + (sample - anchor_sample) / self.sample_rate
+
+    def empty_frame_wall(self, arrival_wall: float) -> float:
+        """Wall time for an archived frame with no decoded audio (a diagnostic row).
+
+        Empty frames share the pack frame table with decoded frames, whose positions come from
+        ``wall``; stamping an empty frame with its arrival time can place it past the next
+        decoded frame's projected start and make the custody frame table overlap. Position it
+        at the current projected end once the clock is anchored; before the first decoded frame
+        keep arrival order and remember it so the first anchor cannot project behind it.
+        """
+        if not self.anchors:
+            timestamp = arrival_wall if self.leading_empty_wall is None else max(arrival_wall, self.leading_empty_wall)
+            self.leading_empty_wall = timestamp
+            return timestamp
+        return self.wall(self.next_sample)
 
     def wall_strict(self, sample: int) -> Optional[float]:
         """``wall`` that refuses samples whose anchors compaction evicted.
@@ -482,6 +510,10 @@ class SendMap:
         provider_from, capture_from, length = span
         return capture_from + min(max(provider_sample - provider_from, 0), length)
 
+    def capture_start_at(self, provider_sample: int) -> Optional[int]:
+        """Capture start of the last accepted span at or before this point."""
+        return next((capture for first, capture, _ in reversed(self._spans) if first <= provider_sample), None)
+
     def capture_run_start(self, provider_sample: int) -> Optional[int]:
         """Stable start of the accepted capture run containing this point."""
         span = self._locate(provider_sample)
@@ -520,7 +552,7 @@ class SendMap:
             provider_from, _, length = span
             if provider_from >= provider_last_sample:
                 break
-            if provider_from + length < provider_first_sample:
+            if provider_from + length <= provider_first_sample:
                 continue
             if previous is not None:
                 if previous[0] + previous[2] != provider_from or previous[1] + previous[2] != span[1]:
@@ -606,14 +638,6 @@ class ProviderEpochTranslator:
         self.provider_label = 'unknown'
         self.send_path = 'unknown'
         self.last_send_provider_start = 0
-        self._last_accepted_wall_end: Optional[float] = None
-        # The elapsed Soniox axis is unverified. Shadow computes it without
-        # changing the compact map used for placement or owner resolution.
-        from config.audio_timeline import soniox_elapsed_axis_mode
-
-        self.soniox_elapsed_mode = soniox_elapsed_axis_mode()
-        self._elapsed_send_map = SendMap(provider_sample_rate)
-        self._shadow_elapsed_healthy = True
         self._send_owners: List[Tuple[int, int, Optional[str]]] = []
         self._only_send_owner: Optional[str] = None
         self._send_owner_ambiguous = False
@@ -627,6 +651,50 @@ class ProviderEpochTranslator:
         self.wire_provider_samples: Optional[int] = None
         self._wire_race_intervals: Optional[deque[Tuple[int, int]]] = None
         self.wire_pending_from: Optional[int] = None
+        # [capture end, samples dropped up to there] of audio this provider never got.
+        self._dropped: List[List[int]] = []
+
+    def note_dropped(self, capture_start_sample: int, length_samples: int) -> None:
+        """The live tail discarded this capture: the provider clock runs on over the hole."""
+        end = capture_start_sample + length_samples
+        total = length_samples + (self._dropped[-1][1] if self._dropped else 0)
+        if self._dropped and self._dropped[-1][0] == capture_start_sample:
+            self._dropped[-1] = [end, total]
+            return
+        self._dropped.append([end, total])
+        if len(self._dropped) > MAX_SEND_SPANS:
+            self._dropped.pop(0)
+
+    def _dropped_before(self, provider_sample: int) -> int:
+        capture = self.send_map.capture_start_at(provider_sample)
+        return next((total for end, total in reversed(self._dropped) if capture is not None and end <= capture), 0)
+
+    def place_visible_times(
+        self,
+        segments: Sequence[Dict[str, Any]],
+        remap: Optional[Callable[[Any], None]] = None,
+        *,
+        wall_anchored: bool = False,
+    ) -> None:
+        """Clock-only visible times: replay stitch, or gate remap, then dropped audio.
+
+        ``remap`` reads provider times, so drops are added after it, by where each
+        segment starts. A ``wall_anchored`` gate re-anchors on arrival time and may
+        already include the drop, so there the capture position is a floor.
+        """
+        if self.replay_origin_sample is not None:
+            self.stitch_replayed_timestamps(segments)
+            return
+        rate = self.provider_sample_rate
+        starts = [int(float(segment['start']) * rate) for segment in segments] if self._dropped else []
+        if remap is not None:
+            remap(segments)
+        for segment, start in zip(segments, starts):
+            shift = self._dropped_before(start) / rate
+            if shift and wall_anchored:
+                shift = max(0.0, (self.send_map.map_sample(start) or 0) / rate - segment['start'])
+            segment['start'] += shift
+            segment['end'] += shift
 
     def invalidate_wire_from(self, first: int) -> None:
         """Discard unverified maps; delayed tokens cannot regain this suffix."""
@@ -677,6 +745,14 @@ class ProviderEpochTranslator:
             if isinstance(start, int) and isinstance(end, int) and end >= start:
                 segment['start'] = start / self.provider_sample_rate
                 segment['end'] = end / self.provider_sample_rate
+            elif self._dropped:
+                # A sentence across a drop has no capture window. Its provider time
+                # restarted at zero with this socket, so place its start alone.
+                first = self.send_map.map_sample(int(float(segment['start']) * self.provider_sample_rate))
+                if first is not None:
+                    shift = first / self.provider_sample_rate - segment['start']
+                    segment['start'] += shift
+                    segment['end'] += shift
 
     def set_validation_callback(self, callback: Callable[[str, Optional[Tuple[int, int]]], None]) -> None:
         self._on_validation = callback
@@ -727,8 +803,6 @@ class ProviderEpochTranslator:
             if length <= 0:
                 continue
             start = provider_start if provider_start is not None else (self.send_map.last_provider_sample or 0)
-            if self.provider_label == 'soniox' and self.soniox_elapsed_mode == 'on':
-                start = self._note_elapsed_span(capture_start, length)
             if first_span:
                 self.last_send_provider_start = start
                 first_span = False
@@ -750,47 +824,6 @@ class ProviderEpochTranslator:
             # generations pathologically often. Evicted ownership is unknown.
             if len(self._send_owners) > MAX_SEND_SPANS:
                 self._send_owners.pop(0)
-            # Shadow is validation-only. Its entire path follows the compact
-            # map and owner update, and a broken candidate map stays disabled.
-            if (
-                self.provider_label == 'soniox'
-                and self.soniox_elapsed_mode == 'shadow'
-                and self._shadow_elapsed_healthy
-            ):
-                try:
-                    self._note_elapsed_span(capture_start, length)
-                except Exception as error:
-                    self._shadow_elapsed_error(error)
-
-    def _note_elapsed_span(self, capture_start: int, length: int) -> int:
-        elapsed_start = self._elapsed_send_map.last_provider_sample or 0
-        wall_start = self.timeline.wall_strict(capture_start)
-        if wall_start is not None and self._last_accepted_wall_end is not None:
-            # Hypothesis only: keepalives/finalize carry no PCM. Reserve
-            # elapsed gap space in this candidate axis without granting a
-            # send span; provider clock semantics remain unproven.
-            elapsed = max(0.0, wall_start - self._last_accepted_wall_end)
-            elapsed_start += round(elapsed * self.provider_sample_rate)
-        wall_end = self.timeline.wall_strict(capture_start + length)
-        self._elapsed_send_map.add_accepted(elapsed_start, capture_start, length)
-        self._last_accepted_wall_end = wall_end
-        return elapsed_start
-
-    def _shadow_elapsed_error(self, error: Exception) -> None:
-        global _last_shadow_error_log
-        self._shadow_elapsed_healthy = False
-        # At most one metric per epoch and one log per minute per process.
-        # Telemetry itself cannot affect sends.
-        try:
-            from utils.metrics import OMI_AUDIO_TIMELINE_ELAPSED_SHADOW_ERRORS_TOTAL
-
-            OMI_AUDIO_TIMELINE_ELAPSED_SHADOW_ERRORS_TOTAL.inc()
-            now = time.monotonic()
-            if now - _last_shadow_error_log >= 60.0:
-                _last_shadow_error_log = now
-                logger.warning('Soniox elapsed shadow disabled after %s', type(error).__name__)
-        except Exception:
-            pass
 
     def owner_for_provider_sample(self, sample: int) -> Optional[str]:
         for first, end, owner in reversed(self._send_owners):
@@ -853,24 +886,16 @@ class ProviderEpochTranslator:
                 else:
                     translated.append(segment)
                 continue
-            if self._on_validation is not None:
-                is_shadow = self.provider_label == 'soniox' and self.soniox_elapsed_mode == 'shadow'
-                validation_map = (
-                    self._elapsed_send_map
-                    if self.provider_label == 'soniox' and self.soniox_elapsed_mode != 'off'
-                    else self.send_map if self.provider_label == 'modulate' else None
-                )
-                if validation_map is not None and (not is_shadow or self._shadow_elapsed_healthy):
-                    try:
-                        candidate = (
-                            validation_map.point_interval(first_sample)
-                            if first_sample == last_sample
-                            else validation_map.map_interval(first_sample, last_sample)
-                        )
-                        self._on_validation(self.provider_label, candidate)
-                    except Exception as error:
-                        if is_shadow:
-                            self._shadow_elapsed_error(error)
+            if self._on_validation is not None and self.provider_label == 'modulate':
+                try:
+                    candidate = (
+                        self.send_map.point_interval(first_sample)
+                        if first_sample == last_sample
+                        else self.send_map.map_interval(first_sample, last_sample)
+                    )
+                    self._on_validation(self.provider_label, candidate)
+                except Exception:
+                    pass
             if self._project_times:
                 segment['_provider_send_owner'] = self.owner_for_provider_sample(first_sample)
             interval: Optional[Tuple[int, int]] = None

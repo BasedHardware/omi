@@ -46,6 +46,7 @@ import {
   type ChatEvidenceReferenceEnvelope
 } from '../../../shared/knowledgeLedger'
 import { createChatQuotaGate, type ChatQuotaGate } from '../lib/chatQuotaGate'
+import { toast } from '../lib/toast'
 import { showUsageLimit } from '../lib/usageLimit'
 
 // Main-window pre-send quota gate (Mac AgentBridge.quotaExceeded parity).
@@ -142,7 +143,12 @@ export type UseChat = {
   // plan, approval + execution happen via a NATIVE Windows dialog (main process),
   // so it works identically from the main window and the bar. `fromVoice`
   // requests that the assistant's reply be spoken (TTS) once it's assembled.
-  send: (text: string, opts?: { fromVoice?: boolean; idempotencyKey?: string }) => Promise<void>
+  /** `onRefused` runs when nothing was sent (usage limit, a file that did not
+   *  upload), so the caller can put the typed text back. */
+  send: (
+    text: string,
+    opts?: { fromVoice?: boolean; idempotencyKey?: string; onRefused?: () => void }
+  ) => Promise<void>
   /** Clear the thread to a fresh conversation. */
   reset: () => void
   /** Record a COMPLETED native realtime-hub voice turn (user transcript + assistant
@@ -268,16 +274,6 @@ export function useChat(): UseChat {
   const selectedAppIdRef = useRef<string | null>(null)
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null)
 
-  // JIT ownership follows the renderer-visible selection, not whichever chat
-  // turn happened to finish most recently. The optional bridge guard keeps the
-  // hook compatible with an older preload during staged rollouts.
-  const syncRendererConversationKey = (key: string | null): void => {
-    const setter = window.omi.setJitRendererConversationKey
-    if (typeof setter !== 'function') return
-    void setter(key).catch(() => {
-      /* A transient main-process teardown must not interrupt chat UI. */
-    })
-  }
   const startedAtRef = useRef<number>(0)
   // Synchronous mirror of `sending` for the re-entrancy guard. The `sending` state
   // captured in a `send` closure can be stale (e.g. a queued/auto-sent voice
@@ -385,12 +381,6 @@ export function useChat(): UseChat {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-
-  // Selection-without-send: JIT must know the owning renderer session even when
-  // the user has only opened/switched a chat and has not typed a message yet.
-  useEffect(() => {
-    syncRendererConversationKey(chatIdRef.current)
-  }, [currentThreadId, selectedAppId])
 
   // Read the chat engine once at mount into engineRef (main appSettings is the
   // single source of truth). Guarded on the getter existing so the hook stays inert
@@ -1036,7 +1026,7 @@ export function useChat(): UseChat {
 
   const send = async (
     text: string,
-    opts?: { fromVoice?: boolean; idempotencyKey?: string }
+    opts?: { fromVoice?: boolean; idempotencyKey?: string; onRefused?: () => void }
   ): Promise<void> => {
     // Re-entrancy latch (sendingRef is the always-current mirror of `sending`).
     // A send is allowed with text OR with staged attachments (Mac parity —
@@ -1049,9 +1039,9 @@ export function useChat(): UseChat {
       const verdict = await mainChatQuotaGate.check()
       if (verdict.blocked) {
         showUsageLimit('chat')
+        opts?.onRefused?.()
         return
       }
-      mainChatQuotaGate.recordQuery()
     }
     const fromVoice = !!opts?.fromVoice
     setBusy(true)
@@ -1059,7 +1049,6 @@ export function useChat(): UseChat {
     // next send. Publish that key before any async upload/planner work begins.
     if (!chatIdRef.current) {
       chatIdRef.current = `chat-${crypto.randomUUID()}`
-      syncRendererConversationKey(chatIdRef.current)
     }
     // Open a new generation. reset()/dismiss bumps genRef, so `isCurrent()` goes
     // false for this send and every write it attempts thereafter is dropped —
@@ -1078,6 +1067,21 @@ export function useChat(): UseChat {
     let sentAttachments: ChatAttachment[] | undefined
     if (getPendingAttachments().length > 0) {
       await awaitUploadsSettled()
+      // Dismissed, or another chat opened, during the upload: the latch, the box and
+      // the pending files belong to whatever came next.
+      if (!isCurrent()) return
+      // A file that did not upload stops the send, as on macOS: the question is
+      // usually about that file. Only for a caller that can take the text back.
+      const failed = getPendingAttachments().filter((a) => a.status === 'failed')
+      if (failed.length > 0 && opts?.onRefused) {
+        toast('Message not sent', {
+          tone: 'error',
+          body: `Couldn’t upload ${failed.map((a) => a.name).join(', ')}. Remove it or add it again, then send.`
+        })
+        setBusy(false)
+        opts.onRefused()
+        return
+      }
       const uploaded = getPendingAttachments().filter((a) => a.status === 'uploaded' && a.serverId)
       sendFileIds = uploaded.map((a) => a.serverId as string)
       sentAttachments = uploaded.map((a) => ({
@@ -1097,6 +1101,8 @@ export function useChat(): UseChat {
       // The message now owns these files; clear the composer's pending list.
       clearAttachments()
     }
+    // Counted only here: nothing above has sent anything yet.
+    if (auth.currentUser) mainChatQuotaGate.recordQuery()
     const userMsg: ChatMsg = {
       id: crypto.randomUUID(),
       role: 'user',
@@ -1474,7 +1480,6 @@ export function useChat(): UseChat {
     if (mode !== 'infinite') {
       chatIdRef.current = null
       startedAtRef.current = 0
-      syncRendererConversationKey(null)
     }
   }
 
@@ -1592,7 +1597,6 @@ export function useChat(): UseChat {
     setCurrentThreadId(id)
     const appId = selectedAppIdRef.current
     chatIdRef.current = id ?? (appId ? `app-${appId}` : resolveDefaultChatId())
-    syncRendererConversationKey(chatIdRef.current)
     startedAtRef.current = 0
 
     // Load the target's transcript. Capture the generation so a slower load a newer
@@ -1710,7 +1714,6 @@ export function useChat(): UseChat {
     sessionIdRef.current = null
     setCurrentThreadId(null)
     chatIdRef.current = appId ? `app-${appId}` : resolveDefaultChatId()
-    syncRendererConversationKey(chatIdRef.current)
     startedAtRef.current = 0
 
     const myGen = genRef.current

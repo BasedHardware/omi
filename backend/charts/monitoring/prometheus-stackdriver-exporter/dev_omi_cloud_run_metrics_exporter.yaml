@@ -1,17 +1,60 @@
 fullnameOverride: "dev-omi-cloud-run-metrics-exporter"
 
+# Only families an in-cluster consumer can read from job=cloud-run-application-metrics
+# are imported (see the prod twin for the 2026-10-21 consumer audit and the
+# measured 188-family / ~54k-live-series collection this replaces). Dev runs the
+# same codebase, so dev would grow the same unconsumed per-instance families;
+# both files are held to one pinned list by
+# tests/unit/test_monitoring_telemetry_contract.py. The
+# custom.googleapis.com/omi_sync_phase_ prefix is gone here too: dev backend-sync
+# writes it the same way and nothing in-cluster reads it.
+# 2026-12-17 (SCA-3881 W2A-2): only families an in-cluster alert reads stay imported.
+# Copy-back is billed per time series returned on every 2-minute scrape (2.3M series/h,
+# ~$25/d at ro-prod 2026-12-17 05:47Z). Families read only by dashboards, by an unused
+# recording rule, by the pending vertex rule, or by nothing moved to gmp-cloud-run or
+# were dropped: vertex, subscription, client journey, journey latency/failure reason,
+# translation, sync intake/upload, relevance, summary upserts, owner recognition and
+# token-lease diagnostics. Every one stays in GMP.
 stackdriver:
   projectIds:
     - "based-hardware-dev"
   metrics:
     prefixes:
-      - 'prometheus.googleapis.com/omi_'
-      - 'custom.googleapis.com/omi_sync_phase_'
+      - 'prometheus.googleapis.com/omi_finalization_pair_'
+      - 'prometheus.googleapis.com/omi_enrichment_summary_repair_'
+      # WP-C lifecycle dwell and observer health (closed labels).
+      - 'prometheus.googleapis.com/omi_batch_record_pending_'
+      # Retained held dead-letter stock/rate alert; serving maintenance emits these.
+      - 'prometheus.googleapis.com/omi_batch_held_expired_total/'
+      - 'prometheus.googleapis.com/omi_batch_held_expired_units/'
+      - 'prometheus.googleapis.com/omi_batch_held_expired_observed_at_seconds/'
+      - 'prometheus.googleapis.com/omi_batch_record_dead_letter_total/'
+      - 'prometheus.googleapis.com/omi_batch_record_dead_letter_units/'
+      - 'prometheus.googleapis.com/omi_batch_record_dead_letter_observed_at_seconds/'
+      # Backlog state machine alerts (charts/monitoring/alerts/backlog-state-machine.json).
+      - 'prometheus.googleapis.com/omi_backlog_state_transitions_total/'
+      - 'prometheus.googleapis.com/omi_capture_retry_cap_total/'
+      - 'prometheus.googleapis.com/omi_record_seal_nojob_'
+      # Lease soak and the late-append invariant consume these bounded families.
+      - 'prometheus.googleapis.com/omi_record_token_lease_expired_sealed_total/'
+      - 'prometheus.googleapis.com/omi_record_token_late_append_total/'
+      - 'prometheus.googleapis.com/omi_enrichment_obligation_'
+      - 'prometheus.googleapis.com/omi_finalization_byok_'
+      - 'prometheus.googleapis.com/omi_capture_finalization_failures_total/'
+      - 'prometheus.googleapis.com/omi_client_device_signal_'
+      - 'prometheus.googleapis.com/omi_firestore_documents_per_operation/'
+      - 'prometheus.googleapis.com/omi_journey_accepted_total/'
+      - 'prometheus.googleapis.com/omi_journey_terminal_total/'
+      - 'prometheus.googleapis.com/omi_queue_oldest_ready_age_seconds/'
+      - 'prometheus.googleapis.com/omi_queue_oldest_ready_sample_unknown/'
     filters:
       - 'prometheus.googleapis.com/omi_:resource.labels.cluster="__run__" AND resource.labels.namespace=one_of("backend","desktop-backend","notifications-job")'
-      - 'custom.googleapis.com/omi_sync_phase_:resource.labels.job=one_of("backend-sync","backend-sync-backfill")'
     interval: '10m'
     offset: '1m'
+
+# Descriptor discovery is stable; sample collection remains inline on every scrape.
+extraArgs:
+  monitoring.descriptor-cache-ttl: 1h
 
 serviceAccount:
   create: false

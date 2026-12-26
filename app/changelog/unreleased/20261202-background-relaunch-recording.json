@@ -1,0 +1,4 @@
+{
+  "change": "Recording from your Omi now resumes on its own after the app is restarted in the background, instead of waiting until you open it.",
+  "platforms": ["ios"]
+}

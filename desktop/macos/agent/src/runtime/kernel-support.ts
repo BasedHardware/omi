@@ -31,6 +31,22 @@ export const HARD_DELEGATION_MAX_DEPTH = 5;
 export const DEFAULT_DELEGATION_MAX_BUDGET_USD = 5;
 export const HARD_DELEGATION_MAX_BUDGET_USD = 10;
 
+/**
+ * Default wall-clock deadline for a single run. Generous enough for long
+ * research turns, but bounded so a stalled provider or silent subprocess
+ * cannot pin a worker forever. Override with `OMI_AGENT_RUN_TIMEOUT_MS`
+ * (`0` disables) or per run with `ExecuteAgentRunInput.timeoutMs`.
+ */
+export const DEFAULT_RUN_TIMEOUT_MS = 30 * 60_000;
+
+export function configuredRunTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.OMI_AGENT_RUN_TIMEOUT_MS;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_RUN_TIMEOUT_MS;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_RUN_TIMEOUT_MS;
+  return parsed;
+}
+
 export function requiresVerifiedContextDispatch(snippet: DesktopContextSnippetInput): boolean {
   const tier = snippet.sensitivityTier.toLowerCase();
   if (snippet.sourceKind === "screenshot_image") return true;
@@ -42,6 +58,9 @@ export function requiresVerifiedContextDispatch(snippet: DesktopContextSnippetIn
 export function stableHash(value: string | undefined): string {
   return createHash("sha256").update(value ?? "").digest("hex");
 }
+
+/** The MCP server entry for Omi's own tools server (omi-tools-stdio). */
+export const OMI_TOOLS_MCP_SERVER_NAME = "omi-tools";
 
 const VOLATILE_MCP_ENV_KEYS = new Set([
   "OMI_BRIDGE_PIPE",
@@ -644,9 +663,15 @@ export function mcpServersForBinding(
       return server;
     }
     const normalized: Record<string, unknown> = { ...server };
+    const isOmiToolsServer = normalized.name === OMI_TOOLS_MCP_SERVER_NAME;
     const env = (Array.isArray(normalized.env) ? normalized.env : []).filter((entry) => {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) return true;
       const name = (entry as Record<string, unknown>).name;
+      // The relay socket lives as long as this runtime process, so a binding
+      // may carry it (it stays out of the binding hash). An adapter that
+      // launches omi-tools from this config has no other way to find it. It
+      // is the tool relay capability, so only Omi's own tools server keeps it.
+      if (name === "OMI_BRIDGE_PIPE") return isOmiToolsServer;
       return typeof name !== "string" || !VOLATILE_MCP_ENV_KEYS.has(name) || name === "OMI_CONTEXT_FILE";
     });
     const bindingEnv = upsertEnv(env, "OMI_CONTEXT_FILE", contextFileForBinding(sessionId, adapterId, runtimeNodeId));

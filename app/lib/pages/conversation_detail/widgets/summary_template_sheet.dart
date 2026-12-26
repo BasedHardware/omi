@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -97,6 +99,7 @@ class _SummaryTemplateSheetState extends State<SummaryTemplateSheet> {
   bool _isSuggested(App app) => _provider.cachedSuggestedApps.any((suggested) => suggested.id == app.id);
 
   bool _isEnabled(App app) =>
+      app.id == builtInSummaryTemplateAppId ||
       _provider.cachedEnabledConversationApps.any((enabled) => enabled.id == app.id) ||
       _provider.isSuggestedAppAvailable(app.id);
 
@@ -131,7 +134,8 @@ class _SummaryTemplateSheetState extends State<SummaryTemplateSheet> {
       selectedAppId: appId ?? _omiAnalyticsId,
       previousAppId: previous.isApp ? previous.appId : null,
     );
-    if (_useForNewConversations) provider.setDefaultSummaryTemplateAppId(appId);
+    // The server preference write runs alongside the summary; this request names its source itself.
+    if (_useForNewConversations) unawaited(provider.setDefaultSummaryTemplateAppId(appId));
     if (mounted) Navigator.of(context).pop();
     await startSummary(provider, appId);
   }
@@ -150,6 +154,8 @@ class _SummaryTemplateSheetState extends State<SummaryTemplateSheet> {
     final busy = provider.loadingReprocessConversation || _installingAppId != null || !_selectionResolves;
 
     final templates = <Widget>[
+      _appRow(provider.findAppById(builtInSummaryTemplateAppId)!,
+          isLastUsed: lastUsedId == builtInSummaryTemplateAppId),
       if (enabled.isNotEmpty)
         for (final app in enabled) _appRow(app, isLastUsed: app.id == lastUsedId)
       else if (load == SummaryTemplatesLoad.failed)
@@ -251,7 +257,6 @@ class _SummaryTemplateSheetState extends State<SummaryTemplateSheet> {
       title: app.name.decodeString,
       tag: isLastUsed ? context.l10n.lastUsedLabel : null,
       selected: _selectedAppId == app.id,
-      installing: _installingAppId == app.id,
       onTap: () => setState(() => _selectedAppId = app.id),
     );
   }
@@ -284,7 +289,6 @@ class _TemplateRow extends StatelessWidget {
     required this.onTap,
     this.subtitle,
     this.tag,
-    this.installing = false,
   });
 
   final Widget leading;
@@ -292,7 +296,6 @@ class _TemplateRow extends StatelessWidget {
   final String? subtitle;
   final String? tag;
   final bool selected;
-  final bool installing;
   final VoidCallback onTap;
 
   @override
@@ -358,11 +361,10 @@ class _TemplateRow extends StatelessWidget {
               const SizedBox(width: OmiSpacing.xs),
               SizedBox(
                 width: 24,
-                child: installing
-                    ? const OmiSpinner(size: OmiSpinnerSize.small)
-                    : selected
-                        ? Icon(Icons.check_circle_rounded, color: OmiColors.textPrimary, size: 22)
-                        : Icon(Icons.circle_outlined, color: OmiColors.textTertiary, size: 22),
+                // Adding a template spins Summarize, not the row as well.
+                child: selected
+                    ? Icon(Icons.check_circle_rounded, color: OmiColors.textPrimary, size: 22)
+                    : Icon(Icons.circle_outlined, color: OmiColors.textTertiary, size: 22),
               ),
             ],
           ),

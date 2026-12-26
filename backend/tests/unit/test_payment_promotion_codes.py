@@ -5,20 +5,35 @@ import types
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 
 PAYMENT_SOURCE = Path(__file__).resolve().parents[2] / "routers" / "payment.py"
 STRIPE_UTILS_SOURCE = Path(__file__).resolve().parents[2] / "utils" / "stripe.py"
 _MISSING = object()
 
 
+@pytest.fixture(scope="module", autouse=True)
+def warm_real_payment_dependencies():
+    # Keep immutable dependencies imported before per-test module snapshots.
+    # Deleting/re-importing the entire Stripe/payment dependency graph inside
+    # every call made otherwise hermetic tests exceed the CPU-time contract.
+    import routers.payment  # noqa: F401
+    import utils.stripe  # noqa: F401
+
+
 @pytest.fixture(autouse=True)
-def restore_module_stubs():
+def restore_module_stubs(warm_real_payment_dependencies):
     modules = dict(sys.modules)
     routers_module = modules.get("routers")
     router_payment = getattr(routers_module, "payment", _MISSING) if routers_module else _MISSING
+    utils_module = modules.get("utils")
+    utils_stripe = getattr(utils_module, "stripe", _MISSING) if utils_module else _MISSING
+    stripe_module = modules.get("utils.stripe")
+    stripe_module_state = dict(stripe_module.__dict__) if stripe_module is not None else None
     yield
     for module_name in tuple(sys.modules):
         if module_name not in modules:
@@ -29,6 +44,17 @@ def restore_module_stubs():
             routers_module.__dict__.pop("payment", None)
         else:
             routers_module.payment = router_payment
+    # Parent attributes and the original module's own namespace both need repair:
+    # later files imported production utils.stripe during collection, so installing
+    # MagicMocks on that shared object otherwise survives a sys.modules reset.
+    if utils_module:
+        if utils_stripe is _MISSING:
+            utils_module.__dict__.pop("stripe", None)
+        else:
+            utils_module.stripe = utils_stripe
+    if stripe_module is not None and stripe_module_state is not None:
+        stripe_module.__dict__.clear()
+        stripe_module.__dict__.update(stripe_module_state)
 
 
 def _read_source(path: Path) -> str:
@@ -71,14 +97,11 @@ def test_upgrade_uses_promotion_code_id_not_coupon():
 
 
 def test_upgrade_applies_promo_to_schedule_phases():
-    """Same-plan interval changes must apply promo discount to the target phase."""
+    """Same-plan interval changes must apply promo discount to the target phase (SCA-9621)."""
     source = _read_source(PAYMENT_SOURCE)
-    upgrade_start = source.index("def upgrade_subscription_endpoint")
-    upgrade_section = source[upgrade_start:]
-    assert "SubscriptionSchedule.modify" in upgrade_section
-    schedule_pos = upgrade_section.index("SubscriptionSchedule.modify")
-    after_schedule = upgrade_section[schedule_pos:]
-    assert "resolved_promo_id" in after_schedule
+    upgrade_section = source[source.index("def upgrade_subscription_endpoint") :]
+    after_create = upgrade_section[upgrade_section.index("SubscriptionSchedule.create") :]
+    assert "resolved_promo_id=resolved_promo_id" in after_create
 
 
 def test_checkout_helper_uses_discounts_when_promo_provided():
@@ -99,8 +122,224 @@ def test_upgrade_catches_stripe_invalid_request_error():
     assert "stripe.error.InvalidRequestError" in upgrade_section
 
 
-@pytest.fixture(scope="module")
-def payment_router():
+@pytest.fixture
+def checkout_stripe_utils():
+    from utils import stripe as stripe_utils
+
+    return stripe_utils
+
+
+def _issuance(**overrides):
+    metadata = {
+        'attribution_schema': '1',
+        'attribution_source': 'shopify_bundle_code',
+        'shopify_shop': 'fixture-shop.myshopify.com',
+        'shopify_order_id': 'gid://shopify/Order/12345',
+        'bundle_order_line_item_id': 'gid://shopify/LineItem/67890',
+        'bundle_redemption_role': 'unknown',
+    }
+    metadata.update(overrides)
+    return metadata
+
+
+@pytest.mark.parametrize('role', ['self', 'gift', 'unknown'])
+def test_promotion_attribution_accepts_only_the_verified_issuer_contract(checkout_stripe_utils, role):
+    promo = {
+        'id': 'promo_fixture',
+        'max_redemptions': 1,
+        'metadata': _issuance(bundle_redemption_role=role),
+        'client_order': 'ignored',
+    }
+    attribution = checkout_stripe_utils.promotion_code_attribution(promo)
+    assert attribution == {**promo['metadata'], 'bundle_promotion_code_id': 'promo_fixture'}
+    assert 'client_order' not in attribution
+
+
+@pytest.mark.parametrize(
+    'metadata',
+    [
+        {},
+        _issuance(attribution_schema='2'),
+        _issuance(attribution_source='client'),
+        _issuance(shopify_shop='https://fixture-shop.myshopify.com'),
+        _issuance(shopify_order_id='gid://shopify/Product/12345'),
+        _issuance(bundle_order_line_item_id='not-an-id'),
+        _issuance(bundle_redemption_role='self-ish'),
+        _issuance(shopify_order_id=12345),
+    ],
+)
+def test_missing_or_malformed_promotion_attribution_fails_open(checkout_stripe_utils, metadata):
+    assert (
+        checkout_stripe_utils.promotion_code_attribution(
+            {'id': 'promo_fixture', 'max_redemptions': 1, 'metadata': metadata}
+        )
+        == {}
+    )
+
+
+@pytest.mark.parametrize('max_redemptions', [None, 0, 2, True, '1', 1.0])
+def test_only_single_use_promotion_codes_can_carry_order_provenance(checkout_stripe_utils, max_redemptions):
+    promo = {'id': 'promo_fixture', 'max_redemptions': max_redemptions, 'metadata': _issuance()}
+    assert checkout_stripe_utils.promotion_code_attribution(promo) == {}
+
+
+def test_coupon_never_supplies_or_conflicts_with_unique_code_attribution(checkout_stripe_utils):
+    coupon_only = {'id': 'promo_fixture', 'max_redemptions': 1, 'metadata': {}, 'coupon': {'metadata': _issuance()}}
+    assert checkout_stripe_utils.promotion_code_attribution(coupon_only) == {}
+
+    conflict = {
+        'id': 'promo_fixture',
+        'max_redemptions': 1,
+        'metadata': _issuance(),
+        'coupon': {'metadata': _issuance(shopify_shop='other')},
+    }
+    assert checkout_stripe_utils.promotion_code_attribution(conflict) == {}
+
+    matching = {
+        'id': 'promo_fixture',
+        'max_redemptions': 1,
+        'metadata': _issuance(),
+        'coupon': {'metadata': _issuance()},
+    }
+    assert checkout_stripe_utils.promotion_code_attribution(matching)['shopify_order_id'].endswith('/12345')
+
+    shared_coupon = {
+        'id': 'promo_fixture',
+        'max_redemptions': 1,
+        'metadata': _issuance(),
+        'coupon': {'id': 'coupon_shared'},
+    }
+    assert (
+        checkout_stripe_utils.promotion_code_attribution(shared_coupon)['bundle_promotion_code_id'] == 'promo_fixture'
+    )
+
+
+@pytest.mark.parametrize('nested', [False, True])
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize(
+    'coupon_metadata,accepted,legacy_accepted',
+    [
+        ({}, True, True),
+        ({'unrelated': 'ignored'}, True, True),
+        ({'attribution_schema': '1'}, True, False),
+        ({'shopify_order_id': _issuance()['shopify_order_id'], 'bundle_redemption_role': 'unknown'}, True, False),
+        ({'shopify_order_id': '99999'}, False, False),
+        ({'attribution_schema': None}, False, False),
+        ({'shopify_order_id': 12345}, False, False),
+        ({'attribution_schema': ''}, False, False),
+        (_issuance(), True, True),
+        (_issuance(shopify_order_id='99999'), False, False),
+        (_issuance(bundle_order_line_item_id=None), False, False),
+        ({k: v for k, v in _issuance().items() if k != 'bundle_order_line_item_id'}, False, False),
+    ],
+)
+def test_coupon_contract_only_vetoes_code_provenance(
+    checkout_stripe_utils, monkeypatch, nested, enabled, coupon_metadata, accepted, legacy_accepted
+):
+    monkeypatch.setenv('CONVERSION_BUNDLE_ATTRIBUTION_ENABLED', 'on' if enabled else 'off')
+    coupon = {'metadata': coupon_metadata}
+    promo = {'id': 'promo_fixture', 'max_redemptions': 1, 'metadata': _issuance()}
+    promo.update({'promotion': {'coupon': coupon}} if nested else {'coupon': coupon})
+    expected = {**_issuance(), 'bundle_promotion_code_id': 'promo_fixture'}
+    result = checkout_stripe_utils.promotion_code_attribution(promo)
+    assert result == (expected if (accepted if enabled else legacy_accepted) else {})
+    promo['metadata'] = {}
+    assert checkout_stripe_utils.promotion_code_attribution(promo) == {}
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('line', [None, '', 123, 'invalid', '67890', 'gid://shopify/LineItem/67890', _MISSING])
+def test_optional_line_is_an_order_level_contract(checkout_stripe_utils, monkeypatch, enabled, line):
+    monkeypatch.setenv('CONVERSION_BUNDLE_ATTRIBUTION_ENABLED', 'on' if enabled else 'off')
+    metadata = _issuance()
+    metadata.pop('bundle_order_line_item_id')
+    if line is not _MISSING:
+        metadata['bundle_order_line_item_id'] = line
+    promo = {'id': 'promo_fixture', 'max_redemptions': 1, 'metadata': metadata}
+    result = checkout_stripe_utils.promotion_code_attribution(promo)
+    accepted = line is _MISSING or line in ('67890', 'gid://shopify/LineItem/67890') or (line is None and not enabled)
+    if not accepted:
+        assert result == {}
+        return
+    expected = {k: v for k, v in metadata.items() if v is not None}
+    assert result == {**expected, 'bundle_promotion_code_id': 'promo_fixture'}
+
+
+@pytest.mark.parametrize('nested', [False, True])
+def test_coupon_cannot_add_a_line_to_an_order_level_code(checkout_stripe_utils, nested):
+    metadata = _issuance()
+    metadata.pop('bundle_order_line_item_id')
+    promo = {'id': 'promo_fixture', 'max_redemptions': 1, 'metadata': metadata}
+    for coupon_metadata in (metadata, {'bundle_order_line_item_id': '67890'}, _issuance()):
+        coupon = {'metadata': coupon_metadata}
+        promo.update({'promotion': {'coupon': coupon}} if nested else {'coupon': coupon})
+        result = checkout_stripe_utils.promotion_code_attribution(promo)
+        assert bool(result) is (coupon_metadata == metadata)
+
+
+@pytest.mark.parametrize('flag', [None, 'on', 'OFF', ' false ', '0', 'no'])
+def test_bundle_flag_defaults_on_and_restores_legacy_numeric_equality(checkout_stripe_utils, monkeypatch, flag):
+    if flag is None:
+        monkeypatch.delenv('CONVERSION_BUNDLE_ATTRIBUTION_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('CONVERSION_BUNDLE_ATTRIBUTION_ENABLED', flag)
+    promo = {'id': 'promo_fixture', 'max_redemptions': 1.0, 'metadata': _issuance()}
+    result = checkout_stripe_utils.promotion_code_attribution(promo)
+    assert bool(result) is (flag not in (None, 'on'))
+
+
+def test_multiple_codes_may_share_one_verified_order(checkout_stripe_utils):
+    first = checkout_stripe_utils.promotion_code_attribution(
+        {'id': 'promo_one', 'max_redemptions': 1, 'metadata': _issuance()}
+    )
+    second = checkout_stripe_utils.promotion_code_attribution(
+        {'id': 'promo_two', 'max_redemptions': 1, 'metadata': _issuance()}
+    )
+    assert first['shopify_order_id'] == second['shopify_order_id']
+    assert first['bundle_promotion_code_id'] != second['bundle_promotion_code_id']
+
+
+@pytest.mark.parametrize('line', [None, '67890', 'invalid'])
+def test_session_and_subscription_receive_identical_provenance_without_overriding_auth(checkout_stripe_utils, line):
+    issuance = {k: v for k, v in _issuance().items() if k != 'bundle_order_line_item_id'}
+    if line is not None:
+        issuance['bundle_order_line_item_id'] = line
+    attribution = checkout_stripe_utils.promotion_code_attribution(
+        {'id': 'promo_fixture', 'max_redemptions': 1, 'metadata': issuance}
+    )
+    assert attribution == ({} if line == 'invalid' else {**issuance, 'bundle_promotion_code_id': 'promo_fixture'})
+    captured = {}
+    checkout_stripe_utils.base_url = 'https://api.example/'
+    with (
+        patch.object(checkout_stripe_utils.stripe.Price, 'retrieve', return_value=SimpleNamespace(currency='usd')),
+        patch.object(
+            checkout_stripe_utils.stripe.checkout.Session,
+            'create',
+            side_effect=lambda **kwargs: captured.update(kwargs) or SimpleNamespace(id='cs_fixture'),
+        ),
+    ):
+        checkout_stripe_utils.create_subscription_checkout_session(
+            'authenticated_uid',
+            'price_fixture',
+            idempotency_key='fixture',
+            customer_id='cus_fixture',
+            promotion_code_id='promo_fixture',
+            trial_period_days=7,
+            promotion_attribution={**attribution, 'uid': 'forged', 'sub_type': 'forged', 'raw_order': 'forged'},
+        )
+
+    expected = {**attribution, 'uid': 'authenticated_uid', 'sub_type': 'unlimited'}
+    assert captured['metadata'] == expected
+    assert captured['subscription_data']['metadata'] == expected
+    assert captured['subscription_data']['trial_period_days'] == 7
+    assert captured['discounts'] == [{'promotion_code': 'promo_fixture'}]
+    assert captured['customer'] == 'cus_fixture'
+    assert 'raw_order' not in captured['metadata']
+
+
+# Function scope keeps router stub installation inside the restoration fixture.
+@pytest.fixture
+def payment_router(subscription_locks):
     return _setup_payment_module(include_client=False)
 
 
@@ -175,7 +414,7 @@ def test_reactivate_falls_back_to_stripe_when_local_subscription_is_stale():
     }
 
     with patch.object(router.stripe.Subscription, "retrieve", return_value=stripe_subscription), patch.object(
-        router.stripe.Subscription, "modify"
+        router.stripe.Subscription, "modify", return_value={"status": "active", "cancel_at_period_end": False}
     ) as mock_modify:
         result = router._try_reactivate_subscription("u1", "price_same")
 
@@ -192,6 +431,57 @@ def test_reactivate_falls_back_to_stripe_when_local_subscription_is_stale():
         outcome="recovered",
         log=router.logger,
     )
+
+
+def test_reactivate_resumes_a_cancelled_free_trial(payment_router):
+    """Resubscribe during a free trial that is set to cancel clears the cancellation.
+
+    Stripe reports such a subscription as trialing, not active. It used to fall through to the
+    409 "You already have a subscription", so a reader who cancelled in the trial could not undo it.
+    """
+    router = payment_router
+    router.users_db.get_user_subscription.return_value = SimpleNamespace(stripe_subscription_id="sub_trial")
+    router.users_db.set_stripe_renewal_state.return_value = True
+    stripe_subscription = MagicMock()
+    stripe_subscription.to_dict.return_value = {
+        "id": "sub_trial",
+        "status": "trialing",
+        "cancel_at_period_end": True,
+        "current_period_end": 2_000_000_000,
+        "items": {"data": [{"id": "si_1", "price": {"id": "price_same"}}]},
+    }
+
+    with patch.object(router.stripe.Subscription, "retrieve", return_value=stripe_subscription), patch.object(
+        router.stripe.Subscription, "modify", return_value={"status": "trialing", "cancel_at_period_end": False}
+    ) as mock_modify:
+        result = router._try_reactivate_subscription("u1", "price_same")
+
+    assert result is not None and result["status"] == "reactivated"
+    assert result["next_billing_date"] == 2_000_000_000
+    mock_modify.assert_called_once_with("sub_trial", cancel_at_period_end=False)
+    router.users_db.set_stripe_renewal_state.assert_called_once_with("u1", "sub_trial", cancel_at_period_end=False)
+
+
+def test_reactivate_refuses_when_stripe_does_not_confirm_the_trial_resumed(payment_router):
+    router = payment_router
+    router.users_db.get_user_subscription.return_value = SimpleNamespace(stripe_subscription_id="sub_trial")
+    stripe_subscription = MagicMock()
+    stripe_subscription.to_dict.return_value = {
+        "id": "sub_trial",
+        "status": "trialing",
+        "cancel_at_period_end": True,
+        "current_period_end": 2_000_000_000,
+        "items": {"data": [{"id": "si_1", "price": {"id": "price_same"}}]},
+    }
+
+    with patch.object(router.stripe.Subscription, "retrieve", return_value=stripe_subscription), patch.object(
+        router.stripe.Subscription, "modify", return_value={"status": "canceled", "cancel_at_period_end": False}
+    ):
+        with pytest.raises(router.HTTPException) as error:
+            router._try_reactivate_subscription("u1", "price_same")
+
+    assert error.value.status_code == 503
+    router.users_db.set_stripe_renewal_state.assert_not_called()
 
 
 def test_reactivate_records_exhausted_recovery_when_stripe_has_no_subscription(payment_router):
@@ -258,6 +548,8 @@ def _setup_payment_module(include_client: bool = True) -> Any:
     db_mod.action_items = MagicMock()
 
     redis_mod = sys.modules["database.redis_db"]
+    redis_mod.claim_payment_recovery_notification = MagicMock()
+    redis_mod.claim_trial_ending_notification = MagicMock()
     redis_mod.set_credits_invalidation_signal = MagicMock()
 
     locked_content_mod = sys.modules["database.locked_content"]
@@ -272,6 +564,9 @@ def _setup_payment_module(include_client: bool = True) -> Any:
 
     sub_mod = sys.modules["utils.subscription"]
     sub_mod.can_user_make_payment = MagicMock(return_value=(True, None))
+    # Checkout's new-buyer single-plan guard is a no-op here: these tests are
+    # about promotion codes, and `price_123` is not a real plan price.
+    sub_mod.new_buyer_single_plan_violation = MagicMock(return_value=None)
     sub_mod.get_basic_plan_limits = MagicMock()
     sub_mod.get_paid_plan_definitions = MagicMock()
     sub_mod.get_plan_type_from_price_id = MagicMock()
@@ -281,10 +576,10 @@ def _setup_payment_module(include_client: bool = True) -> Any:
     sub_mod.filter_plans_for_user = MagicMock()
     sub_mod.should_show_new_plans = MagicMock()
     sub_mod.adapt_plans_for_legacy_client = MagicMock()
-    sub_mod.clear_trial_paywall_cache = MagicMock()
     sub_mod.find_active_paid_subscription_for_user = MagicMock()
     sub_mod.price_ids_match_plan_and_interval = MagicMock(return_value=True)
     sub_mod.desktop_to_consumer_plan_change_error = MagicMock(return_value=None)
+    sub_mod.retired_plan_change_error = MagicMock(return_value=None)
 
     fallback_mod = types.ModuleType("utils.observability.fallback")
     fallback_mod.record_fallback = MagicMock()
@@ -300,9 +595,19 @@ def _setup_payment_module(include_client: bool = True) -> Any:
     subscription_events_mod.record_subscription_event = MagicMock()
     sys.modules["utils.observability.subscription_events"] = subscription_events_mod
 
+    # The webhook seam imports this sibling; preload it so the parent package
+    # is not executed against the incomplete fallback stub above.
+    renewal_observations_mod = types.ModuleType("utils.observability.renewal_observations")
+    renewal_observations_mod.observe_verified_event = AsyncMock()
+    sys.modules["utils.observability.renewal_observations"] = renewal_observations_mod
+
     stripe_utils_mod = sys.modules["utils.stripe"]
     stripe_utils_mod.base_url = "http://test/"
+    stripe_utils_mod.TERMINAL_SUBSCRIPTION_STATUSES = frozenset({'canceled', 'incomplete_expired'})
     stripe_utils_mod.create_subscription_checkout_session = MagicMock()
+    stripe_utils_mod.promotion_code_attribution = MagicMock(return_value={})
+    stripe_utils_mod.checkout_promotion_code_ids = MagicMock(return_value=[])
+    stripe_utils_mod.merge_promotion_attribution = MagicMock(side_effect=lambda metadata, attribution: metadata)
     stripe_utils_mod.create_connect_account = MagicMock()
     stripe_utils_mod.refresh_connect_account_link = MagicMock()
     stripe_utils_mod.is_onboarding_complete = MagicMock()
@@ -337,6 +642,7 @@ def _setup_payment_module(include_client: bool = True) -> Any:
     models_mod.Subscription = MagicMock()
     models_mod.SubscriptionStatus = MagicMock()
     models_mod.PlanLimits = MagicMock()
+    models_mod.PaymentIssue = MagicMock()
 
     users_db_mod = sys.modules["database.users"]
     users_db_mod.get_stripe_connect_account_id = MagicMock()
@@ -355,6 +661,9 @@ def _setup_payment_module(include_client: bool = True) -> Any:
         routers_module.__dict__.pop("payment", None)
 
     from routers import payment as payment_router
+
+    payment_router.redemptions_db = MagicMock()
+    payment_router.redemptions_db.get.return_value = None
 
     if not include_client:
         return payment_router
@@ -413,6 +722,57 @@ def test_checkout_valid_promo_passes_id_to_session():
     assert call_kwargs[1].get("promotion_code_id") == "promo_abc123" or (
         len(call_kwargs[0]) > 4 and call_kwargs[0][4] == "promo_abc123"
     )
+
+
+def test_checkout_refuses_a_code_omi_already_redeemed():
+    """A code with a redemption claim stays used even if its Stripe deactivation failed."""
+    client, router = _setup_payment_module()
+    router.redemptions_db.get.return_value = {'uid': 'other-uid', 'subscription_id': 'sub_other'}
+
+    with patch.object(router.stripe, "PromotionCode") as mock_promo:
+        mock_promo.list.return_value = MagicMock(data=[MagicMock(id="promo_abc123")])
+        router.subscription_utils.can_user_make_payment.return_value = (True, None)
+        router.stripe_utils.create_subscription_checkout_session.reset_mock()
+        with patch.object(router, "_try_reactivate_subscription", return_value=None) as reactivate:
+            response = client.post(
+                "/v1/payments/checkout-session", json={"price_id": "price_123", "promotion_code": "WELCOME50"}
+            )
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "This code has already been used."
+    router.redemptions_db.get.assert_called_once_with("promo_abc123")
+    reactivate.assert_not_called()
+    router.stripe_utils.create_subscription_checkout_session.assert_not_called()
+
+
+def test_native_preapplied_code_uses_server_provenance_and_ignores_forged_client_fields():
+    client, router = _setup_payment_module()
+    promo = MagicMock(id='promo_abc123')
+    attribution = {'shopify_order_id': '12345', 'bundle_promotion_code_id': 'promo_abc123'}
+    mock_session = MagicMock(url='https://checkout.stripe.com/test', id='cs_test_123')
+
+    with patch.object(router.stripe, 'PromotionCode') as mock_promo:
+        mock_promo.list.return_value = MagicMock(data=[promo])
+        router.stripe_utils.promotion_code_attribution.return_value = attribution
+        router.stripe_utils.create_subscription_checkout_session.return_value = mock_session
+        with patch.object(router, '_try_reactivate_subscription', return_value=None):
+            response = client.post(
+                '/v1/payments/checkout-session',
+                json={
+                    'price_id': 'price_123',
+                    'promotion_code': 'BUNDLE-CODE',
+                    'shopify_order_id': 'client-forged',
+                    'metadata': {'shopify_order_id': 'client-forged'},
+                },
+            )
+
+    assert response.status_code == 200
+    mock_promo.list.assert_called_once_with(code='BUNDLE-CODE', active=True, limit=1, expand=['data.coupon'])
+    router.stripe_utils.promotion_code_attribution.assert_called_once_with(promo)
+    call_kwargs = router.stripe_utils.create_subscription_checkout_session.call_args.kwargs
+    assert call_kwargs['promotion_code_id'] == 'promo_abc123'
+    assert call_kwargs['promotion_attribution'] == attribution
+    assert call_kwargs['promotion_attribution']['shopify_order_id'] == '12345'
 
 
 def test_checkout_no_promo_omits_promo_id():

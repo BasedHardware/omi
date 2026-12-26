@@ -28,26 +28,24 @@ from routers import (
     desktop_chat,
     desktop_core,
     desktop_deprecated,
-    desktop_experiments,
     desktop_proxy,
     desktop_task_gate,
     metrics,
+    omi_flags,
+    retired_app_client_contracts,
     retired_desktop_proactivity,
-    jit_ledger_snapshot,
-    jit_rollout,
     desktop_realtime,
     desktop_screen_crisp,
     desktop_tts_updates,
-    memory_use,
 )
+from services.monthly_usage_shadow import install_month_shadow
 from utils.http_client import close_all_clients
 from utils.llm.vertex_reservation_state import reservation_state
-from utils.jit_rollout import close_posthog_control_plane
-from utils.free_tier_cohort import close_free_tier_control_plane
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.llm.managed_spend_ledger import shutdown_managed_spend_ledger
 from utils.executors import log_executor_health, start_background_task
 from utils.desktop_loop_watchdog import DesktopLoopWatchdog, InFlightRequestsMiddleware
+from utils.stt import server_text
 
 
 def _initialize_firebase_admin() -> None:
@@ -87,6 +85,8 @@ def _initialize_firebase_admin() -> None:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     prepare_google_credentials()
     _initialize_firebase_admin()
+    install_month_shadow()
+    server_text.configure()
     start_metrics_sidecar_server()
     watchdog: DesktopLoopWatchdog = app.state.loop_watchdog
     watchdog.start()
@@ -108,8 +108,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await shutdown_managed_spend_ledger()
         await reservation_state.aclose()
         await close_all_clients()
-        close_posthog_control_plane()
-        close_free_tier_control_plane()
+
         stop_metrics_sidecar_server()
 
 
@@ -143,8 +142,6 @@ def _build_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
         expose_headers=[
-            "X-Omi-Memory-As-Of",
-            "X-Omi-Memory-Belief-Enabled",
             "X-Omi-Memory-Canonical-Lifecycle-Exposed",
             "X-Omi-Memory-Default-Delete-Supported",
             "X-Omi-Memory-Device-Scope-Supported",
@@ -164,17 +161,17 @@ def _build_app() -> FastAPI:
     app.include_router(desktop_chat.router)
     app.include_router(desktop_proxy.router)
     app.include_router(desktop_task_gate.router)
+    app.include_router(omi_flags.router)
     app.include_router(retired_desktop_proactivity.router)
-    app.include_router(desktop_experiments.router)
-    app.include_router(jit_ledger_snapshot.router)
-    app.include_router(jit_rollout.router)
+    app.include_router(retired_app_client_contracts.router)
+    app.include_router(retired_app_client_contracts.desktop_only)
     app.include_router(desktop_realtime.router)
+    # This service accepts screen sync but has no frame claim, upload or promotion handlers.
+    app.state.frame_request_delivery_enabled = False
     app.include_router(desktop_screen_crisp.router)
     app.include_router(desktop_tts_updates.router)
-    app.include_router(memory_use.router)
     app.include_router(desktop_deprecated.router)
     app.include_router(metrics.router)
-    jit_rollout.validate_jit_rollout_contract(app)
     return app
 
 

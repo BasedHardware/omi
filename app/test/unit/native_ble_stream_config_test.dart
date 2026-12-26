@@ -6,6 +6,7 @@ import 'package:omi/services/capture/native_ble_stream_config.dart';
 void main() {
   test('native BLE handoff config includes the canonical start snapshot and provenance', () {
     final config = buildNativeBleStreamConfig(
+      uid: 'account-a',
       deviceId: 'device-1',
       codec: 'opus',
       sampleRate: 16000,
@@ -23,6 +24,7 @@ void main() {
       ),
     );
 
+    expect(config['uid'], 'account-a');
     expect(config['geolocation'], {
       'latitude': 37.7749,
       'longitude': -122.4194,
@@ -39,6 +41,7 @@ void main() {
 
   test('native BLE handoff config omits location when capture failed soft', () {
     final config = buildNativeBleStreamConfig(
+      uid: 'account-a',
       deviceId: 'device-1',
       codec: 'opus',
       sampleRate: 16000,

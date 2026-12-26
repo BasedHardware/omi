@@ -77,7 +77,8 @@ final class AudioSourceManager: ObservableObject {
   private let logger = Logger(subsystem: "me.omi.desktop", category: "AudioSourceManager")
   private let deviceProvider = DeviceProvider.shared
   private let bleAudioService = BleAudioService.shared
-  private let walService = WALService.shared
+  /// The store of the current device recording, chosen when it starts.
+  private var recordingStore: WALService?
 
   // Audio services
   private var audioCaptureService: AudioCaptureService?
@@ -315,7 +316,9 @@ final class AudioSourceManager: ObservableObject {
 
     // Start WAL recording for offline storage
     if let device = deviceProvider.connectedDevice {
-      walService.startRecording(device: device.id, codec: codec.name)
+      let store = WALService.shared
+      store.startRecording(device: device.id, codec: codec.name)
+      recordingStore = store
     }
 
     // Start BLE audio processing with direct audio callback and WAL recording
@@ -328,7 +331,7 @@ final class AudioSourceManager: ObservableObject {
       },
       rawFrameHandler: { [weak self] rawFrame in
         // Record raw encoded frame to WAL for offline storage
-        self?.walService.addFrame(rawFrame, synced: true)
+        self?.recordingStore?.addFrame(rawFrame, synced: true)
       }
     )
 
@@ -347,7 +350,8 @@ final class AudioSourceManager: ObservableObject {
     buttonStreamTask = nil
 
     // Stop WAL recording
-    walService.stopRecording()
+    recordingStore?.stopRecording()
+    recordingStore = nil
   }
 
   /// Handle decoded mono PCM from BLE device

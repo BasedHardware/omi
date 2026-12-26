@@ -177,6 +177,10 @@ abstract class BleHostApi {
   @SwiftFunction('manageDevice(uuid:requiresBond:)')
   void manageDevice(String uuid, bool requiresBond);
 
+  /// Saved pairing authorizes cold-start retries; false restores legacy policy.
+  @SwiftFunction('configureSavedReconnect(uuid:enabled:)')
+  void configureSavedReconnect(String uuid, bool enabled);
+
   @SwiftFunction('unmanageDevice(uuid:)')
   void unmanageDevice(String uuid);
 
@@ -251,6 +255,8 @@ abstract class BleHostApi {
 abstract class BleFlutterApi {
   void onBluetoothStateChanged(String state);
 
+  void onSavedReconnect(String peripheralUuid, int attempt, String result, int disconnectedMs);
+
   void onPeripheralDiscovered(BlePeripheral peripheral);
 
   void onDeviceReady(String peripheralUuid, List<BleService> services);
@@ -262,6 +268,13 @@ abstract class BleFlutterApi {
     String serviceUuid,
     String characteristicUuid,
     Uint8List value,
+  );
+
+  void onCharacteristicValuesBatched(
+    String peripheralUuid,
+    String serviceUuid,
+    String characteristicUuid,
+    List<Uint8List> values,
   );
 
   void onRssiUpdate(String peripheralUuid, int rssi);

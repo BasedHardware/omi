@@ -31,14 +31,18 @@ from utils.translation import (
 )
 from utils.translation_core.metrics import get_translation_metrics
 from config.translation import (
+    TranslationProvider,
     resolve_ondemand_config,
     resolve_translation_profile,
-    translation_profile_gate_enabled,
     viewed_translation_profile,
 )
 from utils.translation_core.planner import TranslationMode
 from utils.translation_demand import DemandPolicy, TranslationDemand
-from utils.translation_language import detect_language_with_confidence, expected_foreign_language
+from utils.translation_language import (
+    NLLB_SUPPORTED_TARGET_LANGUAGES,
+    detect_language_with_confidence,
+    expected_foreign_language,
+)
 from utils.executors import db_executor, sync_executor, run_blocking
 from utils.translation_cache import ConversationLanguageState, should_persist_translation, _normalize_base_language  # type: ignore[reportPrivateUsage]  # internal helper, intentional cross-module use
 
@@ -56,6 +60,8 @@ class SegmentState:
     assembled_translation: Optional[str] = None
     detected_lang: Optional[str] = None
     version: int = 0  # monotonic for stale-write protection
+    speaker_id: Optional[int] = None
+    waiting: bool = False  # put off as unfinished; sent once the speaker changes or the session ends
 
 
 # Stability signal flags
@@ -129,8 +135,14 @@ class TranslationCoordinator:
     ## Cost Note
 
     Because we send full text (not delta), each evolving segment generates
-    multiple translations of overlapping content. Current cost: ~$4,282/mo
-    for 284M characters. Target (with DD-008 fixes): ~$1,900–2,500/mo.
+    multiple overlapping translations, so cost scales with redundant chars.
+    Translation runs on Luna (feature 'translation', gpt-6-luna). The priced
+    source of truth is llm_gateway/config/cost_rate_cards.yaml card
+    openai.gpt-6-luna.2026-09-22: $0.10/M input and $0.60/M output tokens,
+    and the gateway ledger records actual spend. At ~4 chars/token the
+    translated text alone is ~$0.025/M chars in and ~$0.15/M chars out, before
+    prompt overhead. The old "$4,282/mo for 284M chars" figure was the Google
+    Translate V3 era and no longer applies.
 
     ## Key Trade-off
 
@@ -166,6 +178,7 @@ class TranslationCoordinator:
         self._result_context: dict[tuple[str, str], tuple[str, str, object | None]] = {}
         self._decision_metrics = get_translation_metrics()
         self._conversation_id: Optional[str] = None
+        self._unsupported_target_logged = False
 
         self._segment_states: Dict[str, SegmentState] = {}
         self._version_counter = 0
@@ -197,9 +210,23 @@ class TranslationCoordinator:
 
     def _admission(self) -> DemandPolicy:
         config = resolve_ondemand_config()
-        if self.realtime_interpreter or not config.gate_enabled or not config.admits(self.uid) or self.demand is None:
+        if self.realtime_interpreter or not config.gate_enabled or self.demand is None:
             return DemandPolicy.legacy_unknown
-        return self.demand.snapshot(lease_v1_enabled=config.lease_v1_enabled).policy
+        return self.demand.snapshot().policy
+
+    def _target_language_supported(self) -> bool:
+        """Whether the active provider lane can serve this session's target.
+
+        The viewed policy is Luna-only and serves any target; every other lane
+        dispatches to the session service's primary provider, and an NLLB
+        primary rejects targets outside NLLB_SUPPORTED_TARGET_LANGUAGES with a
+        400 on every call.
+        """
+        if self.target_base in NLLB_SUPPORTED_TARGET_LANGUAGES:
+            return True
+        if self._admission() == DemandPolicy.viewed:
+            return True
+        return self.translation_service.primary_provider() != TranslationProvider.nllb
 
     def result_context(self, segment_id: str, conversation_id: str) -> tuple[str, str, object | None] | None:
         return self._result_context.get((conversation_id, segment_id))
@@ -222,6 +249,17 @@ class TranslationCoordinator:
             removed_ids: Segment IDs that were removed (merged away).
             conversation_id: Current conversation ID.
         """
+        if updated_segments and not self._target_language_supported():
+            self._decision_metrics.decision(self.target_language, 'skip', 'unsupported_target')
+            if not self._unsupported_target_logged:
+                logger.warning(
+                    'Skipping live translation for this session: target language %r is not supported'
+                    ' by the NLLB provider chain',
+                    self.target_language,
+                )
+                self._unsupported_target_logged = True
+            return
+
         if not self._active and not self._flushing:
             return
 
@@ -251,12 +289,16 @@ class TranslationCoordinator:
             return
 
         state = self._get_or_create_state(segment.id)
+        state.speaker_id = segment.speaker_id
+        state.waiting = False
         if self._admission() in {DemandPolicy.hidden, DemandPolicy.lease_expired, DemandPolicy.closed}:
             self._invalidate_segment_work(segment.id, state)
             state.latest_text = text
             state.last_update_at = now
             self._decision_metrics.decision(self.target_language, 'skip', 'no_demand')
             return
+        if segment.speaker_id is not None:
+            self._queue_waiting(conversation_id, next_speaker_id=segment.speaker_id)
         if not self.realtime_interpreter and not self.language_state.source_is_plausible(text, self.expected_languages):
             self._invalidate_segment_work(segment.id, state)
             state.latest_text = text
@@ -277,11 +319,7 @@ class TranslationCoordinator:
         state.latest_text = text
         state.last_update_at = now
 
-        foreign_clause = (
-            expected_foreign_language(new_text, self.target_language, self.expected_languages)
-            if translation_profile_gate_enabled()
-            else None
-        )
+        foreign_clause = expected_foreign_language(new_text, self.target_language, self.expected_languages)
         skip_mono = (
             self.language_state.observe_detection(foreign_clause, 1.0, speaker_id=segment.speaker_id)
             if foreign_clause
@@ -312,8 +350,25 @@ class TranslationCoordinator:
         elif need == TranslationNeed.DEFER:
             self.metrics['classify_defers'] += 1
             self._decision_metrics.decision(self.target_language, 'defer', 'uncertain')
+            state.waiting = True
         else:
             self._queue_translation(segment.id, text, conversation_id, state)
+
+    def _queue_waiting(self, conversation_id: str, next_speaker_id: Optional[int] = None) -> None:
+        """Send lines put off as unfinished: nothing more is coming once someone else speaks or the session ends."""
+        for segment_id, state in self._segment_states.items():
+            if not state.waiting:
+                continue
+            if next_speaker_id is not None and state.speaker_id in (None, next_speaker_id):
+                continue
+            state.waiting = False
+            new_text = state.latest_text[len(state.committed_text) :].strip()
+            if (
+                expected_foreign_language(new_text, self.target_language, self.expected_languages)
+                or classify_translation_need(new_text, self.target_language, is_stable=True)
+                == TranslationNeed.TRANSLATE
+            ):
+                self._queue_translation(segment_id, state.latest_text, conversation_id, state)
 
     async def _reconcile_changed_prefix(
         self,
@@ -333,7 +388,7 @@ class TranslationCoordinator:
         text_hash = hashlib.md5(text.encode()).hexdigest()
         cached = (
             None
-            if self._admission() == DemandPolicy.viewed and resolve_ondemand_config().gemini_enabled
+            if self._admission() == DemandPolicy.viewed
             else await run_blocking(
                 db_executor,
                 self.translation_service.get_cached_translation,
@@ -408,7 +463,7 @@ class TranslationCoordinator:
         state.committed_text = text
         text_hash = hashlib.md5(text.encode()).hexdigest()
         config = resolve_ondemand_config()
-        if self._admission() == DemandPolicy.viewed and config.gemini_enabled:
+        if self._admission() == DemandPolicy.viewed:
             await run_blocking(
                 db_executor,
                 self.translation_service.set_negative_cache,
@@ -505,7 +560,7 @@ class TranslationCoordinator:
         if admission in {DemandPolicy.hidden, DemandPolicy.lease_expired, DemandPolicy.closed}:
             return
         config = resolve_ondemand_config()
-        viewed = admission == DemandPolicy.viewed and config.gemini_enabled
+        viewed = admission == DemandPolicy.viewed
         if viewed and not config.spend_configured:
             self._decision_metrics.decision(self.target_language, 'defer', 'budget_denied')
             return
@@ -558,9 +613,8 @@ class TranslationCoordinator:
             current_config = resolve_ondemand_config()
             if (
                 not current_config.gate_enabled
-                or not current_config.admits(self.uid)
                 or self.demand is None
-                or self.demand.snapshot(lease_v1_enabled=current_config.lease_v1_enabled).policy != DemandPolicy.viewed
+                or self.demand.snapshot().policy != DemandPolicy.viewed
             ):
                 await run_blocking(db_executor, release_translation, reservation, 0)
                 self._decision_metrics.decision(self.target_language, 'defer', 'no_demand')
@@ -698,6 +752,8 @@ class TranslationCoordinator:
         self._cancel_batch_timer()
         await self.wait_inflight()
         if self._admission() not in {DemandPolicy.hidden, DemandPolicy.lease_expired, DemandPolicy.closed}:
+            if self._conversation_id is not None:
+                self._queue_waiting(self._conversation_id)
             await self._flush_batch()
         else:
             self._batch_buffer.clear()
