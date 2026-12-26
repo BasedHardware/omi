@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart' show showOlderNotesInfo;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -13,6 +16,9 @@ enum ChatBlockLookup {
 
   /// The server answered 402: it exists but needs a plan to open.
   locked,
+
+  /// A conversation older than the free plan shows. It still exists.
+  olderThanPlan,
 
   /// No usable answer: offline, a timeout or a server error. Trying again can help.
   failed;
@@ -27,12 +33,14 @@ enum ChatBlockLookup {
   String message(BuildContext context) => switch (this) {
         gone => context.l10n.chatBlockUnavailable,
         locked => context.l10n.upgradeToOpenThisOne,
+        olderThanPlan => context.l10n.olderNotesTitle,
         found || failed => context.l10n.cantConnectRightNow,
       };
 
   /// Says why a tap opened nothing, with Try Again only where it can help.
   void show(BuildContext context, {required VoidCallback onRetry}) {
     if (this == found) return;
+    if (this == olderThanPlan) return unawaited(showOlderNotesInfo(context));
     if (this != failed) return OmiFeedback.info(context, message(context));
     OmiFeedback.error(
       context,

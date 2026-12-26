@@ -278,6 +278,14 @@ void main() {
         expect(find.text('Try Again'), findsNothing);
       });
 
+      testWidgets('$name: a conversation older than the plan shows explains itself', (tester) async {
+        await tapOpen(tester, const ConversationOpenOlderThanPlan());
+
+        expect(find.text(_gone), findsNothing);
+        expect(find.text('Older than 30 days'), findsOneWidget);
+        expect(find.text('Try Again'), findsNothing);
+      });
+
       testWidgets('$name: a deleted conversation says so', (tester) async {
         await tapOpen(tester, const ConversationOpenGone());
 

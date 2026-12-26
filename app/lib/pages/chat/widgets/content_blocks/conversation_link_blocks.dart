@@ -36,6 +36,8 @@ Future<ChatBlockLookup> openChatBlockConversation(
         lookup = ChatBlockLookup.gone;
       case ConversationOpenLocked():
         lookup = ChatBlockLookup.locked;
+      case ConversationOpenOlderThanPlan():
+        lookup = ChatBlockLookup.olderThanPlan;
       case ConversationOpenUnreachable():
         break;
     }
