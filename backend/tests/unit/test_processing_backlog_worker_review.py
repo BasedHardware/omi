@@ -49,7 +49,7 @@ def protocol_value(value):
 
 
 @pytest.fixture
-def query_protocol(monkeypatch):
+def query_protocol():
     """Real SDK + loopback gRPC, isolated from all actual customer databases."""
     documents, requests = {}, []
 
@@ -105,9 +105,11 @@ def query_protocol(monkeypatch):
     )
     port = server.add_insecure_port('127.0.0.1:0')
     assert port
-    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', f'127.0.0.1:{port}')
     server.start()
     client = firestore.Client(project='demo-processing-backlog-review', credentials=AnonymousCredentials())
+    # Not FIRESTORE_EMULATOR_HOST: a background refresh could build the shared client from it, and that
+    # client would outlive this server and stall later tests in the process for 300 s per read.
+    client._emulator_host = f'127.0.0.1:{port}'
     try:
         yield client, documents, requests
     finally:
@@ -313,7 +315,7 @@ async def test_worker_observes_the_oldest_held_audio_it_examined(monkeypatch, jo
 
     monkeypatch.setattr(worker, '_page', page)
     seen = []
-    await worker.run('synthetic', observe=seen.append)
+    await worker.run('synthetic', observe=lambda at, waiting: seen.append(at))
     # Text rows carry a started_at, not a hold clock, so they never set the paid age.
     assert seen == [100.0]
 
@@ -341,7 +343,7 @@ async def test_paid_age_reads_firestore_timestamp_holds_without_deferring_the_tu
 
     monkeypatch.setattr(worker, '_page', page)
     seen = []
-    await worker.run('synthetic', observe=seen.append)
+    await worker.run('synthetic', observe=lambda at, waiting: seen.append(at))
     assert seen == [legacy.replace(tzinfo=timezone.utc).timestamp()]
 
 
@@ -351,7 +353,7 @@ async def test_a_failing_paid_age_observer_never_costs_the_owner_their_turn(monk
             return [('audio', snapshot('held', listed_at=100, state='held', seconds=10))]
         return []
 
-    def observe(_age):
+    def observe(_age, _waiting):
         raise RuntimeError('synthetic gauge failure')
 
     monkeypatch.setattr(worker, '_page', page)

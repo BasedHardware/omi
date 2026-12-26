@@ -304,7 +304,9 @@ def created_eligible(row):
         and row.get('data_protection_level') != 'private'
         and not row.get('v3_process_failed')
         and row.get('status') == 'completed'
+        and not row.get('v3_quiet_repair')
         and not row.get('v3_created_delivered_at')
+        and not row.get('v3_created_withheld')
     )
 
 

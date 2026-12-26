@@ -1204,7 +1204,7 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     notificationMetadata[notificationId]?.action = action
     notificationMetadata[notificationId]?.onInteraction = onInteraction
 
-    print("[\(assistantId)] Sending notification: \(title) - \(message)")
+    print("[\(assistantId)] Sending notification")
     UserNotificationCallbackBridge.add(request) { [weak self] result in
       if let errorDescription = result.errorDescription {
         print("Notification error: \(errorDescription)")
@@ -1292,26 +1292,6 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     }
     let raw = defaults.integer(forKey: Self.frequencyDefaultsKey)
     return max(0, min(5, raw))
-  }
-
-  @discardableResult
-  static func beginNotificationSettingsSync(defaults: UserDefaults = .standard) -> Int {
-    let revision = defaults.integer(forKey: settingsSyncRevisionDefaultsKey) &+ 1
-    defaults.set(revision, forKey: settingsSyncRevisionDefaultsKey)
-    defaults.set(true, forKey: settingsPendingSyncDefaultsKey)
-    return revision
-  }
-
-  static func completeNotificationSettingsSync(
-    revision: Int,
-    defaults: UserDefaults = .standard
-  ) {
-    guard defaults.integer(forKey: settingsSyncRevisionDefaultsKey) == revision else { return }
-    defaults.set(false, forKey: settingsPendingSyncDefaultsKey)
-  }
-
-  static func hasPendingNotificationSettingsSync(defaults: UserDefaults = .standard) -> Bool {
-    defaults.bool(forKey: settingsPendingSyncDefaultsKey)
   }
 
   static func shouldPreserveLocalNotificationSettings(

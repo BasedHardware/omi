@@ -1,13 +1,14 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from routers.retired_app_client_contracts import router
+from routers.retired_app_client_contracts import desktop_only, router
 from utils.other.endpoints import get_current_user_uid
 
 
 def _client() -> TestClient:
     app = FastAPI()
     app.include_router(router)
+    app.include_router(desktop_only)
     app.dependency_overrides[get_current_user_uid] = lambda: "test-user"
     return TestClient(app)
 

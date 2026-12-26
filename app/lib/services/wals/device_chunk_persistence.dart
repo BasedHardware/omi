@@ -132,18 +132,33 @@ extension _AudioDecodeFailedLookup on LocalWalSyncImpl {
   }
 }
 
+bool isRingMarkerName(String name) => name.startsWith('custody_empty_') && name.endsWith('.ring-empty');
+
+/// Whether a ring marker file belongs to one of [owners]. Matches the encoded field, not
+/// parsed JSON: the owner is written before the raw bytes, so a file cut short by a crash
+/// still names the owner of any bytes it holds. Quotes in other values are escaped, so
+/// none of them can look like this field.
+bool ringMarkerNamesOwner(List<int> bytes, Set<String> owners) {
+  final text = utf8.decode(bytes, allowMalformed: true);
+  return owners.any((owner) => text.contains('"owner":${jsonEncode(owner)}'));
+}
+
 /// All device drains use this transaction: admission, identical length-prefixed
 /// bytes, flushed file, indexed WAL, then proof of durability before device ACK.
 /// Naming callbacks preserve the producer's existing collision sequence.
 /// New default collision names keep the capture timestamp as the last token,
 /// which is the server's filename wire contract. Existing files are untouched.
 extension DeviceChunkPersistence on LocalWalSync {
+  /// [raw] holds, by sequence, the bytes of records in the range that do not
+  /// decode. The marker is then their only copy once the pendant frees them, so
+  /// the file is read back first. It never gets the audio proof cleanup asks for.
   Future<Wal> persistEmptyRingRecords(
       {required Wal source,
       required int ringId,
       required int start,
       required int end,
-      required int admittedGeneration}) async {
+      required int admittedGeneration,
+      Map<int, Uint8List> raw = const {}}) async {
     if (end <= start) throw StateError('empty marker interval');
     final owner = SharedPreferencesUtil().uid;
     if (owner.isEmpty || sessionGeneration != admittedGeneration) {
@@ -155,15 +170,21 @@ extension DeviceChunkPersistence on LocalWalSync {
       'ring': ringId,
       'start': start,
       'end': end,
-      'owner': owner
+      'owner': owner, // Before the raw bytes: see [ringMarkerNamesOwner].
+      if (raw.isNotEmpty) 'raw': {for (final MapEntry(:key, :value) in raw.entries) '$key': base64Encode(value)},
     }));
     if (!await ensureStorageAdmission(bytes: data.length, admittedGeneration: admittedGeneration)) {
       throw StateError('empty marker storage refused');
     }
     final dir = await getApplicationDocumentsDirectory();
-    final name = 'custody_empty_${const Uuid().v4()}.ring-empty';
+    // Named by content, a raw record saved again after a crash replaces its own file.
+    final name = 'custody_empty_${raw.isEmpty ? const Uuid().v4() : sha256.convert(data)}.ring-empty';
     try {
-      await File('${dir.path}/$name').writeAsBytes(data, flush: true);
+      final file = File('${dir.path}/$name');
+      await file.writeAsBytes(data, flush: true);
+      if (raw.isNotEmpty && !listEquals(await file.readAsBytes(), data)) {
+        throw StateError('raw ring record did not read back');
+      }
       final marker = Wal(
           codec: source.codec,
           timerStart: source.timerStart,

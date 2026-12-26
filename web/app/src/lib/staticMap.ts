@@ -1,3 +1,4 @@
+import { getCacheOwner } from './cache';
 import { getIdToken } from './firebase';
 
 export interface MapPin {
@@ -75,7 +76,7 @@ export async function fetchStaticMap(
   signal?: AbortSignal,
 ): Promise<Blob | null> {
   try {
-    const token = await getIdToken();
+    const token = await getIdToken(getCacheOwner());
     if (!token) return null;
     const response = await fetch(`/api/proxy${path}`, {
       headers: { Authorization: `Bearer ${token}`, 'X-App-Platform': 'web' },

@@ -46,13 +46,17 @@ def _row(world, job):
 
 
 def _redrive(monkeypatch, old, world):
-    # Run ordinary dispatch with the pre-PR jobs API while delayed execution
-    # is closed. Only Cloud Tasks transport and probing are replaced.
+    # Run ordinary dispatch with the pre-PR jobs API, which has no delayed queue
+    # to read. Only Cloud Tasks transport and probing are replaced.
     from utils.conversations import deletion_batch_purge as reconcile
 
     queued = []
+    ordinary_due = old.jobs.due_jobs
     with monkeypatch.context() as scoped:
         scoped.setattr(reconcile, 'purge_jobs', old.jobs)
+        scoped.setattr(
+            old.jobs, 'due_jobs', lambda *, post_window=False, **kwargs: [] if post_window else ordinary_due(**kwargs)
+        )
         scoped.setattr(reconcile, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
         scoped.setattr(reconcile, 'conversation_batch_purge_consumer_ready', lambda: True)
         scoped.setattr(reconcile, 'conversation_batch_purge_task_pending', lambda *a, **k: False)
@@ -373,7 +377,7 @@ def test_go_notice_survives_mixed_consumers_and_lost_ack(monkeypatch, world, old
     accepted = set()
     deliveries = []
 
-    def send(_target, payload):
+    def send(_target, payload, *, read_timeout):
         identity = (payload['uid'], payload['conversation_id'])
         deliveries.append(identity)
         accepted.add(identity)
@@ -453,3 +457,30 @@ def test_go_merge_redirect_owes_no_notice_until_its_survivor_is_deleted(world):
         go_conversation_purge.delete_document(world.client, rows.document(donor), world.uid, donor)
     assert notices() == ['source']
     assert not source.get().exists
+
+
+@pytest.mark.parametrize('path', ['accepted', 'deferred', 'direct', 'merge'])
+def test_every_deletion_by_the_owner_owes_a_go_notice(monkeypatch, world, path):
+    """Go names the live recording it holds audio for only in its own ledger, so the row has no binding."""
+    from database import conversation_tombstones
+
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    ref = world.client.document(f'users/{world.uid}/conversations/live')
+    ref.set({'status': 'completed'})
+    for _ in range(2):  # a retried delete owes it once
+        if path == 'accepted':
+            conversation_tombstones.accept_deletion(
+                uid=world.uid, conversation_id='live', firestore_client=world.client
+            )
+        elif path == 'deferred':
+            with conversation_tombstones.defer_batch_purges(world.uid):
+                conversation_tombstones.record_deletion(world.uid, 'live', expected_exists=True)
+        else:
+            conversation_tombstones.record_deletion(world.uid, 'live', kept_by_merge=path == 'merge')
+    owed = [
+        row.get('conversation_id')
+        for row in world.client.collection(jobs.COLLECTION).stream()
+        if 'go_notice_due_at' in row.to_dict()
+    ]
+    assert owed == ([] if path == 'merge' else ['live'])
+    assert world.client.document(f'users/{world.uid}/deleted_conversations/live').get().exists

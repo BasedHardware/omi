@@ -22,7 +22,7 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from database.batch_pipeline_reads import read_snapshot, write_snapshot
 from database.batch_pipeline_store import FirestoreTransaction
 from database.sync_ledger import LEDGER_RETENTION_DAYS, is_valid_completed_sync_content_result
-from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit, status_read_budget
 
 MAX_FILES = 20
 MAX_VIEW_READS = 5 + 3 + MAX_JOBS + 2 * MAX_FILES
@@ -466,7 +466,10 @@ def terminal_status(store, uid, job):
     """Find a retained canonical handle before entering the legacy redrive path."""
     if not job.startswith('bp_') or not _digest(job[3:]):
         return False, None
-    budget = PointReads(ArtifactReadBudget(monotonic() + ATTEMPT_SECONDS, 0, 0), 7 + MAX_REDIRECT_READS, mode='status')
+    deadline = monotonic() + ATTEMPT_SECONDS
+    if poll := status_read_budget.get():
+        deadline = min(deadline, poll.deadline)
+    budget = PointReads(ArtifactReadBudget(deadline, 0, 0), 7 + MAX_REDIRECT_READS, mode='status')
     key = _terminal_key(job)
     ref = FirestoreTransaction.intake_reference(store.client, store.namespace, key)
     try:

@@ -23,35 +23,62 @@ extension SettingsContentView {
     NSWorkspace.shared.open(url)
   }
 
+  /// The sign-in a save was tapped in. A tap while the account is changing has none, and must fail.
+  private func signIn(
+    _ authorization: RuntimeOwnerAuthorizationSnapshot?
+  ) throws -> RuntimeOwnerAuthorizationSnapshot {
+    guard let authorization else { throw AuthError.userChangedDuringRequest }
+    return authorization
+  }
+
   func updateDailySummarySettings(enabled: Bool? = nil, hour: Int? = nil) {
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     guard let enabled else {
       Task {
         do {
-          try await APIClient.shared.updateDailySummarySettings(hour: hour)
+          try await APIClient.shared.updateDailySummarySettings(
+            hour: hour, authorizationSnapshot: signIn(authorization))
+          savedDailySummaryHour = hour
         } catch {
           logError("Failed to update daily summary settings", error: error)
+          // A newer choice has its own save, and the next account has its own hour.
+          guard let saved = savedDailySummaryHour, hour == dailySummaryHour,
+            RuntimeOwnerIdentity.captureAuthorizationSnapshot() == authorization
+          else { return }
+          dailySummaryHour = saved
+          dailySummaryTime = SettingsControlMetrics.dailySummaryDate(forHour: saved, referenceDate: Date())
+          OmiToastCenter.shared.notice(
+            "Couldn't save the recap time. Try again.", systemImage: "exclamationmark.triangle")
         }
       }
       return
     }
 
     dailySummaryEnabledError = nil
-    Task {
+    dailySummaryEnabled = enabled
+    dailySummaryEnabledSaving = true
+    let save = AccountSwitchSync.dailySummary.save { isLatest in
       let outcome = await BooleanSettingSaver.save(
         enabled,
         description: "daily summary settings",
         lastConfirmed: { savedDailySummaryEnabled },
-        write: { try await APIClient.shared.updateDailySummarySettings(enabled: $0, hour: hour) }
+        write: {
+          try await APIClient.shared.updateDailySummarySettings(
+            enabled: $0, hour: hour, authorizationSnapshot: signIn(authorization))
+        }
       )
       switch outcome {
       case .saved(let stored):
         savedDailySummaryEnabled = stored
       case .failed(let restore):
-        if let restore {
-          dailySummaryEnabled = restore
-          dailySummaryEnabledError = "Couldn't save. Try again."
-        }
+        guard isLatest() else { return }
+        if let restore { dailySummaryEnabled = restore }
+        dailySummaryEnabledError = "Couldn't save. Try again."
       }
+    }
+    Task {
+      await save.value
+      dailySummaryEnabledSaving = false
     }
   }
 
@@ -60,9 +87,11 @@ extension SettingsContentView {
     dailySummaryDepthSaving = true
     dailySummaryDepthRevision += 1
     dailySummaryDepthError = nil
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     Task {
       do {
-        try await APIClient.shared.updateDailySummarySettings(depth: depth)
+        try await APIClient.shared.updateDailySummarySettings(
+          depth: depth, authorizationSnapshot: signIn(authorization))
         savedDailySummaryDepth = depth
       } catch {
         logError("Failed to update daily summary depth", error: error)
@@ -94,36 +123,76 @@ extension SettingsContentView {
       revision: syncRevision)
   }
 
-  func updateLanguage(_ language: String) {
-    Task {
-      // Track language change
-      AnalyticsManager.shared.languageChanged(language: language)
-      do {
-        let _ = try await APIClient.shared.updateUserLanguage(language)
-      } catch {
-        logError("Failed to update language", error: error)
-      }
-    }
-  }
-
   func updateRecordingPermission(_ enabled: Bool) {
     recordingPermissionError = nil
-    Task {
+    recordingPermissionEnabled = enabled
+    recordingPermissionSaving = true
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    let save = AccountSwitchSync.storeRecordings.save { isLatest in
       let outcome = await BooleanSettingSaver.save(
         enabled,
         description: "recording permission",
         lastConfirmed: { savedRecordingPermissionEnabled },
-        write: { try await APIClient.shared.setRecordingPermission(enabled: $0) }
+        write: {
+          try await APIClient.shared.setRecordingPermission(
+            enabled: $0, authorizationSnapshot: signIn(authorization))
+        }
       )
       switch outcome {
       case .saved(let stored):
         savedRecordingPermissionEnabled = stored
       case .failed(let restore):
-        if let restore {
-          recordingPermissionEnabled = restore
-          recordingPermissionError = "Couldn't save. Try again."
-        }
+        guard isLatest() else { return }
+        if let restore { recordingPermissionEnabled = restore }
+        recordingPermissionError = "Couldn't save. Try again."
       }
+    }
+    Task {
+      await save.value
+      recordingPermissionSaving = false
+    }
+  }
+
+  /// Reads the switch on its own: another setting that fails to load must not leave it showing Off.
+  func loadRecordingPermission() async {
+    do {
+      try await AccountSwitchSync.storeRecordings.load {
+        try await APIClient.shared.getRecordingPermission().enabled
+      } apply: { enabled in
+        savedRecordingPermissionEnabled = enabled
+        recordingPermissionEnabled = enabled
+        recordingPermissionError = nil
+      }
+    } catch {
+      guard !Task.isCancelled else { return }
+      logError("Settings: failed to load recording permission", error: error)
+      guard savedRecordingPermissionEnabled == nil else { return }
+      recordingPermissionError = "Couldn't load"
+    }
+  }
+
+  func loadDailySummaryEnabled() async {
+    do {
+      try await AccountSwitchSync.dailySummary.load {
+        try await APIClient.shared.getDailySummarySettings()
+      } apply: { settings in
+        // The time and depth appear with the switch. Once shown they may hold a newer choice.
+        if savedDailySummaryEnabled == nil {
+          dailySummaryHour = settings.hour
+          savedDailySummaryHour = settings.hour
+          dailySummaryTime = SettingsControlMetrics.dailySummaryDate(forHour: settings.hour, referenceDate: Date())
+          savedDailySummaryDepth = settings.depth
+          dailySummaryDepth = settings.depth
+        }
+        savedDailySummaryEnabled = settings.enabled
+        dailySummaryEnabled = settings.enabled
+        dailySummaryEnabledError = nil
+      }
+    } catch {
+      guard !Task.isCancelled else { return }
+      logError("Settings: failed to load daily summary", error: error)
+      guard savedDailySummaryEnabled == nil else { return }
+      dailySummaryEnabledError = "Couldn't load"
     }
   }
 
@@ -187,10 +256,7 @@ extension SettingsContentView {
           throw AuthError.notSignedIn
         }
         try await APIClient.shared.deleteAccount()
-        // The backend has durably admitted deletion. Persist the cleanup owner
-        // before any local transition so a crash/relaunch cannot restore this
-        // accepted account and migrate its local Rewind data into a new UID.
-        UserDefaults.standard.set(deletionOwner, forKey: .acceptedAccountDeletionOwnerId)
+        AuthService.shared.recordAcceptedAccountDeletion(ownerID: deletionOwner)
         await MainActor.run {
           appState.stopTranscription()
           ProactiveAssistantsPlugin.shared.stopMonitoring(reason: .accountDeleted)

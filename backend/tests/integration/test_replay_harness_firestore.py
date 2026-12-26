@@ -196,3 +196,72 @@ def test_privacy_block_is_captured_at_real_admission_boundary():
     # admission does; either real boundary must surface the block.
     assert result.operation in ('admit', 'read_pending') and 'BatchPrivacyBlocked' in result.reason
     assert result.details['pending'] == 1
+
+
+def test_worker_and_projection_seed_cases(tmp_path):
+    if not os.getenv('FIRESTORE_EMULATOR_HOST'):
+        pytest.skip('loopback Firestore emulator required; no cloud fallback')
+    from testing.replay_harness.runner import run_cases
+    from testing.replay_harness.report import write_report, table
+
+    cases = sorted(p for p in FIXTURES.iterdir() if p.name.startswith(('worker-', 'projection-')))
+    items = asyncio.run(run_cases(cases))
+    write_report(items, tmp_path)
+    print('\n' + table(items))
+    assert all(item['expectation_met'] for item in items), table(items)
+    stages = {item['item']: {stage['stage']: stage['details'] for stage in item['stages']} for item in items}
+
+    control = stages['worker-control']
+    assert control['projection']['has_text'] and control['projection']['enrichment_wakes'] == 1
+    # Four admissions of one upload make one unit and one log row.
+    duplicate = stages['worker-duplicate-upload']['worker']
+    assert [e for e in duplicate['events'] if e[0] == 'admit'] == [['admit', 'batch']] * 4
+    assert (duplicate['units'], duplicate['log_rows'], duplicate['attempts']) == (1, 1, 1)
+    # The worker that lost its lease cannot publish over its replacement.
+    assert ['complete_first', 'fenced'] in stages['worker-lease-replaced']['worker']['events']
+    # Neither side of a handback race leaves a Python unit behind.
+    for name in ('worker-handback-race', 'worker-handback-drained', 'worker-handback-conflict'):
+        assert stages[name]['worker']['units'] == 0
+    assert stages['worker-handback-drained']['worker']['events'][-1] == ['admit', 'busy']
+
+
+@pytest.mark.parametrize('owned', [False, True])
+def test_only_an_unowned_row_is_an_orphan(owned):
+    if not os.getenv('FIRESTORE_EMULATOR_HOST'):
+        pytest.skip('loopback Firestore emulator required; no cloud fallback')
+    from dataclasses import replace
+    from testing.replay_harness.env import replay_environment
+    from testing.replay_harness.manifest import load_case
+    from testing.replay_harness.stages.projection import ProjectionDriver
+
+    case = load_case(FIXTURES / 'projection-stale-in-progress-orphan')
+    if owned:
+        row = {**case.corpus['conversation'], 'finalization_job_id': 'synthetic-job'}
+        case = replace(case, corpus={**case.corpus, 'conversation': row})
+
+    async def run():
+        with replay_environment() as environment:
+            return await ProjectionDriver().run(case, environment)
+
+    assert asyncio.run(run()).status == ('pass' if owned else 'stopped')
+
+
+def test_worker_passes_beside_rows_the_case_seeded():
+    if not os.getenv('FIRESTORE_EMULATOR_HOST'):
+        pytest.skip('loopback Firestore emulator required; no cloud fallback')
+    from dataclasses import replace
+    from testing.replay_harness.env import replay_environment
+    from testing.replay_harness.manifest import load_case
+    from testing.replay_harness.stages.worker import WorkerDriver
+
+    case = load_case(FIXTURES / 'worker-control')
+    seeded = {'earlier': {'state': 'committed'}}
+    case = replace(case, corpus={**case.corpus, 'jobs': seeded, 'results': seeded})
+
+    async def run():
+        with replay_environment() as environment:
+            return await WorkerDriver().run(case, environment)
+
+    result = asyncio.run(run())
+    assert result.status == 'pass', result
+    assert (result.details['units'], result.details['log_rows']) == (1, 1)

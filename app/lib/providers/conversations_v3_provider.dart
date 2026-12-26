@@ -396,6 +396,35 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     if (rows != null) unawaited(rows().catchError((Object _) {}));
   }
 
+  // --- The first recording, ended before Home could see it ---
+
+  /// Reads Home may spend on finding it: ten minutes of its 15 s tick, on screen.
+  static const firstRecordingReads = 40;
+
+  DateTime? _endedAt;
+  int _firstRecordingReadsLeft = 0;
+
+  /// When this phone last ended a recording that Home, with no row of its own yet, still looks for.
+  DateTime? get firstRecordingEndedAt => _owner == _uid() ? _endedAt : null;
+
+  /// This phone sent an End, on any screen.
+  void noteEnd() {
+    _ensureOwner();
+    _endedAt = clock.now();
+    _firstRecordingReadsLeft = firstRecordingReads;
+  }
+
+  /// Home has a row: there is nothing to look for.
+  void firstRecordingFound() => _endedAt = null;
+
+  /// Takes one of the reads left for the first recording; false when there is none to look for.
+  bool takeFirstRecordingRead() {
+    if (firstRecordingEndedAt == null) return false;
+    if (_firstRecordingReadsLeft-- > 0) return true;
+    _endedAt = null;
+    return false;
+  }
+
   Timer? _poll;
   bool Function()? _pollWhen;
   bool Function()? _rowsPending;
@@ -481,6 +510,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     finishes.clear();
     _owner = uid;
     _endTitles.clear();
+    _endedAt = null;
     _live = null;
     _reading = null;
   }

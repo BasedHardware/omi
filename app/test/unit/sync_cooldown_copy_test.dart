@@ -97,9 +97,14 @@ void main() {
 
     test('only server pacing gets a line', () {
       for (final reason in [null, ...RateLimitReason.values]) {
-        if (reason == RateLimitReason.backendBusy) continue;
+        if (reason == RateLimitReason.backendBusy || reason == RateLimitReason.planRefused) continue;
         expect(syncCooldownHint(reason, l, pending: [_wal()]), isNull, reason: '$reason');
       }
+    });
+
+    test('a plan refusal says what ends it, whatever is waiting', () {
+      expect(hint(const [], RateLimitReason.planRefused), l.phoneKeptAudioUnsupported);
+      expect(hint([_wal(storage: WalStorage.sdcard)], RateLimitReason.planRefused), l.phoneKeptAudioUnsupported);
     });
 
     test('names the phone only when every waiting recording has a file there, with no count', () {

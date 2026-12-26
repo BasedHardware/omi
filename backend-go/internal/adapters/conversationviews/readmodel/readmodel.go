@@ -7,6 +7,7 @@ package readmodel
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -16,6 +17,22 @@ type Stored struct {
 	ID         string
 	Fields     map[string]any
 	UpdateTime time.Time
+}
+
+// MarkerIDs is what a deletion marker can name the row by: its document id, and a stored id
+// that differs (database/conversations.py:_checked_list_rows). A stored id no document can have
+// names no marker, and asking for it would fail the read of every row in its batch.
+func (s Stored) MarkerIDs() []string {
+	if id, ok := s.Fields["id"].(string); ok && id != s.ID && documentID(id) {
+		return []string{s.ID, id}
+	}
+	return []string{s.ID}
+}
+
+// documentID is Firestore's rule for a document id.
+func documentID(id string) bool {
+	reserved := len(id) >= 4 && strings.HasPrefix(id, "__") && strings.HasSuffix(id, "__")
+	return id != "" && id != "." && id != ".." && len(id) <= 1500 && !strings.Contains(id, "/") && !reserved
 }
 
 // Quarantined matches Python's is_pre_pairing_quarantined on stored conversation rows.
@@ -129,8 +146,8 @@ type Source interface {
 	Window(q Query, each func(Stored) (stop bool, err error)) error
 	Hydrate(ids []string, fields []string) (map[string]Stored, error)
 	Get(id string) (Stored, bool, error)
-	// Tombstoned reports whether the owner's deleted_conversations/{id} marker exists, which
-	// decides whether a soft-deleted row's sync bridge may be followed.
+	// Tombstoned reports whether the owner's deleted_conversations/{id} marker exists: the row
+	// is then not served, nor its sync bridge followed. A failed read is ErrMarkerUnread.
 	Tombstoned(id string) (bool, error)
 	Photos(id string) ([]any, error)
 	// Subscription reports the owner's subscription at now: a paid plan whose
@@ -143,6 +160,10 @@ type Source interface {
 // error. rowfacts, pagefill, convstore and voicefacts return it, wrapped or bare, so callers
 // test it with errors.Is without importing each other.
 var ErrBudgetExhausted = errors.New("list read budget exhausted")
+
+// ErrMarkerUnread means a conversation's deletion marker could not be read, so nobody knows
+// whether the owner deleted it: the row is not served and the request answers a retryable 503.
+var ErrMarkerUnread = errors.New("conversation deletion marker unread")
 
 // ErrUnprovable means Python's result for a stored value cannot be reproduced exactly: Python
 // may decode it, or raise, where Go would decode it differently. No component may serve the row

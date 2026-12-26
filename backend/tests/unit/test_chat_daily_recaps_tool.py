@@ -1,7 +1,7 @@
 """Chat reads stored daily recaps for multi-day ranges instead of a newest-first conversation slice."""
 
 import os
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -44,6 +44,41 @@ def _recap(day, headline=None, **extra):
 
 def _cfg(scope=None, tz=LA):
     return {"configurable": {"user_id": "uid-1", "user_timezone": tz, "chat_scope": scope}}
+
+
+class _DeletionRecords:
+    """``users/{uid}/deleted_conversations``, filtered by ``deleted_at`` as Firestore does."""
+
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+
+    def collection(self, name):
+        assert name in ("users", "deleted_conversations")
+        return self
+
+    def document(self, uid):
+        assert uid == "uid-1"
+        return self
+
+    def where(self, *, filter):
+        assert (filter.field_path, filter.op_string) == ("deleted_at", ">=")
+        return _DeletionRecords(r for r in self.rows if r["deleted_at"] >= filter.value)
+
+    def select(self, fields):
+        return _DeletionRecords({key: row[key] for key in fields if key in row} for row in self.rows)
+
+    def limit(self, count):
+        return _DeletionRecords(self.rows[:count])
+
+    def stream(self, **kwargs):
+        return [SimpleNamespace(to_dict=lambda row=row: dict(row)) for row in self.rows]
+
+
+@pytest.fixture(autouse=True)
+def deletions(monkeypatch):
+    records = _DeletionRecords()
+    monkeypatch.setattr(recaps.daily_summaries_db, "db", records)
+    return records.rows
 
 
 def _invoke(args, rows, scope=None, tz=LA):
@@ -265,3 +300,96 @@ async def test_kill_switch_off_withholds_the_recap_tool_and_routing(monkeypatch)
     assert "get_daily_recaps_tool" not in captured["tool_names"]
     assert "get_conversations_tool" in captured["tool_names"]
     assert all("get_daily_recaps_tool" not in str(m["content"]) for m in captured["messages"])
+
+
+DAY = datetime(2026, 10, 28, 19, tzinfo=timezone.utc)  # Noon in Los Angeles.
+MIDNIGHT = datetime(2026, 10, 28, tzinfo=timezone.utc)
+WRITTEN = datetime(2026, 10, 29, 5, tzinfo=timezone.utc)
+RANGE = {"start_date": "2026-10-28", "end_date": "2026-10-28"}
+
+
+def _day(**extra):
+    return [_recap("2026-10-28", **{"created_at": WRITTEN, **extra})]
+
+
+def _deleted(started_at=DAY, deleted_at=WRITTEN + timedelta(days=30), **extra):
+    return {"deleted_at": deleted_at, "started_at": started_at, "created_at": started_at, **extra}
+
+
+def _created_only(created_at):
+    return {"deleted_at": WRITTEN + timedelta(days=30), "created_at": created_at}
+
+
+@pytest.mark.parametrize(
+    "record,used",
+    [
+        pytest.param(_deleted(), False, id="deleted later"),
+        pytest.param(_deleted(legal_hold_deferred=True), False, id="kept back but deleted"),
+        pytest.param(_deleted(started_at=None), False, id="unknown start"),
+        pytest.param(_deleted(started_at="31/02/1970"), False, id="unreadable start"),
+        pytest.param(_created_only(DAY - timedelta(days=9)), False, id="older record without a start"),
+        pytest.param(_deleted(started_at=DAY - timedelta(days=2), created_at=DAY), False, id="created that day"),
+        pytest.param(_deleted(started_at=DAY, created_at=DAY + timedelta(days=2)), False, id="started that day"),
+        pytest.param(_deleted(started_at=MIDNIGHT - timedelta(hours=14)), False, id="first hour of the day"),
+        pytest.param(_deleted(started_at=MIDNIGHT + timedelta(hours=35)), False, id="last hour of the day"),
+        pytest.param(_deleted(deleted_at=WRITTEN - timedelta(minutes=5)), False, id="deleted while it was written"),
+        pytest.param(_deleted(started_at=DAY - timedelta(days=9), has_merged_sources=True), False, id="holds others"),
+        pytest.param(_deleted(started_at=DAY - timedelta(days=9)), True, id="another day"),
+        pytest.param(_deleted(deleted_at=WRITTEN - timedelta(hours=2)), True, id="deleted before the recap"),
+        pytest.param(_deleted(sync_merged_into="other"), True, id="merged, words kept"),
+    ],
+)
+def test_a_recap_without_its_conversations_ends_with_a_later_deletion_of_that_day(deletions, record, used):
+    deletions.append(record)
+    out, _ = _invoke(RANGE, _day())
+    assert ("Headline 2026-10-28" in out) is used
+    # Otherwise the model is told to read the conversations of that day.
+    assert ("Missing recaps: 2026-10-28." in out) is not used
+
+
+def test_other_days_stay(deletions):
+    deletions.append(_deleted())
+    rows = [_recap("2026-10-26"), *_day(), _recap("2026-10-30")]
+    out, _ = _invoke({"start_date": "2026-10-26", "end_date": "2026-10-30"}, rows)
+    assert "Headline 2026-10-28" not in out
+    assert "Headline 2026-10-26" in out and "Headline 2026-10-30" in out
+
+
+def test_a_recap_that_lists_its_conversations_keeps_its_own_check(deletions):
+    deletions.append(_deleted())
+    out, _ = _invoke(RANGE, _day(conversation_refs=[{"id": "kept"}]))
+    assert "Headline 2026-10-28" in out
+
+
+def test_a_range_with_both_kinds_leaves_out_only_the_recap_without_a_list(deletions):
+    deletions.append(_created_only(DAY))
+    listed = _recap("2026-10-29", created_at=WRITTEN, conversation_refs=[{"id": "kept"}])
+    out, _ = _invoke({"start_date": "2026-10-28", "end_date": "2026-10-29"}, [*_day(), listed])
+    assert "Headline 2026-10-28" not in out and "Headline 2026-10-29" in out
+
+
+@pytest.mark.parametrize("later_written", [WRITTEN + timedelta(days=5), None])
+def test_each_recap_is_compared_with_its_own_writing_time(deletions, later_written):
+    deletions.append(_deleted(started_at=None, deleted_at=WRITTEN + timedelta(days=1)))
+    rows = [*_day(), _recap("2026-10-30", created_at=later_written)]
+    out, _ = _invoke({"start_date": "2026-10-28", "end_date": "2026-10-30"}, rows)
+    assert "Headline 2026-10-28" not in out
+    assert ("Headline 2026-10-30" in out) is (later_written is not None)
+
+
+def test_a_recap_with_no_writing_time_counts_every_deletion(deletions):
+    deletions.append(_deleted(deleted_at=DAY))
+    out, _ = _invoke(RANGE, _day(created_at=None))
+    assert "Headline" not in out
+
+
+def test_very_many_deletions_leave_out_every_unlisted_recap(deletions):
+    deletions.extend([_deleted(started_at=DAY - timedelta(days=90))] * 500)
+    out, _ = _invoke(RANGE, _day())
+    assert "Headline" not in out
+
+
+def test_an_unreadable_check_gives_no_recap(monkeypatch):
+    monkeypatch.setattr(_DeletionRecords, "stream", MagicMock(side_effect=TimeoutError))
+    out, _ = _invoke(RANGE, _day())
+    assert "could not be read" in out and "Headline" not in out

@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 
 from models import memory_search_gateway
 from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState
-from models.memory_search_gateway import SearchVectorHit
 from models.product_memory import MemoryItem, MemoryItemStatus, MemoryTier, ProcessingState, is_default_access_eligible
 from utils.memory.short_term_lifecycle import DEFAULT_SHORT_TERM_TTL_DAYS
 
@@ -40,6 +39,9 @@ class DocumentRef:
     def __init__(self, db_client, path):
         self._db_client = db_client
         self.path = path
+
+    def collection(self, name):
+        return CollectionRef(self._db_client, f"{self.path}/{name}")
 
     def get(self):
         self._db_client.document_get_paths.append(self.path)
@@ -75,7 +77,11 @@ class CollectionRef:
     def _timestamp(value):
         return datetime.fromisoformat(value) if isinstance(value, str) else value
 
-    def stream(self):
+    def select(self, fields):
+        assert fields == []
+        return self
+
+    def stream(self, **kwargs):
         prefix = f"{self.path}/"
         rows = []
         for path, data in sorted(self._db_client.docs.items()):
@@ -108,6 +114,12 @@ class FirestoreFake:
         self.document_paths = []
         self.document_get_paths = []
 
+    def get_all(self, refs, **kwargs):
+        for ref in refs:
+            yield Snapshot(
+                self.docs.get(ref.path), exists=ref.path in self.docs, document_id=ref.path.rsplit("/", 1)[1]
+            )
+
     def collection(self, path):
         self.collection_paths.append(path)
         return CollectionRef(self, path)
@@ -115,12 +127,6 @@ class FirestoreFake:
     def document(self, path):
         self.document_paths.append(path)
         return DocumentRef(self, path)
-
-
-class VectorCandidateResult:
-    def __init__(self, hits, rejected_count=0):
-        self.hits = hits
-        self.rejected_count = rejected_count
 
 
 def evidence(source_id: str = "conv1", *, quote_text: str) -> MemoryEvidence:
@@ -214,23 +220,6 @@ def stored_item(item: MemoryItem) -> dict:
     ``updated_at`` scan can sort them next to rows the apply path wrote.
     """
     return _restore_firestore_timestamps(item.model_dump(mode="json"))
-
-
-def vector_hit(item: MemoryItem, *, score, projection_commit_id=None) -> SearchVectorHit:
-    authoritative_projection_commit_id = projection_commit_id
-    if authoritative_projection_commit_id is None:
-        authoritative_projection_commit_id = item.ledger_commit_id or "projection-1"
-    return SearchVectorHit(
-        memory_id=item.memory_id,
-        score=score,
-        projection_commit_id=authoritative_projection_commit_id,
-        vector_updated_at=item.updated_at + timedelta(minutes=1),
-        uid=item.uid,
-        account_generation=item.account_generation,
-        item_revision=item.item_revision,
-        source_commit_id=item.source_commit_id,
-        content_hash=item.content_hash,
-    )
 
 
 def enabled_rollout_doc(uid: str = "u1", *, grant_consumer: str) -> dict:

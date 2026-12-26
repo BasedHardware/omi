@@ -11,7 +11,6 @@ import { DbRecoveryNotice } from './components/ui/DbRecoveryNotice'
 import { DegradedModeNotice } from './components/ui/DegradedModeNotice'
 import { RewindCaptureNotice } from './components/ui/RewindCaptureNotice'
 import { ToastHost } from './components/ui/ToastHost'
-import { purgeAppMemoriesOnce } from './lib/appMemories'
 import { AppStateProvider } from './state/AppStateProvider'
 import { useAppState } from './state/appState'
 import { SourcePicker } from './components/SourcePicker'
@@ -190,13 +189,6 @@ function useMicaChrome(): void {
 }
 
 function AppShell(): React.JSX.Element {
-  // One-time cleanup of legacy "Uses <App>" memories (macOS parity — app data
-  // lives in the local KG, not in memories). Guarded internally so it runs at
-  // most once per install; best-effort, never blocks the UI.
-  useEffect(() => {
-    void purgeAppMemoriesOnce()
-  }, [])
-
   return (
     <AppStateProvider>
       <AppShellInner />
@@ -343,6 +335,8 @@ function App(): React.JSX.Element {
               <>
                 <TitleBar variant="overlay" />
                 <Login />
+                {/* The shell's host is not mounted here; a failed sign-in still has to say so. */}
+                <ToastHost />
               </>
             )
           }

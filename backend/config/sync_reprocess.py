@@ -89,3 +89,14 @@ def empty_output_backoff_seconds() -> int:
 
 def settle_seconds() -> int:
     return max(1, min(86400, int(os.getenv('SYNC_REPROCESS_SETTLE_SECONDS', '600'))))
+
+
+def recording_source_settle_enabled() -> bool:
+    """Kill switch (SCA-10339): an enrichment delivery for a v3 recording source settles up front, with no strike.
+
+    On unless set to a false word. Off restores the full ``process_conversation`` run, whose recording short
+    path returns an empty structure that the consumer counts as three empty-output strikes.
+    """
+    from config.refactor_modes import default_on as kill_switch_on
+
+    return kill_switch_on('ENRICHMENT_RECORDING_SOURCE_SETTLE_ENABLED')

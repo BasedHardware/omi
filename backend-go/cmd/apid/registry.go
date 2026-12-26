@@ -84,7 +84,7 @@ func readUnit(u apix.Unit, build func(*batch) (apix.Unit, error), cached ...stri
 			if _, exists := bindings[key]; exists {
 				return nil, errors.New("duplicate binding")
 			}
-			bindings[key] = Binding{Handle: r.Handle, Verify: r.Verify}
+			bindings[key] = Binding{Handle: r.Handle, Verify: r.Verify, Refused: r.Refused}
 		}
 		return bindings, nil
 	}
@@ -207,7 +207,18 @@ func (b *batch) updates() (apix.Unit, error) {
 	if os.Getenv("DESKTOP_UPDATE_POINTERS_MODE") == "legacy" {
 		mode = updates.PointersLegacy
 	}
-	return updates.Unit(updates.Ports{Registry: docs, Releases: lists, Pointers: pointers, Previews: docs, Policies: docs, Notices: notices{b.flags}, Clock: c, Mode: mode})
+	bridgeBuild, bridgeTag := os.Getenv("OMI_DESKTOP_SPARKLE_BRIDGE_BUILD"), os.Getenv("OMI_DESKTOP_SPARKLE_BRIDGE_TAG")
+	bridge, ok := rules.ParseSparkleBridge(bridgeBuild, bridgeTag)
+	if !ok {
+		slog.Warn("desktop_sparkle_bridge_misconfigured", slog.String("build", bridgeBuild), slog.String("tag", bridgeTag))
+	}
+	missed := func(tag string) {
+		slog.Warn("desktop_sparkle_bridge_missed", slog.String("tag", tag))
+	}
+	return updates.Unit(updates.Ports{
+		Registry: docs, Releases: lists, Pointers: pointers, Previews: docs, Policies: docs, Notices: notices{b.flags}, Clock: c,
+		Mode: mode, Bridge: bridge, BridgeMissed: missed,
+	})
 }
 
 type notices struct{ flags *edgestore.Flags }

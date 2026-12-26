@@ -11,6 +11,7 @@ import 'package:omi/pages/conversation_detail/capture_group_separation.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversation_detail/share.dart';
 import 'package:omi/pages/conversation_detail/widgets/capture_recordings.dart';
+import 'package:omi/pages/conversations/conversation_action_analytics.dart';
 import 'package:omi/pages/conversations/widgets/move_to_folder_sheet.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -26,13 +27,21 @@ import 'package:omi/utils/platform/platform_manager.dart';
 // The conversation actions every surface shares (docs/ux-contract.md §4, D5): one delete path for a
 // swiped row, the row's context menu, the selection bar and the detail page, and the row menu itself.
 
+bool _deletesCloudCopy(ServerConversation conversation) => !conversation.id.startsWith('ondevice-');
+
+String conversationDeleteMessage(BuildContext context, List<ServerConversation> targets) {
+  final l10n = context.l10n;
+  final related = targets.length == 1 ? l10n.deleteConversationMessage : l10n.deleteConversationsMessage;
+  return targets.any(_deletesCloudCopy) ? '$related ${l10n.conversationDeleteCloudWarning}' : related;
+}
+
 /// Asks before deleting one conversation. The "Don't ask again" row is allowed because every
 /// conversation delete is backed by an Undo toast; once ticked, this returns `true` without asking.
 /// Offline it explains why the delete cannot happen and returns `false`.
 ///
 /// With an [anchor] (a swiped row's delete button) the question is a menu that pops from it;
 /// without one it is the dialog card.
-Future<bool> confirmConversationDelete(BuildContext context, {Rect? anchor}) async {
+Future<bool> confirmConversationDelete(BuildContext context, ServerConversation conversation, {Rect? anchor}) async {
   final l10n = context.l10n;
   if (!context.read<ConnectivityProvider>().isConnected) {
     await showOmiAlert(
@@ -43,13 +52,15 @@ Future<bool> confirmConversationDelete(BuildContext context, {Rect? anchor}) asy
     return false;
   }
   final prefs = SharedPreferencesUtil();
-  if (!prefs.showConversationDeleteConfirmation) return true;
+  final cloud = _deletesCloudCopy(conversation);
+  if (!(cloud ? prefs.showCloudConversationDeleteConfirmation : prefs.showConversationDeleteConfirmation)) return true;
+  final message = conversationDeleteMessage(context, [conversation]);
   final result = anchor != null
       ? await showOmiConfirmMenu(
           context,
           anchor: anchor,
           title: l10n.deleteConversationTitle,
-          message: l10n.deleteConversationMessage,
+          message: message,
           confirmLabel: l10n.deleteConversation,
           confirmIcon: const FaIcon(FontAwesomeIcons.trashCan),
           offerOptOut: true,
@@ -57,11 +68,17 @@ Future<bool> confirmConversationDelete(BuildContext context, {Rect? anchor}) asy
       : await showOmiConfirmWithOptOut(
           context,
           title: l10n.deleteConversationTitle,
-          message: l10n.deleteConversationMessage,
+          message: message,
           confirmLabel: l10n.delete,
           destructive: true,
         );
-  if (result.confirmed && result.dontAskAgain) prefs.showConversationDeleteConfirmation = false;
+  if (result.confirmed && result.dontAskAgain) {
+    if (cloud) {
+      prefs.showCloudConversationDeleteConfirmation = false;
+    } else {
+      prefs.showConversationDeleteConfirmation = false;
+    }
+  }
   return result.confirmed;
 }
 
@@ -130,11 +147,12 @@ Future<void> confirmAndDeleteSelectedConversations(BuildContext context) async {
   final confirmed = await showOmiConfirm(
     context,
     title: l10n.deleteConversationsTitle(selected.length),
-    message: l10n.deleteConversationsMessage,
+    message: conversationDeleteMessage(context, selected),
     confirmLabel: l10n.delete,
     destructive: true,
   );
   if (!confirmed || !context.mounted) return;
+  trackConversationDeleteConfirmed(ConversationActionSurface.selectionToolbar, selected.length);
   provider.exitSelectionMode();
   await deleteConversationsWithUndo(context, selected);
 }

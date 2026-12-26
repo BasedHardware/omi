@@ -1,10 +1,9 @@
 """
-Agentic chat system with provider-specific streaming tool use.
+Agentic chat system with streaming tool use.
 
 This module implements a tool-calling agent that autonomously decides which tools
-to use to gather context and answer user questions. Managed gateway traffic uses
-the OpenAI-compatible chat-completions contract; direct specialist traffic keeps
-Anthropic's native streaming contract.
+to use to gather context and answer user questions. It uses
+the OpenAI-compatible chat-completions contract.
 """
 
 from __future__ import annotations
@@ -12,7 +11,7 @@ from utils.messaging.projection import chat_write_runtime, SurfaceRuntime
 from utils.messaging.contracts import Principal
 from dataclasses import replace
 from utils.retrieval.chat_mount import chat_mount, load_legacy_prompt_for_surface, EDIT_GUARDRAIL
-from utils.retrieval.chat_mount import chat_request_messages, chat_scope_system_blocks, chat_turn_configurable
+from utils.retrieval.chat_mount import chat_request_messages, chat_turn_configurable, shaped_prompt_version
 from utils.messaging.projection import project_runtime_tools, surface_runtime
 from utils.messaging.undo import prepare_channel_write, APP_RECEIPT_SCOPE
 
@@ -82,22 +81,24 @@ from utils.retrieval.safety import (
     AgentSafetyGuard,
     CollectedContextReady,
     SafetyGuardError,
+    ToolLimitReached,
     fit_within_budget,
     provider_fallback_reason,
     should_retry_provider_error,
     INPUT_TOO_LONG_MESSAGE,
 )
-from utils.retrieval.web_search_gate import WEB_SEARCH_TOOL, request_tools_after_private_taint
 from utils.observability.fallback import record_fallback
 from utils.llm.byok_errors import handle_llm_error_async
-from utils.llm.clients import anthropic_client, ANTHROPIC_AGENT_MODEL, get_llm, num_tokens_from_string
+from utils.llm.clients import get_llm, num_tokens_from_string
 from utils.llm.usage_tracker import reset_usage_context, set_usage_context
 from utils.llm.chat import _get_agentic_qa_prompt, get_current_datetime_block, get_user_timezone
 from utils.executors import run_blocking, db_executor, start_background_task
 from utils.retrieval.transcript_recall import (
     TRANSCRIPT_RECALL_INSTRUCTIONS,
-    UNVERIFIED_TRANSCRIPT_ANSWER,
     begin_transcript_recall,
+    count_answer_after_miss,
+    live_request,
+    not_found_answer,
     transcript_recall_unverified,
 )
 from utils.llm.shaped_agent import Budget, Mount, Turn, route_for_uid, run_loop
@@ -217,8 +218,7 @@ AGENT_STREAM_MAX_DURATION_SECONDS = _positive_timeout_from_env('AGENT_STREAM_MAX
 AGENT_STREAM_CANCEL_GRACE_SECONDS = _positive_timeout_from_env('AGENT_STREAM_CANCEL_GRACE_SECONDS', 2.0)
 
 # How much of the turn budget a retry needs to be worth starting. The silent-interval bound on
-# the call itself belongs to the transport (the gateway client, or the shared Anthropic client
-# when features are not routed through it) and is deliberately not overridden per request.
+# the call itself belongs to the transport (the gateway client) and is deliberately not overridden per request.
 AGENT_STREAM_PROVIDER_MIN_RETRY_HEADROOM_SECONDS = _positive_timeout_from_env(
     'AGENT_STREAM_PROVIDER_MIN_RETRY_HEADROOM_SECONDS', 45.0
 )
@@ -238,16 +238,8 @@ AGENT_STREAM_PROGRESS_HEARTBEAT = 'Still working…'
 AGENT_STREAM_SETUP_PROGRESS = 'Preparing response…'
 AGENT_STREAM_TIMEOUT_MESSAGE = 'The response took too long. Please try again.'
 AGENT_STREAM_FAILURE_MESSAGE = 'Unable to complete the response. Please try again.'
-# File chat still uses direct OpenAI Assistants/vision while gateway feature mode is on;
-# until that surface is migrated, fail with a typed user-safe copy instead of the generic canned reply.
-FILE_CHAT_GATEWAY_BLOCKED_MESSAGE = (
-    "File chat isn't available right now. Try again without attachments, or try again later."
-)
-# Delivered when a provider safety classifier declines the turn. Retrying the same prompt would
-# be declined again, so this says the request cannot be answered rather than inviting a retry.
-AGENT_REFUSAL_MESSAGE = "I can't help with that one. Try asking me something else."
-# Delivered when a loop runs to completion without the model ever emitting text. Unlike a
-# refusal this is not a policy decision, so it does invite a retry.
+# Delivered when a loop runs to completion without the model ever emitting text. It
+# invites a retry.
 AGENT_EMPTY_ANSWER_MESSAGE = "I wasn't able to put a response together for that. Please try again."
 
 # PROMPT CACHE OPTIMIZATION: This list MUST stay fixed and in this exact order.
@@ -382,12 +374,6 @@ class AsyncStreamingCallback(BaseCallbackHandler):
         if action in {'saved', 'updated'}:
             await self.queue.put(f"memory: {action}")
 
-    def put_thought_nowait(self, text, app_id: Optional[str] = None):
-        if app_id:
-            self._put_nowait_threadsafe(f"think: {text}|app_id:{app_id}")
-        else:
-            self._put_nowait_threadsafe(f"think: {text}")
-
     def put_data_nowait(self, text):
         self._put_nowait_threadsafe(f"data: {text}")
 
@@ -421,13 +407,12 @@ class AsyncStreamingCallback(BaseCallbackHandler):
 
 
 # ---------------------------------------------------------------------------
-# Tool schema conversion: LangChain @tool -> OpenAI chat-completions (live)
-# and Anthropic Messages (leftover specialist tests only).
+# Tool schema conversion: LangChain @tool -> OpenAI chat-completions
 # ---------------------------------------------------------------------------
 
 
 def _langchain_tool_parameters(lc_tool) -> tuple[str, str, dict]:
-    """Shared name/description/JSON-schema extraction for both wire formats."""
+    """Extract a tool's name, description and JSON schema."""
     schema = lc_tool.args_schema.schema()
     properties = {k: v for k, v in schema.get('properties', {}).items() if k != 'config'}
     required = [r for r in schema.get('required', []) if r != 'config']
@@ -456,26 +441,6 @@ def _langchain_tool_to_openai(lc_tool) -> dict:
             'parameters': parameters,
         },
     }
-
-
-def _langchain_tool_to_anthropic(lc_tool, defer_loading: bool = False) -> dict:
-    """Leftover Anthropic Messages schema. Not the live chat-agent path."""
-    name, description, parameters = _langchain_tool_parameters(lc_tool)
-    tool_def = {
-        "name": name,
-        "description": description,
-        "input_schema": parameters,
-    }
-    if defer_loading:
-        tool_def["defer_loading"] = True
-    return tool_def
-
-
-# Tool search tool definition — Anthropic's built-in tool discovery
-TOOL_SEARCH_TOOL = {
-    "type": "tool_search_tool_regex_20251119",
-    "name": "tool_search_tool_regex",
-}
 
 
 def _convert_tools(core_tools: list, app_tools: list = None) -> tuple:
@@ -517,12 +482,12 @@ async def execute_independent_tool_calls(
     """Validate sequentially, run independent tools concurrently, preserve order.
 
     Returns the provider-shaped tool results, or ``None`` when a hard safety
-    limit ended the stream. ``CollectedContextReady`` stubs remaining calls so
-    the model can answer from already-collected conversations.
+    limit ended the stream. ``CollectedContextReady`` and ``ToolLimitReached`` stub
+    the remaining calls so the model can answer from what it already has.
     """
     collected = _collected_results_from_config(configurable)
     validated: list = []
-    stub_after = False
+    stub: Optional[str] = None
     for call in tool_calls:
         # A cost/context fence may prevent this explicit read from running.
         # Collected summaries alone must not become transcript evidence.
@@ -535,7 +500,11 @@ async def execute_independent_tool_calls(
                 await callback.put_thought(warning)
             validated.append(call)
         except CollectedContextReady:
-            stub_after = True
+            stub = _COLLECTED_CONTEXT_TOOL_STUB
+            break
+        except ToolLimitReached:
+            logger.warning('Safety Guard: tool call limit reached, answering from gathered results')
+            stub = BUDGET_SYNTHESIS_INSTRUCTION
             break
         except SafetyGuardError as error:
             await put_outcome_text(callback, full_response, f'\n\n{str(error)}')
@@ -586,38 +555,11 @@ async def execute_independent_tool_calls(
             return None
         tool_results.append(result_factory(call, result))
 
-    if stub_after:
+    if stub is not None:
         for call in tool_calls[len(validated) :]:
-            tool_results.append(result_factory(call, _COLLECTED_CONTEXT_TOOL_STUB))
+            tool_results.append(result_factory(call, stub))
 
     return tool_results
-
-
-def _convert_anthropic_tools_to_openai(tool_schemas: list[dict]) -> list[dict]:
-    """Convert function-shaped Anthropic tools to the chat-completions shape.
-
-    Anthropic's server-side ``web_search`` and ``tool_search_tool_regex`` entries
-    intentionally have no ``input_schema``. They are not part of the OpenAI
-    contract, so filtering them here keeps the managed lane from receiving an
-    invalid tool definition. App tools are already present in ``tool_schemas``
-    and are exposed directly instead of relying on Anthropic tool discovery.
-    """
-    openai_tools = []
-    for tool in tool_schemas:
-        input_schema = tool.get('input_schema')
-        if not isinstance(input_schema, dict):
-            continue
-        openai_tools.append(
-            {
-                'type': 'function',
-                'function': {
-                    'name': tool['name'],
-                    'description': tool.get('description', ''),
-                    'parameters': input_schema,
-                },
-            }
-        )
-    return openai_tools
 
 
 _MEMORY_RETRIEVAL_TOOLS = frozenset({'get_memories_tool', 'search_memories_tool'})
@@ -847,7 +789,7 @@ async def get_mobile_city(uid: str, platform: Optional[str]) -> Optional[str]:
 
 
 # ---------------------------------------------------------------------------
-# Core Anthropic agent streaming loop
+# Agent streaming loop
 # ---------------------------------------------------------------------------
 
 
@@ -906,221 +848,6 @@ async def end_with_answer_guarantee(
     await put_answer_text(callback, full_response, AGENT_EMPTY_ANSWER_MESSAGE)
     await callback.end()
     return 'empty_answer'
-
-
-def _refusal_category(response: Any) -> str:
-    """Name the policy category behind a refusal, for logs only.
-
-    ``stop_details`` is populated only alongside ``stop_reason == "refusal"`` and is absent on
-    older provider versions, so every level is optional. The category is a fixed provider enum
-    and carries none of the request content.
-    """
-    details = getattr(response, 'stop_details', None)
-    category = getattr(details, 'category', None) if details is not None else None
-    return category if isinstance(category, str) and category else 'unspecified'
-
-
-async def _run_anthropic_agent_stream(
-    system_prompt: str,
-    messages: list,
-    tool_schemas: list,
-    tool_registry: dict,
-    callback: AsyncStreamingCallback,
-    full_response: list,
-    safety_guard: AgentSafetyGuard,
-    configurable: dict,
-) -> Optional[str]:
-    """Run the Anthropic tool-use loop with streaming.
-
-    This replaces LangGraph's create_react_agent + astream_events with a simple
-    while loop that calls Anthropic's messages API, executes any tool calls,
-    and feeds results back until the model stops requesting tools.
-
-    Returns ``None`` when the loop finished on its own terms, or a short failure reason when it
-    gave up on the provider.
-    """
-    # System prompt with cache_control for Anthropic prompt caching
-    # TTL=1h: Anthropic changed default from 1h→5m on 2026-03-06; interactive chat
-    # sessions have gaps >5min between turns, so the 5-min default kills cache hit rate.
-    system_blocks = [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral", "ttl": "1h"}}]
-    system_blocks.extend(chat_scope_system_blocks(configurable))
-
-    producer_started_at = asyncio.get_running_loop().time()
-    loop_iteration = 0
-
-    # Re-decide the server-side web_search offer inside the loop. The taint
-    # only appears after tool results are appended; see web_search_gate.py.
-    server_web_search_withheld = False
-
-    while True:
-        loop_iteration += 1
-
-        request_tools, server_web_search_withheld = request_tools_after_private_taint(
-            tool_schemas, messages, withheld=server_web_search_withheld
-        )
-
-        attempts_made = 0
-        retried_reason: Optional[str] = None
-
-        while True:
-            attempts_made += 1
-            first_text_in_iteration = True
-            text_before_attempt = len(full_response)
-
-            try:
-                async with anthropic_client.messages.stream(
-                    model=ANTHROPIC_AGENT_MODEL,
-                    system=system_blocks,
-                    messages=messages,
-                    tools=request_tools,
-                    max_tokens=8192,
-                    # Anthropic moves this breakpoint to the last cacheable message
-                    # block on every request. That incrementally caches both the
-                    # append-only inter-turn history epoch and each agentic tool-loop
-                    # iteration while the explicit system breakpoint remains stable.
-                    cache_control={"type": "ephemeral", "ttl": "1h"},
-                ) as stream:
-                    async for event in stream:
-                        # Stream text tokens
-                        if event.type == "content_block_delta" and hasattr(event.delta, 'type'):
-                            if event.delta.type == "text_delta":
-                                # Add separator between loop iterations so text doesn't run together
-                                if first_text_in_iteration and loop_iteration > 1 and full_response:
-                                    last_char = full_response[-1][-1] if full_response[-1] else ''
-                                    first_char = event.delta.text[0] if event.delta.text else ''
-                                    if (
-                                        last_char
-                                        and first_char
-                                        and last_char not in (' ', '\n')
-                                        and first_char not in (' ', '\n')
-                                    ):
-                                        full_response.append('\n\n')
-                                        await callback.put_data('\n\n')
-                                first_text_in_iteration = False
-                                full_response.append(event.delta.text)
-                                await callback.put_data(event.delta.text)
-                            elif event.delta.type == "thinking_delta":
-                                pass  # Don't stream thinking to client
-
-                        # Emit status when tool call starts
-                        elif event.type == "content_block_start":
-                            if hasattr(event.content_block, 'type') and event.content_block.type == "server_tool_use":
-                                server_tool_name = getattr(event.content_block, 'name', '')
-                                if server_tool_name == 'web_search':
-                                    await callback.put_thought('Searching the web')
-                                logger.info(f"Server tool invoked: {server_tool_name}")
-                            elif hasattr(event.content_block, 'type') and event.content_block.type == "tool_use":
-                                tool_name = event.content_block.name
-                                # Skip tool_search_tool — handled server-side by Anthropic
-                                if 'tool_search' in tool_name:
-                                    logger.info(f"Tool search invoked (server-side)")
-                                    continue
-                                app_id = _extract_app_id(tool_name)
-                                tool_obj = tool_registry.get(tool_name)
-                                display_name = get_tool_display_name(tool_name, tool_obj)
-                                await callback.put_thought(display_name, app_id=app_id)
-                                logger.info(f"Tool started: {tool_name}")
-
-                    # Get final message while stream is still open
-                    response = await stream.get_final_message()
-                break
-
-            except Exception as e:
-                elapsed = asyncio.get_running_loop().time() - producer_started_at
-                if should_retry_provider_error(
-                    e,
-                    attempts_made=attempts_made,
-                    max_attempts=AGENT_STREAM_PROVIDER_MAX_ATTEMPTS,
-                    text_already_streamed=len(full_response) > text_before_attempt,
-                    seconds_remaining=AGENT_STREAM_MAX_DURATION_SECONDS - elapsed,
-                    min_headroom_seconds=AGENT_STREAM_PROVIDER_MIN_RETRY_HEADROOM_SECONDS,
-                ):
-                    retried_reason = provider_fallback_reason(e)
-                    logger.warning(
-                        'Agent stream provider call failed, retrying attempt=%d error_type=%s',
-                        attempts_made + 1,
-                        type(e).__name__,
-                    )
-                    await asyncio.sleep(AGENT_STREAM_PROVIDER_RETRY_BACKOFF_SECONDS)
-                    continue
-
-                await handle_llm_error_async(e, 'anthropic', feature='chat_agent', model=ANTHROPIC_AGENT_MODEL)
-                # ``put_data`` alone reaches the live stream but not the persisted answer, so the
-                # router would overwrite this apology with its own canned error.
-                await put_outcome_text(callback, full_response, "\n\nSorry, I encountered an error. Please try again.")
-                await callback.end()
-                return f'provider_{type(e).__name__}'
-
-        if retried_reason is not None:
-            record_fallback(
-                component='other',
-                from_mode='llm_answer',
-                to_mode='llm_answer_retried',
-                reason=retried_reason,
-                outcome='recovered',
-            )
-
-        # A safety classifier can decline the turn. The response is a normal success with an
-        # empty (or partial) content list, so the loop would otherwise exit as if the model had
-        # simply answered nothing: the router sees a blank answer, emits its generic error, and
-        # records no error at all. Say so through the normal streamed/persisted contract and
-        # report the turn as failed instead.
-        if response.stop_reason == "refusal":
-            logger.warning('Chat agent turn refused by provider category=%s', _refusal_category(response))
-            if not _has_answer(full_response):
-                await put_outcome_text(callback, full_response, AGENT_REFUSAL_MESSAGE)
-            await callback.end()
-            return 'provider_refusal'
-
-        # If no tool_use, we're done
-        if response.stop_reason != "tool_use":
-            break
-
-        # Execute independent tool_use blocks concurrently (leftover Anthropic path).
-        tool_use_blocks = [b for b in response.content if b.type == "tool_use"]
-        tool_results = await execute_independent_tool_calls(
-            tool_use_blocks,
-            name_of=lambda block: block.name,
-            input_of=lambda block: block.input,
-            id_of=lambda block: block.id,
-            tool_registry=tool_registry,
-            configurable=configurable,
-            safety_guard=safety_guard,
-            callback=callback,
-            full_response=full_response,
-            result_factory=lambda block, result: {
-                "type": "tool_result",
-                "tool_use_id": block.id,
-                "content": result,
-            },
-        )
-        if tool_results is None:
-            return None
-
-        # Append assistant message + tool results for next iteration
-        # Serialize content blocks for the messages array
-        assistant_content = []
-        for block in response.content:
-            if block.type == "text":
-                assistant_content.append({"type": "text", "text": block.text})
-            elif block.type == "tool_use":
-                assistant_content.append(
-                    {
-                        "type": "tool_use",
-                        "id": block.id,
-                        "name": block.name,
-                        "input": block.input,
-                    }
-                )
-
-        messages.append({"role": "assistant", "content": assistant_content})
-        messages.append({"role": "user", "content": tool_results})
-
-    # Log final safety guard stats
-    stats = safety_guard.get_stats()
-    logger.info(f"Safety Guard final stats: {stats}")
-
-    return await end_with_answer_guarantee(callback, full_response, 'anthropic')
 
 
 def openai_content_text(content: Any) -> str:
@@ -1233,9 +960,10 @@ async def _run_openai_agent_stream(
 ) -> Optional[str]:
     """Run the managed agent loop through the OpenAI chat-completions contract."""
     messages = chat_request_messages(messages, configurable)
+    current_turn = len(messages)
     try:
-        chat_model = get_llm('chat_agent', streaming=True)
-        chat_model = chat_model.bind(tools=tool_schemas, tool_choice='auto', max_completion_tokens=8192)
+        base_model = get_llm('chat_agent', streaming=True)
+        chat_model = base_model.bind(tools=tool_schemas, tool_choice='auto', max_completion_tokens=8192)
     except Exception as error:
         await handle_llm_error_async(error, 'openai', feature='chat_agent', model='omi:auto:chat-agent')
         # ``put_data`` alone reaches the live stream but not the persisted answer, so the
@@ -1246,6 +974,7 @@ async def _run_openai_agent_stream(
 
     producer_started_at = asyncio.get_running_loop().time()
     loop_iteration = 0
+    tools_spent = False
 
     while True:
         loop_iteration += 1
@@ -1258,7 +987,11 @@ async def _run_openai_agent_stream(
             text_before_attempt = len(full_response)
             iteration_text: list[str] = []
             chunks: list[Any] = []
-            hold_unverified_recall = transcript_recall_unverified(configurable)
+            hold_unverified_recall = await transcript_recall_unverified(configurable)
+            request = [
+                {'role': 'system', 'content': system_prompt},
+                *live_request(messages, current_turn, configurable),
+            ]
 
             try:
                 usage_token = None
@@ -1266,7 +999,7 @@ async def _run_openai_agent_stream(
                 if isinstance(user_id, str) and user_id:
                     usage_token = set_usage_context(user_id, 'chat_agent')
                 try:
-                    async for chunk in chat_model.astream([{'role': 'system', 'content': system_prompt}, *messages]):
+                    async for chunk in chat_model.astream(request):
                         chunks.append(chunk)
                         text = openai_content_text(getattr(chunk, 'content', ''))
                         if not text:
@@ -1292,7 +1025,7 @@ async def _run_openai_agent_stream(
                 finally:
                     if usage_token is not None:
                         reset_usage_context(usage_token)
-                tool_calls = openai_tool_calls(chunks)
+                tool_calls = [] if tools_spent else openai_tool_calls(chunks)
                 break
             except Exception as error:
                 elapsed = asyncio.get_running_loop().time() - producer_started_at
@@ -1329,8 +1062,16 @@ async def _run_openai_agent_stream(
 
         if not tool_calls:
             if hold_unverified_recall:
+                usage_token = set_usage_context(user_id, 'chat_agent') if isinstance(user_id, str) and user_id else None
+                try:
+                    reply = await not_found_answer(base_model, configurable, openai_content_text)
+                finally:
+                    if usage_token is not None:
+                        reset_usage_context(usage_token)
                 prefix = '\n\n' if full_response else ''
-                await put_answer_text(callback, full_response, prefix + UNVERIFIED_TRANSCRIPT_ANSWER)
+                await put_answer_text(callback, full_response, prefix + reply)
+            else:
+                count_answer_after_miss(configurable)
             break
 
         tool_results = await execute_independent_tool_calls(
@@ -1369,12 +1110,16 @@ async def _run_openai_agent_stream(
         }
         messages.append(assistant_message)
         messages.extend(tool_results)
+        if any(result['content'] == BUDGET_SYNTHESIS_INSTRUCTION for result in tool_results):
+            # One last call that can only answer, in the user's own language.
+            tools_spent = True
+            chat_model = base_model.bind(tools=tool_schemas, tool_choice='none', max_completion_tokens=8192)
 
     logger.info('Safety Guard final stats: %s', safety_guard.get_stats())
     return await end_with_answer_guarantee(callback, full_response, 'openai')
 
 
-from utils.retrieval.shaped_chat import run_shaped_chat_stream as _run_shaped_chat_stream
+from utils.retrieval.shaped_chat import BUDGET_SYNTHESIS_INSTRUCTION, run_shaped_chat_stream as _run_shaped_chat_stream
 
 
 class _ShadowCallback:
@@ -1807,6 +1552,11 @@ user chose not to send; acknowledge that rather than retrying.
         agent_runner = _run_routed_chat_stream
     if runtime is not None:
         agent_runner = _run_shaped_chat_stream
+    # Shaped runners ignore system_prompt, so ratings must carry the version of what they do send.
+    if callback_data is not None and agent_runner is not _run_openai_agent_stream:
+        callback_data['prompt_name'], callback_data['prompt_commit'] = shaped_prompt_version(
+            runtime.skill if runtime is not None else ''
+        )
     task = asyncio.create_task(
         agent_runner(
             system_prompt,

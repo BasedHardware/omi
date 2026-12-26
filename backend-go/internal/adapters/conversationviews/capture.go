@@ -11,6 +11,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homemode"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/pagecursor"
@@ -46,6 +47,9 @@ type ListConfig struct {
 	LiveRecapSet    bool
 	// ExperimentEnabled resolves the owner's pending-audio experiment on plain detail.
 	ExperimentEnabled func(context.Context, apix.Call, string) bool
+	// FreeHistory is the free-history-30d rule's payload when it admits the owner, for the
+	// detail route only (readmodel/historygate). Nil hides nothing.
+	FreeHistory func(context.Context, apix.Call) (payload string, on bool)
 	// LeanSkip is OMI_LIST_LEAN_SKIP_ENABLED (unset, or anything but 0/false/off/no, is on):
 	// a budgeted read without include_discarded refills through pagefill.Scout.
 	LeanSkip bool
@@ -87,6 +91,9 @@ const (
 	reasonTranscript         = "transcript_unavailable"
 	reasonRefillNonTimestamp = "refill_nontimestamp"
 	reasonAdmissionUnread    = "admission_unread"
+	reasonMarkerUnread       = "marker_unread"   // whether the owner deleted the conversation is unknown
+	reasonDeletionUnread     = "deletion_unread" // whether part of the card was deleted is unknown
+	reasonPairingUnknown     = "pairing_unknown"
 	reasonUnsupported        = "unsupported_shape"
 	reasonWireInvalid        = "wire_invalid"
 	reasonVisibleRaises      = "visible_raises"
@@ -119,6 +126,14 @@ func classify(err error) error {
 		return err
 	case errors.Is(err, pagefill.ErrUnsupported):
 		return refusal{reasonUnsupported, conversations.ErrUnsupported}
+	case errors.Is(err, context.Canceled):
+		return err // The client left; its unfinished marker read is not a refusal.
+	case errors.Is(err, readmodel.ErrMarkerUnread):
+		return refuse(reasonMarkerUnread)
+	case errors.Is(err, disclosure.ErrUnread):
+		return refuse(reasonDeletionUnread)
+	case errors.Is(err, disclosure.ErrPairingUnknown):
+		return refuse(reasonPairingUnknown)
 	case errors.Is(err, readmodel.ErrUnprovable):
 		return refuse(reasonUnprovable)
 	case errors.Is(err, convwire.ErrUnproven):
@@ -207,7 +222,7 @@ func (s *Store) listPage(ctx context.Context, call apix.Call, f conversations.Fi
 				return err
 			}
 		}
-		if result, mode, err = s.fill(ctx, tx, req, mode, &b, &loader); err != nil {
+		if result, mode, err = s.fillUnmarked(ctx, tx, req, mode, &b, &loader); err != nil {
 			return err
 		}
 		filled = true
@@ -308,13 +323,15 @@ func listPage(result readmodel.PageResult, body json.RawMessage, mode readmodel.
 // fill is get_conversations_without_photos (legacy) or get_home_hybrid_conversations (indexed)
 // over one read snapshot, each row prepared as prepare_conversation_for_read does. It returns
 // the mode that served: an indexed cursor no scope accepts restarts legacy at page one, as
-// Python's HomeCursorInvalid does.
-func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmodel.ListRequest, mode readmodel.HomeMode, b *readmodel.Budget, loader *bool) (readmodel.PageResult, readmodel.HomeMode, error) {
+// Python's HomeCursorInvalid does. It hides the rows hide knows to be deleted and adds each
+// row it prepares to hide, unchecked.
+func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmodel.ListRequest, mode readmodel.HomeMode, hide *hidden, b *readmodel.Budget, loader *bool) (readmodel.PageResult, readmodel.HomeMode, error) {
 	l, owner, now := s.list, req.Owner, req.Now
 	src := convstore.New(tx, owner, b)
 	if l.source != nil {
 		src = l.source(src)
 	}
+	src = hiddenSource{src, hide}
 	facts := rowfacts.New(tx, owner, s.codec, l.clk, l.cfg.Zones, b)
 	facts.SuggestableVoices = voicefacts.New(tx, owner, s.codec, l.clk, b)
 	reveal := func(raw any, compressed bool) (any, error) {
@@ -337,6 +354,7 @@ func (s *Store) fill(ctx context.Context, tx docstore.TenantReadTx, req readmode
 		scout = pagefill.Scout(capture, hideHome)
 	}
 	prepare := func(st readmodel.Stored) (readmodel.Row, bool, error) {
+		hide.marked.add(st)
 		var spent error
 		t := storedcodec.Transcript(s.codec, owner, st.Fields, s.parts(ctx, tx, st.ID, b, &spent))
 		if spent != nil {

@@ -582,7 +582,7 @@ def _stream_audio_response(
     headers = {
         "Content-Disposition": f"attachment; filename={filename}",
         "Accept-Ranges": "bytes",
-        "Cache-Control": "public, max-age=3600",
+        "Cache-Control": "private, no-store",
     }
 
     start, stop = 0, file_size
@@ -623,7 +623,7 @@ def _stream_audio_response(
 
 def original_audio_response(pcm: bytes, request: Request, audio_format: str) -> Response:
     wav = audio_format == 'wav'
-    response = _stream_audio_response(
+    return _stream_audio_response(
         pcm_to_wav(pcm) if wav else pcm,
         'audio/wav' if wav else 'application/octet-stream',
         audio_format,
@@ -631,8 +631,6 @@ def original_audio_response(pcm: bytes, request: Request, audio_format: str) -> 
         'original',
         request.headers.get('range'),
     )
-    response.headers['Cache-Control'] = 'private, no-store'
-    return response
 
 
 SIGNED_AUDIO_HOST = 'storage.googleapis.com'
@@ -763,7 +761,8 @@ def build_conversation_playback_artifact(
     wall_offset relative to started_at_ts (TranscriptSegment.start basis).
 
     Audio-timeline v2 parts are one contiguous run by construction — grouping
-    splits at any real gap or overlap larger than 1 ms — so one span per part
+    splits at any real gap or overlap larger than 1 ms, or 1 s in a long list
+    (``join_near_groups``), which the merge fills or trims — so one span per part
     stays truthful; wall_offset and len keep the same projected chunk wall key
     the released clients' strict seek already uses.
 

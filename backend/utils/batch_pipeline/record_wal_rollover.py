@@ -19,6 +19,8 @@ from config.record_wal_duplicate import (
     SOURCE_FIELD,
     has_duplicate_custody,
 )
+from database import privacy_check_metrics
+from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from database import record_wal_duplicate as ledger, record_wal_handoff as receipts
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key, read_batch_owner_snapshot
@@ -118,6 +120,34 @@ def _producer_closed(row, origin, session):
     )
 
 
+def lifecycle_blocked(row) -> bool:
+    """Merge, deletion, retention or lock state under which a record may not release an upload's phone copy."""
+    return (
+        RETAINED_AT in row
+        or receipts.original_blocked(row)
+        or has_duplicate_custody(row)
+        or any(
+            row.get(k)
+            for k in (
+                'deleted',
+                'discarded',
+                'smart_merge',
+                'is_locked',
+                'deferred',
+                'uses_custom_stt',
+                'record_audio_removal_pending',
+                'v3_audio_purge_pending',
+                'v3_audio_purge_intakes',
+                'sync_merged_into',
+                'sync_merged_from',
+                'merge_job_id',
+                'v3_claims_transferred_to',
+                MERGE_PLAN_FIELD,
+            )
+        )
+    )
+
+
 def _closed(row, cid, source, device, origin, session):
     try:
         require_record_audio_barrier(row)
@@ -141,35 +171,31 @@ def _closed(row, cid, source, device, origin, session):
         and isinstance(row.get('finished_at'), datetime)
         and row.get('record_audio_closed') is True
         and row['finished_at'].tzinfo is not None
-        and RETAINED_AT not in row
-        and not receipts.original_blocked(row)
-        and not has_duplicate_custody(row)
-        and not any(
-            row.get(k)
-            for k in (
-                'deleted',
-                'discarded',
-                'smart_merge',
-                'is_locked',
-                'deferred',
-                'uses_custom_stt',
-                'record_audio_partial',
-                'record_upload_failed',
-                'record_audio_removal_pending',
-                'v3_audio_purge_pending',
-                'v3_audio_purge_intakes',
-                'record_wal_handoff_present',
-                'sync_merged_into',
-                'sync_merged_from',
-                'merge_job_id',
-                'v3_claims_transferred_to',
-                MERGE_PLAN_FIELD,
-            )
-        )
+        and not lifecycle_blocked(row)
+        and not any(row.get(k) for k in ('record_audio_partial', 'record_upload_failed', 'record_wal_handoff_present'))
     )
 
 
-def _snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned=None):
+def _owner_allows(view, uid, owner, unsigned):
+    pin = read_pin(owner)
+    if unsigned is None or unsigned.moved_pin is None:
+        return pin.engine == 'python' and EXTERNAL_PIN not in owner
+    if owner.get(EXTERNAL_PIN) is not True or not unsigned.matches_moved_owner(uid, pin):
+        return False
+    # Account and conversation authority is always read live. Refusal markers
+    # are additional vetoes only. The completed Python ledger, intake and every
+    # committed unit below must independently agree on the recording.
+    ref = view.client.collection(PRIVACY_COLLECTION).document(privacy_owner_key(uid))
+    privacy = (
+        privacy_check_metrics.read_snapshot(
+            'batch', ref, transaction=view.transaction, read_budget=view.read_budget
+        ).to_dict()
+        or {}
+    )
+    return not any(privacy.get(k) for k in ('go_deleting', 'go_user_refused', 'go_deletion_refused'))
+
+
+def read_rollover_snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned=None):
     # Use a live privacy walk exporting both complete rows, never the HTTP projection or owner memo.
     authority = {}
     generation = read_batch_owner_snapshot(
@@ -190,8 +216,7 @@ def _snapshot(view, uid, cid, source, device, content_id, origin, first, files, 
         or requires_python_byok(user)
         or owner.get('owner_id', uid) != uid
         or 'batch_engine' not in owner
-        or read_pin(owner).engine != 'python'
-        or EXTERNAL_PIN in owner
+        or not _owner_allows(view, uid, owner, unsigned)
         or 'go_batch_handback_cursor' in owner
     ):
         return None
@@ -209,6 +234,11 @@ def _snapshot(view, uid, cid, source, device, content_id, origin, first, files, 
     ):
         return None
     record, _ = record_identity(uid, cid)
+    if unsigned is not None and unsigned.moved_pin is not None:
+        # Both sides of the rollover must be free of a Go recording fence.
+        first_record, _ = record_identity(uid, first)
+        if not receipts.python_owns_recording(view, uid, first_record, content_id):
+            return None
     job = 'bp_' + record
     canonical = view.get('content', f'{uid}/{record}')
     intake = view.get('intakes', job)
@@ -452,7 +482,7 @@ async def completed(
                     return packets.PacketDiff('unsupported'), None
 
         def snapshot(view):
-            return _snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned)
+            return read_rollover_snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned)
 
         before = store.run_read_only(snapshot, deadline=budget.deadline)
         if not before:

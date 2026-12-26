@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TranscriptSegment } from '@/components/recording/RecordingContext';
 import type { ClientMessage } from '@/types/conversation';
 import { createGeminiLiveSession, reportGeminiLiveUsage } from '@/lib/api';
+import { cacheSession } from '@/lib/cache';
 import { GeminiLiveClient } from '@/lib/geminiLive';
 
 export type GeminiLiveState = 'idle' | 'connecting' | 'listening' | 'paused';
@@ -33,10 +34,17 @@ export function useGeminiLive({
     return () => window.clearInterval(interval);
   }, [state]);
 
-  useEffect(() => () => clientRef.current?.stop(), []);
+  useEffect(
+    () => () => {
+      clientRef.current?.stop();
+      clientRef.current = null;
+    },
+    [],
+  );
 
   const start = useCallback(async () => {
     if (clientRef.current) return;
+    const isCurrentSession = cacheSession();
     setError(null);
     setDuration(0);
     setLevel(0);
@@ -64,11 +72,13 @@ export function useGeminiLive({
           setAiText(ai);
         },
         onExchange: (human, ai) => {
+          if (!isCurrentSession()) return;
           void exchangeRef
             .current(human, ai)
             .catch(() => setError('Live conversation was not saved to chat history'));
         },
         onUsage: (report) => {
+          if (!isCurrentSession()) return;
           void reportGeminiLiveUsage(report).catch(() =>
             setError('Gemini Live usage could not be recorded'),
           );
@@ -88,7 +98,7 @@ export function useGeminiLive({
     clientRef.current = client;
     try {
       const session = await createGeminiLiveSession();
-      if (clientRef.current !== client) return;
+      if (clientRef.current !== client || !isCurrentSession()) return;
       client.connect(session.token);
     } catch (caught) {
       clientRef.current = null;

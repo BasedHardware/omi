@@ -3,6 +3,7 @@
 require 'minitest/autorun'
 require 'open3'
 require 'tmpdir'
+require 'json'
 
 # Apple's accessory picker and a live CBCentralManager (omi#27486): when the central must step
 # aside for the sheet, when it must stay, and which of iOS's two 550 refusals an error is.
@@ -11,6 +12,32 @@ class OmiAccessoryPickerPolicyTest < Minitest::Test
   POLICY_SOURCE = File.join(IOS_ROOT, 'Runner', 'Ble', 'OmiBlePairingPolicy.swift')
   MANAGER_SOURCE = File.join(IOS_ROOT, 'Runner', 'Ble', 'OmiBleManager.swift')
   PLUGIN_SOURCE = File.join(IOS_ROOT, 'Runner', 'Ble', 'OmiAccessorySetupPlugin.swift')
+
+  # A strong dependency kills the process in dyld before any Swift availability checks can run.
+  def test_only_the_runners_link_accessory_setup_kit_and_only_weakly
+    project = File.join(IOS_ROOT, 'Runner.xcodeproj', 'project.pbxproj')
+    json, err, status = Open3.capture3('plutil', '-convert', 'json', '-o', '-', project)
+    assert status.success?, err
+    objects = JSON.parse(json).fetch('objects')
+    linked = []
+    objects.each_value do |target|
+      next unless target['isa'] == 'PBXNativeTarget'
+
+      target.fetch('buildPhases').each do |phase_id|
+        phase = objects.fetch(phase_id)
+        next unless phase['isa'] == 'PBXFrameworksBuildPhase'
+
+        phase.fetch('files').each do |file_id|
+          file = objects.fetch(file_id)
+          next unless objects.dig(file['fileRef'], 'path') == 'System/Library/Frameworks/AccessorySetupKit.framework'
+
+          assert_includes file.dig('settings', 'ATTRIBUTES'), 'Weak'
+          linked << target.fetch('name')
+        end
+      end
+    end
+    assert_equal %w[Runner RunnerRayBanDat], linked.sort
+  end
 
   def test_policy
     Dir.mktmpdir('omi-accessory-picker-policy') do |directory|

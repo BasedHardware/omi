@@ -11,8 +11,10 @@ Map<String, Object?> _snapshot({bool charging = false, String? thermal = 'seriou
     };
 
 class _Harness {
-  _Harness() {
+  /// The thermal rule alone, as with the locked schedule's kill switch on.
+  _Harness({bool paceUnplugged = false}) {
     pacing = BacklogPacing(
+      paceUnplugged: () => paceUnplugged,
       readBattery: () async {
         reads++;
         final error = readError;
@@ -53,7 +55,111 @@ void main() {
     });
   });
 
-  group('when pacing applies', () {
+  group('an unplugged phone in the background', () {
+    test('paces while cool, with no thermal reading, and past the two-hour release', () async {
+      for (final thermal in ['nominal', null, 'serious']) {
+        final h = _Harness(paceUnplugged: true)..snapshot = _snapshot(thermal: thermal);
+        expect(await h.background(), isTrue, reason: '$thermal');
+        h.advance(BacklogPacing.maxDeferral * 4);
+        expect(await h.background(), isTrue, reason: '$thermal: no release without a charger');
+        expect(h.pacing.active, isTrue);
+      }
+    });
+
+    test('drains on foreground, on charging and when storage may refuse audio', () async {
+      final h = _Harness(paceUnplugged: true)..snapshot = _snapshot(thermal: 'nominal');
+      expect(await h.background(), isTrue);
+      expect(await h.pacing.shouldPace(foreground: true, retentionRisk: false), isFalse);
+      expect(await h.background(retentionRisk: true), isFalse);
+      h
+        ..snapshot = _snapshot(charging: true, thermal: 'critical', saver: true)
+        ..advance(BacklogPacing.readInterval);
+      expect(await h.background(), isFalse);
+      expect(h.pacing.active, isFalse);
+    });
+
+    test('a failed read keeps the last known charging state; a phone never read is not paced', () async {
+      final unknown = _Harness(paceUnplugged: true)..readError = PlatformException(code: 'battery_unavailable');
+      expect(await unknown.background(), isFalse);
+
+      final h = _Harness(paceUnplugged: true)..snapshot = _snapshot(thermal: 'nominal');
+      expect(await h.background(), isTrue);
+      h
+        ..snapshot = null
+        ..advance(BacklogPacing.readInterval);
+      expect(await h.background(), isTrue, reason: 'last known: unplugged');
+      h
+        ..snapshot = _snapshot(charging: true)
+        ..advance(BacklogPacing.readInterval);
+      expect(await h.background(), isFalse);
+      h
+        ..readError = PlatformException(code: 'battery_unavailable')
+        ..advance(BacklogPacing.readInterval);
+      expect(await h.background(), isFalse, reason: 'last known: charging');
+    });
+  });
+
+  group('charging events', () {
+    Future<void> send(String method, Object? arguments) =>
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage('com.omi/phone_battery',
+            const StandardMethodCodec().encodeMethodCall(MethodCall(method, arguments)), (_) {});
+
+    test('a plug-in event ends pacing at once, inside the read interval, and reports the start', () async {
+      final h = _Harness(paceUnplugged: true)..snapshot = _snapshot(thermal: 'nominal');
+      var started = 0;
+      h.pacing
+        ..onChargingStarted = (() => started++)
+        ..listen();
+      expect(await h.background(), isTrue);
+      expect(h.pacing.charging, isFalse);
+
+      await send('onBatteryStateChanged', {'battery_charging': true, 'battery_level': 41});
+      expect(started, 1);
+      expect(h.pacing.charging, isTrue);
+      expect(await h.background(), isFalse);
+      expect(h.reads, 1, reason: 'the event, not another read');
+
+      await send('onBatteryStateChanged', {'battery_charging': false, 'battery_level': 41});
+      expect(started, 1);
+      expect(await h.background(), isTrue, reason: 'unplugged again');
+    });
+
+    test('a plug-in event counts even when the last read was stale or never happened', () async {
+      final h = _Harness(paceUnplugged: true)..snapshot = _snapshot(charging: true);
+      var started = 0;
+      h.pacing
+        ..onChargingStarted = (() => started++)
+        ..listen();
+      await send('onBatteryStateChanged', {'battery_charging': true, 'battery_level': 41});
+      expect(started, 1, reason: 'never read');
+      await h.background();
+      await send('onBatteryStateChanged', {'battery_charging': true, 'battery_level': 42});
+      expect(started, 2, reason: 'unplugged unseen since that read');
+    });
+
+    test('a read that first sees the charger reports the start too; other calls are ignored', () async {
+      final h = _Harness(paceUnplugged: true)..snapshot = _snapshot(thermal: 'nominal');
+      var started = 0;
+      h.pacing
+        ..onChargingStarted = (() => started++)
+        ..listen();
+      await h.background();
+      await send('read', {'battery_charging': true});
+      await send('onBatteryStateChanged', null);
+      await send('onBatteryStateChanged', {'battery_charging': 'yes'});
+      expect(started, 0);
+      h
+        ..snapshot = _snapshot(charging: true)
+        ..advance(BacklogPacing.readInterval);
+      await h.background();
+      expect(started, 1);
+      h.advance(BacklogPacing.readInterval);
+      await h.background();
+      expect(started, 1, reason: 'still charging');
+    });
+  });
+
+  group('when thermal pacing applies', () {
     test('serious thermal pressure, unplugged, in the background paces', () async {
       final h = _Harness();
       expect(await h.background(), isTrue);
@@ -96,7 +202,8 @@ void main() {
       expect(h.reads, 0);
     });
 
-    test('an unknown thermal state, a missing snapshot or a failed read never paces', () async {
+    test('without the unplugged rule, an unknown thermal state, a missing snapshot or a failed read never paces',
+        () async {
       final noThermal = _Harness()..snapshot = _snapshot(thermal: null, saver: true);
       expect(await noThermal.background(), isFalse);
       final missing = _Harness()..snapshot = null;
@@ -192,6 +299,20 @@ void main() {
       final results = await Future.wait([h.background(), h.background(), h.background()]);
       expect(results, [true, true, true]);
       expect(h.reads, 1);
+    });
+
+    test('a cached charging read re-reads inside 60 s so unplugging paces immediately', () async {
+      final h = _Harness(paceUnplugged: true)..snapshot = _snapshot(charging: true, thermal: 'nominal');
+      expect(await h.background(), isFalse);
+      expect(h.reads, 1);
+
+      // Unplugged 10 s later with no platform event: must re-read and pace immediately.
+      h
+        ..snapshot = _snapshot(charging: false, thermal: 'nominal')
+        ..advance(const Duration(seconds: 10));
+      expect(await h.background(), isTrue);
+      expect(h.reads, 2);
+      expect(h.pacing.charging, isFalse);
     });
 
     test('the production reader treats a missing plugin as no snapshot', () async {

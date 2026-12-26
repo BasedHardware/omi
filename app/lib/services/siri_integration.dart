@@ -657,6 +657,8 @@ class SiriIntegration extends SiriEventsApi {
 
   Future<void> _refreshOwnerWideConversations(String uid, int generation) async {
     final sourceEpoch = _nextEpoch();
+    // Allow the server's 24s read and 2s finish window to return Retry-After on either attempt.
+    const pageTimeout = Duration(seconds: 30);
     const limit = 100;
     const maxPages = 50;
     const maxEligible = 2000;
@@ -674,11 +676,11 @@ class SiriIntegration extends SiriEventsApi {
               statuses: const [ConversationStatus.completed],
               startDate: cutoff,
             );
-        result = await fetch().timeout(const Duration(seconds: 10));
+        result = await fetch().timeout(pageTimeout);
         if (result is ApiFailure<List<ServerConversation>> && result.problem.kind == ApiProblemKind.rateLimited) {
           await _delay(result.problem.retryAfter ?? const Duration(seconds: 2));
           if (_uid != uid || generation != _accountGeneration) return;
-          result = await fetch().timeout(const Duration(seconds: 10));
+          result = await fetch().timeout(pageTimeout);
         }
       } catch (error) {
         Logger.debug('Siri conversation traversal failed: $error');
@@ -1061,7 +1063,7 @@ class SiriIntegration extends SiriEventsApi {
             start: () async {
               if (provider.liveCaptureSource == null) {
                 if (device.isConnected) {
-                  await provider.streamDeviceRecording(device: device.capabilityNormalizedDevice);
+                  await provider.streamDeviceRecording(device: device.capabilityNormalizedDevice, userInitiated: true);
                 } else {
                   // The record button's own start. Where the button is hidden, the pill asks for a device.
                   if (!provider.canStartPhoneMic) {

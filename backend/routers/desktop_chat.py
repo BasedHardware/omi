@@ -32,6 +32,7 @@ from database import redis_db
 from database import users as users_db
 from utils.http_client import get_llm_gateway_semaphore
 from utils.byok import get_byok_key
+from utils.chat_screen_text import drop_screen_text_from_messages
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.llm.clients import anthropic_client, get_direct_anthropic_client
 from utils.llm.desktop_llm_stub import (
@@ -1795,6 +1796,7 @@ async def _chat_completions_unobserved(
 ) -> JSONResponse | StreamingResponse:
     if x_omi_chat_contract_version not in {None, '1'}:
         raise HTTPException(status_code=426, detail='Unsupported chat contract version')
+    drop_screen_text_from_messages(body.get('messages'))
     # The caller's ID is for correlation. Quota identifies a server execution.
     execution_id = str(uuid4())
     request_id = x_omi_request_id or execution_id

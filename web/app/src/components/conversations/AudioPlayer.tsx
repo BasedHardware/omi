@@ -29,6 +29,7 @@ export interface AudioPlayerRef {
   pause: () => void;
 }
 
+const UNAVAILABLE = 'Audio is no longer available for this conversation';
 const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
 function formatTime(seconds: number): string {
@@ -51,6 +52,8 @@ export const AudioPlayer = forwardRef<AudioPlayerRef, AudioPlayerProps>(
     const [audioUrl, setAudioUrl] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
+    const [retry, setRetry] = useState<{ conversationId: string; file: PlaybackFile }>();
+
     const spans = useRef<PlaybackFile['spans']>(undefined);
 
     // Load audio URL on mount
@@ -69,18 +72,24 @@ export const AudioPlayer = forwardRef<AudioPlayerRef, AudioPlayerProps>(
           setError(null);
 
           const firstFile = audioFiles[0];
+          const refreshing =
+            retry?.conversationId === conversationId && retry.file === firstFile;
+          setAudioUrl(null);
+          setIsPlaying(false);
+          setCurrentTime(0);
+          setDuration(0);
 
-          // Use signed URL if available (direct GCS access, no proxy needed)
-          // This avoids timeout issues with large audio files
-          if (firstFile.signed_url) {
-            spans.current = firstFile.spans;
-            setAudioUrl(firstFile.signed_url);
+          if (firstFile.status === 'unavailable') {
+            setError(UNAVAILABLE);
             setIsLoading(false);
             return;
           }
 
-          if (firstFile.status === 'unavailable') {
-            setError('Audio is no longer available for this conversation');
+          // Use signed URL if available (direct GCS access, no proxy needed)
+          // This avoids timeout issues with large audio files
+          if (firstFile.signed_url && !refreshing) {
+            spans.current = firstFile.spans;
+            setAudioUrl(firstFile.signed_url);
             setIsLoading(false);
             return;
           }
@@ -90,31 +99,46 @@ export const AudioPlayer = forwardRef<AudioPlayerRef, AudioPlayerProps>(
           // that used to time out on long conversations.
           const fileId = firstFile.id || '0';
           const deadline = Date.now() + 90_000;
+          let pending = false;
           while (Date.now() < deadline && !controller.signal.aborted) {
-            const { files, pollAfterMs } = await getConversationAudioUrlsWithPoll(
+            const { files, pollAfterMs, failed } = await getConversationAudioUrlsWithPoll(
               conversationId,
               controller.signal,
             );
             if (controller.signal.aborted) return;
-            const info = files.find((f) => f.id === fileId) ?? files[0];
+            // A merged recording can replace a part. A different part cannot.
+            const info =
+              files.find((f) => f.id === fileId) ??
+              (refreshing ? files.find((f) => f.id === 'conversation') : files[0]);
+            const noAudio = !failed && files.length === 0 && pollAfterMs === null;
+            if (info?.status === 'unavailable' || noAudio) {
+              setError(UNAVAILABLE);
+              setIsLoading(false);
+              return;
+            }
             if (info?.signed_url) {
               spans.current = info.spans;
               setAudioUrl(info.signed_url);
               setIsLoading(false);
               return;
             }
-            if (info?.status === 'unavailable') {
-              setError('Audio is no longer available for this conversation');
-              setIsLoading(false);
-              return;
-            }
+            // An empty list with a poll hint also means pending work.
+            pending =
+              info?.status === 'pending' || (files.length === 0 && pollAfterMs !== null);
+            // Only the first load keeps polling through a failed request.
+            if (!pending && (refreshing || !failed)) break;
             await new Promise((resolve) => setTimeout(resolve, pollAfterMs ?? 3000));
           }
           if (!controller.signal.aborted) {
-            setError('Audio is still processing — try again shortly');
+            setError(
+              pending
+                ? 'Audio is still processing — try again shortly'
+                : 'Failed to load audio',
+            );
             setIsLoading(false);
           }
         } catch (err) {
+          if (controller.signal.aborted) return;
           console.error('Failed to load audio:', err);
           setError('Failed to load audio');
           setIsLoading(false);
@@ -126,7 +150,7 @@ export const AudioPlayer = forwardRef<AudioPlayerRef, AudioPlayerProps>(
       return () => {
         controller.abort();
       };
-    }, [conversationId, audioFiles]);
+    }, [conversationId, audioFiles, retry]);
 
     // Expose methods via ref
     useImperativeHandle(ref, () => ({
@@ -161,9 +185,10 @@ export const AudioPlayer = forwardRef<AudioPlayerRef, AudioPlayerProps>(
 
     const handleLoadedMetadata = useCallback(() => {
       if (!audioRef.current) return;
+      audioRef.current.playbackRate = playbackSpeed;
       setDuration(audioRef.current.duration);
       setIsLoading(false);
-    }, []);
+    }, [playbackSpeed]);
 
     const handleSeek = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
       if (!audioRef.current) return;
@@ -215,6 +240,18 @@ export const AudioPlayer = forwardRef<AudioPlayerRef, AudioPlayerProps>(
         >
           <VolumeX className="h-5 w-5" />
           <span>{error}</span>
+          {error !== UNAVAILABLE && (
+            <button
+              type="button"
+              className="ml-auto min-h-11 shrink-0 px-2 font-medium text-text-primary hover:underline"
+              onClick={() => {
+                onTimeUpdate?.(undefined);
+                setRetry({ conversationId, file: audioFiles[0] });
+              }}
+            >
+              Retry
+            </button>
+          )}
         </div>
       );
     }
@@ -231,6 +268,7 @@ export const AudioPlayer = forwardRef<AudioPlayerRef, AudioPlayerProps>(
           <audio
             ref={audioRef}
             src={audioUrl}
+            muted={isMuted}
             onTimeUpdate={handleTimeUpdate}
             onLoadedMetadata={handleLoadedMetadata}
             onPlay={() => setIsPlaying(true)}

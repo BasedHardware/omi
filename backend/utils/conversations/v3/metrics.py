@@ -48,8 +48,24 @@ def safe_metric(fn: Callable[[], None]) -> None:
 
 RECONCILES = Counter('omi_conversations_v3_reconciles_total', 'Builder and processing outcomes', ['outcome'])
 BLOCKED = Counter(
-    'omi_conversations_v3_blocked_total', 'Deterministic reconcile conflicts parked behind owner backoff', ['reason']
+    'omi_conversations_v3_blocked_total',
+    'Deterministic reconcile conflicts parked behind owner backoff. An owner whose builder has committed nothing for '
+    'a day parks about once an hour, so one hour of over_a_day parks is about how many owners stand still',
+    ['reason', 'stopped'],
 )
+for _reason in (
+    'document_too_large',
+    'multiple_open_conversations',
+    'recording_decode_unavailable',
+    'request_too_large',
+    'target_deleted',
+    'target_exists',
+    'v3_derived_budget',
+    'v3_multipart_budget',
+    'v3_multipart_writer_disabled',
+    'v3_source_closure_budget',
+):
+    BLOCKED.labels(_reason, 'over_a_day')  # From zero: increase() misses the first count of a new series.
 SET_ASIDE = Counter(
     'omi_conversations_v3_set_aside_total',
     'Pending recordings a park set aside from seeding so the rest of the backlog is placed, by blocked reason; '
@@ -106,6 +122,12 @@ ADOPTED = Counter('omi_conversations_v3_adopted_total', 'Existing derived rows a
 QUARANTINED_PENDING = Counter(
     'omi_conversations_v3_quarantined_pending_total',
     'Stale pending recordings set aside at each sweep, including owners with other runnable work',
+)
+SWEEP_STEPS = Counter(
+    'omi_conversations_v3_sweep_steps_total',
+    'Recovery sweep phases: finished when a phase returned, failed per owner, row or phase that raised, '
+    'stopped when consecutive failed wakes ended a phase early',
+    ['phase', 'outcome'],
 )
 PENDING_AGE = Histogram(
     'omi_conversations_v3_pending_age_seconds', 'Pending recording age', buckets=(60, 300, 600, 1800, 3600, 86400)
@@ -757,10 +779,10 @@ def observe_word_floor(legacy_below: bool, script_aware_below: bool) -> None:
 
 AUDIO_PURGES = Counter(
     'omi_conversations_v3_audio_purges_total',
-    'Released-recording audio purge steps: custody invalidated, held, intake purge pending or failed, audio erased',
+    'Released-recording audio purge steps: custody invalidated, held, intakes or Go speech unfinished, audio erased',
     ['outcome'],
 )
-for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'erased'):
+for outcome in ('custody_invalidated', 'held', 'intakes_pending', 'intakes_failed', 'go_waiting', 'erased'):
     AUDIO_PURGES.labels(outcome)
 
 

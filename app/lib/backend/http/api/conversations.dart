@@ -21,6 +21,8 @@ import 'package:omi/backend/http/api/conversation_detail_intent.dart';
 import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/shared.dart';
+import 'package:omi/backend/http/streaming_error.dart';
+import 'package:omi/backend/schema/conversation_v3_wire.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
@@ -176,7 +178,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
     response = await send(request);
   }
   if (response == null) return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
-  Logger.debug('createConversationServer: ${response.body}');
+  Logger.debug('createConversationServer: ${response.statusCode}');
   if (response.statusCode == 200) {
     if (endAcceptedWithNoConversationYet(response)) {
       Logger.debug('processInProgressConversation: End stored; its conversation has not landed yet');
@@ -441,7 +443,13 @@ Future<ReprocessResult> reProcessConversationServer(
     if (response == null) return const ReprocessFailed();
   }
   Logger.debug('reProcessConversationServer: ${response.statusCode}');
-  final result = reprocessResultFromResponse(response, requireSpeakerReceipt: requireSpeakerReceipt);
+  return _recordReprocessWait(
+    conversationId,
+    reprocessResultFromResponse(response, requireSpeakerReceipt: requireSpeakerReceipt),
+  );
+}
+
+ReprocessResult _recordReprocessWait(String conversationId, ReprocessResult result) {
   // Only the 409 has no copy to carry the answer; a returned copy speaks for itself.
   if (result is ReprocessTranscriptionPending && result.conversation == null) {
     TranscriptionPendingConversations.mark(conversationId);
@@ -462,6 +470,90 @@ Future<http.Response?> _sendReprocess(String url) => makeApiCall(
       retries: 0,
     );
 
+/// The streamed reprocess: `POST /v1/conversations/{id}/reprocess/stream`, the same request as
+/// [reProcessConversationServer] with progress. Every stage, title and text event goes to [onEvent];
+/// the answer is the blocking call's own [ReprocessResult].
+///
+/// Null only when the server has no such route ([reprocessStreamRouteMissing]), so the caller may
+/// send the blocking request. Any other end may have reached the summary pipeline, and running it
+/// twice is never safe, so it is a result. A stream sends its headers before the pipeline runs, so
+/// it cannot carry the speaker receipt: a request that requires one uses the blocking call.
+Future<ReprocessResult?> streamReprocessConversation(
+  String conversationId, {
+  String? appId,
+  bool forceOmi = false,
+  required void Function(SummaryStreamEvent event) onEvent,
+  ApiStreamingSeams? seams,
+  @visibleForTesting Future<void> Function(Duration)? waitBeforeRetry,
+}) async {
+  final route = '${Env.apiBaseUrl}v1/conversations/$conversationId/reprocess/stream';
+  final url = '$route${reprocessQuery(appId: appId, forceOmi: forceOmi)}';
+  var attempt = await _streamReprocessOnce(url, onEvent, seams);
+  var refusal = attempt.refusal;
+  if (refusal != null && !attempt.started && reprocessStreamRouteMissing(refusal)) return null;
+  if (refusal != null && isRetryableConversationProcessingResponse(refusal)) {
+    final delay = reprocessRetryDelay(refusal, DateTime.now);
+    await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(delay);
+    attempt = await _streamReprocessOnce(url, onEvent, seams);
+    refusal = attempt.refusal;
+  }
+  return _recordReprocessWait(
+    conversationId,
+    refusal != null ? reprocessResultFromResponse(refusal) : attempt.result ?? const ReprocessFailed(),
+  );
+}
+
+/// One streamed attempt. [refusal] is the server's error, whether it came as the HTTP answer or as
+/// the stream's `error:` frame; [started] says the stream had opened.
+Future<({ReprocessResult? result, http.Response? refusal, bool started})> _streamReprocessOnce(
+  String url,
+  void Function(SummaryStreamEvent event) onEvent,
+  ApiStreamingSeams? seams,
+) async {
+  http.Response? refusal;
+  try {
+    await for (final frame in makeStreamingApiCall(
+      url: url,
+      seams: seams,
+      onErrorResponse: (response) => refusal = response,
+    )) {
+      if (refusal != null) break;
+      switch (parseReprocessFrame(frame)) {
+        case null:
+          break;
+        case ReprocessStreamDone(:final conversation):
+          return (result: _reprocessResultFromConversation(conversation), refusal: null, started: true);
+        case SummaryInProgress():
+          return (result: const ReprocessBusy(), refusal: null, started: true);
+        case SummaryFailed(:final statusCode?, :final body?):
+          final response = http.Response.bytes(
+            utf8.encode(body),
+            statusCode,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+          return (result: null, refusal: response, started: true);
+        case SummaryFailed() || SummaryDone():
+          return (result: const ReprocessFailed(), refusal: null, started: true);
+        case final SummaryStreamEvent event:
+          onEvent(event);
+      }
+    }
+  } on ChatStreamException catch (e) {
+    Logger.debug('streamReprocessConversation: ${e.kind.name} ${e.statusCode}');
+  }
+  return (result: null, refusal: refusal, started: refusal == null);
+}
+
+/// Whether [response] says the server predates the streamed reprocess: 405, or the router's own 404
+/// (`{"detail":"Not Found"}` or no body). A 404 for the conversation or the app names it.
+@visibleForTesting
+bool reprocessStreamRouteMissing(http.Response response) {
+  if (response.statusCode == 405) return true;
+  if (response.statusCode != 404) return false;
+  final body = response.body.trim();
+  return body.isEmpty || body.replaceAll(RegExp(r'\s'), '') == '{"detail":"NotFound"}';
+}
+
 /// Maps a reprocess response to its [ReprocessResult].
 @visibleForTesting
 ReprocessResult reprocessResultFromResponse(
@@ -478,16 +570,16 @@ ReprocessResult reprocessResultFromResponse(
         Logger.debug('reProcessConversationServer decode failed: ${e.runtimeType}');
         return const ReprocessFailed(statusCode: 200);
       }
-      // Audio still inside its transcription window: the server ran nothing and answered with the
-      // row's waiting state. No summary path ran, so the speaker receipt does not apply.
-      if (conversation.homeStep == 'transcribing') return ReprocessTranscriptionPending(conversation);
+      final result = _reprocessResultFromConversation(conversation);
+      // No summary path ran, so the speaker receipt does not apply.
+      if (result is ReprocessTranscriptionPending) return result;
       // A pre-fix backend can return 200 with a summary made from stale speaker
       // labels. Keep the detail page's retry action until the receipt-aware
       // processor explicitly acknowledges its summary path.
       if (requireSpeakerReceipt && !hasSpeakerReceiptSummaryCapability(response.headers)) {
         return const ReprocessFailed(statusCode: 200);
       }
-      return ReprocessSuccess(conversation);
+      return result;
     case 409:
       // 409 is busy only with the structured `conversation_processing_in_progress` detail. The same
       // route answers 409 with a string detail when the selected app is disabled or not enabled:
@@ -515,6 +607,13 @@ ReprocessResult reprocessResultFromResponse(
       return ReprocessFailed(statusCode: response.statusCode);
   }
 }
+
+/// A returned conversation still in its transcription window means the server ran nothing and
+/// answered with the row's waiting state.
+ReprocessResult _reprocessResultFromConversation(ServerConversation conversation) =>
+    conversation.homeStep == 'transcribing'
+        ? ReprocessTranscriptionPending(conversation)
+        : ReprocessSuccess(conversation);
 
 /// The typed detail object of an error response, if present.
 ({String? code, String? message})? _errorDetail(String body) {
@@ -598,7 +697,7 @@ Future<CalendarEventLink?> linkCalendarEvent(String conversationId, String event
       wire.GeneratedCalendarEventLink.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
     );
   }
-  debugPrint('linkCalendarEvent error: ${response.statusCode} - ${response.body}');
+  debugPrint('linkCalendarEvent error: ${response.statusCode}');
   return null;
 }
 
@@ -622,7 +721,7 @@ Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
     debugPrint('autoLinkCalendarEvent: No overlapping calendar event found');
     return null;
   }
-  debugPrint('autoLinkCalendarEvent error: ${response.statusCode} - ${response.body}');
+  debugPrint('autoLinkCalendarEvent error: ${response.statusCode}');
   return null;
 }
 
@@ -666,7 +765,7 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
     }
     return events;
   }
-  debugPrint('listGoogleCalendarEvents error: ${response.statusCode} - ${response.body}');
+  debugPrint('listGoogleCalendarEvents error: ${response.statusCode}');
   return [];
 }
 
@@ -951,15 +1050,22 @@ Future<bool> updateConversationTitle(String conversationId, String title) async 
   return response.statusCode == 200;
 }
 
-Future<bool> updateConversationSegmentText(String conversationId, String segmentId, String text) async {
+/// [historyFull]: the server refused the edit because the transcript has reached its edit limit.
+enum SegmentTextEditResult { saved, historyFull, failed }
+
+Future<SegmentTextEditResult> updateConversationSegmentText(
+    String conversationId, String segmentId, String text) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/segments/text',
     headers: {'Content-Type': 'application/json'},
     method: 'PATCH',
     body: jsonEncode({'segment_id': segmentId, 'text': text}),
   );
-  if (response == null) return false;
-  return response.statusCode == 200;
+  if (response?.statusCode == 200) return SegmentTextEditResult.saved;
+  if (response?.statusCode == 409 && response!.body.contains('"Transcript correction history is full"')) {
+    return SegmentTextEditResult.historyFull;
+  }
+  return SegmentTextEditResult.failed;
 }
 
 Future<bool> updateConversationSummary(String conversationId, String? appId, String content) async {
@@ -1023,7 +1129,7 @@ Future<TranscriptsResponse> getConversationTranscripts(String conversationId) as
     body: '',
   );
   if (response == null) return TranscriptsResponse();
-  Logger.debug('getConversationTranscripts: ${response.body}');
+  Logger.debug('getConversationTranscripts: ${response.statusCode}');
   if (response.statusCode == 200) {
     return TranscriptsResponse.fromGeneratedWireJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
@@ -1171,7 +1277,8 @@ class UploadFilesResult {
 }
 
 /// Unclassified 429s default to edge throttling. Fair-use and capacity require distinct explicit codes.
-enum SyncRateLimitKind { fairUse, backendCapacity, edgeThrottle }
+/// [planRefused]: this plan has no cloud transcription, so only a plan change or a phone that can transcribe helps.
+enum SyncRateLimitKind { fairUse, backendCapacity, edgeThrottle, planRefused }
 
 @visibleForTesting
 bool shouldRequestSyncCaptureManifest(String? conversationId, bool claimLiveCapture) =>
@@ -1447,8 +1554,17 @@ SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response
   return response;
 }
 
-/// Only the application reason header classifies a sync 429.
+/// The server took no audio: a free plan without cloud transcription, on a phone that did not offer to
+/// keep the recording itself (`X-Omi-Phone-First`).
+bool isCloudAdmissionRefusedResponse(http.Response response) {
+  if (response.statusCode != 429) return false;
+  final refusal = decodeSyncUploadRefusal(response);
+  return refusal is ApiSuccess<SyncUploadRefusalBody> && refusal.data.code == 'cloud_admission_refused';
+}
+
+/// The application reason header classifies a sync 429; a plan refusal names itself in the body.
 SyncRateLimitKind syncRateLimitKindForResponse(http.Response response) {
+  if (isCloudAdmissionRefusedResponse(response)) return SyncRateLimitKind.planRefused;
   final reason = syncRateLimitReasonCode(response);
   if (reason == 'fair_use') return SyncRateLimitKind.fairUse;
   if (reason == 'backfill_capacity' || reason == 'backfill_paced' || reason == 'dispatch_hold') {

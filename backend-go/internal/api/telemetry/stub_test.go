@@ -50,6 +50,8 @@ type recorder struct {
 	allowSeen  bool
 	one        rules.Announcement
 	fieldsSeen map[string]any
+	listKind   string
+	listActive bool
 	rule       NoticeRule
 	ruleErr    error
 }
@@ -151,9 +153,20 @@ func (r *recorder) Dismiss(_ context.Context, _ apix.Call, _ string, _, allowMis
 	return r.found || allowMissing, r.err
 }
 
-func (r *recorder) List(context.Context, apix.Call, string, bool) ([]rules.Announcement, error) {
+func (r *recorder) List(_ context.Context, _ apix.Call, kind string, activeOnly bool) ([]rules.Announcement, error) {
 	r.note("AnnouncementAdmin.List")
-	return r.active, r.err
+	r.listKind, r.listActive = kind, activeOnly
+	var out []rules.Announcement
+	for _, a := range r.active {
+		if kind != "" && a.Type != kind {
+			continue
+		}
+		if activeOnly && !a.Active {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, r.err
 }
 
 func (r *recorder) Get(context.Context, apix.Call, string) (rules.Announcement, bool, error) {

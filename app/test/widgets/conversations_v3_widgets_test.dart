@@ -393,7 +393,7 @@ void main() {
       await tester.pump();
       expect(opens, 1);
       expect(action, findsNothing);
-      expect(find.text('Writing your summary…'), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
       events.add(const SummarySection('## Launch\n- We confirmed Thursday.'));
       await tester.pump();
       expect(find.textContaining('We confirmed Thursday.'), findsOneWidget);
@@ -401,7 +401,7 @@ void main() {
       await tester.pump();
       expect(find.textContaining('We confirmed Thursday.'), findsOneWidget);
       expect(find.textContaining('Summary through'), findsOneWidget);
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       expect(action, findsNothing);
       await show(2);
       await tester.pump();
@@ -653,7 +653,7 @@ void main() {
       })));
       await tester.pump();
       expect(find.text('Summary when this conversation ends'), findsOneWidget);
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       expect(find.text('Something went wrong'), findsNothing);
       expect(opens, 0, reason: 'a conversation still going has no summary to write');
 
@@ -674,7 +674,7 @@ void main() {
       rebuild(() => conversation = _conversation(state: ConversationTileState.writing));
       await tester.pump();
       expect(opens, 1);
-      expect(find.text('Writing your summary…'), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
       unawaited(events.close());
     });
 
@@ -693,7 +693,7 @@ void main() {
         onActiveChanged: active.add,
       )));
       await tester.pump();
-      expect(find.text('Writing your summary…'), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
       expect(find.byKey(const Key('live_summary_skeleton')), findsOneWidget);
       expect(active, [true]);
 
@@ -701,13 +701,13 @@ void main() {
       await tester.pump();
       expect(find.byKey(const Key('live_summary_skeleton')), findsNothing);
       expect(find.textContaining('Ship on Thursday'), findsOneWidget);
-      expect(find.text('Writing your summary…'), findsOneWidget, reason: 'the pen stays until it is stored');
+      expect(find.text('Writing summary…'), findsOneWidget, reason: 'the status stays until it is stored');
 
       events.add(SummaryDone(Structured('Planning', 'We planned.'), DateTime.utc(2026, 11, 16, 9, 30)));
       await tester.pump();
       await tester.pump();
       expect(refreshes, 1);
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       expect(active, [true, false]);
       unawaited(events.close());
     });
@@ -735,12 +735,12 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pump(const Duration(seconds: 2));
       expect(refreshes, 2);
-      expect(find.text('Writing your summary…'), findsOneWidget);
+      expect(find.text('Writing summary…'), findsOneWidget);
 
       rebuild(
           () => conversation = _conversation(state: ConversationTileState.done, covers: DateTime.utc(2026, 11, 16)));
       await tester.pump();
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       await tester.pump(const Duration(seconds: 4));
       expect(refreshes, 2, reason: 'polling stopped');
     });
@@ -763,7 +763,7 @@ void main() {
         await tester.pump(const Duration(seconds: 2));
       }
       expect(refreshes, 2, reason: 'a 5 s window at 2 s holds two reads');
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       expect(find.byKey(const Key('live_summary_failed')), findsOneWidget,
           reason: 'nothing landed and nothing is stored: offer to try again');
     });
@@ -779,7 +779,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.textContaining('launch for Thursday'), findsOneWidget);
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
     });
 
     testWidgets('a failure with no stored summary offers to try again', (tester) async {
@@ -818,7 +818,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.byKey(const Key('live_summary_failed')), findsNothing);
-      expect(find.text('Writing your summary…'), findsNothing);
+      expect(find.text('Writing summary…'), findsNothing);
       expect(active, [true, false]);
     });
   });

@@ -697,6 +697,38 @@ void main() {
     expect(memoryCursors, [null, 'second']);
   });
 
+  testWidgets('Siri retries the same conversation page after a late 429 and accepts a slow retry', (tester) async {
+    final host = _SnapshotHost();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    host.conversations['stale'] =
+        SiriConversation(id: 'stale', title: 'Old', summary: 'Private', startedAtMs: now, updatedAtMs: now);
+    final requests = <(int, int)>[];
+    final siri = SiriIntegration.forTest(host, 'siri-fetch-owner',
+        conversationPageFetcher: ({required limit, required offset, required startDate}) async {
+          requests.add((limit, offset));
+          await Future<void>.delayed(const Duration(seconds: 27));
+          return requests.length == 1
+              ? const ApiFailure<List<ServerConversation>>(
+                  ApiProblem(ApiProblemKind.rateLimited, statusCode: 429, retryAfter: Duration(seconds: 3)))
+              : const ApiSuccess<List<ServerConversation>>([]);
+        },
+        taskPageFetcher: ({required limit, required offset, required completed}) async =>
+            const ApiSuccess(ActionItemsResponse(actionItems: [], hasMore: false)),
+        memoryPageFetcher: ({required limit, required offset, cursor}) async => const GetMemoriesResult([], true));
+
+    final refresh = siri.refreshOwnerWideIndex();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 27));
+    await tester.pump(const Duration(seconds: 2));
+    expect(requests, [(100, 0)]);
+    expect(host.conversations, contains('stale'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(requests, [(100, 0), (100, 0)]);
+    await tester.pump(const Duration(seconds: 27));
+    await refresh;
+    expect(host.conversations, isEmpty);
+  });
+
   test('owner-wide conversation refresh backs off on 429 and never prunes an incomplete window', () async {
     final host = _SnapshotHost();
     final now = DateTime.now().millisecondsSinceEpoch;

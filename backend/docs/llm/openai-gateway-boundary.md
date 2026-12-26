@@ -1,12 +1,16 @@
-# Backend OpenAI gateway boundary
+# Backend vendor gateway boundary
 
-New production OpenAI traffic goes through `llm_gateway`. The
-`openai-gateway-boundary` check runs in local preflight and PR CI for backend
-Python and Go changes. It scans SDK access and explicit provider URLs, including
-REST and WebSocket endpoints. Existing exceptions are pinned by file, function
-or class, signal, and count. Remove the corresponding allowance when a site
-moves to the gateway. The check inspects source. Runtime egress based on a
-dynamic endpoint still requires credential and deployment verification.
+Route new paid OpenAI, Anthropic, Gemini pay-as-you-go, Soniox, Modulate,
+Deepgram and Pinecone requests through `llm_gateway`. The
+`openai-gateway-boundary` manifest check compares Python and Go SDK calls,
+literal vendor endpoints and credential references with the merge base.
+It also checks backend deploy manifests for new vendor key bindings. Existing
+callers cannot transfer their allowance to another file or function. OpenAI
+retains its explicit exceptions below. Remove those entries as callers migrate.
+
+The check runs before merge. Gateway spend alerts never drop requests.
+Dynamic imports, computed endpoints and credentials injected outside the repo
+still require separate runtime verification.
 
 ## Existing serving paths
 

@@ -128,9 +128,10 @@ extension SettingsContentView {
                       selectedId: transcriptionLanguage,
                       minWidth: 180
                     ) { option in
+                      let previous = transcriptionLanguage
                       transcriptionLanguage = option.id
                       AssistantSettings.shared.transcriptionLanguage = option.id
-                      saveSingleLanguageSelection(option.id)
+                      saveSingleLanguageSelection(option.id, replacing: previous)
                       restartTranscriptionIfNeeded()
                     }
                   }
@@ -268,39 +269,6 @@ extension SettingsContentView {
         }
       }
 
-      // Local VAD Gate
-      settingsCard(settingId: "transcription.vadgate") {
-        VStack(alignment: .leading, spacing: OmiSpacing.md) {
-          HStack {
-            Image(systemName: "waveform.badge.minus")
-              .scaledFont(size: OmiType.subheading)
-              .foregroundColor(Ink.secondary)
-
-            VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
-              Text("Local VAD Gate")
-                .scaledFont(size: OmiType.subheading, weight: .medium)
-                .foregroundColor(Ink.primary)
-
-              Text(
-                "Skips silent audio before sending it for transcription. Can cut transcription usage by about 40%."
-              )
-              .scaledFont(size: OmiType.body)
-              .foregroundColor(Ink.secondary)
-              .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer()
-
-            Toggle("", isOn: $vadGateEnabled)
-              .toggleStyle(OmiToggleStyle())
-              .onChange(of: vadGateEnabled) { _, newValue in
-                AssistantSettings.shared.vadGateEnabled = newValue
-                restartTranscriptionIfNeeded()
-              }
-          }
-        }
-      }
-
       // Silent Type
       settingsCard(settingId: "transcription.silenttype") {
         VStack(alignment: .leading, spacing: OmiSpacing.md) {
@@ -382,10 +350,10 @@ extension SettingsContentView {
   /// Persists a Single-Language selection to the account in the one order that survives a reload.
   ///
   /// See `TranscriptionLanguageWriter` for why the order is the whole point.
-  func saveSingleLanguageSelection(_ language: String) {
+  func saveSingleLanguageSelection(_ language: String, replacing previous: String) {
     AnalyticsManager.shared.languageChanged(language: language)
     Task { @MainActor in
-      _ = await TranscriptionLanguageWriter.apply(
+      let outcome = await TranscriptionLanguageWriter.apply(
         language: language,
         singleLanguageMode: true,
         setLanguage: { code in
@@ -395,6 +363,16 @@ extension SettingsContentView {
           _ = try await APIClient.shared.updateTranscriptionPreferences(singleLanguageMode: mode)
         }
       )
+      guard !outcome.isComplete else { return }
+      OmiToastCenter.shared.notice(
+        "Couldn't save the language. Try again.", systemImage: "exclamationmark.triangle")
+      // Without the account's agreement the old language would return at the next load, so
+      // return to it now, unless another one has been chosen since.
+      if !outcome.languageWritten, transcriptionLanguage == language {
+        transcriptionLanguage = previous
+        AssistantSettings.shared.transcriptionLanguage = previous
+        restartTranscriptionIfNeeded()
+      }
     }
   }
 
