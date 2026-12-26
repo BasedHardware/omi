@@ -552,6 +552,8 @@ _add(
     )
 )
 # Paid-release intents (F6): one single-field ``due_at`` range, oldest first.
+_add(DriverEntry('database.free_history.get_app_versions', base={'uid': UID}))
+_add(DriverEntry('database.free_history.has_note_before', base={'uid': UID, 'before': T0}))
 _add(
     DriverEntry(
         'database.go_paid_release.due',
@@ -1608,7 +1610,12 @@ _add(
     DriverEntry(
         'database.transcript_search.read_transcript_search_page',
         base={'uid': UID, 'query': 'invoice'},
-        domains={'start_date': [None, T0], 'end_date': [None, T1], 'owner_view': [False, True]},
+        domains={
+            'start_date': [None, T0],
+            'end_date': [None, T1],
+            'not_before': [None, T0],
+            'owner_view': [False, True],
+        },
         neutrals={
             'cursor': _CURSOR,
             'budget': (

@@ -121,7 +121,7 @@ from utils.observability.firestore_request_reads import ReadComponent, read_comp
 from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
-from utils.conversations import media_disclosure, transcribing_hold
+from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
 from config.home import home_transcription_presentation_gate_enabled
@@ -1497,11 +1497,18 @@ def ask_conversations(
         route='developer-ask',
         seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
     )
+    history = history_gate.HistoryGate(uid)
+    starts_at = history.floor_timestamp(None)
     # Exclude discarded conversations from retrieval (the search default includes
     # them), so a deleted/discarded conversation is never fed into the LLM.
     try:
         results = search_conversations(
-            uid, question, per_page=request.limit, include_discarded=False, read_budget=budget
+            uid,
+            question,
+            per_page=request.limit,
+            include_discarded=False,
+            read_budget=budget,
+            **({'start_date': starts_at} if starts_at is not None else {}),
         )
     except (ConversationSearchUnavailableError, ListReadBudgetExhausted) as exc:
         error = HTTPException(status_code=503, detail="Search temporarily unavailable")
@@ -1525,11 +1532,11 @@ def ask_conversations(
     # into the answer. Mirrors the post-hydration filter in /v1/conversations/search.
     try:
         cards = media_disclosure.visible_cards(
-            uid, conversations_db.get_conversations_by_id(uid, conversation_ids), owner=True
+            uid, conversations_db.get_conversations_by_id(uid, conversation_ids), owner=True, budget=budget
         )
         # The index ranks titles and overviews. A cut card has neither, so nothing of it answers the question.
-        raw_conversations = media_disclosure.uncut([c for c in cards if not c.get('is_locked')])
-    except ConversationMarkersUnavailable as exc:
+        raw_conversations = media_disclosure.uncut([c for c in history.rows(cards) if not c.get('is_locked')])
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
         raise HTTPException(status_code=503, detail="Search temporarily unavailable") from exc
     conversations = deserialize_conversations(raw_conversations)
     if not conversations:
@@ -1615,9 +1622,11 @@ def get_conversations(
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
         budget = external_lists.developer_conversation_offset_budget(request, response, offset, auth)
+        history = history_gate.HistoryGate(uid)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
-            if not home_transcription_presentation_gate_enabled()
+            # A page with hidden notes is never stored, so upgrading shows them on the next request.
+            if not home_transcription_presentation_gate_enabled() and history.cutoff() is None
             else None
         )
         if cached is not None:
@@ -1691,6 +1700,7 @@ def get_conversations(
             conversations = media_disclosure.visible_cards(
                 uid, conversations[:limit], owner=True, budget=verification_budget
             )
+            conversations = history.rows(conversations)
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated
@@ -2981,6 +2991,7 @@ def update_conversation_endpoint(
             raise HTTPException(status_code=404, detail="Conversation not found")
         if cards[0].get('is_locked'):
             raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+        history_gate.require_readable(uid, cards[0])
         return cards[0]
 
     visible_conversation()
