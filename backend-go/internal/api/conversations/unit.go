@@ -181,9 +181,9 @@ func detailShape(in apix.Input) (poll, ok bool) {
 	}
 	switch values := in.Query("status_poll"); {
 	case len(values) == 1 && values[0] == "1":
-		return true, true
-	case len(values) == 0:
 		// Fail closed if a missing or stale LB guard sends our handoff back to Go.
+		return true, in.Header(DetailFallbackHeader) == ""
+	case len(values) == 0:
 		return false, in.Header(explicitOpenHeader) != "1" && in.Header(DetailFallbackHeader) == ""
 	}
 	return false, false
@@ -203,7 +203,7 @@ func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
 		return DetailRead{}, &apix.Error{Status: 503, Reason: unavailable, Detail: "Conversation projection unavailable"}
 	}
 	query.IncludeDiscarded, query.StatusPoll = discarded, poll
-	query.CanForwardDetail = in.CanForwardDetail && !poll
+	query.CanForwardDetail = in.CanForwardDetail
 	return query, nil
 }
 

@@ -265,7 +265,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     if (want) {
       // Skip ticks while a pushed page (a conversation, settings) covers Home.
       _v3!.watch(
-        when: () => mounted && (ModalRoute.of(context)?.isCurrent ?? true),
+        when: () => mounted && OmiPanes.isVisible(context),
         // X7: a row that went to transcribing or writing within the last hour re-reads the recent
         // rows on the same 15 s tick. An older stuck row no longer keeps the list re-reading.
         rowsPending: () =>
@@ -323,7 +323,7 @@ class _ConversationsPageState extends State<ConversationsPage>
             return;
           }
           // Covered by another page (the live page re-reads for itself): skip, as the 15 s read does.
-          if (ModalRoute.of(context)?.isCurrent == false) return;
+          if (!OmiPanes.isVisible(context)) return;
           unawaited(v3.refresh());
         });
       }
@@ -713,6 +713,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     final completed = row is HomeConversationRow &&
         (homeTileState(conversation) == ConversationTileState.done ||
             (homeTileState(conversation) == null && conversation.status == ConversationStatus.completed));
+    final panes = OmiPanes.controllerOf(context);
     final route = ModalRoute.of(context);
     return HomeRowRenderObserver(
       key: child.key,
@@ -720,7 +721,7 @@ class _ConversationsPageState extends State<ConversationsPage>
           mounted &&
           _homeTabActive &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
-          route?.isCurrent != false &&
+          (route == null || route.isCurrent || (panes?.isVisible(route) ?? false)) &&
           telemetry.observes(conversation, completed: completed),
       onComposited: () {
         final renderedAtMs = telemetry.elapsedMs();
@@ -775,7 +776,7 @@ class _ConversationsPageState extends State<ConversationsPage>
     final recordingFailed = recordings
         .any((r) => previousSaved.contains(r.id) && !saved.contains(r.id) && r.state == LocalRecordingState.failed);
     if (failed.isEmpty && !recordingFailed) return;
-    if (!(ModalRoute.of(context)?.isCurrent ?? true) || !TickerMode.valuesOf(context).enabled) return;
+    if (!OmiPanes.isVisible(context) || !TickerMode.valuesOf(context).enabled) return;
     final l10n = context.l10n;
     final title = failed.length == 1 ? failed.single.structured.title.trim() : '';
     final message = failed.isEmpty
@@ -1001,8 +1002,11 @@ class _ConversationsPageState extends State<ConversationsPage>
 
     // Clears the floating chat bar, or the taller merge action bar that replaces it in selection mode;
     // both sit on top of the same system inset.
-    final bottomClearance =
-        convoProvider.isSelectionModeActive ? 160 + homeBottomInset(context) : homeChatBarClearance(context);
+    final bottomClearance = convoProvider.isSelectionModeActive
+        ? 160 + homeBottomInset(context)
+        : OmiPanes.askOmiBeside(context)
+            ? homeBottomClearance(context)
+            : homeChatBarClearance(context);
 
     // An Omi capture row is all Home shows: nothing listed, no call, finish, filter or explanation.
     // Whether that capture is listening right now is the hint's own select (HomeListeningHint).

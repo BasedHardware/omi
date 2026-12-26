@@ -1,6 +1,7 @@
 """Server-owned backfill evidence. Never constructed from upload context."""
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import math
 import re
 
@@ -15,6 +16,7 @@ class Backfill:
     period: str = ''
     release: str = ''
     pinned_hold: bool = False
+    accepted_at: float | None = None
 
     def enabled(self, uid):
         return (
@@ -27,6 +29,12 @@ class Backfill:
 
     def metadata(self):
         return {'hold_content': self.content_id, 'hold_period': self.period, 'hold_release': self.release}
+
+    def capture_facts(self):
+        """Sent in the capture header, which a workerd that does not know a fact accepts and ignores."""
+        if not self.accepted_at:
+            return {}
+        return {'hold_accepted_at': datetime.fromtimestamp(self.accepted_at, timezone.utc).isoformat()}
 
 
 def supports_target(conversation_id, target):

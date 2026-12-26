@@ -174,6 +174,9 @@ func (s *Store) reopenFailed(ctx context.Context, tx pgx.Tx, chunks []session.Ch
 		if !reopened {
 			continue
 		}
+		if err = retake(ctx, tx, row.UID, string(row.Key)); err != nil {
+			return err
+		}
 		if out.chunks[i], err = lookup(ctx, tx, row.UID, row.Key); err != nil {
 			return err
 		}
