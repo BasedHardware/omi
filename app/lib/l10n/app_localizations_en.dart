@@ -3235,6 +3235,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get transcriptEditLimitReached => 'This transcript has reached its edit limit. Your change was not saved.';
+
+  @override
   String get failedToSaveCheckConnection => 'Failed to save. Please check your connection.';
 
   @override
@@ -13257,10 +13260,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Record your phone calls with Omi';
+
+  @override
   String get paywallTrialHeadline => 'Here\'s how your free trial works.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited summaries, kept forever';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited summaries, always open on Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18198,4 +18204,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'We\'ll remind you before your trial ends.';
+
+  @override
+  String get doubleTapAskOmi => 'Ask Omi (single tap off)';
 }

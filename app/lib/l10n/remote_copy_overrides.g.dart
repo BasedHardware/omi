@@ -1383,6 +1383,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'dontShowAgain',
     'doubleTap',
     'doubleTapAction',
+    'doubleTapAskOmi',
     'downgradeAnyway',
     'downgradeLimitBattery',
     'downgradeLimitDelay',
@@ -2914,6 +2915,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'paywallNotNow',
     'paywallOtherPlans',
     'paywallOutlineHeadline',
+    'paywallPhoneCallsHeadline',
     'paywallPlanHeadline',
     'paywallPlans',
     'paywallRecommended',
@@ -4160,6 +4162,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'transcribingOnThisPhone',
     'transcript',
     'transcriptCopiedToClipboard',
+    'transcriptEditLimitReached',
     'transcriptHoldLineHint',
     'transcriptLoadFailed',
     'transcriptPlaceholder',
@@ -11077,6 +11080,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get doubleTapAction => RemoteCopy.active?.text('doubleTapAction', localeName) ?? super.doubleTapAction;
 
   @override
+  String get doubleTapAskOmi => RemoteCopy.active?.text('doubleTapAskOmi', localeName) ?? super.doubleTapAskOmi;
+
+  @override
   String get downgradeAnyway => RemoteCopy.active?.text('downgradeAnyway', localeName) ?? super.downgradeAnyway;
 
   @override
@@ -17408,6 +17414,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('paywallOutlineHeadline', localeName) ?? super.paywallOutlineHeadline;
 
   @override
+  String get paywallPhoneCallsHeadline =>
+      RemoteCopy.active?.text('paywallPhoneCallsHeadline', localeName) ?? super.paywallPhoneCallsHeadline;
+
+  @override
   String get paywallPlanHeadline =>
       RemoteCopy.active?.text('paywallPlanHeadline', localeName) ?? super.paywallPlanHeadline;
 
@@ -22615,6 +22625,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get transcriptCopiedToClipboard =>
       RemoteCopy.active?.text('transcriptCopiedToClipboard', localeName) ?? super.transcriptCopiedToClipboard;
+
+  @override
+  String get transcriptEditLimitReached =>
+      RemoteCopy.active?.text('transcriptEditLimitReached', localeName) ?? super.transcriptEditLimitReached;
 
   @override
   String get transcriptHoldLineHint =>

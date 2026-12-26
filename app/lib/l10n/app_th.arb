@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "คุณต้องการจดจำอะไร?",
     "category": "หมวดหมู่",
     "public": "สาธารณะ",
+    "transcriptEditLimitReached": "บันทึกคำพูดนี้ถึงขีดจำกัดการแก้ไขแล้ว การเปลี่ยนแปลงของคุณไม่ได้รับการบันทึก",
     "failedToSaveCheckConnection": "บันทึกไม่สำเร็จ กรุณาตรวจสอบการเชื่อมต่อของคุณ",
     "createMemory": "สร้างความทรงจำ",
     "deleteMemoryConfirmation": "ลบความทรงจำนี้ไหม? การดำเนินการนี้ไม่สามารถยกเลิกได้",
@@ -4080,8 +4081,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/ปี} other{/เดือน}}",
     "billingTrialPrice": "ฟรี {days} วัน จากนั้น {price}{interval, select, year{/ปี} other{/เดือน}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "บันทึกการโทรของคุณด้วย Omi",
     "paywallTrialHeadline": "นี่คือวิธีการทำงานของการทดลองใช้ฟรีของคุณ",
-    "paywallTrialSlideSummariesTitle": "สรุปไม่จำกัด เก็บไว้ตลอดไป",
+    "paywallTrialSlideSummariesTitle": "สรุปไม่จำกัด เปิดดูได้เสมอบน Pro",
     "paywallTrialSlideSummariesBody": "ทุกการสนทนาจะถูกสรุปอย่างชัดเจนพร้อมขั้นตอนต่อไป เพื่อไม่ให้พลาดสิ่งใด",
     "paywallTrialSlideTranscriptionTitle": "การถอดเสียงที่ดีที่สุด",
     "paywallTrialChipDetails": "เก็บรายละเอียดได้มากขึ้น",
@@ -5439,5 +5441,6 @@
     "freshKickerAlmostThere": "ใกล้เสร็จแล้ว",
     "freshUseOnMac": "ใช้ Omi บน Mac ของคุณ",
     "freshWhileYouWait": "ระหว่างรอ",
-    "freshTrialReminder": "เราจะเตือนคุณก่อนช่วงทดลองใช้จะสิ้นสุด"
+    "freshTrialReminder": "เราจะเตือนคุณก่อนช่วงทดลองใช้จะสิ้นสุด",
+    "doubleTapAskOmi": "ถาม Omi (ปิดการแตะครั้งเดียว)"
 }

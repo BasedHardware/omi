@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Що ви хочете запам'ятати?",
     "category": "Категорія",
     "public": "Публічна",
+    "transcriptEditLimitReached": "Для цієї розшифровки досягнуто ліміту правок. Вашу зміну не збережено.",
     "failedToSaveCheckConnection": "Не вдалося зберегти. Перевірте підключення.",
     "createMemory": "Створити пам'ять",
     "deleteMemoryConfirmation": "Видалити цей спогад? Цю дію неможливо скасувати.",
@@ -4080,8 +4081,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/рік} other{/місяць}}",
     "billingTrialPrice": "{days} днів безкоштовно, потім {price}{interval, select, year{/рік} other{/місяць}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Записуйте телефонні дзвінки з Omi",
     "paywallTrialHeadline": "Ось як працює ваша безкоштовна пробна версія.",
-    "paywallTrialSlideSummariesTitle": "Необмежені підсумки, збережені назавжди",
+    "paywallTrialSlideSummariesTitle": "Необмежені підсумки, завжди відкриті в Pro",
     "paywallTrialSlideSummariesBody": "Кожна розмова перетворюється на чіткий підсумок з наступними кроками, щоб нічого не пропустити.",
     "paywallTrialSlideTranscriptionTitle": "Найкраща транскрипція у своєму класі",
     "paywallTrialChipDetails": "Вловлює більше деталей",
@@ -5439,5 +5441,6 @@
     "freshKickerAlmostThere": "Майже готово",
     "freshUseOnMac": "Користуйтеся Omi на Mac",
     "freshWhileYouWait": "Поки ви чекаєте",
-    "freshTrialReminder": "Ми нагадаємо вам до завершення пробного періоду."
+    "freshTrialReminder": "Ми нагадаємо вам до завершення пробного періоду.",
+    "doubleTapAskOmi": "Запитати Omi (одне натискання вимкнено)"
 }

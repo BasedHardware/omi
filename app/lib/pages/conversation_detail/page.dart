@@ -45,6 +45,7 @@ import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/settings/integrations_page.dart' show IntegrationApp, IntegrationsPage;
 import 'package:omi/services/audio_download_service.dart';
@@ -217,7 +218,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   ({String id, int serial})? _selectRequest;
   late final GlobalKey _homeTranscriptKey = GlobalKey();
   TabController? _controller;
-  ConversationTab selectedTab = ConversationTab.summary;
+  ConversationTab _selectedTab = ConversationTab.summary;
+  ConversationTab get selectedTab => _selectedTab;
+  set selectedTab(ConversationTab tab) {
+    _transcriptShownAt = tab == ConversationTab.transcript ? _transcriptShownAt ?? DateTime.now() : null;
+    _selectedTab = tab;
+  }
 
   // Callback to seek audio to transcript segment (start, end) in wall seconds
   Future<void> Function(double start, double end)? _seekToSegmentCallback;
@@ -269,6 +275,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// When the summary of this conversation first showed; leaving after [ValueMomentPaywall.summaryDwell]
   /// is the first-summary moment.
   DateTime? _summaryShownAt;
+
+  /// When the Transcript tab last came forward; null while another tab is on screen.
+  DateTime? _transcriptShownAt;
 
   // Search functionality
   bool _isSearching = false;
@@ -546,6 +555,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _scheduleSummaryOpen();
     final tab = _tabForIndex(_controller!.index);
     if (tab == selectedTab) return;
+    _offerProAfterTranscript(tab);
     setState(() {
       selectedTab = tab;
       PlatformManager.instance.analytics.conversationDetailTabChanged(switch (tab) {
@@ -553,6 +563,25 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         ConversationTab.summary => 'Summary',
       });
       if (_searchQuery.isNotEmpty) _updateSearchResults();
+    });
+  }
+
+  /// The reader moved to a written summary after reading the transcript. A tab the page chose itself
+  /// is not a choice of theirs. A tapped tab changes before the tap is reported ([_onDetailTabTap]),
+  /// so whose choice it was is read just after.
+  void _offerProAfterTranscript(ConversationTab tab) {
+    final since = _transcriptShownAt;
+    if (tab != ConversationTab.summary || since == null) return;
+    if (DateTime.now().difference(since) < ValueMomentPaywall.summaryDwell) return;
+    final read = _detailProvider.conversationOrNull;
+    if (read == null || read.transcriptSegments.isEmpty || !ValueMomentPaywall.summarized(read)) return;
+    if (_detailProvider.loadingReprocessConversation ||
+        _detailProvider.getDisplayedSummarySelection().content.trim().isEmpty) {
+      return;
+    }
+    scheduleMicrotask(() {
+      if (!mounted || !_hasExplicitTabSelection && !_tabDragStartedOnTranscript) return;
+      unawaited(ValueMomentPaywall.proMoment(context, ProMoment.transcriptTab));
     });
   }
 
@@ -1002,6 +1031,15 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           ConnectivityProvider.showNoInternetDialog(context);
           break;
         }
+        // Nothing to write a summary from, or a request that would be refused: no offer, not counted.
+        if (provider.canReprocess &&
+            provider.conversation.transcriptSegments.isNotEmpty &&
+            !provider.conversation.isLocked &&
+            !TranscriptionPendingConversations.shows(provider.conversation) &&
+            ValueMomentPaywall.regeneratedBefore()) {
+          if (!await ValueMomentPaywall.proMoment(context, ProMoment.regenerateSummary)) break;
+          if (!mounted || provider.loadingReprocessConversation) break;
+        }
         // The Summary tab is the single progress and (with the v2 gate) failure surface, so a
         // request started from the ⋯ menu while Transcript is open moves there.
         _openSummaryTab();
@@ -1258,6 +1296,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       final conversation = provider.conversation;
       final file = await writeConversationTranscript(conversation, dates: dates, l10n: l10n);
       if (!mounted) return;
+      if (conversation.transcriptSegments.any((line) => line.text.trim().isNotEmpty)) {
+        if (!await ValueMomentPaywall.proMoment(context, ProMoment.export) || !mounted) return;
+      }
       setState(() => _isSharing = false);
       await shareConversationTranscriptFile(file, conversation, sharePositionOrigin: origin);
     } catch (e) {
@@ -1877,6 +1918,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 }
               },
             );
+          case 'SEGMENT_EDIT_LIMIT':
+            OmiFeedback.error(context, context.l10n.transcriptEditLimitReached);
           case 'SEGMENT_EDIT_FAILED':
           case 'SUMMARY_EDIT_FAILED':
             OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);

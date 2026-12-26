@@ -977,6 +977,7 @@
     "whatWouldYouLikeToRemember": "何を覚えておきたいですか？",
     "category": "カテゴリ",
     "public": "公開",
+    "transcriptEditLimitReached": "この文字起こしは編集回数の上限に達しました。変更は保存されませんでした。",
     "failedToSaveCheckConnection": "保存に失敗しました。接続を確認してください。",
     "createMemory": "記憶を作成",
     "deleteMemoryConfirmation": "この記憶を削除しますか？この操作は元に戻せません。",
@@ -4080,8 +4081,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/年} other{/月}}",
     "billingTrialPrice": "{days}日間無料、その後は{price}{interval, select, year{/年} other{/月}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Omiで通話を録音しましょう",
     "paywallTrialHeadline": "無料トライアルの仕組みはこちら。",
-    "paywallTrialSlideSummariesTitle": "無制限の要約、永久保存",
+    "paywallTrialSlideSummariesTitle": "無制限の要約、Proならいつでも閲覧可能",
     "paywallTrialSlideSummariesBody": "すべての会話が次のステップを含む簡潔な要約になり、見落としがなくなります。",
     "paywallTrialSlideTranscriptionTitle": "最高レベルの文字起こし",
     "paywallTrialChipDetails": "より多くの詳細をキャッチ",
@@ -5439,5 +5441,6 @@
     "freshKickerAlmostThere": "あと少しです",
     "freshUseOnMac": "MacでOmiを使う",
     "freshWhileYouWait": "お待ちの間に",
-    "freshTrialReminder": "トライアルが終わる前にお知らせします。"
+    "freshTrialReminder": "トライアルが終わる前にお知らせします。",
+    "doubleTapAskOmi": "Omiに質問（シングルタップ無効）"
 }

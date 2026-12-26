@@ -3240,6 +3240,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get public => 'Openbaar';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Dit transcript heeft de bewerkingslimiet bereikt. Je wijziging is niet opgeslagen.';
+
+  @override
   String get failedToSaveCheckConnection => 'Opslaan mislukt. Controleer je verbinding.';
 
   @override
@@ -13309,10 +13313,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Neem je telefoongesprekken op met Omi';
+
+  @override
   String get paywallTrialHeadline => 'Zo werkt je gratis proefperiode.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited samenvattingen, voor altijd bewaard';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited samenvattingen, altijd open met Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18286,4 +18293,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'We herinneren je eraan voordat je proefperiode afloopt.';
+
+  @override
+  String get doubleTapAskOmi => 'Vraag Omi (enkele tik uitgeschakeld)';
 }

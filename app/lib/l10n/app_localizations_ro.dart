@@ -3249,6 +3249,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Această transcriere a atins limita de editări. Modificarea ta nu a fost salvată.';
+
+  @override
   String get failedToSaveCheckConnection => 'Salvare eșuată. Verifică conexiunea.';
 
   @override
@@ -13330,10 +13334,13 @@ class AppLocalizationsRo extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Înregistrați-vă apelurile telefonice cu Omi';
+
+  @override
   String get paywallTrialHeadline => 'Iată cum funcționează perioada ta de probă gratuită.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Rezumat nelimitat, salvat permanent';
+  String get paywallTrialSlideSummariesTitle => 'Rezumat nelimitat, mereu deschis cu Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18307,4 +18314,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Îți vom aminti înainte să se încheie perioada de probă.';
+
+  @override
+  String get doubleTapAskOmi => 'Întreabă Omi (tap unic dezactivat)';
 }

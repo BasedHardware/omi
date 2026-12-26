@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "¿Qué te gustaría recordar?",
     "category": "Categoría",
     "public": "Público",
+    "transcriptEditLimitReached": "Esta transcripción ha alcanzado su límite de ediciones. Tu cambio no se guardó.",
     "failedToSaveCheckConnection": "Error al guardar. Por favor, verifica tu conexión.",
     "createMemory": "Crear memoria",
     "deleteMemoryConfirmation": "¿Borrar este recuerdo? Esta acción no se puede deshacer.",
@@ -4080,8 +4081,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/año} other{/mes}}",
     "billingTrialPrice": "{days} días gratis, después {price}{interval, select, year{/año} other{/mes}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Graba tus llamadas telefónicas con Omi",
     "paywallTrialHeadline": "Así funciona tu prueba gratuita.",
-    "paywallTrialSlideSummariesTitle": "Resúmenes Unlimited, guardados para siempre",
+    "paywallTrialSlideSummariesTitle": "Resúmenes Unlimited, siempre abiertos con Pro",
     "paywallTrialSlideSummariesBody": "Cada conversación se convierte en un resumen claro con los próximos pasos, para que nada se te escape.",
     "paywallTrialSlideTranscriptionTitle": "Transcipción de primera clase",
     "paywallTrialChipDetails": "Captura más detalles",
@@ -5439,5 +5441,6 @@
     "freshKickerAlmostThere": "Ya casi está",
     "freshUseOnMac": "Usa Omi en tu Mac",
     "freshWhileYouWait": "Mientras esperas",
-    "freshTrialReminder": "Te avisaremos antes de que termine tu prueba."
+    "freshTrialReminder": "Te avisaremos antes de que termine tu prueba.",
+    "doubleTapAskOmi": "Pregunta a Omi (un solo toque desactivado)"
 }

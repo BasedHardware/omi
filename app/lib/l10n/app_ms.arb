@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Apa yang anda ingin ingat?",
     "category": "Kategori",
     "public": "Awam",
+    "transcriptEditLimitReached": "Transkrip ini telah mencapai had suntingan. Perubahan anda tidak disimpan.",
     "failedToSaveCheckConnection": "Gagal menyimpan. Sila periksa sambungan anda.",
     "createMemory": "Cipta Memori",
     "deleteMemoryConfirmation": "Padam kenangan ini? Tindakan ini tidak boleh dibatalkan.",
@@ -4080,8 +4081,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/tahun} other{/bulan}}",
     "billingTrialPrice": "{days} hari percuma, kemudian {price}{interval, select, year{/tahun} other{/bulan}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Rakam panggilan telefon anda dengan Omi",
     "paywallTrialHeadline": "Begini cara percubaan percuma anda berfungsi.",
-    "paywallTrialSlideSummariesTitle": "Ringkasan Unlimited, disimpan selamanya",
+    "paywallTrialSlideSummariesTitle": "Ringkasan Unlimited, sentiasa terbuka di Pro",
     "paywallTrialSlideSummariesBody": "Setiap perbualan menjadi ringkasan yang jelas dengan langkah seterusnya, agar tiada apa yang terlepas.",
     "paywallTrialSlideTranscriptionTitle": "Transkripsi terbaik dalam kelasnya",
     "paywallTrialChipDetails": "Mengesan lebih banyak butiran",
@@ -5439,5 +5441,6 @@
     "freshKickerAlmostThere": "Hampir siap",
     "freshUseOnMac": "Gunakan Omi di Mac anda",
     "freshWhileYouWait": "Sementara menunggu",
-    "freshTrialReminder": "Kami akan mengingatkan anda sebelum percubaan anda tamat."
+    "freshTrialReminder": "Kami akan mengingatkan anda sebelum percubaan anda tamat.",
+    "doubleTapAskOmi": "Tanya Omi (ketukan tunggal dimatikan)"
 }

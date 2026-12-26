@@ -979,6 +979,7 @@
     "whatWouldYouLikeToRemember": "您想记住什么？",
     "category": "类别",
     "public": "公开",
+    "transcriptEditLimitReached": "此文字记录已达到编辑次数上限。您的更改未保存。",
     "failedToSaveCheckConnection": "保存失败。请检查您的连接。",
     "createMemory": "创建记忆",
     "deleteMemoryConfirmation": "删除此记忆？此操作无法撤销。",
@@ -4080,8 +4081,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/年} other{/月}}",
     "billingTrialPrice": "免费{days}天，之后{price}{interval, select, year{/年} other{/月}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "用 Omi 录制您的电话通话",
     "paywallTrialHeadline": "您的免费试用这样运作。",
-    "paywallTrialSlideSummariesTitle": "无限摘要，永久保存",
+    "paywallTrialSlideSummariesTitle": "无限摘要，使用 Pro 随时查看",
     "paywallTrialSlideSummariesBody": "每次对话都将生成清晰的摘要和后续步骤，确保万无一失。",
     "paywallTrialSlideTranscriptionTitle": "顶尖转录技术",
     "paywallTrialChipDetails": "捕捉更多细节",
@@ -5439,5 +5441,6 @@
     "freshKickerAlmostThere": "即将完成",
     "freshUseOnMac": "在 Mac 上使用 Omi",
     "freshWhileYouWait": "等待期间",
-    "freshTrialReminder": "我们会在试用结束前提醒您。"
+    "freshTrialReminder": "我们会在试用结束前提醒您。",
+    "doubleTapAskOmi": "询问 Omi（单击已关闭）"
 }

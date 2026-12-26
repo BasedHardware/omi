@@ -123,7 +123,7 @@ FINDINGS = (
         Violation(STRANDED, 'phone_clock_behind'),
         (('phone_clock', -90), *PAIRED, ('speak', 1)),
         'retry_too_old_after_clock_fix',
-        (RETIRE, ('backend/routers/sync.py', "'code': 'backfill_lookback_exceeded',")),
+        (RETIRE, ('backend/utils/sync/waiting_uploads.py', "'code': 'backfill_lookback_exceeded',")),
     ),
     Finding(
         'VP-06',
@@ -220,10 +220,10 @@ FINDINGS = (
     ),
     Finding(
         'VP-12',
-        'audio older than the server window is refused for good',
+        'audio first offered past the server window is refused for good',
         Violation(STRANDED, 'server_lookback'),
         (*PAIRED, ('speak', 1), ('wait', 61)),
         None,
-        (('backend/routers/sync.py', "'code': 'backfill_lookback_exceeded',"), RETIRE),
+        (('backend/utils/sync/waiting_uploads.py', "'code': 'backfill_lookback_exceeded',"), RETIRE),
     ),
 )

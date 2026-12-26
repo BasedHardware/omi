@@ -3183,6 +3183,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get public => '公開';
 
   @override
+  String get transcriptEditLimitReached => 'この文字起こしは編集回数の上限に達しました。変更は保存されませんでした。';
+
+  @override
   String get failedToSaveCheckConnection => '保存に失敗しました。接続を確認してください。';
 
   @override
@@ -13077,10 +13080,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omiで通話を録音しましょう';
+
+  @override
   String get paywallTrialHeadline => '無料トライアルの仕組みはこちら。';
 
   @override
-  String get paywallTrialSlideSummariesTitle => '無制限の要約、永久保存';
+  String get paywallTrialSlideSummariesTitle => '無制限の要約、Proならいつでも閲覧可能';
 
   @override
   String get paywallTrialSlideSummariesBody => 'すべての会話が次のステップを含む簡潔な要約になり、見落としがなくなります。';
@@ -17942,4 +17948,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'トライアルが終わる前にお知らせします。';
+
+  @override
+  String get doubleTapAskOmi => 'Omiに質問（シングルタップ無効）';
 }

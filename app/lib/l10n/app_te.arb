@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "ఈ ట్రాన్‌స్క్రిప్ట్ సవరణ పరిమితిని చేరుకుంది. మీ మార్పు సేవ్ కాలేదు.",
     "failedToSaveCheckConnection": "సేవ్ చేయడం విఫలమైంది. దయచేసి మీ కనెక్షన్‌ను చెక్ చేయండి.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11417,8 +11418,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/సంవత్సరం} other{/నెల}}",
     "billingTrialPrice": "{days} రోజులు ఉచితం, ఆపై {price}{interval, select, year{/సంవత్సరం} other{/నెల}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Omi తో మీ ఫోన్ కాల్‌లను రికార్డ్ చేయండి",
     "paywallTrialHeadline": "మీ ఉచిత ట్రయల్ ఎలా పనిచేస్తుందో ఇక్కడ ఉంది.",
-    "paywallTrialSlideSummariesTitle": "Unlimited సారాంశాలు, శాశ్వతంగా భద్రపరచబడతాయి",
+    "paywallTrialSlideSummariesTitle": "Unlimited సారాంశాలు, Pro లో ఎల్లప్పుడూ తెరిచి ఉంటాయి",
     "paywallTrialSlideSummariesBody": "ప్రతి సంభాషణ తదుపరి దశలతో కూడిన స్పష్టమైన సారాంశంగా మారుతుంది, కాబట్టి ఏదీ తప్పిపోదు.",
     "paywallTrialSlideTranscriptionTitle": "ఉత్తమమైన ట్రాన్స్‌క్రిప్షన్",
     "paywallTrialChipDetails": "మరిన్ని వివరాలను పసిగడుతుంది",
@@ -12913,5 +12915,6 @@
     "freshKickerAlmostThere": "దాదాపు పూర్తయింది",
     "freshUseOnMac": "మీ Macలో Omi వాడండి",
     "freshWhileYouWait": "మీరు వేచి ఉండే సమయంలో",
-    "freshTrialReminder": "మీ ట్రయల్ ముగిసే ముందు మేము మీకు గుర్తు చేస్తాము."
+    "freshTrialReminder": "మీ ట్రయల్ ముగిసే ముందు మేము మీకు గుర్తు చేస్తాము.",
+    "doubleTapAskOmi": "Omiని అడగండి (ఒకే ట్యాప్ ఆఫ్)"
 }

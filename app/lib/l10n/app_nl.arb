@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Wat wil je onthouden?",
     "category": "Categorie",
     "public": "Openbaar",
+    "transcriptEditLimitReached": "Dit transcript heeft de bewerkingslimiet bereikt. Je wijziging is niet opgeslagen.",
     "failedToSaveCheckConnection": "Opslaan mislukt. Controleer je verbinding.",
     "createMemory": "Geheugen maken",
     "deleteMemoryConfirmation": "Deze herinnering verwijderen? Dit kan niet ongedaan worden gemaakt.",
@@ -4080,8 +4081,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/jaar} other{/maand}}",
     "billingTrialPrice": "{days} dagen gratis, daarna {price}{interval, select, year{/jaar} other{/maand}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Neem je telefoongesprekken op met Omi",
     "paywallTrialHeadline": "Zo werkt je gratis proefperiode.",
-    "paywallTrialSlideSummariesTitle": "Unlimited samenvattingen, voor altijd bewaard",
+    "paywallTrialSlideSummariesTitle": "Unlimited samenvattingen, altijd open met Pro",
     "paywallTrialSlideSummariesBody": "Elk gesprek wordt een duidelijke samenvatting met vervolgstappen, zodat niets je ontgaat.",
     "paywallTrialSlideTranscriptionTitle": "Beste transcriptie in zijn klasse",
     "paywallTrialChipDetails": "Vangt meer details op",
@@ -5439,5 +5441,6 @@
     "freshKickerAlmostThere": "Bijna klaar",
     "freshUseOnMac": "Gebruik Omi op je Mac",
     "freshWhileYouWait": "Terwijl je wacht",
-    "freshTrialReminder": "We herinneren je eraan voordat je proefperiode afloopt."
+    "freshTrialReminder": "We herinneren je eraan voordat je proefperiode afloopt.",
+    "doubleTapAskOmi": "Vraag Omi (enkele tik uitgeschakeld)"
 }

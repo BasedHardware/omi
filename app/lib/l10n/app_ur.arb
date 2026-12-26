@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "اس ٹرانسکرپٹ میں ترمیم کی حد پوری ہو گئی ہے۔ آپ کی تبدیلی محفوظ نہیں ہوئی۔",
     "failedToSaveCheckConnection": "محفوظ کرنے میں ناکام۔ براہ کرم اپنے کنکشن کی جانچ کریں۔",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
@@ -11417,8 +11418,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/سال} other{/مہینہ}}",
     "billingTrialPrice": "{days} دن مفت، پھر {price}{interval, select, year{/سال} other{/مہینہ}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Omi کے ساتھ اپنی فون کالز ریکارڈ کریں",
     "paywallTrialHeadline": "آپ کا مفت ٹرائل کیسے کام کرتا ہے یہ یہاں ہے۔",
-    "paywallTrialSlideSummariesTitle": "Unlimited خلاصے، ہمیشہ کے لیے محفوظ",
+    "paywallTrialSlideSummariesTitle": "Unlimited خلاصے، Pro پر ہمیشہ کھلے",
     "paywallTrialSlideSummariesBody": "ہر گفتگو اگلے اقدامات کے ساتھ ایک صاف خلاصہ بن جاتی ہے، تاکہ کچھ بھی چھوٹ نہ جائے۔",
     "paywallTrialSlideTranscriptionTitle": "بہترین ٹرانسکرپشن",
     "paywallTrialChipDetails": "مزید تفصیلات پکڑتا ہے",
@@ -12913,5 +12915,6 @@
     "freshKickerAlmostThere": "بس تھوڑا سا باقی ہے",
     "freshUseOnMac": "اپنے Mac پر Omi استعمال کریں",
     "freshWhileYouWait": "جب تک آپ انتظار کریں",
-    "freshTrialReminder": "آپ کا ٹرائل ختم ہونے سے پہلے ہم آپ کو یاد دلائیں گے۔"
+    "freshTrialReminder": "آپ کا ٹرائل ختم ہونے سے پہلے ہم آپ کو یاد دلائیں گے۔",
+    "doubleTapAskOmi": "Omi سے پوچھیں (سنگل ٹیپ آف)"
 }

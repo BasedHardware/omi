@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Čo by ste si chceli zapamätať?",
     "category": "Kategória",
     "public": "Verejná",
+    "transcriptEditLimitReached": "Tento prepis dosiahol limit úprav. Vaša zmena nebola uložená.",
     "failedToSaveCheckConnection": "Uloženie zlyhalo. Skontrolujte pripojenie.",
     "createMemory": "Vytvoriť pamäť",
     "deleteMemoryConfirmation": "Odstrániť túto spomienku? Túto akciu nie je možné vrátiť späť.",
@@ -4080,8 +4081,9 @@
     "billingRecurringPrice": "{price}{interval, select, year{/rok} other{/mesiac}}",
     "billingTrialPrice": "{days} dní zadarmo, potom {price}{interval, select, year{/rok} other{/mesiac}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Nahrávajte svoje telefonické hovory s Omi",
     "paywallTrialHeadline": "Takto funguje vaša bezplatná skúšobná verzia.",
-    "paywallTrialSlideSummariesTitle": "Neobmedzené súhrny, uchované navždy",
+    "paywallTrialSlideSummariesTitle": "Neobmedzené súhrny, vždy prístupné s Pro",
     "paywallTrialSlideSummariesBody": "Každá konverzácia sa premení na prehľadný súhrn s ďalšími krokmi, takže nič neunikne.",
     "paywallTrialSlideTranscriptionTitle": "Najlepšia transkripcia vo svojej triede",
     "paywallTrialChipDetails": "Zachytí viac detailov",
@@ -5439,5 +5441,6 @@
     "freshKickerAlmostThere": "Už len kúsok",
     "freshUseOnMac": "Používajte Omi na Macu",
     "freshWhileYouWait": "Kým čakáte",
-    "freshTrialReminder": "Pripomenieme vám to skôr, než sa skúšobné obdobie skončí."
+    "freshTrialReminder": "Pripomenieme vám to skôr, než sa skúšobné obdobie skončí.",
+    "doubleTapAskOmi": "Spýtať sa Omi (jedno ťuknutie vypnuté)"
 }
