@@ -230,7 +230,11 @@ extension SettingsContentView {
 
   @MainActor
   func refreshBYOKActivation() async {
-    guard let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
+    guard let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else {
+      byokKeyStatuses = [:]
+      byokActivationError = nil
+      return
+    }
     guard !selectedBYOKLLMKey.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       byokKeyStatuses = [:]
       byokActivationError = nil
@@ -289,6 +293,7 @@ extension SettingsContentView {
           try await APIClient.shared.activateBYOK(fingerprints: fingerprints, authorizationSnapshot: session)
           APIKeyService.persistEnrolledFingerprints(fingerprints, in: session)
           await FloatingBarUsageLimiter.shared.fetchPlan()
+          guard RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return }
           await MainActor.run {
             // Clear any sticky paywall flag from a prior `freemium_threshold_reached`
             // event — once the selected LLM BYOK key validates, the user is on the
@@ -299,6 +304,7 @@ extension SettingsContentView {
             byokActivationError = nil
           }
         } catch {
+          guard RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return }
           await MainActor.run {
             byokKeyStatuses = results
             byokActivationError =

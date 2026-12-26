@@ -184,7 +184,7 @@ class ChatLabViewModel: ObservableObject {
       try process.run()
       // Timeout after 10 seconds
       let deadline = Date().addingTimeInterval(10)
-      while process.isRunning && Date() < deadline {
+      while process.isRunning && !Task.isCancelled && Date() < deadline {
         try? await Task.sleep(nanoseconds: 100_000_000)
       }
       if process.isRunning { process.terminate() }
@@ -196,7 +196,7 @@ class ChatLabViewModel: ObservableObject {
       // Deduplicate by date and take last 10
       var seenDates = Set<String>()
       var entries: [PromptHistoryEntry] = []
-      for line in lines {
+      for line in lines where !Task.isCancelled {
         let parts = line.components(separatedBy: "|")
         guard parts.count >= 3 else { continue }
         let hash = parts[0]
@@ -1135,7 +1135,8 @@ class ChatLabWindowManager {
   private var window: NSWindow?
 
   func openWindow(chatProvider: ChatProvider? = nil) {
-    if let existing = window, existing.isVisible {
+    if let existing = window, existing.isVisible || existing.isMiniaturized {
+      if existing.isMiniaturized { existing.deminiaturize(nil) }
       existing.makeKeyAndOrderFront(nil)
       return
     }
