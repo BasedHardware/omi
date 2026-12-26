@@ -492,7 +492,7 @@ class AuthenticationProvider extends BaseProvider {
     if (token != null) {
       User currentUser;
       try {
-        currentUser = FirebaseAuth.instance.currentUser!;
+        currentUser = _auth.currentUser!;
       } catch (e, stackTrace) {
         AppSnackbar.showSnackbarError(
           globalNavigatorKey.currentContext?.l10n.authUnexpectedErrorFirebase ??
