@@ -132,3 +132,23 @@ def test_save_token_registration_order_uses_transaction():
     # The ordered path must not also take the unversioned write.
     token_ref = mock_user_ref.collection.return_value.document.return_value
     token_ref.set.assert_not_called()
+
+
+def test_fcm_token_route_returns_400_for_bad_device_header(monkeypatch):
+    from fastapi import HTTPException
+
+    import routers.notifications as notifications_router
+    from models.other import SaveFcmTokenRequest
+
+    def raise_value_error(uid, token_data):
+        raise ValueError('device_key contains prohibited path-traversal or control characters')
+
+    monkeypatch.setattr(notifications_router.notification_db, 'save_token', raise_value_error)
+    with pytest.raises(HTTPException) as raised:
+        notifications_router.save_token(
+            SaveFcmTokenRequest(fcm_token='tok1', time_zone='UTC'),
+            uid='user_1',
+            x_app_platform='ios',
+            x_device_id_hash='../bad',
+        )
+    assert raised.value.status_code == 400
