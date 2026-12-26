@@ -120,6 +120,22 @@ async def test_a_deletion_between_two_passes_takes_nothing_that_is_shown(owner, 
     assert seen == [[47, 56, 60]] * 3 and not owner.rows[OTHER].get('v3_hides_speech')
 
 
+@pytest.mark.parametrize('end,hidden', [(75, False), (66, True)], ids=['after it', 'deleted too'])
+def test_a_line_whose_beginning_a_conversation_has(owner, end, hidden):
+    """Only its rest, from second 60 on, is asked about."""
+    claim = {'conversation_id': 'card', 'start': at(20), 'end': at(60)}
+    held = {**recording(words(20, 25), words(30, end), claims=[claim]), 'id': 'other'}
+    deleted_copies.find(owner, 'u', [held])
+    assert deleted_copies.hides(held, at(30), at(end)) is hidden
+
+
+def test_a_line_mostly_after_the_deletion_stays_when_another_covers_its_end(owner):
+    claim = {'conversation_id': 'card', 'start': at(70), 'end': at(120)}
+    held = {**recording(words(55, 90), words(70, 120), claims=[claim]), 'id': 'other'}
+    deleted_copies.find(owner, 'u', [held])
+    assert not deleted_copies.hides_speech(held)
+
+
 @pytest.mark.asyncio
 async def test_a_second_recording_of_both_people_does_not_bring_it_back(owner, monkeypatch):
     """Each of the two holds both lines. What one shows is not a reason to show the deleted line of the other."""
