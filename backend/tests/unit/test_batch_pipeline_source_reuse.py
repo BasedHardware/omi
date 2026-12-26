@@ -1026,6 +1026,18 @@ def test_lost_canonical_fallback_is_durable_idempotent_and_survives_off(defect, 
     assert store.client.rows == before and observed.count('fallback') == 1
 
 
+def test_a_deleted_recording_whose_canonical_is_lost_closes_without_text():
+    store, original = setup_store()
+    item, binding = prepare_copy(store, original)
+    ledger = sync_content_ledger_ref(store.client, UID, binding.content_id)
+    patch_document(store, ledger, {'owner_cancel_requested_at': NOW})
+    patch_document(store, store.ref('jobs', SOURCE), {'state': 'dead'})
+    assert project_alias(store, item, binding, NOW, policy=ProjectionPolicy())
+    assert store.ref('jobs', COPY).get().to_dict()['state'] == 'committed'  # not queued for its own transcription
+    receipt = store.ref('results', COPY).get().to_dict()['projection']
+    assert receipt['disposition'] == 'superseded' and not receipt.get('conversation_id')
+
+
 @pytest.mark.parametrize(
     'unsupported',
     [

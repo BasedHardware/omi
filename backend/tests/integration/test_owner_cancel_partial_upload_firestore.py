@@ -250,6 +250,19 @@ def test_a_sibling_file_goes_back_to_the_phone_only_when_its_text_is_recognised(
         assert 'expires_at' not in upload.row('intakes', batch.binding.job_id)
 
 
+def test_the_source_file_row_of_another_piece_stays(lane, upload):
+    """An erased piece gives up its own claim on a file, never the claim of the piece that has the text."""
+    batch = upload.seed(('said', 'waits'), files=2, reuse_keys=True)
+    key = upload.row('jobs', batch.ids[1])['source_reuse_key']
+    upload.projections.ref('projections', f'source-{key}').set({'segment_id': 'another-piece'})
+    lane.finish(batch, 0)
+    lane.projector.project(batch.ids[0])
+    upload.requeue(batch, 1)
+    assert upload.cancel(batch).outcome is Outcome.ALREADY_PROCESSED
+    assert upload.row('jobs', batch.ids[1]) is None
+    assert upload.row('projections', f'source-{key}')['segment_id'] == 'another-piece'
+
+
 def test_a_unit_with_some_parts_in_conversations_reports_them_and_adds_no_more(lane, upload, monkeypatch):
     batch = upload.seed(('long',), duration_seconds=310)
     lane.payload.update(
