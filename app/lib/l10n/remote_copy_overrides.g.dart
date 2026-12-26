@@ -4097,6 +4097,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'tasksGroupByDate',
     'tasksGroupByProject',
     'tasksLater',
+    'tasksLoadFailed',
     'tasksMarkComplete',
     'tasksNoDeadline',
     'tasksNoProject',
@@ -22340,6 +22341,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get tasksLater => RemoteCopy.active?.text('tasksLater', localeName) ?? super.tasksLater;
+
+  @override
+  String get tasksLoadFailed => RemoteCopy.active?.text('tasksLoadFailed', localeName) ?? super.tasksLoadFailed;
 
   @override
   String get tasksMarkComplete => RemoteCopy.active?.text('tasksMarkComplete', localeName) ?? super.tasksMarkComplete;

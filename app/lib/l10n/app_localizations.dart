@@ -31911,6 +31911,12 @@ abstract class AppLocalizations {
   /// **'Couldn\'t transcribe'**
   String get summaryTranscriptionFailedTitle;
 
+  /// The one line in the middle of the Tasks page when the task list could not be loaded and there is nothing to show. A Try Again button is under it.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load your tasks.'**
+  String get tasksLoadFailed;
+
   /// One quiet line on a task card inside a chat, shown when the task could not be read from the server. The whole card is a button that tries again. No trailing period.
   ///
   /// In en, this message translates to:

@@ -18348,5 +18348,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get summaryTranscriptionFailedTitle => 'Couldn\'t transcribe';
 
   @override
+  String get tasksLoadFailed => 'Couldn\'t load your tasks.';
+
+  @override
   String get couldNotLoadTask => 'Couldn\'t load this task';
 }

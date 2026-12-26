@@ -12927,5 +12927,6 @@
     "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it.",
     "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
     "summaryTranscriptionFailedTitle": "Couldn't transcribe",
+    "tasksLoadFailed": "Couldn't load your tasks.",
     "couldNotLoadTask": "Couldn't load this task"
 }
