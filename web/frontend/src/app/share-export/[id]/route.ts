@@ -14,7 +14,15 @@ export async function GET(
     Link: shareLinkHeader(id),
     'Cache-Control': 'private, no-store',
   };
-  const memory = await getSharedMemory(id);
+  let memory;
+  try {
+    memory = await getSharedMemory(id);
+  } catch {
+    return Response.json(
+      { error: 'Shared conversation temporarily unavailable' },
+      { status: 503, headers },
+    );
+  }
   if (!memory)
     return Response.json(
       { error: 'Shared conversation not found' },
