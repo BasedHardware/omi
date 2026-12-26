@@ -178,6 +178,7 @@ def _detach_transaction(
     gate_token: Optional[str],
 ) -> bool:
     collections = MemoryCollections(uid=uid)
+    store.require_active_account(transaction, db_client, uid)
     if gate_token is None:
         assert_legal_hold_inactive_transaction(transaction, db_client, uid=uid)
         store.assert_no_destructive_operation_transaction(transaction, db_client, uid=uid)

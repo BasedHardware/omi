@@ -10,6 +10,7 @@ from google.cloud.firestore_v1 import transactional  # type: ignore[reportUnknow
 
 from database import _client as _client_mod
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from database.conversation_effect_fence import require_active_account
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.legal_holds import (
     LegalHoldAuthorityUnavailable,
@@ -17,6 +18,7 @@ from database.legal_holds import (
     assert_destructive_gate_still_ours,
     assert_destructive_operation_transaction,
     current_destructive_operation_token,
+    destructive_gate_active,
 )
 from database.memory_collections import MemoryCollections
 from models.memories import confidence_fields_for_evidence
@@ -327,12 +329,36 @@ def _iter_collection_documents(collection: Any) -> Any:
         cursor = page[-1]
 
 
+def erase_memory_history(uid: str, database: Any, ref: Any, *, update: Optional[dict[str, Any]] = None) -> None:
+    """An explicit erase can race an account wipe even after its gate check."""
+    kind = "explicit_memory_deletion"
+    if not destructive_gate_active(uid, kind=kind):
+        if update is None:
+            ref.delete()
+        else:
+            ref.update(update)
+        return
+    token = current_destructive_operation_token(uid, kind=kind)
+
+    @_typed_transactional
+    def erase(transaction: Any) -> None:
+        require_active_account(transaction, database, uid)
+        assert_destructive_operation_transaction(transaction, database, uid=uid, kind=kind, token=token)
+        if update is None:
+            transaction.delete(ref)
+        else:
+            transaction.update(ref, update)
+
+    erase(database.transaction())
+
+
 def purge_canonical_privacy_history_for_memories(
     uid: str,
     memory_ids: List[str],
     *,
     firestore_client: Any = None,
     preserve_source_replacement_receipts: bool = False,
+    pending_merges: Optional[set[str]] = None,
     revalidate_gate: bool = False,
     gate_kind: str = "explicit_memory_deletion",
 ) -> Dict[str, List[str]]:
@@ -359,22 +385,18 @@ def purge_canonical_privacy_history_for_memories(
         if not isinstance(payload, dict):
             continue
         if _value_references_memory_id(payload, target_ids):
-            # Review stores the original and combined text in its encrypted Undo journal.
-            packet = payload.get("source_packet_id")
+            # A person-written predecessor is detached before source replacement.
+            # Keep the merge operation as the locator for its encrypted Undo journal.
             if (
-                isinstance(packet, str)
-                and packet.startswith("review:")
-                and payload.get("operation_type") == "ledger_mutation"
+                pending_merges
+                and payload.get('operation_type') == 'ledger_mutation'
+                and str(payload.get('source_packet_id')).startswith('review:')
+                and pending_merges.intersection(payload.get('committed_memory_item_ids') or [])
             ):
-                change_id = packet.split(":")[1]
-                change = user_ref.collection("review_changes").document(hashlib.sha256(change_id.encode()).hexdigest())
-                if (change.get().to_dict() or {}).get("memory_hygiene"):
-                    if revalidate_gate:
-                        assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=database)
-                    change.delete()
+                continue
             if revalidate_gate:
                 assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=database)
-            document.reference.delete()
+            erase_memory_history(uid, database, document.reference)
             deleted_operation_ids.add(str(document.id))
     if deleted_operation_ids:
         removed['memory_operations'] = sorted(deleted_operation_ids)
@@ -387,7 +409,7 @@ def purge_canonical_privacy_history_for_memories(
         if payload.get('operation_id') in deleted_operation_ids or _value_references_memory_id(payload, target_ids):
             if revalidate_gate:
                 assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=database)
-            document.reference.delete()
+            erase_memory_history(uid, database, document.reference)
             removed_commits.append(str(document.id))
     if removed_commits:
         removed['memory_commits'] = sorted(removed_commits)
@@ -401,12 +423,13 @@ def purge_canonical_privacy_history_for_memories(
             _value_references_memory_id(payload, target_ids)
             or (
                 payload.get('operation_id') in deleted_operation_ids
-                and (payload.get("payload") or {}).get("reason") != "independent_lineage_source_survived"
+                and (payload.get("payload") or {}).get("reason")
+                not in {"independent_lineage_source_survived", "conversation_reprocess_retract"}
             )
         ):
             if revalidate_gate:
                 assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=database)
-            document.reference.delete()
+            erase_memory_history(uid, database, document.reference)
             removed_outbox.append(str(document.id))
     if removed_outbox:
         removed['memory_outbox'] = sorted(removed_outbox)
@@ -418,7 +441,7 @@ def purge_canonical_privacy_history_for_memories(
             if isinstance(payload, dict) and _value_references_memory_id(payload, target_ids):
                 if revalidate_gate:
                     assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=database)
-                document.reference.delete()
+                erase_memory_history(uid, database, document.reference)
                 removed_ids.append(str(document.id))
         if removed_ids:
             removed[collection_name] = sorted(removed_ids)
@@ -432,8 +455,11 @@ def purge_canonical_privacy_history_for_memories(
             continue
         if revalidate_gate:
             assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=database)
-        document.reference.update(
-            {'planned_by_trigger': {key: value for key, value in planned.items() if key not in target_ids}}
+        erase_memory_history(
+            uid,
+            database,
+            document.reference,
+            update={'planned_by_trigger': {key: value for key, value in planned.items() if key not in target_ids}},
         )
 
     if not preserve_source_replacement_receipts:
@@ -456,6 +482,7 @@ def purge_source_replacement_receipts_for_memories(
     firestore_client: Any = None,
     revalidate_gate: bool = False,
     gate_kind: str = "explicit_memory_deletion",
+    completed_conversation_id: Optional[str] = None,
 ) -> List[str]:
     target_ids = {memory_id for memory_id in memory_ids if memory_id}
     if not target_ids:
@@ -466,9 +493,20 @@ def purge_source_replacement_receipts_for_memories(
     for document in _iter_collection_documents(collection):
         payload = document.to_dict()
         if isinstance(payload, dict) and _value_references_memory_id(payload, target_ids):
+            # A restored fact can participate in a later deletion before this
+            # one finishes. Only the original cascade can retire its inventory.
+            if (
+                payload.get("retracted_memory_ids")
+                and not payload.get("committed_memory_ids")
+                and (
+                    payload.get("conversation_id") != completed_conversation_id
+                    or not target_ids.issuperset(payload["retracted_memory_ids"])
+                )
+            ):
+                continue
             if revalidate_gate:
                 assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=database)
-            document.reference.delete()
+            erase_memory_history(uid, database, document.reference)
             removed.append(str(document.id))
     return sorted(removed)
 
@@ -503,6 +541,8 @@ def _finalize_canonical_privacy_tombstones_transaction(
             # fence the transaction against, so proceed without it.
             gate_token = None
         if gate_token is not None:
+            if gate_kind == "explicit_memory_deletion":
+                require_active_account(transaction, database, collections.uid)
             assert_destructive_operation_transaction(
                 transaction,
                 database,

@@ -42,7 +42,7 @@ def merged(hygiene, monkeypatch):
     for unused in ("old", "new"):
         del db.rows["users", UID, "memory_items", unused]
 
-    def setup(*, three=False, authored=False, citations=True, graph=False, manual=False):
+    def setup(*, three=False, authored=False, citations=True, graph=False, manual=False, duplicate=False):
         for cid, content in TEXT.items():
             if cid == "three" and not three:
                 continue
@@ -51,7 +51,7 @@ def merged(hygiene, monkeypatch):
                 source_type="conversation",
                 source_id=cid,
                 source_version="v1",
-                conversation_id=cid,
+                conversation_id=None if duplicate else cid,
                 artifact_preservation="preserved",
             )
             row = memory("fact_" + cid, content)
@@ -73,6 +73,13 @@ def merged(hygiene, monkeypatch):
             db.rows["users", UID, "memory_evidence", ev.evidence_id] = ev.model_dump(mode="json")
 
         def merge(left, right, text):
+            if duplicate:
+                from database import review_changes, review_memory_changes
+
+                change = ReviewChange(change_id="duplicate", kind="merge_memories", title=text, created_at=NOW)
+                operation = review_memory_changes.MemoryEdit(memory_id=left, duplicate_memory_id=right, content=text)
+                review_changes.record_agent_change(UID, change, [], edit_key="duplicate", memory_edit=operation)
+                return db.rows["users", UID, "memory_items", left]["superseded_by"]
             operation = edit(
                 "merge_memories",
                 target="memory_items/" + left,
@@ -108,7 +115,9 @@ def cascade(monkeypatch):
         monkeypatch.setattr(adapter, "delete_canonical_memory_vector", MagicMock(return_value=True))
         monkeypatch.setattr(atom_keyword_index, "delete_atom_keyword_doc", MagicMock(return_value=True))
         intents = set()
-        conversations.conversation_tombstones.record_deletion.side_effect = lambda uid, cid, **kw: intents.add(cid) or frozenset({cid})
+        conversations.conversation_tombstones.record_deletion.side_effect = lambda uid, cid, **kw: intents.add(
+            cid
+        ) or frozenset({cid})
         monkeypatch.setattr(conversations.conversation_tombstones, "is_deleted", lambda uid, cid: cid in intents)
 
         def delete(client, cid):

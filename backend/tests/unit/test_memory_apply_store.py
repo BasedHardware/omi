@@ -190,6 +190,9 @@ class _FakeDocumentRef:
 
 
 class _FakeReceiptQuery:
+    def document(self, uid):
+        return self._db.document(f"{self._path}/{uid}")
+
     def __init__(self, db, path):
         self._db = db
         self._path = path

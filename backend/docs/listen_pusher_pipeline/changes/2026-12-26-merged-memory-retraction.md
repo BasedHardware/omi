@@ -7,3 +7,9 @@ The existing deletion gate, retry receipt and HTTP contract are unchanged.
 No rollout flag or migration is required.
 
 [Route and transaction tests](../../../tests/unit/test_merged_memory_retraction.py)
+
+A cascade checks both Review journal formats and deletion receipts before
+restoring originals. It retries when an original cannot be accounted for.
+A second cascade cannot consume pending search deletes. Generated profiles
+that cite a withdrawn memory and cached chat summaries are invalidated.
+Earlier assistant replies remain in chat history and exports.

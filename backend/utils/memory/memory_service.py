@@ -61,13 +61,14 @@ from database.conversation_effect_fence import (
 from database.memory_collections import MemoryCollections
 from database.released_memory_projection import projected_stream_list
 from database.memory_apply_store import EvidenceIdentityConflict, privacy_deletion_receipt_id
-from database.memory_ledger import purge_source_replacement_receipts_for_memories
+from database.memory_ledger import erase_memory_history, purge_source_replacement_receipts_for_memories
 from database.legal_holds import (
     DestructiveGateTakeover,
     assert_account_deletion_permitted,
     assert_destructive_gate_still_ours,
     assert_no_destructive_operation_transaction,
     current_destructive_operation_token,
+    destructive_gate_active,
     DestructiveOperationInProgress,
     LegalHoldAuthorityUnavailable,
     destructive_operation_gate,
@@ -290,7 +291,7 @@ def _delete_historical_privacy_overrides(uid: str, memory_ids: List[str], *, db_
     collections = MemoryCollections(uid=uid)
     for memory_id in dict.fromkeys(memory_id for memory_id in memory_ids if memory_id):
         _revalidate_explicit_deletion(uid, db_client=client)
-        client.document(f"{collections.memory_historical_overrides}/{memory_id}").delete()
+        erase_memory_history(uid, client, client.document(f"{collections.memory_historical_overrides}/{memory_id}"))
 
 
 @dataclass(frozen=True)
@@ -2673,7 +2674,7 @@ class MemoryService:
         client = self.db_client if self.db_client is not None else default_db_client
         for start in range(0, len(normalized), bounded_batch_size):
             chunk = normalized[start : start + bounded_batch_size]
-            if effect_source is not None:
+            if effect_source is not None or destructive_gate_active(uid, kind='explicit_memory_deletion'):
                 self._write_fenced_historical_overrides(client, uid, chunk, status, effect_source)
                 continue
             batch_factory = getattr(client, "batch", None)
@@ -2704,15 +2705,23 @@ class MemoryService:
         uid: str,
         memory_ids: list[str],
         status: MemoryItemStatus,
-        effect_source: ConversationEffectSource,
+        effect_source: ConversationEffectSource | None,
     ) -> None:
         collection = MemoryCollections(uid=uid).memory_historical_overrides
 
         @transactional
         def apply(transaction):
             require_active_account(transaction, client, uid)
-            effect_source.validate(transaction, client, uid)
-            assert_no_destructive_operation_transaction(transaction, client, uid=uid)
+            if effect_source is None:
+                from database.legal_holds import assert_destructive_operation_transaction
+
+                kind = "explicit_memory_deletion"
+                assert_destructive_operation_transaction(
+                    transaction, client, uid=uid, kind=kind, token=current_destructive_operation_token(uid, kind=kind)
+                )
+            else:
+                effect_source.validate(transaction, client, uid)
+                assert_no_destructive_operation_transaction(transaction, client, uid=uid)
             for memory_id in memory_ids:
                 transaction.set(
                     client.document(f"{collection}/{memory_id}"),
@@ -4882,6 +4891,7 @@ class MemoryService:
                 purge_source_replacement_receipts_for_memories(
                     uid,
                     retracted_ids,
+                    completed_conversation_id=conversation_id,
                     revalidate_gate=_EXPLICIT_DELETION_ACTIVE.get(),
                     firestore_client=self.db_client,
                 )

@@ -1177,12 +1177,9 @@ def _item_has_conversation_source(item: MemoryItem, conversation_id: str) -> boo
 
 
 def is_combined_ledger_fact(item: MemoryItem) -> bool:
-    return (
-        item.ledger_schema_version == "knowledge_ledger.v1"
-        and item.kind == MemoryKind.fact
-        and item.write_reason in {LedgerWriteReason.daily_reconciliation, LedgerWriteReason.agent_reusable_conclusion}
-        and len(item.evidence) > 1
-    )
+    from database.merged_memory_retraction import review_fact
+
+    return review_fact(item) and len(item.evidence) > 1
 
 
 def replacement_lineage_targets(items: Iterable[MemoryItem], *, deleting: bool) -> set[str]:
@@ -1554,6 +1551,7 @@ def _replace_conversation_source_firestore_transaction(
     if writes or not require_deletion_gate:
         assert_no_destructive_operation_transaction(transaction, db_client, uid=uid)
     else:
+        require_active_account(transaction, db_client, uid)
         if deletion_gate_token is None:
             raise ConversationSourceReplacementConflict(
                 f"empty replacement requires privacy gate authority uid={uid} conversation_id={conversation_id}"
@@ -1591,6 +1589,23 @@ def _replace_conversation_source_firestore_transaction(
             or receipt.replacement_digest != replacement_digest
         ):
             raise ConversationSourceReplacementConflict("replacement receipt identity mismatch")
+        # Another source may have been deleted after our commit. Its newer
+        # generation and the state of our former survivors do not cancel cleanup.
+        if (
+            require_deletion_gate
+            and not writes
+            and not expected_source_items
+            and not receipt.committed_memory_ids
+            and receipt.retracted_memory_ids
+            and receipt.control_state.account_generation == control.account_generation
+        ):
+            return ConversationSourceReplacementResult(
+                control_state=control,
+                retracted_memory_ids=receipt.retracted_memory_ids,
+                committed_memory_ids=[],
+                reactivated_memory_ids=[],
+                tombstoned_evidence_ids=receipt.tombstoned_evidence_ids,
+            )
         receipt_is_current = (
             receipt.control_state.account_generation == control.account_generation
             and receipt.control_state.source_generation == control.source_generation
@@ -1693,6 +1708,7 @@ def _replace_conversation_source_firestore_transaction(
     evidence_by_old_item: Dict[str, List[MemoryEvidence]] = {}
     old_evidence_ids: set[str] = set()
     merge_citations: Dict[str, tuple[str, MemoryEvidence]] = {}
+    mixed_source_ids: set[str] = set()
     for memory_id in sorted(expected_by_id):
         item_ref = db_client.document(f"{collections.memory_items}/{memory_id}")
         item_snapshot = item_ref.get(transaction=transaction)
@@ -1732,6 +1748,7 @@ def _replace_conversation_source_firestore_transaction(
             if evidence.source_id != conversation_id and evidence.conversation_id != conversation_id:
                 if not combined:
                     raise ConversationSourceReplacementConflict(f"source evidence changed: {embedded.evidence_id}")
+                mixed_source_ids.add(memory_id)
                 # The merged wording is indivisible. Its other original's evidence
                 # belongs to the survivor. Review also creates its own citations.
                 if evidence.source_type == "agent_conclusion":
@@ -1756,6 +1773,11 @@ def _replace_conversation_source_firestore_transaction(
             raise ConversationSourceReplacementConflict(f"superseded lineage item disappeared: {memory_id}")
         item = parse_snapshot_strict(MemoryItem, item_snapshot, payload_from_snapshot=_typed_doc)
         expected = expected_reactivation_by_id[memory_id]
+        receipt_ref = db_client.document(
+            f"{collections.memory_deletion_receipts}/{privacy_deletion_receipt_id(uid, memory_id)}"
+        )
+        if receipt_ref.get(transaction=transaction).exists:
+            raise ConversationSourceReplacementConflict("superseded lineage has a deletion receipt")
         canonical_target = (item.canonical_memory_id or item.superseded_by or "").strip()
         restore_ledger_fact = (
             deleting
@@ -2021,6 +2043,24 @@ def _replace_conversation_source_firestore_transaction(
         results=[replacement_apply_result, *results],
     )
     mutation_count += 1  # committed replacement receipt
+    journals: list[Any] = []
+    context_update: dict[str, Any] = {}
+    if deleting and tombstoned_items:
+        from database.merged_memory_retraction import review_fact, withdrawal_journals
+
+        owner = db_client.document(collections.user_root)
+        accounted_for = set(authoritative_by_id).union(authoritative_reactivation_by_id)
+        for item in authoritative_by_id.values():
+            if review_fact(item):
+                backups = withdrawal_journals(transaction, owner, uid, item.memory_id, accounted_for)
+                if item.memory_id in mixed_source_ids and not backups:
+                    raise ConversationSourceReplacementConflict("combined fact has no verifiable Review journal")
+                journals.extend(backups)
+        if journals:
+            from database.users import retracted_memory_context_update
+
+            context_update = retracted_memory_context_update(transaction, owner, set(tombstoned_items))
+        mutation_count += len(journals) + int(bool(context_update))
     if not writes:
         mutation_count += len(tombstoned_items)  # opaque anti-resurrection receipts
     if mutation_count > _MAX_FIRESTORE_TRANSACTION_MUTATIONS:
@@ -2030,6 +2070,10 @@ def _replace_conversation_source_firestore_transaction(
 
     # No writes occur before the complete source/control/operation validation
     # and mutation preflight above.
+    for journal in journals:
+        transaction.delete(journal)
+    if context_update:
+        transaction.update(db_client.document(collections.user_root), context_update)
     for evidence in tombstoned_evidence.values():
         evidence_ref = db_client.document(f"{collections.memory_evidence}/{evidence.evidence_id}")
         transaction.set(evidence_ref, firestore_data(evidence))

@@ -140,6 +140,7 @@ def purge_stale_review_conflicts_for_memories(
     revalidate_gate: bool = False,
     gate_kind: str = "explicit_memory_deletion",
     keep_live: bool = False,
+    pending_merges: Optional[set[str]] = None,
 ) -> List[str]:
     """Purge every review-derived record that references removed memories.
 
@@ -204,7 +205,7 @@ def purge_stale_review_conflicts_for_memories(
                     # audit fence; remove this derived document whole.
                     if revalidate_gate:
                         assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=client)
-                    doc.reference.delete()
+                    memory_ledger.erase_memory_history(uid, client, doc.reference)
                     purged.add(str(item.get('review_id') or doc.id))
 
                 if len(page) < REVIEW_PURGE_PAGE_SIZE:
@@ -228,6 +229,7 @@ def purge_stale_review_conflicts_for_memories(
             target_ids,
             firestore_client=client,
             preserve_source_replacement_receipts=preserve_source_replacement_receipts,
+            pending_merges=pending_merges,
             revalidate_gate=revalidate_gate,
             gate_kind=gate_kind,
         )
@@ -325,7 +327,7 @@ def _purge_correction_history_for_memories(
             # derived correction history is removed completely.
             if revalidate_gate:
                 assert_destructive_gate_still_ours(uid, gate_kind, firestore_client=db_client)
-            doc.reference.delete()
+            memory_ledger.erase_memory_history(uid, db_client, doc.reference)
             scrubbed.append(str(item.get('correction_id') or doc.id))
         if len(page) < REVIEW_PURGE_PAGE_SIZE:
             break

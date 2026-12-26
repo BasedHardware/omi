@@ -12,6 +12,7 @@ from functools import wraps
 from threading import RLock
 from typing import Any, Callable, Dict, Iterator, List, Optional, TypedDict, cast
 from database.dream_dirty import after_write
+from database.conversation_effect_fence import require_active_account
 
 try:
     from google.api_core.exceptions import NotFound as FirestoreNotFound  # type: ignore[reportAssignmentType]  # fallback class below rebinds the name in stub-less test envs
@@ -1421,6 +1422,7 @@ def detach_conversation(
 def _detach_conversation_transaction(
     transaction: Any, database: Any, memory_ref: Any, uid: str, conversation_id: str, gate_token: Optional[str]
 ) -> bool:
+    require_active_account(transaction, database, uid)
     if gate_token is None:
         assert_legal_hold_inactive_transaction(transaction, database, uid=uid)
         assert_no_destructive_operation_transaction(transaction, database, uid=uid)
@@ -1517,6 +1519,7 @@ def delete_memory(uid: str, memory_id: str, *, firestore_client: Any = None) -> 
 
 @transactional
 def _delete_memory_transaction(transaction: Any, database: Any, ref: Any, uid: str, token: str) -> None:
+    require_active_account(transaction, database, uid)
     assert_destructive_operation_transaction(
         transaction, database, uid=uid, kind='explicit_memory_deletion', token=token
     )

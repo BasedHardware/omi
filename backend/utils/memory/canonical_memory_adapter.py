@@ -2870,6 +2870,10 @@ def replace_conversation_sourced_memories(
             "canonical conversation replacement conflicted repeatedly"
         ) from last_conflict
 
+    if not items and claim_destructive_gate and result.retracted_memory_ids:
+        from database.users import invalidate_ai_profile_cache
+
+        invalidate_ai_profile_cache(uid)
     committed_ids = set(result.committed_memory_ids)
     cleanup_ids = [memory_id for memory_id in result.retracted_memory_ids if memory_id not in committed_ids]
     purge_canonical_memory_projections(
@@ -4047,6 +4051,7 @@ def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, cla
             [item.memory_id for item in kept],
             revalidate_gate=claim_destructive_gate,
             reason="person_memory_kept",
+            pending_merges=merged_ids,
             db_client=db_client,
             include_legacy_commits=True,
         )
@@ -4089,6 +4094,9 @@ def _retract_conversation_sourced_memories_under_gate(
     closed with the conversation and its memories intact.
     """
     client = db_client if db_client is not None else default_db_client
+    from database.conversation_effect_fence import require_active_account
+
+    require_active_account(None, client, uid)
     _keep_person_memories(uid, conversation_id, db_client=client, claim_destructive_gate=claim_destructive_gate)
     last_conflict: Optional[ConversationReplacementConflictError] = None
     for attempt in range(_RETRACT_CONFLICT_ATTEMPTS):
