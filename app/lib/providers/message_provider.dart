@@ -585,6 +585,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     agentThinkingAfterText = false;
     awaitedDraft = null;
     _failedReplies.clear();
+    _isNextMessageFromVoice = false;
     _chatAtCap = null;
     _chatQuotaExceeded = false;
     _readAloud.revoke();
@@ -849,7 +850,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     }
 
     String? question;
-    var reachedServer = false;
+    var withAgent = false;
     try {
       if (playResponseAudio) {
         await OmiVoicePlaybackService.instance
@@ -863,7 +864,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       }
       bool firstChunkRecieved = false;
       await for (var chunk in _voiceReplyWithDeadline(file, source)) {
-        reachedServer = true;
+        // The server hands the question over before it says so; an answer of Omi's own is only kept at the end.
+        if (chunk.message?.routedToAgentName != null) withAgent = true;
         // A question for the Lead Agent gets no Omi reply; its confirmation is the routed result.
         if (!firstChunkRecieved &&
             chunk.message?.routedToAgentName == null &&
@@ -994,7 +996,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
 
     if (account != accountEpoch) {
       completeChat(ProductOutcome.cancelled);
-      if (reachedServer) return const VoiceQuestionResult.failed(VoiceQuestionFailure.accountChanged);
+      if (withAgent) return const VoiceQuestionResult.failed(VoiceQuestionFailure.accountChanged);
     }
     if (!chatAttemptCompleted) {
       stopPlayback(VoiceReplyPlaybackInterruptSource.streamError);

@@ -5,7 +5,7 @@ enum VoiceQuestionFailure {
   quota,
   unavailable,
 
-  /// The account changed while the reply was arriving: the question was asked and is not asked again.
+  /// The account changed after the Lead Agent took the question, so it is not asked again.
   accountChanged,
 }
 

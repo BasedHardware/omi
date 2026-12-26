@@ -300,34 +300,40 @@ void main() {
     expect(provider.chatSessionId, 'own');
   });
 
-  test('a voice reply ends, is aborted, and adds nothing to the next chat', () async {
-    final finish = Completer<void>();
-    Future<void>? aborted;
-    final provider = chat(voice: (files, {language, source, abort}) async* {
-      aborted ??= abort;
-      yield ServerMessageChunk('q', '', MessageChunkType.message, message: _row('first question'));
-      await finish.future;
-      yield _done('first reply');
+  for (final (agent, failure, reason) in const [
+    (null, VoiceQuestionFailure.unavailable, 'no answer was kept, so it can be asked again'),
+    ('Agent', VoiceQuestionFailure.accountChanged, 'the agent has it, so it is not asked again'),
+  ]) {
+    test('a voice reply ends, is aborted, and adds nothing to the next chat (agent: $agent)', () async {
+      final finish = Completer<void>();
+      Future<void>? aborted;
+      final provider = chat(voice: (files, {language, source, abort}) async* {
+        aborted ??= abort;
+        yield ServerMessageChunk('q', '', MessageChunkType.message,
+            message: _row('first question')..routedToAgentName = agent);
+        await finish.future;
+        yield _done('first reply');
+      });
+      final question = provider.sendVoiceMessageStreamToServer([
+        [1]
+      ], codec: BleAudioCodec.opus);
+      await pumpEventQueue();
+      expect(provider.messages.first.id, 'first question');
+
+      provider.clearUserData();
+      expect(provider.chatMutationInProgress, isFalse);
+      provider.addMessage(_row('second'));
+      provider.setShowTypingIndicator(true);
+      final result = await question.timeout(const Duration(seconds: 2));
+      await aborted!.timeout(const Duration(seconds: 2));
+      finish.complete();
+      await pumpEventQueue();
+
+      expect(result.failure, failure, reason: reason);
+      expect(provider.messages.single.id, 'second');
+      expect(provider.showTypingIndicator, isTrue);
     });
-    final question = provider.sendVoiceMessageStreamToServer([
-      [1]
-    ], codec: BleAudioCodec.opus);
-    await pumpEventQueue();
-    expect(provider.messages.first.id, 'first question');
-
-    provider.clearUserData();
-    expect(provider.chatMutationInProgress, isFalse);
-    provider.addMessage(_row('second'));
-    provider.setShowTypingIndicator(true);
-    final result = await question.timeout(const Duration(seconds: 2));
-    await aborted!.timeout(const Duration(seconds: 2));
-    finish.complete();
-    await pumpEventQueue();
-
-    expect(result.failure, VoiceQuestionFailure.accountChanged, reason: 'it was asked, so it is not asked again');
-    expect(provider.messages.single.id, 'second');
-    expect(provider.showTypingIndicator, isTrue);
-  });
+  }
 
   test('a failed reply is forgotten with its chat', () async {
     final provider =
