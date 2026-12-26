@@ -4404,6 +4404,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelSubscription => '取消订阅';
 
   @override
+  String get appSubscriptions => '应用订阅';
+
+  @override
+  String get couldNotLoadAppSubscriptions => '无法加载应用订阅。';
+
+  @override
   String endsOnDate(String date) {
     return '于$date结束';
   }

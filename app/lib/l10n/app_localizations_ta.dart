@@ -4518,6 +4518,12 @@ class AppLocalizationsTa extends AppLocalizations {
   String get cancelSubscription => 'சந்தாவை ரத்து செய்யவும்';
 
   @override
+  String get appSubscriptions => 'ஆப்ஸ் சந்தாக்கள்';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'ஆப்ஸ் சந்தாக்களை ஏற்ற முடியவில்லை.';
+
+  @override
   String endsOnDate(String date) {
     return '$date இல் முடிகிறது';
   }

@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Tidak dapat membuka tetapan pembayaran. Sila cuba lagi.",
     "managePaymentMethod": "Urus Kaedah Pembayaran",
     "cancelSubscription": "Batalkan Langganan",
+    "appSubscriptions": "Langganan aplikasi",
+    "couldNotLoadAppSubscriptions": "Langganan aplikasi tidak dapat dimuatkan.",
     "endsOnDate": "Tamat pada {date}",
     "active": "Aktif",
     "freePlan": "Pelan Percuma",

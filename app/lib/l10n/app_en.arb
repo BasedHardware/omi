@@ -5268,6 +5268,14 @@
     "@cancelSubscription": {
         "description": "Button text to cancel a subscription"
     },
+    "appSubscriptions": "App Subscriptions",
+    "@appSubscriptions": {
+        "description": "Heading above the monthly subscriptions to third-party apps from the Omi app store that this person pays for. Not the Omi plan itself."
+    },
+    "couldNotLoadAppSubscriptions": "Couldn't load your app subscriptions.",
+    "@couldNotLoadAppSubscriptions": {
+        "description": "Shown in place of the list of app subscriptions when it could not be read, above a Try Again button."
+    },
     "endsOnDate": "Ends {date}",
     "@endsOnDate": {
         "placeholders": {

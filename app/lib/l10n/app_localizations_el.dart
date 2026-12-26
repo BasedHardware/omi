@@ -4517,6 +4517,12 @@ class AppLocalizationsEl extends AppLocalizations {
   String get cancelSubscription => 'Ακύρωση συνδρομής';
 
   @override
+  String get appSubscriptions => 'Συνδρομές εφαρμογών';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Δεν ήταν δυνατή η φόρτωση των συνδρομών εφαρμογών.';
+
+  @override
   String endsOnDate(String date) {
     return 'Λήγει στις $date';
   }

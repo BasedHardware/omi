@@ -1,0 +1,241 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:omi/backend/http/api/payment.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/gen/payments_wire.g.dart';
+import 'package:omi/env/env.dart';
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/user_usage.dart';
+import 'package:omi/pages/settings/usage_page.dart';
+import 'package:omi/pages/settings/widgets/app_subscriptions_section.dart';
+import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:provider/provider.dart';
+
+typedef Rows = List<GeneratedPaidAppSubscription>;
+
+const failure = ApiFailure<Rows>(ApiProblem(ApiProblemKind.server, statusCode: 503));
+
+GeneratedPaidAppSubscription row(String id, {bool ends = false}) => GeneratedPaidAppSubscription(
+      appId: id,
+      name: id == 'a' ? 'Sleep Coach' : 'Meeting Notes',
+      amount: id == 'a' ? 100 : 500,
+      currency: 'usd',
+      interval: 'month',
+      currentPeriodEnd: DateTime(2027, 1, 12).millisecondsSinceEpoch ~/ 1000,
+      ends: ends,
+    );
+
+/// The confirmation toast keeps its own clock, so pumpAndSettle never returns while it shows.
+Future<void> settle(WidgetTester tester) async {
+  for (var i = 0; i < 12; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+void main() {
+  setUp(() => Env.overrideApiBaseUrl('http://127.0.0.1/'));
+  tearDown(Env.clearApiBaseUrlOverrideForTesting);
+
+  Future<void> pump(WidgetTester tester, AppSubscriptionsSection section) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.dark(),
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('en')],
+      home: Scaffold(
+        backgroundColor: OmiColors.surface0,
+        body: Padding(padding: const EdgeInsets.all(OmiSpacing.md), child: section),
+      ),
+    ));
+    await settle(tester);
+  }
+
+  testWidgets('nothing shows without a subscription or on a server without this list', (tester) async {
+    const old = ApiFailure<Rows>(ApiProblem(ApiProblemKind.notFound, statusCode: 404));
+    for (final ApiResult<Rows> result in [const ApiSuccess<Rows>([]), old]) {
+      await pump(tester, AppSubscriptionsSection(key: UniqueKey(), load: () async => result));
+      expect(find.byType(OmiButton), findsNothing);
+      expect(find.byType(Text), findsNothing);
+    }
+  });
+
+  testWidgets('a failed read says so and can be tried again', (tester) async {
+    ApiResult<Rows> answer = failure;
+    await pump(tester, AppSubscriptionsSection(load: () async => answer));
+    expect(find.text("Couldn't load your app subscriptions."), findsOneWidget);
+    answer = ApiSuccess([row('a')]);
+    await tester.tap(find.text('Try Again'));
+    await settle(tester);
+    expect(find.text("Couldn't load your app subscriptions."), findsNothing);
+    expect(find.text('Sleep Coach'), findsOneWidget);
+  });
+
+  test('the request keeps a failure apart from an empty list', () async {
+    Future<ApiResult<Rows>> answer(int status, Object body) => getPaidAppSubscriptions(send: (request) async {
+          expect(request.method, 'GET');
+          expect(request.url, 'http://127.0.0.1/v1/app-subscriptions');
+          return http.Response(jsonEncode(body), status);
+        });
+    expect((await answer(200, {'subscriptions': []}) as ApiSuccess<Rows>).data, isEmpty);
+    final one = await answer(200, {
+      'subscriptions': [row('a').toJson()],
+    });
+    expect((one as ApiSuccess<Rows>).data.single.name, 'Sleep Coach');
+    expect((await answer(503, {'detail': 'x'}) as ApiFailure<Rows>).problem.kind, ApiProblemKind.server);
+    expect((await answer(404, {'detail': 'x'}) as ApiFailure<Rows>).problem.kind, ApiProblemKind.notFound);
+  });
+
+  testWidgets('a subscription is shown with its price, cancelled after a question, and then shows its end',
+      (tester) async {
+    final cancelled = <String>[];
+    var reads = 0;
+    await pump(
+      tester,
+      AppSubscriptionsSection(
+        // The list lags: it would still show the subscription as going on.
+        load: () async {
+          reads++;
+          return ApiSuccess([row('a'), row('b', ends: true)]);
+        },
+        cancel: (id) async {
+          cancelled.add(id);
+          return {
+            'status': 'success',
+            'cancel_at_period_end': true,
+            'current_period_end': DateTime(2027, 2, 3).millisecondsSinceEpoch ~/ 1000,
+          };
+        },
+      ),
+    );
+    expect(find.text('App Subscriptions'), findsOneWidget);
+    expect(find.text('Sleep Coach'), findsOneWidget);
+    expect(find.textContaining('1.00'), findsOneWidget);
+    expect(find.byType(OmiButton), findsOneWidget);
+
+    await tester.tap(find.byType(OmiButton));
+    await settle(tester);
+    expect(cancelled, isEmpty);
+    // The question speaks about billing only: the app may be gone already.
+    expect(find.textContaining('access'), findsNothing);
+    expect(find.text('Ends Jan 12, 2027'), findsNWidgets(2));
+    await tester.tap(find.text('Cancel Subscription').last);
+    await settle(tester);
+    expect(cancelled, ['a']);
+    expect(find.byType(OmiButton), findsNothing);
+    expect(find.text('Cancelled'), findsOneWidget);
+    expect(find.textContaining('access'), findsNothing);
+    expect(find.textContaining('remain active'), findsNothing);
+    expect(find.text('Ends Feb 3, 2027'), findsOneWidget);
+    expect(reads, 1);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('a subscription that had ended already leaves the list', (tester) async {
+    await pump(
+      tester,
+      AppSubscriptionsSection(
+        load: () async => ApiSuccess([row('a')]),
+        cancel: (_) async => {'status': 'success', 'cancel_at_period_end': false},
+      ),
+    );
+    await tester.tap(find.byType(OmiButton));
+    await settle(tester);
+    await tester.tap(find.text('Cancel Subscription').last);
+    await settle(tester);
+    expect(find.text('Sleep Coach'), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('a cancellation that is not confirmed keeps the button, also when the list fails next', (tester) async {
+    var reads = 0;
+    await pump(
+      tester,
+      AppSubscriptionsSection(
+        load: () async => reads++ == 0 ? ApiSuccess([row('a')]) : failure,
+        cancel: (_) async => null,
+      ),
+    );
+    await tester.tap(find.byType(OmiButton));
+    await settle(tester);
+    await tester.tap(find.text('Cancel Subscription').last);
+    await settle(tester);
+    expect(find.text('Failed to cancel subscription. Please try again.'), findsOneWidget);
+    final kept = find.descendant(of: find.byKey(const Key('app_subscription_a')), matching: find.byType(OmiButton));
+    expect(tester.widget<OmiButton>(kept).isLoading, isFalse);
+    expect(find.text("Couldn't load your app subscriptions."), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  group('the plan page', () {
+    final many = AppSubscriptionsSection(
+      load: () async => ApiSuccess([
+        for (var i = 0; i < 7; i++) GeneratedPaidAppSubscription.fromJson({...row('a').toJson(), 'app_id': 'app$i'})
+      ]),
+    );
+
+    Future<void> pumpPage(WidgetTester tester, UsageProvider provider) async {
+      await tester.pumpWidget(ChangeNotifierProvider.value(
+        value: provider,
+        child: MaterialApp(
+          theme: ThemeData.dark(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: const [Locale('en')],
+          home: UsagePage(debugSkipFetch: true, debugAppSubscriptions: many),
+        ),
+      ));
+      await settle(tester);
+    }
+
+    Future<void> seesAll(WidgetTester tester) async {
+      expect(tester.takeException(), isNull);
+      final last = find.byKey(const Key('app_subscription_app6'), skipOffstage: false);
+      await tester.scrollUntilVisible(last, 200, scrollable: find.byType(Scrollable).last);
+      expect(find.byKey(const Key('app_subscription_app6')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+
+    testWidgets('shows many subscriptions without any usage', (tester) async {
+      await pumpPage(tester, UsageProvider());
+      await seesAll(tester);
+    });
+
+    testWidgets('shows them when the usage could not be read', (tester) async {
+      final provider = UsageProvider(
+        deviceTimeZone: () async => 'Asia/Tokyo',
+        usageRequest: ({required String period, required String? timeZone}) async => throw Exception('down'),
+      );
+      await provider.fetchUsageStats(period: 'today');
+      expect(provider.error, isNotNull);
+      await pumpPage(tester, provider);
+      expect(find.byType(OmiErrorState, skipOffstage: false), findsOneWidget);
+      await seesAll(tester);
+    });
+
+    testWidgets('shows them above the usage', (tester) async {
+      final provider = UsageProvider();
+      provider.debugSetUsage(
+        'today',
+        UsageStats(
+          transcriptionSeconds: 60,
+          speechSeconds: 0,
+          wordsTranscribed: 10,
+          insightsGained: 1,
+          memoriesCreated: 1,
+        ),
+        [],
+      );
+      await pumpPage(tester, provider);
+      expect(find.byKey(const Key('app_subscription_app0'), skipOffstage: false), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

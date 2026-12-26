@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Nevarēja atvērt maksājumu iestatījumus. Lūdzu, mēģiniet vēlreiz.",
     "managePaymentMethod": "Pārvaldīt maksājuma veidu",
     "cancelSubscription": "Atcelt abonementu",
+    "appSubscriptions": "Lietotņu abonementi",
+    "couldNotLoadAppSubscriptions": "Neizdevās ielādēt lietotņu abonementus.",
     "endsOnDate": "Beidzas {date}",
     "active": "Aktīvs",
     "freePlan": "Bezmaksas plāns",

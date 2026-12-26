@@ -4485,6 +4485,12 @@ class AppLocalizationsSl extends AppLocalizations {
   String get cancelSubscription => 'Prekličite naročnino';
 
   @override
+  String get appSubscriptions => 'Naročnine na aplikacije';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Naročnin na aplikacije ni bilo mogoče naložiti.';
+
+  @override
   String endsOnDate(String date) {
     return 'Konča se $date';
   }

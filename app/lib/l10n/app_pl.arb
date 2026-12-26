@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Nie można otworzyć ustawień płatności. Spróbuj ponownie.",
     "managePaymentMethod": "Zarządzaj metodą płatności",
     "cancelSubscription": "Anuluj subskrypcję",
+    "appSubscriptions": "Subskrypcje aplikacji",
+    "couldNotLoadAppSubscriptions": "Nie udało się wczytać subskrypcji aplikacji.",
     "endsOnDate": "Kończy się {date}",
     "active": "Aktywny",
     "freePlan": "Darmowy plan",

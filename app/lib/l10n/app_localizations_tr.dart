@@ -4489,6 +4489,12 @@ class AppLocalizationsTr extends AppLocalizations {
   String get cancelSubscription => 'Aboneliği İptal Et';
 
   @override
+  String get appSubscriptions => 'Uygulama abonelikleri';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Uygulama aboneliklerin yüklenemedi.';
+
+  @override
   String endsOnDate(String date) {
     return '$date tarihinde sona erer';
   }

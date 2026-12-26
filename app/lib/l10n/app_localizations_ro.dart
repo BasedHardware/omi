@@ -4503,6 +4503,12 @@ class AppLocalizationsRo extends AppLocalizations {
   String get cancelSubscription => 'Anulează abonamentul';
 
   @override
+  String get appSubscriptions => 'Abonamente la aplicații';
+
+  @override
+  String get couldNotLoadAppSubscriptions => 'Abonamentele la aplicații nu au putut fi încărcate.';
+
+  @override
   String endsOnDate(String date) {
     return 'Se termină pe $date';
   }

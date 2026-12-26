@@ -1368,6 +1368,8 @@
     "couldNotOpenPaymentSettings": "支払い設定を開けませんでした。もう一度お試しください。",
     "managePaymentMethod": "支払い方法を管理",
     "cancelSubscription": "サブスクリプションをキャンセル",
+    "appSubscriptions": "アプリのサブスクリプション",
+    "couldNotLoadAppSubscriptions": "アプリのサブスクリプションを読み込めませんでした。",
     "endsOnDate": "{date}に終了",
     "active": "アクティブ",
     "freePlan": "無料プラン",

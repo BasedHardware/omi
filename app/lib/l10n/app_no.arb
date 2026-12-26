@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Kunne ikke åpne betalingsinnstillinger. Prøv igjen.",
     "managePaymentMethod": "Administrer betalingsmetode",
     "cancelSubscription": "Avbryt abonnement",
+    "appSubscriptions": "Appabonnementer",
+    "couldNotLoadAppSubscriptions": "Kunne ikke laste inn appabonnementene dine.",
     "endsOnDate": "Slutter {date}",
     "active": "Aktiv",
     "freePlan": "Gratis abonnement",

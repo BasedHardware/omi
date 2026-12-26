@@ -1367,6 +1367,8 @@
     "couldNotOpenPaymentSettings": "Nu s-au putut deschide setările de plată. Vă rugăm să încercați din nou.",
     "managePaymentMethod": "Gestionează metoda de plată",
     "cancelSubscription": "Anulează abonamentul",
+    "appSubscriptions": "Abonamente la aplicații",
+    "couldNotLoadAppSubscriptions": "Abonamentele la aplicații nu au putut fi încărcate.",
     "endsOnDate": "Se termină pe {date}",
     "active": "Activ",
     "freePlan": "Plan gratuit",
