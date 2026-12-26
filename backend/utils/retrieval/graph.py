@@ -10,11 +10,8 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import nullcontext
-from typing import List, Optional, AsyncGenerator, Tuple, Any, Dict, TYPE_CHECKING
+from typing import List, Optional, AsyncGenerator, Any, Dict
 from utils.closing_streaming_response import closing_async_stream
-
-if TYPE_CHECKING:
-    from models.conversation import Conversation
 
 from models.app import App
 from models.chat import ChatSession, Message, PageContext
@@ -132,24 +129,3 @@ async def execute_chat_stream(
 
 # Backward compatibility aliases
 execute_graph_chat_stream = execute_chat_stream
-
-
-def execute_graph_chat(
-    uid: str, messages: List[Message], app: Optional[App] = None, cited: Optional[bool] = False
-) -> Tuple[str, bool, List[Conversation]]:
-    """Synchronous chat execution (backward compatibility).
-
-    Runs the streaming chat and collects the result.
-    """
-    callback_data: Dict[str, Any] = {}
-
-    async def _run():
-        async for _ in execute_chat_stream(uid, messages, app, cited=cited, callback_data=callback_data):
-            pass
-
-    asyncio.run(_run())
-    return (
-        callback_data.get('answer', ''),
-        callback_data.get('ask_for_nps', False),
-        callback_data.get('memories_found', []),
-    )
