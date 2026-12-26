@@ -17,6 +17,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/wal_index_row.dart';
 
 part 'held_replay_worker.dart';
 
@@ -59,6 +60,9 @@ typedef WalSqliteChange = ({Map<String, dynamic> row, Map<String, dynamic>? orig
 typedef WalSqliteCommit = ({int generation, Map<String, Map<String, dynamic>> upserted, List<String> removed});
 
 const _equality = DeepCollectionEquality();
+
+/// Where a row sits in insertion order. The key orders rows that share a [seq].
+typedef WalRowPlace = ({int seq, String rowKey});
 
 class WalSqliteStore {
   WalSqliteStore._(this._db) {
@@ -367,19 +371,21 @@ class WalSqliteStore {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() {
       if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
-      _db.execute('DELETE FROM wals');
+      final (kept, args) = _notExcluded(_unreadableKeys());
+      _db.execute('DELETE FROM wals WHERE 1$kept', args);
       _insertAll(rows, now);
       return _bumpGeneration();
     });
   }
 
-  /// Replaces the working set only (see [warmRows]): cold rows stay as stored.
+  /// Replaces the working set only (see [eachRow]): cold rows stay as stored.
   /// For full-snapshot writers whose ledger loaded only the working set.
   int replaceWarm(Iterable<Map<String, dynamic>> rows, int coldBefore, {bool requireAuthority = false, int? nowMs}) {
     final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() {
       if (requireAuthority && !authoritative) throw WalSqliteNotAuthoritative();
-      _db.execute('DELETE FROM wals WHERE resident=1 OR timer_start >= ?', [coldBefore]);
+      final (kept, args) = _notExcluded(_unreadableKeys());
+      _db.execute('DELETE FROM wals WHERE (resident=1 OR timer_start >= ?)$kept', [coldBefore, ...args]);
       _insertAll(rows, now);
       return _bumpGeneration();
     });
@@ -477,6 +483,70 @@ class WalSqliteStore {
 
   int get rowCount => _db.select('SELECT COUNT(*) n FROM wals').single['n'] as int;
 
+  /// Runs [visit] on one row at a time. `select` copies every row out first, which for a long list is
+  /// hundreds of MB of JSON text: enough to end the process.
+  void _eachRow(String sql, List<Object?> args, void Function(Row row) visit) {
+    final statement = _db.prepare(sql);
+    try {
+      final cursor = statement.selectCursor(args);
+      while (cursor.moveNext()) {
+        visit(cursor.current);
+      }
+    } finally {
+      statement.dispose();
+    }
+  }
+
+  /// Every row in insertion order, or, with [coldBefore], only the UI isolate's working set: every
+  /// resident row plus every other one at or after it. A row whose text cannot be read is passed as
+  /// null: it stays stored and hides no other. [limit] reads one part, after the row [after]; the
+  /// answer is the last row's place when there may be more.
+  WalRowPlace? eachRow(void Function(String key, Map<String, dynamic>? row) visit,
+      {int? coldBefore, WalRowPlace? after, int? limit}) {
+    final from = after ?? (seq: -1 << 62, rowKey: '');
+    final max = limit ?? -1;
+    WalRowPlace? last;
+    var visited = 0;
+    void decoded(Row row) {
+      visited++;
+      last = (seq: row['seq'] as int, rowKey: row['row_key'] as String);
+      visit(row['row_key'] as String, _decode(row['payload_json']));
+    }
+
+    // wals_seq includes the primary key on this WITHOUT ROWID table. Seek
+    // directly to the next page instead of sorting the pending rows again.
+    final warm = coldBefore == null ? '' : ' AND (resident=1 OR timer_start >= ?)';
+    _eachRow(
+        'SELECT row_key, seq, payload_json FROM wals WHERE (seq, row_key) > (?, ?)$warm '
+        'ORDER BY seq, row_key LIMIT ?',
+        [from.seq, from.rowKey, if (coldBefore != null) coldBefore, max],
+        decoded);
+    return visited == limit ? last : null;
+  }
+
+  static Map<String, dynamic>? _decode(Object? payload) {
+    try {
+      return jsonDecode(payload as String) as Map<String, dynamic>;
+    } catch (_) {
+      // Never written by this store's writers.
+      return null;
+    }
+  }
+
+  /// Rows no load can hand to a ledger, so a ledger's snapshot does not name them: replacing the
+  /// index must not remove them.
+  List<String> _unreadableKeys() {
+    final keys = <String>[];
+    eachRow((key, row) {
+      try {
+        decodeWalIndexRow(row);
+      } catch (_) {
+        keys.add(key);
+      }
+    });
+    return keys;
+  }
+
   List<Map<String, dynamic>> _payloads(ResultSet rows) =>
       [for (final row in rows) jsonDecode(row['payload_json'] as String) as Map<String, dynamic>];
 
@@ -529,16 +599,6 @@ class WalSqliteStore {
     return older.isEmpty ? null : boundary;
   }
 
-  /// The UI isolate's working set: every resident row plus every non-resident
-  /// row at or after [coldBefore] (all rows when null), in insertion order.
-  List<Map<String, dynamic>> warmRows(int? coldBefore) {
-    if (coldBefore == null) return allRows();
-    return _payloads(_db.select(
-        'SELECT seq, payload_json FROM wals WHERE resident=1 '
-        'UNION ALL SELECT seq, payload_json FROM wals WHERE resident=0 AND timer_start >= ? ORDER BY seq',
-        [coldBefore]));
-  }
-
   /// Consume each payload inside the statement lifetime. Census and totals need
   /// one consistent snapshot, but neither needs a list of every payload.
   T withPayloads<T>(
@@ -575,8 +635,9 @@ class WalSqliteStore {
   /// Cold rows (non-resident, started before [coldBefore]) matching [where],
   /// newest first, with their row keys. [where] and [args] are fixed SQL
   /// fragments built by [WalColdQuery]; nothing here interpolates row data.
-  /// Rows keyed in [exclude] are left out in SQL, before any payload is decoded.
-  List<(String, Map<String, dynamic>)> coldRows(
+  /// Rows keyed in [exclude] are left out in SQL, before any payload is decoded. A row whose text
+  /// cannot be read has no payload.
+  List<({String key, int timerStart, Map<String, dynamic>? row})> coldRows(
     int coldBefore, {
     String where = '',
     List<Object?> args = const [],
@@ -585,13 +646,17 @@ class WalSqliteStore {
   }) {
     final (notExcluded, excludeArgs) = _notExcluded(exclude);
     final rows = _db.select(
-        'SELECT row_key, payload_json FROM wals WHERE resident=0 AND timer_start < ?$notExcluded'
+        'SELECT row_key, timer_start, payload_json FROM wals WHERE resident=0 AND timer_start < ?$notExcluded'
         '${where.isEmpty ? '' : ' AND ($where)'} ORDER BY timer_start DESC, row_key DESC'
         '${limit == null ? '' : ' LIMIT $limit'}',
         [coldBefore, ...excludeArgs, ...args]);
     return [
       for (final row in rows)
-        (row['row_key'] as String, jsonDecode(row['payload_json'] as String) as Map<String, dynamic>),
+        (
+          key: row['row_key'] as String,
+          timerStart: row['timer_start'] as int,
+          row: _decode(row['payload_json']),
+        ),
     ];
   }
 
@@ -621,7 +686,8 @@ class WalSqliteStore {
         for (final row in rows) {
           final key = row['row_key'] as String;
           if (exclude.contains(key)) continue;
-          final payload = jsonDecode(row['payload_json'] as String) as Map<String, dynamic>;
+          final payload = _decode(row['payload_json']);
+          if (payload == null) continue;
           final file = payload['file_path'];
           if (file is String && file.split('/').last.startsWith('audio_omibatch')) continue;
           payload['owner_uid'] = uid;
@@ -700,12 +766,6 @@ class WalSqliteStore {
   /// Every row in insertion order, as the JSON index held them.
   List<Map<String, dynamic>> allRows() => _payloads(_db.select('SELECT payload_json FROM wals ORDER BY seq'));
 
-  /// Every row with its key, in [allRows] order.
-  List<(String, Map<String, dynamic>)> allKeyedRows() => [
-        for (final row in _db.select('SELECT row_key, payload_json FROM wals ORDER BY seq'))
-          (row['row_key'] as String, jsonDecode(row['payload_json'] as String) as Map<String, dynamic>),
-      ];
-
   List<Map<String, dynamic>> byWalId(String walId) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE wal_id=?', [walId]));
 
@@ -717,6 +777,31 @@ class WalSqliteStore {
   bool namesFile(String name) => _db.select(
       "SELECT 1 FROM wals WHERE file_path=?1 OR substr(file_path, -length(?1) - 1)='/' || ?1 LIMIT 1",
       [name]).isNotEmpty;
+
+  /// Whether a row holds sound that came from the storage of [device].
+  bool hasStorageAudioFrom(String device) {
+    // Playback and recovered rows have different IDs. Compare the actual device
+    // using the same decoder as the ledger, never a prefix of the ID.
+    final target = device.toUpperCase();
+    final statement = _db.prepare('''SELECT payload_json FROM wals WHERE CASE
+        WHEN json_valid(payload_json) THEN json_extract(payload_json, '\$.original_storage') = 'sdcard'
+          OR json_extract(payload_json, '\$.download_ring_id') IS NOT NULL ELSE 0 END''');
+    try {
+      final cursor = statement.selectCursor();
+      while (cursor.moveNext()) {
+        final row = _decode(cursor.current['payload_json']);
+        try {
+          final wal = decodeWalIndexRow(row);
+          if (wal.device.toUpperCase() == target) return true;
+        } catch (_) {
+          // As at launch, leave an unreadable row stored.
+        }
+      }
+      return false;
+    } finally {
+      statement.dispose();
+    }
+  }
 
   List<Map<String, dynamic>> byConversation(String conversationId) =>
       _payloads(_db.select('SELECT payload_json FROM wals WHERE conversation_id=?', [conversationId]));

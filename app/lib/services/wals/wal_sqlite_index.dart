@@ -107,7 +107,8 @@ enum WalSqliteOp {
   coldTotals,
   coldPlayback,
   coldReferences,
-  fileKnown;
+  fileKnown,
+  storageAudioFrom;
 
   bool get readOnly => index >= coldRows.index;
 }
@@ -146,7 +147,12 @@ Object? walSqliteWorkerHandle(Object? message) {
     case WalSqliteOp.basenames:
       return walSqliteReferencedBasenamesSync(path, exceptOwners: (m[2] as List<Object?>).cast<String>().toSet());
     case WalSqliteOp.read:
-      return walSqliteReadSync(path, custody: m[2] as bool, warmTerminal: m[3] as int?);
+      return walSqliteReadSync(path,
+          custody: m[2] as bool,
+          warmTerminal: m[3] as int?,
+          part: m.length < 5
+              ? null
+              : (after: m[4] as WalRowPlace?, coldBefore: m[5] as int?, token: m[6] as int, limit: m[7] as int));
     case WalSqliteOp.retainedCopies:
       return withWalSqliteStore(
           path,
@@ -198,6 +204,8 @@ Object? walSqliteWorkerHandle(Object? message) {
               exclude: _strings(m[4]), foldCase: m[5] as bool));
     case WalSqliteOp.fileKnown:
       return withWalSqliteStore(path, (store) => _strings(m[2]).any((name) => store.namesFile(name)));
+    case WalSqliteOp.storageAudioFrom:
+      return withWalSqliteStore(path, (store) => store.hasStorageAudioFrom(m[2] as String));
   }
 }
 
@@ -269,40 +277,95 @@ WalSqliteCommit walSqliteCommitSync(String path, List<Object?> changePairs, List
       ),
     );
 
+typedef WalSqliteRead = ({int generation, Object value, int skipped, int? coldBefore, WalRowPlace? next});
+typedef WalSqlitePart = ({WalRowPlace? after, int? coldBefore, int token, int limit});
+
+/// Every row's JSON brings its own copy of the account, the device and the recording it belongs to.
+Map<String, dynamic> _shareStrings(Map<String, dynamic> row, Map<String, String> shared) {
+  for (final field in const [
+    'owner_uid', 'device', 'device_model', 'live_device_id', 'conversation_id', 'recording_session_id', //
+    'capture_root', 'batch_live_session', 'clock_run',
+  ]) {
+    final value = row[field];
+    if (value is String) row[field] = shared[value] ??= value;
+  }
+  return row;
+}
+
 /// Every row decoded in one snapshot, with the generation it was read at, as
 /// WALs or (when [custody]) as their custody index. Tokens number the rows
 /// like a JSON snapshot's positions, so a fresh ledger adopts them without
 /// rewriting any row.
 /// [warmTerminal]: a ledger load reads only the working set (see
 /// [WalSqliteStore.coldBefore]) and returns its cold boundary.
-({int generation, Object value, int skipped, int? coldBefore}) walSqliteReadSync(String path,
-        {required bool custody, int? warmTerminal}) =>
-    withWalSqliteStore(path, (store) {
-      return store.snapshot(() {
-        final wals = <Wal>[];
-        var skipped = 0;
-        final coldBefore = warmTerminal == null ? null : store.coldBefore(warmTerminal);
-        for (final row in warmTerminal == null ? store.allRows() : store.warmRows(coldBefore)) {
-          try {
-            final wal = decodeWalIndexRow(row)
-              ..loadedIndexToken = wals.length
-              ..loadedIndexSource = path;
-            // The working set's row keys are built here, off the UI isolate (cold-read shadows).
-            if (warmTerminal != null) walRowKey(wal);
-            wals.add(wal);
-          } catch (_) {
-            // Never written by this store's writers; the row stays stored.
-            skipped++;
-          }
-        }
-        return (
-          generation: store.generation,
-          value: custody ? CustodyIndex(wals) : wals,
-          skipped: skipped,
-          coldBefore: coldBefore
-        );
-      });
+/// [part] reads the next `limit` rows of such a load: after the first, `after`, the boundary and the
+/// next token come from the part before it. Parts make one load only while the generation stays.
+WalSqliteRead walSqliteReadSync(String path, {required bool custody, int? warmTerminal, WalSqlitePart? part}) =>
+    withWalSqliteStore(
+        path,
+        (store) => store.snapshot(() {
+              final boundary = part?.after != null
+                  ? part!.coldBefore
+                  : warmTerminal == null
+                      ? null
+                      : store.coldBefore(warmTerminal);
+              return _readRows(store, path, custody, boundary, part);
+            }));
+
+WalSqliteRead _readRows(WalSqliteStore store, String path, bool custody, int? coldBefore, WalSqlitePart? part) {
+  final wals = <Wal>[];
+  var skipped = 0;
+  final shared = <String, String>{};
+  final next = store.eachRow(coldBefore: coldBefore, after: part?.after, limit: part?.limit, (_, row) {
+    try {
+      final wal = decodeWalIndexRow(_shareStrings(row!, shared))
+        ..loadedIndexToken = (part?.token ?? 0) + wals.length
+        ..loadedIndexSource = path;
+      // Only rows started before the boundary shadow cold reads: build their keys here, off the UI isolate.
+      if (coldBefore != null && wal.timerStart < coldBefore) walRowKey(wal);
+      wals.add(wal);
+    } catch (_) {
+      // Never written by this store's writers; the row stays stored.
+      skipped++;
+    }
+  });
+  return (
+    generation: store.generation,
+    value: custody ? CustodyIndex(wals) : wals,
+    skipped: skipped,
+    coldBefore: coldBefore,
+    next: next,
+  );
+}
+
+/// A writer overtook the paged load. Pin one read-only snapshot so writers can
+/// keep committing without invalidating another page. Run on a fresh isolate
+/// so its final list transfers to the caller without a second full copy.
+WalSqliteRead walSqlitePinnedLoad(String path, int warmTerminal, int limit, {void Function(int)? onPage}) {
+  if (limit <= 0) throw ArgumentError.value(limit, 'limit');
+  final store = WalSqliteStore.openReader(path);
+  try {
+    return store.snapshot(() {
+      final generation = store.generation;
+      final boundary = store.coldBefore(warmTerminal);
+      final rows = <Wal>[];
+      var skipped = 0;
+      WalRowPlace? after;
+      do {
+        final part = _readRows(
+            store, path, false, boundary, (after: after, coldBefore: boundary, token: rows.length, limit: limit));
+        final page = part.value as List<Wal>;
+        rows.addAll(page);
+        skipped += part.skipped;
+        after = part.next;
+        onPage?.call(page.length);
+      } while (after != null);
+      return (generation: generation, value: rows, skipped: skipped, coldBefore: boundary, next: null);
     });
+  } finally {
+    store.dispose();
+  }
+}
 
 /// True when [path] exists and holds the authoritative index.
 /// Throws when [path] exists but cannot be opened or read so callers never
@@ -394,12 +457,12 @@ typedef WalSqliteProjections = ({int generation, List<String> keys, List<WalRowP
 /// Every row's projection, read in one snapshot with the generation it reflects.
 WalSqliteProjections walSqliteProjectionsSync(String path) => withWalSqliteStore(path, (store) {
       return store.snapshot(() {
-        final keyed = store.allKeyedRows();
-        return (
-          generation: store.generation,
-          keys: [for (final (key, _) in keyed) key],
-          rows: [for (final (_, row) in keyed) projectWalSqliteRow(row)],
-        );
+        final keys = <String>[], rows = <WalRowProjection>[];
+        store.eachRow((key, row) {
+          keys.add(key);
+          rows.add(row == null ? (custody: null, receipt: null) : projectWalSqliteRow(row));
+        });
+        return (generation: store.generation, keys: keys, rows: rows);
       });
     });
 

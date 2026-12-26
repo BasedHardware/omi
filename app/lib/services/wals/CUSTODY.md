@@ -212,6 +212,15 @@ a playback copy, a batch hold or unconfirmed) plus the newest 200 terminal rows
 The boundary is fixed per load (`WalFileManager.sqliteColdBefore`); the JSON index (kill switch)
 always loads every row. `wal_working_set.dart` owns it.
 
+- **A launch reads in parts.** Someone whose recordings never leave the phone can have a hundred
+  thousand resident rows. `eachRow` decodes one row at a time and the load asks for
+  `WalFileManager.ledgerPartRows` rows per message, so their text, the decoded rows and the copies
+  between isolates are never all in memory. Parts are one load only while the store's generation
+  stays unchanged. The first concurrent commit discards the partial load. One read-only SQLite
+  transaction then reads the same bounded pages on a separate isolate. Later commits remain
+  visible to the next load. The isolate transfers the final list on exit without copying it.
+- **An unreadable row hides no other.** It stays stored, no ledger holds it, and `replaceAll` and
+  `replaceWarm` leave it where it is. The orphan census still stops for it: it may name any file.
 - **Nothing is lost by not loading.** Deltas only write rows the ledger changed or removed, so a
   cold row is never rewritten or deleted by a save. A full-snapshot writer replaces only the
   working set (`replaceWarm`).
@@ -260,7 +269,8 @@ always loads every row. `wal_working_set.dart` owns it.
   lazily, when a screen shows totals. A new recording (started at or after the boundary) never
   needs a cold lookup; native intake still reads cold rows for files the ledger does not hold.
 - **Row keys.** Each row keeps its `walRowKey`, rebuilt only when an identity field changes; the
-  working-set load and cold reads build it on the SQLite worker. The shadow-key set is rebuilt
+  working-set load (for rows before the boundary, the only ones that shadow cold rows) and cold reads
+  build it on the SQLite worker. The shadow-key set is rebuilt
   only when a row joins, leaves or changes.
 - **Readers.** The read-only worker returns Offline Sync history and eligible playback files
   in detached, read-only pages of at most 100, ordered by descending start and row key. Playback

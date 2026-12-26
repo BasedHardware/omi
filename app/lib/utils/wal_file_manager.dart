@@ -124,7 +124,6 @@ class WalFileManager {
   static final _mirrorTokens = <String, int>{};
   static var _mirrorNextToken = 0;
   static int? _mirrorGeneration;
-  static final _sqliteLoadGenerations = Expando<int>('walSqliteLoadGeneration');
   // The last load's generation, for a ledger whose load held no row to carry it (a fresh install).
   static int? _sqliteLastLoadGeneration;
 
@@ -722,6 +721,15 @@ class WalFileManager {
     ]);
   }
 
+  /// Whether a stored row of any owner holds sound that came from the storage of [device].
+  static Future<bool> hasStorageAudioFrom(String device) => _withIndex(() async {
+        final sqlite = _sqlitePath;
+        if (sqlite != null) return _sqliteIsolate<bool>(WalSqliteOp.storageAudioFrom, sqlite, [device]);
+        return (await _loadIndexedWals()).any((w) =>
+            w.device.toUpperCase() == device.toUpperCase() &&
+            (w.originalStorage == WalStorage.sdcard || w.downloadRingId != null));
+      });
+
   /// Cold reads requested in this process (history, references, summaries).
   @visibleForTesting
   static int coldReadsForTesting = 0;
@@ -878,7 +886,7 @@ class WalFileManager {
         ];
         if (changes.isEmpty && removals.isEmpty) return previous;
         final expected =
-            previous?.generation ?? (seed == null ? _sqliteLastLoadGeneration : _sqliteLoadGenerations[seed]);
+            previous?.generation ?? (seed == null ? _sqliteLastLoadGeneration : seed.loadStamp?.generation);
         final rebased = previous?.rebased ?? false;
         _invalidateIndex();
         final revision = _indexRevision;
@@ -1027,21 +1035,50 @@ class WalFileManager {
     // this file reads cross back.
     final custody = identical(project, CustodyIndex.new);
     assert(custody || identical(project, _identity), 'SQLite reads project to List<Wal> or CustodyIndex only');
-    final read = await _sqliteIsolate<({int generation, Object value, int skipped, int? coldBefore})>(
-        WalSqliteOp.read, path, [custody, warmTerminal]);
+    final read = warmTerminal == null
+        ? await _sqliteIsolate<WalSqliteRead>(WalSqliteOp.read, path, [custody, null])
+        : await _readLedgerParts(path, warmTerminal);
     if (warmTerminal != null) _coldBefore = read.coldBefore;
     if (read.skipped > 0) Logger.debug('WalFileManager: ${read.skipped} undecodable SQLite index rows left in place');
     final value = read.value as T;
     if (value is List<Wal>) {
       _sqliteLastLoadGeneration = read.generation;
-      final source = (stamp: 'sqlite:${read.generation}', version: _observedVersion);
+      final source = (stamp: 'sqlite:${read.generation}', version: _observedVersion, generation: read.generation);
       for (final wal in value) {
-        _loadStamps[wal] = source;
-        _sqliteLoadGenerations[wal] = read.generation;
+        wal.loadStamp = source;
       }
     }
     return value;
   }
+
+  /// Rows per part of a ledger load. Someone whose recordings never leave the phone can have a hundred
+  /// thousand: read at once, their text, the decoded rows and the copy sent here are in memory together.
+  @visibleForTesting
+  static int ledgerPartRows = 2000;
+
+  /// The normal load reuses the worker. On the first concurrent commit,
+  /// discard those pages and finish in one snapshot, still in bounded parts.
+  static Future<WalSqliteRead> _readLedgerParts(String path, int warmTerminal) async {
+    final limit = ledgerPartRows;
+    final rows = <Wal>[];
+    WalSqliteRead? read;
+    var skipped = 0;
+    do {
+      final part = await _sqliteIsolate<WalSqliteRead>(
+          WalSqliteOp.read, path, [false, warmTerminal, read?.next, read?.coldBefore, rows.length, limit]);
+      if (read != null && part.generation != read.generation) {
+        rows.clear();
+        return compute(_pinnedLoad, (path, warmTerminal, limit), debugLabel: 'wal_launch_snapshot');
+      }
+      read = part;
+      skipped += part.skipped;
+      rows.addAll(part.value as List<Wal>);
+    } while (read.next != null);
+    return (generation: read.generation, value: rows, skipped: skipped, coldBefore: read.coldBefore, next: null);
+  }
+
+  // Only the path and page settings cross to the retry isolate.
+  static WalSqliteRead _pinnedLoad((String, int, int) args) => walSqlitePinnedLoad(args.$1, args.$2, args.$3);
 
   static Future<T?> _loadIndex<T>(
     File file,
@@ -1059,9 +1096,9 @@ class WalFileManager {
       if (bindings != null && revision == _indexRevision) _retirementBindings[file.path] = bindings;
       final value = result.value;
       if (value is List<Wal>) {
-        final source = (stamp: result.stamp, version: _observedVersion);
+        final source = (stamp: result.stamp, version: _observedVersion, generation: null);
         for (final wal in value) {
-          _loadStamps[wal] = source;
+          wal.loadStamp = source;
         }
       }
       final loaded = result.repair;
@@ -1092,9 +1129,6 @@ class WalFileManager {
     }
   }
 
-  // Per loaded row: what the read that gave it its token saw (see walIndexImageStamp).
-  static final _loadStamps = Expando<({String stamp, String? version})>('walIndexLoadStamp');
-
   /// [seedRow] is any row of the load the caller's tokens come from; the worker checks it seeds from that state.
   static Future<WalIndexWorker> createIndexWorker({
     bool seedFromDisk = false,
@@ -1113,8 +1147,8 @@ class WalFileManager {
               publishProjections: _publishIndexProjections,
               seedFromDisk: seedFromDisk,
               seedPath: seedPath,
-              seedStamp: seedRow == null ? null : _loadStamps[seedRow]?.stamp,
-              seedVersion: seedRow == null ? null : _loadStamps[seedRow]?.version,
+              seedStamp: seedRow?.loadStamp?.stamp,
+              seedVersion: seedRow?.loadStamp?.version,
               journalMaxRecords: journalMaxRecordsForTesting ?? WalIndexWorker.defaultJournalMaxRecords,
               journalMaxBytes: journalMaxBytesForTesting ?? WalIndexWorker.defaultJournalMaxBytes,
               faultForTesting: indexWorkerFaultForTesting,
@@ -1249,8 +1283,8 @@ class WalFileManager {
   static Future<({String version, bool rebased})> saveLedgerSnapshot(
           List<Wal> wals, WalIndexDelta delta, Wal? seed, ({String version, bool rebased})? previous) =>
       _withIndex(() async {
-        final diverged = previous?.rebased == true ||
-            (previous?.version ?? (seed == null ? null : _loadStamps[seed]?.version)) != _observedVersion;
+        final diverged =
+            previous?.rebased == true || (previous?.version ?? seed?.loadStamp?.version) != _observedVersion;
         if (diverged) {
           final loaded = await _loadIndexedWals();
           final changed = delta.changed, removed = delta.removed, original = delta.original;

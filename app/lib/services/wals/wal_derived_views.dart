@@ -211,7 +211,7 @@ class WalDerivedViews {
     if (old == null) return;
     _countPhone(old, -1);
     _movingSeconds -= old.movingSeconds;
-    if (old.membership[4]) _noteMissing(w, leaves: true);
+    if (old.inBucket(4)) _noteMissing(w, leaves: true);
     if (old.held != null) heldRevision++;
     _heldEpochs.remove(w);
     _unindexId(old.id, w);
@@ -226,7 +226,7 @@ class WalDerivedViews {
       }
     }
     for (var i = 0; i < _buckets.length; i++) {
-      if (old.membership[i]) _buckets[i].update(w, false, sortChanged: false);
+      if (old.inBucket(i)) _buckets[i].update(w, false, sortChanged: false);
     }
     _recordingChanged(old, null);
     _refusalSummary = null;
@@ -269,7 +269,7 @@ class WalDerivedViews {
   }
 
   /// Whether [w] is in [missingMembers].
-  bool isMissing(Wal w) => _entries[w]?.membership[4] ?? false;
+  bool isMissing(Wal w) => _entries[w]?.inBucket(4) ?? false;
 
   /// [missingMembers] on device storage (SD card, flash page), in [missingMembers] order.
   Iterable<Wal> get missingOnDeviceMembers =>
@@ -456,14 +456,14 @@ class WalDerivedViews {
     for (var i = 0; i < _buckets.length; i++) {
       // Most rows (synced history) belong to one bucket; skip the hash work
       // for buckets whose membership and sort key did not change.
-      final now = next.membership[i];
-      if (now != (old?.membership[i] ?? false) || (now && startChanged)) {
+      final now = next.inBucket(i);
+      if (now != (old?.inBucket(i) ?? false) || (now && startChanged)) {
         _buckets[i].update(w, now, sortChanged: startChanged);
       }
     }
     _entries[w] = next;
-    final wasMissing = old?.membership[4] ?? false;
-    if (wasMissing || next.membership[4]) _noteMissing(w, leaves: !next.membership[4], joins: !wasMissing);
+    final wasMissing = old?.inBucket(4) ?? false;
+    if (wasMissing || next.inBucket(4)) _noteMissing(w, leaves: !next.inBucket(4), joins: !wasMissing);
     // These lists also key the Offline Sync recording cache. Progress
     // (bytes, speed, ETA) changes neither membership nor recording boundaries.
     final changed = old == null ||
@@ -473,12 +473,12 @@ class WalDerivedViews {
         old.allowanceHeld != next.allowanceHeld ||
         startChanged ||
         old.id != next.id ||
-        old.membership[0] != next.membership[0] ||
-        old.membership[9] != next.membership[9];
+        old.inBucket(0) != next.inBucket(0) ||
+        old.inBucket(9) != next.inBucket(9);
     if (changed && old != null) {
-      if (next.membership[1]) _buckets[1].invalidate();
-      if (next.membership[2]) _buckets[2].invalidate();
-      if (next.membership[6]) _buckets[6].invalidate();
+      if (next.inBucket(1)) _buckets[1].invalidate();
+      if (next.inBucket(2)) _buckets[2].invalidate();
+      if (next.inBucket(6)) _buckets[6].invalidate();
     }
     // Byte progress must not rebuild the status card's pending totals either.
     // A renewed server handle still moves its expiry even if the row looks identical.
@@ -492,7 +492,7 @@ class WalDerivedViews {
 
   void _recordingChanged(_ViewEntry? old, _ViewEntry? next) {
     recordingRevision++;
-    bool touches(int bucket) => old?.membership[bucket] == true || next?.membership[bucket] == true;
+    bool touches(int bucket) => old?.inBucket(bucket) == true || next?.inBucket(bucket) == true;
     if (touches(4)) missingRevision++;
     // A synced phone row affects pending lists only if it can mask a device twin.
     final twin = old?.hiddenId != next?.hiddenId &&
@@ -675,6 +675,13 @@ class _ViewBucket {
 }
 
 class _ViewEntry {
+  // Files of one recording follow each other, so most share their neighbour's key.
+  static Object? _lastRecordingKey;
+  static Object _sharedRecordingKey(Wal w) {
+    final key = walRecordingKey(w);
+    return key == _lastRecordingKey ? _lastRecordingKey! : _lastRecordingKey = key;
+  }
+
   factory _ViewEntry(Wal w) => _ViewEntry._(w, w.syncDisplayState, _moving(w));
   _ViewEntry._(Wal w, this.display, bool moving)
       : processing = w.processing,
@@ -684,13 +691,13 @@ class _ViewEntry {
         status = w.status,
         start = w.timerStart,
         seconds = w.seconds,
-        recording = walRecordingKey(w),
+        recording = _sharedRecordingKey(w),
         expires = w.pendingWorkExpiresAt,
         allowanceHeld = w.allowanceHeldByServer,
         hiddenId = !_onDevice(w) && (w.status == WalStatus.uploaded || w.status == WalStatus.synced) ? w.id : null,
         held = walIsUserHeldCandidate(w) ? (w.filePath, w.ownerUid, w.seconds) : null,
         movingSeconds = moving && !w.serverHeld && !walIsConversationCopy(w) ? max(0, w.seconds) : 0,
-        membership = [
+        _membership = _bits([
           // The Pending and Synced lists of the single-file sync page. A server-held upload is listed as synced.
           w.status != WalStatus.synced &&
               w.status != WalStatus.uploadRejected &&
@@ -710,7 +717,15 @@ class _ViewEntry {
           w.status == WalStatus.uploadRejected,
           moving,
           walIsUserHeldCandidate(w),
-        ];
+        ]);
+  static int _bits(List<bool> flags) {
+    var bits = 0;
+    for (var i = 0; i < flags.length; i++) {
+      if (flags[i]) bits |= 1 << i;
+    }
+    return bits;
+  }
+
   final WalProcessing processing;
   final bool reviewable;
   final bool linkedKept;
@@ -725,5 +740,6 @@ class _ViewEntry {
   final String? hiddenId;
   final (String?, String?, int)? held;
   final int movingSeconds;
-  final List<bool> membership;
+  final int _membership;
+  bool inBucket(int bucket) => _membership & 1 << bucket != 0;
 }

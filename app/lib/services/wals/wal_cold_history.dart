@@ -175,14 +175,14 @@ WalColdRead walColdRowsWhereSync(
     withWalSqliteStore(path, (store) {
       final raw = store.coldRows(coldBefore, where: where, args: args, limit: limit, exclude: exclude);
       final rows = <(String, Wal)>[];
-      for (final (key, row) in raw) {
+      for (final (:key, timerStart: _, :row) in raw) {
+        if (row == null) continue;
         final wal = decodeColdRow(row, dropOwnerless: dropOwnerless);
         if (wal == null) continue;
         walRowKey(wal);
         rows.add((key, wal));
       }
-      final last =
-          raw.isEmpty ? null : (timerStart: (raw.last.$2['timer_start'] as num?)?.toInt() ?? 0, rowKey: raw.last.$1);
+      final last = raw.isEmpty ? null : (timerStart: raw.last.timerStart, rowKey: raw.last.key);
       return (rows: rows, scanned: raw.length, last: last);
     });
 

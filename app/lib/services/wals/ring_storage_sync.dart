@@ -385,12 +385,7 @@ class RingStorageSyncImpl implements RingStorageSync {
     if (_pairingState.wasLocallyPairedBeforeConnect(deviceId)) return true;
     if (_custody.hasPersistedHistory(deviceId)) return true;
     try {
-      final indexed = await WalFileManager.loadIndexedWals();
-      if (indexed.any((w) =>
-          w.device.toUpperCase() == deviceId.toUpperCase() &&
-          (w.originalStorage == WalStorage.sdcard || w.downloadRingId != null))) {
-        return true;
-      }
+      if (await WalFileManager.hasStorageAudioFrom(deviceId)) return true;
     } catch (_) {}
     return false;
   }
