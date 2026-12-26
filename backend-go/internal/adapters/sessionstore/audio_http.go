@@ -34,7 +34,7 @@ func (p *PlanReader) read(ctx context.Context, a queue.Admitting) (AudioPlan, er
 			return rules.ErrSubscription
 		}
 		observed, err := rules.ObserveAccountPlan(user, now)
-		plan = AudioPlan{Plan: observed.ID, PaidUntil: observed.PaidUntil, NewFree: observed.NewFree, Now: now}
+		plan = AudioPlan{Plan: observed.ID, PaidUntil: observed.PaidUntil, NewFree: observed.NewFree, Now: now, StorageOff: storageOff(user)}
 		return err
 	})
 	return plan, err
@@ -153,6 +153,9 @@ type PaidRelease struct {
 // returns its first state and releases nothing. A dry run reports the same
 // answer and writes nothing.
 //
+// An owner who has switched storage off gets no release, whether or not the notice of it
+// arrived here. The state is then "none": the caller has nothing to try again.
+//
 // The edge's signed allowance decision, when it sent one, replaces the plan read
 // here, and audio that expired while held is released too if Copies still finds it.
 func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session.AllowanceClaim, dryRun bool) (PaidRelease, error) {
@@ -175,6 +178,10 @@ func (s *Store) releasePaid(ctx context.Context, uid, key string, claim *session
 		}
 		if err != nil {
 			return err
+		}
+		if plan.StorageOff {
+			out.State = "none"
+			return nil
 		}
 		if bindClaim(&plan, claim); plan.Claim != nil {
 			out, err = s.releaseCovered(ctx, a, key, plan, older, dryRun)

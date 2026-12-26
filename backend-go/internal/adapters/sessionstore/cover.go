@@ -32,10 +32,11 @@ const erasedTime = `EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.u
   OR p.capture_start_s<=c.capture_end_s+120 AND p.capture_end_s>=c.capture_start_s-120))`
 
 // erasedSince says a recording that Go did not make was deleted after a chunk was recorded. Its
-// deletion stores no time, and the chunk may be its file. A chunk that names one iPhone is compared
-// with the recording itself (recordedSeconds). The fence of a single deleted chunk is no recording.
-const erasedSince = `(NOT ` + oneIPhone + ` AND EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id<>''
- AND p.conversation_id NOT LIKE 'chunk/%' AND p.capture_start_s IS NULL AND p.enqueued_at>=to_timestamp(c.capture_start_s)))`
+// deletion stores no time, and the chunk may be its file. That goes for an iPhone's too: once the
+// recording's row is gone, there is nothing left to compare the chunk with. The fence of a single
+// deleted chunk is no recording.
+const erasedSince = `EXISTS (SELECT FROM session_privacy_purges p WHERE p.uid=c.uid AND p.conversation_id<>''
+ AND p.conversation_id NOT LIKE 'chunk/%' AND p.capture_start_s IS NULL AND p.enqueued_at>=to_timestamp(c.capture_start_s))`
 
 // sealFrom is one owner's sealed epochs, and whether Go still has work of them. It
 // is read once for a query: the same for every chunk, it walks the owner's chunks.
@@ -100,8 +101,9 @@ const coveredSQL = `WITH ` + ownerSeal + `
 // releaseCoveredSQL returns the picked chunks to work at their paced start. A
 // reopened chunk's session may have closed as empty when the hold ran out. A
 // finite release is tagged as an admission under the claim is, so settling gives
-// back what a chunk did not use. Days of held speech are not today's, so they stop
-// counting as fresh: fair use would judge an owner who has just paid by them.
+// back what a chunk did not use, also when an earlier release of it was settled.
+// Days of held speech are not today's, so they stop counting as fresh: fair use
+// would judge an owner who has just paid by them.
 // epoch_over marks a chunk reopened after its sealed epoch had no work left (sealFrom).
 const releaseCoveredSQL = `WITH ` + ownerSeal + `, picked AS (
  SELECT c.chunk_key,c.session_id,c.state='failed' AS expired,r.after,
@@ -112,7 +114,7 @@ const releaseCoveredSQL = `WITH ` + ownerSeal + `, picked AS (
  WHERE uid=$1 AND session_id IN (SELECT session_id FROM picked WHERE expired))
  UPDATE session_chunks c SET state='pending',settled_at=NULL,allowance_deadline=NULL,
  ready_at=statement_timestamp()+p.after*interval '1 second',
- metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh')
+ metadata=(COALESCE(c.metadata,'{}'::jsonb)-'fresh'-CASE WHEN $5::text<>'' THEN 'free_settled' ELSE '' END)
   ||CASE WHEN p.over THEN '{"epoch_over":true}'::jsonb ELSE '{}'::jsonb END
   ||CASE WHEN $4::bigint>0 THEN jsonb_build_object('paid_until',$4::bigint) ELSE '{}'::jsonb END
   ||CASE WHEN $5::text<>'' THEN jsonb_build_object('free_period',$5::text,'free_reserved',c.capture_end_s-c.capture_start_s) ELSE '{}'::jsonb END

@@ -151,7 +151,8 @@ func TestOlderAudioStaysClosedAfterADeletionOfUnknownTime(t *testing.T) {
 		"an unknown phone's":             {"", "gone", 1100, false},
 		"recorded after the deletion":    {"android_0123abcd", "gone", 999, true},
 		"one chunk of a recording by Go": {"android_0123abcd", "chunk/ab", 1100, true},
-		"an iPhone's, which is compared": {iPhone, "gone", 1100, true},
+		"an iPhone's":                    {iPhone, "gone", 1100, false},
+		"an iPhone's, recorded after it": {iPhone, "gone", 999, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(t)
@@ -164,5 +165,40 @@ func TestOlderAudioStaysClosedAfterADeletionOfUnknownTime(t *testing.T) {
 				t.Fatalf("release = %+v", got)
 			}
 		})
+	}
+}
+
+// The file of a deleted recording stays closed whatever is left of that recording's row.
+func TestOlderAudioOfADeletedIPhoneRecordingStaysClosed(t *testing.T) {
+	gone := with(recording(900, span{900, 1100}), "deleted", true)
+	for name, row := range map[string]map[string]any{
+		"row lists its audio":    gone,
+		"audio list emptied":     with(gone, "audio_files", []any{}),
+		"units not all landed":   with(gone, "record_units_landed_seal_at", nil),
+		"audio partial":          with(gone, "record_audio_partial", true),
+		"merged from another":    with(gone, "sync_merged_from", []any{"donor"}),
+		"row removed altogether": nil,
+	} {
+		for reopened, reopen := range reopenCases {
+			t.Run(name+"/"+reopened, func(t *testing.T) {
+				f := newCoverFixture(t)
+				if row != nil {
+					f.conversation("c", row)
+				}
+				admitRecording(t, f.Store, "owner", 1000, 40)
+				f.expire("owner")
+				reopen(f)
+				f.exec(`INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at) VALUES ('owner','c',now(),now())`)
+				if got := f.release("dry", fullCover, true); got.Chunks != 0 || got.Unproven != 1 {
+					t.Fatalf("dry run = %+v", got)
+				}
+				if got := f.release("one", fullCover, false); got != (PaidRelease{State: "none"}) {
+					t.Fatalf("release = %+v", got)
+				}
+				if n := f.transcribe(5); n != 0 {
+					t.Fatalf("transcribed %d", n)
+				}
+			})
+		}
 	}
 }

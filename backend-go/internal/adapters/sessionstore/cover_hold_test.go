@@ -3,7 +3,78 @@ package sessionstore
 import (
 	"testing"
 	"time"
+
+	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
+
+// Workerd got no notice that the owner switched storage off. A release reads the setting itself.
+func TestAReleaseReadsTheStorageSettingItself(t *testing.T) {
+	for _, age := range []string{"1 day", "23 days", "30 days", "59 days"} {
+		t.Run(age, func(t *testing.T) {
+			f := newCoverFixture(t)
+			storage := func(setting any) {
+				t.Helper()
+				if _, err := f.docs.Raw.Doc("users/owner").Set(t.Context(), map[string]any{"private_cloud_sync_enabled": setting}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			admitRecording(t, f.Store, "owner", 1000, 40)
+			f.expire("owner")
+			admitRecording(t, f.Store, "owner", 5000, 40) // still held
+			f.bucket.held = true
+			f.exec(`UPDATE session_chunks SET received_at=clock_timestamp()-$1::interval,
+				object_generation=(extract(epoch FROM clock_timestamp()-$1::interval)*1000000)::bigint WHERE state='failed'`, age)
+			for _, setting := range []any{false, "unreadable"} {
+				storage(setting)
+				for _, f.automatic = range []bool{false, true} {
+					if got := f.release("off", session.AllowanceClaim{Seconds: 500}, false); got != (PaidRelease{State: "none"}) {
+						t.Fatalf("storage %v, automatic %t = %+v", setting, f.automatic, got)
+					}
+				}
+			}
+			if n, reserved := f.transcribe(5), f.one(monthlyReserved); n != 0 || reserved != 0 {
+				t.Fatalf("transcribed %d, reserved %v", n, reserved)
+			}
+			storage(true)
+			if got := f.release("on", fullCover, false); got.Chunks != 2 || got.Reopened != 1 {
+				t.Fatalf("storage on = %+v", got)
+			}
+		})
+	}
+}
+
+// A copy that was gone gave its minutes back. Once it is readable again, the next release
+// reserves them anew, and settling gives back what that one did not use.
+func TestAudioReleasedAgainAfterItsCopyWasGoneIsSettledAgain(t *testing.T) {
+	f := newCoverFixture(t)
+	admitRecording(t, f.Store, "owner", 1000, 40)
+	f.expire("owner")
+	limited := session.AllowanceClaim{Seconds: 100}
+	f.release("one", limited, false)
+	leases, err := f.Claim(t.Context(), session.GPU, 1, 120, time.Minute)
+	if err != nil || len(leases) != 1 {
+		t.Fatal(leases, err)
+	}
+	if err := f.queue.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
+		_, err := f.CloseCopyGone(t.Context(), sc.Admitting(), leases[0])
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reserved := f.one(monthlyReserved); reserved != 0 {
+		t.Fatalf("reserved for a copy that is gone = %v", reserved)
+	}
+	if got := f.release("two", limited, false); got.Reopened != 1 {
+		t.Fatalf("second = %+v", got)
+	}
+	if n := f.transcribe(7); n != 1 {
+		t.Fatalf("transcribed %d", n)
+	}
+	if speech, reserved := f.one(ownerSpeechTotal), f.one(monthlyReserved); speech != 7 || reserved != 7 {
+		t.Fatalf("speech %v, reserved %v", speech, reserved)
+	}
+}
 
 // A legal hold, or a mark that a recording must not be opened, keeps the copy and the chunk closed.
 func TestACopyUnderAnotherHoldStaysClosed(t *testing.T) {

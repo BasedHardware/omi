@@ -73,6 +73,8 @@ type AudioPlan struct {
 	PaidUntil int64
 	NewFree   bool
 	Now       time.Time
+	// StorageOff is an owner who does not let us store their audio now.
+	StorageOff bool
 	// Claim is the edge's allowance decision for this upload. See bindClaim.
 	Claim *session.AllowanceClaim
 }
