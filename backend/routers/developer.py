@@ -130,6 +130,7 @@ from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.helpers import conversation_participants
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.byok import has_byok_keys
+from database import desktop_upload
 from utils.cloud_tasks import is_listen_finalization_dispatch_configured, is_listen_finalization_dispatch_enabled
 from utils.conversations.process_conversation import process_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -178,7 +179,6 @@ import logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter(route_class=FromSegments503Route)
-FROM_SEGMENTS_CLAIM_STALE_AFTER = timedelta(minutes=15)
 # Released clients treat a 200 as the finished conversation (the iOS on-device runner stores
 # that snapshot), so the upload answers 200 only once the notes exist. It waits this long,
 # then answers the retryable 503 while the durable job carries on.
@@ -1888,32 +1888,20 @@ def _derived_client_session_id(uid: str, request: CreateConversationFromTranscri
     return f'derived:{digest}'
 
 
-def _is_stale_from_segments_claim(conversation: dict, client_session_id: str, now: datetime) -> bool:
-    external_data = conversation.get('external_data') or {}
-    if external_data.get('from_segments_client_session_id') != client_session_id:
-        return False
-    if conversation.get('status') != ConversationStatus.processing.value:
-        return False
-    claimed_at = conversation.get('processing_admitted_at')
-    if not isinstance(claimed_at, datetime):
-        claimed_at = external_data.get('from_segments_claimed_at')
-    if not isinstance(claimed_at, datetime):
-        return False
-    if claimed_at.tzinfo is None:
-        claimed_at = claimed_at.replace(tzinfo=timezone.utc)
-    return now - claimed_at > FROM_SEGMENTS_CLAIM_STALE_AFTER
-
-
 def _upload_words(segments) -> list[str]:
     return [word for segment in segments for word in (segment.get('text') or '').split()]
 
 
-def _check_desktop_replay(uid: str, row: dict, request: CreateConversationFromTranscriptRequest) -> bool:
+def _check_desktop_replay(
+    uid: str, row: dict, request: CreateConversationFromTranscriptRequest
+) -> ConversationResponse | None:
     """A successful upload lets the Mac replace its local transcript with this row.
 
     Keep existing segment ids and speaker edits. Only an ordered extension can be
     appended without overwriting an edit. A concurrent writer forces a fresh retry.
     """
+    if row.get('is_locked'):
+        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
     stored = row.get('transcript_segments') or []
     incoming = [segment.model_dump() for segment in request.transcript_segments]
     have, sent = _upload_words(stored), _upload_words(incoming)
@@ -1924,17 +1912,36 @@ def _check_desktop_replay(uid: str, row: dict, request: CreateConversationFromTr
         or (row.get('external_data') or {}).get('from_segments_client_session_id') != session_id
         or row.get('id') != _from_segments_conversation_id(uid, session_id)
         or row.get('deleted')
+        or row.get('sync_merged_into')
+        or row.get('discarded')
     ):
         raise retryable_processing_response('from_segments_processing_in_flight')
     if have[: len(sent)] == sent:
-        return False
-    if (
-        sent[: len(have)] != have
-        or row.get('discarded')
-        or not row.get('updated_at')
-        or (row.get('status') == ConversationStatus.processing and not row.get('deferred'))
-    ):
+        return None
+    if not row.get('updated_at') or desktop_upload.active_writer(row, session_id):
         raise retryable_processing_response('from_segments_processing_in_flight')
+    from utils.conversations.desktop_refresh import prepare_refresh
+
+    receipt = desktop_upload.Receipt(session_id, row['updated_at'], have, None if has_byok_keys() else prepare_refresh)
+    if sent[: len(have)] != have:
+        from database import desktop_conflict
+
+        copy_id = desktop_conflict.copy_id(row['id'], sent)
+        parts = [stored_transcript_segment(segment) for segment in request.transcript_segments]
+        payload = {
+            'id': copy_id,
+            'status': 'completed',
+            'discarded': False,
+            'source': request.source or ConversationSource.desktop,
+            'language': row.get('language') or 'en',
+            'structured': Structured().model_dump(),
+            'transcript_segments': [part.model_dump() for part in parts if part is not None],
+        }
+        if len(payload['transcript_segments']) != len(parts) or not desktop_conflict.save(
+            uid, row['id'], receipt, payload, sent
+        ):
+            raise retryable_processing_response('from_segments_processing_in_flight')
+        return ConversationResponse(id=copy_id, status='completed', discarded=False)
 
     # Compaction may have moved segment boundaries between requests.
     skip = len(have)
@@ -1950,13 +1957,26 @@ def _check_desktop_replay(uid: str, row: dict, request: CreateConversationFromTr
         if skip:
             part.text = segment.text.split(None, skip)[-1].strip()
             skip = 0
-        tail.append(part.model_dump())
-    if not conversations_db.update_conversation_segments(
-        uid, row['id'], tail, finish_upload=(session_id, row['updated_at'], have)
+            # The prefix ends somewhere inside this interval. Never guess a word offset.
+            tail.append({**part.model_dump(), 'audio_alignment': 'unplaced'})
+        else:
+            tail.append(part.model_dump())
+    if not conversations_db.update_conversation_segments(uid, row['id'], tail, finish_upload=receipt):
+        raise retryable_processing_response('from_segments_processing_in_flight')
+    saved = read_product_conversation(conversations_db.get_conversation, uid, row['id'])
+    if (
+        not saved
+        or saved.get('id') != row['id']
+        or (saved.get('external_data') or {}).get('from_segments_client_session_id') != session_id
+        or saved.get('status') != 'completed'
+        or saved.get('discarded')
+        or saved.get('deleted')
+        or saved.get('is_locked')
+        or saved.get('sync_merged_into')
+        or (_upload_words(saved.get('transcript_segments') or [])[: len(sent)] != sent)
     ):
         raise retryable_processing_response('from_segments_processing_in_flight')
-    row.update(status=ConversationStatus.completed, deferred=False)
-    return True
+    return _replay_from_segments(uid, saved, request)
 
 
 def _conversation_response_from_data(conversation: dict) -> ConversationResponse:
@@ -2157,7 +2177,7 @@ def _apply_late_from_segments_context(
     # A live socket times its rollover from the calendar window (SCA-6366).
     calendar_row = conversation_id if stored_calendar_context is not None else None
     with bump_conversation_epoch(uid, calendar_row, writer=EpochWriter.CALENDAR_CONTEXT):
-        applied = conversations_db.update_conversation(uid, conversation_id, updates)
+        applied = conversations_db.update_conversation(uid, conversation_id, updates, require_unlocked=True)
     if not applied:
         return existing_conversation
 
@@ -2193,6 +2213,7 @@ class _FromSegmentsUpload:
     stale_claim: Optional[dict] = None
     client_projection: Optional[ClientProcessing] = None
     resumable: bool = False
+    protect_transcript: bool = False
 
 
 PreparedFromSegments = ConversationResponse | _FromSegmentsUpload
@@ -2231,6 +2252,7 @@ def _ingest_conversation_from_segments(
     client_device_id: Optional[str] = None,
     client_platform: Optional[str] = None,
     resumable: bool = False,
+    protect_transcript: bool = False,
     durable: bool = False,
 ) -> PreparedFromSegments:
     """Shared impl: validate already-transcribed segments, build a CreateConversation, run the full
@@ -2250,7 +2272,27 @@ def _ingest_conversation_from_segments(
     if request.client_session_id is None and request.sent_blank_client_session_id:
         request = request.model_copy(update={'client_session_id': _derived_client_session_id(uid, request)})
 
+    submitted = request
     request, covered_response = developer_segments.admit_segments(uid, request, ConversationResponse)
+    if protect_transcript and (
+        covered_response is not None or len(request.transcript_segments) != len(submitted.transcript_segments)
+    ):
+        # Frame coverage can suppress segments before session deduplication. It
+        # does not establish that the returned conversation contains the words.
+        if covered_response is None:
+            raise retryable_processing_response('from_segments_processing_in_flight')
+        covered = read_product_conversation(conversations_db.get_conversation, uid, covered_response.id)
+        sent = _upload_words([seg.model_dump() for seg in submitted.transcript_segments])
+        if (
+            not covered
+            or covered.get('is_locked')
+            or covered.get('deleted')
+            or covered.get('sync_merged_into')
+            or covered.get('status') != 'completed'
+            or not sent
+            or _upload_words(covered.get('transcript_segments') or [])[: len(sent)] != sent
+        ):
+            raise retryable_processing_response('from_segments_processing_in_flight')
     if covered_response is not None:
         return covered_response
 
@@ -2325,15 +2367,13 @@ def _ingest_conversation_from_segments(
         )
         if existing_conversation:
             metadata = existing_conversation.get('external_data') or {}
-            if (
-                resumable
-                and source == ConversationSource.desktop
-                and _check_desktop_replay(uid, existing_conversation, request)
-            ):
-                return _conversation_response_from_data(existing_conversation)
+            if protect_transcript:
+                recovered = _check_desktop_replay(uid, existing_conversation, request)
+                if recovered is not None:
+                    return recovered
             # A durable job owns its row however old the claim is; only an abandoned
             # in-request claim is taken over.
-            if not existing_conversation.get('finalization_job_id') and _is_stale_from_segments_claim(
+            if not existing_conversation.get('finalization_job_id') and desktop_upload.stale_claim(
                 existing_conversation, request.client_session_id, datetime.now(timezone.utc)
             ):
                 stale_claim = {
@@ -2351,7 +2391,7 @@ def _ingest_conversation_from_segments(
                 )
             elif stale_claim is None:
                 if resumable and existing_conversation.get('status') == ConversationStatus.processing:
-                    return _FromSegmentsUpload(request, conversation_id)
+                    return _FromSegmentsUpload(request, conversation_id, protect_transcript=protect_transcript)
                 return _replay_from_segments(uid, existing_conversation, request)
 
     resolved_client_device_id = client_device_id or request.client_device_id
@@ -2418,6 +2458,7 @@ def _ingest_conversation_from_segments(
             structured=Structured(),
             external_data={
                 'from_segments_client_session_id': request.client_session_id,
+                **({'from_segments_own_key': True} if protect_transcript and has_byok_keys() else {}),
                 'from_segments_claimed_at': datetime.now(timezone.utc),
                 'conversation_role': request.conversation_role,
                 **({'capture_evidence': capture_evidence} if capture_evidence is not None else {}),
@@ -2472,6 +2513,7 @@ def _ingest_conversation_from_segments(
         stale_claim=stale_claim,
         client_projection=client_projection,
         resumable=resumable,
+        protect_transcript=protect_transcript,
     )
 
 
@@ -2524,12 +2566,10 @@ def _process_from_segments_inline(
                     conversations_db.get_conversation, uid, conversation_id
                 )
                 if existing_conversation:
-                    if (
-                        resumable_processing
-                        and request.source == ConversationSource.desktop
-                        and _check_desktop_replay(uid, existing_conversation, request)
-                    ):
-                        return _conversation_response_from_data(existing_conversation)
+                    if upload.protect_transcript:
+                        recovered = _check_desktop_replay(uid, existing_conversation, request)
+                        if recovered is not None:
+                            return recovered
                     return _replay_from_segments(uid, existing_conversation, request)
                 raise HTTPException(status_code=409, detail="Conversation creation already in progress")
 
@@ -2541,6 +2581,9 @@ def _process_from_segments_inline(
     # still use a 3-positional signature stay compatible, and omitting it is
     # the same as None on the coordinator.
     process_kwargs: dict = {}
+    persistence: list[bool] = []
+    if upload.protect_transcript:
+        process_kwargs['persistence_observer'] = persistence.append
     if client_projection is not None:
         process_kwargs['client_projection'] = client_projection
     # A client-uploaded, already-final transcript is not a capture-time event. Run it now,
@@ -2564,7 +2607,13 @@ def _process_from_segments_inline(
         elif resumable_processing and not isinstance(error, HTTPException):
             provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
         if conversation_id:
-            if provider_error is not None or (resumable_processing and is_retryable_processing_http_exception(error)):
+            # A worker can fail after a retry has extended the row. Only release
+            # our processing claim. Never delete a completed desktop upload.
+            if (
+                upload.protect_transcript
+                or provider_error is not None
+                or (resumable_processing and is_retryable_processing_http_exception(error))
+            ):
                 try:
                     lifecycle_service.rollback_processing_admission(uid, conversation_id)
                 except Exception:
@@ -2599,12 +2648,13 @@ def _process_from_segments_inline(
             return ConversationResponse(id=conversation.id, status='deleted', discarded=True)
 
         payload = omit_null_processing_state(strip_client_processing(conversation.model_dump()))
-        if resumable_processing and request.source == ConversationSource.desktop:
+        if upload.protect_transcript:
             sent = _upload_words([segment.model_dump() for segment in request.transcript_segments])
             if not sent or _upload_words(payload.get('transcript_segments') or [])[: len(sent)] != sent:
                 raise retryable_processing_response('from_segments_processing_in_flight')
-        persisted = lifecycle_service.persist_processed_conversation(uid, payload)
-        if resumable_processing and persisted is False:
+        # Some early processor returns have no write. Only these need a fallback.
+        persisted = persistence[-1] if persistence else lifecycle_service.persist_processed_conversation(uid, payload)
+        if upload.protect_transcript and persisted is False:
             raise retryable_processing_response('from_segments_processing_in_flight')
 
     if request.folder_id is not None:
@@ -2673,7 +2723,12 @@ def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kin
 
 
 async def _await_from_segments(
-    uid: str, request: CreateConversationFromTranscriptRequest, conversation_id: str, wait_seconds: float
+    uid: str,
+    request: CreateConversationFromTranscriptRequest,
+    conversation_id: str,
+    wait_seconds: float,
+    *,
+    protect_transcript: bool,
 ) -> ConversationResponse:
     """Answer with the finished conversation, or the retryable 503 while it is still being written."""
     deadline = time.monotonic() + wait_seconds
@@ -2704,10 +2759,10 @@ async def _await_from_segments(
             if deleted:
                 return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
             if finished:
-                if request.source == ConversationSource.desktop and await run_blocking(
-                    db_executor, _check_desktop_replay, uid, conversation, request
-                ):
-                    return _conversation_response_from_data(conversation)
+                if protect_transcript:
+                    recovered = await run_blocking(db_executor, _check_desktop_replay, uid, conversation, request)
+                    if recovered is not None:
+                        return recovered
                 return await run_blocking(db_executor, _replay_from_segments, uid, conversation, request)
         if expired:
             raise retryable_processing_response('from_segments_processing_in_flight')
@@ -2755,6 +2810,7 @@ async def create_conversation_from_segments_user(
             client_device_id=device_ctx.client_device_id,
             client_platform=device_ctx.platform,
             resumable=True,
+            protect_transcript=client_kind == 'desktop_macos' or request.source == ConversationSource.desktop,
             durable=durable,
         ),
     )
@@ -2777,7 +2833,9 @@ async def create_conversation_from_segments_user(
         if not done:
             raise retryable_processing_response('from_segments_processing_in_flight')
         return worker.result()
-    return await _await_from_segments(uid, upload.request, upload.conversation_id, wait_seconds)
+    return await _await_from_segments(
+        uid, upload.request, upload.conversation_id, wait_seconds, protect_transcript=upload.protect_transcript
+    )
 
 
 @router.post(

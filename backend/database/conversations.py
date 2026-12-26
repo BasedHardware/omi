@@ -35,6 +35,7 @@ import zlib
 from collections.abc import Mapping
 from functools import partial, wraps
 from datetime import datetime, timedelta, timezone
+from database import desktop_upload
 from time import perf_counter_ns, time
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits, conversation_effect_fence
@@ -2285,7 +2286,9 @@ def persist_processing_result_with_lifecycle(
         if not python_owns_finalization(existing):
             return declined('foreign_owner')
         multipart = transcript_multipart.is_multipart(existing.get('transcript_segments'))
-        if multipart and existing.get('is_locked'):
+        if existing.get('is_locked') and (
+            multipart or (existing.get('external_data') or {}).get('from_segments_client_session_id')
+        ):
             return declined('locked', transient=True)
         handback = current_handback()
         if handback is not None or (not multipart and conversation_headroom.enabled()):
@@ -3949,6 +3952,7 @@ def update_conversation(
     record_owner_out: dict | None = None,
     expected_audio_files: list[dict] | None = None,
     only_if_folder_unassigned: bool = False,
+    require_unlocked: bool = False,
 ) -> bool:
     """Apply ``update_data`` to a conversation.
 
@@ -3975,6 +3979,7 @@ def update_conversation(
                 record_owner_out=record_owner_out,
                 expected_audio_files=expected_audio_files,
                 only_if_folder_unassigned=only_if_folder_unassigned,
+                require_unlocked=require_unlocked,
             )
             break
         except _VisibilityPatchRaced:
@@ -4014,13 +4019,23 @@ class _VisibilityPatchRaced(Exception):
 
 
 def _update_conversation_once(
-    uid, conversation_id, doc_ref, update_data, *, record_owner_out, expected_audio_files, only_if_folder_unassigned
+    uid,
+    conversation_id,
+    doc_ref,
+    update_data,
+    *,
+    record_owner_out,
+    expected_audio_files,
+    only_if_folder_unassigned,
+    require_unlocked=False,
 ):
     """One fenced attempt; returns the pre-write snapshot, or None when the row is gone."""
     doc_snapshot = doc_ref.get()
     if not doc_snapshot.exists:
         return None
     current = doc_snapshot.to_dict() or {}
+    if require_unlocked and (current.get('is_locked') or current.get('deleted')):
+        return None
     if only_if_folder_unassigned and (
         current.get('folder_user_set') or current.get('folder_id') or current.get('deleted')
     ):
@@ -4081,7 +4096,11 @@ def _update_conversation_once(
     if unchanged:
         return doc_snapshot
     requires_precondition = (
-        only_if_folder_unassigned or expected_audio_files is not None or changes_visibility or changes_transcript
+        require_unlocked
+        or only_if_folder_unassigned
+        or expected_audio_files is not None
+        or changes_visibility
+        or changes_transcript
     )
     fence = lambda: get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)  # noqa: E731
     try:
@@ -5032,6 +5051,8 @@ def claim_conversation_status(
         if not snapshot.exists:
             raise NotFound(f'Conversation {conversation_id} not found')
         current = snapshot.to_dict() or {}
+        if current.get('is_locked') and 'external_data.from_segments_claimed_at' in (extra_updates or {}):
+            return False
         if not _conversation_claim_matches(
             current, expected_status.value, expected_fields, allow_discarded=allow_discarded
         ):
@@ -5545,6 +5566,8 @@ def bind_client_processing(
         if not getattr(snapshot, 'exists', False):
             return False
         current = snapshot.to_dict() or {}
+        if current.get('is_locked') or current.get('deleted'):
+            return False
         corrections = None
         if current.get('has_transcript_corrections'):
             from utils.agent_capabilities.transcripts import load_entries
@@ -5793,7 +5816,7 @@ def update_conversation_segments(
     require_row: Optional[Callable[[dict], bool]] = None,
     guard: Optional[Callable[[Any], None]] = None,
     on_end_tail: Optional[Callable[[str], None]] = None,
-    finish_upload: tuple[str, datetime, list[str]] | None = None,
+    finish_upload: desktop_upload.Receipt | None = None,
 ):
     """Merge live speech transactionally against the current receipt and pinned timeline.
 
@@ -5823,6 +5846,7 @@ def update_conversation_segments(
 
     v3_recording = [False]
     tail_language: list[str | None] = [None]
+    dispatch_refresh = []
 
     @track_queue_transaction(firestore.transactional)
     def _write_segments(transaction):
@@ -5844,22 +5868,9 @@ def update_conversation_segments(
             guard(transaction)
         terminal = {}
         if finish_upload is not None:
-            session_id, revision, expected_words = finish_upload
-            # A replay may extend only the exact snapshot whose words it compared.
-            if (
-                revision is None
-                or firestore_revision_datetime(doc_snapshot.update_time) != revision
-                or (current.get('external_data') or {}).get('from_segments_client_session_id') != session_id
-                or current.get('deleted')
-                or current.get('recording')
-                or current.get('has_transcript_corrections')
-                or current.get('sync_live_target')
-                or current.get('sync_merged_into')
-                or not segments
-                or current.get('status') not in ('completed', 'in_progress', 'processing')
-                or (current.get('status') == 'processing' and not current.get('deferred'))
-                or (current.get('finalization_job_id') and current.get('finalization_status') in ('queued', 'leased'))
-            ):
+            dispatch_refresh.clear()
+            session_id = finish_upload.session_id
+            if not segments or not desktop_upload.eligible(current, finish_upload, doc_snapshot.update_time):
                 return False
             try:
                 conversation_effect_fence.require_active_account(transaction, client, uid)
@@ -5871,7 +5882,10 @@ def update_conversation_segments(
                 current,
                 expected_status=current['status'],
                 claimed_status=ConversationStatus.completed.value,
-                extra_updates={'deferred': False},
+                extra_updates={
+                    'deferred': False,
+                    'sync_content_revision': (current.get('sync_content_revision') or 0) + 1,
+                },
             )
             if terminal is None:
                 return False
@@ -5883,8 +5897,27 @@ def update_conversation_segments(
                 )
             except TranscriptSegmentsDecodeError:
                 return False
-            if [word for s in base for word in (s.get('text') or '').split()] != expected_words:
+            if [word for s in base for word in (s.get('text') or '').split()] != finish_upload.words:
                 return False
+            start = current.get('started_at')
+            if isinstance(start, datetime):
+                end = start + timedelta(seconds=max(segment['end'] for segment in segments))
+                if not current.get('finished_at') or end > current['finished_at']:
+                    terminal['finished_at'] = end
+            if (
+                finish_upload.prepare_refresh is None
+                or current.get('deferred')
+                or current.get('processing_deferred')
+                or (current.get('external_data') or {}).get('from_segments_own_key')
+                or current.get('desktop_manual_refresh_revision')
+            ):
+                terminal['desktop_manual_refresh_revision'] = terminal['sync_content_revision']
+            elif not current.get('desktop_refresh_revision'):
+                # At most one automatic recovery refresh per recording. The
+                # worker reads the latest words, never a snapshot of the tail.
+                terminal['desktop_refresh_revision'] = terminal['sync_content_revision']
+                stage_refresh, wake = finish_upload.prepare_refresh(transaction, client, uid, conversation_id, current)
+                dispatch_refresh.append(wake)
         doc_level = current.get('data_protection_level') or data_protection_level or 'standard'
         receipt = decode_manual_speaker_assignments(
             uid, current.get('manual_speaker_assignments'), bool(current.get('manual_speaker_assignments_compressed'))
@@ -6107,6 +6140,8 @@ def update_conversation_segments(
         if replacement is not None:
             replacement.stage(transaction, doc_ref)
         stage_conversation_flow(transaction, current, prepared_payload)
+        if dispatch_refresh:
+            stage_refresh()
         transaction.update(doc_ref, prepared_payload)
         if planned is not None:
             return planned.with_segments(accepted)
@@ -6121,6 +6156,8 @@ def update_conversation_segments(
     ):
         return False
     if result is not False:
+        if dispatch_refresh:
+            dispatch_refresh[0]()
         if tail_language[0] is not None and on_end_tail is not None:
             # Pre-End speech landed after this conversation was finalized. The caller queues the
             # summary rewrite; this layer stays free of enrichment imports (worker image closure).

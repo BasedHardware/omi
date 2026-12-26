@@ -583,6 +583,13 @@ def _reprocess_conversation_after_update(
         logger.info('event=sync_reprocess_callback outcome=unavailable')
         return sync_result('no_op' if conversation_data and conversation_data.get('deleted') else 'deferred')
 
+    # A managed desktop refresh may have been queued before a later retry
+    # reserved processing for the user's own key, or before the row locked.
+    if (conversation_data.get('external_data') or {}).get('from_segments_client_session_id') and (
+        conversation_data.get('is_locked')
+        or (not user_selected and conversation_data.get('desktop_manual_refresh_revision'))
+    ):
+        return sync_result('no_op')
     require_transcript_decoded(conversation_data)
     if conversation_data.get(bridge_pending.FIELD):
         conversation_data = render_title(conversation_data)
