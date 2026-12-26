@@ -15,6 +15,7 @@ import logging
 import os
 import time
 from dataclasses import replace
+from typing import TypedDict
 
 from prometheus_client import Counter, Histogram
 
@@ -130,7 +131,13 @@ def admit_local_preview(host) -> bool:
     return host.local_preview_batch
 
 
-def preview_status_fields(host, admitted: bool) -> dict[str, bool | None]:
+class PreviewStatusFields(TypedDict):
+    mobile_standard_batch: bool
+    local_preview: bool | None
+    live_words_fallback: bool | None
+
+
+def preview_status_fields(host, admitted: bool) -> PreviewStatusFields:
     return {
         'mobile_standard_batch': admitted,
         'local_preview': True if admitted else None,

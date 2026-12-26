@@ -111,6 +111,28 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
   /// v3: Home stops re-reading the conversation in progress while this page covers it, so the page
   /// re-reads it itself; its title lands here when the server names it.
   Timer? _v3Refresh;
+  Timer? _fallbackRefresh;
+  LivePreviewController? _preview;
+
+  // The capture poll stops after the first segment. Fetch later batch finals while this page is visible.
+  void _syncFallbackRefresh() {
+    if (_preview?.vendorFallbackActive != true) {
+      _fallbackRefresh?.cancel();
+      _fallbackRefresh = null;
+    } else if (_fallbackRefresh == null && !_released) {
+      scheduleMicrotask(_refreshFinals);
+      _fallbackRefresh = Timer.periodic(const Duration(seconds: 15), (_) => _refreshFinals());
+    }
+  }
+
+  void _refreshFinals() {
+    if (_released || !mounted || _preview?.vendorFallbackActive != true) return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    unawaited(context.read<CaptureProvider>().refreshInProgressConversations());
+  }
 
   /// Experimental design: the server's conversation this page has become. Never cleared: the
   /// conversation page follows its own conversation from here, as when opened from Home's row.
@@ -142,6 +164,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     _released = true;
     _tick?.cancel();
     _v3Refresh?.cancel();
+    _fallbackRefresh?.cancel();
+    _preview?.removeListener(_syncFallbackRefresh);
     _episodes?.unwatch();
     ListenClientState.instance.capturePageClosed();
   }
@@ -153,6 +177,9 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     final transcriptFirst = widget.initialTab == LiveEpisodeTab.transcript || ExperimentalDesign.enabled;
     _tabs = TabController(length: 2, vsync: this, initialIndex: transcriptFirst ? 1 : 0);
     ListenClientState.instance.capturePageOpened();
+    _preview = context.read<CaptureProvider>().livePreview;
+    _preview?.addListener(_syncFallbackRefresh);
+    _syncFallbackRefresh();
     _episodes = context.read<EpisodeProvider?>();
     _episodes?.watch();
     // The running length and "updated N min ago" move on their own.

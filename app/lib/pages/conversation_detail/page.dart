@@ -1519,14 +1519,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         currentLiveId: live?.id, liveCaptureDeviceId: live?.v3?.captureDeviceId);
   }
 
-  /// Reliability experiment instant_live_text: while this page shows the open conversation this phone
-  /// feeds, the listening connection reports its transcript as on screen, exactly as the Listening page
-  /// does. The server streams a batch-only session's audio for as long as that report stands, so the
-  /// lines start the moment the page opens. Off, this page never reports.
+  // Admission notifies CaptureProvider after enabling fallback. Tab changes also rebuild this page.
   void _syncTranscriptOnScreenReport() {
     final capture = context.read<CaptureProvider?>();
-    final want = ReliabilityExperiments.enabled('instant_live_text') &&
-        capture != null &&
+    final want = capture != null &&
+        (ReliabilityExperiments.enabled('instant_live_text') ||
+            (selectedTab == ConversationTab.transcript && capture.livePreview?.vendorFallbackActive == true)) &&
         _showsOpenConversationThisPhoneFeeds(widget.conversation, capture);
     if (want == _reportedTranscriptOnScreen) return;
     _reportedTranscriptOnScreen = want;
@@ -1609,7 +1607,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       // latest speech came from this install, which is the same fact.
       // Reliability experiment vendor_recognizer_on_opened_app shows its merged words by the same fact.
       if (!ReliabilityExperiments.enabled('instant_live_text') &&
-          !ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
+          !ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app') &&
+          !preview.vendorFallbackActive) {
         return false;
       }
       final v3 = context.read<ConversationsV3Provider?>();
@@ -1623,15 +1622,15 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     if (!isVerified()) return null;
     return LivePreviewTail.continuingTranscript(
       preview: preview,
+      catchUp: preview.vendorFallbackActive && conversation.transcriptSegments.isNotEmpty
+          ? LivePreviewTail.catchUpLine
+          : null,
       coverage: LivePreviewCoverage.forFinals(conversation.transcriptSegments, startedAt),
       whenEmpty: whenEmpty,
       lines: () {
         if (!isVerified()) return const [];
         final lines = LivePreviewController.cascadeEnabled()
-            // Reliability experiment live_words_cascade: the live words of this conversation's own time
-            // range, per word, whether it is open or has ended: from its start (never before the End that
-            // preceded it) to the End that closed it. The tail then drops each word once a stored line
-            // covers its moment, or after five minutes without one.
+            // Cascade clips words to this conversation before excluding stored text.
             ? preview.wordsFor(startedAt: startedAt, until: _liveWordsUntil())
             : [
                 for (final line in preview.lines)
@@ -1838,11 +1837,12 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     // post-frame); after init, an unresolved conversation pops the route.
     final detailProvider = context.watch<ConversationDetailProvider>();
     final conversation = detailProvider.conversationOrNull;
-    context.select<CaptureProvider?, (LivePreviewController?, bool, bool, String?)>((capture) => (
+    context.select<CaptureProvider?, (LivePreviewController?, bool, bool, String?, bool)>((capture) => (
           capture?.livePreview,
           capture?.liveWordsShown ?? false,
           capture?.pendantCaptureVerified ?? false,
           capture?.verifiedLiveServerRecordingId,
+          capture?.livePreview?.vendorFallbackActive ?? false,
         ));
     final capture = context.read<CaptureProvider?>();
     final needsPreviewSetup = context.select<CaptureProvider?, bool>((c) => c?.livePreviewNeedsSetup ?? false);
