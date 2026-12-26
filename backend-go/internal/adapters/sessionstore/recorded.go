@@ -189,7 +189,7 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 // that no audio came after that seal, as seal_barrier does. A row that is kept without its words
 // takes late audio without reopening, so its seal proves nothing. A merged survivor, as _merged in
 // go_session_audio.py reads it, also lists audio of others that its own proof says nothing about.
-func conversationAudio(row docstore.ScanRow) (by capture, spans []span) {
+func conversationAudio(row docstore.ScanRow) (capture, []span) {
 	f := row.Fields
 	sealed, _ := epoch(f["record_sealed_at"])
 	landed, _ := epoch(f["record_units_landed_seal_at"])
@@ -205,6 +205,10 @@ func conversationAudio(row docstore.ScanRow) (by capture, spans []span) {
 		len(as[map[string]any](f["record_upload_sessions"])) > 0 || f["record_transcription_empty"] != nil || retained {
 		return capture{}, nil
 	}
+	return capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"])}, audioSpans(f)
+}
+
+func audioSpans(f map[string]any) (spans []span) {
 	for _, file := range as[[]any](f["audio_files"]) {
 		for _, held := range as[[]any](as[map[string]any](file)["chunk_spans"]) {
 			s := as[map[string]any](held)
@@ -215,7 +219,7 @@ func conversationAudio(row docstore.ScanRow) (by capture, spans []span) {
 			}
 		}
 	}
-	return capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"])}, spans
+	return spans
 }
 
 // as reads a stored field. One of another type reads as missing.
@@ -384,13 +388,19 @@ func noteIncomplete(uncertain map[capture][]span, row docstore.ScanRow) {
 	by := capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"])}
 	start, _ := epoch(f["started_at"])
 	end, ok := epoch(f["finished_at"])
-	// Failed and partial uploads leave audio open even after the card
-	// ends. Only the known interval is uncertain once uploads stop.
+	// recording identifies a v3 source even after completion. Failed and
+	// partial uploads can leave audio open after the card has ended.
 	status := as[string](f["status"])
 	endedWithGap := status == "completed" && (f["record_upload_failed"] == true || session.Truthy(f["record_audio_partial"]))
-	if !ok || end <= start || f["recording"] == true || (f["record_audio_closed"] != true && !endedWithGap) ||
+	if !ok || !(end > start) || (f["record_audio_closed"] != true && !endedWithGap) ||
 		(status != "" && status != "completed") || session.Truthy(f["record_upload_sessions"]) {
 		end = math.Inf(1)
+	} else {
+		// finished_at can stop at the last words. Later audio extends
+		// uncertainty, but cannot itself prove a repeat.
+		for _, audio := range audioSpans(f) {
+			end = max(end, audio.end)
+		}
 	}
 	uncertain[by] = append(uncertain[by], span{start, end})
 }

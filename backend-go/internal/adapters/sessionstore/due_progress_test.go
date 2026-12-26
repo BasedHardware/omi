@@ -104,7 +104,7 @@ func TestDueScanLeavesTurnsForHeldAudio(t *testing.T) {
 	for _, stuck := range []string{"none", "open", "failed", "partial"} {
 		f := newCoverFixture(t)
 		f.Plans.Clock = clock.System{}
-		card := with(recording(900, span{900, 1100}), "finished_at", moment(1100))
+		card := with(with(recording(900, span{900, 1100}), "finished_at", moment(1100)), "recording", true)
 		heldStart := 5000.0
 		switch stuck {
 		case "open":
@@ -143,21 +143,29 @@ func savedUploadCard(start, end float64) map[string]any {
 }
 
 func TestDueScanIgnoresSavedUploadsAndEndedFailures(t *testing.T) {
-	earlier := with(recording(-50000, span{-50000, -49000}), "finished_at", moment(-49000))
+	earlier := with(recording(1000, span{1000, 2000}), "finished_at", moment(2000))
+	v3 := with(with(earlier, "status", "completed"), "recording", true)
 	for name, card := range map[string]map[string]any{
-		"own":                  savedUploadCard(1000, 1040),
-		"assigned own":         with(savedUploadCard(1000, 1040), "sync_merged_from", []any{}),
-		"assigned earlier":     with(savedUploadCard(-50000, -49000), "sync_merged_from", []any{}),
+		"own":                  savedUploadCard(52000, 52040),
+		"v3 complete":          v3,
+		"v3 failed":            endedWithGap(v3, true),
+		"v3 partial":           endedWithGap(v3, false),
+		"v3 silent":            with(v3, "record_transcription_empty", map[string]any{"version": 1}),
+		"v3 unlanded":          with(v3, "record_units_landed_seal_at", nil),
+		"v3 merged":            with(v3, "sync_merged_from", []any{"donor"}),
+		"assigned own":         with(savedUploadCard(52000, 52040), "sync_merged_from", []any{}),
+		"assigned earlier":     with(savedUploadCard(1000, 2000), "sync_merged_from", []any{}),
 		"failed after finish":  endedWithGap(earlier, true),
 		"partial after finish": endedWithGap(earlier, false),
-		"earlier":              savedUploadCard(-50000, -49000),
+		"earlier":              savedUploadCard(1000, 2000),
 		"failed":               with(earlier, "record_upload_failed", true),
 		"partial":              with(earlier, "record_audio_partial", true),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(t)
 			f.conversation("saved", card)
-			settlePhone(t, f, freshPhone)
+			f.Plans.Clock = clock.System{}
+			dueAt(t, f, 52000)
 			f.exec(twoHours)
 			if s := publishMinutes(t, f, 3); s != 30 || f.one(dueCount) != 0 || f.one(monthlyReserved) != 30 {
 				t.Fatalf("published %v due %v reserved %v", s, f.one(dueCount), f.one(monthlyReserved))
@@ -170,7 +178,7 @@ func TestDueScanDefersOpenOrOverlappingFailures(t *testing.T) {
 	earlier := endedWithGap(with(recording(100, span{100, 200}), "finished_at", moment(200)), true)
 	for name, card := range map[string]map[string]any{
 		"active upload":   with(earlier, "record_upload_sessions", map[string]any{"s": 1}),
-		"still recording": with(earlier, "recording", true),
+		"active v3":       with(with(earlier, "recording", true), "status", "in_progress"),
 		"open status":     with(earlier, "status", "in_progress"),
 		"unknown status":  with(earlier, "status", nil),
 		"no reliable end": with(earlier, "finished_at", nil),
@@ -183,6 +191,45 @@ func TestDueScanDefersOpenOrOverlappingFailures(t *testing.T) {
 			settlePhone(t, f, freshPhone)
 			f.exec(age24)
 			f.wantDeferred()
+		})
+	}
+}
+
+// finished_at can describe the last words even after the device uploaded
+// more audio. The last file in the array need not have the latest end.
+func TestDueScanWaitsThroughLastAudio(t *testing.T) {
+	full := recording(900, span{900, 1100})
+	card := with(with(full, "status", "completed"), "finished_at", moment(950))
+	card["audio_files"] = append(as[[]any](card["audio_files"]), map[string]any{
+		"chunk_spans": []any{map[string]any{"start": 900, "end": 940}},
+	})
+	for name, c := range map[string]map[string]any{
+		"failed":     endedWithGap(card, true),
+		"partial":    endedWithGap(card, false),
+		"unlanded":   with(card, "record_units_landed_seal_at", nil),
+		"silent":     with(card, "record_transcription_empty", map[string]any{"version": 1}),
+		"v3 partial": with(endedWithGap(card, false), "recording", true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newCoverFixture(t)
+			f.conversation("live", c)
+			settlePhone(t, f, freshPhone)
+			f.exec(age24)
+			f.wantDeferred()
+			f.exec(nextMinute)
+			var refunds int
+			f.observeRepeat = func(outcome string, seconds float64) {
+				if outcome == "repeat" && seconds == 30 {
+					refunds++
+				}
+			}
+			f.conversation("live", full)
+			if s := publishMinutes(t, f, 2); s != 0 || f.one(dueCount) != 0 || f.one(monthlyReserved) != 0 {
+				t.Fatalf("late proof: published %v due %v reserved %v", s, f.one(dueCount), f.one(monthlyReserved))
+			}
+			if refunds != 1 {
+				t.Fatalf("got %d refunds for 30 seconds, want one", refunds)
+			}
 		})
 	}
 }
