@@ -2,6 +2,7 @@ package speech
 
 import (
 	"cmp"
+	"encoding/json"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -133,6 +134,57 @@ func TestReservedSendsLanguageOnlyWhenGated(t *testing.T) {
 		}
 		if got := <-languages; !slices.Equal(got, tc.want) {
 			t.Errorf("language %q, hint %q sent language field %q, want %q", tc.language, tc.hint, got, tc.want)
+		}
+	}
+}
+
+// The rows are Python's (test_batch_vendor_language_metric.py): the reported language
+// with the most text decides, and a reply that names none is unknown.
+func TestOutcomeInMatchesPythonForBothVendors(t *testing.T) {
+	t.Parallel()
+	type piece struct{ text, language string }
+	for _, tc := range []struct {
+		requested string
+		pieces    []piece
+		want      LanguageOutcome
+	}{
+		{"he", []piece{{"synthetic", "he"}}, LanguageSame},
+		{"he", []piece{{"synthetic", "he-IL"}}, LanguageSame},
+		{"no", []piece{{"synthetic", "nb"}}, LanguageSame},
+		{"he", []piece{{"synthetic", "ar"}}, LanguageOther},
+		{"he", []piece{{"synthetic", "he"}, {"ok", "en"}, {"ok", "en"}}, LanguageSame},
+		{"tr", []piece{{"ok", "tr"}, {"synthetic", "de"}}, LanguageOther},
+		{"he", []piece{{"synthetic", ""}}, LanguageUnknown},
+		{"he", []piece{{"synthetic", "und"}}, LanguageUnknown},
+	} {
+		var utterances, tokens []map[string]any
+		for i, p := range tc.pieces {
+			utterances = append(utterances, map[string]any{"text": p.text, "start_ms": i * 1000, "duration_ms": 800, "speaker": 1, "language": p.language})
+			tokens = append(tokens, map[string]any{"text": " " + p.text, "start_ms": i * 1000, "end_ms": i*1000 + 800, "speaker": "1", "language": p.language})
+		}
+		body, err := json.Marshal(map[string]any{"text": "synthetic", "utterances": utterances})
+		if err != nil {
+			t.Fatal(err)
+		}
+		modulate, err := parseReply(body, tc.requested)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body, err = json.Marshal(map[string]any{"text": "synthetic", "tokens": tokens}); err != nil {
+			t.Fatal(err)
+		}
+		var raw sonioxReply
+		if err = json.Unmarshal(body, &raw); err != nil {
+			t.Fatal(err)
+		}
+		soniox, err := sonioxTranscript(raw, tc.requested)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for vendor, transcript := range map[string]Transcript{"modulate": modulate, "soniox": soniox} {
+			if got := OutcomeIn(tc.requested, transcript.Utterances); got != tc.want {
+				t.Errorf("%s asked %q, got %v: %q, want %q", vendor, tc.requested, tc.pieces, got, tc.want)
+			}
 		}
 	}
 }

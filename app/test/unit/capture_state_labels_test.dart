@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversations/capture_state_labels.dart';
+import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/services/sockets/pure_polling.dart' show SttBufferingReason;
 
 void main() {
@@ -18,6 +19,19 @@ void main() {
     test('a paused device is Muted, a paused phone is Paused', () {
       expect(liveCaptureDisplayState(paused: true, deviceMuted: true), CaptureDisplayState.muted);
       expect(liveCaptureDisplayState(paused: true), CaptureDisplayState.paused);
+    });
+
+    test('a pause the pendant has not confirmed never reads Paused', () {
+      final state = liveCaptureDisplayState(paused: true, pausePending: true);
+      expect(captureStateLabel(l10n, state), 'Waiting for device…');
+      expect(captureCardCopy(l10n, state).detail, 'Still recording');
+    });
+
+    test('a Resume the pendant has not confirmed reads neither Paused nor recording', () {
+      final state = liveCaptureDisplayState(paused: true, pausePending: true, resumePending: true);
+      expect(captureStateLabel(l10n, state), 'Waiting for device…');
+      expect(captureCardCopy(l10n, state).detail, isNull);
+      expect(EpisodePresentation.isListening(state), isFalse);
     });
 
     test('a server-side failure outranks buffering and reconnecting', () {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/utils/off_ui_isolate.dart';
 
 typedef DecodedConversationCache = ({List<ServerConversation> conversations, List<String> unreadableTypes});
 
@@ -24,3 +25,9 @@ DecodedConversationCache decodeConversationCacheSnapshot(List<String> encoded) {
   }
   return (conversations: conversations, unreadableTypes: unreadableTypes);
 }
+
+Future<DecodedConversationCache> decodeConversationCacheOffUi(List<String> encoded, {required int threshold}) =>
+    offUiIsolate(() => decodeConversationCacheSnapshot(encoded),
+        size: encoded.fold<int>(0, (size, value) => size + value.length),
+        threshold: threshold,
+        debugName: 'conversation_cache_decode');

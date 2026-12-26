@@ -103,7 +103,7 @@ class TestMemoriesRateLimitWiring:
 
     def test_review_endpoint_has_rate_limit(self):
         matches = _grep_router(r"with_rate_limit.*memories:review")
-        assert len(matches) == 3, f"Review queue endpoints must have memories:review, found: {matches}"
+        assert len(matches) == 2, f"Review queue endpoints must have memories:review, found: {matches}"
 
     def test_modify_endpoints_have_rate_limit(self):
         matches = _grep_router(r"with_rate_limit.*memories:modify")
@@ -114,10 +114,10 @@ class TestMemoriesRateLimitWiring:
     def test_all_write_endpoints_rate_limited(self):
         """Every write endpoint in memories.py must use with_rate_limit."""
         matches = _grep_router(r"with_rate_limit.*memories:")
-        # extract, create, batch, review queue list/get/resolve, delete, delete_all, delete_batch,
+        # extract, create, batch, review queue list/resolve, delete, delete_all, delete_batch,
         # modify(review), modify(edit), modify(visibility), modify(baseline), modify(read),
-        # modify(revert) = 15
-        assert len(matches) == 15, f"Expected 15 rate-limited endpoints, got {len(matches)}: {matches}"
+        # modify(revert) = 14
+        assert len(matches) == 14, f"Expected 14 rate-limited endpoints, got {len(matches)}: {matches}"
 
 
 # ---------------------------------------------------------------------------

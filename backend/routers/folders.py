@@ -75,15 +75,6 @@ def create_folder(request: CreateFolderRequest, uid: str = Depends(auth.get_curr
     return folder.model_dump(exclude_unset=True)
 
 
-@router.get('/v1/folders/{folder_id}', response_model=Folder, tags=['folders'])
-def get_folder(folder_id: str, uid: str = Depends(auth.get_current_user_uid)):
-    """Get a specific folder by ID."""
-    folder = folders_db.get_folder(uid, folder_id)
-    if not folder:
-        raise HTTPException(status_code=404, detail="Folder not found")
-    return folder.model_dump(exclude_unset=True)
-
-
 @router.patch('/v1/folders/{folder_id}', response_model=Folder, tags=['folders'])
 def update_folder(folder_id: str, request: UpdateFolderRequest, uid: str = Depends(auth.get_current_user_uid)):
     """Update folder metadata (name, description, color, icon, order)."""
@@ -166,7 +157,7 @@ def get_folder_conversations(
     valid_conversations: List[Conversation] = []
     for conv in conversations:
         try:
-            prepared = conversations_db.prepare_conversation_for_read(conv, uid, defer_home_title=True)
+            prepared = conversations_db.prepare_listed_conversation(conv, uid, defer_home_title=True)
             if prepared is not None:
                 projected = transcribing_hold.project(prepared)
                 valid_conversations.append(Conversation.model_validate(redact_conversation_for_list(projected)))

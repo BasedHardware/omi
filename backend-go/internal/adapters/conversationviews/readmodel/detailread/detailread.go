@@ -78,11 +78,12 @@ func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery, now ti
 	} else if found, err = unmarked(src, row); err != nil || !found {
 		return readmodel.Stored{}, orNotFound(err)
 	}
-	if shown, err := allowed(row.Fields); err != nil || !shown {
-		return readmodel.Stored{}, orNotFound(err)
-	}
+	// Python answers 404 for a raw recording whether or not it may be shown, so that is not asked.
 	if truthy(row.Fields["recording"]) {
 		return readmodel.Stored{}, notFound()
+	}
+	if shown, err := allowed(row.Fields); err != nil || !shown {
+		return readmodel.Stored{}, orNotFound(err)
 	}
 	if truthy(row.Fields["is_locked"]) {
 		return readmodel.Stored{}, lockAnswer(src, row.Fields, now)

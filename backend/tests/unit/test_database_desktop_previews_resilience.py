@@ -6,8 +6,6 @@ import pytest
 
 from database.desktop_previews import (
     delist_preview,
-    get_current_preview,
-    get_preview_manifest,
     normalize_preview_manifest,
     publish_preview,
     _build_preview_pointer,
@@ -77,16 +75,6 @@ def test_delist_preview_rejects_invalid_types():
         delist_preview("feature-test", expected_generation=-1)
     with pytest.raises(ValueError, match="expected_generation must be a non-negative integer"):
         delist_preview("feature-test", expected_generation="0")
-
-
-def test_get_preview_rejects_non_string():
-    """Verify get_preview_manifest and get_current_preview reject non-string keys."""
-    with pytest.raises(ValueError, match="slug must be a string"):
-        get_current_preview(123)
-    with pytest.raises(ValueError, match="slug must be a string"):
-        get_preview_manifest(None, "0123456789abcdef0123456789abcdef01234567")
-    with pytest.raises(ValueError, match="source_sha must be a string"):
-        get_preview_manifest("feature-test", 123)
 
 
 def test_build_preview_pointer_naive_datetime_coercion():

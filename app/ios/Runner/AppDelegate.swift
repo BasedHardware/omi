@@ -920,6 +920,11 @@ final class QuickActionsIconPatcher: NSObject {
     OmiLockedParkUploader.shared.reconnect(completionHandler)
   }
 
+  override func application(_ application: UIApplication,
+                            supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+    OmiOrientationRule.mask(for: window?.windowScene)
+  }
+
   override func applicationDidEnterBackground(_ application: UIApplication) {
     OmiBluetoothLaunchDiagnostics.record("background")
     super.applicationDidEnterBackground(application)
