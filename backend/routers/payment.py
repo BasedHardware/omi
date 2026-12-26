@@ -351,6 +351,36 @@ def _latest_invoice_id(stripe_sub: dict) -> str | None:
     return _stripe_id(stripe_sub.get('latest_invoice'))
 
 
+async def _save_schedule_plan(uid: str, subscription: Subscription, fence: StripeSubscriptionWrite | None) -> bool:
+    if fence is None:
+        await run_blocking(db_executor, users_db.update_user_subscription, uid, subscription.model_dump())
+        return True
+    saved = await run_blocking(
+        db_executor, users_db.update_user_subscription, uid, subscription.model_dump(), stripe_write=fence
+    )
+    if saved == 'changed':
+        raise HTTPException(503, 'Subscription changed during schedule reconciliation')
+    return saved != 'deleting'
+
+
+def _schedule_matches_binding(uid: str, subscription_id: str, live: dict, fence: StripeSubscriptionWrite) -> bool:
+    metadata = live.get('metadata') or {}
+    customer = _stripe_id(live.get('customer'))
+    if live.get('id') != subscription_id or metadata.get('app_id'):
+        return False
+    if fence.previous_customer and customer != fence.previous_customer:
+        return False
+    # A legacy subscription may have no uid. Require a matching stored binding in that case.
+    if metadata.get('uid'):
+        return metadata['uid'] == uid
+    return bool(
+        customer
+        and fence.previous_customer == customer
+        and fence.previous
+        and fence.previous.stripe_subscription_id == subscription_id
+    )
+
+
 async def _schedule_cancel_grace(stripe_sub: dict) -> dict:
     """Builder grace arguments for a schedule event's live sub, the same rule as subscription events.
 
@@ -2912,6 +2942,28 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
         if uid:
             if await _deletion_webhook_blocks_entitlement(uid, schedule_obj.get('subscription')):
                 return {"status": "success", "message": "Account deletion is in progress."}
+            schedule_fence = None
+            schedule_subscription = schedule_obj.get('subscription')
+            if (
+                schedule_subscription
+                and schedule_obj.get('status') in ('completed', 'canceled')
+                and await run_blocking(db_executor, stripe_binding_guard, uid)
+            ):
+                current, fields = await run_blocking(
+                    db_executor, users_db.get_existing_user_subscription_and_fields, uid, ('stripe_customer_id',)
+                )
+                # An interval change is scheduled on the existing subscription. A
+                # delayed schedule for another one cannot replace a live plan.
+                if play_stripe_guard.live_play_row(current) or (
+                    current
+                    and current.stripe_subscription_id != schedule_subscription
+                    and current.status == SubscriptionStatus.active
+                    and is_paid_plan(current.plan)
+                    and (not current.current_period_end or current.current_period_end >= int(time.time()))
+                ):
+                    logger.info('stripe_binding_guard result=kept_active_schedule')
+                    return {"status": "success"}
+                schedule_fence = StripeSubscriptionWrite(current, None, fields.get('stripe_customer_id'))
             if schedule_obj.get('status') == 'completed':
                 try:
                     if schedule_obj.get('subscription'):
@@ -2920,6 +2972,11 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             stripe_executor, lambda: stripe.Subscription.retrieve(new_subscription_id)
                         )
                         new_stripe_obj = new_stripe_sub.to_dict()
+                        if schedule_fence and not _schedule_matches_binding(
+                            uid, new_subscription_id, new_stripe_obj, schedule_fence
+                        ):
+                            logger.warning('stripe_binding_guard result=schedule_mismatch')
+                            return {"status": "success"}
                         new_subscription = _build_subscription_from_stripe_object(
                             new_stripe_obj, **await _schedule_cancel_grace(new_stripe_obj)
                         )
@@ -2934,9 +2991,8 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             if decision.next_state is None:
                                 raise ValueError('Schedule transition requires a projected state')
                             new_subscription = decision.next_state
-                            await run_blocking(
-                                db_executor, users_db.update_user_subscription, uid, new_subscription.model_dump()
-                            )
+                            if not await _save_schedule_plan(uid, new_subscription, schedule_fence):
+                                return {"status": "success", "message": "Account deletion is in progress."}
                             await run_blocking(db_executor, set_credits_invalidation_signal, uid)
                             if 'clear_fair_use' in decision.effects:
                                 await run_blocking(db_executor, clear_fair_use_on_upgrade, uid)
@@ -2964,6 +3020,11 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             stripe_executor, lambda: stripe.Subscription.retrieve(subscription_id)
                         )
                         subscription_obj = stripe_sub.to_dict()
+                        if schedule_fence and not _schedule_matches_binding(
+                            uid, subscription_id, subscription_obj, schedule_fence
+                        ):
+                            logger.warning('stripe_binding_guard result=schedule_mismatch')
+                            return {"status": "success"}
 
                         new_subscription = _build_subscription_from_stripe_object(
                             subscription_obj, **await _schedule_cancel_grace(subscription_obj)
@@ -2979,9 +3040,8 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             if decision.next_state is None:
                                 raise ValueError('Schedule transition requires a projected state')
                             new_subscription = decision.next_state
-                            await run_blocking(
-                                db_executor, users_db.update_user_subscription, uid, new_subscription.model_dump()
-                            )
+                            if not await _save_schedule_plan(uid, new_subscription, schedule_fence):
+                                return {"status": "success", "message": "Account deletion is in progress."}
                             await run_blocking(db_executor, set_credits_invalidation_signal, uid)
                             logger.info(
                                 f"Subscription schedule canceled for user {uid}. Subscription: {subscription_id}"
