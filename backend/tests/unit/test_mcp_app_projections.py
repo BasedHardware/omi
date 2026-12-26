@@ -74,6 +74,7 @@ class _MemoryCache:
 def marketplace(monkeypatch, app_doc):
     memory = _MemoryCache()
     redis = {}
+    monkeypatch.setattr(redis_db, 'get_app_grants', lambda uid, ids: {})
     monkeypatch.setattr(
         redis_db, 'r', SimpleNamespace(get=redis.get, set=lambda key, value, ex: redis.__setitem__(key, value))
     )
