@@ -77,6 +77,10 @@ spec:
             - {name: PUSHER_SHARED_SECRET_REQUIRED, value: "true"}
             {{- $learning := default dict .Values.speakerLearning }}
             - {name: PUSHD_DEV_WEBHOOKS, value: {{ .Values.devWebhooks | quote }}}
+            - {name: OMI_FLAGS_FIRESTORE_PROJECT, value: {{ include "pushd.project" . | quote }}}
+            {{- if eq .Values.environment "prod" }}
+            - {name: OMI_FLAGS_FIRESTORE_DATABASE, value: "omi-flags"}
+            {{- end }}
             - {name: PUSHD_FCM, value: {{ .Values.fcm | quote }}}
             - {name: PUSHD_SPEAKER_LEARNING, value: {{ $learning.mode | quote }}}
             {{- if eq $learning.mode "live" }}

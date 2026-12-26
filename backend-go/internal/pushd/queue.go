@@ -108,9 +108,10 @@ const (
 // AudioItem is one queued batch for an audio-bytes app trigger or the developer webhook.
 // Its bytes stay reserved in the connection budget until the consumer calls Release.
 type AudioItem struct {
-	Kind       AudioKind
-	SampleRate int
-	Data       []byte
+	ConversationID string
+	Kind           AudioKind
+	SampleRate     int
+	Data           []byte
 }
 
 // OptionalAudio is the per-connection budget and queue shared by the receive loop and the

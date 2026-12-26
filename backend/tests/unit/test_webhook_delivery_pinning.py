@@ -217,7 +217,7 @@ async def _deliver(kind):
     elif kind == WebhookType.realtime_transcript:
         await webhooks.realtime_transcript_webhook('uid', [{'text': 'hello'}])
     elif kind == WebhookType.audio_bytes:
-        await webhooks.send_audio_bytes_developer_webhook('uid', 8000, bytearray(b'\x00\x00'))
+        await webhooks.send_audio_bytes_developer_webhook('uid', 8000, bytearray(b'\x00\x00'), 'card')
     else:
         await webhooks.button_event_webhook(
             'uid', button_event='single', device_id='device', event_id='event', timestamp='2026-10-03T00:00:00Z'

@@ -382,7 +382,9 @@ def test_queued_conversation_delivery(client, auth_headers, fake_firestore, fake
     webhooks.send_webhook_notification.assert_not_called()
 
 
-@pytest.mark.parametrize('kind', ['summary', 'button', 'audio', 'app_audio'])
+@pytest.mark.parametrize(
+    'kind', ['summary', 'button', 'audio', 'app_audio', 'app_cut', 'chunk_cut', 'audio_cut', 'app_live', 'audio_live']
+)
 def test_owner_change_while_waiting_for_http(client, fake_firestore, fake_redis, monkeypatch, kind):
     from unittest.mock import AsyncMock, MagicMock
     from utils import app_integrations as apps, webhooks
@@ -395,13 +397,22 @@ def test_owner_change_while_waiting_for_http(client, fake_firestore, fake_redis,
     health = MagicMock()
     url = 'https://webhook.test/hook'
 
+    card = owner.collection('conversations').document('card')
+    card.set({'status': 'in_progress', 'recording': True})
+
     class Slot:
         async def __aenter__(self):
-            marker.set({'wipe_status': 'pending_deletion'})
+            if kind in ('audio_cut', 'app_cut') or (kind == 'chunk_cut' and http.post.await_count):
+                card.update({'send_blocked_spans': [{'start': 1}]})
+            elif kind in ('summary', 'button', 'audio', 'app_audio'):
+                marker.set({'wipe_status': 'pending_deletion'})
 
         async def __aexit__(self, *args):
             pass
 
+    http.post.return_value = httpx.Response(200)
+    monkeypatch.setattr(apps, 'safe_request_target', lambda url: (url, {'headers': {}, 'extensions': {}}))
+    monkeypatch.setattr(webhooks, 'safe_request_targets', lambda url: [(url, {'headers': {}, 'extensions': {}})])
     for module in (apps, webhooks):
         monkeypatch.setattr(module, 'get_webhook_semaphore', Slot)
         monkeypatch.setattr(module, 'get_webhook_circuit_breaker', lambda *_: probe)
@@ -424,13 +435,19 @@ def test_owner_change_while_waiting_for_http(client, fake_firestore, fake_redis,
             asyncio.run(
                 webhooks.button_event_webhook('123', button_event='click', device_id='d', event_id='e', timestamp='t')
             )
-        elif kind == 'audio':
-            asyncio.run(webhooks.send_audio_bytes_developer_webhook('123', 16000, bytearray(4)))
+        elif kind in ('audio', 'audio_cut', 'chunk_cut', 'audio_live'):
+            size = 64000 if kind == 'chunk_cut' else 4
+            asyncio.run(webhooks.send_audio_bytes_developer_webhook('123', 16000, bytearray(size), 'card'))
         else:
-            asyncio.run(apps.trigger_realtime_audio_bytes('123', 16000, bytearray(4)))
-        assert marker.get().exists
-        http.post.assert_not_awaited()
+            asyncio.run(apps.trigger_realtime_audio_bytes('123', 16000, bytearray(4), 'card'))
+        if kind in ('app_live', 'audio_live', 'chunk_cut'):
+            http.post.assert_awaited_once()
+        else:
+            http.post.assert_not_awaited()
+        if kind == 'chunk_cut':
+            assert card.get().to_dict().get('send_blocked_spans')
         health.assert_not_called()
-        probe.release_unused_probe.assert_called_once()
+        if kind not in ('app_live', 'audio_live'):
+            probe.release_unused_probe.assert_called_once()
     finally:
         marker.delete()

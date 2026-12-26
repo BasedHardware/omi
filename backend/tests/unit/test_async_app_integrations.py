@@ -751,7 +751,7 @@ class TestSSRFConfigRejection:
         ), patch.object(
             app_integrations, 'record_app_webhook_failure'
         ) as record_failure:
-            result = await app_integrations.trigger_realtime_audio_bytes('uid-1', 8000, bytearray(b'\x00' * 10))
+            result = await app_integrations.trigger_realtime_audio_bytes('uid-1', 8000, bytearray(b'\x00' * 10), 'card')
 
         assert result == {}
         client.post.assert_not_called()
@@ -767,7 +767,9 @@ class TestAsyncTriggerRealtimeAudioBytes:
     async def test_no_apps_returns_empty(self):
         """No enabled audio apps → skip HTTP."""
         with patch.object(app_integrations, "get_available_apps", return_value=[]):
-            result = await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 100))
+            result = await app_integrations.trigger_realtime_audio_bytes(
+                "uid-1", 8000, bytearray(b'\x00' * 100), 'card'
+            )
         assert result == {}
 
     @pytest.mark.asyncio
@@ -785,7 +787,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         with patch.object(app_integrations, "get_available_apps", return_value=[app1, app2]), patch.object(
             app_integrations, "get_webhook_client", return_value=mock_client
         ):
-            await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10))
+            await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10), 'card')
 
         assert mock_client.post.call_count == 2
 
@@ -803,8 +805,8 @@ class TestAsyncTriggerRealtimeAudioBytes:
             with patch.object(app_integrations, "get_available_apps", return_value=[app]), patch.object(
                 app_integrations, "get_webhook_client", return_value=mock_client
             ):
-                await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10))
-                await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10))
+                await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10), 'card')
+                await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 10), 'card')
 
         status_records = [record for record in caplog.records if "status:" in record.getMessage()]
         assert any(
@@ -828,7 +830,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         with patch.object(app_integrations, "get_available_apps", return_value=[app]), patch.object(
             app_integrations, "get_webhook_client", return_value=mock_client
         ):
-            await app_integrations.trigger_realtime_audio_bytes("uid-1", 16000, bytearray(b'\x00' * 10))
+            await app_integrations.trigger_realtime_audio_bytes("uid-1", 16000, bytearray(b'\x00' * 10), 'card')
 
         assert mock_client.post.call_count == 1
         called_url = mock_client.post.call_args[0][0]
@@ -849,7 +851,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         with patch.object(app_integrations, "get_available_apps", return_value=[app]), patch.object(
             app_integrations, "get_webhook_client", return_value=mock_client
         ):
-            await app_integrations.trigger_realtime_audio_bytes("uid-1", 16000, bytearray(b'\x00' * 10))
+            await app_integrations.trigger_realtime_audio_bytes("uid-1", 16000, bytearray(b'\x00' * 10), 'card')
 
         called_url = mock_client.post.call_args[0][0]
         assert called_url == "https://example.com/hook?sample_rate=16000&uid=uid-1"
@@ -881,7 +883,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
             app_integrations, "get_webhook_client", return_value=mock_client
         ):
             # Should not raise
-            await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00'))
+            await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00'), 'card')
 
         assert call_count == 2
 
@@ -905,7 +907,7 @@ class TestAsyncTriggerRealtimeAudioBytes:
         with patch.object(app_integrations, "get_available_apps", return_value=[app1]), patch.object(
             app_integrations, "get_webhook_client", return_value=mock_client
         ):
-            await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00'))
+            await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00'), 'card')
             mock_client.post.assert_awaited()
 
 
@@ -932,7 +934,7 @@ class TestAudioBytesChunkedFanOut:
         with patch.object(app_integrations, "get_available_apps", return_value=apps), patch.object(
             app_integrations, "get_webhook_client", return_value=mock_client
         ):
-            await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 100))
+            await app_integrations.trigger_realtime_audio_bytes("uid-1", 8000, bytearray(b'\x00' * 100), 'card')
 
         # All 12 apps should have received the audio
         assert mock_client.post.call_count == 12

@@ -224,7 +224,7 @@ async def _post_dev_webhook(
     log_url = _redact_webhook_url(webhook_url)
 
     async def check_attempt():
-        if webhook_name == 'realtime_transcript_webhook':
+        if webhook_name in ('realtime_transcript_webhook', 'send_audio_bytes_developer_webhook'):
             if not await run_blocking(
                 db_executor, transcript_delivery.allowed, dlq_uid, conversation_id, upload_session, False, True
             ):
@@ -662,7 +662,7 @@ def get_audio_bytes_webhook_seconds(uid: str):
         return
 
 
-async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: bytearray):
+async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: bytearray, conversation_id: str | None):
     logger.debug(f"send_audio_bytes_developer_webhook {uid}")
     if not data:
         return
@@ -692,6 +692,7 @@ async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: b
         )
         return
 
+    check_recording = partial(transcript_delivery.allowed, uid, conversation_id, None, False, True)
     lock = await _get_audio_bytes_send_lock(uid)
     async with lock:
         try:
@@ -699,6 +700,7 @@ async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: b
                 response = await _post_dev_webhook(
                     'send_audio_bytes_developer_webhook',
                     webhook_url,
+                    conversation_id=conversation_id,
                     content=chunk,
                     headers={'Content-Type': 'application/octet-stream'},
                     dlq_uid=uid,
@@ -713,7 +715,9 @@ async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: b
                         response.status_code,
                         f'HTTP {response.status_code}',
                     )
-                    await _handle_dev_webhook_disable(uid, WebhookType.audio_bytes, should_disable)
+                    await _handle_dev_webhook_disable(
+                        uid, WebhookType.audio_bytes, should_disable, before_send=check_recording
+                    )
                     return
             cb.record_success()
             await run_blocking(db_executor, record_dev_webhook_success, uid, WebhookType.audio_bytes)
@@ -725,7 +729,7 @@ async def send_audio_bytes_developer_webhook(uid: str, sample_rate: int, data: b
             should_disable = await run_blocking(
                 db_executor, record_dev_webhook_failure, uid, WebhookType.audio_bytes, 0, type(e).__name__
             )
-            await _handle_dev_webhook_disable(uid, WebhookType.audio_bytes, should_disable)
+            await _handle_dev_webhook_disable(uid, WebhookType.audio_bytes, should_disable, before_send=check_recording)
             logger.error(f"Error sending audio bytes to developer webhook: {type(e).__name__}")
 
 

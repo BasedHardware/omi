@@ -577,12 +577,12 @@ async def trigger_realtime_integrations(
     )
 
 
-async def trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: bytearray):
+async def trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: bytearray, conversation_id: str | None):
     logger.debug(f"trigger_realtime_audio_bytes {uid}")
     """REALTIME AUDIO STREAMING"""
     if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
         return {}
-    return await _async_trigger_realtime_audio_bytes(uid, sample_rate, data)
+    return await _async_trigger_realtime_audio_bytes(uid, sample_rate, data, conversation_id)
 
 
 # proactive notification
@@ -871,7 +871,7 @@ def _process_proactive_notification(uid: str, app: App, data, ownership=None, so
     return message
 
 
-async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: bytearray):
+async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: bytearray, conversation_id: str | None):
     apps: List[App] = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     filtered_apps = [app for app in apps if app.triggers_realtime_audio_bytes() and app.enabled]
     if not filtered_apps:
@@ -879,7 +879,7 @@ async def _async_trigger_realtime_audio_bytes(uid: str, sample_rate: int, data: 
 
     version = latest_wins_start(uid)
 
-    source_check = partial(transcript_delivery.account_allowed, uid)
+    source_check = partial(transcript_delivery.allowed, uid, conversation_id, None, False, True)
 
     async def _single(app: App):
         if not latest_wins_check(uid, version):

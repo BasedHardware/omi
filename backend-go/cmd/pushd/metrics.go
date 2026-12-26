@@ -136,6 +136,11 @@ func newMetrics() *metrics {
 		m.settingsReads, m.firestoreReads, m.firestoreWrites, m.portSeconds, m.sourceChecks, m.sourceSeconds, m.webhookDeliveries, m.fragments, m.webhookAttempts, m.fcmNotifications, m.fcmDevices, m.speakerLearningTasks,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	m.registerCustody()
+	m.initSeries()
+	return m
+}
+
+func (m *metrics) initSeries() {
 	for _, q := range []string{pushd.QueueTranscript, pushd.QueueSpeaker, pushd.QueueAudioBytes,
 		pushd.QueueAppBuffer, pushd.QueueWebhookBuffer} {
 		m.drops.WithLabelValues(q)
@@ -146,7 +151,6 @@ func newMetrics() *metrics {
 			m.finalizationRequests.WithLabelValues(route, byok)
 		}
 	}
-	return m
 }
 
 // registerCustody adds the private-cloud custody metrics (custody_session.go,

@@ -3,6 +3,7 @@ package pushdapps
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,6 +76,9 @@ func (a *Audio) Audio(ctx context.Context, uid string, item pushd.AudioItem) (er
 	if strings.TrimSpace(uid) == "" || len(uid) > 128 {
 		return errors.New("pushd audio apps: invalid uid")
 	}
+	if item.ConversationID == "" || len(item.ConversationID) > 1500 {
+		return errors.New("pushd audio apps: invalid recording")
+	}
 	if item.SampleRate < pushd.MinSampleRate || item.SampleRate > pushd.MaxSampleRate {
 		return errors.New("pushd audio apps: invalid sample rate")
 	}
@@ -92,6 +96,7 @@ func (a *Audio) Audio(ctx context.Context, uid string, item pushd.AudioItem) (er
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set(audioUIDHeader, uid)
+	req.Header.Set("X-Pushd-Conversation-Id", base64.StdEncoding.EncodeToString([]byte(item.ConversationID)))
 	req.Header.Set(audioSampleRateHeader, strconv.Itoa(item.SampleRate))
 	resp, err := a.http.Do(req)
 	if err != nil {

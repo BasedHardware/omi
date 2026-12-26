@@ -368,7 +368,9 @@ async def test_audio_app_lookup_uses_db_executor_without_blocking_loop(integrati
         with patch.object(app, 'run_blocking', routing_run_blocking), patch.object(
             app, 'get_available_apps', blocking_get_apps
         ):
-            task = asyncio.create_task(app.trigger_realtime_audio_bytes('user-audio', 16_000, bytearray(b'audio')))
+            task = asyncio.create_task(
+                app.trigger_realtime_audio_bytes('user-audio', 16_000, bytearray(b'audio'), 'card')
+            )
             deadline = asyncio.get_running_loop().time() + 0.75
             while not started.is_set() and asyncio.get_running_loop().time() < deadline:
                 await asyncio.sleep(0.005)

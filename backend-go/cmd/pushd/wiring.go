@@ -273,9 +273,13 @@ func openDeveloperWebhooks(ctx context.Context, cfg config, redis *redisx.Client
 		return nil, nil, err
 	}
 	clk := clock.System{}
-	hooks, err := devwebhook.New(redis, clk, notify, webhookObserver{m: m}, devwebhook.Config{Source: liveSource(docs, clk, m)})
+	history, closeFlags, err := openHistory(ctx, cfg.adapters.flagStore, redis, clk)
 	if err != nil {
 		return nil, nil, errors.Join(err, docs.Close())
 	}
-	return hooks, func() error { hooks.Close(); return docs.Close() }, nil
+	hooks, err := devwebhook.New(redis, clk, notify, webhookObserver{m: m}, devwebhook.Config{Source: liveSource(docs, clk, m, history)})
+	if err != nil {
+		return nil, nil, errors.Join(err, closeFlags(), docs.Close())
+	}
+	return hooks, func() error { hooks.Close(); return errors.Join(closeFlags(), docs.Close()) }, nil
 }

@@ -95,7 +95,7 @@ func TestNothingIsSentUnlessTheWebhookIsToggledOnWithAURL(t *testing.T) {
 		if err := b.hooks.Transcript(t.Context(), b.uid, "ios", segments(`{}`)); err != nil {
 			t.Fatal(err)
 		}
-		if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{SampleRate: 8000, Data: make([]byte, 10)}); err != nil {
+		if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: make([]byte, 10)}); err != nil {
 			t.Fatal(err)
 		}
 		if _, outcomes, _ := b.rec.snapshot(); !slices.Equal(outcomes, []Outcome{NotConfigured, NotConfigured}) {
@@ -152,7 +152,7 @@ func TestAudioPostsOneSecondChunksWithSampleRateAndStopsAtTheFirstFailure(t *tes
 	e := newEndpoint(t, "", http.StatusOK)
 	b := open(t, e.server.Client().Transport, Config{})
 	b.configure(t, AudioBytes, "true", " "+e.server.URL+"/audio?sample_rate=1 ,3")
-	if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{SampleRate: 16000, Data: make([]byte, 80000)}); err != nil {
+	if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{ConversationID: "card", SampleRate: 16000, Data: make([]byte, 80000)}); err != nil {
 		t.Fatal(err)
 	}
 	got := e.requests()
@@ -163,7 +163,7 @@ func TestAudioPostsOneSecondChunksWithSampleRateAndStopsAtTheFirstFailure(t *tes
 	failing := newEndpoint(t, "", http.StatusOK, http.StatusNotFound)
 	b2 := open(t, failing.server.Client().Transport, Config{})
 	b2.configure(t, AudioBytes, "true", failing.server.URL+",5")
-	if err := b2.hooks.Audio(t.Context(), b2.uid, pushd.AudioItem{SampleRate: 8000, Data: make([]byte, 48000)}); err != nil {
+	if err := b2.hooks.Audio(t.Context(), b2.uid, pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: make([]byte, 48000)}); err != nil {
 		t.Fatal(err)
 	}
 	letters := b2.deadLetters(t)
@@ -195,7 +195,7 @@ func TestAudioRefusesWhatPythonsFieldAndURLChecksRefuse(t *testing.T) {
 		}
 		b.uid = uid
 		b.configure(t, AudioBytes, "true", tc.setting)
-		if err := b.hooks.Audio(t.Context(), uid, pushd.AudioItem{SampleRate: tc.rate, Data: make([]byte, 4)}); err != nil {
+		if err := b.hooks.Audio(t.Context(), uid, pushd.AudioItem{ConversationID: "card", SampleRate: tc.rate, Data: make([]byte, 4)}); err != nil {
 			t.Fatal(err)
 		}
 		if _, outcomes, _ := b.rec.snapshot(); !slices.Equal(outcomes, []Outcome{InvalidInput}) {
@@ -280,7 +280,7 @@ func TestAudioDeliveriesForOneUserAreSerialized(t *testing.T) {
 	var group sync.WaitGroup
 	for range 4 {
 		group.Go(func() {
-			if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{SampleRate: 8000, Data: make([]byte, 16000)}); err != nil {
+			if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: make([]byte, 16000)}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -479,10 +479,10 @@ func TestAudioRechecksBeforeEachChunk(t *testing.T) {
 	checks := 0
 	b := open(t, e.server.Client().Transport, Config{Source: func(_ context.Context, _ string, hook Webhook, id string) bool {
 		checks++
-		return hook == AudioBytes && id == "" && checks <= 2
+		return hook == AudioBytes && id == "card" && checks <= 2
 	}})
 	b.configure(t, AudioBytes, "true", e.server.URL+"/audio,2")
-	if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{SampleRate: 8000, Data: make([]byte, 32000)}); err != nil {
+	if err := b.hooks.Audio(t.Context(), b.uid, pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: make([]byte, 32000)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(e.requests()); got != 1 || len(b.deadLetters(t)) > 0 {

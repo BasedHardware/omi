@@ -222,13 +222,13 @@ func (w *Webhooks) Audio(ctx context.Context, uid string, item pushd.AudioItem) 
 	chunk := max(item.SampleRate, 1) * 2
 	var resp response
 	for start := 0; start < len(item.Data); start += chunk {
-		resp, err = w.post(ctx, delivery{hook: AudioBytes, uid: uid, target: target,
+		resp, err = w.post(ctx, delivery{hook: AudioBytes, uid: uid, target: target, recording: item.ConversationID,
 			body: item.Data[start:min(start+chunk, len(item.Data))], contentType: "application/octet-stream"})
 		if err != nil || !success(resp.status) {
 			break
 		}
 	}
-	return w.settle(ctx, AudioBytes, uid, target, "", resp, err)
+	return w.settle(ctx, AudioBytes, uid, target, item.ConversationID, resp, err)
 }
 
 // target reads the webhook's toggle and stored setting from Redis. A non-empty outcome means

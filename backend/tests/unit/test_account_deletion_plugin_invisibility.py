@@ -263,7 +263,9 @@ def test_audio_bytes_startup_unchanged_and_send_path_blocks_deleted_creator(monk
             'get_webhook_client': lambda: SimpleNamespace(post=post_spy),
         },
     )
-    result = asyncio.run(app_integrations._async_trigger_realtime_audio_bytes(OTHER_UID, 16000, bytearray(b'\x00\x01')))
+    result = asyncio.run(
+        app_integrations._async_trigger_realtime_audio_bytes(OTHER_UID, 16000, bytearray(b'\x00\x01'), 'card')
+    )
     assert result == {}
     post_spy.assert_not_called()
 

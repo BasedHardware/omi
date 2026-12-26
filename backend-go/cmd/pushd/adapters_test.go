@@ -300,7 +300,10 @@ func TestLiveAdaptersAreWiredAndMeasured(t *testing.T) {
 	if err := s.transcripts[sinkTranscriptWebhook].Transcript(t.Context(), uid, "ios", pushd.TranscriptItem{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.audio[pushd.AudioWebhook].Audio(t.Context(), uid, pushd.AudioItem{SampleRate: 8000, Data: []byte{1, 2}}); err != nil {
+	if _, err := bench.Raw.Doc("users/"+uid+"/conversations/card").Set(t.Context(), map[string]any{"status": "in_progress", "recording": true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.audio[pushd.AudioWebhook].Audio(t.Context(), uid, pushd.AudioItem{ConversationID: "card", SampleRate: 8000, Data: []byte{1, 2}}); err != nil {
 		t.Fatal(err)
 	}
 	if value(m.webhookDeliveries.WithLabelValues("realtime_transcript", "not_configured")) != 1 ||
@@ -413,5 +416,29 @@ func TestLiveRedisTLSFollowsPythonEnv(t *testing.T) {
 	base["REDIS_DB_TLS"] = "2"
 	if _, err = readConfig(liveEnv(base)); err == nil || !strings.Contains(err.Error(), "REDIS_DB_TLS") {
 		t.Fatalf("unknown REDIS_DB_TLS: %v", err)
+	}
+}
+
+func TestServeHistoryStore(t *testing.T) {
+	for _, tc := range []struct {
+		name, project, database string
+		valid                   bool
+	}{
+		{"no store", "", "", false},
+		{"unrelated project", "demo-project", "omi-flags", false},
+		{"default database", prodFirestoreProject, "", false},
+		{"history rules", prodFirestoreProject, "omi-flags", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := adapterConfig{devWebhooks: adapterLive}
+			cfg.firestore.Project = prodFirestoreProject
+			err := cfg.readFlagStore(env(map[string]string{"OMI_FLAGS_FIRESTORE_PROJECT": tc.project, "OMI_FLAGS_FIRESTORE_DATABASE": tc.database}))
+			if (err == nil) != tc.valid {
+				t.Fatalf("flag store error = %v", err)
+			}
+			if tc.valid && (cfg.flagStore.Project != tc.project || cfg.flagStore.Database != tc.database) {
+				t.Fatal("serve worker lacks history rules")
+			}
+		})
 	}
 }

@@ -133,7 +133,7 @@ class TestSendAudioBytesDeveloperWebhook:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
-            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00' * 100))
+            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00' * 100), 'card')
 
         mock_client.post.assert_called_once()
         call_args = mock_client.post.call_args
@@ -149,7 +149,7 @@ class TestSendAudioBytesDeveloperWebhook:
         mock_client.post = AsyncMock(return_value=mock_response)
 
         with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
-            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\xab\xcd'))
+            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\xab\xcd'), 'card')
 
         call_args = mock_client.post.call_args
         sent_content = call_args.kwargs.get("content")
@@ -168,7 +168,7 @@ class TestSendAudioBytesDeveloperWebhook:
         with patch("utils.webhooks.get_user_webhook_db", return_value="https://example.com/audio,10"), patch(
             "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ):
-            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00'))
+            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00'), 'card')
 
         call_url = mock_client.post.call_args[0][0]
         assert call_url.startswith("https://8.8.8.8/audio")
@@ -183,7 +183,7 @@ class TestSendAudioBytesDeveloperWebhook:
         with patch("utils.webhooks.user_webhook_status_db", return_value=False), patch(
             "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ):
-            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00'))
+            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00'), 'card')
             mock_client.post.assert_not_called()
 
     @pytest.mark.asyncio
@@ -193,7 +193,7 @@ class TestSendAudioBytesDeveloperWebhook:
         with patch("utils.webhooks.get_user_webhook_db", return_value="ftp://evil.example/audio,5"), patch(
             "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ):
-            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00' * 100))
+            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00' * 100), 'card')
             mock_client.post.assert_not_called()
 
     @pytest.mark.asyncio
@@ -201,7 +201,7 @@ class TestSendAudioBytesDeveloperWebhook:
         mock_client = AsyncMock()
 
         with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
-            await send_audio_bytes_developer_webhook("uid-1", 12, bytearray(b'\x00' * 100))
+            await send_audio_bytes_developer_webhook("uid-1", 12, bytearray(b'\x00' * 100), 'card')
             mock_client.post.assert_not_called()
 
     @pytest.mark.asyncio
@@ -217,7 +217,7 @@ class TestSendAudioBytesDeveloperWebhook:
         payload = bytearray(b'\x11' * (chunk_size + 100))
 
         with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client):
-            await send_audio_bytes_developer_webhook("uid-1", sample_rate, payload)
+            await send_audio_bytes_developer_webhook("uid-1", sample_rate, payload, 'card')
 
         assert mock_client.post.call_count == 2
         first = mock_client.post.call_args_list[0].kwargs["content"]
@@ -248,9 +248,13 @@ class TestSendAudioBytesDeveloperWebhook:
         with patch("utils.webhooks.get_pinned_delivery_client", return_value=mock_client), patch(
             "utils.webhooks._get_dev_webhook_retry_delays", return_value=()
         ):
-            first = asyncio.create_task(send_audio_bytes_developer_webhook("uid-lock", 8000, bytearray(b'\x01')))
+            first = asyncio.create_task(
+                send_audio_bytes_developer_webhook("uid-lock", 8000, bytearray(b'\x01'), 'card')
+            )
             await first_started.wait()
-            second = asyncio.create_task(send_audio_bytes_developer_webhook("uid-lock", 8000, bytearray(b'\x02')))
+            second = asyncio.create_task(
+                send_audio_bytes_developer_webhook("uid-lock", 8000, bytearray(b'\x02'), 'card')
+            )
             await asyncio.sleep(0)
             assert call_order == ["enter"]
             release_first.set()
@@ -505,7 +509,7 @@ class TestCircuitBreakerIntegration:
         with patch("utils.webhooks.get_webhook_circuit_breaker", return_value=mock_cb), patch(
             "utils.webhooks.get_pinned_delivery_client", return_value=mock_client
         ):
-            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00' * 100))
+            await send_audio_bytes_developer_webhook("uid-1", 8000, bytearray(b'\x00' * 100), 'card')
             mock_client.post.assert_not_called()
 
 

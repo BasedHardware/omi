@@ -286,3 +286,29 @@ func TestSpeakerSampleWakesConsumerImmediately(t *testing.T) {
 		t.Fatalf("queued speaker requests: %+v", got)
 	}
 }
+
+func TestAudioKeepsItsRecordingThroughSwitch(t *testing.T) {
+	s := NewSession(Params{SampleRate: 16000}, "session-test", false, Settings{AudioApps: true, WebhookSeconds: new(5)}, newDrops())
+	ids := []string{"", "first", "second"}
+	for i, id := range ids {
+		if id != "" {
+			handle(t, s, opFrame(OpConversationID, id))
+		}
+		handle(t, s, audioFrame(float64(i), []byte{byte(i), 0}))
+	}
+	s.FlushAudio()
+	items := s.Audio.Take()
+	if len(items) != 6 {
+		t.Fatalf("batches = %d", len(items))
+	}
+	for i, item := range items {
+		if item.ConversationID != ids[i/2] || len(item.Data) != 2 || item.Data[0] != byte(i/2) {
+			t.Errorf("mixed batch %d", i)
+		}
+		s.Audio.Release(len(item.Data))
+	}
+	s.Close()
+	if s.Audio.Used() != 0 {
+		t.Fatal("reserved bytes after drain")
+	}
+}
