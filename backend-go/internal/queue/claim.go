@@ -59,11 +59,10 @@ const candidate = `
  )
  ORDER BY t.last_claim,t.uid LIMIT 1 FOR UPDATE OF t SKIP LOCKED`
 
-// direct selects one job by key for a resume, with whether its gate wait has run out. The
-// database's clock decides that, in the same statement that locks the row, so a resume can
-// never win after the timeout just because the watcher has not reached the row yet.
+// direct selects one job by key for a resume and checks whether its gate wait has run out.
+// Lock in the subquery so the clock is read after any wait for the row.
 const direct = "SELECT " + columns + `,COALESCE(j.ready_at <= clock_timestamp(),false)
- FROM queue_jobs j WHERE j.job_key=$1 FOR UPDATE OF j`
+ FROM (SELECT ` + rawColumns + `,q.ready_at FROM queue_jobs q WHERE q.job_key=$1 FOR UPDATE) j`
 
 // tryClaimLocks takes the tenant lock before the job lock and never waits: a claim must
 // not hold row locks while an erase or an earlier lease's last guarded call finishes.

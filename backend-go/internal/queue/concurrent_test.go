@@ -270,3 +270,33 @@ func TestHoldRacingTakeoverCannotPauseTenant(t *testing.T) {
 		t.Fatalf("claimed %s", next.job.Key)
 	}
 }
+
+func TestResumeDeadlineWhileWaitingForRow(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	job := enqueue(t, ctx, s, gated(demo("blocked", "tenant")))
+	if _, err := s.pool.Exec(ctx, "UPDATE queue_jobs SET ready_at=clock_timestamp()+interval '1 second'"); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT job_key FROM queue_jobs FOR UPDATE"); err != nil {
+			return err
+		}
+		go func() {
+			_, err := resume(ctx, s, job.Key)
+			result <- err
+		}()
+		waitForBlockedClient(t, ctx, s, tx)
+		_, err := tx.Exec(ctx, "SELECT pg_sleep(greatest(0,extract(epoch FROM ready_at-clock_timestamp()))) FROM queue_jobs")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; !errors.Is(err, ErrState) {
+		t.Fatalf("resume after deadline: %v", err)
+	}
+}

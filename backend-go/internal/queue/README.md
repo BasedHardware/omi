@@ -56,7 +56,7 @@ against Postgres, each test in its own database (`internal/platform/pgtest`).
 | One automatic requeue per job lifetime, never for a gated job or a deterministic cause | `rules.WillRequeue`, `Run.park` | `TestWillRequeueNeedsEveryCondition`, `TestAttemptAccountingProperty` |
 | What a claim does: work, reconcile, or return a gated job to waiting | `rules.OnClaim` | `TestOnClaim` |
 | A gated job past initialization reaches `Work` only with its secret | `rules.OnClaim`, `Store.reblock` | `TestOnClaimNeverWorksAGatedJobWithoutItsSecret`, `TestGatedJobNeverWorksWithoutItsSecret`, `TestResumeRunsAGatedJobWithItsSecret` |
-| A resume cannot win after the gate's timeout; the database clock decides | `direct` in `claim.go` | `TestResumeAfterTheGateTimedOutIsRefused` |
+| A resume cannot win after the gate's timeout; the database clock decides | `direct` in `claim.go` | `TestResumeAfterTheGateTimedOutIsRefused`, `TestResumeDeadlineWhileWaitingForRow` |
 | Reconciliation has its own budget; when it is spent the job parks with its intent and checkpoint kept, releases its lane, and a redrive resumes the reconciliation | `rules.AfterLater`, `Run.repair`, `Store.Redrive` | `TestAfterLaterBoundsReconciliation`, `TestReconciliationIsBoundedAndRepairKeepsTheIntent` |
 | A lane runs one job at a time in `(OrderAt, SortKey, Key)` order; a retrying head holds its successors; parking releases them | `candidate` in `claim.go` | `TestOrderedLaneProperty`, `TestFairnessAndOrderedHold` |
 | A lane belongs to one tenant | `candidate`, index `queue_jobs_head` | `TestLanesOfTwoTenantsDoNotShareAHead` |
