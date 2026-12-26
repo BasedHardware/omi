@@ -1,4 +1,4 @@
-"""Count four list GETs and staged promote POSTs, including dependency/validation rejections."""
+"""Count external list GETs and staged promote POSTs, including dependency/validation rejections."""
 
 import os
 from typing import Any
@@ -17,6 +17,11 @@ EXTERNAL_LIST_HTTP_TOTAL = Counter(
     'omi_external_list_http_requests_total',
     'External list GETs and staged promote POSTs including auth, rate-limit and validation failures',
     ['route', 'outcome'],
+)
+CONVERSATION_LIST_503 = Counter(
+    'omi_external_list_conversation_503_total',
+    'Conversation list HTTP 503 responses by route and cause',
+    ['route', 'reason'],
 )
 EXTERNAL_LIST_CACHE_TOTAL = Counter(
     'omi_external_list_cache_total', 'External list response cache activity', ['route', 'outcome']
@@ -78,7 +83,13 @@ def observe_action_items_shape(conversation: bool, dated: bool, completed: bool 
 
 
 ROUTES = frozenset(
-    {'/v1/dev/user/conversations', '/v1/dev/user/memories', '/v1/dev/user/action-items', '/v1/mcp/memories'}
+    {
+        '/v1/dev/user/conversations',
+        '/v1/dev/user/memories',
+        '/v1/dev/user/action-items',
+        '/v1/mcp/memories',
+        '/v1/mcp/conversations',
+    }
 )
 
 STAGED_PROMOTE_ROUTE = '/v1/staged-tasks/promote'
@@ -155,3 +166,6 @@ class ExternalListMetricsMiddleware:
             finish_trace()
             reset_request_read_trace(token)
             EXTERNAL_LIST_HTTP_TOTAL.labels(route=scope['path'], outcome=_outcome(status, truncated)).inc()
+            if status == 503 and scope['path'] in ('/v1/dev/user/conversations', '/v1/mcp/conversations'):
+                reason = scope.get('state', {}).get('list_failure_reason', 'other')
+                CONVERSATION_LIST_503.labels(route=scope['path'], reason=reason).inc()
