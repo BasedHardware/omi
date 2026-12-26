@@ -268,14 +268,14 @@
       "source": "visual-audit"
     },
     {
-      "file": "051-web-recording-not-transcribed-yet-before-after.png",
+      "file": "051-web-late-recording-before-after.png",
       "platform": "web",
       "description": "Before and after: a recording whose transcript is late.",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "052-web-recording-couldnt-transcribe-before-after.png",
+      "file": "052-web-failed-recording-before-after.png",
       "platform": "web",
       "description": "Before and after: a recording the server could not transcribe.",
       "captured_by": "agent",
