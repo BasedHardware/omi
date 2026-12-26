@@ -602,6 +602,7 @@ async def _finalize_admitted_conversation(
         persistence: dict[str, bool] = {'owned': True}
         derived_effects: list = []
         derived_disposition: list[DerivedEffectsDisposition] = [DerivedEffectsDisposition.RUN]
+        owes_quiet_memories = False
         if conversation.status != ConversationStatus.completed or finalization_pending(
             conversation_data, uid, finalization_job_id
         ):
@@ -626,13 +627,18 @@ async def _finalize_admitted_conversation(
                     derived_effects_observer=derived_effects.append,
                     derived_effects_disposition_observer=lambda d: derived_disposition.__setitem__(0, d),
                 )
-        elif any(conversation_data.get(k) for k in (TERMINAL_NO_DERIVED_EFFECTS_FIELD, 'recording', 'v3_quiet_repair')):
+        elif conversation_data.get(TERMINAL_NO_DERIVED_EFFECTS_FIELD) or conversation_data.get('recording'):
             # The coordinator persisted a no-effects result (including budget waiting).
             # That write is durable; this request-scoped default is not. A
             # completed replay skips process_conversation, so restore the
             # disposition from the unmodeled marker before the empty-bundle
             # memory-extraction fallback can run.
             derived_disposition[0] = DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+        elif conversation_data.get('v3_quiet_repair'):
+            # An attempt that stopped after it saved the notes of a quiet conversation still owes the memories, as for
+            # any other conversation, and nothing else. A v3 card has a stage of its own for them.
+            derived_disposition[0] = DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+            owes_quiet_memories = not conversation_data.get('v3_derived')
         # If lifecycle persistence lost to discard/terminal state, no canonical
         # memory or derived side effect may happen.  process_conversation
         # reports this through the observer and returns without side effects;
@@ -833,8 +839,9 @@ async def _finalize_admitted_conversation(
                 outcome='degraded',
                 log=logger,
             )
-        quiet_memories = conversation_data.get('v3_quiet_repair') and derived_effects  # All a quiet one left to run.
-        if skip_derived_effects and not quiet_memories:
+        if conversation_data.get('v3_quiet_repair') and derived_effects:
+            owes_quiet_memories = True  # All that its processing left to run.
+        if skip_derived_effects and not owes_quiet_memories:
             logger.info(
                 'persisted conversation finalization terminal with suppressed intelligence uid=%s conversation=%s',
                 uid,
@@ -867,7 +874,10 @@ async def _finalize_admitted_conversation(
                     )
                 except ConversationEffectFenced:
                     return ConversationFinalizationDisposition.fenced  # Deleted: nothing is owed any more.
-            if conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id:
+            if (
+                not skip_derived_effects
+                and conversation_data.get(finalization_tasks.PENDING_JOB) == finalization_job_id
+            ):
                 stage = 'task_capture'
                 await run_blocking(
                     lifecycle_executor(uid), replay_finalization_tasks, uid, conversation, trigger, finalization_job_id

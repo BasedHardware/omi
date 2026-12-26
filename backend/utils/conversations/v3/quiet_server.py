@@ -113,8 +113,14 @@ def merge_old_cards(update, survivor, donor, written, now):
 
 def _owes_notes(row):
     """Whether a conversation waits for its notes or tasks, however long ago it was saved."""
-    held = (row.get('sync_processing_hold') or {}).get('held')
-    return bool(row.get('processing_deferred') or held or row.get(PENDING_JOB))
+    waiting = ('processing_deferred', 'deferred', 'summary_retryable', PENDING_JOB)
+    if row.get('status') != 'completed' or any(map(row.get, waiting)):
+        return True
+    if (row.get('sync_processing_hold') or {}).get('held'):
+        return True
+    structured = row.get('structured') or {}
+    written = row.get('summary_output_present') or structured.get('overview') or structured.get('sections')
+    return not written and row.get('summary_blocked_reason') != 'content_below_floor'  # That one never gets any.
 
 
 def _day_old(times, now):

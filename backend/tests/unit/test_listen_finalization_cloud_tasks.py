@@ -2942,6 +2942,70 @@ async def test_finalizer_runs_derived_effects_only_after_winning_claim(monkeypat
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    'fields, memories, others',
+    [
+        ({}, 1, 1),
+        ({'v3_quiet_repair': True}, 1, 0),
+        ({'v3_quiet_repair': True, 'v3_derived': True}, 0, 0),  # A stage of its own makes them.
+        ({'v3_quiet_repair': True, 'recording': True}, 0, 0),
+        ({'v3_quiet_repair': True, persisted_finalizer.TERMINAL_NO_DERIVED_EFFECTS_FIELD: True}, 0, 0),
+        ({'v3_quiet_repair': True, 'discarded': True}, 0, 0),
+    ],
+)
+async def test_a_retry_after_the_notes_were_saved_makes_the_memories(monkeypatch, fields, memories, others):
+    """The first attempt stopped before the memories. A quiet conversation gets them too, but no tasks and no apps."""
+
+    async def inline_run_blocking(_executor, func, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    row = {
+        'id': 'conversation-1',
+        'status': 'completed',
+        'discarded': False,
+        persisted_finalizer.finalization_tasks.PENDING_JOB: 'job-1',
+        **fields,
+    }
+    conversation = SimpleNamespace(
+        id='conversation-1',
+        status=ConversationStatus.completed,
+        language='en',
+        discarded=row['discarded'],
+        finished_at=None,
+        structured=None,
+    )
+    process, extract, tasks, apps = MagicMock(), MagicMock(), MagicMock(), AsyncMock(return_value=[])
+    monkeypatch.setattr(persisted_finalizer, 'run_blocking', inline_run_blocking)
+    monkeypatch.setattr(persisted_finalizer.conversations_db, 'get_conversation', lambda *a, **k: dict(row))
+    monkeypatch.setattr(persisted_finalizer, 'deserialize_conversation', lambda value: conversation)
+    monkeypatch.setattr(persisted_finalizer, 'get_cached_user_geolocation', lambda uid: None)
+    monkeypatch.setattr(persisted_finalizer, 'finalization_pending', lambda *a: False)
+    monkeypatch.setattr(persisted_finalizer, 'process_conversation', process)
+    monkeypatch.setattr(persisted_finalizer, 'extract_memories', extract)
+    monkeypatch.setattr(persisted_finalizer, 'replay_finalization_tasks', tasks)
+    monkeypatch.setattr(persisted_finalizer, 'smart_merge_step', AsyncMock(return_value=False))
+    monkeypatch.setattr(persisted_finalizer, 'link_duplicate_captures', MagicMock())
+    monkeypatch.setattr(persisted_finalizer, 'record_finalized_meeting_receipt', MagicMock())
+    monkeypatch.setattr(persisted_finalizer, 'trigger_external_integrations', apps)
+    monkeypatch.setattr(
+        persisted_finalizer.lifecycle_service,
+        'claim_finalization_fanout',
+        lambda *args, **kwargs: {'status': 'claimed', 'fanout_key': 'fixture'},
+    )
+    monkeypatch.setattr(
+        persisted_finalizer.lifecycle_service, 'complete_finalization_fanout', MagicMock(return_value=True)
+    )
+
+    disposition = await persisted_finalizer.finalize_persisted_conversation(
+        'uid-1', 'conversation-1', finalization_job_id='job-1', dispatch_generation=2, lease_epoch=3
+    )
+
+    assert disposition == ConversationFinalizationDisposition.completed
+    process.assert_not_called()
+    assert (extract.call_count, tasks.call_count, apps.await_count) == (memories, others, others)
+
+
+@pytest.mark.anyio
 async def test_finalizer_completes_when_an_app_permanently_rejects_the_delivery(monkeypatch):
     """A user's broken app webhook (expired token, deleted target) answers every
     retry identically, so it must not strand the conversation in `processing`
@@ -3170,7 +3234,7 @@ async def test_finalizer_summary_vector_requires_visible_structure_and_winning_c
         assert 'exception_type=' in caplog.text
     if claim_status == 'claimed':
         persisted_finalizer.lifecycle_service.complete_finalization_fanout.assert_called_once()
-        if not discarded and not terminal:
+        if not discarded and terminal in (False, 'quiet'):  # Its notes were saved, so a retry owes the memories.
             persisted_finalizer.extract_memories.assert_called_once()
         else:
             persisted_finalizer.extract_memories.assert_not_called()

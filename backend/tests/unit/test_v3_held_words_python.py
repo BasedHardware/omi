@@ -200,7 +200,7 @@ FRESH, AN_HOUR, TWO_DAYS = None, timedelta(hours=1), timedelta(days=2)
 def settle(store, saved, untouched, **fields):
     """The notes of the only conversation were written, so nothing is owed, and it was last saved that long ago."""
     [row] = conversations(store)
-    row.update({'sync_processing_hold': {'held': False}, **fields})
+    row.update({'sync_processing_hold': {'held': False}, 'structured': {'overview': 'Written.'}, **fields})
     store.rows[('users', 'u', 'conversations', row['id'])] = row
     saved[row['id']] = datetime.now(timezone.utc) - untouched
     return row
@@ -272,6 +272,15 @@ def test_the_day_of_an_old_card_starts_when_the_talk_ended(hours, quiet):
         ({'processing_deferred': True}, False),  # The notes of the phone's words wait for allowance.
         ({'sync_processing_hold': {'held': True}}, False),
         ({PENDING_JOB: 'job'}, False),
+        ({'deferred': True}, False),  # A desktop conversation waits for its first opening.
+        ({'status': 'processing'}, False),
+        ({'status': 'failed'}, False),
+        ({'summary_retryable': True}, False),
+        ({'structured': {'title': 'Placeholder'}, 'summary_output_present': False}, False),
+        ({'structured': None}, False),
+        ({'structured': {}, 'summary_output_present': True}, True),
+        ({'structured': {'sections': [{'body_markdown': 'Written.'}]}}, True),
+        ({'structured': {}, 'summary_blocked_reason': 'content_below_floor'}, True),  # Too short for any notes.
         ({'processing_deferred': False, PENDING_JOB: None}, True),
         ({'processing_deferred': True, 'v3_quiet_repair': True}, True),  # Only the notes of held words wait.
     ],
