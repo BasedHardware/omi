@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Διαχείριση μεθόδου πληρωμής",
     "cancelSubscription": "Ακύρωση συνδρομής",
     "appSubscriptions": "Συνδρομές εφαρμογών",
+    "cancelAllAppSubscriptions": "Ακύρωση όλων των συνδρομών για το {appName};",
     "couldNotLoadAppSubscriptions": "Δεν ήταν δυνατή η φόρτωση των συνδρομών εφαρμογών.",
     "endsOnDate": "Λήγει στις {date}",
     "active": "Ενεργό",

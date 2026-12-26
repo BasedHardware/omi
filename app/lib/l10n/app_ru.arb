@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Управление способом оплаты",
     "cancelSubscription": "Отменить подписку",
     "appSubscriptions": "Подписки на приложения",
+    "cancelAllAppSubscriptions": "Отменить все подписки на {appName}?",
     "couldNotLoadAppSubscriptions": "Не удалось загрузить подписки на приложения.",
     "endsOnDate": "Заканчивается {date}",
     "active": "Активен",

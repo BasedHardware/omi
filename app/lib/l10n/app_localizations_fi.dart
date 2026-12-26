@@ -4486,6 +4486,11 @@ class AppLocalizationsFi extends AppLocalizations {
   String get appSubscriptions => 'Sovellustilaukset';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Perutaanko kaikki sovelluksen $appName tilaukset?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Sovellustilauksia ei voitu ladata.';
 
   @override

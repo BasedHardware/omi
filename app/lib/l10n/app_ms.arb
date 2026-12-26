@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Urus Kaedah Pembayaran",
     "cancelSubscription": "Batalkan Langganan",
     "appSubscriptions": "Langganan aplikasi",
+    "cancelAllAppSubscriptions": "Batalkan semua langganan {appName}?",
     "couldNotLoadAppSubscriptions": "Langganan aplikasi tidak dapat dimuatkan.",
     "endsOnDate": "Tamat pada {date}",
     "active": "Aktif",

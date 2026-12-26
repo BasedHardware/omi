@@ -4488,6 +4488,11 @@ class AppLocalizationsUk extends AppLocalizations {
   String get appSubscriptions => 'Підписки на застосунки';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Скасувати всі підписки на $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Не вдалося завантажити підписки на застосунки.';
 
   @override

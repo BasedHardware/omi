@@ -36,7 +36,13 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
   }
 
   Future<void> _load() async {
-    final result = await widget.load();
+    final ApiResult<List<GeneratedPaidAppSubscription>> result;
+    try {
+      result = await widget.load();
+    } on Exception {
+      if (mounted) setState(() => _unread = true);
+      return;
+    }
     if (!mounted) return;
     setState(() {
       switch (result) {
@@ -50,43 +56,49 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
     });
   }
 
-  Future<void> _cancel(GeneratedPaidAppSubscription row) async {
+  Future<void> _cancel(List<GeneratedPaidAppSubscription> purchases) async {
+    final row = purchases.first;
     final l10n = context.l10n;
     final confirmed = await showOmiConfirm(
       context,
-      title: l10n.cancelSubscriptionQuestion,
-      // Only what is true of the billing: an app that is gone gives no access until then.
-      message: _endsOn(row.currentPeriodEnd),
+      title: l10n.cancelAllAppSubscriptions(row.name),
+      message: purchases.length == 1
+          ? _endsOn(row.currentPeriodEnd)
+          : purchases.map((p) => _detail(p, showEnd: true)).join('\n'),
       confirmLabel: l10n.cancelSubscriptionButton,
       cancelLabel: l10n.keepSubscription,
       destructive: true,
     );
     if (!confirmed || !mounted) return;
     setState(() => _cancelling = row.appId);
-    final result = await widget.cancel(row.appId);
-    if (!mounted) return;
-    final scheduled = result?['cancel_at_period_end'];
-    if (result?['status'] == 'success' && scheduled is bool) {
+    try {
+      final result = await widget.cancel(row.appId);
+      if (!mounted) return;
+      final scheduled = result?['cancel_at_period_end'];
+      if (result?['status'] != 'success' || scheduled is! bool) {
+        throw const FormatException('Unconfirmed app cancellation');
+      }
+      // The response gives one end date for the whole app. Keep each currency's own date.
+      final updated = [
+        for (final other in _rows)
+          if (other.appId != row.appId)
+            other
+          else if (scheduled)
+            GeneratedPaidAppSubscription.fromJson({
+              ...other.toJson(),
+              'ends': true,
+              if (purchases.length == 1) 'current_period_end': result?['current_period_end'] ?? other.currentPeriodEnd,
+            }),
+      ];
+      setState(() => _rows = updated);
       OmiFeedback.confirm(context, l10n.cancelled);
-      // The confirmed answer, not a new read: the list can lag a moment behind it.
-      setState(() {
-        _rows = [
-          for (final other in _rows)
-            if (other.appId != row.appId)
-              other
-            else if (scheduled)
-              GeneratedPaidAppSubscription.fromJson({
-                ...row.toJson(),
-                'ends': true,
-                'current_period_end': result?['current_period_end'] ?? row.currentPeriodEnd,
-              }),
-        ];
-      });
-    } else {
+    } on Exception {
+      if (!mounted) return;
       OmiFeedback.error(context, l10n.failedToCancelSubscription);
       await _load();
+    } finally {
+      if (mounted) setState(() => _cancelling = null);
     }
-    if (mounted) setState(() => _cancelling = null);
   }
 
   String? _endsOn(int? seconds) => seconds == null
@@ -97,11 +109,15 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
   Widget build(BuildContext context) {
     if (_rows.isEmpty && !_unread) return const SizedBox.shrink();
     final l10n = context.l10n;
+    final groups = <String, List<GeneratedPaidAppSubscription>>{};
+    for (final row in _rows) {
+      (groups[row.appId] ??= []).add(row);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         OmiSectionHeader(l10n.appSubscriptions),
-        for (final row in _rows) _buildRow(context, row),
+        for (final purchases in groups.values) _buildRow(context, purchases),
         if (_unread) ...[
           Semantics(
             liveRegion: true,
@@ -121,11 +137,16 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
     );
   }
 
-  Widget _buildRow(BuildContext context, GeneratedPaidAppSubscription row) {
-    final l10n = context.l10n;
+  String _detail(GeneratedPaidAppSubscription row, {required bool showEnd}) {
     final price = formatBillingPrice(row.amount, row.currency);
-    final end = row.ends ? _endsOn(row.currentPeriodEnd) : null;
-    final detail = end ?? (row.interval == 'month' ? '$price ${l10n.perMonthLabel}' : price);
+    final end = showEnd ? _endsOn(row.currentPeriodEnd) : null;
+    if (end != null) return '$price · $end';
+    return row.interval == 'month' ? '$price ${context.l10n.perMonthLabel}' : price;
+  }
+
+  Widget _buildRow(BuildContext context, List<GeneratedPaidAppSubscription> purchases) {
+    final l10n = context.l10n;
+    final row = purchases.first;
     return Container(
       key: Key('app_subscription_${row.appId}'),
       margin: const EdgeInsets.only(bottom: OmiSpacing.sm),
@@ -140,14 +161,20 @@ class _AppSubscriptionsSectionState extends State<AppSubscriptionsSection> {
         children: [
           Text(row.name, style: OmiType.headline),
           const SizedBox(height: OmiSpacing.xxs),
-          Text(detail, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-          if (!row.ends) ...[
+          for (final purchase in purchases)
+            Text(
+              purchases.length == 1 && purchase.ends && purchase.currentPeriodEnd != null
+                  ? _endsOn(purchase.currentPeriodEnd)!
+                  : _detail(purchase, showEnd: purchase.ends),
+              style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+            ),
+          if (purchases.any((p) => !p.ends)) ...[
             const SizedBox(height: OmiSpacing.sm),
             OmiButton.secondary(
               label: l10n.cancelSubscription,
               size: OmiButtonSize.compact,
               isLoading: _cancelling == row.appId,
-              onPressed: _cancelling == null ? () => _cancel(row) : null,
+              onPressed: _cancelling == null ? () => _cancel(purchases) : null,
             ),
           ],
         ],

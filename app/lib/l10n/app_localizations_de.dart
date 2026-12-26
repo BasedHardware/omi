@@ -4520,6 +4520,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get appSubscriptions => 'App-Abonnements';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Alle Abos für $appName kündigen?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Deine App-Abonnements konnten nicht geladen werden.';
 
   @override

@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Administrer betalingsmetode",
     "cancelSubscription": "Annuller abonnement",
     "appSubscriptions": "Appabonnementer",
+    "cancelAllAppSubscriptions": "Vil du opsige alle abonnementer på {appName}?",
     "couldNotLoadAppSubscriptions": "Dine appabonnementer kunne ikke indlæses.",
     "endsOnDate": "Slutter {date}",
     "active": "Aktiv",

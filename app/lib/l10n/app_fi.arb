@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Hallitse maksutapaa",
     "cancelSubscription": "Peruuta tilaus",
     "appSubscriptions": "Sovellustilaukset",
+    "cancelAllAppSubscriptions": "Perutaanko kaikki sovelluksen {appName} tilaukset?",
     "couldNotLoadAppSubscriptions": "Sovellustilauksia ei voitu ladata.",
     "endsOnDate": "Päättyy {date}",
     "active": "Aktiivinen",

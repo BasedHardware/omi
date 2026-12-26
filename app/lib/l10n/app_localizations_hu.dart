@@ -4509,6 +4509,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get appSubscriptions => 'Alkalmazás-előfizetések';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Lemondod az összes előfizetést erre az alkalmazásra ($appName)?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Nem sikerült betölteni az alkalmazás-előfizetéseket.';
 
   @override

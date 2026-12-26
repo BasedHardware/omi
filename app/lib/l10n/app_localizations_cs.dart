@@ -4477,6 +4477,11 @@ class AppLocalizationsCs extends AppLocalizations {
   String get appSubscriptions => 'Předplatná aplikací';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Zrušit všechna předplatná aplikace $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Předplatná aplikací se nepodařilo načíst.';
 
   @override

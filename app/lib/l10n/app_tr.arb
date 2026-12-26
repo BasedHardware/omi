@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Ödeme Yöntemini Yönet",
     "cancelSubscription": "Aboneliği İptal Et",
     "appSubscriptions": "Uygulama abonelikleri",
+    "cancelAllAppSubscriptions": "{appName} için tüm abonelikler iptal edilsin mi?",
     "couldNotLoadAppSubscriptions": "Uygulama aboneliklerin yüklenemedi.",
     "endsOnDate": "{date} tarihinde sona erer",
     "active": "Aktif",

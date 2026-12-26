@@ -4521,6 +4521,11 @@ class AppLocalizationsEl extends AppLocalizations {
   String get appSubscriptions => 'Συνδρομές εφαρμογών';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Ακύρωση όλων των συνδρομών για το $appName;';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Δεν ήταν δυνατή η φόρτωση των συνδρομών εφαρμογών.';
 
   @override

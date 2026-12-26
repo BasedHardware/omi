@@ -5121,6 +5121,7 @@
         "description": "Button text to cancel a subscription"
     },
     "appSubscriptions": "מינויים לאפליקציות",
+    "cancelAllAppSubscriptions": "לבטל את כל המינויים ל־{appName}?",
     "couldNotLoadAppSubscriptions": "לא ניתן לטעון את המינויים לאפליקציות.",
     "endsOnDate": "מסתיים ב-{date}",
     "@endsOnDate": {

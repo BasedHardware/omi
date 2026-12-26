@@ -4486,6 +4486,11 @@ class AppLocalizationsNo extends AppLocalizations {
   String get appSubscriptions => 'Appabonnementer';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Vil du si opp alle abonnementer på $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Kunne ikke laste inn appabonnementene dine.';
 
   @override

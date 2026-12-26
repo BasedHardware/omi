@@ -5121,6 +5121,7 @@
         "description": "Button text to cancel a subscription"
     },
     "appSubscriptions": "Naročnine na aplikacije",
+    "cancelAllAppSubscriptions": "Prekličem vse naročnine na {appName}?",
     "couldNotLoadAppSubscriptions": "Naročnin na aplikacije ni bilo mogoče naložiti.",
     "endsOnDate": "Konča se {date}",
     "@endsOnDate": {

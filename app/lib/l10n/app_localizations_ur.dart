@@ -4491,6 +4491,11 @@ class AppLocalizationsUr extends AppLocalizations {
   String get appSubscriptions => 'ایپ سبسکرپشنز';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'کیا $appName کی تمام سبسکرپشنز منسوخ کر دیں؟';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'ایپ سبسکرپشنز لوڈ نہیں ہو سکیں۔';
 
   @override

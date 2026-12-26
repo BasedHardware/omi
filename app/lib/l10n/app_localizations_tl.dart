@@ -4522,6 +4522,11 @@ class AppLocalizationsTl extends AppLocalizations {
   String get appSubscriptions => 'Mga subscription sa app';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Kanselahin ang lahat ng subscription sa $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Hindi ma-load ang iyong mga subscription sa app.';
 
   @override

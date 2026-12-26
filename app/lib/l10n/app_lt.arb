@@ -769,6 +769,7 @@
     "endpointURL": "Galinio taško URL",
     "endpointUrl": "Galinio taško URL",
     "appSubscriptions": "Programėlių prenumeratos",
+    "cancelAllAppSubscriptions": "Atšaukti visas „{appName}“ prenumeratas?",
     "couldNotLoadAppSubscriptions": "Nepavyko įkelti programėlių prenumeratų.",
     "endsOnDate": "Baigiasi {date}",
     "enhanceTranscriptAccuracy": "Pagerinti transkripcijos tikslumą",

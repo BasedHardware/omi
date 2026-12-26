@@ -5272,6 +5272,15 @@
     "@appSubscriptions": {
         "description": "Heading above the monthly subscriptions to third-party apps from the Omi app store that this person pays for. Not the Omi plan itself."
     },
+    "cancelAllAppSubscriptions": "Cancel all subscriptions for {appName}?",
+    "@cancelAllAppSubscriptions": {
+        "description": "Confirmation before cancelling all paid subscriptions for one marketplace app.",
+        "placeholders": {
+            "appName": {
+                "type": "String"
+            }
+        }
+    },
     "couldNotLoadAppSubscriptions": "Couldn't load your app subscriptions.",
     "@couldNotLoadAppSubscriptions": {
         "description": "Shown in place of the list of app subscriptions when it could not be read, above a Try Again button."

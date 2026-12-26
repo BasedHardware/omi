@@ -4480,6 +4480,11 @@ class AppLocalizationsSk extends AppLocalizations {
   String get appSubscriptions => 'Predplatné aplikácií';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Zrušiť všetky predplatné aplikácie $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Predplatné aplikácií sa nepodarilo načítať.';
 
   @override

@@ -4493,6 +4493,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get appSubscriptions => 'Gói đăng ký ứng dụng';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Hủy tất cả gói đăng ký của $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Không thể tải các gói đăng ký ứng dụng.';
 
   @override

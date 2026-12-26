@@ -4495,6 +4495,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String get appSubscriptions => 'App-abonnementen';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Alle abonnementen op $appName opzeggen?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Je app-abonnementen konden niet worden geladen.';
 
   @override

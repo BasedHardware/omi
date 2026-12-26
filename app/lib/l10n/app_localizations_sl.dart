@@ -4489,6 +4489,11 @@ class AppLocalizationsSl extends AppLocalizations {
   String get appSubscriptions => 'Naročnine na aplikacije';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Prekličem vse naročnine na $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Naročnin na aplikacije ni bilo mogoče naložiti.';
 
   @override

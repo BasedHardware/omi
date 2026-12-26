@@ -4507,6 +4507,11 @@ class AppLocalizationsTe extends AppLocalizations {
   String get appSubscriptions => 'యాప్ సభ్యత్వాలు';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return '$appName సబ్‌స్క్రిప్షన్‌లన్నింటినీ రద్దు చేయాలా?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'యాప్ సభ్యత్వాలను లోడ్ చేయడం సాధ్యం కాలేదు.';
 
   @override

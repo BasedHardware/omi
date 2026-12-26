@@ -4494,6 +4494,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get appSubscriptions => 'Подписки на приложения';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Отменить все подписки на $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Не удалось загрузить подписки на приложения.';
 
   @override

@@ -4489,6 +4489,11 @@ class AppLocalizationsBn extends AppLocalizations {
   String get appSubscriptions => 'অ্যাপ সাবস্ক্রিপশন';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return '$appName-এর সব সাবস্ক্রিপশন বাতিল করবেন?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'অ্যাপ সাবস্ক্রিপশন লোড করা যায়নি।';
 
   @override

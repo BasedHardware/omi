@@ -4493,6 +4493,11 @@ class AppLocalizationsTr extends AppLocalizations {
   String get appSubscriptions => 'Uygulama abonelikleri';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return '$appName için tüm abonelikler iptal edilsin mi?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Uygulama aboneliklerin yüklenemedi.';
 
   @override

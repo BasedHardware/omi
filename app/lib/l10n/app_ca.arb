@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Gestionar mètode de pagament",
     "cancelSubscription": "Cancel·lar subscripció",
     "appSubscriptions": "Subscripcions d'aplicacions",
+    "cancelAllAppSubscriptions": "Vols cancel·lar totes les subscripcions a {appName}?",
     "couldNotLoadAppSubscriptions": "No s'han pogut carregar les subscripcions d'aplicacions.",
     "endsOnDate": "Acaba el {date}",
     "active": "Actiu",

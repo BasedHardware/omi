@@ -4461,6 +4461,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get appSubscriptions => 'การสมัครใช้งานแอป';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'ยกเลิกการสมัครใช้บริการทั้งหมดของ $appName หรือไม่';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'ไม่สามารถโหลดการสมัครใช้งานแอปได้';
 
   @override

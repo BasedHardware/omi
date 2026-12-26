@@ -5121,6 +5121,7 @@
         "description": "Button text to cancel a subscription"
     },
     "appSubscriptions": "Претплати на апликации",
+    "cancelAllAppSubscriptions": "Да се откажат сите претплати за {appName}?",
     "couldNotLoadAppSubscriptions": "Претплатите на апликации не можеа да се вчитаат.",
     "endsOnDate": "Завршува на {date}",
     "@endsOnDate": {

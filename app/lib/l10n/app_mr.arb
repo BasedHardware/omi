@@ -5121,6 +5121,7 @@
         "description": "Button text to cancel a subscription"
     },
     "appSubscriptions": "अॅप सदस्यता",
+    "cancelAllAppSubscriptions": "{appName} ची सर्व सदस्यत्वे रद्द करायची का?",
     "couldNotLoadAppSubscriptions": "अॅप सदस्यता लोड करता आल्या नाहीत.",
     "endsOnDate": "{date} ला समाप्त होईल",
     "@endsOnDate": {

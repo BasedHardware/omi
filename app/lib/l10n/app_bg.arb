@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Управление на метод на плащане",
     "cancelSubscription": "Отмени абонамента",
     "appSubscriptions": "Абонаменти за приложения",
+    "cancelAllAppSubscriptions": "Да се отменят ли всички абонаменти за {appName}?",
     "couldNotLoadAppSubscriptions": "Абонаментите за приложения не можаха да се заредят.",
     "endsOnDate": "Изтича на {date}",
     "active": "Активен",

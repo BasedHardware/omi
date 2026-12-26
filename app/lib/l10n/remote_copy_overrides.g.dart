@@ -4721,6 +4721,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'bulkExportPartial': ['success', 'total', 'platform'],
     'bulkExportSuccess': ['count', 'platform'],
     'calendarReadSelectionHelp': ['calendar'],
+    'cancelAllAppSubscriptions': ['appName'],
     'cancelAtPeriodEnd': ['date'],
     'cancelBillingPeriodInfo': ['date'],
     'cancelOfferBilledApplied': ['amount', 'date'],
@@ -7114,6 +7115,11 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get cancel => RemoteCopy.active?.text('cancel', localeName) ?? super.cancel;
+
+  @override
+  String cancelAllAppSubscriptions(String appName) =>
+      RemoteCopy.active?.format('cancelAllAppSubscriptions', localeName, [appName]) ??
+      super.cancelAllAppSubscriptions(appName);
 
   @override
   String cancelAtPeriodEnd(String date) =>

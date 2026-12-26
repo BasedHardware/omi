@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Fizetési mód kezelése",
     "cancelSubscription": "Előfizetés lemondása",
     "appSubscriptions": "Alkalmazás-előfizetések",
+    "cancelAllAppSubscriptions": "Lemondod az összes előfizetést erre az alkalmazásra ({appName})?",
     "couldNotLoadAppSubscriptions": "Nem sikerült betölteni az alkalmazás-előfizetéseket.",
     "endsOnDate": "Lejár: {date}",
     "active": "Aktív",

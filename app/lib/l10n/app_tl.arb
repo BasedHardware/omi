@@ -5121,6 +5121,7 @@
         "description": "Button text to cancel a subscription"
     },
     "appSubscriptions": "Mga subscription sa app",
+    "cancelAllAppSubscriptions": "Kanselahin ang lahat ng subscription sa {appName}?",
     "couldNotLoadAppSubscriptions": "Hindi ma-load ang iyong mga subscription sa app.",
     "endsOnDate": "Nagtatapos sa {date}",
     "@endsOnDate": {

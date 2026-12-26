@@ -8553,6 +8553,12 @@ abstract class AppLocalizations {
   /// **'App Subscriptions'**
   String get appSubscriptions;
 
+  /// Confirmation before cancelling all paid subscriptions for one marketplace app.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel all subscriptions for {appName}?'**
+  String cancelAllAppSubscriptions(String appName);
+
   /// Shown in place of the list of app subscriptions when it could not be read, above a Try Again button.
   ///
   /// In en, this message translates to:

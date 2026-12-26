@@ -4451,6 +4451,11 @@ class AppLocalizationsHe extends AppLocalizations {
   String get appSubscriptions => 'מינויים לאפליקציות';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'לבטל את כל המינויים ל־$appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'לא ניתן לטעון את המינויים לאפליקציות.';
 
   @override

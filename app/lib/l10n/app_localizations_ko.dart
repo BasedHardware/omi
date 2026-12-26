@@ -4413,6 +4413,11 @@ class AppLocalizationsKo extends AppLocalizations {
   String get appSubscriptions => '앱 구독';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return '$appName의 모든 구독을 취소할까요?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => '앱 구독을 불러오지 못했습니다.';
 
   @override

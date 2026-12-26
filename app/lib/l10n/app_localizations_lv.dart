@@ -4493,6 +4493,11 @@ class AppLocalizationsLv extends AppLocalizations {
   String get appSubscriptions => 'Lietotņu abonementi';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Vai atcelt visus lietotnes $appName abonementus?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Neizdevās ielādēt lietotņu abonementus.';
 
   @override

@@ -4474,6 +4474,11 @@ class AppLocalizationsPt extends AppLocalizations {
   String get appSubscriptions => 'Assinaturas de apps';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Cancelar todas as assinaturas de $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Não foi possível carregar suas assinaturas de apps.';
 
   @override

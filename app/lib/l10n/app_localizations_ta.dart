@@ -4522,6 +4522,11 @@ class AppLocalizationsTa extends AppLocalizations {
   String get appSubscriptions => 'ஆப்ஸ் சந்தாக்கள்';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return '$appName பயன்பாட்டின் அனைத்து சந்தாக்களையும் ரத்துசெய்யவா?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'ஆப்ஸ் சந்தாக்களை ஏற்ற முடியவில்லை.';
 
   @override

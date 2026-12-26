@@ -4491,6 +4491,11 @@ class AppLocalizationsMr extends AppLocalizations {
   String get appSubscriptions => 'अॅप सदस्यता';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return '$appName ची सर्व सदस्यत्वे रद्द करायची का?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'अॅप सदस्यता लोड करता आल्या नाहीत.';
 
   @override

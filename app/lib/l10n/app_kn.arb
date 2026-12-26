@@ -5121,6 +5121,7 @@
         "description": "Button text to cancel a subscription"
     },
     "appSubscriptions": "ಆ್ಯಪ್ ಚಂದಾದಾರಿಕೆಗಳು",
+    "cancelAllAppSubscriptions": "{appName} ನ ಎಲ್ಲಾ ಚಂದಾದಾರಿಕೆಗಳನ್ನು ರದ್ದುಗೊಳಿಸುವುದೇ?",
     "couldNotLoadAppSubscriptions": "ಆ್ಯಪ್ ಚಂದಾದಾರಿಕೆಗಳನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ.",
     "endsOnDate": "{date} ಮೇಲೆ ಕೊನೆಗೊಳ್ಳುತ್ತದೆ",
     "@endsOnDate": {

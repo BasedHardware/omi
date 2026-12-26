@@ -4482,6 +4482,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String get appSubscriptions => 'Programėlių prenumeratos';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Atšaukti visas „$appName“ prenumeratas?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Nepavyko įkelti programėlių prenumeratų.';
 
   @override

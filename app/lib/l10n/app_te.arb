@@ -5121,6 +5121,7 @@
         "description": "Button text to cancel a subscription"
     },
     "appSubscriptions": "యాప్ సభ్యత్వాలు",
+    "cancelAllAppSubscriptions": "{appName} సబ్‌స్క్రిప్షన్‌లన్నింటినీ రద్దు చేయాలా?",
     "couldNotLoadAppSubscriptions": "యాప్ సభ్యత్వాలను లోడ్ చేయడం సాధ్యం కాలేదు.",
     "endsOnDate": "{date} న ముగుస్తుంది",
     "@endsOnDate": {

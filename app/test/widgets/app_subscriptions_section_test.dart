@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -172,6 +173,72 @@ void main() {
     final kept = find.descendant(of: find.byKey(const Key('app_subscription_a')), matching: find.byType(OmiButton));
     expect(tester.widget<OmiButton>(kept).isLoading, isFalse);
     expect(find.text("Couldn't load your app subscriptions."), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('one app has one confirmation for all currencies and keeps both dates', (tester) async {
+    final usd = row('a');
+    final eur = GeneratedPaidAppSubscription.fromJson({
+      ...usd.toJson(),
+      'currency': 'eur',
+      'amount': 90,
+      'current_period_end': usd.currentPeriodEnd! + 86400,
+    });
+    final cancelled = <String>[];
+    await pump(
+        tester,
+        AppSubscriptionsSection(
+          load: () async => ApiSuccess([usd, eur]),
+          cancel: (id) async {
+            cancelled.add(id);
+            return {'status': 'success', 'cancel_at_period_end': true, 'current_period_end': eur.currentPeriodEnd};
+          },
+        ));
+    expect(tester.takeException(), isNull);
+    expect(find.text('Sleep Coach'), findsOneWidget);
+    expect(find.textContaining('1.00'), findsOneWidget);
+    expect(find.textContaining('0.90'), findsOneWidget);
+    await tester.tap(find.byType(OmiButton));
+    await settle(tester);
+    expect(find.text('Cancel all subscriptions for Sleep Coach?'), findsOneWidget);
+    expect(find.textContaining('Ends Jan 12, 2027'), findsOneWidget);
+    expect(find.textContaining('Ends Jan 13, 2027'), findsOneWidget);
+    expect(cancelled, isEmpty);
+    await tester.tap(find.text('Cancel Subscription').last);
+    await settle(tester);
+    expect(cancelled, ['a']);
+    expect(find.byType(OmiButton), findsNothing);
+    expect(find.textContaining('1.00 · Ends Jan 12, 2027'), findsOneWidget);
+    expect(find.textContaining('0.90 · Ends Jan 13, 2027'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('an empty 200 refreshes the list and releases every button', (tester) async {
+    var reads = 0;
+    final response = Completer<Map<String, dynamic>>();
+    await pump(
+        tester,
+        AppSubscriptionsSection(
+          load: () async {
+            reads++;
+            return ApiSuccess([row('a'), row('b')]);
+          },
+          cancel: (_) async => GeneratedAppSubscriptionCancelResponse.fromJson(await response.future).toJson(),
+        ));
+    await tester.tap(find.byType(OmiButton).first);
+    await settle(tester);
+    await tester.tap(find.text('Cancel Subscription').last);
+    await settle(tester);
+    Iterable<OmiButton> buttons() => tester.widgetList<OmiButton>(find.byType(OmiButton));
+    expect(buttons().first.isLoading, isTrue);
+    expect(buttons().every((b) => b.onPressed == null), isTrue);
+    response.complete({});
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(reads, 2);
+    expect(find.text('Failed to cancel subscription. Please try again.'), findsOneWidget);
+    expect(buttons(), hasLength(2));
+    expect(buttons().every((b) => !b.isLoading && b.onPressed != null), isTrue);
     await tester.pump(const Duration(seconds: 10));
   });
 

@@ -4488,6 +4488,11 @@ class AppLocalizationsSv extends AppLocalizations {
   String get appSubscriptions => 'Appabonnemang';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Vill du säga upp alla prenumerationer på $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Det gick inte att läsa in dina appabonnemang.';
 
   @override

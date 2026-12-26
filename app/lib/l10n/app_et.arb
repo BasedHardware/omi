@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Halda makseviisi",
     "cancelSubscription": "Tühista tellimus",
     "appSubscriptions": "Rakenduste tellimused",
+    "cancelAllAppSubscriptions": "Kas tühistada kõik rakenduse {appName} tellimused?",
     "couldNotLoadAppSubscriptions": "Rakenduste tellimusi ei õnnestunud laadida.",
     "endsOnDate": "Lõpeb {date}",
     "active": "Aktiivne",

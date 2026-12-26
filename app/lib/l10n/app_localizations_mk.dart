@@ -4504,6 +4504,11 @@ class AppLocalizationsMk extends AppLocalizations {
   String get appSubscriptions => 'Претплати на апликации';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return 'Да се откажат сите претплати за $appName?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'Претплатите на апликации не можеа да се вчитаат.';
 
   @override

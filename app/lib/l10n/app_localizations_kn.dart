@@ -4501,6 +4501,11 @@ class AppLocalizationsKn extends AppLocalizations {
   String get appSubscriptions => 'ಆ್ಯಪ್ ಚಂದಾದಾರಿಕೆಗಳು';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return '$appName ನ ಎಲ್ಲಾ ಚಂದಾದಾರಿಕೆಗಳನ್ನು ರದ್ದುಗೊಳಿಸುವುದೇ?';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'ಆ್ಯಪ್ ಚಂದಾದಾರಿಕೆಗಳನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ.';
 
   @override

@@ -504,10 +504,13 @@ Future<Map<String, dynamic>?> cancelAppSubscription(String appId) async {
     body: '',
   );
   if (response != null && response.statusCode == 200) {
-    var jsonResponse = wire.GeneratedAppSubscriptionCancelResponse.fromJson(
-      jsonDecode(response.body) as Map<String, dynamic>,
-    ).toJson();
-    return jsonResponse;
+    try {
+      final body = jsonDecode(response.body);
+      if (body is! Map<String, dynamic>) return null;
+      return wire.GeneratedAppSubscriptionCancelResponse.fromJson(body).toJson();
+    } on FormatException {
+      return null;
+    }
   }
   return null;
 }

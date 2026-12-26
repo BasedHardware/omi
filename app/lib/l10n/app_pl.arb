@@ -1368,6 +1368,7 @@
     "managePaymentMethod": "Zarządzaj metodą płatności",
     "cancelSubscription": "Anuluj subskrypcję",
     "appSubscriptions": "Subskrypcje aplikacji",
+    "cancelAllAppSubscriptions": "Anulować wszystkie subskrypcje aplikacji {appName}?",
     "couldNotLoadAppSubscriptions": "Nie udało się wczytać subskrypcji aplikacji.",
     "endsOnDate": "Kończy się {date}",
     "active": "Aktywny",

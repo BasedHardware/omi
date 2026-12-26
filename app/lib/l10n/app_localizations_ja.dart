@@ -4412,6 +4412,11 @@ class AppLocalizationsJa extends AppLocalizations {
   String get appSubscriptions => 'アプリのサブスクリプション';
 
   @override
+  String cancelAllAppSubscriptions(String appName) {
+    return '$appName のすべてのサブスクリプションを解約しますか？';
+  }
+
+  @override
   String get couldNotLoadAppSubscriptions => 'アプリのサブスクリプションを読み込めませんでした。';
 
   @override
