@@ -11,6 +11,7 @@ import 'package:omi/pages/conversation_detail/conversation_summary_selection.dar
 import 'package:omi/pages/conversation_detail/widgets/summarized_apps_sheet.dart';
 import 'package:omi/pages/conversation_detail/widgets/summary_editorial_progress.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/providers/transcription_pending_conversations.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/extensions/string.dart';
@@ -203,7 +204,7 @@ class SummaryTranscriptExcerpt extends StatelessWidget {
         ),
         if (onOpenTranscript != null)
           Padding(
-            padding: const EdgeInsets.only(left: 28 + OmiSpacing.sm - OmiSpacing.md),
+            padding: const EdgeInsetsDirectional.only(start: 28 + OmiSpacing.sm - OmiSpacing.md),
             child: OmiButton.tertiary(
               key: const Key('summary_read_full_transcript'),
               label: l10n.summaryReadFullTranscript,
@@ -247,9 +248,11 @@ class SummaryFailureCard extends StatelessWidget {
     final provider = context.read<ConversationDetailProvider>();
     final l10n = context.l10n;
     final busy = context.select<ConversationDetailProvider, bool>((p) => p.loadingReprocessConversation);
+    final open = provider.conversationOrNull;
+    final gaveUp = open != null && TranscriptionPendingConversations.gaveUp(open);
     final (
       String title,
-      String body,
+      String? body,
       String primaryLabel,
       Future<void> Function() primary,
       String? secondaryLabel,
@@ -294,8 +297,8 @@ class SummaryFailureCard extends StatelessWidget {
           null,
         ),
       SummaryFailureKind.transcriptionPending => (
-          l10n.summaryTranscriptionPendingTitle,
-          l10n.summaryTranscriptionPendingBody,
+          gaveUp ? l10n.summaryTranscriptionFailedTitle : l10n.summaryTranscriptionPendingTitle,
+          gaveUp ? null : l10n.summaryTranscriptionPendingBody,
           l10n.ok,
           () async => provider.dismissSummaryFailure(),
           null,
@@ -325,8 +328,10 @@ class SummaryFailureCard extends StatelessWidget {
           key: Key('summary_failure_${failure.kind.name}'),
           children: [
             Text(title, style: OmiType.headline),
-            const SizedBox(height: OmiSpacing.xs),
-            Text(body, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+            if (body != null) ...[
+              const SizedBox(height: OmiSpacing.xs),
+              Text(body, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+            ],
             const SizedBox(height: OmiSpacing.lg),
             OmiButton(
               key: const Key('summary_failure_primary'),

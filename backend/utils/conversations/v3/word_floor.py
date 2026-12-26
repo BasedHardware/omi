@@ -1,11 +1,14 @@
 """Count transcript words for the v3 processing and Home minimums."""
 
+from collections.abc import Iterable
 from unicodedata import normalize
 
 import regex
 
 MIN_TASK_WORDS = 20
 MIN_HOME_WORDS = 150
+# Letters of unspaced script that make a stretch of speech rather than a greeting (``main_unspaced_language``).
+MIN_STRETCH_LETTERS = 10
 # Home reasons of a finished automatic conversation under the word minimum (visibility.project).
 BELOW_MINIMUM_REASONS = frozenset({'below_word_minimum', 'uncertain_background_below_word_minimum'})
 
@@ -31,3 +34,23 @@ def text_word_count(text: str) -> int:
             count += len(parts) - 1
             count += sum(any(char.isalnum() for char in part) for part in parts)
     return count
+
+
+def main_unspaced_language(spoken: Iterable[tuple[str, str, float]]) -> str | None:
+    """The language whose unspaced-script speech is over half of a recording's speech time, or None.
+
+    ``spoken`` is ``(language, text, duration)`` per utterance. A vote by whitespace words hears one word in a whole
+    Thai or Japanese sentence, so this answers first; under ``MIN_STRETCH_LETTERS`` such letters it never does.
+    backend-go/internal/platform/scriptwords decides the same.
+    """
+    total = 0.0
+    speech: dict[str, tuple[int, float]] = {}
+    for language, text, duration in spoken:
+        total += duration
+        if language and has_unspaced_script(text):
+            letters, time = speech.get(language, (0, 0.0))
+            speech[language] = (letters + len(_SCRIPT_LETTER.findall(normalize('NFC', text))), time + duration)
+    for language, (letters, time) in speech.items():
+        if letters >= MIN_STRETCH_LETTERS and 2 * time > total:
+            return language
+    return None

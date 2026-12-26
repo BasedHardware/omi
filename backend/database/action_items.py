@@ -41,7 +41,6 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database.action_items_cache import bump_action_items_list_version
-from database.conversation_effect_fence import require_conversation_not_tombstoned
 from database.conversations_v3_undo_removals import removal_ref
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.action_item_codec import (
@@ -224,14 +223,14 @@ def iter_all_action_items(uid: str, *, firestore_client: Any = None) -> Iterable
         yield prepare_action_item_for_read(data)
 
 
-def get_visible_action_item_ids(
+def get_visible_action_item_refs(
     uid: str,
     *,
     completed: bool,
     firestore_client: Any = None,
     budget: Optional[ListReadBudget] = None,
-) -> List[str]:
-    """Return IDs in one visible Tasks status bucket.
+) -> List[Dict[str, Any]]:
+    """Return task and source conversation IDs for one bucket. Callers must drop deleted sources.
 
     The account-wide ID census intentionally includes every document for reconciliation
     and account deletion. UI Select All needs a narrower contract: exclude soft-deleted
@@ -252,24 +251,24 @@ def get_visible_action_item_ids(
     client = firestore_client or get_firestore_client()
     coll = client.collection('users').document(uid).collection(action_items_collection)
     query = ACTION_ITEMS_COMPLETION_ID_SCAN_QUERY.build(
-        coll.select(['completed', 'deleted']),
+        coll.select(['completed', 'deleted', 'conversation_id']),
         {'completed': completed},
         field_filter_factory=FieldFilter,
     ).order_by('__name__')
-    visible_ids: List[str] = []
+    refs: List[Dict[str, Any]] = []
     doc_count = 0
     for doc in _iter_query_pages(query, budget=budget):
         doc_count += 1
         data = typed_doc(doc)
         if data.get('deleted'):
             continue
-        visible_ids.append(doc.id)
+        refs.append({'id': doc.id, 'conversation_id': data.get('conversation_id')})
     record_firestore_read(
         FirestoreReadFamily.ACTION_ITEMS_VISIBLE_IDS,
         FirestoreReadMode.BOUNDED,
         doc_count,
     )
-    return visible_ids
+    return refs
 
 
 # *****************************
@@ -327,7 +326,6 @@ def create_action_items_batch(
     *,
     document_ids: Optional[List[Optional[str]]] = None,
     check_undo_removals: bool = False,
-    source_conversation_id: Optional[str] = None,
 ) -> List[str]:
     """
     Create multiple action items in a batch operation.
@@ -336,16 +334,12 @@ def create_action_items_batch(
         uid: User ID
         action_items_data: List of action item data dictionaries
         document_ids: Optional per-item ids; a None entry gets a fresh Firestore id
-        source_conversation_id: Refuse the whole batch if this conversation was deleted
 
     Returns:
         List of created action item IDs
     """
     return FirestoreActionItems(uid, firestore_client=db).create_documents(
-        action_items_data,
-        document_ids=document_ids,
-        check_undo_removals=check_undo_removals,
-        source_conversation_id=source_conversation_id,
+        action_items_data, document_ids=document_ids, check_undo_removals=check_undo_removals
     )
 
 
@@ -426,7 +420,7 @@ ACTION_ITEMS_LIST_SELECT_FIELDS = (
 
 
 def _list_scan_budget(row_budget: int) -> int:
-    """Docs to pull for one page: the page itself plus deleted slack, never 2× the page."""
+    """Docs to pull for one due-ordered or completed page: the page itself plus deleted slack, never 2× the page."""
     if row_budget <= 0:
         return 0
     return min(_ACTION_ITEMS_LIST_HARD_MAX, int(row_budget) + _ACTION_ITEMS_LIST_DELETED_SLACK)
@@ -704,7 +698,8 @@ def get_action_items(
     filtering deleted rows so Windows can advance by the returned count.
     All buckets share the request budget and per-RPC timeout (#11831).
     MCP preserves missing owners as null instead of the app default.
-    ``fill_with_completed=False`` returns only open rows when they are short of the page.
+    ``fill_with_completed=False`` is a search read: only open rows, and never more documents than a
+    page of the newest needs, where a list ranks the whole open set first.
     """
     offset = max(0, int(offset or 0))
     if limit is None or limit <= 0:
@@ -715,6 +710,7 @@ def get_action_items(
     need = min(offset + effective_limit, _ACTION_ITEMS_LIST_HARD_MAX)
     total_docs = 0
     active_bucket_exhausted = False
+    due_ordered = due_start_date is not None or due_end_date is not None
 
     def _base_query() -> Any:
         user_ref = db.collection('users').document(uid)
@@ -740,17 +736,23 @@ def get_action_items(
         if completed_filter is not None:
             q = q.where(filter=FieldFilter('completed', '==', completed_filter))
         component = ReadComponent.COMPLETED if completed_filter else ReadComponent.INCOMPLETE
+        scan_budget = _list_scan_budget(row_budget)
+        if completed_filter is False and not due_ordered and fill_with_completed:
+            # Only a due range streams in list order. Any other prefix is cut by document id or
+            # creation date: ranking it hides urgent tasks and makes pages overlap and skip.
+            # Rank the whole open set, then cut the page.
+            scan_budget = _ACTION_ITEMS_LIST_HARD_MAX
         with read_component(component):
             items, docs = _stream_action_items_bounded(
                 q,
-                max_docs=_list_scan_budget(row_budget),
+                max_docs=scan_budget,
                 budget=budget,
                 extra_fields=extra_fields,
                 preserve_missing_owner=preserve_missing_owner,
             )
         total_docs += docs
         if completed_filter is False:
-            active_bucket_exhausted = docs < _list_scan_budget(row_budget)
+            active_bucket_exhausted = docs < scan_budget
         items.sort(key=_action_item_list_sort_key)
         if budget is not None and getattr(budget, 'route', '') == 'developer-action-items':
             observe_action_items_rows('slack', max(0, len(items) - row_budget))
@@ -1385,7 +1387,6 @@ class FirestoreActionItems:
         *,
         document_ids: Optional[List[Optional[str]]] = None,
         check_undo_removals: bool = False,
-        source_conversation_id: Optional[str] = None,
     ) -> List[str]:
         uid = self.space_id
         '\n        Create multiple action items in a batch operation.\n\n        Args:\n            uid: User ID\n            action_items_data: List of action item data dictionaries\n            document_ids: Optional per-item ids; a None entry gets a fresh Firestore id\n\n        Returns:\n            List of created action item IDs\n        '
@@ -1437,8 +1438,6 @@ class FirestoreActionItems:
                     )
             if check_undo_removals:
                 _check_undo_removals(user_ref, prepared_items, write_transaction)
-            if source_conversation_id is not None:
-                require_conversation_not_tombstoned(write_transaction, self.client, uid, source_conversation_id)
             for doc_ref, item in zip(document_refs, prepared_items):
                 self._transaction_write(
                     write_transaction, 'set', doc_ref, {**item, 'account_generation': account_generation}

@@ -231,8 +231,19 @@ func (s *Session) extend(buffer, pcm []byte, name string) []byte {
 	return append(buffer, pcm...)
 }
 
-// Close releases the reservations of partial buffers that will never be queued. Python
-// drops them at session end without dispatch.
+// FlushAudio queues what is left in the optional buffers: the end of a recording is shorter
+// than a full interval. The receive loop has returned; the audio consumer has not stopped.
+func (s *Session) FlushAudio() {
+	if len(s.appBuffer) > 0 {
+		s.Audio.enqueue(AudioItem{Kind: AudioApp, SampleRate: s.sampleRate, Data: s.appBuffer})
+	}
+	if len(s.webhookBuffer) > 0 {
+		s.Audio.enqueue(AudioItem{Kind: AudioWebhook, SampleRate: s.sampleRate, Data: s.webhookBuffer})
+	}
+	s.appBuffer, s.webhookBuffer = nil, nil
+}
+
+// Close releases the reservations of partial buffers that were never queued.
 func (s *Session) Close() {
 	s.Audio.Release(len(s.appBuffer) + len(s.webhookBuffer))
 	s.appBuffer, s.webhookBuffer = nil, nil

@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "path": "routers/sync.py",
+      "function": "sync_local_files_v2.track_archive_answer",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Archived upload wait reason (#30901): adds a diagnostic label to this upload's waiting row after the answer is decided. Not awaited so a slow write cannot delay the answer. Losing it at SIGKILL is safe: the row stays queued and reports its previous reason or other; no audio, link or answer depends on it."
+    },
+    {
       "path": "utils/hidden_paywall_signups.py",
       "function": "start_hidden_signup_check",
       "kind": "start_background_task",

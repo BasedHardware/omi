@@ -59,6 +59,7 @@ BACKEND_WRITER_METHODS = {
         'mark_action_item_completed',
         'update_action_item',
     },
+    'action_item_refresh_db': {'replace'},
     'goals_db': {'create_goal', 'delete_goal', 'update_goal', 'update_goal_progress'},
 }
 CLIENT_WRITER_METHODS = {
@@ -183,8 +184,9 @@ def _python_writer_anchors(path: Path, *, repository_root: Path) -> set[tuple[st
                         direct_aliases[alias.asname or alias.name] = (module_name, alias.name)
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name in {'database.action_items', 'database.goals'}:
-                    module_name = f'{alias.name.rsplit(".", 1)[1]}_db'
+                package, _, name = alias.name.rpartition('.')
+                module_name = f'{name}_db'
+                if package == 'database' and module_name in BACKEND_WRITER_METHODS:
                     module_aliases[alias.asname or module_name] = module_name
 
     relative_path = path.relative_to(repository_root).as_posix()

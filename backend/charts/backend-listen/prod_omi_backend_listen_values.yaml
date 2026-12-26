@@ -492,10 +492,6 @@ env:
     value: "based-hardware"
   - name: SYNC_TASKS_LOCATION
     value: "us-central1"
-  - name: DESKTOP_UPDATE_POINTERS_MODE
-    value: "primary"
-  - name: DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE
-    value: "0.01"
   - name: USE_VERTEX_AI
     value: "true"
   - name: TTS_PROVIDER

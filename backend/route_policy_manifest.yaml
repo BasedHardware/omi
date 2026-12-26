@@ -26,10 +26,8 @@ routes:
   - {route_type: http, method: POST, path: /internal/pushd/realtime-audio-bytes, policy: {review_status: reviewed, auth: {mechanisms: [service_oidc], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: none, key_subject: none, enforcement: none, placement: none}, timeout_class: default_method, surface: internal_task, visibility: internal, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: GET, path: "/v2/sync-local-files/{job_id}", policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: sync_job_poll, key_subject: uid, enforcement: fail_open, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: DELETE, path: "/v2/sync-local-files/{job_id}", policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: sync_job_poll, key_subject: uid, enforcement: fail_open, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: conversations, deprecation: {state: active}, owner: backend}}
-  - {route_type: http, method: POST, path: /v1/pendant-journal, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "pendant_journal:v1", key_subject: uid, enforcement: fail_closed, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
-  - {route_type: http, method: POST, path: /v1/pendant-journal/epochs, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "pendant_journal:v1", key_subject: uid, enforcement: fail_closed, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
-  - {route_type: http, method: GET, path: /v1/pendant-journal/capabilities, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "pendant_journal:v1", key_subject: uid, enforcement: fail_closed, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
-  - {route_type: websocket, method: WEBSOCKET, path: /v1/pendant-journal/stream, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: validated_when_headers_present, rate_limit: {policy_name: "pendant_journal:v1", key_subject: uid, enforcement: fail_closed, placement: handler}, timeout_class: websocket, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
+  - {route_type: http, method: POST, path: /v1/pendant-journal/epochs, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "pendant_journal:v1", key_subject: uid, enforcement: fail_closed, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: deprecated}, owner: backend}}
+  - {route_type: http, method: GET, path: /v1/pendant-journal/capabilities, policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "pendant_journal:v1", key_subject: uid, enforcement: fail_closed, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: deprecated}, owner: backend}}
   - {route_type: http, method: POST, path: "/v2/sync-local-files/privacy-check", policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: sync_job_poll, key_subject: uid, enforcement: fail_open, placement: handler}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: GET, path: "/v2/sync-local-files/audio-resend", policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "sync:audio_resend", key_subject: uid, enforcement: fail_open, placement: dependency}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
   - {route_type: http, method: POST, path: "/v2/sync-local-files/audio-resend/{window_id}", policy: {review_status: reviewed, auth: {mechanisms: [firebase_id_token, admin_key_uid_prefix], placement: dependency, scopes: []}, byok: not_applicable, rate_limit: {policy_name: "sync:audio_resend", key_subject: uid, enforcement: fail_open, placement: dependency}, timeout_class: default_method, surface: first_party_app, visibility: first_party, data_domain: sync_audio, deprecation: {state: active}, owner: backend}}
@@ -1279,50 +1277,6 @@ routes:
       deprecation:
         state: active
       owner: backend
-  - route_type: http
-    method: GET
-    path: /v2/desktop/download/windows
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - public
-        placement: none
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: desktop_update
-      visibility: public_undocumented
-      data_domain: desktop_updates
-      deprecation:
-        state: active
-  - route_type: http
-    method: GET
-    path: /v2/desktop/update-feed/windows
-    policy:
-      review_status: reviewed
-      auth:
-        mechanisms:
-          - public
-        placement: none
-        scopes: []
-      byok: not_applicable
-      rate_limit:
-        policy_name: none
-        key_subject: none
-        enforcement: none
-        placement: none
-      timeout_class: default_method
-      surface: desktop_update
-      visibility: public_undocumented
-      data_domain: desktop_updates
-      deprecation:
-        state: active
   - route_type: http
     method: POST
     path: /v2/desktop/previews/publish

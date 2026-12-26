@@ -85,11 +85,6 @@ gone, the session is deleted as before.
 
 ### Server-held backfill
 
-The [journal range protocol](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-02-pendant-journal-prototype.md)
-and [serving rules](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-03-pendant-journal-serving.md)
-retain original custody until the worker verifies the admission receipt. The
-[Go admission fences](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-04-go-session-admission-fences.md)
+The [Go admission fences](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-04-go-session-admission-fences.md)
 still apply to the complete manifest. The [backfill handoff](../../../backend/docs/listen_pusher_pipeline/changes/2026-12-18-go-backfill-receipts.md)
-uses the dispatch or derived hold content ID for replay after the responding
-worker loses its lease. Journal generation zero is distinct from ordinary
-uploads. Never fold these sessions together by capture gap.
+uses the derived hold content ID for replay after the responding worker loses its lease.

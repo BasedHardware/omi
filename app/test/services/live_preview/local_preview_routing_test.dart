@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/conversation_provider.dart';
+import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
@@ -459,6 +461,184 @@ void main() {
       expect(live.phase, LivePreviewPhase.streaming);
       await details();
       expect(live.phase, LivePreviewPhase.inactive);
+    });
+  });
+
+  group('after the device tour, on the connection the tour used', () {
+    final omi = BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40);
+    late LivePreviewController live;
+    late DeviceOnboardingProvider tour;
+    late LiveWordsCoordinator coordinator;
+
+    Future<void> bootHome({LivePreviewController? livePreview}) async {
+      live = livePreview ?? preview();
+      await boot(livePreview: live, connect: false);
+      coordinator = LiveWordsCoordinator(
+        capture: world.controller,
+        preview: live,
+        vendor: VendorLiveWords(
+            onLines: live.onVendorLines, connect: (_) => throw StateError('opened a display connection')),
+        enabled: () => false,
+        language: () => 'en',
+        lifecycleState: () => AppLifecycleState.resumed,
+      )..start();
+      addTearDown(coordinator.dispose);
+      tour = DeviceOnboardingProvider();
+      addTearDown(tour.dispose);
+    }
+
+    void startTour() {
+      world.controller.deviceOnboardingProvider = tour;
+      tour.startOnboarding();
+    }
+
+    // As the tour's screen does it; the metrics timer then tells the screens within 5 s.
+    Future<void> endTour() async {
+      tour.completeOnboarding();
+      world.controller.deviceOnboardingProvider = null;
+      world.controller.notifyListeners();
+      await world.settle();
+    }
+
+    Future<void> connect() async {
+      await world.controller.streamDeviceRecording(device: omi);
+      await world.settle();
+    }
+
+    Future<void> connectInTour() async {
+      startTour();
+      await connect();
+      expect(world.localPreviewRequests.last, false);
+      world.socket!.emitServerMessage(_batchOnly);
+      await world.settle();
+    }
+
+    void expectWords(bool shown) {
+      expect(world.controller.liveWordsShown, shown);
+      expect(live.phase, shown ? LivePreviewPhase.streaming : LivePreviewPhase.inactive);
+      expect(engine.running, shown ? 1 : 0);
+    }
+
+    test('opened during the tour: words on Home, and the audio goes where it went before', () async {
+      await bootHome();
+      await connectInTour();
+      expectWords(false);
+      world.deviceConnection!.emitAudio(value: 2);
+      await world.settle();
+      final socket = world.socket!;
+      final before = socket.sentBinary.length;
+      expect(before, greaterThan(0));
+
+      await endTour();
+      expectWords(true);
+      expect(world.socket, same(socket));
+      expect(world.controller.localPreviewAdmitted, false, reason: 'display only');
+      expect(lane.eligible, false);
+      world.deviceConnection!.emitAudio(value: 3);
+      await world.settle();
+      expect(socket.sentBinary.length, greaterThan(before), reason: 'the audio still goes to the connection');
+      expect(published, isEmpty);
+    });
+
+    test('connected before the tour, which ended the grant: words again after it', () async {
+      await bootHome();
+      await connect();
+      world.socket!.emitServerMessage(_admitted);
+      await world.settle();
+      expectWords(true);
+      startTour();
+      world.deviceConnection!.emitAudio(value: 2);
+      await world.settle();
+      expectWords(false);
+      await endTour();
+      expectWords(true);
+      expect(world.controller.localPreviewAdmitted, false);
+    });
+
+    test('the next connection is granted: the same recogniser goes on', () async {
+      await bootHome();
+      await connectInTour();
+      await endTour();
+      final first = world.socket!;
+      first.emitClose(1006);
+      await world.settle();
+      await world.elapse(const Duration(seconds: 16));
+      expect(world.socket, isNot(same(first)));
+      expect(world.localPreviewRequests.last, true);
+      expectWords(true);
+      world.socket!.emitServerMessage(_admitted);
+      await world.settle();
+      expect(world.controller.localPreviewAdmitted, true);
+      expect(live.frontAdmitted, false);
+      expectWords(true);
+      expect(engine.startedLanguages, hasLength(1));
+    });
+
+    test('the next connection is refused: the words end', () async {
+      await bootHome();
+      await connectInTour();
+      await endTour();
+      world.socket!.emitClose(1006);
+      await world.settle();
+      await world.elapse(const Duration(seconds: 16));
+      world.socket!.emitServerMessage(_batchOnly);
+      await world.settle();
+      expectWords(false);
+    });
+
+    test('no recogniser on the phone: the next granted connection is told, and the audio stays on it', () async {
+      engine.nextStart = const LivePreviewStart.none(LivePreviewReason.speechPermissionDenied);
+      await bootHome();
+      await connectInTour();
+      await endTour();
+      expect(engine.startedLanguages, hasLength(1), reason: 'the tour is over: the recogniser was tried');
+      expectWords(false);
+      expect(unavailableEvents(), isEmpty, reason: 'the tour connection asked for nothing');
+      world.socket!.emitClose(1006);
+      await world.settle();
+      await world.elapse(const Duration(seconds: 16));
+      expect(world.localPreviewRequests.last, true);
+      world.socket!.emitServerMessage(_admitted);
+      await lane.pendingInitialization;
+      await world.settle();
+      expect(unavailableEvents(), [
+        {'type': 'local_preview_engine_unavailable', 'reason': 'speech_permission_denied'}
+      ]);
+      expect(world.controller.localPreviewAdmitted, false);
+      expect(world.controller.liveWordsShown, false);
+      expect(lane.eligible, false);
+      final socket = world.socket!;
+      final before = socket.sentBinary.length;
+      for (var value = 1; value <= 5; value++) {
+        world.deviceConnection!.emitAudio(value: value);
+      }
+      await world.settle();
+      expect(socket.sentBinary.length, before + 5, reason: 'the audio goes to the connection');
+      expect(published, isEmpty);
+    });
+
+    test('another reason still stands after the tour: no words', () async {
+      await bootHome();
+      await connectInTour();
+      SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+      await endTour();
+      expectWords(false);
+    });
+
+    test('kill switch: no words after the tour either', () async {
+      await bootHome(livePreview: preview(allowed: false));
+      await connectInTour();
+      await endTour();
+      expectWords(false);
+    });
+
+    test('without a tour a refused connection shows none', () async {
+      await bootHome();
+      await connect();
+      world.socket!.emitServerMessage(_batchOnly);
+      world.controller.notifyListeners();
+      await world.settle();
+      expectWords(false);
     });
   });
 

@@ -95,6 +95,12 @@ class _UpdateAppPageState extends State<UpdateAppPage> {
                     if (provider.isLoading) {
                       return OmiLoadingState(label: l10n.fetchingYourAppDetails);
                     }
+                    if (provider.prepareFailed) {
+                      return OmiErrorState(
+                        message: l10n.checkConnectionTryAgain,
+                        onRetry: () => provider.prepareUpdate(widget.app),
+                      );
+                    }
                     return SingleChildScrollView(
                       child: Padding(
                         padding: const EdgeInsets.all(OmiSpacing.md),

@@ -17,7 +17,9 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/conversations/home_rows.dart' show HomeStep, homeStepOf, isFailedConversation, isHomeNoise;
+import 'package:omi/utils/conversations/conversation_title.dart' show transcriptFallbackTitle;
+import 'package:omi/pages/conversations/home_rows.dart'
+    show HomeStep, homeStepOf, isFailedConversation, isHomeNoise, serverTranscribingTitle;
 
 /// The capture the live row stands for.
 enum HomeLiveKind {
@@ -231,6 +233,15 @@ ConversationTileState? homeTileState(ServerConversation c) {
     HomeStep.failed => ConversationTileState.failed,
     null => null,
   };
+}
+
+/// A recording still transcribing or being written up, with no name yet: its row and its page are
+/// titled `unfinishedRecordingTitle`. The server's "Transcribing…" stand-in is no name.
+bool isUnnamedUnfinishedRecording(ServerConversation c, {String? title}) {
+  final step = homeTileState(c);
+  if (step != ConversationTileState.transcribing && step != ConversationTileState.writing) return false;
+  final stored = (title ?? c.structured.title).trim();
+  return stored == serverTranscribingTitle || (stored.isEmpty && transcriptFallbackTitle(c) == null);
 }
 
 HomeModel buildHome(HomeInputs i) {

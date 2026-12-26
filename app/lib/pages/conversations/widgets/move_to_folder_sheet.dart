@@ -11,14 +11,11 @@ import 'package:omi/utils/folders/folder_icon_mapper.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 /// The folder picker inside the Move to Folder sheet. Pops the chosen folder id.
-///
-/// With [conversationId] it also moves that conversation (fire and forget, as before); without
-/// one it only picks, and the caller moves (the selection bar's bulk move).
+/// It only picks: the caller moves, so it can report a failed move and put the old folder back.
 class MoveToFolderSheet extends StatelessWidget {
-  final String? conversationId;
   final String? currentFolderId;
 
-  const MoveToFolderSheet({super.key, this.conversationId, this.currentFolderId});
+  const MoveToFolderSheet({super.key, this.currentFolderId});
 
   @override
   Widget build(BuildContext context) {
@@ -45,7 +42,7 @@ class MoveToFolderSheet extends StatelessWidget {
               return _FolderListItem(
                 folder: folder,
                 isCurrentFolder: isCurrentFolder,
-                onTap: isCurrentFolder ? null : () => _moveToFolder(context, provider, folder.id),
+                onTap: isCurrentFolder ? null : () => _pick(context, folder.id),
               );
             },
           ),
@@ -54,13 +51,9 @@ class MoveToFolderSheet extends StatelessWidget {
     );
   }
 
-  void _moveToFolder(BuildContext context, FolderProvider provider, String folderId) {
+  void _pick(BuildContext context, String folderId) {
     HapticFeedback.selectionClick();
-    // Close sheet immediately with the folder ID
     Navigator.of(context).pop(folderId);
-    // Fire and forget - API call in background
-    final id = conversationId;
-    if (id != null) provider.moveConversation(id, folderId);
   }
 }
 
@@ -139,23 +132,14 @@ class _FolderListItem extends StatelessWidget {
   }
 }
 
-/// Shows the Move to Folder sheet for one conversation and moves it.
-/// Returns the new folder ID if moved, null if dismissed.
-///
-/// With [move] false the sheet only picks: the caller moves the conversation itself, so it can
-/// report a failed move and put the old folder back.
-Future<String?> showMoveToFolderSheet(
-  BuildContext context, {
-  required String conversationId,
-  String? currentFolderId,
-  bool move = true,
-}) {
+/// Shows the Move to Folder sheet for one conversation. Returns the picked folder ID (the caller
+/// moves it), or null if dismissed.
+Future<String?> showMoveToFolderSheet(BuildContext context, {String? currentFolderId}) {
   return showOmiSheet<String?>(
     context: context,
     title: context.l10n.moveToFolder,
     useRootNavigator: true,
-    builder: (context) =>
-        MoveToFolderSheet(conversationId: move ? conversationId : null, currentFolderId: currentFolderId),
+    builder: (context) => MoveToFolderSheet(currentFolderId: currentFolderId),
   );
 }
 

@@ -34,7 +34,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError
 
 import database.folders as folders_db
 import database.conversations as conversations_db
-from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
+from database.conversation_markers import ConversationMarkersUnavailable, has_markers
 import database.action_items as action_items_db
 from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
 import database.goals as goals_db
@@ -121,7 +121,8 @@ from utils.observability.firestore_request_reads import ReadComponent, read_comp
 from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
-from utils.conversations import history_gate, transcribing_hold
+from utils.batch_pipeline.realtime_webhooks import dispatch_uploaded_transcript
+from utils.conversations import history_gate, media_disclosure, transcribing_hold
 from utils.conversations.cloud_sync import setting_at_creation
 from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
 from config.home import home_transcription_presentation_gate_enabled
@@ -1530,11 +1531,14 @@ def ask_conversations(
     # Re-check is_locked on the authoritative Firestore records: the search index's
     # is_locked can lag, so a stale hit could otherwise leak a locked conversation
     # into the answer. Mirrors the post-hydration filter in /v1/conversations/search.
-    raw_conversations = [
-        c
-        for c in history.rows(conversations_db.get_conversations_by_id(uid, conversation_ids))
-        if not c.get('is_locked')
-    ]
+    try:
+        cards = media_disclosure.visible_cards(
+            uid, conversations_db.get_conversations_by_id(uid, conversation_ids), owner=True, budget=budget
+        )
+        # The index ranks titles and overviews. A cut card has neither, so nothing of it answers the question.
+        raw_conversations = media_disclosure.uncut([c for c in history.rows(cards) if not c.get('is_locked')])
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
+        raise HTTPException(status_code=503, detail="Search temporarily unavailable") from exc
     conversations = deserialize_conversations(raw_conversations)
     if not conversations:
         return DeveloperAskResponse(answer=_ASK_NO_CONTEXT, sources=[])
@@ -1628,8 +1632,8 @@ def get_conversations(
         )
         if cached is not None:
             rows = json.loads(bytes(cached.body))
-            # A hidden row invalidates the cached body and its pagination headers.
-            if not deleted_ids(uid, [row.get('id') for row in rows], budget=budget):
+            # A nonempty cached body lacks the source ids needed to verify pairing and recording state.
+            if not rows and not has_markers(uid, budget=budget):
                 status = 200
                 returned_count = len(rows)
                 return cached
@@ -1691,7 +1695,13 @@ def get_conversations(
             storage_rows = page.get('storage_rows')
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
                 offset_advance = storage_rows - (1 if over else 0)
-            conversations = history.rows(conversations[:limit])
+            verification_budget = budget or list_read_budget_for_request(
+                request, route='developer-conversations', owner_uid=uid, context=auth
+            )
+            conversations = media_disclosure.visible_cards(
+                uid, conversations[:limit], owner=True, budget=verification_budget
+            )
+            conversations = history.rows(conversations)
         if budget is not None:
             finish_list_budget(response, budget)
             has_more = has_more or budget.truncated
@@ -1740,7 +1750,7 @@ def get_conversations(
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations
-    except ConversationMarkersUnavailable as exc:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as exc:
         status = 503
         raise HTTPException(status, detail='Conversations temporarily unavailable') from exc
     except HTTPException as e:
@@ -2611,6 +2621,12 @@ def _hand_off_from_segments(uid: str, upload: _FromSegmentsUpload, *, client_kin
         record_product_event("conversation_created", client_kind=client_kind, app_build=app_build, uid=uid)
 
 
+def _send_uploaded_transcript(uid: str, upload: _FromSegmentsUpload, client_kind: str) -> None:
+    """On-device Mac recordings never stream, so the realtime webhook and apps get the stored upload."""
+    if upload.conversation is not None:
+        dispatch_uploaded_transcript(uid, upload.conversation, upload.request.client_session_id, client_kind)
+
+
 async def _await_from_segments(
     uid: str, request: CreateConversationFromTranscriptRequest, conversation_id: str, wait_seconds: float
 ) -> ConversationResponse:
@@ -2700,13 +2716,17 @@ async def create_conversation_from_segments_user(
             db_executor,
             partial(_hand_off_from_segments, uid, upload, client_kind=client_kind, app_build=app_build),
         )
+        await run_blocking(db_executor, _send_uploaded_transcript, uid, upload, client_kind)
     elif upload.conversation is not None:
+
+        def process_and_send() -> ConversationResponse:
+            answer = _process_from_segments_inline(uid, upload, client_kind=client_kind, app_build=app_build)
+            if answer.status != 'deleted':
+                _send_uploaded_transcript(uid, upload, client_kind)
+            return answer
+
         worker = start_background_task(
-            run_blocking(
-                from_segments_executor,
-                partial(_process_from_segments_inline, uid, upload, client_kind=client_kind, app_build=app_build),
-            ),
-            name='from_segments_processing',
+            run_blocking(from_segments_executor, process_and_send), name='from_segments_processing'
         )
         done, _ = await asyncio.wait({worker}, timeout=wait_seconds)
         if not done:
@@ -2971,13 +2991,21 @@ def update_conversation_endpoint(
     - **title**: New title for the conversation (optional)
     - **discarded**: Whether the conversation is discarded (optional)
     """
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if not conversation or conversation.get('deleted', False):
-        raise HTTPException(status_code=404, detail="Conversation not found")
-    if conversation.get('is_locked', False):
-        raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
-    history_gate.require_readable(uid, conversation)
 
+    def visible_conversation():
+        conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
+        try:
+            cards = media_disclosure.visible_cards(uid, [conversation], owner=True) if conversation else []
+        except ConversationMarkersUnavailable as exc:
+            raise HTTPException(status_code=503, detail='Conversation temporarily unavailable') from exc
+        if not cards:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if cards[0].get('is_locked'):
+            raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
+        history_gate.require_readable(uid, cards[0])
+        return cards[0]
+
+    visible_conversation()
     if request.title is None and request.discarded is None:
         raise HTTPException(status_code=422, detail="At least one field (title or discarded) must be provided")
 
@@ -2990,10 +3018,9 @@ def update_conversation_endpoint(
         else:
             lifecycle_service.restore_discarded(uid, conversation_id)
 
-    conversation = read_product_conversation(conversations_db.get_conversation, uid, conversation_id)
-    if conversation:
-        populate_folder_names(uid, [conversation])
-    return project_structured_defaults(conversation) if conversation else conversation
+    conversation = visible_conversation()
+    populate_folder_names(uid, [conversation])
+    return project_structured_defaults(conversation)
 
 
 # ******************************************************
