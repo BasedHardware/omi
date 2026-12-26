@@ -45,6 +45,7 @@ type sessionHTTP struct {
 	observeCustody func(reason string)
 	// observeRelease counts paid-release calls by the state ReleasePaid returned.
 	observeRelease func(state string)
+	observePieces  func(took time.Duration)
 	admitUpload    func(context.Context, string, sessionprivacy.PrepareCaptures, float64, func() error) error
 	// ownerPending asks the authority whether a refused owner's refusal can still lift.
 	ownerPending func(context.Context, string) (bool, error)

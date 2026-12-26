@@ -151,7 +151,8 @@ func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
 			"no_words":   {&countingVendor{}},
 		} {
 			t.Run(string(first)+"/"+reason+"/recovers", func(t *testing.T) {
-				f := newHandoverFixture(t)
+				f, registry := newHandoverFixture(t), prometheus.NewRegistry()
+				f.gpu.store.RegisterRouteEvents(registry)
 				f.admitVendor(first)
 				f.fail(first, tc.vendor)
 				f.want(session.Pending, second)
@@ -159,33 +160,30 @@ func TestFailedVendorSendGetsOneMoreFromTheOther(t *testing.T) {
 				f.vendor(second, &countingVendor{words: heardWords()})
 				f.want(session.Complete, second)
 				f.wantPaidCalls(1)
+				lost := map[string]float64{reason + "/retried/" + string(first): 1, reason + "/recovered/" + string(first): 1}
+				if got := interruptedChunks(t, registry); !maps.Equal(got, lost) {
+					t.Fatalf("metric = %v, want %v", got, lost)
+				}
 			})
 			t.Run(string(first)+"/"+reason+"/exhausted", func(t *testing.T) {
-				f := newHandoverFixture(t)
+				f, registry := newHandoverFixture(t), prometheus.NewRegistry()
+				f.gpu.store.RegisterRouteEvents(registry)
 				f.admitVendor(first)
 				f.fail(first, tc.vendor)
 				f.fail(second, tc.vendor)
 				f.wantExhausted(second, reason)
 				f.wantPaidCalls(0)
+				lost := map[string]float64{reason + "/retried/" + string(first): 1, reason + "/failed/" + string(second): 1}
+				if got := interruptedChunks(t, registry); !maps.Equal(got, lost) {
+					t.Fatalf("metric = %v, want %v", got, lost)
+				}
 			})
 		}
 	}
 }
 
-// A lost worker uses up the same single resend, whatever ended the first send.
-func TestLostVendorCallsStillSendAtMostTwice(t *testing.T) {
-	f := newHandoverFixture(t)
-	registry := prometheus.NewRegistry()
-	f.gpu.store.RegisterRouteEvents(registry)
-	f.admitVendor(session.Soniox)
-	f.loseVendor(session.Soniox)
-	f.expire()
-	f.want(session.Pending, session.Modulate)
-	f.loseVendor(session.Modulate)
-	f.expire()
-	f.expire()
-	f.wantExhausted(session.Modulate, "lease_expired")
-	f.wantPaidCalls(0)
+func interruptedChunks(t *testing.T, registry *prometheus.Registry) map[string]float64 {
+	t.Helper()
 	families, err := registry.Gather()
 	if err != nil {
 		t.Fatal(err)
@@ -205,6 +203,37 @@ func TestLostVendorCallsStillSendAtMostTwice(t *testing.T) {
 			}
 		}
 	}
+	return counted
+}
+
+// Recover reopens a failed chunk with the same mark. Its words say nothing about a second send.
+func TestAReopenedChunkIsNotCountedAsRecovered(t *testing.T) {
+	f, registry := newHandoverFixture(t), prometheus.NewRegistry()
+	f.gpu.store.RegisterRouteEvents(registry)
+	f.admitVendor(session.Modulate)
+	f.exec(`UPDATE session_chunks SET metadata=metadata||'{"vendor_resend":"recovered"}'`)
+	f.vendor(session.Modulate, &countingVendor{words: heardWords()})
+	f.want(session.Complete, session.Modulate)
+	if got := interruptedChunks(t, registry); len(got) != 0 {
+		t.Fatalf("metric = %v", got)
+	}
+}
+
+// A lost worker uses up the same single resend, whatever ended the first send.
+func TestLostVendorCallsStillSendAtMostTwice(t *testing.T) {
+	f := newHandoverFixture(t)
+	registry := prometheus.NewRegistry()
+	f.gpu.store.RegisterRouteEvents(registry)
+	f.admitVendor(session.Soniox)
+	f.loseVendor(session.Soniox)
+	f.expire()
+	f.want(session.Pending, session.Modulate)
+	f.loseVendor(session.Modulate)
+	f.expire()
+	f.expire()
+	f.wantExhausted(session.Modulate, "lease_expired")
+	f.wantPaidCalls(0)
+	counted := interruptedChunks(t, registry)
 	if want := map[string]float64{"lease_expired/retried/soniox": 1, "lease_expired/failed/modulate": 1}; !maps.Equal(counted, want) {
 		t.Fatalf("metric = %v, want %v", counted, want)
 	}

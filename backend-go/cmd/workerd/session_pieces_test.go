@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 )
@@ -35,6 +38,21 @@ func (f sessionAudioFixture) piecesOf(uid, body string) piecesReply {
 		f.t.Fatalf("pieces = %d %s %v", code, raw, err)
 	}
 	return reply
+}
+
+func TestAPiecesQuestionIsTimed(t *testing.T) {
+	f, registry := newSessionAudioFixture(t), prometheus.NewRegistry()
+	edge := sessionHTTP{queue: f.q, store: f.s, observePieces: newPiecesTimes(registry)}
+	for _, body := range []string{piecesWindow, `{}`} {
+		edge.pieces(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPost, sessionPiecesPath, strings.NewReader(body)), "owner")
+	}
+	families, err := registry.Gather()
+	if err != nil || len(families) != 1 || families[0].GetName() != "omi_session_pieces_seconds" {
+		t.Fatalf("metrics %v %v", families, err)
+	}
+	if n := families[0].GetMetric()[0].GetHistogram().GetSampleCount(); n != 1 {
+		t.Fatalf("timed %d questions, want the one that was asked", n)
+	}
 }
 
 func pieceKey(name string) string {

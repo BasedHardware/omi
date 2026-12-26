@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/batchconv"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
@@ -33,6 +35,15 @@ func (wire sessionPiecesWire) valid() bool {
 		wire.Start > 0 && wire.End > wire.Start && wire.End-wire.Start <= sessionPiecesSeconds && wire.End < 1e11
 }
 
+// newPiecesTimes shows what a question costs, the wait for a connection included.
+func newPiecesTimes(registry *prometheus.Registry) func(time.Duration) {
+	seconds := prometheus.NewHistogram(prometheus.HistogramOpts{Name: "omi_session_pieces_seconds",
+		Help:    "Seconds that one question about a recording's pieces spent on Postgres.",
+		Buckets: []float64{0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1, 10}})
+	registry.MustRegister(seconds)
+	return func(took time.Duration) { seconds.Observe(took.Seconds()) }
+}
+
 // pieces lists what this service holds of one recording's audio: when, and whether it was heard. It
 // changes nothing and carries neither words nor audio. All of one answer is as of one moment; there are no
 // pages, because a piece admitted between two pages could be missed.
@@ -47,12 +58,16 @@ func (s sessionHTTP) pieces(w http.ResponseWriter, r *http.Request, uid string) 
 	window := sessionstore.PieceWindow{Conversation: wire.Conversation, Source: wire.Source, Device: wire.Device, Start: wire.Start, End: wire.End}
 	var found []sessionstore.Piece
 	var whole bool
+	began := time.Now()
 	err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) (err error) {
 		found, whole, err = s.store.Pieces(ctx, sc.Admitting(), window, sessionPiecesLimit, func(c session.Chunk) bool {
 			return batchconv.CheckResult(c) == nil
 		})
 		return err
 	})
+	if s.observePieces != nil {
+		s.observePieces(time.Since(began))
+	}
 	if errors.Is(err, queue.ErrErased) {
 		writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "gone": true})
 		return

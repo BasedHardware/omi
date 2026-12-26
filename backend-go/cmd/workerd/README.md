@@ -434,7 +434,7 @@ corrected or translated line instead of the recognized words. A caller must neit
 
 A hole in the list proves nothing, and the caller waits on it as on `unknown`. Audio whose capture time is a
 guess is listed only where the guess falls, and rows that a privacy purge removed are not listed. The caller
-checks deletions itself.
+checks deletions itself. `omi_session_pieces_seconds` times the Postgres part of each question.
 
 | Rule | Test |
 | --- | --- |
@@ -503,12 +503,22 @@ compute reports. Expiry and privacy fences can also reduce depth.
 `omi_go_batch_interrupted_chunks_total{route,cause,outcome}` counts vendor sends
 without a transcript and grants whose worker was lost. `outcome="failed"` is a
 chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
-`omi_session_vendor_deletion_checks_total{stage,outcome}` counts the deletion checks
-around each vendor send. `send_blocked` is speech of a deleted card that is not cut from
-its recording yet, `span_overlap` a chunk that a cut covers in part, `span_unknown` a cut
-that cannot be compared with the chunk because its bounds or the capture clock are not
-usable, and `invalid_binding` a broken merge chain. These chunks wait and are asked about
-again. `unavailable` is a check that could not be read.
+`outcome="recovered"` is a chunk whose second vendor send brought words, under the
+route and cause of its first. A resumed Soniox job is not counted there.
+
+Before a chunk goes to a vendor, and before its reply is stored, workerd checks
+that nobody deleted its card. The check has one second.
+`omi_session_vendor_deletion_checks_total{stage,outcome}` counts the checks that did not
+pass. `unavailable` is a check without an answer: the chunk is tried again, and a reply
+that is already there is kept until shortly before the lease ends. `send_blocked` is
+speech of a deleted card that is not cut from its recording yet, `span_overlap` a chunk
+that a cut covers in part, `span_unknown` a cut that cannot be compared with the chunk
+because its bounds or the capture clock are not usable, and `invalid_binding` a broken
+merge chain. These chunks wait and are asked about again.
+`omi_session_vendor_deletion_step_seconds{step,outcome}` shows where the time
+goes: `connection` (waiting for a free Postgres connection of this replica),
+`query` or `documents` (Firestore). `outcome="timeout"` is the step in which the
+second ran out. `done` covers every other end of a step, errors too.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and
