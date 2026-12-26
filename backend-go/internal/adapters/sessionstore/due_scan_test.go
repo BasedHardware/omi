@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
@@ -121,5 +122,59 @@ func TestDueScanRecoversAfterReplicaDisconnect(t *testing.T) {
 		if got := speechOf(t, other, "owner"); got != 30 || f.one(dueCount) != 0 || f.one(monthlyReserved) != 30 {
 			t.Fatalf("recovered speech: %v", got)
 		}
+	}
+}
+
+func dueAt(t *testing.T, f coverFixture, start float64) {
+	t.Helper()
+	admitWithMetadata(t, f.Store, "owner", start, 40, freshPhone, &session.AllowanceClaim{Period: thisMonth(), Seconds: 4000})
+	settleNext(t, f.Store, "owner", session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
+}
+
+func TestDueScanCrowdedWindowKeepsOnlyUnprovedReservation(t *testing.T) {
+	f := newCoverFixture(t)
+	f.Plans.Clock = clock.System{}
+	f.crowd(100000, recordedReads+5)
+	dueAt(t, f, 120000)
+	for i := 1; i < 5; i++ {
+		dueAt(t, f, 100000+float64(i)*10*86400)
+	}
+	f.exec("UPDATE session_chunks SET settled_at=statement_timestamp()-interval '25 hours'")
+	for range 2 {
+		if got := speechOf(t, f.Store, "owner"); got != 120 || f.one(dueCount) != 1 || f.one(monthlyReserved) != 150 {
+			t.Fatalf("speech %v pending %v reserved %v", got, f.one(dueCount), f.one(monthlyReserved))
+		}
+		f.exec(nextMinute)
+	}
+}
+
+func TestDueScanPrioritizesOverdueFiles(t *testing.T) {
+	for _, kind := range []string{"held", "grace"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newCoverFixture(t)
+			f.Plans.Clock = clock.System{}
+			for i := 40; i < 45; i++ {
+				dueAt(t, f, 1000+float64(i)*86400)
+			}
+			f.exec("UPDATE session_chunks SET settled_at=statement_timestamp()-interval '25 hours'")
+			pending := 0
+			for i := range recordedWindows {
+				at := 1000 + float64(i)*86400
+				if kind == "held" {
+					admitWithMetadata(t, f.Store, "owner", at, 40, iPhoneClip, &session.AllowanceClaim{Period: thisMonth()})
+				} else {
+					dueAt(t, f, at)
+					pending++
+				}
+			}
+			if got := speechOf(t, f.Store, "owner"); got != 150 || f.one(dueCount) != float64(pending) {
+				t.Fatalf("speech %v pending %v", got, f.one(dueCount))
+			}
+			f.exec(twoHours)
+			f.exec(nextMinute)
+			if got := speechOf(t, f.Store, "owner"); got != 150+30*float64(pending) || f.one(dueCount) != 0 {
+				t.Fatalf("later speech %v pending %v", got, f.one(dueCount))
+			}
+		})
 	}
 }

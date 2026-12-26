@@ -106,19 +106,10 @@ func (s *Store) registerRepeatChecks(reg *prometheus.Registry) error {
 	if err != nil {
 		return err
 	}
-	waived, err := registerOnce(reg, prometheus.NewCounter(prometheus.CounterOpts{
-		Name: "omi_go_batch_waived_unproven_seconds_total", Help: "Pending speech seconds released at publication without conclusive evidence after a day.",
-	}))
-	if err != nil {
-		return err
-	}
 	s.observeRepeat = func(outcome string, seconds float64) {
 		decisions.WithLabelValues(outcome).Inc()
-		switch outcome {
-		case "repeat":
+		if outcome == "repeat" {
 			dropped.Add(seconds)
-		case "waived_unproven_old":
-			waived.Add(seconds)
 		}
 	}
 	return nil

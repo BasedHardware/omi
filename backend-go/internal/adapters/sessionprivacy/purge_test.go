@@ -217,7 +217,7 @@ func TestPurgeReturnsReservedSecondsTheConversationDidNotUse(t *testing.T) {
  ('owner','settled','s',8000,8100,'complete',50,'{"free_period":"2026-12","free_reserved":100,"free_settled":true}'),
  ('owner','odd','s',9000,9100,'pending',0,'{"free_period":"2026-12","free_reserved":"x"}'),
  ('owner','plain','s',9200,9300,'pending',0,NULL),
- ('owner','unverified','s',9400,9440,'complete',30,'{"free_period":"2026-12","free_reserved":40,"speech_due":true}'),
+ ('owner','unverified','s',9400,9420,'complete',30,'{"free_period":"2026-12","free_reserved":40,"speech_due":true}'),
  ('owner','unverified-settled','s',9500,9540,'complete',30,'{"free_period":"2026-12","free_reserved":40,"free_settled":true,"speech_due":true}');
  UPDATE session_chunks SET settled_at=now()-interval '25 hours' WHERE chunk_key LIKE 'unverified%';`); err != nil {
 		t.Fatal(err)
@@ -225,23 +225,30 @@ func TestPurgeReturnsReservedSecondsTheConversationDidNotUse(t *testing.T) {
 	if err := s.EnqueueConversation(ctx, "owner", "conv"); err != nil {
 		t.Fatal(err)
 	}
+	var files int
+	var seconds float64
+	e := noHold(func(context.Context, string, string) error { return nil })
+	e.Counted = func(n int, v float64) { files += n; seconds += v }
 	for range 2 {
-		if worked, err := s.Purge(ctx, noHold(func(context.Context, string, string) error { return nil })); !worked || err != nil {
+		if worked, err := s.Purge(ctx, e); !worked || err != nil {
 			t.Fatalf("purge %t %v", worked, err)
 		}
 	}
 	assertPurgeRows(t, s, 0)
+	if files != 3 || seconds != 410 {
+		t.Fatalf("counted %d files, %.1f seconds", files, seconds)
+	}
 	var reserved, speech, fresh, metered float64
 	if err := s.pool.QueryRow(ctx, `SELECT max(seconds) FILTER (WHERE request_key='monthly:2026-12'),
  max(seconds) FILTER (WHERE request_key='speech:2026-12'), max(seconds) FILTER (WHERE request_key='fresh:2026-12'),
  max(seconds) FILTER (WHERE request_key='metered:2026-12') FROM session_audio_reservations`).Scan(&reserved, &speech, &fresh, &metered); err != nil {
 		t.Fatal(err)
 	}
-	if fresh != 360 || metered != 360 {
+	if fresh != 360 || metered != 410 {
 		t.Fatalf("fresh %v, metered %v", fresh, metered)
 	}
-	if reserved != 7510-3240-3600 || speech != 410 {
-		t.Fatalf("reserved %v, speech %v; want 670 and 410", reserved, speech)
+	if reserved != 720 || speech != 460 {
+		t.Fatalf("reserved %v, speech %v; want 720 and 460", reserved, speech)
 	}
 }
 

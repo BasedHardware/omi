@@ -138,6 +138,18 @@ func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []
 	return s.Plans.recordedAudio(ctx, a, disjoint(around))
 }
 
+func recordingStream(w span) docstore.Stream {
+	return docstore.Stream{
+		Collection: "conversations",
+		Fields: []string{"started_at", "finished_at", "source", "client_device_id", "has_content", "record_sealed_at", "record_units_landed_seal_at",
+			"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
+			"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
+			"retained_without_transcription_at"},
+		Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
+		Orders:  []docstore.ScanOrder{{Field: "started_at"}},
+	}
+}
+
 // recordedAudio reads the audio in the owner's conversations over the windows, by
 // what recorded it. It is complete up to through; what is later waits for the next call.
 func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windows []span) (map[capture][]span, float64, error) {
@@ -151,15 +163,7 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 		}
 		reads := 0
 		for _, w := range windows {
-			if err := tx.StreamChildren(docstore.Stream{
-				Collection: "conversations",
-				Fields: []string{"started_at", "source", "client_device_id", "has_content", "record_sealed_at", "record_units_landed_seal_at",
-					"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
-					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty",
-					"retained_without_transcription_at"},
-				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
-				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
-			}, func(row docstore.ScanRow) (bool, error) {
+			if err := tx.StreamChildren(recordingStream(w), func(row docstore.ScanRow) (bool, error) {
 				if reads++; reads > recordedReads {
 					through = as[time.Time](row.Fields["started_at"]).Sub(time.Unix(0, 0)).Seconds()
 					return true, nil
@@ -267,4 +271,83 @@ func repeated(chunk span, spans []span) (seconds float64) {
 		return 0
 	}
 	return seconds
+}
+
+// compareOverdue reserves the read budget for pending files after grace.
+// Never infer a non-match from an unvisited window or an incomplete recording.
+func (s *Store) compareOverdue(ctx context.Context, a queue.Admitting, due []dueFile) (map[session.IdempotencyKey]float64, error) {
+	if err := s.takeRecordingRead(ctx, a.Tenant()); err != nil {
+		return nil, err
+	}
+	var windows []span
+	for _, d := range due {
+		windows = append(windows, span{d.at.start - longestRecording, d.at.end})
+	}
+	windows = disjoint(windows)
+	windows = windows[:min(recordedWindows, len(windows))]
+	var out map[session.IdempotencyKey]float64
+	err := s.Plans.Docs.ReadTenant(ctx, a, func(tx docstore.TenantReadTx) error {
+		out = make(map[session.IdempotencyKey]float64)
+		remaining := recordedReads + 1
+		for i, w := range windows {
+			// Include starts on the preceding day for recordings spanning the night.
+			w.start -= longestRecording
+			used, err := compareWindow(tx, w, remaining/(len(windows)-i), due, out)
+			if err != nil {
+				return err
+			}
+			remaining -= used
+		}
+		return nil
+	})
+	return out, err
+}
+
+func compareWindow(tx docstore.TenantReadTx, w span, budget int, due []dueFile, out map[session.IdempotencyKey]float64) (int, error) {
+	audio := map[capture][]span{}
+	uncertain := map[capture][]span{}
+	used := 0
+	err := tx.StreamChildren(recordingStream(w), func(row docstore.ScanRow) (bool, error) {
+		used++
+		if used == budget {
+			return true, nil
+		}
+		by, spans := conversationAudio(row)
+		if len(spans) > 0 {
+			audio[by] = append(audio[by], spans...)
+		} else {
+			noteIncomplete(uncertain, row)
+		}
+		return false, nil
+	})
+	if err != nil || used == budget {
+		return used, err
+	}
+	for by, spans := range audio {
+		audio[by] = disjoint(spans)
+	}
+	for _, d := range due {
+		if d.at.start-2*longestRecording < w.start || d.at.end > w.end {
+			continue
+		}
+		repeat := repeated(d.at, audio[d.by])
+		if repeat > 0 || !slices.ContainsFunc(uncertain[d.by], func(r span) bool { return r.start < d.at.end && r.end > d.at.start }) {
+			out[d.key] = repeat
+		}
+	}
+	return used, nil
+}
+
+func noteIncomplete(uncertain map[capture][]span, row docstore.ScanRow) {
+	f := row.Fields
+	if f["record_sealed_at"] == nil && f["record_audio_closed"] == nil && f["record_upload_sessions"] == nil {
+		return
+	}
+	by := capture{cmp.Or(as[string](f["source"]), "omi"), as[string](f["client_device_id"])}
+	start, _ := epoch(f["started_at"])
+	end, ok := epoch(f["finished_at"])
+	if !ok || end <= start {
+		end = math.Inf(1)
+	}
+	uncertain[by] = append(uncertain[by], span{start, end})
 }

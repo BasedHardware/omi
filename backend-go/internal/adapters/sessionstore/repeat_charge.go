@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,15 +32,14 @@ func (s *Store) takeRecordingRead(ctx context.Context, uid string) error {
 
 type dueFile struct {
 	coveredChunk
-	settled                 time.Time
-	period                  string
-	pastGrace, expiredProof bool
+	settled   time.Time
+	period    string
+	pastGrace bool
 }
 
 const dueSQL = `SELECT c.chunk_key,c.capture_start_s,c.capture_end_s,
  COALESCE(NULLIF(c.metadata->>'source',''),'omi'),c.metadata->>'client_device_id',
- c.settled_at,c.metadata->>'free_period',c.settled_at<=statement_timestamp()-interval '2 hours',
- c.settled_at<=statement_timestamp()-interval '24 hours'
+ c.settled_at,c.metadata->>'free_period',c.settled_at<=statement_timestamp()-interval '2 hours'
  FROM session_chunks c WHERE c.uid=$1 AND c.state='complete' AND c.metadata ? 'speech_due'` + oldestFirst
 
 // A monthly reservation is required for speech_due. Keep the scan clock
@@ -72,7 +70,7 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 		}
 		due, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (d dueFile, err error) {
 			d.dated, d.due = true, true
-			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace, &d.expiredProof)
+			return d, row.Scan(&d.key, &d.at.start, &d.at.end, &d.by.source, &d.by.device, &d.settled, &d.period, &d.pastGrace)
 		})
 		if err != nil || len(due) == 0 {
 			return err
@@ -85,7 +83,9 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 		if errors.Is(err, errReadTaken) {
 			return nil
 		}
-		// An incomplete read cannot prove a file is new.
+		if err != nil {
+			return err
+		}
 		return scan.applyDue(ctx, uid, due, recorded)
 	}
 	if s.DueTenants == nil {
@@ -98,44 +98,34 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 	return err
 }
 
-func (d dueFile) outcome(repeat float64, checked, progress bool) string {
+func (d dueFile) outcome(repeat float64, checked bool) string {
 	switch {
 	case repeat > 0:
 		return "repeat"
 	case checked && d.pastGrace:
 		return "counted"
-	case d.expiredProof && !progress:
-		return "waived_unproven_old"
 	default:
 		return "waiting"
 	}
 }
 
 func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorded map[session.IdempotencyKey]float64) error {
-	// A bounded read can stop after 40 windows or 800 conversations.
-	// If this pass clears any due rows, retry the untouched tail on the
-	// next pass. A single crowded window must not block an owner forever.
-	progress := slices.ContainsFunc(due, func(d dueFile) bool {
-		repeat, checked := recorded[d.key]
-		return checked && (repeat > 0 || d.pastGrace)
-	})
 	freed := map[string]bool{}
 	for _, d := range due {
 		repeat, checked := recorded[d.key]
 		delete(recorded, d.key)
-		outcome := d.outcome(repeat, checked, progress)
+		outcome := d.outcome(repeat, checked)
 		var seconds float64
 		if outcome != "waiting" {
 			var err error
-			refund := outcome != "counted"
-			seconds, err = s.decideSpeech(ctx, uid, d, repeat, refund)
+			seconds, err = s.decideSpeech(ctx, uid, d, repeat)
 			if errors.Is(err, pgx.ErrNoRows) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			if refund {
+			if repeat > 0 {
 				freed[d.period] = true
 			}
 		}
@@ -154,13 +144,22 @@ func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorde
 	return nil
 }
 
-// Reserve part of the publication budget for the 24-hour fallback on read failure.
+// Give files past grace priority over held audio and files still in grace.
 func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile) (map[session.IdempotencyKey]float64, error) {
 	if s.Plans == nil || s.Plans.Docs == nil {
 		return map[session.IdempotencyKey]float64{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	var old []dueFile
+	for _, d := range due {
+		if d.pastGrace {
+			old = append(old, d)
+		}
+	}
+	if len(old) > 0 {
+		return s.compareOverdue(ctx, a, old)
+	}
 	return s.recordedSeconds(ctx, a, nil, due...)
 }
 
@@ -168,13 +167,13 @@ func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile
 // still transcribing. Counting grows speech and metered together (the edge
 // adds published metered seconds back), leaving one charge in monthly.
 // Dropping removes only the kept reservation, as if the file never arrived.
-func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat float64, refund bool) (float64, error) {
+func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat float64) (float64, error) {
 	var seconds float64
 	txErr := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
 			return err
 		}
-		if refund {
+		if repeat > 0 {
 			if _, err := tx.Exec(ctx, settleReservedSQL, uid, d.period, grantKey+d.period); err != nil {
 				return err
 			}
@@ -189,7 +188,7 @@ func (s *Store) decideSpeech(ctx context.Context, uid string, d dueFile, repeat 
 		if err != nil {
 			return err
 		}
-		if !refund {
+		if repeat == 0 {
 			return recordSpeech(ctx, tx, uid, d.period, seconds, fresh, true)
 		}
 		_, err = tx.Exec(ctx, `UPDATE session_audio_reservations SET seconds=GREATEST(0,seconds-$3)

@@ -44,6 +44,7 @@ type sessionRuntime struct {
 	chunkRecovery chunkRecovery
 	// nativeRecord runs the promotion pass; record kinds are admitted only when on.
 	nativeRecord  bool
+	finishCursor  sessionstore.PublicationTarget
 	nativeSummary *batchEnrichment
 	// Only the single promotion ticker advances the scan. A restart rechecks from the beginning.
 	outbox            batchfollow.SessionOutbox
@@ -396,6 +397,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })
+		group.Go(func() { s.tick(ctx, logger, "repair_finish", time.Minute, s.repairFinishes) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.expireCompute) })
 	group.Go(func() { s.tick(ctx, logger, "reopen_hidden", time.Minute, s.store.ReopenHidden) })

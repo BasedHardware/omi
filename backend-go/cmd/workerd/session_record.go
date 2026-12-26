@@ -163,3 +163,31 @@ func (s *sessionRuntime) observeHandoff() {
 		s.records.logger.Warn("native record publication needs a rollover; session parked", "operation", "publish")
 	}
 }
+
+// Take the same subject lock and privacy checks as ordinary publication.
+func (s *sessionRuntime) repairFinishes(ctx context.Context) error {
+	targets, next, err := s.store.FinishPage(ctx, s.finishCursor)
+	if err != nil {
+		return err
+	}
+	s.finishCursor = next
+	var passErr error
+	for _, target := range targets {
+		work, cancel := context.WithTimeout(ctx, 4*time.Second)
+		err := s.gpu.queue.Tenant(work, target.UID, func(scope *queue.Scope) error {
+			if err := scope.TrySubject(work, "session.publish", target.ID); err != nil {
+				return err
+			}
+			refused, err := s.privacy.PublicationRefused(work, target.UID, target.ID)
+			if err != nil || refused {
+				return err
+			}
+			return s.store.RepairFinish(work, scope.Admitting(), target.ID, s.records.writer)
+		})
+		cancel()
+		if !errors.Is(err, queue.ErrDeferred) && !errors.Is(err, queue.ErrErased) && !errors.Is(err, session.ErrAbsent) && !errors.Is(err, session.ErrRetained) {
+			passErr = errors.Join(passErr, err)
+		}
+	}
+	return passErr
+}

@@ -266,7 +266,7 @@ const parkSQL = `WITH inputs AS (
  UPDATE session_chunks c SET ready_at=CASE WHEN d.held THEN 'infinity' ELSE c.ready_at END,
  allowance_deadline=CASE WHEN d.held THEN ` + parkDeadline + ` ELSE c.allowance_deadline END,
  metadata=CASE WHEN $4>0 THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4)
- WHEN $6::text<>'' AND NOT d.held THEN COALESCE(c.metadata,'{}'::jsonb)||
+ WHEN $6::text<>'' AND NOT d.held THEN (COALESCE(c.metadata,'{}'::jsonb)-'free_settled')||
  jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s)
  ELSE c.metadata END
  FROM decisions d WHERE c.uid=$1 AND c.chunk_key=d.chunk_key
@@ -358,7 +358,7 @@ const releaseHeldSQL = `WITH held AS (
  UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
  allowance_deadline=NULL,
  metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint)
- ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
+ ELSE (COALESCE(c.metadata,'{}'::jsonb)-'free_settled')||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
  FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
  AND ($2 OR CASE WHEN $7 IS NOT NULL THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
  SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`

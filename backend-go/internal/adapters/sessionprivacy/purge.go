@@ -117,6 +117,9 @@ func (s Store) purgeDeleted(ctx context.Context, e Eraser) (bool, error) {
 		return err
 	})
 	work.end(ctx, err)
+	if err == nil && work.countedFiles > 0 && e.Counted != nil {
+		e.Counted(work.countedFiles, work.countedSeconds)
+	}
 	if err == nil {
 		err = wait
 	}
@@ -244,7 +247,7 @@ func (s Store) runPurge(ctx context.Context, tx pgx.Tx, uid, conversation string
 	if err = work.permit(ctx, uid); err != nil {
 		return err, nil
 	}
-	done, err := purgeObjects(ctx, tx, uid, conversation, work.remove)
+	done, err := purgeObjects(ctx, tx, uid, conversation, work)
 	if errors.Is(err, ErrStorage) {
 		return err, nil
 	}
@@ -374,26 +377,23 @@ const savePurgeReceiptSQL = `WITH part AS (
 // (sessionstore's settleReservedSQL), so the row that goes gives back what it did
 // not use: all of it when nothing was transcribed. The amount is
 // checked and capped at a chunk's length, so an odd row can never stop a deletion.
-// After a day an unverified file gives back its whole reservation. If
-// settlement already returned the excess, only the speech is still held.
 const returnReservedSQL = `UPDATE session_audio_reservations r
- SET seconds=GREATEST(0,r.seconds-CASE
- WHEN removed.metadata ? 'free_settled' THEN LEAST(reserved,removed.speech_seconds)
- WHEN waived THEN reserved
- ELSE GREATEST(0,reserved-CASE WHEN removed.state='complete' THEN COALESCE(removed.speech_seconds,0) ELSE 0 END) END)
- FROM removed WHERE r.uid=$1 AND r.request_key='monthly:'||(removed.metadata->>'free_period')
- AND (waived OR NOT removed.metadata ? 'free_settled')`
+			SET seconds=GREATEST(0,r.seconds-GREATEST(0,CASE WHEN jsonb_typeof(removed.metadata->'free_reserved')='number' THEN LEAST((removed.metadata->'free_reserved')::numeric,7200)::float8 ELSE 0 END
+				-CASE WHEN removed.state='complete' THEN COALESCE(removed.speech_seconds,0) ELSE 0 END))
+			FROM removed WHERE r.uid=$1 AND r.request_key='monthly:'||(removed.metadata->>'free_period')
+			AND NOT removed.metadata ? 'free_settled'`
 
 // A conversation purge owns the last chance to count a pending file. DELETE
 // and the publisher's conditional UPDATE serialize on the same chunk.
 const countRemovedSQL = `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
  SELECT $1,k||(metadata->>'free_period'),metadata->>'free_period','none',speech_seconds
  FROM removed CROSS JOIN unnest(ARRAY['speech:','metered:','fresh:']) AS k
- WHERE NOT waived AND state='complete' AND metadata ? 'speech_due' AND metadata ? 'free_period'
+ WHERE state='complete' AND metadata ? 'speech_due' AND metadata ? 'free_period'
  AND (k<>'fresh:' OR metadata->'fresh'='true'::jsonb)
  ON CONFLICT(uid,request_key) DO UPDATE SET seconds=session_audio_reservations.seconds+excluded.seconds`
 
-func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remove func(context.Context, string, string) error) (bool, error) {
+func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, work *slice) (bool, error) {
+	remove := work.remove
 	if conversation == "" {
 		err := remove(ctx, uid, "")
 		return err == nil, err
@@ -424,17 +424,22 @@ func purgeObjects(ctx context.Context, tx pgx.Tx, uid, conversation string, remo
 		// replay evidence for each additional key as its last mapping goes
 		// away. Finished, rangeless fences never dispatch a conversation purge.
 		k := session.IdempotencyKey(key)
-		if _, err := tx.Exec(ctx, `WITH removed AS (
-			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind,state,speech_seconds,metadata,
-			COALESCE(state='complete' AND metadata ? 'speech_due' AND settled_at<=statement_timestamp()-interval '24 hours',false) AS waived,
-			CASE WHEN jsonb_typeof(metadata->'free_reserved')='number' THEN GREATEST(0,LEAST((metadata->>'free_reserved')::numeric,7200))::float8 ELSE 0 END AS reserved
-			), returned AS (`+returnReservedSQL+`), counted AS (`+countRemovedSQL+`)
+		var files int
+		var seconds float64
+		if err := tx.QueryRow(ctx, `WITH removed AS (
+			DELETE FROM session_chunks WHERE uid=$1 AND chunk_key=$2 RETURNING session_id,kind,state,
+            GREATEST(0,LEAST(COALESCE(speech_seconds,0),capture_end_s-capture_start_s)) AS speech_seconds,metadata
+			), returned AS (`+returnReservedSQL+`), counted AS (`+countRemovedSQL+` RETURNING request_key), fenced AS (
 			INSERT INTO session_privacy_purges(uid,conversation_id,fenced_at,finished_at)
 			SELECT $1,$3,clock_timestamp(),clock_timestamp() FROM removed
 			WHERE kind='external_upload' AND session_id=$4 AND session_id<>$5
-			ON CONFLICT DO NOTHING`, uid, key, k.ReplayFence(), conversation, k.SessionID()); err != nil {
+			ON CONFLICT DO NOTHING)
+            SELECT count(*),COALESCE(sum(speech_seconds),0) FROM removed
+            WHERE EXISTS(SELECT FROM counted WHERE request_key LIKE 'speech:%')`, uid, key, k.ReplayFence(), conversation, k.SessionID()).Scan(&files, &seconds); err != nil {
 			return false, err
 		}
+		work.countedFiles += files
+		work.countedSeconds += seconds
 	}
 	return len(keys) < pageSize, nil
 }
