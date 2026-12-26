@@ -25,20 +25,8 @@ LEASE = 120.0
 
 
 @pytest.fixture
-def ob(outbox_backend, request):  # noqa: F811
+def ob(outbox_backend):  # noqa: F811
     outbox_backend.store_harness.seed_user('o')
-    if outbox_backend.name == 'emulator' and request.node.originalname in {
-        'test_pl002_live_lease_prefix_cannot_hide_runnable_work',
-        'test_pl002_retired_privacy_prefix_cannot_consume_the_claim_budget',
-        'test_pl003_explicit_backlog_budget_is_not_silently_capped_at_100',
-    }:
-        request.node.add_marker(
-            pytest.mark.xfail(
-                reason='https://github.com/BasedHardware/omi/issues/23558 — Firestore pull discovery/budget defect',
-                strict=True,
-                raises=AssertionError,
-            )
-        )
     return outbox_backend
 
 
