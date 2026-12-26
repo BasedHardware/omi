@@ -1,11 +1,16 @@
 """The builder makes no conversation from a recording its owner deleted, even while the recording's row is stored."""
 
 from copy import deepcopy
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+from google.api_core.exceptions import InvalidArgument
 
 from database import conversations_v3 as store
 from utils.conversations.v3 import Conflict, metrics, policy, service
+from utils.observability import queue_flow_transaction
 from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fixtures
     AT,
     R,
@@ -13,9 +18,9 @@ from tests.unit.test_conversations_v3_transactions import (  # noqa: F401 -- fix
     strict,
 )
 
-CARD = R[:-1] + ('c',)
+CARD, NEW, OTHER = (R[:-1] + (cid,) for cid in ('c', 'n', 'other'))
 MARKER = ('users', 'synthetic', 'deleted_conversations', 'r')
-RECORDING = {'recording': True, 'v3_pending': True}
+RECORDING = {'recording': True, 'v3_pending': True, 'started_at': AT}
 
 
 def card(**fields):
@@ -31,18 +36,31 @@ def card(**fields):
     }
 
 
-def commit(strict, *rows, existing=None, key='builder'):
-    token = store.leases.acquire('synthetic', key, firestore_client=strict)
-    source = {'id': 'r', **strict.rows[R], '_v3_revision': 1}
+def commit(strict, *rows, key='builder', token=None):
+    """A pass that loaded every stored recording and conversation."""
+    token = token or store.leases.acquire('synthetic', key, firestore_client=strict)
+    stored = {
+        ref[-1]: {'id': ref[-1], **row, '_v3_revision': 1} for ref, row in strict.rows.items() if ref[:-1] == R[:-1]
+    }
+    recordings = {cid: row for cid, row in stored.items() if row.get('recording')}
+    cards = {cid: row for cid, row in stored.items() if not row.get('recording')}
     return store.commit_projection(
-        'synthetic', token, {'r': source}, existing or {}, list(rows), [], key=key, firestore_client=strict
+        'synthetic', token, recordings, cards, list(rows), [], key=key, firestore_client=strict
     )
 
 
+@pytest.fixture
+def deleted(strict):
+    strict.rows[R] = dict(RECORDING)
+    strict.rows[MARKER] = {'client_session_id': 's'}
+    return strict
+
+
+@pytest.mark.parametrize('key', ['builder', 'backfill-builder'])
 @pytest.mark.parametrize('written_rows_only', [False, True])
 @pytest.mark.parametrize('batch_reads', ['on', 'off'])
 def test_a_deleted_recording_makes_no_conversation_and_leaves_the_queue(
-    strict, monkeypatch, batch_reads, written_rows_only
+    strict, monkeypatch, batch_reads, written_rows_only, key
 ):
     monkeypatch.setenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', batch_reads)
     monkeypatch.setattr(store, 'experiment', lambda flag, uid: written_rows_only)
@@ -51,7 +69,7 @@ def test_a_deleted_recording_makes_no_conversation_and_leaves_the_queue(
     counted = metrics.SET_ASIDE.labels('source_deleted', 'set_aside')._value
     before = counted.get()
     with pytest.raises(Conflict, match='^source_changed$') as raced:
-        commit(strict, card())
+        commit(strict, card(), key=key)
     assert counted.get() == before + 1
     assert str(raced.value) in service.RACES  # The next pass runs soon, for the owner's other recordings.
     assert CARD not in strict.rows
@@ -72,19 +90,94 @@ def test_a_recording_that_a_merge_absorbed_is_not_a_deleted_one(strict):
 def test_a_deleted_recording_joins_no_conversation_that_is_there_already(strict):
     strict.rows[R] = dict(RECORDING)
     strict.rows[MARKER] = {'client_session_id': 's'}
-    strict.rows[CARD] = stored = card(v3_recording_ids=['older'])
-    before = deepcopy(stored)
+    strict.rows[CARD] = card(v3_recording_ids=['older'])
+    before = deepcopy(strict.rows[CARD])
     with pytest.raises(Conflict, match='^source_changed$'):
-        commit(strict, card(v3_recording_ids=['older', 'r']), existing={'c': {**stored, '_v3_revision': 1}})
+        commit(strict, card(v3_recording_ids=['older', 'r']))
     assert strict.rows[CARD] == before and strict.rows[R][policy.OWNER_DELETED] is True
 
 
 def test_a_conversation_that_has_the_recording_already_goes_on(strict):
     strict.rows[R] = dict(RECORDING)
     strict.rows[MARKER] = {'client_session_id': 's'}
-    strict.rows[CARD] = stored = card()
-    commit(strict, card(), existing={'c': {**stored, '_v3_revision': 1}})
+    strict.rows[CARD] = card()
+    commit(strict, card())
     assert policy.OWNER_DELETED not in strict.rows[R]
+
+
+@pytest.mark.parametrize('older', [card(), card(deleted=True)])
+def test_a_deleted_recording_makes_no_second_conversation(deleted, older):
+    """Whether its first one is still there or went too."""
+    deleted.rows[CARD] = dict(older)
+    with pytest.raises(Conflict, match='^source_changed$'):
+        commit(deleted, *([] if older.get('deleted') else [card()]), card(id='n'))
+    assert NEW not in deleted.rows and deleted.rows[R][policy.OWNER_DELETED] is True
+
+
+def test_a_conversation_that_replaces_the_one_with_the_recording_goes_on(deleted):
+    deleted.rows[CARD] = card()
+    commit(deleted, card(deleted=True), card(id='n'))
+    assert NEW in deleted.rows and policy.OWNER_DELETED not in deleted.rows[R]
+
+
+def test_a_conversation_that_goes_needs_no_marker(deleted):
+    deleted.rows[CARD] = card(v3_recording_ids=['older'])
+    commit(deleted, card(deleted=True))
+    assert policy.OWNER_DELETED not in deleted.rows[R]
+
+
+def test_the_next_pass_places_the_other_recording(deleted):
+    deleted.rows[OTHER] = dict(RECORDING)
+    token = store.leases.acquire('synthetic', 'builder', firestore_client=deleted)
+
+    def attempt():
+        going = [ref[-1] for ref in (R, OTHER) if policy.builder_eligible(deleted.rows[ref])]
+        commit(deleted, card(v3_recording_ids=going), token=token)
+
+    with pytest.raises(Conflict, match='^source_changed$'):
+        attempt()
+    attempt()
+    assert deleted.rows[CARD]['v3_recording_ids'] == ['other'] and deleted.rows[OTHER]['v3_pending'] is False
+
+
+def test_all_deleted_recordings_leave_at_once_and_the_queue_counts_them(deleted, monkeypatch):
+    counted = Mock()
+    monkeypatch.setattr(queue_flow_transaction, 'record_queue_rows', counted)
+    deleted.rows[OTHER] = dict(RECORDING)
+    deleted.rows[MARKER[:-1] + ('other',)] = {'client_session_id': 's'}
+    with pytest.raises(Conflict) as raced:
+        commit(deleted, card(v3_recording_ids=['r', 'other']))
+    assert raced.value.deleted_sources == ('other', 'r')
+    assert all(deleted.rows[ref][policy.OWNER_DELETED] for ref in (R, OTHER))
+    assert [call.args for call in counted.call_args_list].count(('conversations_v3', 'done', 1)) == 2
+
+
+def test_a_recording_that_cannot_be_set_aside_still_only_races(deleted, monkeypatch):
+    full = Mock(side_effect=InvalidArgument('exceeds the maximum allowed size'))
+    monkeypatch.setattr(store, 'stage_conversation_flow', full)
+    with pytest.raises(Conflict, match='^source_changed$'):
+        commit(deleted, card())
+    assert full.called and policy.OWNER_DELETED not in deleted.rows[R]
+
+
+def test_a_deleted_recording_holds_no_earlier_one_open():
+    raw = dict(
+        recording=True,
+        started_at=AT,
+        created_at=AT,
+        client_device_id='d',
+        status='in_progress',
+        record_lane_owner=store.LIVE_BATCH_OWNER,
+    )
+
+    def held(**fields):
+        source = {'id': 'before', 'client_device_id': 'd'}
+        doc = SimpleNamespace(id='r', to_dict=lambda: {**raw, **fields})
+        store._hold_on_first(source, [doc], 'd', AT + timedelta(seconds=5), lambda *_: False)
+        return store.SUCCESSOR_HOLD in source
+
+    assert held() and not held(**{policy.OWNER_DELETED: True})
+    assert policy.OWNER_DELETED in store.SUCCESSOR_FIELDS
 
 
 def test_late_words_of_a_deleted_recording_leave_the_queue_again(strict):
@@ -96,5 +189,6 @@ def test_late_words_of_a_deleted_recording_leave_the_queue_again(strict):
 
 def test_a_marker_taken_back_before_the_recording_is_set_aside_changes_nothing(strict):
     strict.rows[R] = dict(RECORDING)
+    strict.rows[MARKER[:-1] + ('gone',)] = {'client_session_id': 's'}  # Its row went in between.
     store._set_aside_deleted(strict, 'synthetic', ['r', 'gone'])
-    assert strict.rows[R] == RECORDING
+    assert strict.rows[R] == RECORDING and R[:-1] + ('gone',) not in strict.rows

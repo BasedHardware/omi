@@ -38,7 +38,7 @@ class Conflict(RuntimeError):
     pulled: tuple[str, ...] = ()
     # The recordings that feed the new windows a target_deleted commit planned under deleted ids.
     feeders: tuple[str, ...] = ()
-    # The recordings behind a source_changed commit that their owner deleted. The commit's caller sets them aside.
+    # The recordings behind a source_changed commit that their owner deleted. The commit has set them aside.
     deleted_sources: tuple[str, ...] = ()
     # What the park log may say about the conflict (#27655): kinds and counts, never ids or content.
     detail: str = ''

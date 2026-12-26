@@ -579,7 +579,8 @@ list also takes a pending recording whose own closure keeps tripping a closure b
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
   (a stored row, a patched neighbour, or a window fed by more than one recording).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
-  `unproven` or `pulled_back`, one count per park) and
+  `unproven` or `pulled_back`, one count per park; `reason="source_deleted"` is not a park and counts each
+  recording its owner deleted while a pass was placing it) and
   `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. `set_aside` without a
   `pulled_back` soon after is a release that held. An owner still parked on a budget whose
   `v3_blocked_head` does not advance holds an open window or an unlocked row, or is on the allowlist. One

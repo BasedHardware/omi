@@ -1946,6 +1946,7 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
                 doc.id != latest['id']
                 and raw.get('recording') is True
                 and not raw.get('deleted')
+                and not raw.get(policy.OWNER_DELETED)
                 and not (bounded_pending_enabled() and raw.get('discarded'))
                 and not raw.get('sync_merged_into')
                 and raw.get('data_protection_level') != 'private'
@@ -1997,6 +1998,7 @@ def _hold_on_first(source, docs, device, now, landed):
             or raw.get('recording') is not True
             or not raw.get('started_at')
             or raw.get('deleted')
+            or raw.get(policy.OWNER_DELETED)
             or raw.get('sync_merged_into')
             or raw.get('data_protection_level') == 'private'
             or raw.get('client_device_id') != device
@@ -2098,6 +2100,7 @@ SUCCESSOR_FIELDS = [
     'status',
     'recording',
     'deleted',
+    policy.OWNER_DELETED,
     'discarded',
     'sync_merged_into',
     'data_protection_level',
@@ -2364,11 +2367,14 @@ def _by_its_owner(marker):
 
 
 def _set_aside_deleted(client, uid, ids):
-    """Take recordings their owner deleted out of the builder's work. Their rows stay for the deletion to remove."""
+    """Take recordings their owner deleted out of the builder's work. Their rows stay for the deletion to remove.
+
+    Never raises: the next pass meets a recording that is left here again.
+    """
     user = client.collection('users').document(uid)
     recording = user_conversations(client, uid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def mark(tx, rid):
         marker = user.collection('deleted_conversations').document(rid).get(transaction=tx)
         snapshot = recording.document(rid).get(transaction=tx)
@@ -2380,7 +2386,12 @@ def _set_aside_deleted(client, uid, ids):
         tx.update(recording.document(rid), patch)
         return True
 
-    marked = sum(mark(client.transaction(), rid) for rid in ids)
+    marked = 0
+    for rid in ids:
+        try:
+            marked += run_preloaded_transaction_with_contention_retry(client, mark, rid)
+        except Exception as error:
+            logger.warning('event=v3_owner_deleted outcome=left error=%s', type(error).__name__)
     metrics.safe_metric(lambda: metrics.SET_ASIDE.labels('source_deleted', 'set_aside').inc(marked))
 
 
@@ -2521,6 +2532,21 @@ def commit_projection(
             for claim in recordings[rid].get('claims') or []
         }
     retired = {cid for cid, patch in retire.items() if patch.get('sync_merged_into')}
+
+    def had(cid):
+        card = existing.get(cid) or {}
+        return set[str]() if card.get('deleted') else set(card.get('v3_recording_ids') or ())
+
+    replaced = (*(remove or ()), *retire, *all_absorbed, *(row['id'] for row in rows if row.get('deleted')))
+    carried = set[str]().union(*map(had, replaced))
+
+    def joining(batch_rows):
+        """The recordings whose words a conversation takes in that had none of them, and replaces none that had."""
+        taken = [
+            set(row.get('v3_recording_ids') or ()) - had(row['id']) for row in batch_rows if not row.get('deleted')
+        ]
+        return sorted((set[str]().union(*taken) - carried) & recordings.keys())
+
     failure_transitions = {
         r['id']: r.get('v3_process_failed') and not (existing.get(r['id']) or {}).get('v3_process_failed') for r in rows
     }
@@ -2711,16 +2737,7 @@ def commit_projection(
             conflict = Conflict('target_exists')
             conflict.detail = _existing_targets(taken, batch_rows, recordings)
             raise conflict
-        # Only words no conversation has yet: one that has them already is its owner's to delete.
-        told = {rid for card in existing.values() for rid in card.get('v3_recording_ids') or ()}
-        joining = {
-            rid
-            for row in batch_rows
-            if key == 'builder' and not row.get('deleted')
-            for rid in row.get('v3_recording_ids') or ()
-        }
-        sources = sorted((joining - told) & recordings.keys())
-        markers = _projection_snapshots(client, tombstones, tx, sources, batch_reads=batch_reads)
+        markers = _projection_snapshots(client, tombstones, tx, joining(batch_rows), batch_reads=batch_reads)
         deleted_sources = tuple(rid for rid, marker in markers if _by_its_owner(marker))
         if deleted_sources:
             conflict = Conflict('source_changed')
@@ -3144,7 +3161,7 @@ def commit_projection(
                 # (database/conversations_v3_commit_cost.py). The transaction and its retries are unchanged.
                 result = commit_cost.run(
                     execute,
-                    reads_per_attempt=2 + len(recordings) + len(existing) + len(batch_rows),
+                    reads_per_attempt=2 + len(recordings) + len(existing) + len(batch_rows) + len(joining(batch_rows)),
                     attempts=lambda: watch.attempt,
                 )
             else:
@@ -3391,7 +3408,7 @@ def load_derive(uid, *, since, until, run_id, rederive=False, firestore_client=N
     recordings, existing = {}, {}
     for snapshot in snapshots:
         raw = snapshot.to_dict() or {}
-        if raw.get('deleted'):
+        if raw.get('deleted') or raw.get(policy.OWNER_DELETED):
             continue
         if backfill_legacy_source(raw) and not rederive:
             row = recording_input(uid, snapshot)

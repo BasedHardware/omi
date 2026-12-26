@@ -310,7 +310,7 @@ def created_eligible(row):
     )
 
 
-# Its owner deleted this recording, but the row is still stored. No new conversation is made from it.
+# Its owner deleted this recording, but the row is still stored. No new conversation takes its words in.
 OWNER_DELETED = 'v3_owner_deleted'
 
 
