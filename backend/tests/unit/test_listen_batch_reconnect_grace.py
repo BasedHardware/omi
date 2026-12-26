@@ -633,13 +633,8 @@ async def test_controller_claim_rejects_competing_socket(batch, caplog):
     assert batch.rows[ROW][config.FIELD]['token'] == 'a'
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('close_code', [1000, 1001, 1006, 1011])
-@pytest.mark.parametrize(
-    'reason,enabled,finalizes', [(None, True, False), ('user_stop', True, True), (None, False, True)]
-)
-async def test_real_teardown_routes_close_stop_and_kill(batch, monkeypatch, close_code, reason, enabled, finalizes):
-    assert claim(batch, 'a') == 'claimed'
+def runtime_at_teardown(batch, *, close_code, reason, fence=lambda: False):
+    """A real runtime about to end socket 'a' of the recording; ``fence`` answers its account check."""
     runtime = object.__new__(ListenSessionRuntime)
     runtime.request = ListenRequest(
         websocket=SimpleNamespace(client_state=WebSocketState.DISCONNECTED), uid='synthetic'
@@ -678,7 +673,7 @@ async def test_real_teardown_routes_close_stop_and_kill(batch, monkeypatch, clos
     async def persist(fn, *args, **kwargs):
         name = getattr(fn, '__name__', '')
         if name == '_account_deletion_blocks_owner_persistence':
-            return False
+            return fence()
         if name == 'get_conversation':
             return deepcopy(batch.rows[ROW])
         if name == 'update_conversation':
@@ -691,8 +686,19 @@ async def test_real_teardown_routes_close_stop_and_kill(batch, monkeypatch, clos
     runtime.persistence = SimpleNamespace(call=persist)
     runtime.conversations = LiveConversationController(runtime, clock=lambda: NOW)
     runtime.conversations._batch_producer_tokens['old'] = 'a'
-    process = AsyncMock(return_value=True)
-    runtime.conversations.process_conversation = process
+    runtime.conversations.process_conversation = AsyncMock(return_value=True)
+    return runtime
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('close_code', [1000, 1001, 1006, 1011])
+@pytest.mark.parametrize(
+    'reason,enabled,finalizes', [(None, True, False), ('user_stop', True, True), (None, False, True)]
+)
+async def test_real_teardown_routes_close_stop_and_kill(batch, monkeypatch, close_code, reason, enabled, finalizes):
+    assert claim(batch, 'a') == 'claimed'
+    runtime = runtime_at_teardown(batch, close_code=close_code, reason=reason)
+    process = runtime.conversations.process_conversation
     monkeypatch.setenv('LISTEN_BATCH_RECONNECT_ENABLED', str(enabled).lower())
     await runtime._teardown_components()
     assert process.await_count == int(finalizes)

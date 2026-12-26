@@ -239,15 +239,21 @@ class Relay:
 
 @pytest.mark.parametrize('timeline', [True, False])
 @pytest.mark.parametrize('page_report_expired', [True, False])
-@pytest.mark.parametrize('code, recording_goes_on', [(4005, False), (1013, True)])
+@pytest.mark.parametrize(
+    'code, storage, recording_goes_on', [(4005, True, False), (1013, True, True), (1013, False, True)]
+)
 async def test_a_refused_account_passes_nothing_on_while_the_phone_has_not_closed_yet(
-    monkeypatch, timeline, page_report_expired, code, recording_goes_on
+    monkeypatch, timeline, page_report_expired, code, storage, recording_goes_on
 ):
-    """1013: the check is unavailable. That is no refusal, and the sound that still arrives is kept."""
+    """1013: the check is unavailable. That is no refusal, and the sound that still arrives is kept.
+
+    Pusher gets it only if it stores nothing: it would not notice that storage was switched off since."""
     session = Session(monkeypatch)
+    session.host.private_cloud_sync_enabled = storage
     relay = Relay(session)
     request, recheck = session.host.request, asyncio.Event()
     request.owner_persistence_blocked, request.owner_access_refused = asyncio.Event(), asyncio.Event()
+    request.owner_check_unavailable = asyncio.Event()
     session.receiver.capture_timeline_v2 = session.receiver.capture_timeline_spans = False
     closing, phone_answers = asyncio.Event(), asyncio.Event()
     if not timeline:
@@ -281,7 +287,7 @@ async def test_a_refused_account_passes_nothing_on_while_the_phone_has_not_close
     assert session.host.state.close_code == code
     kept = [FIRST] + [SECOND] * 20
     assert session.archived == (kept if recording_goes_on else [FIRST])
-    assert await relay.pcm() == (b''.join(kept) if recording_goes_on else b'')
+    assert await relay.pcm() == (b''.join(kept) if recording_goes_on and not storage else b'')
     session.successor.send.assert_not_called()
     await session.finish()
 

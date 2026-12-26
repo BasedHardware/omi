@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "FC-own-close-drops-received-sound",
+  "family": "destroy-after-quiescence",
+  "violated_contract": "When the server ends a recording connection for a reason that does not refuse the account, sound it has already received must still be stored if its owner still allows that, and the recording must still get its last usage, its Finish and its release. The web server hands out nothing from its queue once its own close is done, so frames that wait behind a slow one are lost, and cancelling the session loses the frame that is waiting too.",
+  "canonical_prevention": "Take what has arrived off the socket before the close is sent, let the receive loop read it up to the disconnect, and end the session as after an ordinary hang-up, with a time limit after which it is cancelled. Read the storage setting again before each late write; an unreadable setting keeps the sound waiting. Ask the account check again before the final writes, and let only a positive answer lift the block. Keep a refusal apart: it ends at once. Test with a server double that hands out nothing after its close and refuses two reads at once, also for a phone that has already gone.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_listen_unavailable_read_out.py",
+    "backend/tests/unit/test_listen_unavailable_consent.py",
+    "backend/tests/unit/test_listen_unavailable_finish.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/ws_drain.py",
+    "backend/routers/transcribe.py",
+    "backend/routers/listen/runtime.py",
+    "backend/utils/other/live_audio_archive.py"
+  ],
+  "status": "open"
+}

@@ -292,6 +292,19 @@ def _get_lc3() -> Any:
     return lc3
 
 
+def _archive_only(host: Any) -> bool:
+    """Sound that is finished after the account check could not be read goes to the archive, not to pusher.
+
+    The owner may have switched storage off since. The archive reads the setting again before each write; pusher reads
+    it once, when it starts, and stores what it gets."""
+    unavailable = getattr(host.request, 'owner_check_unavailable', None)
+    return (
+        unavailable is not None
+        and unavailable.is_set() is True
+        and getattr(host, 'private_cloud_sync_enabled', False) is True
+    )
+
+
 def _strip_capture_word_ranges(segments: List[Dict[str, Any]]) -> None:
     for segment in segments:
         segment.pop(CAPTURE_WORD_RANGES_KEY, None)
@@ -2450,7 +2463,7 @@ class ListenReceiver(ReplayFilterMixin):
         # without a consumer nothing ever drains these per-channel buffers. Appending regardless (the
         # old behavior) left them growing for the whole session (~64 KB/s for stereo) until the
         # worker ran out of memory, taking every co-located live session down with it.
-        if self.host.audio_bytes_send is not None and not _owner_refused(request):
+        if self.host.audio_bytes_send is not None and not _owner_refused(request) and not _archive_only(self.host):
             self.channel_mix_buffers[channel_index].extend(pcm)
             decision = decide_multi_channel_mix(
                 self.channel_mix_buffers, audio_bytes_enabled=self.host.audio_bytes_send is not None
@@ -3016,7 +3029,7 @@ class ListenReceiver(ReplayFilterMixin):
                                 if _owner_refused(request):
                                     break  # Refused while this frame waited: it is not passed on either.
                                 operation = ReceiveOperation.PUSHER
-                                if self.host.audio_bytes_send is not None:
+                                if self.host.audio_bytes_send is not None and not _archive_only(self.host):
                                     if self.capture_timeline_v2 or self.capture_timeline_spans:
                                         self.host.audio_bytes_send(
                                             decoded,
@@ -3063,7 +3076,7 @@ class ListenReceiver(ReplayFilterMixin):
                             if _owner_refused(request):
                                 break
                             operation = ReceiveOperation.PUSHER
-                            if self.host.audio_bytes_send is not None:
+                            if self.host.audio_bytes_send is not None and not _archive_only(self.host):
                                 self.host.audio_bytes_send(
                                     decoded,
                                     now,
@@ -3297,7 +3310,7 @@ class ListenReceiver(ReplayFilterMixin):
         ):
             return
         mixed = mix_n_channel_buffers(self.channel_mix_buffers)
-        if mixed and self.host.audio_bytes_send is not None:
+        if mixed and self.host.audio_bytes_send is not None and not _archive_only(self.host):
             self.host.audio_bytes_send(mixed, time.time())
         for buffer in self.channel_mix_buffers:
             buffer.clear()

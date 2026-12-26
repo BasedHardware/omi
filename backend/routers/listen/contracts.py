@@ -105,6 +105,9 @@ class ListenRequest:
     # The account check refused this owner, so no more sound may be taken from the phone. Narrower than
     # owner_persistence_blocked, which is also set while the check itself is unavailable: that recording goes on.
     owner_access_refused: asyncio.Event = field(default_factory=asyncio.Event)
+    # The account check could not be read, so nobody refused this owner. Teardown may ask again before it gives up on
+    # the recording, and sound is stored only after the storage setting has been read again.
+    owner_check_unavailable: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 @dataclass

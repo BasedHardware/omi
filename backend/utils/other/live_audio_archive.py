@@ -15,7 +15,7 @@ from config.audio_archive import admitted
 from config.audio_outbox import enabled as audio_outbox_enabled
 from config.audio_custody import framed_pack
 from config.batch_pipeline_projection_rebuild import enabled as projection_debt_enabled
-from database import conversation_merge_jobs, listen_audio_writers, record_projection_rebuild
+from database import conversation_merge_jobs, listen_audio_writers, record_projection_rebuild, users as users_db
 from utils.other.live_privacy_socket import SocketLease
 from utils.other.audio_frame_table import FRAME_SCHEMA, monotonic_frame_start
 from database.server_batch_audio import note_server_batch_audio, note_server_batch_audio_received
@@ -956,11 +956,31 @@ class LiveAudioArchive:
         )
         return raw, metadata
 
+    async def _storage_allowed(self) -> bool:
+        """Read the storage setting again once the account check could not be read; until then the session's own holds.
+
+        From then on the session only finishes sound it had already received, and its owner may have changed the
+        setting since. A read that fails raises, so the pack waits: it is neither stored nor given up.
+        """
+        unavailable = getattr(self.host.request, 'owner_check_unavailable', None)
+        if unavailable is None or unavailable.is_set() is not True:
+            return True
+        uid = self.host.request.uid
+        return await run_blocking(db_executor, users_db.get_user_private_cloud_sync_enabled, uid) is True
+
     async def _write(self, pack: CapturePack, channel: int):
         request = self.host.request
         raw, metadata = await self._payload(pack, channel)
         if self.hold and id(pack) not in self.uncommitted:
             return  # Given up while encoding: its frames are accounted as discarded.
+        if not await self._storage_allowed():
+            if id(pack) not in self._committed:
+                self.audio.discard(sum(frame['samples'] for frame in self.frames.get(id(pack), ())), 'consent_off')
+            if pack.conversation_id:
+                # Coverage of sound that was not stored must not be reported as saved.
+                self._deleted.add(pack.conversation_id)
+                self.pending_acks.pop(pack.conversation_id, None)
+            return
         # Unknown linkage is explicit rather than inventing a conversation.
         # These packs remain training captures, but cannot qualify playback.
         owner = pack.conversation_id or 'unlinked'

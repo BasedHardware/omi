@@ -29,15 +29,28 @@ from utils.client_device import (
 )
 from utils.other import endpoints as auth
 from utils.executors import db_executor, run_blocking
+from utils.ws_drain import listen_read_out
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _ACCOUNT_DELETION_RECHECK_SECONDS = 30
+_READ_OUT_SECONDS = 5
 
 
 async def _wait_for_account_deletion_recheck() -> None:
     await asyncio.sleep(_ACCOUNT_DELETION_RECHECK_SECONDS)
+
+
+async def _close_after_check(request: ListenRequest, code: int, reason: str | None) -> None:
+    read_out = listen_read_out(request.websocket)
+    try:
+        if code == 1013 and read_out is not None:
+            await read_out.close(reason or '')
+        else:
+            await request.websocket.close(code=code, reason=reason)
+    except Exception:
+        pass
 
 
 async def _watch_account_deletion(request: ListenRequest) -> None:
@@ -49,19 +62,16 @@ async def _watch_account_deletion(request: ListenRequest) -> None:
         except WebSocketException as error:
             if error.code != 1013:  # 1013: the check is unavailable, which is no refusal.
                 request.owner_access_refused.set()
+            else:
+                request.owner_check_unavailable.set()
             request.owner_persistence_blocked.set()
-            try:
-                await request.websocket.close(code=error.code, reason=error.reason)
-            except Exception:
-                pass
+            await _close_after_check(request, error.code, error.reason)
             return
         except Exception:
+            request.owner_check_unavailable.set()
             request.owner_persistence_blocked.set()
             logger.error('listen deletion fence unavailable uid=%s', request.uid, exc_info=True)
-            try:
-                await request.websocket.close(code=1013, reason='Account deletion state unavailable; retry later')
-            except Exception:
-                pass
+            await _close_after_check(request, 1013, 'Account deletion state unavailable; retry later')
             return
 
 
@@ -73,6 +83,11 @@ async def _run_listen_session_with_deletion_fence(request: ListenRequest) -> Non
         name=f'listen:{request.uid}:deletion-fence',
     )
     done, pending = await asyncio.wait((session, deletion_watcher), return_when=asyncio.FIRST_COMPLETED)
+    read_out = listen_read_out(request.websocket)
+    if session in pending and read_out is not None and read_out.started:
+        # The account was not refused: store what the phone had sent, then end like an ordinary hang-up.
+        if await read_out.wait(session, timeout=_READ_OUT_SECONDS):
+            await asyncio.gather(session, return_exceptions=True)
     for task in pending:
         task.cancel()
     await asyncio.gather(*pending, return_exceptions=True)

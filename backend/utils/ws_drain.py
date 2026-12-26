@@ -31,7 +31,7 @@ from typing import Awaitable, Callable
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from utils.async_tasks import create_named_task
+from utils.async_tasks import create_named_task, wait_for_event
 from utils.executors import start_background_task
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,13 @@ CLOSE_TIMEOUT_SECONDS = 10.0
 TERM_JITTER_SECONDS = 5.0
 # A flag socket closes at its next frame; backend-listen heartbeats every 20 s.
 ACK_TIMEOUT_SECONDS = 25.0
+UNAVAILABLE_CLOSE_CODE = 1013  # try again later
+# One session holds at most this much unread sound itself; the rest stays in the web server's own queue.
+UNREAD_MESSAGES = 1024
+UNREAD_BYTES = 1024 * 1024
+# Before the close: read until nothing new has come for a moment, but never longer than a second.
+CAUGHT_UP_SECONDS = 0.05
+CATCH_UP_SECONDS = 1.0
 DRAIN_CLOSE_CODE = 1012  # service restart: uvicorn's own SIGTERM close, reconnected by both peers
 
 LISTEN_DRAIN_JITTER_ENV = 'LISTEN_DRAIN_JITTER_SECONDS'
@@ -246,6 +253,99 @@ def listen_restart_started(websocket: object) -> bool:
     return isinstance(scope, dict) and scope.get('state', {}).get('listen_restart_started') is True
 
 
+def _size(message: Message) -> int:
+    return len(message.get('bytes') or message.get('text') or '')
+
+
+class ReadOut:
+    """Closes a listen socket as unavailable (1013) without losing sound the server has already received.
+
+    The web server hands out nothing more once its close is done, so frames still in its queue would be lost while
+    the receive loop is busy with an earlier one. This takes every message off the socket, first what is already there
+    and only then sends the close: to a phone that has gone, that close is done at once. The receive loop reads the
+    messages here, up to the phone's disconnect.
+    """
+
+    def __init__(self, receive: Receive, close: Callable[[str], Awaitable[None]]):
+        self._receive = receive
+        self._close = close
+        self._loop_reads = asyncio.Lock()
+        self._unread: asyncio.Queue[Message] | None = None
+        self._unread_bytes = 0
+        self._arrived, self._read = asyncio.Event(), asyncio.Event()
+        self._collector: asyncio.Task[None] | None = None
+        self._finished = asyncio.Event()
+
+    @property
+    def started(self) -> bool:
+        return self._unread is not None
+
+    async def next(self) -> Message:
+        if self._unread is None:
+            async with self._loop_reads:
+                message = await self._receive()
+        else:
+            message = await self._unread.get()
+            self._unread_bytes -= _size(message)
+            self._read.set()
+        if message['type'] == 'websocket.disconnect':
+            self._finished.set()
+        return message
+
+    async def close(self, reason: str) -> None:
+        if self._unread is None:
+            self._unread = asyncio.Queue()
+            self._collector = create_named_task(self._collect(self._unread), name='listen:read_out')
+            await self._catch_up(self._collector)
+        await self._close(reason)
+
+    def _full(self, unread: asyncio.Queue[Message]) -> bool:
+        return unread.qsize() >= UNREAD_MESSAGES or self._unread_bytes >= UNREAD_BYTES
+
+    async def _catch_up(self, collector: asyncio.Task[None]) -> None:
+        loop = asyncio.get_running_loop()
+        ends = loop.time() + CATCH_UP_SECONDS
+        while not collector.done() and (left := ends - loop.time()) > 0:
+            self._arrived.clear()
+            if not await wait_for_event(self._arrived, min(left, CAUGHT_UP_SECONDS)):
+                if self._unread is None or not self._full(self._unread):
+                    return
+
+    async def _collect(self, unread: asyncio.Queue[Message]) -> None:
+        async with self._loop_reads:  # A read the loop has already begun ends first.
+            while True:
+                try:
+                    message = await self._receive()
+                except Exception:
+                    message = {'type': 'websocket.disconnect', 'code': 1006}
+                while self._full(unread):
+                    self._read.clear()
+                    await self._read.wait()
+                self._unread_bytes += _size(message)
+                unread.put_nowait(message)
+                self._arrived.set()
+                if message['type'] == 'websocket.disconnect':
+                    return
+
+    async def wait(self, session: asyncio.Task[None], *, timeout: float) -> bool:
+        """True once the receive loop has read everything, so the session ends as after a hang-up."""
+        finished = asyncio.ensure_future(self._finished.wait())
+        try:
+            await asyncio.wait({session, finished}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            finished.cancel()
+        return self._finished.is_set()
+
+    def stop(self) -> None:
+        if self._collector is not None:
+            self._collector.cancel()
+
+
+def listen_read_out(websocket: object) -> ReadOut | None:
+    scope: Scope | None = getattr(websocket, 'scope', None)
+    return scope.get('state', {}).get('listen_read_out') if isinstance(scope, dict) else None
+
+
 class ListenDrainMiddleware:
     """Serialize the restart with session writes, from accept through teardown."""
 
@@ -268,6 +368,8 @@ class ListenDrainMiddleware:
             nonlocal closed, key
             async with writer:
                 if closed:
+                    if read_out.started:
+                        return  # The phone is gone. Raising would end the session before it has read everything.
                     if message['type'] == 'websocket.close':
                         return
                     raise OSError('listen socket closed')
@@ -276,7 +378,11 @@ class ListenDrainMiddleware:
                     if message.get('code') == DRAIN_CLOSE_CODE:
                         # Only this socket has stopped serving. The peer echo can take seconds.
                         scope.setdefault('state', {})['listen_restart_started'] = True
-                await send(message)
+                try:
+                    await send(message)
+                except OSError:
+                    if not read_out.started:
+                        raise
                 if message['type'] == 'websocket.accept':
                     key = LISTEN_DRAIN.register(restart)
             if message['type'] == 'websocket.accept' and LISTEN_DRAIN.closing:
@@ -284,8 +390,14 @@ class ListenDrainMiddleware:
                 # before yielding to TERM and use the same close deadline.
                 await LISTEN_DRAIN.close_registered(key)
 
+        async def close_unavailable(reason: str) -> None:
+            await write({'type': 'websocket.close', 'code': UNAVAILABLE_CLOSE_CODE, 'reason': reason})
+
+        read_out = ReadOut(receive, close_unavailable)
+        scope.setdefault('state', {})['listen_read_out'] = read_out
         try:
-            await self.app(scope, receive, write)
+            await self.app(scope, read_out.next, write)
         finally:
+            read_out.stop()
             if key is not None:
                 LISTEN_DRAIN.unregister(key)

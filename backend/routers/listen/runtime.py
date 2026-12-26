@@ -41,6 +41,7 @@ from routers.listen.producer_wait import early_packets_pending
 from routers.listen.local_preview import preview_status_fields, renew_local_preview, restore_non_preview_path
 from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
+from utils.ws_drain import LISTEN_DRAIN
 from utils.byok import get_byok_keys
 from utils.client_device import resolve_client_device_from_headers
 from utils.journey_metrics_contract import resolve_client_kind_from_headers
@@ -154,6 +155,7 @@ logger = logging.getLogger(__name__)
 
 PUSHER_ENABLED = bool(os.getenv('HOSTED_PUSHER_API_URL'))
 FREEMIUM_THRESHOLD_SECONDS = 180
+OWNER_CHECK_PAUSES = (1.0, 2.0, 4.0, 8.0)  # Between the tries of an account check that cannot be read at teardown.
 
 
 def should_emit_plus_meter_warning(subscription: Any) -> bool:
@@ -1502,22 +1504,39 @@ class ListenSessionRuntime:
                 except Exception as error:
                     logger.warning('Listen parity capture teardown failed type=%s', type(error).__name__)
 
+    def _owner_check_unavailable(self) -> bool:
+        unavailable = getattr(self.request, 'owner_check_unavailable', None)
+        return unavailable is not None and unavailable.is_set()
+
+    async def _owner_persistence_blocked_at_teardown(self) -> bool:
+        """Only a fresh answer that the account is not being deleted lets teardown write.
+
+        A check that could not be read during the session is asked again here: with the answer the recording still gets
+        its last usage, its Finish and its release. A refusal is final, and no answer counts as one.
+        """
+        request = self.request
+        if request.owner_persistence_blocked.is_set() and not self._owner_check_unavailable():
+            return True
+        for pause in (*OWNER_CHECK_PAUSES, None):
+            try:
+                return await self.persistence.call(_account_deletion_blocks_owner_persistence, request.uid)
+            except Exception as error:
+                logger.error('Listen teardown deletion fence unavailable type=%s', type(error).__name__)
+            if pause is None or LISTEN_DRAIN.closing:
+                break  # A pod that shuts down has no time to wait for the answer.
+            await asyncio.sleep(pause)
+        return True
+
     async def _teardown_components(self) -> None:
         unregister_listen_session(self)
         self.state.shutdown_event.set()
         self.task_supervisor.end_session()
-        owner_persistence_blocked = self.request.owner_persistence_blocked.is_set()
-        if not owner_persistence_blocked:
-            try:
-                owner_persistence_blocked = await self.persistence.call(
-                    _account_deletion_blocks_owner_persistence, self.request.uid
-                )
-            except Exception as error:
-                logger.error('Listen teardown deletion fence unavailable type=%s', type(error).__name__)
-                owner_persistence_blocked = True
+        owner_persistence_blocked = await self._owner_persistence_blocked_at_teardown()
         if owner_persistence_blocked:
             self.request.owner_persistence_blocked.set()
             await self.task_supervisor.drain_all(timeout=5.0, cancel=True)
+        elif self._owner_check_unavailable():
+            self.request.owner_persistence_blocked.clear()
         self._finish_live_transcription()
         self._record_session_transcript_outcome()
         if not owner_persistence_blocked:
