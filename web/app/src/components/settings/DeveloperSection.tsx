@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import {
   X,
   Plus,
@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { buildDevApiPrompt, configuredApiBase } from '@/lib/agentPrompts';
 import { KeyHandoff } from '@/components/developers/KeyHandoff';
 import type { DeveloperApiKey, McpApiKey, DeveloperWebhooks } from '@/types/user';
+import { LoadError } from '@/components/ui/LoadError';
 import { Toggle } from './SettingsToggle';
 import { Card } from './SettingsCard';
 import { McpSection } from './McpSection';
@@ -240,6 +241,8 @@ export function DeveloperSection({
   onRetryMcpKeys,
   mcpKeys,
   webhooks,
+  webhooksError,
+  onRetryWebhooks,
   onCreateApiKey,
   onDeleteApiKey,
   onCreateMcpKey,
@@ -256,6 +259,8 @@ export function DeveloperSection({
   onRetryMcpKeys: () => void;
   mcpKeys: McpApiKey[];
   webhooks: DeveloperWebhooks;
+  webhooksError: boolean;
+  onRetryWebhooks: () => void;
   onCreateApiKey: (name: string, scopes: string[]) => Promise<DeveloperApiKey | null>;
   onDeleteApiKey: (keyId: string) => void;
   onCreateMcpKey: (name: string) => Promise<McpApiKey | null>;
@@ -278,27 +283,34 @@ export function DeveloperSection({
     return { url: rawUrl, delay: '5' };
   };
 
-  const initialAudioBytes = parseAudioBytesUrl(webhooks.audio_bytes?.url || '');
+  const savedAudioBytes = parseAudioBytesUrl(webhooks.audio_bytes?.url || '');
 
-  const [webhookUrls, setWebhookUrls] = useState<Record<string, string>>({
+  // Only what was typed here; a field nobody edited shows the saved value
+  const [webhookEdits, setWebhookEdits] = useState<Record<string, string>>({});
+  const editWebhook = (field: string, value: string) =>
+    setWebhookEdits((edits) => ({ ...edits, [field]: value }));
+
+  const webhookUrls: Record<string, string> = {
     memory_created: webhooks.memory_created?.url || '',
     transcript_received: webhooks.transcript_received?.url || '',
-    audio_bytes: initialAudioBytes.url,
+    audio_bytes: savedAudioBytes.url,
     day_summary: webhooks.day_summary?.url || '',
-  });
-  const [audioBytesDelay, setAudioBytesDelay] = useState(initialAudioBytes.delay);
+    ...webhookEdits,
+  };
+  const audioBytesDelay = webhookEdits.audio_bytes_delay ?? savedAudioBytes.delay;
 
-  // Update webhook URLs when webhooks prop changes
-  useEffect(() => {
-    const audioBytes = parseAudioBytesUrl(webhooks.audio_bytes?.url || '');
-    setWebhookUrls({
-      memory_created: webhooks.memory_created?.url || '',
-      transcript_received: webhooks.transcript_received?.url || '',
-      audio_bytes: audioBytes.url,
-      day_summary: webhooks.day_summary?.url || '',
-    });
-    setAudioBytesDelay(audioBytes.delay);
-  }, [webhooks]);
+  const saveWebhookFields = (type: string, hasDelay?: boolean) => {
+    onWebhookChange(
+      type,
+      true,
+      webhookUrls[type],
+      hasDelay ? audioBytesDelay : undefined,
+    );
+    // An empty field is not saved, so it goes back to the saved value
+    setWebhookEdits((edits) =>
+      Object.fromEntries(Object.entries(edits).filter(([, value]) => value)),
+    );
+  };
 
   const webhookTypes = [
     {
@@ -429,91 +441,73 @@ export function DeveloperSection({
             Docs ↗
           </a>
         </div>
-        <Card>
-          <div className="space-y-1">
-            {webhookTypes.map((webhook, index) => {
-              const webhookData = webhooks[webhook.id as keyof DeveloperWebhooks];
-              const isEnabled = webhookData?.enabled || false;
-              const Icon = webhook.icon;
+        {webhooksError ? (
+          <LoadError what="your webhooks" onRetry={onRetryWebhooks} />
+        ) : (
+          <Card>
+            <div className="space-y-1">
+              {webhookTypes.map((webhook, index) => {
+                const webhookData = webhooks[webhook.id as keyof DeveloperWebhooks];
+                const isEnabled = webhookData?.enabled || false;
+                const Icon = webhook.icon;
 
-              return (
-                <div key={webhook.id}>
-                  {index > 0 && <div className="my-4 border-t border-white/[0.06]" />}
-                  <div className="py-2">
-                    <div className="mb-2 flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="rounded-lg bg-bg-tertiary p-2">
-                          <Icon className="h-4 w-4 text-text-tertiary" />
+                return (
+                  <div key={webhook.id}>
+                    {index > 0 && <div className="my-4 border-t border-white/[0.06]" />}
+                    <div className="py-2">
+                      <div className="mb-2 flex items-center justify-between">
+                        <div className="flex items-center gap-3">
+                          <div className="rounded-lg bg-bg-tertiary p-2">
+                            <Icon className="h-4 w-4 text-text-tertiary" />
+                          </div>
+                          <div>
+                            <p className="text-sm font-medium text-text-primary">
+                              {webhook.label}
+                            </p>
+                            <p className="text-xs text-text-tertiary">
+                              {webhook.description}
+                            </p>
+                          </div>
                         </div>
-                        <div>
-                          <p className="text-sm font-medium text-text-primary">
-                            {webhook.label}
-                          </p>
-                          <p className="text-xs text-text-tertiary">
-                            {webhook.description}
-                          </p>
-                        </div>
-                      </div>
-                      <Toggle
-                        enabled={isEnabled}
-                        label={`${webhook.label} webhook`}
-                        onChange={(enabled) =>
-                          onWebhookChange(
-                            webhook.id,
-                            enabled,
-                            webhookUrls[webhook.id],
-                            webhook.hasDelay ? audioBytesDelay : undefined,
-                          )
-                        }
-                      />
-                    </div>
-                    {isEnabled && (
-                      <div className="mt-3 space-y-2">
-                        <input
-                          type="url"
-                          value={webhookUrls[webhook.id] || ''}
-                          onChange={(e) =>
-                            setWebhookUrls({
-                              ...webhookUrls,
-                              [webhook.id]: e.target.value,
-                            })
-                          }
-                          onBlur={() =>
-                            onWebhookChange(
-                              webhook.id,
-                              true,
-                              webhookUrls[webhook.id],
-                              webhook.hasDelay ? audioBytesDelay : undefined,
-                            )
-                          }
-                          placeholder="https://your-server.com/webhook"
-                          className="w-full rounded-lg border border-white/[0.06] bg-bg-tertiary px-3 py-2 text-sm text-text-primary placeholder:text-text-quaternary focus:border-white/25 focus:outline-none"
+                        <Toggle
+                          enabled={isEnabled}
+                          label={`${webhook.label} webhook`}
+                          onChange={(enabled) => onWebhookChange(webhook.id, enabled)}
                         />
-                        {webhook.hasDelay && (
+                      </div>
+                      {isEnabled && (
+                        <div className="mt-3 space-y-2">
                           <input
-                            type="number"
-                            value={audioBytesDelay}
-                            onChange={(e) => setAudioBytesDelay(e.target.value)}
-                            onBlur={() =>
-                              onWebhookChange(
-                                webhook.id,
-                                true,
-                                webhookUrls[webhook.id],
-                                audioBytesDelay,
-                              )
-                            }
-                            placeholder="Interval (seconds)"
+                            type="url"
+                            value={webhookUrls[webhook.id] || ''}
+                            onChange={(e) => editWebhook(webhook.id, e.target.value)}
+                            onBlur={() => saveWebhookFields(webhook.id, webhook.hasDelay)}
+                            placeholder="https://your-server.com/webhook"
                             className="w-full rounded-lg border border-white/[0.06] bg-bg-tertiary px-3 py-2 text-sm text-text-primary placeholder:text-text-quaternary focus:border-white/25 focus:outline-none"
                           />
-                        )}
-                      </div>
-                    )}
+                          {webhook.hasDelay && (
+                            <input
+                              type="number"
+                              value={audioBytesDelay}
+                              onChange={(e) =>
+                                editWebhook('audio_bytes_delay', e.target.value)
+                              }
+                              onBlur={() =>
+                                saveWebhookFields(webhook.id, webhook.hasDelay)
+                              }
+                              placeholder="Interval (seconds)"
+                              className="w-full rounded-lg border border-white/[0.06] bg-bg-tertiary px-3 py-2 text-sm text-text-primary placeholder:text-text-quaternary focus:border-white/25 focus:outline-none"
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </Card>
+                );
+              })}
+            </div>
+          </Card>
+        )}
       </div>
 
       {/* Data Management */}

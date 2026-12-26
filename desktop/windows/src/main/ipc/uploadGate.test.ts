@@ -4,9 +4,13 @@ import {
   SETTLE_LIMIT_MS,
   beginUpload,
   endUpload,
+  isBeingSent,
+  markBeingSent,
   mayUpload,
   pauseUploads,
-  resumeUploads
+  resumeUploads,
+  stoppedSending,
+  windowStoppedSending
 } from './uploadGate'
 
 beforeEach(() => {
@@ -55,5 +59,18 @@ describe('upload gate', () => {
     await vi.advanceTimersByTimeAsync(PAUSE_LIMIT_MS)
     expect(beginUpload()).not.toBeNull()
     endUpload()
+  })
+
+  it('knows a recording is being sent until its own window stops or is gone', () => {
+    markBeingSent('a', 1)
+    markBeingSent('b', 1)
+    markBeingSent('c', 2)
+    stoppedSending('a', 2)
+    expect(isBeingSent('a')).toBe(true)
+    stoppedSending('a', 1)
+    expect(isBeingSent('a')).toBe(false)
+    windowStoppedSending(1)
+    expect(['b', 'c'].map(isBeingSent)).toEqual([false, true])
+    windowStoppedSending(2)
   })
 })

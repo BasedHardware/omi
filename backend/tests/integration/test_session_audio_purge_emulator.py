@@ -548,11 +548,11 @@ def test_a_source_a_merge_cannot_place_ends_on_the_deletion_mark_of_the_merged_c
 
 def test_a_copy_into_a_rolled_back_merge_target_goes_and_the_sources_keep_theirs(plane, bucket, sent, merge):
     source, target = _merging(plane, bucket)
-    assert merge.cleanup_failed_merge_target(plane.uid, 'merged')
+    assert merge.cleanup_failed_merge_target(plane.uid, 'merged', [CID])
     assert source.exists() and not target.exists() and not _row(plane, 'merged').get().exists
     owed = _the_owed_row(plane)
     assert owed[1]['conversation_ids'] == ['merged']
-    assert merge.cleanup_failed_merge_target(plane.uid, 'merged') and _the_owed_row(plane) == owed
+    assert merge.cleanup_failed_merge_target(plane.uid, 'merged', [CID]) and _the_owed_row(plane) == owed
     merge.copy_sync_bridge_audio(plane.uid, CID, 'merged')
     assert target.exists()
     _due(plane, owed[0], age=jobs.PASSES[0])

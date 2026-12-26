@@ -112,11 +112,12 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     return marker
 
 
-def _tombstone_payload(conversation_id: str, row: dict) -> dict:
+def _tombstone_payload(conversation_id: str, row: dict, *, kept_by_merge: bool = False) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
+        **({'kept_by_merge': True} if kept_by_merge else {}),
         'client_session_id': external.get('from_segments_client_session_id'),
     }
 
@@ -231,7 +232,7 @@ def accept_deletion(
         _write_recordings(transaction, client, blocked)
         if owed is None:
             return
-        arm(transaction, client, uid, conversation_id, row)
+        arm(transaction, client, uid, conversation_id, row, owner_deleted=True)
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
         if owed.exists:
             # The acceptance owes a full cascade. An earlier response-time audio purge cannot settle it.
@@ -255,6 +256,12 @@ def clear_legal_hold_deferral(uid: str, conversation_id: str, *, firestore_clien
         tombstone_ref.update({'legal_hold_deferred': False})
     except NotFound:
         pass  # Gone already (an account wipe or another delete): nothing left to reconcile.
+
+
+def marked_by_merge(uid: str, conversation_id: str) -> bool:
+    """A merge removed this card with the one that had absorbed it. The owner did not delete it."""
+    mark = db.collection('users').document(uid).collection(COLLECTION).document(conversation_id).get()
+    return bool((mark.to_dict() or {}).get('sync_merged_into'))
 
 
 def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:
@@ -463,14 +470,23 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
 
 
 @cache_writer('tombstone_negative_cache')
-def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+def record_deletion(
+    uid: str,
+    conversation_id: str,
+    *,
+    expected_exists: bool = False,
+    kept_by_merge: bool = False,
+) -> frozenset[str]:
     """Commit the intent of a delete whose caller erases the conversation next.
 
     One transaction writes the tombstone, hides the row and arms the obligations, so a caller
     that stops at any later step leaves a hidden conversation and a delete that can be repeated.
+    Returns the source ids from the snapshot that committed the deletion. ``kept_by_merge`` is a
+    merge that removes a source, not its owner: Go keeps the audio for the merged conversation.
     """
     from google.cloud import firestore
 
+    from database.conversation_sources import names_a_document
     from database.go_conversation_purge import arm
     from database.legal_holds import LegalHoldActive
     from database.session_audio_purge_jobs import UNRESOLVED_SOURCES, covered_by_delete, schedule, split_sources
@@ -491,11 +507,20 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             post_window_job(db, uid, conversation_id),
         )
 
+    erased_sources = frozenset({conversation_id})
+
     def body(transaction, write_recordings, *, drop_content=False):
+        nonlocal erased_sources
         row_snapshot = conversation_ref.get(transaction=transaction)
         row = row_snapshot.to_dict() or {}
         if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
             raise ConversationDeleteTargetChanged(conversation_id)
+        donors = row.get('sync_merged_from')
+        if donors is not None and (
+            not isinstance(donors, list) or not all(isinstance(key, str) and names_a_document(key) for key in donors)
+        ):
+            raise ConversationDeleteTargetChanged(conversation_id)
+        erased_sources = frozenset({conversation_id, *(donors or [])})
         tombstone = tombstone_ref.get(transaction=transaction)
         # A merged source is on the list of the conversation it merged into.
         owes_audio = deferred is not None and not row.get('sync_merged_into')
@@ -512,11 +537,11 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             raise LegalHoldActive('a full conversation cannot be hidden without removing words that a hold keeps')
         recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
         if not tombstone.exists:
-            transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+            transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge))
         if row_snapshot.exists:
             hide_row(transaction, conversation_ref, row, drop_content=drop_content)
         # A retried delete preserves the original tombstone and re-arms both passes.
-        arm(transaction, db, uid, conversation_id, row)
+        arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
         for reference, fields in obligations:
             transaction.set(reference, fields, merge=True)
         if owes_audio:
@@ -544,10 +569,9 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
     purge_chunks(uid, conversation_id, firestore_client=db)
     if uncut is not None:
         raise RecordingCutOwed(conversation_id) from uncut
-    if deferred is not None:
-        return
-    # Intent remains durable if storage cleanup fails, and retry runs the purge
-    # again even when the original tombstone already exists.
-    from database.batch_pipeline_purge import purge_batch_owner
+    if deferred is None:
+        # Retrying a committed intent also retries its storage cleanup.
+        from database.batch_pipeline_purge import purge_batch_owner
 
-    purge_batch_owner(uid, conversation_id=conversation_id)
+        purge_batch_owner(uid, conversation_id=conversation_id)
+    return erased_sources

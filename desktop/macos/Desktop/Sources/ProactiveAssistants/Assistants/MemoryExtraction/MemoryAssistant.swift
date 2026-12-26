@@ -368,6 +368,7 @@ actor MemoryAssistant: ProactiveAssistant {
   // MARK: - Analysis
 
   func processFrame(_ frame: CapturedFrame) async {
+    let session = RecordingOwnerScope.authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     guard let ownerID = RuntimeOwnerIdentity.currentOwnerId() else { return }
     let enabled = await isEnabled
     guard enabled else {
@@ -377,7 +378,10 @@ actor MemoryAssistant: ProactiveAssistant {
 
     log("Memory: Analyzing frame from \(frame.appName)...")
     do {
-      guard let result = try await extractMemories(from: frame.jpegData, appName: frame.appName) else {
+      let extracted = try await RecordingOwnerScope.$authorization.withValue(session) {
+        try await extractMemories(from: frame.jpegData, appName: frame.appName)
+      }
+      guard let result = extracted else {
         log("Memory: Analysis returned no result")
         await recordAnalysisOutcome(.analysisFailed, ownerID: ownerID)
         return

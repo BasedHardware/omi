@@ -15,6 +15,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/new_owner_offer.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
+import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/billing_price.dart';
@@ -110,7 +111,11 @@ class _NewOwnerOfferRowState extends State<NewOwnerOfferRow> {
     final navigator = Navigator.of(context).context;
     unawaited(NewOwnerReminders.answer(widget.offer, widget.reminder));
     widget.onAnswered();
-    if (upgrade) unawaited((widget.openOffer ?? NewOwnerOfferRow.open)(navigator, widget.offer));
+    if (upgrade) {
+      unawaited((widget.openOffer ?? NewOwnerOfferRow.open)(navigator, widget.offer));
+    } else {
+      PaywallPacing.markOfferDeclined();
+    }
   }
 
   /// "US$199.00" reads as "US$199" when it has no cents.

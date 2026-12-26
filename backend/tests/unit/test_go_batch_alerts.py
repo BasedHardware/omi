@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts.alert_backtest import math_expression
 
 MONITORING = Path(__file__).resolve().parents[2] / 'charts' / 'monitoring'
@@ -34,3 +36,31 @@ def test_route_age_alert_needs_old_audio_and_no_progress_and_a_second_rule_cover
         and bool(math_expression(cond, {'A': 2}))
         and not bool(math_expression(cond, {'A': 3}))
     )
+
+
+@pytest.mark.parametrize(
+    'uid, quiet, firing',
+    [
+        # Quiet is the highest hour measured on 2026-12-23 to 12-25, or the limit itself.
+        ('omi-go-batch-gpu-chunks-left-failed', 20, 21),
+        ('omi-go-batch-gpu-handover-share-high', 0.074, 0.11),
+        ('omi-go-batch-reopened-chunks-surge', 1502, 2001),
+    ],
+)
+def test_failed_gpu_audio_alerts_stay_quiet_at_the_measured_level(uid, quiet, firing):
+    condition = next(n for n in RULES[uid]['data'] if n['refId'] == 'C')['model']['expression']
+    assert not math_expression(condition, {'A': quiet}) and math_expression(condition, {'A': firing})
+    assert RULES[uid]['labels']['tier'] == 'agent'
+
+
+def test_failed_gpu_audio_alerts_read_the_outcomes_workerd_exports():
+    source = (MONITORING.parents[2] / 'backend-go/internal/adapters/sessionstore/routes.go').read_text()
+    outcomes = {
+        'omi-go-batch-gpu-handover-share-high': ('modulate', 'no_speech'),
+        'omi-go-batch-reopened-chunks-surge': ('reopened', 'hold_expired'),
+    }
+    for uid, names in outcomes.items():
+        assert 'outcome=~"%s"' % '|'.join(names) in expr(RULES[uid])
+        assert all(f'"{name}"' in source for name in names)
+    # Night traffic is small: a few failures there are not a high share.
+    assert '> 5000' in expr(RULES['omi-go-batch-gpu-handover-share-high'])

@@ -212,7 +212,7 @@ func sealLabel(o sealOutcome) string {
 	switch o {
 	case sealDone:
 		return "sealed"
-	case sealProducerPending, "upload_failed", "deleted", "not_batch_owner", "already_sealed":
+	case sealProducerPending, "repair_hold", "upload_failed", "deleted", "not_batch_owner", "already_sealed":
 		return string(o)
 	}
 	return "other"

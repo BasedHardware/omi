@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { it, expect, vi } from 'vitest';
 import { useState } from 'react';
+import type { Person } from '@/types/user';
 import { TranscriptView } from '../TranscriptView';
 import { NoteSections } from '../NoteSections';
 
@@ -81,4 +82,37 @@ it('keeps a paused source in view after highlighting and resumes follow on playb
   expect(scroll).toHaveBeenCalledTimes(2);
   expect((scroll.mock.contexts[1] as HTMLElement).textContent).toContain('Playing row');
   vi.useRealTimers();
+});
+
+it('names speech placed with no voice as the phone does, without a number', () => {
+  const segment = (
+    id: string,
+    speaker: string,
+    speaker_id: number,
+    person_id?: string,
+  ) => ({
+    id,
+    text: id,
+    speaker,
+    speaker_id,
+    person_id,
+    start: speaker_id,
+    end: speaker_id + 1,
+    is_user: false,
+  });
+  render(
+    <TranscriptView
+      people={[{ id: 'p-1', name: 'Priya Example' } as Person]}
+      segments={[
+        segment('one', 'BATCH_UNASSIGNED_a', 2),
+        segment('two', 'BATCH_UNASSIGNED_b', 4),
+        segment('three', 'BATCH_UNASSIGNED_c', 6, 'p-1'),
+        segment('four', 'SPEAKER_01', 1),
+      ]}
+    />,
+  );
+  expect(screen.getAllByText('Speaker')).toHaveLength(2);
+  expect(screen.getByText('Priya Example')).toBeInTheDocument();
+  expect(screen.getByText('Speaker 2')).toBeInTheDocument();
+  expect(screen.queryByText(/Speaker [357]/)).toBeNull();
 });

@@ -501,8 +501,10 @@ audio lists already fill the document is refused on every pass that loads it, wh
 - **Add and remove.** Before adding an owner, set `v3_set_aside_reason` to `full_card` for each id on their
   `v3_size_quarantine` that has no reason, feeds a full card and is `completed`: without it the recording is loaded with
   its claimed lines only, and another copy of its talk gets its own card. Leave a recording that is itself at the limit
-  without a reason. Start with one parked owner (`scripts/rollout_cohort.py`). Expect that log line, a cleared park and
-  a falling pending count. Removing the member restores the owner-wide park after the cache refresh. So does turning
+  without a reason. Start with one parked owner (`scripts/rollout_cohort.py`). Look at the list again a minute after
+  adding them, once every process has read the new membership: an ordinary pass in between can list a recording without
+  the reason. Expect that log line, a cleared park and a falling pending count.
+  Removing the member restores the owner-wide park after the cache refresh. So does turning
   the transcript size cap off or storing the owner's cards in parts. Passes then read entries with the reason `full_card`
   as ordinary size holds at once, so no stored row needs a repair. With `CONVERSATIONS_V3_HEAD_SET_ASIDE` off as well
   (it is on in production), the sweep retries such an owner as if nothing were held; the cards come out the same.
@@ -517,7 +519,8 @@ list also takes a pending recording whose own closure keeps tripping a closure b
 `v3_source_closure_budget`) at the head of an owner's backlog:
 - **Attribution.** The pass's lane with that one pending seed overflowed the budget while it held nothing
   but the seed's closure, and the same pass's lane without a pending seed loaded nothing at all: no open
-  window, no unlocked row. Beside an open window no head is named and the owner parks as before. Owners on
+  window, no unlocked row. Beside an open window no head is named and the owner parks as before. A window that
+  the self-heal sweep closed while the owner was parked no longer counts as open. Owners on
   the locked-closure allowlist are never set aside. No extra load is made.
 - **Run.** `v3_blocked_head` on the builder lease holds the run (`id`, `reason`, `passes`, `since`). The head
   is due on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the backoff
@@ -579,12 +582,21 @@ list also takes a pending recording whose own closure keeps tripping a closure b
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
   (a stored row, a patched neighbour, or a window fed by more than one recording).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
-  `unproven` or `pulled_back`, one count per park) and
+  `unproven` or `pulled_back`, one count per park; `reason="source_deleted"` is not a park and counts each
+  recording its owner deleted while a pass was placing it) and
   `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. `set_aside` without a
   `pulled_back` soon after is a release that held. An owner still parked on a budget whose
   `v3_blocked_head` does not advance holds an open window or an unlocked row, or is on the allowlist. One
   whose run is past five parks with nothing set aside has a head marked `pulled_back`, or one counted as
   `overlap` or `unproven`.
+- **A deleted recording.** A bare marker blocks new use but does not establish who requested deletion. Check the
+  original request, merge lineage, pending erasure work and holds before treating a marker as mistaken. If evidence
+  is missing, keep it blocked. Never remove a marker to resolve a builder retry.
+  Only after explicit approval, recheck those conditions and the exact marker and recording revisions in a transaction.
+  Remove the erroneous marker and any `v3_owner_deleted` flag together and set `v3_pending` to true and
+  `v3_pending_since` to server time for a live recording. A legacy source stays on its backfill path.
+  If the queue fields would exceed the document limit, stop before writing and arrange headroom first.
+  Read back the flags and check the next pass. This does not recover anything already erased.
 - **Rollback.** Set the switch off on live builders: ids named in `v3_set_aside_reason` stop being skipped
   at once and leave the list on the next size park. Size quarantine ids are unaffected.
 
@@ -684,8 +696,13 @@ for ids no earlier round read, at most three rounds per plan and only while a ro
 or still unadopted id parks the owner.
 In `omi_conversations_v3_deliveries_total`, `writes="lease_only"` means lease claim, renewal and release only;
 backoff or cursor state stored on the lease document is `work`.
-Watch `omi_conversations_v3_blocked_total{reason}` and `omi_conversations_v3_adopted_total`; an owner
-blocked for hours needs investigation. With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
+Watch `omi_conversations_v3_blocked_total{reason,stopped}` and `omi_conversations_v3_adopted_total`; an owner
+blocked for hours needs investigation. An owner whose builder has committed nothing for a day parks about once an hour
+with `stopped="over_a_day"`, so this is about how many owners stand still, by reason:
+`sum by (reason) (increase(omi_conversations_v3_blocked_total{stopped="over_a_day"}[24h])) / 24`. This is a lower
+estimate: an app open that commits starts the day again, and one that is refused delays the hourly retry. An owner who no
+longer records counts too while an old recording waits. See the
+[change note](../listen_pusher_pipeline/changes/2026-12-25-v3-stopped-people-count.md). With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
 closure-budget or document-size park gets an early background attempt. A closure-budget park
 starts with eight seeds and can fall back to one. A document-size park starts with one seed.
 The final commit remembers a successful smaller page on the builder lease. Before loading
@@ -832,7 +849,7 @@ See the [locked-closure allowance change note](../listen_pusher_pipeline/changes
 
 A new failed bounded pass records `v3_bounded_pending_attempted` (and, with unlocked windows,
 `v3_unlocked_paging_attempted`) on the builder lease and observes the usual backoff. An operator
-clears the park by deleting `v3_blocked_count`, `v3_blocked_reason`, `v3_backoff_until`,
+clears the park by deleting `v3_blocked_count`, `v3_blocked_since`, `v3_blocked_reason`, `v3_backoff_until`,
 `v3_bounded_pending_attempted` and `v3_unlocked_paging_attempted` on
 `users/{uid}/conversation_v3_leases/builder`. After repairing a size-quarantined recording, retry it at once
 by also deleting `v3_size_quarantine` and `v3_size_quarantine_at` on that lease (or only the repaired ids
@@ -849,14 +866,7 @@ a measured 30-second end-to-notes guarantee. The scoped live recap can run befor
 Finished Standard notes use the existing summary stream.
 The builder holds a Firestore token/expiry
 lease, revision-checks sources and targets, and writes conversation copies and
-recording claims together. A conflict retains pending work. The five-minute
-sweeper cursor-pages capture, processing and purge obligations. Purge errors
-retain pending state, attempts and a five-minute retry deadline per recording;
-one failed erase does not block other owners. A failed wake, unreadable row or failed
-scan does not stop later owners or phases; a wake phase ends early after three failed
-wakes in a row. The sweep then answers 500 once every phase has had its turn, and
-`omi_conversations_v3_sweep_steps_total{phase,outcome}` counts `finished`, `failed` and
-`stopped` ([change note](../listen_pusher_pipeline/changes/2026-12-23-v3-sweep-failures.md)). Declare indexes
+recording claims together. A conflict retains pending work. Declare indexes
 with `generate_firestore_indexes.py --write`; schema readiness is an operator
 gate before admission. Pending intake retains the oldest 32 obligations without a fixed 20-minute
 anchor; capture-time continuation uses a bounded lookahead of at most 33 rows
@@ -920,6 +930,32 @@ optional-predicate composite indexes. Rare filtered layer counts select at most
 10,001 metadata rows per layer, fail 503 above 10,000, and apply predicates locally; no
 transcript decoding. The generated manifest has 304 composite indexes.
 The daily gauge refuses a truncated scan rather than publishing a partial count.
+
+## Recovery sweep
+
+Cloud Scheduler calls `POST /v1/conversations-v3/sweep` every five minutes with a 600 s
+attempt deadline. Client setup has 15 s, stale owners 240 s, owed summaries 90 s, audio
+purges 60 s, transcript parts 45 s, memory 75 s and planned backfills 30 s. This leaves
+45 s for request overhead. A phase timeout stops further dispatch from that phase.
+An in-flight executor call can still finish under its own RPC deadline.
+
+Watch `omi_conversations_v3_sweep_steps_total{phase,outcome}` across consecutive runs.
+
+- `finished` counts a phase that returned. `deferred` also increments when stale work
+  reaches 210 s and saves a cursor. The next run resumes after that row, including
+  timestamp ties. A completed scan clears the cursor. If the cursor expires after an
+  hour or Redis cannot read it, discovery starts at the head. Check Redis and queue
+  latency if deferrals persist alongside increasing pending age.
+- `failed` counts a failed wake, unreadable row, scan, cursor write or phase timeout.
+  `stopped` records three consecutive failed wakes. Later phases still run and
+  `SweepIncomplete` produces HTTP 500. A clean deferral alone allows HTTP 200.
+  A failed purge retains its own pending marker, attempt count and five-minute retry.
+
+After rollout, check 24 hours of backend-sync request logs for HTTP 200 under 600 s,
+zero 504s and zero sweep 500s. Check for recurring `stale_owners` failures, especially
+`DeadlineExceeded`, and new events in Error Reporting group `CKTKn-H83678wQE`.
+See the [budget change](../listen_pusher_pipeline/changes/2026-12-25-v3-sweep-budget.md)
+and [failure handling](../listen_pusher_pipeline/changes/2026-12-23-v3-sweep-failures.md).
 
 ## Sync redirect custody repair
 

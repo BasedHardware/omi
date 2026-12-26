@@ -13,7 +13,7 @@ import (
 func TestDarkManifest(t *testing.T) {
 	u := Unit(Ports{})
 	apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
-	if len(u.Routes) != 12 {
+	if len(u.Routes) != 9 {
 		t.Fatal(len(u.Routes))
 	}
 	seen := map[string]bool{}
@@ -41,7 +41,6 @@ func TestInvalidInputs(t *testing.T) {
 		{3, `{"kind":"owner_check","prompt_id":"p","origin":"auto_user","speaker_id":1,"conversation_id":"c","segment_ids":["s"],"answer":"me"}`, 409},
 		{4, "", 422}, {6, `{"source":"unexpected"}`, 422}, {6, `{"extra":true}`, 422},
 		{8, `{}`, 422}, {8, `{"voice":{"speaker_id_scope":"s","stream_speaker":"v"},"is_user":true,"person_id":"p"}`, 422},
-		{10, `{"version":1,"device":"d","epoch":"e"}`, 422}, {10, `{"version":1.0}`, 422},
 	} {
 		r := u.Routes[tc.index]
 		in := apix.Input{Body: []byte(tc.body), Path: func(k string) string {
@@ -62,21 +61,6 @@ func TestClipBounds(t *testing.T) {
 		}})
 		if e == nil && want != 200 || e != nil && e.Status != want {
 			t.Errorf("%s: %v", end, e)
-		}
-	}
-}
-
-func TestSourceBoundProtocol(t *testing.T) {
-	raw := `{"version":1,"device":"` + strings.Repeat("a", 64) + `","epoch":"` + strings.Repeat("b", 32) + `","generation":1,"operation":"end","end":0}`
-	for _, transport := range []string{Upload, Socket} {
-		r, ok := ParseEnvelope([]byte(raw), transport)
-		if !ok || r.End == nil || *r.End != 0 {
-			t.Fatal(transport)
-		}
-	}
-	for _, replacement := range []string{`"end":0,"end":1`, `"end":null`, `"end":9007199254740992`, `"end":false`, `"end":0,"owner":"x"`} {
-		if _, ok := ParseEnvelope([]byte(strings.Replace(raw, `"end":0`, replacement, 1)), Upload); ok {
-			t.Fatal(replacement)
 		}
 	}
 }

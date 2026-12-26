@@ -406,6 +406,26 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         env.reviewed_change(change, read)
 
+    def test_cloud_admission_gate_moves_between_false_and_true(self):
+        # SCA-10944 / R-20261223-01: the prod chart and the live primary hold literal "false" when off.
+        key = "CLOUD_ADMISSION_GATE_ENABLED"
+        for change in (
+            {"key": key, "from": "false", "to": "true"},
+            {"key": key, "from": "true", "to": "false"},
+            {"key": key, "from": "", "to": "true"},
+            {"key": key, "from": None, "to": "true"},
+        ):
+            self.assertEqual(env.reviewed_change(change, reviewed), (key, change["from"], change["to"]))
+        for bad in (
+            {"key": key, "from": "false", "to": "True"},
+            {"key": key, "from": "false", "to": "1"},
+            {"key": key, "from": "0", "to": "true"},
+            {"key": key, "from": "true", "to": "True"},
+            {"key": key, "from": "", "to": "false"},
+        ):
+            with self.assertRaises(ValueError):
+                env.reviewed_change(bad, reviewed)
+
     def test_private_archive_bucket_moves_only_between_unset_and_the_reviewed_value(self):
         key, value = "BUCKET_PRIVATE_CLOUD_SYNC", "omi-private-cloud-sync"
         change = {"key": key, "from": None, "to": value}

@@ -107,6 +107,9 @@ final class AuthSessionCoordinator {
   /// Light session invalidation: clears credentials and signed-in UI state without
   /// the nuclear teardown performed by `AuthService.signOut()`.
   func invalidateSession(reason: InvalidateReason, auth: AuthService) async {
+    // A late rejection has nothing left to end once the session is ending or over.
+    let sessionIsOver = (phase == .signedOut || phase == .needsReauth) && auth.storedRefreshToken == nil
+    guard auth.endingSessionAttempt == nil, !sessionIsOver else { return }
     NSLog("OMI AUTH: invalidateSession reason=%@", reason.rawValue)
     guard await auth.performLightSessionInvalidation() else {
       NSLog("OMI AUTH: invalidateSession failed or was superseded; existing session remains authoritative")
@@ -143,6 +146,7 @@ final class AuthSessionCoordinator {
   /// Returns true when the session has a usable ID token after optional refresh.
   func ensureValidSession(trigger: EnsureValidSessionTrigger, auth: AuthService) async -> Bool {
     let attempt = auth.currentSessionAttempt()
+    guard auth.endingSessionAttempt == nil else { return false }
     guard phase != .restoring, phase != .needsReauth else { return false }
     guard phase == .authenticated || phase == .recoveryRequired else {
       return false
@@ -155,6 +159,7 @@ final class AuthSessionCoordinator {
         _ = try await auth.getIdToken(forceRefresh: false)
       }
       guard auth.isSessionAttemptCurrent(attempt) else { return false }
+      guard auth.savedOwnerStorageIsOpen() else { return await auth.commitRestoredSession(attempt: attempt) }
       AuthState.shared.transition(to: .authenticated)
       return true
     } catch AuthError.notSignedIn {
@@ -167,8 +172,9 @@ final class AuthSessionCoordinator {
     } catch {
       guard auth.isSessionAttemptCurrent(attempt) else { return false }
       NSLog("OMI AUTH: ensureValidSession(%@) deferred: %@", trigger.rawValue, error.localizedDescription)
-      AuthState.shared.transition(to: .recoveryRequired)
-      return false
+      // A failed refresh is no evidence against a session that already validated in
+      // this launch: being offline must not take local data off the screen.
+      return phase == .authenticated
     }
   }
 

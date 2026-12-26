@@ -1,3 +1,4 @@
+import '../support/wait_for_condition.dart';
 import '../support/wal_audio_proof.dart';
 // SCA-6336 PR 2: while wal_index.sqlite is the index, the phone ledger keeps
 // only its working set in RAM; cold history stays in SQLite and every reader or
@@ -21,6 +22,7 @@ import 'package:omi/services/playback/local_conversation_audio.dart';
 import 'package:omi/services/playback/local_playback.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
+import 'package:omi/services/wals/recording_inventory.dart';
 import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
@@ -136,7 +138,9 @@ void main() {
     ledgers.add(sync);
     sync.start();
     await sync.walReady;
-    await pumpEventQueue(times: 20);
+    // walReady does not join the startup owner stamp. An empty reference read
+    // waits for it without issuing a SQLite query.
+    await WalFileManager.coldFileReferences(const {});
     return sync;
   }
 
@@ -167,6 +171,205 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
     await dir.delete(recursive: true);
+  });
+
+  group('battery-RC1 2/2', () {
+    ServerConversation window(int minutes, {int startSeconds = _t0}) {
+      final start = DateTime.fromMillisecondsSinceEpoch(startSeconds * 1000);
+      return ServerConversation(
+        id: 'target',
+        createdAt: start,
+        startedAt: start,
+        finishedAt: start.add(Duration(minutes: minutes)),
+        structured: Structured('t', ''),
+        transcriptSegments: [],
+      );
+    }
+
+    test('default playback drops the whole result on an account change between replies', () async {
+      WalFileManager.warmTerminalRows = 1;
+      await seed([for (var i = 0; i < 102; i++) _row(i, conversationId: 'target')]);
+      final sync = await startLedger();
+      var replies = 0;
+      final result = await LocalPlayback.coldCandidates(sync, window(101), _owner, onPage: (page) {
+        replies++;
+        expect(page.rows.length, 100);
+        SharedPreferencesUtil().uid = 'owner-b';
+      });
+      expect(replies, 1);
+      expect(result, isEmpty);
+    });
+
+    for (final rollback in [false, true]) {
+      test('empty store rollback=$rollback', () async {
+        await seed([]);
+        final sync = await startLedger(workerMutationsOff: () => rollback);
+        final page = await sync.coldHistoryPage();
+        expect(page.rows, isEmpty);
+        expect(page.next, isNull);
+        expect((await sync.coldHistorySummary()).rows, 0);
+        expect(await LocalPlayback.coldCandidates(sync, window(1), _owner), isEmpty);
+      });
+
+      test('tied starts and deletion across the cursor rollback=$rollback', () async {
+        WalFileManager.warmTerminalRows = 1;
+        final tied = [for (var i = 0; i < 201; i++) _row(i)..timerStart = _t0];
+        await seed([...tied, _row(300)], files: true);
+        final sync = await startLedger(workerMutationsOff: () => rollback);
+        final first = await sync.coldHistoryPage(limit: rollback ? 100 : 1000);
+        expect(first.rows, hasLength(100));
+        expect(() => first.rows.clear(), throwsUnsupportedError);
+        final unseen = await sync.coldHistoryPage(after: first.next, limit: 1);
+        await sync.deleteWal(first.rows.last);
+        await sync.deleteWal(unseen.rows.single);
+        final second = await sync.coldHistoryPage(after: first.next);
+        expect(second.rows, hasLength(100));
+        expect((await sync.coldHistoryPage(after: second.next)).next, isNull);
+        expect({...first.rows.map((w) => w.filePath), ...second.rows.map((w) => w.filePath)},
+            tied.map((w) => w.filePath).toSet()..remove(unseen.rows.single.filePath));
+        expect((await sync.coldHistorySummary()).rows, 199);
+      });
+
+      test('groups span pages, separated by device, gaps and failure state rollback=$rollback', () async {
+        WalFileManager.warmTerminalRows = 1;
+        final rows = [
+          for (var i = 0; i < 205; i++)
+            _row(100000 + i, status: i.isEven ? WalStatus.synced : WalStatus.unsupportedAudio)
+              ..syncedAt = _t0 + 9000000,
+          _row(100003, file: 'separate.bin')..device = 'second',
+          _row(101000),
+        ];
+        await seed([...rows, _row(101001, owner: 'owner-b'), _row(101002)]);
+        final sync = await startLedger(workerMutationsOff: () => rollback);
+        final summary = await sync.coldHistorySummary();
+        final expected = summarizeColdHistory(rows);
+        expect(summary.rows, rows.length);
+        expect(summary.syncedRows, expected.syncedRows);
+        expect(summary.syncedGroups, 3);
+        expect(summary.failedGroups, 1);
+        expect(summary.amounts.allSeconds, expected.amounts.allSeconds);
+        expect(summary.amounts.uploadedCount, expected.amounts.uploadedCount);
+        expect(summary.amounts.otherUnuploadedSeconds, expected.amounts.otherUnuploadedSeconds);
+      });
+
+      test('trusted overlap supplements a stamped file across the warm boundary rollback=$rollback', () async {
+        WalFileManager.warmTerminalRows = 1;
+        final rows = [
+          _row(100000),
+          _row(100000, file: 'estimated.bin')..clockRun = 'estimated',
+          _row(100000, file: 'other.bin', conversationId: 'another'),
+          _row(100001, conversationId: 'target'),
+        ];
+        await seed(rows);
+        final sync = await startLedger(workerMutationsOff: () => rollback);
+        final conversation = window(2, startSeconds: rows.first.timerStart);
+        final cold = await LocalPlayback.coldCandidates(sync, conversation, _owner);
+        expect(cold.single.filePath, rows.first.filePath);
+        final warm = LocalConversationAudio.candidates(conversation, await sync.getAllWals(), ownerUid: _owner);
+        final audio = LocalConversationAudio.matchCandidates(conversation, [...warm, ...cold]);
+        expect(audio.coverage, LocalAudioCoverage.full);
+        expect(audio.parts.map((p) => p.wal.filePath), [rows.first.filePath, rows.last.filePath]);
+      });
+
+      test('playback spans pages, filters other stamps and follows the account rollback=$rollback', () async {
+        WalFileManager.warmTerminalRows = 1;
+        final rows = [
+          for (var i = 0; i < 201; i++) _row(i, conversationId: 'target'),
+          _row(3, file: 'wrong.bin', conversationId: 'other'),
+          _row(4, file: 'invalid.bin', status: WalStatus.unsupportedAudio, conversationId: 'target')..syncedAt = _t0,
+          _row(0, owner: 'owner-b', conversationId: 'target'),
+          _row(300),
+        ];
+        await seed(rows);
+        final sync = await startLedger(workerMutationsOff: () => rollback);
+        final conversation = window(201);
+        final sizes = <int>[];
+        final matches = await LocalPlayback.coldCandidates(sync, conversation, _owner, onPage: (page) {
+          expect(() => page.rows.removeLast(), throwsUnsupportedError);
+          sizes.add(page.rows.length);
+        });
+        if (!rollback) expect(sizes, [100, 100, 1]);
+        final audio = LocalConversationAudio.matchCandidates(conversation, matches);
+        final expected = LocalConversationAudio.match(conversation, rows, ownerUid: _owner);
+        expect(audio.coverage, LocalAudioCoverage.full);
+        expect(audio.parts.map((p) => (p.wal.filePath, p.wallOffset, p.seconds)),
+            expected.parts.map((p) => (p.wal.filePath, p.wallOffset, p.seconds)));
+        expect(await LocalPlayback.coldCandidates(sync, conversation, 'owner-b'), isEmpty);
+        SharedPreferencesUtil().uid = 'owner-b';
+        await sync.rehydrateForCurrentUser();
+        expect(await LocalPlayback.coldCandidates(sync, conversation, _owner), isEmpty);
+        final other = await LocalPlayback.coldCandidates(sync, conversation, 'owner-b');
+        expect(other.single.ownerUid, 'owner-b');
+        expect((await sync.coldHistorySummary()).rows, 1);
+      });
+
+      test('census reserves foreign files and fails closed on a malformed row rollback=$rollback', () async {
+        final foreign = _row(1, owner: 'owner-b');
+        await seed([foreign], files: true);
+        Future<RecordingOrphanCensus> census() => captureRecordingCensus(
+            documents: dir.path,
+            memoryBuckets: {'active': []},
+            phoneSeconds: _t0,
+            currentOwner: _owner,
+            dryRunObservation: (at: _sweepDay, reclaimOff: true),
+            workerReads: !rollback);
+        final before = await census();
+        expect(before.complete, isTrue);
+        expect(before.orphans, isEmpty);
+        expect(before.dryRun!['offline_sync_coverage'], containsPair('sqlite_rows', 1));
+        store((s) => s.replaceAll([foreign.toJson(), _row(2).toJson()..remove('codec')]));
+        final after = await census();
+        expect(after.complete, isFalse);
+        expect(after.summary['invalid_minimum_schema_rows'], 1);
+        expect(onDisk(foreign), isTrue);
+      });
+
+      for (final size in [10, 6800]) {
+        test('read counters n=$size rollback=$rollback', () async {
+          // Force cold reads even at 10. One long window overlaps other conversations.
+          WalFileManager.warmTerminalRows = 2;
+          final rows = [for (var i = 0; i < size; i++) _row(i, conversationId: i == 0 ? 'target' : 'other')];
+          await seed(rows);
+          final sync = await startLedger(workerMutationsOff: () => rollback);
+          final warm = sync.testWals.length;
+          final opens = WalSqliteStore.opensForTesting;
+          walRowKeyEncodes = 0;
+          var cleanup = 0;
+          WalFileManager.sqliteWorkerForTesting.onRequestForTesting = (request) {
+            if ((request as List).first == WalSqliteOp.cleanupBatch.index) cleanup++;
+          };
+          addTearDown(() => WalFileManager.sqliteWorkerForTesting.onRequestForTesting = null);
+          final census = await captureRecordingCensus(
+              documents: dir.path,
+              memoryBuckets: sync.recordingInventorySnapshot,
+              phoneSeconds: _t0 + size * 60,
+              currentOwner: _owner,
+              workerReads: !rollback);
+          final inventory = ((census.summary['buckets'] as Map)['sqlite_index'] as Map)['rows'];
+          final page = await sync.coldHistoryPage();
+          final summary = await sync.coldHistorySummary();
+          final conversation = window(size);
+          var transferred = 0;
+          final cold = await LocalPlayback.coldCandidates(sync, conversation, _owner,
+              onPage: (page) => transferred += page.rows.length);
+          final matches = LocalConversationAudio.candidates(conversation, cold, ownerUid: _owner);
+          final sqlite = WalSqliteStore.opensForTesting - opens;
+          final hydrated = sync.testWals.length - warm;
+          // ignore: avoid_print
+          print('RC1 reads n=$size rollback=$rollback census=$inventory page=${page.rows.length} '
+              'summary=${summary.rows} groups=${summary.syncedGroups} playback_rows=$transferred '
+              'matches=${matches.length} ui_keys=$walRowKeyEncodes ui_sqlite=$sqlite hydrated=$hydrated cleanup=$cleanup');
+          expect(inventory, size);
+          expect(page.rows.length, size < 100 ? size - 2 : 100);
+          expect(summary.rows, size - 2);
+          expect(summary.syncedGroups, size - 2); // Undated clocks never group.
+          expect(summary.amounts.allSeconds, (size - 2) * 60);
+          expect(matches.single.timerStart, _t0);
+          expect(transferred, rollback ? size - 2 : 1);
+          expect([sqlite, walRowKeyEncodes, hydrated, cleanup], [0, 0, 0, 0]);
+        }, timeout: const Timeout(Duration(minutes: 2)));
+      }
+    }
   });
 
   group('battery-RC1 1/2', () {
@@ -534,7 +737,7 @@ void main() {
       final pager = SyncedHistoryPager(() {})..observe(sync);
       for (var read = 0; read < 5; read++) {
         await sync.coldHistoryPage(limit: 10);
-        await sync.coldHistorySummary((rows) => rows.length);
+        await sync.coldHistorySummary();
         await WalFileManager.readColdRows(const WalColdQuery(conversationId: 'conv-old'),
             exclude: sync.coldShadowKeysForTesting());
       }
@@ -569,7 +772,7 @@ void main() {
       final sync = await startLedger();
       final pager = SyncedHistoryPager(() {})..observe(sync);
       sync.didChangeAppLifecycleState(AppLifecycleState.paused);
-      await pumpEventQueue(times: 20);
+      await sync.testWalIoQuiescent;
       SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
       final cold = rows.where((w) => w.timerStart < WalFileManager.sqliteColdBefore!).toList();
       expect(cold, isNotEmpty);
@@ -577,7 +780,6 @@ void main() {
       await sync.applySyncedCopyRetention(); // what every upload pass ends with
       sync.evictColdHistory();
       pager.observe(sync); // SyncProvider's 10 s refresh
-      await pumpEventQueue(times: 20);
       // ignore: avoid_print
       print('M7 background: cold reads ${WalFileManager.coldReadsForTesting - reads}');
       expect(WalFileManager.coldReadsForTesting - reads, 0);
@@ -587,9 +789,7 @@ void main() {
       await sync.applySyncedCopyRetention();
       expect(cold.where(stored), isEmpty, reason: 'the foreground sweep reaches them');
       expect(pager.summary, isNull, reason: 'a summary pass starts when a screen reads totals');
-      for (var i = 0; i < 200 && pager.summary == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await waitForCondition(() => pager.summary != null, 'cold history summary');
       expect(pager.summary, isNotNull);
     });
 
@@ -756,9 +956,7 @@ void main() {
       final warmFiles = sync.testWals.map((w) => w.filePath).toSet();
       var notified = 0;
       final pager = SyncedHistoryPager(() => notified++)..observe(sync);
-      for (var i = 0; i < 200 && pager.summary == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await waitForCondition(() => pager.summary != null, 'cold history summary');
       expect(pager.summary?.rows, 250);
       expect(pager.summary?.syncedRows, 250);
       final sizes = <int>[];
@@ -1020,7 +1218,6 @@ void main() {
       await WalFileManager.resetIndexStoreForTesting();
       await WalFileManager.init();
       final asB = await startLedger();
-      await pumpEventQueue(times: 50);
       expect(store((s) => s.byFilePath(twin.filePath!)).map((r) => r['owner_uid']), isNot(contains('owner-b')));
       expect((await asB.coldHistoryPage(limit: 1000)).rows.where((w) => w.filePath == twin.filePath), isEmpty);
     });
@@ -1112,7 +1309,6 @@ void main() {
       test('the next launch, as B, stamps A\'s ownerless cold rows with A, never B', () async {
         await seedAsB();
         final asB = await startLedger();
-        await pumpEventQueue(times: 50);
         await expectHiddenFromB(asB);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty, reason: 'cleared once the stamp committed');
@@ -1122,7 +1318,6 @@ void main() {
         await seedAsB();
         WalFileManager.failOwnerStampForTesting = true;
         final asB = await startLedger();
-        await pumpEventQueue(times: 50);
         await expectHiddenFromB(asB);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {null});
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'kept for the next launch');
@@ -1133,7 +1328,6 @@ void main() {
         await expectHiddenFromB(await startLedger());
         await relaunch();
         await expectHiddenFromB(await startLedger());
-        await pumpEventQueue(times: 50);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
       });
@@ -1145,20 +1339,17 @@ void main() {
         SharedPreferencesUtil().uid = _owner;
         WalFileManager.failOwnerStampForTesting = true;
         final sync = await startLedger();
-        await pumpEventQueue(times: 50);
         sync.clearUserData();
         await WalFileManager.readColdRows(const WalColdQuery(limit: 1));
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'the stamp failed');
         WalFileManager.failOwnerStampForTesting = false;
         SharedPreferencesUtil().uid = 'owner-b';
         await sync.rehydrateForCurrentUser();
-        await pumpEventQueue(times: 50);
         await expectHiddenFromB(sync);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {null},
             reason: 'never B\'s');
         await relaunch();
         await expectHiddenFromB(await startLedger());
-        await pumpEventQueue(times: 50);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
       });
@@ -1168,7 +1359,6 @@ void main() {
         SharedPreferencesUtil().uid = _owner;
         WalFileManager.failOwnerStampForTesting = true;
         final sync = await startLedger();
-        await pumpEventQueue(times: 50);
         WalFileManager.failOwnerStampForTesting = false;
         SharedPreferencesUtil().uid = 'owner-b';
         sync.clearUserData(ownerUid: _owner);
@@ -1185,7 +1375,6 @@ void main() {
         SharedPreferencesUtil().uid = _owner;
         WalFileManager.failOwnerStampForTesting = true; // A's own load stamp fails: the rows stay ownerless
         final sync = await startLedger();
-        await pumpEventQueue(times: 50);
         WalFileManager.failOwnerStampForTesting = false;
         sync.clearUserData();
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'recorded before any await');
@@ -1205,7 +1394,6 @@ void main() {
         SharedPreferencesUtil().uid = 'owner-b';
         WalFileManager.failOwnerStampForTesting = true; // the launch stamp fails: the row stays ownerless
         final asB = await startLedger();
-        await pumpEventQueue(times: 50);
         await asB.purgeAccountWals('owner-b');
         expect(File('${dir.path}/${rows[3].filePath}').existsSync(), isTrue, reason: 'A\'s audio, not B\'s');
         expect(stored(rows[3]), isTrue);
@@ -1231,7 +1419,6 @@ void main() {
           await WalFileManager.resetIndexStoreForTesting();
           await WalFileManager.init();
           final asB = await startLedger();
-          await pumpEventQueue(times: 50);
           final names = {for (final w in rows) w.filePath};
           expect((await asB.getAllWals()).where((w) => names.contains(w.filePath)), isEmpty,
               reason: 'Offline Sync lists and plays only these rows');

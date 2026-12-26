@@ -4024,8 +4024,13 @@ void main() {
       addTearDown(view.dispose);
       await view.refresh();
       expect(view.recordings, isEmpty);
+      // The open view reads file sizes before it shows the rows, so wait for it, not for a number of turns.
+      final shown = Completer<void>();
+      view.addListener(() {
+        if (view.recordings.length == 2 && !shown.isCompleted) shown.complete();
+      });
       await sync.recoverOrphanAudio();
-      await pumpEventQueue(times: 100);
+      await shown.future.timeout(const Duration(seconds: 10), onTimeout: () {});
       expect(
         view.recordings.length,
         2,
@@ -4947,6 +4952,8 @@ void main() {
     sync1.didChangeAppLifecycleState(AppLifecycleState.resumed);
     timers1[2].fire();
     await pumpEventQueue(times: 50);
+    // A pending timer can finish its drain after the clock jumps and see an idle session.
+    await sync1.stop();
     expect(scans, 0);
     // The clock is shared: a tick of process 1 still writing its tail would wake at the later time and scan.
     await sync1.stop();
@@ -4970,6 +4977,7 @@ void main() {
     sync2.didChangeAppLifecycleState(AppLifecycleState.resumed);
     timers2[2].fire();
     await pumpEventQueue(times: 50);
+    await sync2.stop();
     expect(scans, 0, reason: 'still inside two-hour window from persisted anchor');
 
     await sync2.stop();

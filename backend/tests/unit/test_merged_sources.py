@@ -335,7 +335,7 @@ def test_a_delete_and_its_later_erasures_take_only_its_own_source(world):
     request_delete(db, 's')
     assert db.state('s') == db.state('own') == (None, True, 0)
     assert later_list(db) == ['own', 'moved', 's'] and written_down(db, 's') == ['lost']
-    assert db.notices() == ['own']  # Go is told about no source that stays.
+    assert db.notices() == ['own', 's']  # Go is told about no source that stays.
     for age in later_erasures.PASSES:
         db.files |= {'chunks/u/own/late', 'chunks/u/s/late'}
         later_pass(db, age)

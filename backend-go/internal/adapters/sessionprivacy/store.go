@@ -84,8 +84,11 @@ type Notice struct {
 	MemoToken  string
 	Refused    bool
 	Deleting   bool
-	// PurgeStaging identifies a user policy refusal. A deletion grace
-	// period also refuses work, but can restore the outstanding chunks.
+	// PurgeStaging means the owner's settings no longer let the server keep audio.
+	// With Refused (E2EE), outstanding work ends and its audio goes. A deletion grace
+	// period also refuses work, but can restore the outstanding chunks. Without Refused
+	// (cloud sync off), new uploads are refused, accepted ones are still transcribed and
+	// published, and each recording's audio goes once it is transcribed.
 	PurgeStaging bool
 }
 
@@ -99,7 +102,7 @@ func ValidID(id string) bool {
 func (n Notice) Valid() bool {
 	return ValidID(n.UID) && !n.Revision.IsZero() && n.Revision.Nanosecond()%1000 == 0 &&
 		n.Generation >= 0 && len(n.MemoToken) <= 128 && !strings.ContainsRune(n.MemoToken, 0) &&
-		(!n.Deleting || n.Refused) && (!n.PurgeStaging || n.Refused && !n.Deleting)
+		(!n.Deleting || n.Refused && !n.PurgeStaging)
 }
 
 const applyNotice = `INSERT INTO session_owner_privacy(uid, revision, generation, memo_token, refused, deleting, purge_staging)
@@ -113,7 +116,8 @@ const applyNotice = `INSERT INTO session_owner_privacy(uid, revision, generation
 		 AND NOT session_owner_privacy.purge_staging)`
 
 // Apply ignores retries and stale pushes. A refresh can add the staging duty
-// to a refusal delivered at the same revision by a sender without that field.
+// to a refusal delivered at the same revision by a sender without that field,
+// and finds transcribed audio that settled beside a sync-off notice.
 func (s Store) Apply(ctx context.Context, notice Notice) error {
 	if !notice.Valid() {
 		return errors.New("invalid owner privacy notice")
@@ -124,7 +128,10 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 		}
 		result, err := tx.Exec(ctx, applyNotice, notice.UID, notice.Revision, notice.Generation,
 			notice.MemoToken, notice.Refused, notice.Deleting, notice.PurgeStaging)
-		if err != nil || result.RowsAffected() == 0 {
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, purgeTranscribedSQL, notice.UID); err != nil || result.RowsAffected() == 0 {
 			return err
 		}
 		if notice.Deleting {
@@ -143,6 +150,12 @@ func (s Store) Apply(ctx context.Context, notice Notice) error {
 	})
 }
 
+// purgeTranscribedSQL schedules the audio that an owner with cloud sync off no longer needs. The
+// settlement of a later chunk schedules its own.
+const purgeTranscribedSQL = `UPDATE session_chunks c SET staging_purge_at=statement_timestamp()
+	FROM session_owner_privacy o WHERE o.uid=$1 AND o.purge_staging AND NOT o.refused AND c.uid=o.uid
+	  AND c.state='complete' AND c.object_uri IS NOT NULL AND c.staging_purge_at IS NULL`
+
 // liftDuties drops the cleanup that only a refusal or a deletion owed.
 func liftDuties(ctx context.Context, tx pgx.Tx, notice Notice) error {
 	if notice.Deleting {
@@ -157,7 +170,7 @@ func liftDuties(ctx context.Context, tx pgx.Tx, notice Notice) error {
 }
 
 func fenceChunks(ctx context.Context, tx pgx.Tx, uid string, purgeStaging bool) error {
-	// A policy refusal retires outstanding chunks while preserving upload
+	// A protection refusal retires outstanding chunks while preserving upload
 	// receipts. A vendor transcript saved on a reservation was never published,
 	// so it is withheld for the cleanup to erase. Remember the lease of a paid
 	// reservation fenced by a notice that lacks the policy reason, so a later

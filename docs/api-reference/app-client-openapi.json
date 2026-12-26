@@ -14694,6 +14694,17 @@
             ],
             "title": "Unresolved Questions"
           },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          },
           "window_end": {
             "anyOf": [
               {
@@ -21383,6 +21394,18 @@
             "title": "End Time",
             "type": "string"
           },
+          "end_time_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End as the calendar holds it, with its own UTC offset; null for all-day events",
+            "title": "End Time Local"
+          },
           "event_id": {
             "description": "Google Calendar event ID",
             "title": "Event Id",
@@ -21411,6 +21434,18 @@
             "format": "date-time",
             "title": "Start Time",
             "type": "string"
+          },
+          "start_time_local": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start as the calendar holds it, with its own UTC offset; null for all-day events",
+            "title": "Start Time Local"
           },
           "title": {
             "description": "Event title/summary",
@@ -22787,6 +22822,84 @@
           }
         },
         "title": "LeadAgentResponse",
+        "type": "object"
+      },
+      "LeadAgentTestResponse": {
+        "description": "``latency_ms`` and ``test_id`` are null when nothing was sent (``not_configured``).",
+        "properties": {
+          "agent_name": {
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "long_poll"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "test_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Id"
+          }
+        },
+        "required": [
+          "ok",
+          "agent_name"
+        ],
+        "title": "LeadAgentTestResponse",
         "type": "object"
       },
       "LeadAgentUpdate": {
@@ -32187,6 +32300,21 @@
         "title": "ReminderOrigin",
         "type": "object"
       },
+      "RemoveFcmTokenRequest": {
+        "properties": {
+          "fcm_token": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Fcm Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fcm_token"
+        ],
+        "title": "RemoveFcmTokenRequest",
+        "type": "object"
+      },
       "ReorderFoldersRequest": {
         "description": "Request model for reordering folders.",
         "properties": {
@@ -40566,6 +40694,72 @@
           "connected": {
             "title": "Connected",
             "type": "boolean"
+          },
+          "default_list_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default List Id"
+          },
+          "list_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Id"
+          },
+          "project_gid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Gid"
+          },
+          "space_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Space Id"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
+          },
+          "workspace_gid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Gid"
           }
         },
         "required": [
@@ -43700,6 +43894,21 @@
       },
       "VoiceInboxConfigResponse": {
         "properties": {
+          "active_lead_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lead Agent Name"
+          },
+          "is_lead_agent": {
+            "title": "Is Lead Agent",
+            "type": "boolean"
+          },
           "mode": {
             "enum": [
               "webhook",
@@ -43737,7 +43946,8 @@
         },
         "required": [
           "mode",
-          "ready"
+          "ready",
+          "is_lead_agent"
         ],
         "title": "VoiceInboxConfigResponse",
         "type": "object"
@@ -43820,6 +44030,21 @@
       },
       "VoiceInboxResponse": {
         "properties": {
+          "active_lead_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lead Agent Name"
+          },
+          "is_lead_agent": {
+            "title": "Is Lead Agent",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/VoiceInboxItem"
@@ -43829,7 +44054,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "is_lead_agent"
         ],
         "title": "VoiceInboxResponse",
         "type": "object"
@@ -43876,6 +44102,95 @@
           }
         },
         "title": "VoiceInboxStatus",
+        "type": "object"
+      },
+      "VoiceInboxStatusResponse": {
+        "description": "What the calling key's agent needs to see why prompts do or do not arrive. Never the webhook secret.",
+        "properties": {
+          "active_lead_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Lead Agent Name"
+          },
+          "is_lead_agent": {
+            "title": "Is Lead Agent",
+            "type": "boolean"
+          },
+          "last_delivery_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Delivery Error"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "listening": {
+            "title": "Listening",
+            "type": "boolean"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "webhook",
+                  "long_poll"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "webhook_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webhook Url"
+          }
+        },
+        "required": [
+          "ready",
+          "listening",
+          "is_lead_agent",
+          "pending_count"
+        ],
+        "title": "VoiceInboxStatusResponse",
         "type": "object"
       },
       "VoiceInboxTestResponse": {
@@ -46212,7 +46527,7 @@
     },
     "/v1/action-items/ids": {
       "get": {
-        "description": "Return the user's action-item IDs (lightweight reconciliation).\n\nWithout ``completed``: returns every ID with no field reads — the cheapest\nway for a client to know which tasks it has without paging the full list.\n\nWith ``completed``: returns only non-deleted IDs in the requested bucket. The\n``completed`` bucket is filtered server-side; only documents in that bucket are\nstreamed (a two-field ``completed``, ``deleted`` projection), and the ``deleted``\nexclusion is still applied in Python since Firestore equality filters would drop\nundeleted rows that have no ``deleted`` field.\n\nDeclared before /v1/action-items/{action_item_id} so the static path is not\ncaptured as an action item id.",
+        "description": "Return the user's action-item IDs (lightweight reconciliation).\n\nWithout ``completed``: returns every ID with no field reads — the cheapest\nway for a client to know which tasks it has without paging the full list.\n\nWith ``completed``: returns only non-deleted IDs in the requested bucket. The\n``completed`` bucket is filtered server-side; only documents in that bucket are\nstreamed (a ``completed``, ``deleted``, ``conversation_id`` projection), and the ``deleted``\nexclusion is still applied in Python since Firestore equality filters would drop\nundeleted rows that have no ``deleted`` field. Tasks whose source conversation was\ndeleted are left out.\n\nBoth forms answer 503 when the read is cut short, never a partial list.\n\nDeclared before /v1/action-items/{action_item_id} so the static path is not\ncaptured as an action item id.",
         "operationId": "list_action_item_ids_v1_action_items_ids_get",
         "parameters": [
           {
@@ -54805,7 +55120,7 @@
     },
     "/v1/conversations": {
       "get": {
-        "description": "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with home_list_transcript_evidence and no transcript_segments. Omitted transcript_segments means the transcript is unknown or unloaded. Large accounts can outrun the request budget; such responses return a partial newest-first array with the X-Omi-List-Truncated: true header instead of a 504 (#11831).",
+        "description": "Clients sending X-Omi-Home-List-Transcript: 1 may receive compact Home rows with home_list_transcript_evidence and no transcript_segments. Omitted transcript_segments means the transcript is unknown or unloaded. Pages up to 50 rows can return a partial newest-first array with X-Omi-List-Truncated: true. For larger pages, exhausting the read budget returns 429 with Retry-After. Retry the same offset or cursor.",
         "operationId": "get_conversations_v1_conversations_get",
         "parameters": [
           {
@@ -58760,6 +59075,147 @@
           }
         ],
         "summary": "Reprocess Conversation",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/v1/conversations/{conversation_id}/reprocess/stream": {
+      "post": {
+        "description": "Validate and claim before SSE headers. A pending transcript can still return ordinary JSON.",
+        "operationId": "reprocess_conversation_stream_v1_conversations__conversation_id__reprocess_stream_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Language Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "const": "omi",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Reprocess Conversation Stream",
         "tags": [
           "conversations"
         ]
@@ -70293,7 +70749,7 @@
     },
     "/v1/knowledge-graph/extract": {
       "post": {
-        "description": "Return-only KG extraction through the managed knowledge_graph feature (OpenRouter Luna).\n\nDoes not write Firestore. Desktop onboarding/file-index should call this instead of\ninventing nodes/edges via chat_agent, then persist locally via save_knowledge_graph.\n\n``strict_parse`` is on at this HTTP boundary so a malformed model response fails\nclosed (502) instead of returning 200 with an empty graph, which a client cannot\ntell apart from a genuine \"no entities\" answer.",
+        "description": "Return-only KG extraction through the managed knowledge_graph feature (OpenRouter Luna).\n\nDoes not write Firestore. Desktop onboarding/file-index should call this instead of\ninventing nodes/edges via chat_agent, then persist locally via save_knowledge_graph.\n\nThe endpoint still accepts ``include_existing`` for compatibility. Even when true,\nit no longer adds stored node labels or aliases to the model prompt.\n\n``strict_parse`` is on at this HTTP boundary so a malformed model response fails\nclosed (502) instead of returning 200 with an empty graph, which a client cannot\ntell apart from a genuine \"no entities\" answer.",
         "operationId": "extract_knowledge_graph_v1_knowledge_graph_extract_post",
         "parameters": [
           {
@@ -71289,7 +71745,7 @@
     },
     "/v1/mcp/conversations": {
       "get": {
-        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor for the next position; an empty truncated page means the caller should retry the same position.",
+        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor. Retry the same position on an empty truncated page. A failed visibility check returns 503 with Retry-After and a JSON detail message.",
         "operationId": "get_conversations_v1_mcp_conversations_get",
         "parameters": [
           {
@@ -73247,6 +73703,34 @@
       }
     },
     "/v1/mcp/voice-inbox/config": {
+      "get": {
+        "description": "This key's delivery setup, and whether it is the user's Lead Agent.",
+        "operationId": "get_voice_inbox_config_v1_mcp_voice_inbox_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceInboxStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Get Voice Inbox Config",
+        "tags": [
+          "mcp"
+        ]
+      },
       "put": {
         "operationId": "configure_voice_inbox_v1_mcp_voice_inbox_config_put",
         "requestBody": {
@@ -85128,6 +85612,89 @@
       }
     },
     "/v1/users/fcm-token": {
+      "delete": {
+        "description": "Stop push delivery to one device of the signed-in account.",
+        "operationId": "remove_token_v1_users_fcm_token_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveFcmTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FcmTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Remove Token"
+      },
       "post": {
         "operationId": "save_token_v1_users_fcm_token_post",
         "parameters": [
@@ -85619,6 +86186,84 @@
           }
         ],
         "summary": "Set Lead Agent",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/v1/users/lead-agent/test": {
+      "post": {
+        "description": "Send a synthetic prompt to the user's Lead Agent and report whether it can be received.",
+        "operationId": "test_lead_agent_v1_users_lead_agent_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadAgentTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Test Lead Agent",
         "tags": [
           "users"
         ]
@@ -88284,6 +88929,24 @@
             "schema": {
               "title": "Sample Index",
               "type": "integer"
+            }
+          },
+          {
+            "description": "File name of the sample in its signed URL. Refused with 409 when another sample holds the index.",
+            "in": "query",
+            "name": "sample_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "File name of the sample in its signed URL. Refused with 409 when another sample holds the index.",
+              "title": "Sample Id"
             }
           },
           {
@@ -96802,6 +97465,18 @@
                 }
               ],
               "title": "As Of"
+            }
+          },
+          {
+            "description": "When true, also list the signed-in owner's own sensitive memories. Every such row carries owner_only: true. Ignored for any other caller.",
+            "in": "query",
+            "name": "include_own_sensitive",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "When true, also list the signed-in owner's own sensitive memories. Every such row carries owner_only: true. Ignored for any other caller.",
+              "title": "Include Own Sensitive",
+              "type": "boolean"
             }
           },
           {

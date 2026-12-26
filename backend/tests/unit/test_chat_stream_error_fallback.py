@@ -84,6 +84,8 @@ def _make_client():
     vad.VADProcessingError = type('VADProcessingError', (Exception,), {})
     vad.linear16_pcm_is_silent = MagicMock(return_value=False)
     vad.vad_is_empty_strict = MagicMock(return_value=False)
+    vad.linear16_speech_seconds = MagicMock(return_value=1.0)
+    vad.strict_speech_seconds = MagicMock(return_value=1.0)
 
     pre_recorded = _install('utils.stt.pre_recorded')
     pre_recorded.get_deepgram_model_for_language = MagicMock(return_value=('en', 'nova-2'))
@@ -100,7 +102,6 @@ def _make_client():
     # utils.retrieval.graph is imported by both utils.chat and routers.chat -- stub it
     # so tests can install per-scenario streaming behaviour.
     graph = _install('utils.retrieval.graph')
-    graph.execute_graph_chat = MagicMock()
     graph.execute_graph_chat_stream = MagicMock()
     graph.execute_chat_stream = MagicMock()
 

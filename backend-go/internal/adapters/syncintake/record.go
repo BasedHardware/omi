@@ -15,6 +15,7 @@ const (
 	unproven       = "audio_coverage_unproven"
 	intakes        = "batch_pipeline_prod_intakes"
 	duplicateField = "wal_duplicate_settlement_v1"
+	jobRetention   = 45 * 24 * time.Hour // utils/batch_pipeline/retention.py RECEIPT_RETENTION
 )
 
 type recordView struct {
@@ -23,6 +24,7 @@ type recordView struct {
 	target, prior, intake, canonical row
 	jobs                             []row
 	versions                         []time.Time
+	now                              time.Time
 }
 
 func (r *recordView) load(tx *docstore.Tx, collection, id string, more ...string) (row, error) {
@@ -53,7 +55,7 @@ func (s *Store) Record(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 	var r recordView
 	uid := c.Tenant()
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		r = recordView{uid: uid, cid: b.Conversation}
+		r = recordView{uid: uid, cid: b.Conversation, now: s.Clock.Now()}
 		var err error
 		a, err = r.discover(tx, b)
 		if err != nil || a.Wait != "" || r.content == "" {
@@ -178,7 +180,7 @@ func (r *recordView) readJobs(tx *docstore.Tx) error {
 	if !ok || len(ids) > 128 {
 		return api.ErrUnavailable
 	}
-	seen := map[string]bool{}
+	seen, expired := map[string]bool{}, false
 	for _, id := range ids {
 		segment, valid := id.(string)
 		if !valid || seen[segment] {
@@ -189,10 +191,20 @@ func (r *recordView) readJobs(tx *docstore.Tx) error {
 		if e != nil {
 			return e
 		}
+		if job == nil && float64(r.now.Unix())-field[float64](i, "accepted_at") > jobRetention.Seconds() {
+			expired = true
+			continue
+		}
 		if !r.validJob(job, segment) {
 			return api.ErrUnavailable
 		}
 		r.jobs = append(r.jobs, job)
+	}
+	if expired {
+		// Admission writes the receipt and every unit together, and a unit outlives its admission
+		// by jobRetention: past that an absent unit has expired, before it one was lost.
+		// The rest cannot prove the whole recording: answer as if the receipt had expired too.
+		r.jobs = nil
 	}
 	r.canonical, err = r.load(tx, "users", r.uid, "sync_content_ledger", r.content)
 	return err
@@ -206,7 +218,7 @@ func (r *recordView) validJob(j row, segment string) bool {
 }
 
 func (r *recordView) recheck(tx *docstore.Tx, b api.Batch) error {
-	next := recordView{uid: r.uid, cid: b.Conversation}
+	next := recordView{uid: r.uid, cid: b.Conversation, now: r.now}
 	answer, err := next.discover(tx, b)
 	if err != nil || answer.Wait != "" || next.cid != r.cid || next.content != r.content || next.generation != r.generation || !slices.Equal(r.versions, next.versions) {
 		return api.ErrUnavailable

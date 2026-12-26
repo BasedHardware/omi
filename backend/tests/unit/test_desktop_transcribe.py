@@ -26,6 +26,7 @@ from starlette.websockets import WebSocketDisconnect
 # ``Conversation`` class.
 import utils.stt.live_failure  # noqa: F401  (import-order dependency)
 import utils.stt.allowance_session  # noqa: F401 - load real ledger before legacy google package stubs
+import utils.conversations.v3.word_floor  # noqa: F401 - real counter for pre_recorded, before utils.conversations is stubbed
 import utils.stt.allowance_watch  # noqa: F401 - retain metric owners across per-case module restoration
 import utils.stt_cap_dispatch  # noqa: F401 - retain metric owners across per-case module restoration
 
@@ -186,6 +187,7 @@ def _desktop_transcribe_isolation():
             'helpers',
             'import_jobs',
             'knowledge_graph',
+            'live_account_writes',
             'llm_usage',
             'mcp_api_key',
             'mem_db',
@@ -1748,6 +1750,66 @@ class TestDurationBudgetEnforcement:
                     assert 'budget exhausted' in resp.json()['detail']
         finally:
             _cleanup_chat_client(saved)
+
+
+class TestFailedTranscriptionGivesTheTimeBack:
+    """A failed transcription returns no text, so it must not use up the daily limit."""
+
+    @staticmethod
+    def _run(send, *, used_ms=90_000, charged_ms=60_000, result=RuntimeError('provider down')):
+        client, module, saved = _make_chat_client()
+        outcome = {'side_effect': result} if isinstance(result, Exception) else {'return_value': result}
+
+        async def stream(*args, **kwargs):
+            if isinstance(result, Exception):
+                raise result
+            yield 'message: e30=\n\n'
+
+        try:
+            with patch.object(module, 'try_consume_budget', return_value=(True, used_ms, 1)), patch.object(
+                module, 'read_wav_duration_ms', return_value=charged_ms
+            ), patch.object(module, 'compute_pcm_duration_ms', return_value=charged_ms), patch.object(
+                module, 'retrieve_file_paths', return_value=['/tmp/test_vm.bin']
+            ), patch.object(
+                module, 'decode_files_to_wav', return_value=['/tmp/test_vm.wav']
+            ), patch.object(
+                module, 'transcribe_pcm_bytes', **outcome
+            ), patch.object(
+                module, 'transcribe_voice_message_segment', **outcome
+            ), patch.object(
+                module, 'process_voice_message_segment_stream', stream
+            ), patch.object(
+                module, 'settle_reserved_duration'
+            ) as settle:
+                send(client)
+                return [call.args[1:] for call in settle.call_args_list]
+        finally:
+            _cleanup_chat_client(saved)
+
+    @staticmethod
+    def _pcm(client):
+        headers = {'Content-Type': 'application/octet-stream'}
+        client.post('/v2/voice-message/transcribe', content=b'\x00' * 3200, headers=headers)
+
+    @staticmethod
+    def _multipart(client):
+        client.post('/v2/voice-message/transcribe', files={'files': ('a.webm', b'audio', 'audio/webm')})
+
+    @staticmethod
+    def _chat(client):
+        client.post('/v2/voice-messages', files=[('files', ('test.wav', b'\x00' * 100, 'audio/wav'))]).read()
+
+    @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
+    def test_provider_failure_refunds_exactly_what_was_charged(self, route):
+        assert self._run(getattr(self, route)) == [(60_000, 0)]
+
+    @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
+    def test_nothing_is_refunded_when_redis_recorded_no_charge(self, route):
+        assert self._run(getattr(self, route), used_ms=0) == [(0, 0)]
+
+    @pytest.mark.parametrize('route', ['_pcm', '_multipart', '_chat'])
+    def test_success_keeps_the_charge(self, route):
+        assert self._run(getattr(self, route), result=('Hello', 'en')) == []
 
 
 class TestVoiceMessagesEndpointBudget:

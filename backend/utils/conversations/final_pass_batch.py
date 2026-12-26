@@ -536,7 +536,13 @@ def decode_unit_evidence(
             for part, output in parts:
                 mapped = {}
                 segments = projection_segments(
-                    part, binding, output, batch_segment_id=unit, policy=policy, owners=mapped
+                    part,
+                    binding,
+                    output,
+                    batch_segment_id=unit,
+                    policy=policy,
+                    owners=mapped,
+                    go=isinstance(item, go_units.GoUnit),
                 )
                 reconstructed.update((s.id, s) for s in segments)
                 # Projection uses the decoded result clock, which may differ
@@ -826,6 +832,12 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
     cache = {key: {'embedding': vector} for key, vector in voiceprints.items()}
     owner_voiceprint_available = 'user' in cache
     words.sort(key=lambda w: w['timestamp'])
+    checks = go_units.joined(checks)
+    failure_context.phase = 'revalidate'
+    # Audio deleted while the card's pieces were being read must not reach the diarizer.
+    if not all(check() for check in checks):
+        return record_final_pass_failure('failed_revoked')
+    failure_context.phase = 'post_assembly'
     passed, outcome = run_final_pass(
         pcm,
         words,
@@ -847,9 +859,7 @@ def _run(uid, conversation, receipt, load_prints, apply, failure_context: UnitFa
     if outcome.get('naming_outcome') == 'incompatible_space':
         return record_final_pass_failure('failed_incompatible_space')
     failure_context.phase = 'revalidate'
-    if not all(check() for check in go_units.joined(checks)) or not final_pass_enabled_for(
-        uid, conversation.transcript_segments
-    ):
+    if not all(check() for check in checks) or not final_pass_enabled_for(uid, conversation.transcript_segments):
         return record_final_pass_failure('failed_revoked')
     failure_context.phase = 'post_assembly'
     labels_by_voice = {s.speaker: s for s in passed if s.speaker is not None}

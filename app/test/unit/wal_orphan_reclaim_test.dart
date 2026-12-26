@@ -16,7 +16,6 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/services/wals/wal_sqlite_mode.dart';
 import 'package:omi/services/wals/wal_sqlite_store.dart';
-import 'package:omi/services/pendant_journal/store.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -204,24 +203,6 @@ void main() {
     await sync.reclaimOrphanAudio();
     expect(files.map((f) => f.existsSync()), everyElement(isTrue), reason: 'cold rows of both owners are references');
     expect(orphan.existsSync(), isFalse, reason: 'an unreferenced orphan still drains');
-  });
-
-  test('pendant journal retains active and STORED packets byte-for-byte', () async {
-    final sync = await ledger();
-    final db = File('${dir.path}/omi-pendant-v1.sqlite');
-    final journal = PendantJournalStore.open(db.path);
-    addTearDown(journal.dispose);
-    final source = journal.start((owner: 'a', device: 'ab' * 32, epoch: 'cd' * 16, generation: 1));
-    for (var i = 0; i < 51; i++) {
-      expect(journal.append(source, i, 0, [0xf8, 0xff, 0xfe]), isTrue);
-    }
-    journal.markStored(journal.nextPage('a', 1, live: true));
-    expect(journal.pendingFrames('a'), 1);
-    final before = await db.readAsBytes();
-    final orphan = await audio(name(old));
-    await sync.reclaimOrphanAudio();
-    expect(await orphan.exists(), isFalse);
-    expect(await db.readAsBytes(), before);
   });
 
   test('multi-account census deletes old orphan and sidecar, emits aggregates only', () async {

@@ -132,7 +132,9 @@ pager routes a paid sample above 24 hours for ten minutes to `cap_hold`.
 Check the release decision and the paid redrive before intervening. Preserve
 the owner's processing choice. The fleet-wide `omi_held_content_oldest_age_seconds`
 is a different number: it includes parked earlier-month stock and Free holds, so
-it is not evidence of a paid owner waiting.
+it is not evidence of a paid owner waiting. A release that waits for intake
+(`python_intake_refused`) is left out of the paid age, because the redrive cannot move it. Its oldest
+item is `omi_held_content_intake_waiting_oldest_age_seconds`.
 
 ## Hourly waiting-age distribution
 

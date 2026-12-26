@@ -132,7 +132,16 @@ REMOVED_NIGHTLY_JOBS = {
         "ios-compile-check-merge-group",
     },
     "repo-checks.yml": {"metadata-preflight"},
-    "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
+    "backend-hermetic-e2e.yml": {
+        "replay-harness-phase0a-gauntlet",
+        # SCA-9202: backend-unit-tests.yml runs hermetic-e2e for merge groups.
+        "hermetic-e2e-merge-group",
+        "listen-pusher-stack-gauntlet-merge-group",
+        "sync-cloud-tasks-stack-gauntlet-merge-group",
+        "cancel-failed-hermetic-e2e-merge-group",
+        "cancel-failed-listen-pusher-stack-gauntlet-merge-group",
+        "cancel-failed-sync-cloud-tasks-stack-gauntlet-merge-group",
+    },
     # Ran on main pushes only, where its one output was always false.
     "backend-go-checks.yml": {"port-tasks"},
 }
@@ -140,8 +149,8 @@ ADDED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"main-push-manifest"},
     # SCA-9202: the proof job became a scope job, three shards and a slim gate.
     "backend-emulator-proofs.yml": {"scope", "emulator-proofs-gate"},
-    # SCA-9202: pull requests and manual runs; it never starts in a nightly call.
-    "backend-unit-tests.yml": {"backend-unit-shard-pr"},
+    # SCA-9202: pull requests and manual runs, and merge groups; neither starts in a nightly call.
+    "backend-unit-tests.yml": {"backend-unit-shard-pr", "hermetic-e2e"},
 }
 
 # 2026-12-10 CI queue: two shell-only gates moved to the one-CPU ubuntu-slim
@@ -322,14 +331,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "hermetic-e2e", "timeout-minutes"): "25",
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet", "timeout-minutes"): "30",
-    # These merge-group-only lanes self-scope so the queue path skips the
-    # separate detector runner. They are excluded from the pinned nightly graph.
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "hermetic-e2e-merge-group", "timeout-minutes"): "25",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
-    ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     # The Android merge-group copies never start (the workflow has no
     # merge_group trigger); test_android_maven_mirror.py still reads them.
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",

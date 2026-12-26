@@ -206,6 +206,9 @@ Shadow mode sends no notifications.
   `cloudmessaging.messages.create`) and Firestore write on `users/*/fcm_tokens`, in the
   Firebase project named by `FIRESTORE_PROJECT`. That is an IAM change for David to
   approve; the chart renders neither `PUSHD_FCM` nor such an identity.
+- **Image**: set `PUSHD_FCM=live` only on an image built from a commit that contains #30743
+  (`c982ea0fc0d9d897274eed455fd4f6b51af5aa17`). An older one deletes a token registered
+  moments ago when FCM does not know it yet.
 - **Cost per unit**: per notification, about 3 Firestore reads plus one per token, and one
   FCM call per token (FCM is free). Notifications come only from developer-webhook `message`
   replies longer than 5 characters and the one-time auto-disable notice, so the volume is

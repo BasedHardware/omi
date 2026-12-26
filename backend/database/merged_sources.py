@@ -79,12 +79,10 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
             tx.update(ref, {ERASED_WITH: conversation_id})
         else:
             session = (row.get('external_data') or {}).get('from_segments_client_session_id')
-            tx.create(
-                ref,
-                {**deletion_metadata(source, row, now), 'client_session_id': session, ERASED_WITH: conversation_id},
-            )
-        if not merging:
-            arm(tx, client, uid, source, row)
+            kept = {'kept_by_merge': True} if merging else {}
+            fields = {**deletion_metadata(source, row, now), **kept, 'client_session_id': session}
+            tx.create(ref, {**fields, ERASED_WITH: conversation_id})
+        arm(tx, client, uid, source, row, owner_deleted=not merging)
         return None
 
     claimed: list[str] = []

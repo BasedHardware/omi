@@ -71,6 +71,11 @@ SAFE_FIELDS = frozenset(
         'external_data',
         'summary_due_at',
         'v3_live_title_state',
+        'demand_enrichment_applied_hash',
+        'demand_memories',
+        'demand_app',
+        'derived_effects_transcript_sha256',
+        'go_eager_applied_revision',
     }
 )
 
@@ -265,6 +270,14 @@ def affects_home(write):
     fields = {p.split('.', 1)[0].strip('`') for p in paths}
     fields.update(t.field_path.split('.', 1)[0] for t in write.update_transforms)
     if parts[7] == 'conversations':
+        # Queue-only parking cannot change Home. A version stamp could overflow a full recording.
+        if (
+            fields <= {'v3_owner_deleted', 'v3_pending', 'v3_pending_since'}
+            and 'v3_pending_since' not in write.update.fields
+            and not write.update_transforms
+            and not write.update.fields.get('v3_pending', Value()).boolean_value
+        ):
+            return False
         # Nested lease and receipt updates carry no Home content. Mixed
         # output commits still follow the normal Home invalidation rules.
         fields.discard(CUSTODY_FIELD)

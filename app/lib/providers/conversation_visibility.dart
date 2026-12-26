@@ -46,7 +46,7 @@ extension _ConversationVisibility on ConversationProvider {
   }
 
   void _showReleasedMergeSources(Map<String, ServerConversation> sources) {
-    _conversationFetchRevision++;
+    _dropListRead();
     final home = {for (final row in conversations) row.id: row};
     for (final row in _filterPendingDeletes(sources.values.toList())) {
       if (_matchesActiveConversationFilters(row)) {

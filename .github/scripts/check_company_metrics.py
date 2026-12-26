@@ -48,6 +48,18 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.IGNORECASE,
         ),
     ),
+    (
+        "customer count",
+        re.compile(
+            r"\b\d[\d,]*\s(?:of|out of)\s(?:\d{1,3}(?:,\d{3})+|\d{3,})\s(?:\w+[ -]){0,2}"
+            r"(?:payers|subscribers|customers|viewers|readers|signups|trials|accounts)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "experiment result",
+        re.compile(rf"{_PERCENT}\s(?:vs\.?|versus|against)\s(?:the\s)?(?:control|holdout)\b", re.IGNORECASE),
+    ),
     ("customer count", re.compile(r"\bpaying_(?:subs|customers)\b[`'\"]?\s?(?:=+|:)?\s?\d[\d,]{2,}")),
 )
 _WAIVER = re.compile(r"(?im)^[ \t]*Company-Metrics:[ \t]*none[ \t]*--[ \t]*\S+")

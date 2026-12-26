@@ -305,23 +305,27 @@ OTHER_AUDIO = {
 
 
 @pytest.mark.parametrize('case', OTHER_AUDIO)
-def test_other_audio_under_a_pieces_name_is_kept_and_the_piece_stays_owed(world, case):
+def test_other_audio_under_a_pieces_name_is_kept_and_the_piece_is_saved_beside_it(world, case):
     name = stored_metadata(world, **OTHER_AUDIO[case])
     before = dict(world.bucket.metadata[name])
+    assert save() == {'stored': 2, 'saved': 1}
+    assert world.bucket.metadata[name] == before and len(world.bucket.names) == 3
+    assert f'chunks/{UID}/{CID}/1790000000.001.opus' in world.bucket.names
+    assert world.states == dict.fromkeys(KEYS, 'saved')
+    assert world.projected == [(UID, CID)]  # The session's other audio is still listed.
+    world.states.clear()
+    assert save() == {'present': 2, 'saved': 1}  # A repeat adds nothing.
+
+
+def test_a_piece_with_no_free_name_near_its_start_stays_owed(world):
+    taken = [f'chunks/{UID}/{CID}/1790000000.{ms:03}.opus' for ms in range(piece_audio.BESIDE + 1)]
+    world.bucket.names.update(taken)
     conflicts = go_session_audio.PIECES.labels('conflict')._value.get()
     assert save() == {'conflict': 1, 'stored': 1, 'saved': 1}
-    assert world.bucket.metadata[name] == before and len(world.bucket.names) == 2
-    assert world.states == {KEYS[0]: 'conflict', KEYS[1]: 'saved'}
-    assert world.projected == [(UID, CID)]  # The session's other audio is still listed.
     assert go_session_audio.PIECES.labels('conflict')._value.get() == conflicts + 1
     assert save() == {'conflict': 1, 'saved': 1}  # Looked at again whenever the session is saved.
-    world.bucket.names.discard(name)
+    world.bucket.names.discard(taken[0])
     assert save() == {'stored': 1, 'saved': 1} and world.states[KEYS[0]] == 'saved'
-
-
-def test_an_object_without_any_metadata_is_a_conflict(world):
-    world.bucket.names.add(f'chunks/{UID}/{CID}/1790000000.000.opus')
-    assert save() == {'conflict': 1, 'stored': 1, 'saved': 1}
 
 
 def test_live_capture_audio_with_the_same_encoded_bytes_counts_as_saved(world):
@@ -523,9 +527,12 @@ def test_dry_run_checks_every_piece_and_writes_nothing(world):
     before, finished = json.dumps(sorted(map(str, world.client.rows.items()))), world.finished
     assert save(dry_run=True) == {'present': 1, 'stored': 1, 'saved': 1}
     world.bucket.metadata[name].pop('v2_samples')
+    assert save(dry_run=True) == {'stored': 2, 'saved': 1}  # Other audio has the name: the save goes beside it.
+    taken = {f'chunks/{UID}/{CID}/1790000000.{ms:03}.opus' for ms in range(piece_audio.BESIDE + 1)}
+    world.bucket.names.update(taken)
     world.staged.clear()
     assert save(dry_run=True) == {'conflict': 1, 'staged_missing': 1, 'saved': 1}
-    assert world.bucket.names == {name} and world.finished == finished and world.projected == []
+    assert world.bucket.names == taken and world.finished == finished and world.projected == []
     assert json.dumps(sorted(map(str, world.client.rows.items()))) == before and world.states == {}
 
 
@@ -733,38 +740,47 @@ def test_a_longer_piece_adds_only_its_exact_rest(store):
 
 
 @pytest.mark.parametrize('first, second', [(5, 10), (10, 5), (5, 5)])
-def test_other_audio_at_the_same_start_is_never_counted_as_saved(store, first, second):
-    assert store(_sound('a', first)) == 'stored'
-    assert store(_sound('other', second)) == 'conflict'
-    assert len(store.created) == 1
+def test_other_audio_at_the_same_start_is_saved_whole_beside_it(store, first, second):
+    other = _sound('other', second)
+    assert [store(_sound('a', first)), store(other), store(other)] == ['stored', 'stored', 'present']
+    assert len(store.created) == 2
+    assert store.created[1].metadata['pcm_sha256'] == hashlib.sha256(other).hexdigest()
+    assert store.created[1].name.endswith('.001.opus') and float(store.created[1].metadata['v2_start']) == START + 0.001
 
 
 @pytest.mark.parametrize('samples', [8, 9, 16000])
-def test_a_cut_too_short_for_its_own_name_is_a_conflict(store, samples):
+def test_a_rest_too_short_for_its_own_name_is_saved_beside_it(store, samples):
     silence = bytes(2 * samples)
     assert store(silence[:8]) == 'stored'
-    assert store(silence) == 'conflict'  # Eight samples are the first four twice, under one name.
-    assert len(store.created) == 1
+    assert store(silence) == 'stored'  # Eight samples are the first four twice, under one name.
+    assert [int(blob.metadata['v2_samples']) for blob in store.created] == [4, samples - 4]
 
 
 def test_a_stored_object_on_another_clock_proves_no_first_part(store):
     sound = _sound('a', 10)
     assert store(sound[:160000]) == 'stored'
-    assert piece_audio.store(UID, CID, START + 0.0002, sound, 'standard', store.created.append) == 'conflict'
-    assert len(store.created) == 1
+    assert piece_audio.store(UID, CID, START + 0.0002, sound, 'standard', store.created.append) == 'stored'
+    assert [int(blob.metadata['v2_samples']) for blob in store.created] == [80000, 160000]
 
 
 def test_a_shorter_piece_is_not_proven_by_a_longer_one(store):
     sound = _sound('a', 10)
-    assert store(sound) == 'stored'
-    assert store(sound[:160000]) == 'conflict'
+    assert [store(sound), store(sound[:160000]), store(sound[:160000])] == ['stored', 'stored', 'present']
 
 
-def test_other_audio_where_the_rest_would_start_stops_the_piece(store):
+def test_other_audio_where_the_rest_would_start_does_not_stop_the_piece(store):
     a, b, c = _sound('a', 5), _sound('b', 2), _sound('c', 3)
-    assert [store(a), store(a + b)] == ['stored', 'stored']
-    assert store(a + c) == 'conflict'  # Longer than b, and not a repeat of it.
-    assert store(a + c[:32000]) == 'conflict'  # Shorter than b.
-    assert len(store.created) == 2
-    assert store(a + b + c) == 'stored'
-    assert store.created[2].metadata['pcm_sha256'] == hashlib.sha256(c).hexdigest()
+    assert [store(a), store(a + b), store(a + c), store(a + b + c)] == ['stored'] * 4
+    kept = [blob.metadata['pcm_sha256'] for blob in store.created]
+    assert kept == [hashlib.sha256(part).hexdigest() for part in (a, b, c, c)]
+
+
+def test_a_piece_is_encoded_once_however_many_names_are_taken(store, monkeypatch):
+    for kind in 'abc':
+        assert store(_sound(kind, 2)) == 'stored'
+    encoded, encode = [], piece_audio.storage.encode_pcm_to_opus
+    monkeypatch.setattr(
+        piece_audio.storage, 'encode_pcm_to_opus', lambda pcm, **how: encoded.append(how) or encode(pcm, **how)
+    )
+    assert store(_sound('d', 2)) == 'stored'
+    assert encoded == [{'complexity': piece_audio.OPUS_COMPLEXITY}]

@@ -6,6 +6,7 @@ import 'package:omi/services/playback/local_conversation_audio.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_cold_history.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
 /// Where the conversation player looks for the phone's own recordings of a conversation.
@@ -30,7 +31,8 @@ abstract final class LocalPlayback {
 
   /// Cold history rows that could hold [conversation]'s audio (stamped with it,
   /// or overlapping its window with [LocalConversationAudio.windowSlackSeconds]).
-  static Future<List<Wal>> coldCandidates(LocalWalSyncImpl ledger, ServerConversation conversation, String uid) {
+  static Future<List<Wal>> coldCandidates(LocalWalSyncImpl ledger, ServerConversation conversation, String uid,
+      {void Function(WalColdPage)? onPage}) {
     if (!ledger.hasColdHistory) return Future.value(const []);
     final start = (conversation.startedAt ?? conversation.createdAt).millisecondsSinceEpoch ~/ 1000;
     final finished = conversation.finishedAt;
@@ -38,7 +40,9 @@ abstract final class LocalPlayback {
     final lastEnd = segments.isEmpty ? 0.0 : segments.map((s) => s.end).reduce((a, b) => a > b ? a : b);
     final end = finished != null ? finished.millisecondsSinceEpoch ~/ 1000 : start + lastEnd.ceil();
     const slack = LocalConversationAudio.windowSlackSeconds;
-    return ledger.coldPlaybackCandidates(conversation.id, uid, startSeconds: start - slack, endSeconds: end + slack);
+    final window = LocalConversationAudio.playbackWindow(conversation);
+    return ledger.coldPlaybackCandidates(conversation.id, uid,
+        startSeconds: start - slack, endSeconds: end + slack, window: window, onPage: onPage);
   }
 
   /// The signed-in account's ledger rows, matched by [LocalConversationAudio.match]. A matched file
@@ -57,16 +61,16 @@ abstract final class LocalPlayback {
         // Older audio can sit outside the ledger's RAM working set: wal_index.sqlite still knows it (SCA-6336).
         final cold = await coldCandidates(ledger, conversation, uid);
         if (cold.isNotEmpty) {
-          final coldMatches = LocalConversationAudio.candidates(conversation, cold, ownerUid: uid);
-          audio = LocalConversationAudio.matchCandidates(conversation, [...warm, ...coldMatches]);
+          audio = LocalConversationAudio.matchCandidates(conversation, [...warm, ...cold]);
         }
       }
+      if (SharedPreferencesUtil().uid != uid) return LocalConversationAudio.none;
       if (audio.coverage != LocalAudioCoverage.full) return audio;
       for (final part in audio.parts) {
         final path = await Wal.getFilePath(part.wal.filePath);
         if (path == null || !await File(path).exists()) return LocalConversationAudio.partialMissingFile;
       }
-      return audio;
+      return SharedPreferencesUtil().uid == uid ? audio : LocalConversationAudio.none;
     } catch (_) {
       // Local playback is an optimisation: any failure leaves the server path exactly as before.
       return LocalConversationAudio.none;

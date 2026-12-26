@@ -41,6 +41,7 @@ ADMISSION_PATH = '/internal/batch/session-admissions'
 MAX_ADMISSION_BYTES = 156 << 20  # Leave headroom below workerd's 160 MiB body cap.
 MAX_ADMISSION_UNIT_SECONDS = 3600  # Mono PCM16 at 16 kHz plus base64 fits in one request.
 MAX_UPLOAD_CHUNKS = 128
+ENVELOPE_BYTES = 64 << 10  # More than an upload's keys and fields can take beside its chunks.
 # Per-operation workerd timeout (connect is 3 s). A record admission also has a
 # wall-clock send deadline, so its whole request is bounded; see go_native_record.
 HTTP_TIMEOUT_SECONDS = 30
@@ -69,6 +70,11 @@ def chunk_key(owner, audio, capture_at):
     ).hexdigest()
 
 
+def successor_id(session):
+    """The session that takes the later speech of a closed one (session.SuccessorID)."""
+    return 'bss_' + hashlib.sha256(b'session-successor\0' + session.encode()).hexdigest()
+
+
 def upload_handle(keys):
     digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
     return 'bp_go_' + digest
@@ -82,8 +88,10 @@ class Upload:
         self._capture = None
         self._owner = uid.encode()
         self._file = TemporaryFile()
-        self._journal = {}
         self._chunks: list[tuple[str, int]] = []
+        # Held chunks this upload repeats (SCA-10803) and their epoch; no audio is sent for them.
+        self.covered: set[str] = set()
+        self._epoch = None
 
     def add(self, audio, capture_at, route, metadata):
         if len(self._chunks) >= MAX_UPLOAD_CHUNKS:
@@ -101,11 +109,19 @@ class Upload:
     def __len__(self):
         return len(self._chunks)
 
+    def fits_one_request(self):
+        return sum(length + 1 for _, length in self._chunks) + ENVELOPE_BYTES <= MAX_ADMISSION_BYTES
+
     def close(self):
         self._file.close()
 
     def keys(self):
-        return sorted({key for key, _ in self._chunks})
+        return sorted({key for key, _ in self._chunks} | self.covered)
+
+    def cover(self, keys, epoch):
+        """Name held chunks whose samples the edge proved this upload repeats."""
+        self.covered.update(keys)
+        self._epoch = epoch
 
     _keys = keys
 
@@ -115,12 +131,10 @@ class Upload:
     def bind_capture(self, facts):
         """Upload-wide facts for the new conversation. Facts workerd would refuse never cost the audio."""
         encoded = _json_bytes(facts)
-        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict.
-            encoded = _json_bytes({'v3': True}) if facts.get('v3') else None
+        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict or a held file's time.
+            kept = {name: facts[name] for name in ('v3', 'hold_accepted_at') if facts.get(name)}
+            encoded = _json_bytes(kept) if kept else None
         self._capture = encoded
-
-    def bind_journal(self, bucket, claim):
-        self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
 
     def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False, grant=None):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
@@ -138,7 +152,7 @@ class Upload:
         ``byok`` signs BYOK funding into every request's owner proof; workerd
         stamps it on each chunk (#27933). No key is sent.
 
-        ``grant`` is ``('funded' | seconds, 'YYYY-MM')``: the edge's one allowance
+        ``grant`` is ``('funded' | 'recording' | seconds, 'YYYY-MM')``: the edge's one allowance
         decision. Workerd admits what it allows instead of reading the plan again; it
         is signed in its own header and ignored by an older workerd.
         """
@@ -147,7 +161,9 @@ class Upload:
         wire = {'version': 1, 'total_files': total_files, 'lane': lane, 'chunk_keys': keys}
         if content_id is not None:
             wire['content_id'] = content_id
-        wire.update(self._journal)
+        if self.covered:
+            wire['covered_keys'] = sorted(self.covered)
+            wire['engine_epoch'] = self._epoch
         if record is not None:
             # Native Record funding comes from the validated claim, not sync request keys.
             byok = record.get('byok') is True
@@ -273,6 +289,7 @@ AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
 AUDIO_PIECES_PER_CALL = 5000
+PIECES_PATH = '/internal/batch/session-pieces'
 EVIDENCE_PATH = '/internal/batch/session-evidence'
 MAX_EVIDENCE_BYTES = 64 << 20  # workerd stops adding results at 4 MiB, but always sends the first one.
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
@@ -403,8 +420,12 @@ def cover_due(after, limit):
     second value is the end. The list spans owners, so workerd checks this service's identity and there is no owner proof.
     """
     origin, audience = workerd_endpoint()
+    status = 0
+    phase = 'identity'
+    started = time.monotonic()
     try:
         token = fetch_id_token(partial(GoogleRequest(), timeout=2), audience)
+        phase = 'transport'
         response = httpx.post(
             origin + COVER_DUE_PATH,
             json={'version': 1, 'after': after, 'limit': limit},
@@ -412,13 +433,22 @@ def cover_due(after, limit):
             timeout=30,
             follow_redirects=False,
         )
+        status = response.status_code
         response.raise_for_status()
         reply = response.json()
         if reply['version'] != 1:
             raise ValueError
         return [[float(owner['oldest']), str(owner['uid'])] for owner in reply['owners'] or []], str(reply['next'])
     except Exception as error:
-        raise GoAdmissionUnavailable(f'cover listing unavailable: {type(error).__name__}') from None
+        reason = _submit_failure(status, phase, error)
+        logger.warning(
+            'event=go_cover_list reason=%s status=%d elapsed_ms=%d resumed=%d',
+            reason.value,
+            status,
+            int((time.monotonic() - started) * 1000),
+            bool(after),
+        )
+        raise GoAdmissionUnavailable('cover listing unavailable', reason=reason) from None
 
 
 def release_paid_held(uid, key, *, timeout, dry_run=False, grant=None):
@@ -569,6 +599,17 @@ def owns_pieces(uid, session, keys):
     return True
 
 
+def pieces(uid, conversation_id, source, device, start, end):
+    """``[{key, start, end, state}]`` that Go holds of one conversation's time (cmd/workerd/session_pieces.go).
+
+    None when Go cannot tell: the route is missing, the account is being erased, or the stretch holds too many.
+    """
+    body = {'conversation_id': conversation_id, 'source': source, 'client_device_id': device}
+    reply = _call('POST', PIECES_PATH, uid, _json_bytes({**body, 'start': start, 'end': end}), timeout=15)
+    found = reply.get('pieces') if reply is not None and reply.get('version') == 1 else None
+    return found if isinstance(found, list) else None
+
+
 def unit_evidence(uid, keys, *, results=False, timeout):
     """The owner's published pieces among ``keys``, with their words when ``results``.
 
@@ -595,6 +636,48 @@ def settle_audio(uid, session, states, *, finished):
             pieces.setdefault(states[key], []).append(key)
         done = finished and number == len(batches)
         _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'pieces': pieces, 'finished': done})
+
+
+REPEATS_PATH = '/internal/batch/session-repeats'
+MAX_REPEATS = 16
+
+
+def repeats(uid, request):
+    """Held chunks a unit may repeat, and the pieces of the upload's own receipt once it has one.
+
+    A chunk has ``key``, capture, ``audio_uri``, ``session`` and ``conversation_id``. The receipt is None before the
+    first attempt; its pieces have ``key``, capture (null once purged) and ``complete``. A workerd without the route
+    answers neither. Anything malformed raises, and the caller then trims nothing.
+    """
+    reply = _call('POST', REPEATS_PATH, uid, _json_bytes(request), timeout=5)
+    if reply is None:
+        return [], None
+    chunks, receipt = reply.get('chunks'), reply.get('receipt')
+    if reply.get('version') != 1 or not isinstance(chunks, list) or len(chunks) > MAX_REPEATS:
+        raise GoAdmissionUnavailable('session repeats mismatch')
+    for chunk in chunks:
+        if not _is_piece(chunk) or not all(
+            isinstance(chunk.get(name), str) for name in ('audio_uri', 'session', 'conversation_id')
+        ):
+            raise GoAdmissionUnavailable('session repeats malformed')
+    if receipt is not None and (
+        not isinstance(receipt, dict)
+        or type(receipt.get('committed')) is not bool
+        or not isinstance(receipt.get('chunks'), list)
+        or not all(_is_piece(piece, purged=True) and type(piece.get('complete')) is bool for piece in receipt['chunks'])
+    ):
+        raise GoAdmissionUnavailable('session repeats receipt malformed')
+    return chunks, receipt
+
+
+def _is_piece(value, purged=False):
+    times = [value.get(name) for name in ('capture_start', 'capture_end')] if isinstance(value, dict) else []
+    return bool(
+        times
+        and isinstance(value.get('key'), str)
+        and re.fullmatch(r'[a-f0-9]{64}', value['key'])
+        and (all(type(at) in (int, float) for at in times) or (purged and times == [None, None]))
+    )
 
 
 def backfill_receipt(uid, content_id):

@@ -149,6 +149,13 @@ first auth message; the backend fixes its platform to `web` before creating
 the conversation. Missing provenance remains unknown rather than being
 assigned to a different device.
 
+Workerd checks ordinary metered files from one named iPhone with trusted timestamps
+against landed live audio from the same source and device. At usage publication a
+proven repeat costs no extra minutes. Otherwise speech counts in its original month
+after two hours, or after 24 hours if checks remain unavailable. Automatic checks
+share one lookup per owner per minute. `GO_BATCH_REPEAT_CHECK_ENABLED=off` counts
+new files immediately. [Rollout and fair use](changes/2026-12-25-repeat-charge.md).
+
 ### Mobile Standard batch admission
 
 Flutter requests renewal every 60 seconds with `mobile_batch_capability_v1: true`
@@ -237,7 +244,21 @@ local-preview declaration is cleared and the session stays revoked. Owned captur
 attach visible restore; unowned captures resume their ordinary non-preview path.
 The custody promotion above applies only while the local-preview grant is active.
 
-A granted Flutter client whose engine settles unavailable (or exhausts its one
+With `DISPLAY_ONLY_LIVE_WORDS_FALLBACK_ENABLED` (default on), eligible sessions also
+advertise `live_words_fallback: true` on ready and renewal. A pendant client pins
+the offer at ready. If its engine fails, it adds `fallback: "live_words"` to
+the unavailable report below. Listen counts the report and keeps the batch lease.
+The phone journals while VAD loads or is unavailable, sealing at the file cap or End.
+Frames held before ready remain in the safety WAL under the same recording ID.
+
+Outside the foreground experiment, `/v4/live-words` checks the switch, a limit of
+20 opens per uid in 300 seconds, batch eligibility, cloud sync, managed STT credits
+and absence of custom STT or BYOK. The display stream opens for a visible transcript,
+closes after 15 seconds hidden in front or immediately in background, and stores
+nothing. Disabling the switch closes fallback streams with 1008 while listen keeps
+its pinned lease. Provider seconds carry `fallback_reason="display_only"`.
+
+Without the offer, a granted Flutter client whose engine settles unavailable (or exhausts its one
 runtime retry) sends `{"type":"local_preview_engine_unavailable","reason":"locale_asset_missing"}`
 before flushing held binary audio through the ordinary socket-refusal path. The
 reason is a closed engine-failure value; unknown/malformed reasons count as
@@ -494,6 +515,10 @@ no discovery scan. Default dry-run accepts `ro-prod` or `prod-operator` (use the
 outputs only counts, closed dispositions and `plan_sha256`. Apply requires a separately authorized operator using `prod-operator` with
 `--apply --approve-plan-sha256 DIGEST`; the fresh plan must match the approved digest, including source generation/digest proofs and
 conversation/job state. Firestore emulator use is refused for both.
+
+Dry-run-only `--diagnostics` adds aggregate proof reasons, read failures and decode outcomes outside the digest.
+With `--cohort-file` it also splits distinct recordings in the exact list by private membership and omits the digest from output.
+See the [three-job operator procedure](changes/2026-12-25-seal-proof-diagnostics.md) for private inputs and read limits.
 
 The tool requires `record_pending`, a completed batch-owned retained conversation, no failed upload marker, no live/unknown producer, and
 generation-pinned retained units whose last durable end covers both current and frozen `finished_at` (the same 100 ms tolerance as record

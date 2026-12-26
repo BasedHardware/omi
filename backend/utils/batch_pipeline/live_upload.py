@@ -46,7 +46,7 @@ from config.batch_pipeline_coverage_wait import (
 )
 from config.batch_pipeline_language import admission_language_exclusion_enabled, batch_admission_language
 from database import record_wal_duplicate as duplicate_ledger
-from database import recording_sessions
+from database import archive_links, recording_sessions
 from database._client import is_retryable_firestore_transaction_error
 from database.conversations import claim_record_lane_owner
 from database.batch_engine_pin import EXTERNAL_PIN, read_pin, requires_python_byok
@@ -71,10 +71,11 @@ from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.live import OWNER, record_identity
 from config import mobile_late_upload
 from utils.batch_pipeline.missing_job_retry import pending_job_route, unadmitted_wait
+from utils.batch_pipeline.retention import RECEIPT_RETENTION
 from utils.batch_pipeline.language_metrics import record_admission_exclusion
 from utils.batch_pipeline.capture_decode import decode_units
 from utils.capture.batch_coverage import covered_response
-from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
+from utils.batch_pipeline import go_record_wal, go_session, go_session_intake, late_rollover
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
 from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, record_wal_rollover_shadow, refused_speech
@@ -157,10 +158,12 @@ class _WaitResponse(JSONResponse):
     retry_conversation: str | None = None
     retry_coverage: tuple[str, str, int] | None = None
     coverage_wait: bool = False
+    coverage_checked: bool = False
     coverage_wait_conversation: str | None = None
     handoff_held: bool = False
     awaiting_recovery: bool = False
     waiting_for_jobs: bool = False
+    archive_record_open: bool = False
 
 
 # A failed read or write is not an intentional wait, even though it shares the same
@@ -231,6 +234,7 @@ def _pending(
         response.headers['X-Omi-Record-Retry'] = 'missing-jobs-v1'
     response.wait_reason = reason
     response.coverage_wait = reason is RecordUploadWait.AUDIO_COVERAGE_UNPROVEN
+    response.coverage_checked = response.coverage_wait and path == 'coverage'
     return response
 
 
@@ -760,6 +764,7 @@ async def _registered_record_response(
     rollover_s1=False,
     rollover_unsigned=None,
     measurement_clock=None,
+    late_admit=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -948,8 +953,8 @@ async def _registered_record_response(
         or row.get('client_device_id') != client_device_id
     ):
         if expired and not row.get('deleted') and row.get('source') == source:
-            # Only the device differs. Count what the server holds; the answer never changes.
-            await record_wal_device_shadow.observe(
+            # Only the device differs. Count what the server holds, after this answer, which never changes.
+            record_wal_device_shadow.launch(
                 store=store,
                 uid=uid,
                 cid=conversation_id,
@@ -997,6 +1002,22 @@ async def _registered_record_response(
             return prior, [], None, False, False, False
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
+        if (
+            not all(jobs)
+            and intake.get('owner_cancelled_at') is None
+            and time() - float(intake.get('accepted_at') or 0) > RECEIPT_RETENTION.total_seconds()
+            and all(
+                job.get('owner_id') == uid
+                and job.get('privacy_generation') == generation
+                and job.get('audio_erased_at') is None
+                for job in jobs
+                if job
+            )
+        ):
+            # Admission writes the receipt and every unit together, and a unit outlives its admission
+            # by RECEIPT_RETENTION: past that an absent unit has expired, before it one was lost.
+            # The rest cannot prove the whole recording: answer as if the receipt had expired too.
+            jobs = []
         coalesced = bool(intake.get('coalesce_group'))
         # Reuse the canonical receipt check for committed, same-owner units in
         # this privacy generation. It proves readiness, never these WAL bytes.
@@ -1145,6 +1166,23 @@ async def _registered_record_response(
                         response, 'replayed', s1=rollover_s1, unsigned=rollover_unsigned is not None
                     )
                     return response
+            if binding and not (prior or coalesced or coverage_recovery_handle or recovery_file_ids):
+                accepted = await late_rollover.accept(
+                    store=store,
+                    uid=uid,
+                    sid=recording_session_id,
+                    cid=conversation_id,
+                    source=source,
+                    device=client_device_id,
+                    content_id=content_id,
+                    clock=measurement_clock,
+                    paths=paths,
+                    pin=replay_pin,
+                    admit=late_admit,
+                )
+                if accepted is not None:
+                    return accepted
+            record_wal_metrics.observe_phone_clock(measurement_clock)
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
             probe = await record_wal_rollover_shadow.observe(
                 *proof_args,
@@ -1251,6 +1289,9 @@ async def _registered_record_response(
             recovery_tmpdir = None
             recovery_paths = paths
             recovery_settle_ready = False
+    # The coverage check removes the staged files. No await between here and the ``finally`` that drops the links.
+    # A recovery grant can still settle the upload below, so it is not counted.
+    kept = refused_speech.keep(content_id, paths) if expired and jobs and not coverage_recovery else None
     try:
         response = await _answer_registered_upload(
             store,
@@ -1273,6 +1314,8 @@ async def _registered_record_response(
             wait_for_jobs=job_route == 'open' or bool(job_route and replay_pin is None),
             replay_receipt=replay_receipt if expired else None,
         )
+        if isinstance(response, _WaitResponse) and row.get('status') == 'in_progress':
+            response.archive_record_open = True
         if (
             isinstance(response, _WaitResponse)
             and response.waiting_for_jobs
@@ -1314,6 +1357,24 @@ async def _registered_record_response(
                 # A missing observation can delay parking, never issue a grant.
                 response.awaiting_recovery = time() < coverage_recovery_park_at(first, oldest_capture)
         handoff_held = getattr(response, 'handoff_held', False)
+        if (
+            kept
+            and isinstance(response, _WaitResponse)
+            and response.coverage_checked
+            and not (response.awaiting_recovery or handoff_held)
+        ):
+            refused_speech.launch(
+                clock=measurement_clock,
+                store=store,
+                uid=uid,
+                sid=recording_session_id,
+                cid=conversation_id,
+                source=source,
+                device=client_device_id,
+                content_id=content_id,
+                go=refused_speech.UNPROVEN,
+                links=kept,
+            )
         if coverage_recovery and isinstance(response, _WaitResponse) and response.coverage_wait and not handoff_held:
             # A valid grant still works after the unsigned retry window. Only
             # extension-eligible records get the capture cutoff and paced retries.
@@ -1386,6 +1447,8 @@ async def _registered_record_response(
         if replay_pin is not None and response.status_code == 503:
             go_session_intake.count_record_refusal(OWNER)
     finally:
+        if kept:
+            kept.drop()
         if recovery_tmpdir is not None:
             await run_blocking(sync_executor, recovery_tmpdir.cleanup)
     if response.status_code == 503 and not prior and not handoff_held:
@@ -1587,7 +1650,7 @@ async def _answer_registered_upload(
             return start_response(held)
 
     if before_coverage is not None:
-        await before_coverage()
+        await before_coverage(hint_cid=conversation_id)
     from utils.batch_pipeline.record_lease_append import rearm_partial, retain_upload
 
     coverage_key = identity = None
@@ -1641,6 +1704,13 @@ async def _answer_registered_upload(
                 store=store,
             )
             if acked:
+                if before_coverage is not None:
+
+                    def acknowledge():
+                        if archive_links.enabled():
+                            store.run(lambda tx: archive_links.covered(tx, uid, content_id, [conversation_id]))
+
+                    await run_blocking(db_executor, acknowledge)
                 return covered_response()
         if expired:
             owner = (uid, conversation_id, source, client_device_id)

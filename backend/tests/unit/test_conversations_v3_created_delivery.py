@@ -594,6 +594,21 @@ def test_on_open_notes_arm_a_completed_visible_row(strict, monkeypatch):
     assert writers.store_summary('synthetic', 'c', token, 1, {'title': 'Plan'}, AT, firestore_client=strict) is False
 
 
+def test_notes_written_on_open_keep_the_users_own_summary(strict, monkeypatch):
+    monkeypatch.setattr(
+        writers.conversations, '_prepare_conversation_for_write', lambda row, *a, **kw: {**row}, raising=False
+    )
+    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
+    shown = []
+    for own in ('My words.', None):
+        strict.rows[C] = derived(structured={}, user_overview=own)
+        notes = {'title': 'Plan', 'overview': 'Generated', 'sections': [{'heading': 'New', 'body_markdown': 'Text'}]}
+        writers.store_summary('synthetic', 'c', token, 1, notes, AT, firestore_client=strict)
+        saved = strict.rows[C]['structured']
+        shown.append((saved['overview'], len(saved['sections'])))
+    assert shown == [('My words.', 0), ('Generated', 1)]
+
+
 @pytest.mark.asyncio
 async def test_a_row_that_turned_private_after_its_claim_is_never_sent(strict, delivery, monkeypatch):
     strict.rows[C] = derived()

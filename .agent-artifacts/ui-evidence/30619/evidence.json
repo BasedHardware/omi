@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-double-tap-ask-omi.png",
+      "platform": "mobile-ios",
+      "description": "Double Tap Action sheet over Device Settings showing Ask Omi (single tap off) selected",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

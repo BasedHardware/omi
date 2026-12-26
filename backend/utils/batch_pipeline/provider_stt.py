@@ -71,6 +71,7 @@ from utils.batch_pipeline.contracts import (
     projection_speech_spans,
     validate_measured_vad,
 )
+from utils.batch_pipeline.language_metrics import record_vendor_language
 from utils.batch_pipeline.recovery_disposition import (
     AUDIO_DURATION_TOLERANCE_SECONDS,
     REASONS,
@@ -781,6 +782,8 @@ async def _vendor_words(
     raise VendorCallFailure('provider', 'provider_failed', VendorAttemptOutcome.LOCAL_FAILURE)
 
 
+# What the vendor clients say about a word beyond its text; never stored in a result.
+_VENDOR_MARKS = frozenset({'speaker_fallback', 'language'})
 _VOICE_LABEL = re.compile(r'SPEAKER_[0-9]{2,3}')
 
 
@@ -853,7 +856,7 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
             raise ValueError('response language')
         fallback = any(word.get('speaker_fallback') for word in raw)
         words = validate_words(
-            [{**{k: v for k, v in word.items() if k != 'speaker_fallback'}, 'word': word['text']} for word in raw],
+            [{**{k: v for k, v in word.items() if k not in _VENDOR_MARKS}, 'word': word['text']} for word in raw],
             duration,
         )
         if not words:
@@ -861,6 +864,7 @@ async def transcribe_async(item: WorkItem, language: str | None, inspected: tupl
         return words, detected, fallback
 
     words, detected, fallback = at_stage('response_validation', 'invalid_response', validate_response)
+    record_vendor_language(service, language, response[0])
     payload = {
         'audio_seconds': duration,
         'speech_seconds': sum(span['end'] - span['start'] for span in spans),

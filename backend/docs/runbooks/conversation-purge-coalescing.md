@@ -62,6 +62,27 @@ write again. A legacy takeover changes the token and invalidates the saved scan,
 even if the legacy worker subsequently releases its lease. Handback emits the
 shared `record_fallback` event once per committed transition.
 
+## Transaction size rejections
+
+On Firestore's `InvalidArgument` for an oversized transaction, a rejected seal
+falls back to individual execution. An existing group hands back the jobs it
+still owns with a nonempty discovery cursor. Old and new workers both honor
+this cursor and resume each job with its own segment journal. Discovery can
+split journal writes, advancing the cursor only with the final chunk. Removal
+of receipts can split only after the corresponding bindings have been erased.
+Delayed batches can shrink admission and persist the remaining members after
+each successful completion chunk.
+
+An HTTP 200 with `outcome=transaction_too_big` acknowledges a **terminal
+failure**. Alert the deletion owner on any such outcome. The job stays in the
+collection with this `last_outcome`, a new generation, no active lease and
+neither due field. Count these separately from scheduled work when checking
+the oldest outstanding obligation. A delayed job rewinds to the initial cursor
+so it cannot block other jobs for that owner. Its membership and journal stay
+intact. A fresh deletion arm can schedule work again. Reverting code alone
+does not reschedule terminal failures. Investigate and resolve them through
+the deletion review process before any production replay.
+
 ## Switch, mixed versions and rollback
 
 `CONVERSATION_BATCH_PURGE_COALESCING_ENABLED` is an `ops_kill`, default **on**.
@@ -101,6 +122,76 @@ takeover's nonempty cursor and each member journal without revoking a replacemen
 worker's lease. If a leader is gone, followers recover through finite leases.
 A product revert restores the readiness gate. Release must write a fresh
 readiness marker after re-verifying the consumer revision set to resume coalescing.
+
+## Delayed pass
+
+Every deleted conversation is erased twice. The second pass takes what landed late. It is planned within 24 hours
+of the delete and has to be done by the 30th day. Its jobs are the `post_window: true` rows of
+`conversation_batch_purge_jobs`. `CONVERSATION_BATCH_PURGE_COALESCING_ENABLED` does not touch them.
+
+**Who goes next.** One reconciler pass looks at people, not at rows: one job per person, people in the order of
+their oldest delete (`post_window_started_at`). The schedule (`post_window_due_at`) only says whether a job may go
+now. Dispatches, batches and rechecks move it, so it says nothing about how long a job has waited. If at most 2,000
+jobs are due, a pass can read all of them. Otherwise it reads pages of 300 from the oldest delete, at most 2,100
+rows, and then as many again from a random later time. So jobs that cannot go, such as those of people under a hold,
+never hide everyone behind them.
+
+**One traversal per person.** A person with a live run is skipped. A saved cursor is continued before any other job
+of that person starts. A run that finds another one gives way (`busy`, again in 30 seconds). A leader takes the
+oldest 200 jobs that nobody else has taken. Cursors left from side-by-side traversals before 2026-12-25 are folded:
+the oldest goes on, the others become ordinary jobs again.
+
+**Limits.** Both are read once per pass, so they change with a new revision's environment, without new code.
+
+| Setting | `CONVERSATION_DELAYED_ERASURE_MAX_RUNNING` | `CONVERSATION_DELAYED_ERASURE_STARTS_PER_PASS` |
+|---|---|---|
+| Slow (default) | 4 | 2 |
+| Full | 12 | 6 |
+| Stop | 0 | 0 |
+
+The ceiling is 16, because the erasure queue delivers 20 tasks at once and user deletes keep 4 places. 0 in either
+stops new delayed runs only. Runs that were already sent end, and the first pass is never limited by these.
+
+**Brake.** No delayed run starts while the deletes people asked for are behind: a full page of 50 is due, or one was
+accepted more than 10 minutes ago and has never had a run. Both kinds of run use the same queue, worker threads and
+account gate, so a waiting delete is the first thing a user would notice. The rows are already read in the same pass.
+Deletes that run now, ran and failed, or are under a hold, do not brake. A full page brakes unless all of it is under a
+hold.
+
+It also brakes when answers are slow. Both signs are in the hands of the pass already:
+
+- **Its own reads.** The pass times its three reads of the purge queues. If the middle one takes 0.5 seconds or more,
+  no delayed run starts. The pass runs inside a server process, on the Firestore that also answers people. Reads made
+  for people are given up after 1.0 second (`ACTIVITY_READ_SECONDS` in `database/chat_context_reads.py`,
+  `SERVING_READ_TIMEOUT_SECONDS` in `database/rollout_cohorts.py`), so 0.5 is half of that. It comes from code, not
+  from a production measurement: compare it with `delayed_read_ms` in the first hour.
+- **The last step of each live delayed run.** A run renews its lease with every step, so `lease_until` minus the
+  length of the lease is the time of its last one. If that is 2 minutes ago or more, nobody else starts. A healthy gap
+  is under a minute. A worker that died brakes too, but only until its 5-minute lease ends.
+
+Runs that are already going are not stopped, and user deletes go as usual. Nothing is stored: every pass decides
+again, so the next normal one starts delayed runs. The brake sees slowness only once a minute, and it does not see
+slow requests that use neither Firestore nor this process.
+
+**What to watch.** `omi_batch_pipeline_privacy_post_window_overdue_seconds` is how far the oldest delayed job is past
+its plan. People under a legal hold are left out, because their jobs wait on purpose. The alert
+`omi-bpp-delayed-erasure-overdue` pages above 24 hours, and when nothing measured it for 24 hours. The reconciler log
+line carries `delayed_running`, `delayed_braked`, `delayed_dispatched` and `delayed_read_ms`, the middle one of the
+three reads that the brake compares with 500. It is written only when something was sent. Every braked pass writes its
+own line, `delayed erasure braked cause=... read_ms=...`, where the cause is `deletes_waiting`, `slow_reads` or
+`slow_step`. A pass that could not check a legal hold does not publish an age, so a longer outage shows as an age that
+nobody measured.
+
+**Rollout.** Deploy with the defaults. Provision the alert once the backlog is below 24 hours, or expect it to fire
+until then. After an hour, compare first-pass delete age, erasure queue depth and Firestore reads with the hour
+before, then raise to the full setting. Old and new servers can run side by side. The new reconciler counts runs of
+old ones by their leases. An old reconciler can still send a second job of one person, which gives way on a new
+consumer. Tasks that were queued before the rollout still run, so the limits hold fully only after they drain.
+
+**Rollback.** Redeploy the old revision. There is nothing to undo in the data: the only new value is
+`last_outcome: dispatched`, which old code ignores. The transaction size exception above applies on rollback too.
+
+[Why it changed](../listen_pusher_pipeline/changes/2026-12-25-delayed-erasure-fair-queue.md).
 
 ## Canary and owner
 

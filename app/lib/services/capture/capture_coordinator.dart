@@ -544,6 +544,8 @@ class CaptureEnvironment {
   const CaptureEnvironment({
     required this.policyMuted,
     required this.paused,
+    this.pendantMuteKnown = true,
+    this.pendantAnswers = false,
     required this.batchModeEnabled,
     required this.batchModeSuspendedForOnboarding,
     required this.deviceSupportsTranscribeLater,
@@ -580,6 +582,13 @@ class CaptureEnvironment {
 
   /// `_preferences.deviceMuted` — the user pause flag.
   final bool paused;
+
+  /// The pendant on the link that is up now has answered whether it is muted.
+  final bool pendantMuteKnown;
+
+  /// The pendant, here or away, is an Omi: it can say whether it is muted, or that it has no
+  /// mute. A Resume it cannot hear now changes nothing until it does.
+  final bool pendantAnswers;
 
   final bool batchModeEnabled;
   final bool batchModeSuspendedForOnboarding;
@@ -1007,6 +1016,26 @@ class StopDeviceSessionStage extends CaptureStage {
 class PersistDeviceMuteStage extends CaptureStage {
   const PersistDeviceMuteStage(this.muted);
   final bool muted;
+}
+
+/// Remember a Pause or Resume the pendant cannot confirm now.
+class AskPendantMuteStage extends CaptureStage {
+  const AskPendantMuteStage(this.paused);
+  final bool paused;
+}
+
+/// Send a waiting Pause to a connected pendant while a call or the phone has the capture.
+class DeliverPendantPauseStage extends CaptureStage {
+  const DeliverPendantPauseStage();
+}
+
+/// Read the pendant's mute again on a link this phone already holds.
+class PendantMuteCheckRequested extends CaptureEvent {
+  const PendantMuteCheckRequested();
+}
+
+class RefreshPendantMuteStage extends CaptureStage {
+  const RefreshPendantMuteStage();
 }
 
 /// Post-mute tail of `pauseDeviceRecording`.
@@ -1976,6 +2005,7 @@ CaptureTransition _transitionCapture(CaptureCoordinatorState state, CaptureEvent
       PhoneBatchStartRequested() => _reducePhoneBatchStart(state, event),
       UplinkSilenceElapsed() => _reduceUplinkSilence(state, event, env),
       ResumeSilencePaused() => _reduceSilenceResume(state, env),
+      PendantMuteCheckRequested() => _reducePendantMuteCheck(state),
       DevicePauseRequested() => _reduceDevicePause(state, env),
       DeviceResumeRequested() => _reduceDeviceResume(state, env),
       CallStateChanged() => _reduceCall(state, env),
@@ -2517,10 +2547,18 @@ CaptureTransition _reduceFinish(CaptureCoordinatorState state, String? liveConve
   );
 }
 
+CaptureTransition _reducePendantMuteCheck(CaptureCoordinatorState state) => CaptureTransition(state, [
+      if (state.connectedDevice != null)
+        state.phoneOwns || state.callActive || state.pendantSuspension != null
+            ? const RunStage(DeliverPendantPauseStage())
+            : const RunStage(RefreshPendantMuteStage()),
+    ]);
+
 CaptureTransition _reducePause(CaptureCoordinatorState state, CaptureEnvironment env) {
   if (state.pendantSuspension?.reason == SuspendReason.reconnect) {
     return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, true)), [
       if (env.silencePaused) const RunStage(SilencePauseMarkerStage(false)),
+      const RunStage(AskPendantMuteStage(true)),
       if (!state.callActive) const PolicyWrite(true, unlessCallActive: true),
     ]);
   }
@@ -2560,11 +2598,11 @@ CaptureTransition _reducePause(CaptureCoordinatorState state, CaptureEnvironment
         RunStage(RecordingMarkStage(RecordingState.pause)),
         RunStage(PauseDeviceTailStage()),
       ]),
-    // A suspended pendant only records wasPaused — pausing must never write
-    // the shared policy under another owner or under a call.
+    // Pausing a suspended pendant must never write the shared policy under
+    // another owner or under a call. The pendant itself is still told.
     _ when state.pendantSuspension != null => CaptureTransition(
         state.copyWith(suspended: _withPendantWasPaused(state.suspended, true)),
-        const [],
+        const [RunStage(AskPendantMuteStage(true)), RunStage(DeliverPendantPauseStage())],
       ),
     _ when state.connectedDevice != null && !state.phoneOwns && !state.callActive => CaptureTransition(state, const [
         RunStage(PersistDeviceMuteStage(true)),
@@ -2575,8 +2613,12 @@ CaptureTransition _reducePause(CaptureCoordinatorState state, CaptureEnvironment
   };
 }
 
+CaptureTransition _askResume(CaptureCoordinatorState state) =>
+    CaptureTransition(state, const [RunStage(AskPendantMuteStage(false))]);
+
 CaptureTransition _reduceResume(CaptureCoordinatorState state, CaptureEnvironment env) {
   if (state.pendantSuspension?.reason == SuspendReason.reconnect) {
+    if (env.pendantAnswers) return _askResume(state);
     return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)),
         [if (!state.callActive) const PolicyWrite(false, unlessCallActive: true)]);
   }
@@ -2605,12 +2647,12 @@ CaptureTransition _reduceResume(CaptureCoordinatorState state, CaptureEnvironmen
         PolicyWrite(false),
         RunStage(ResumeDeviceTailStage()),
       ]),
-    _ when state.pendantSuspension != null => CaptureTransition(
-        state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)),
-        const [],
-      ),
+    _ when state.pendantSuspension != null => env.pendantAnswers
+        ? _askResume(state)
+        : CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)), const []),
     _ when env.policyMuted && state.connectedDevice != null && !state.phoneOwns && !state.callActive =>
       CaptureTransition(state, const [RunStage(PersistDeviceMuteStage(false)), PolicyWrite(false)]),
+    _ when env.policyMuted && env.pendantAnswers && !state.phoneOwns && !state.callActive => _askResume(state),
     _ => CaptureTransition(state, const []),
   };
 }
@@ -2667,7 +2709,7 @@ CaptureTransition _reduceOfflineMuteToggle(CaptureCoordinatorState state, Captur
       return _reduceResume(state, env);
     }
     if (state.callActive) return CaptureTransition(state, const []);
-    return CaptureTransition(state, const [PolicyWrite(false)]);
+    return env.pendantAnswers ? _askResume(state) : CaptureTransition(state, const [PolicyWrite(false)]);
   }
   return _reduceDevicePause(state, env);
 }
@@ -2691,7 +2733,8 @@ CaptureTransition _reduceDeviceStart(
       connected != null &&
       state.active?.deviceId == connected.id &&
       state.active?.accountId == env.accountId) {
-    return CaptureTransition(state, const []);
+    // A short drop keeps the owner, but the new link has said nothing about its mute.
+    return CaptureTransition(state, [if (!env.pendantMuteKnown) const RunStage(RefreshPendantMuteStage())]);
   }
 
   if (state.phoneOwns || state.callActive) {
@@ -2719,6 +2762,7 @@ CaptureTransition _reduceDeviceStart(
           _refreshPendantSuspensionDevice(suspended, connected);
         }
       }
+      effects.add(const RunStage(DeliverPendantPauseStage()));
     }
     return CaptureTransition(state.copyWith(suspended: suspended, connectedDevice: () => connected), effects);
   }
@@ -2751,8 +2795,10 @@ CaptureTransition _reduceDeviceStart(
       // Physical start still flushes/rebinds the WAL and reinstalls ingress.
       // Only the logical recording identity survives; no gap recovery is claimed.
       effects
-        ..add(RunStage(PersistDeviceMuteStage(entry.wasPaused)))
-        ..add(PolicyWrite(entry.wasPaused, unlessCallActive: true))
+        // The pendant's own state comes first, both ways: another phone may have
+        // paused or resumed it. A paused phone drops all audio until it answers.
+        ..addAll([if (entry.wasPaused) const PolicyWrite(true, unlessCallActive: true)])
+        ..add(const RunStage(ResolveDeviceMuteStage()))
         ..add(const RunStage(StartDeviceSessionStage(deviceRequested: true, promptLocation: false, deferForCall: true)))
         ..add(const RunStage(ReconnectObservationStage('reconnect_resumed')));
       return CaptureTransition(
@@ -2949,9 +2995,6 @@ CaptureTransition _reduceDeviceResume(CaptureCoordinatorState state, CaptureEnvi
       PolicyWrite(false),
       RunStage(ResumeDeviceTailStage()),
     ]);
-  }
-  if (state.pendantSuspension != null) {
-    return CaptureTransition(state.copyWith(suspended: _withPendantWasPaused(state.suspended, false)), const []);
   }
   return _reduceResume(state, env); // Idle muted pendant: unmute like the app's Resume, never a dead end.
 }

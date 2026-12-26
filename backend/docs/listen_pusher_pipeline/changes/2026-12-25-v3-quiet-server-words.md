@@ -24,6 +24,33 @@ recording leaves no such time, so a recording with an upload stays ordinary afte
 a run itself. If that run ends before the builder's next pass, the card is quiet although the phone just brought the
 words.
 
+Files the server accepted and held until their release follow the same rule in any recording, also one from a phone.
+Their day starts when the server accepted the file, or when its sound ended if that is later. Python sends the first
+time with the held file (`hold_accepted_at`). Go Batch writes it (`v3_held_audio_accepted_at`) and the time the words
+landed (`v3_released_words_landed_at`) together with the words. The accepted time is never older than the words the
+recording already had, so fresh words from a phone keep the card ordinary. If a phone brings words after that, the card
+is ordinary too. Go writes the same for an upload it parked for more than a day, such as until its owner paid.
+
+The 72-hour tier is as before. An upload with its own row whose recording started over 72 hours ago gets
+`processing_tier=historical`, and its card owes no notes, memories or push until the person opens it.
+
+Python sends `hold_accepted_at` in the capture header, so a workerd that does not know it accepts the file
+and its card is ordinary. Python and Go can deploy or roll back in any order.
+
+A held file that Python batch transcribes itself follows the same rule. Intake keeps the time on the file's jobs
+(`held_accepted_at`), and projection writes the same two fields together with the words. Intake and the projection host
+can deploy in any order: until both have it, such a card is ordinary. So are held files taken in before that.
+
+Any other upload that Python batch kept for over a day counts from its arrival (the job's `enqueued_at`), as in Go. It
+waited in the queue, or was parked until its owner had allowance again. Uploads that wait already are covered too.
+
+Not covered, so ordinary:
+
+- Desktop uploads into an existing server recording, also held ones. Their card may still be announced.
+- Pendant journal audio that waits before the journal worker hands it over. Nothing on it says when the server had the
+  last of it. Once handed over, it counts like any other upload.
+- Conversations outside v3. The quiet mark is written by the v3 builder only.
+
 With `RECORD_TOKEN_LEASE_MODE` or `RECORD_GAP_FILL` on, a phone can also add sound to a closed recording, and nothing on
 the row says when. Both are off. Before one is turned on, that sound needs a time of its own that this rule reads.
 

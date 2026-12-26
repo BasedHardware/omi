@@ -1,6 +1,13 @@
 {
   "entries": [
     {
+      "path": "routers/sync.py",
+      "function": "sync_local_files_v2.track_archive_answer",
+      "kind": "start_background_task",
+      "count": 1,
+      "why": "Archived upload wait reason (#30901): adds a diagnostic label to this upload's waiting row after the answer is decided. Not awaited so a slow write cannot delay the answer. Losing it at SIGKILL is safe: the row stays queued and reports its previous reason or other; no audio, link or answer depends on it."
+    },
+    {
       "path": "utils/hidden_paywall_signups.py",
       "function": "start_hidden_signup_check",
       "kind": "start_background_task",
@@ -13,6 +20,13 @@
       "kind": "submit_with_context",
       "count": 1,
       "why": "SCA-10811 samples a decided 409 for aggregate metrics only. SIGKILL loses at most one sample per worker, the phone keeps its audio, the Redis marker expires and backend_server reaps the worker's temporary links."
+    },
+    {
+      "path": "utils/batch_pipeline/record_wal_device_shadow.py",
+      "function": "_launch",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "SCA-9435 compares a decided 409 with stored audio for aggregate metrics only. SIGKILL loses at most one count per worker, the phone keeps its audio, and the next launch removes leftover links."
     },
     {
       "path": "utils/ai_profile_refresh.py",
@@ -207,8 +221,15 @@
       "path": "utils/conversations/process_conversation.py",
       "function": "_process_conversation_steps.derived_effects_steps",
       "kind": "submit_with_context",
-      "count": 5,
-      "why": "pre-existing; unreviewed; durability risk: structured vector, action items, goal progress and created webhook are fire-and-forget on postprocess_executor; the created webhook is submitted from one of two mutually exclusive sites (directly, or by the merge via created_webhook_observer once it can no longer roll back, #22415), so still at most once per run"
+      "count": 1,
+      "why": "pre-existing; unreviewed; durability risk: the structured vector is fire-and-forget on postprocess_executor"
+    },
+    {
+      "path": "utils/conversations/process_conversation.py",
+      "function": "_process_conversation_steps.submit_when_permanent",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "The existing action items, goal progress and created webhook submissions moved behind one helper; durability risk unchanged: fire-and-forget on postprocess_executor. A merge starts them itself once it can no longer roll back (#22415), so each still runs at most once per run"
     },
     {
       "path": "utils/conversations/process_conversation.py",

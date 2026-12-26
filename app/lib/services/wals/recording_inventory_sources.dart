@@ -130,7 +130,7 @@ bool _validWalReferenceRow(Object? value) {
 
 // Every row and every checkpoint in wal_index.sqlite is a reference, whether or
 // not the store is authoritative now: a stale reference only keeps a file.
-_Decoded _decodeSqlite(String file, String kind) {
+_Decoded _decodeSqlite(String file, String kind, {bool streamRows = false, _CensusPacer? pace}) {
   try {
     final store = WalSqliteStore.openInventory(file);
     try {
@@ -144,6 +144,20 @@ _Decoded _decodeSqlite(String file, String kind) {
           }
           return _Decoded(rows, null);
         }
+        if (streamRows) {
+          // Retain only the reference projection needed for correlation across
+          // sources. A failed scan discards the whole result, including partial rows.
+          final references = <RecordingInventoryRow>[];
+          var invalid = 0;
+          store.withPayloads((rows) {
+            for (final (_, row) in rows) {
+              references.add(_row(row));
+              if (!_validWalReferenceRow(row)) invalid++;
+              if (references.length % 100 == 0) pace?.checkpoint();
+            }
+          });
+          return _Decoded(references, null, authoritative: store.authoritative, invalidRows: invalid);
+        }
         final rows = store.allRows();
         return _Decoded([for (final row in rows) _row(row)], null,
             authoritative: store.authoritative, invalidRows: rows.where((row) => !_validWalReferenceRow(row)).length);
@@ -151,6 +165,8 @@ _Decoded _decodeSqlite(String file, String kind) {
     } finally {
       store.dispose();
     }
+  } on RecordingCensusCancelled {
+    rethrow;
   } catch (_) {
     return _Decoded([], 'unreadable');
   }
@@ -158,9 +174,7 @@ _Decoded _decodeSqlite(String file, String kind) {
 
 String? _kind(String name) {
   if (name == WalSqliteStore.fileName) return 'sqlite_index';
-  // PendantJournalStore stores both active and STORED packets inline as
-  // BLOBs, never by .bin path. Its database and SQLite companions are
-  // custody, not audio. Fence them if they share a scanned directory.
+  // Protect any legacy inline audio and SQLite companions from orphan reclaim.
   if (name == 'omi-pendant-v1.sqlite' ||
       name.startsWith('omi-pendant-v1.sqlite-') ||
       // SQLite readers themselves update -shm. Only the database and

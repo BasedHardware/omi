@@ -32,8 +32,11 @@ func vendorDeletionDB(t *testing.T, s *sessionstore.Store) docstoretest.Bench {
 			t.Error(err)
 		}
 	})
-	// Start the emulator before measuring the bounded worker read.
 	if _, err := db.Raw.Doc("users/owner").Set(t.Context(), map[string]any{"test": true}); err != nil {
+		t.Fatal(err)
+	}
+	// The first read of a fresh emulator can outlast the worker's limit, and the worker then sends nothing.
+	if _, err := r.Deleted(t.Context(), traceTenant("owner"), []docstore.DeletionBinding{{IDs: []string{"warm"}, Start: 1, End: 2}}); err != nil {
 		t.Fatal(err)
 	}
 	s.ReadDeletion = r.Deleted
@@ -57,7 +60,15 @@ func (v *deletingVendor) SendReserved(ctx context.Context, live queue.Admitting,
 }
 
 func TestVendorDeletion(t *testing.T) {
-	cases := []string{"before", "during", "during_overlap", "merged", "card", "sql", "missing", "timeout", "reply_timeout", "post_timeout", "live", "chain", "chain_deleted", "span_inside", "span_chain", "span_touch", "span_overlap", "span_unknown", "span_untrusted", "bad_type", "chain_missing", "chain_cycle", "chain_A", "chain_B"}
+	cases := []string{"before", "during", "during_overlap", "during_block", "merged", "card", "sql", "missing", "timeout", "reply_timeout", "post_timeout", "live", "chain", "chain_deleted", "span_inside", "span_chain", "span_touch", "span_overlap", "span_unknown", "span_untrusted", "bad_type", "chain_missing", "chain_cycle", "chain_A", "chain_B"}
+	blocks := map[string]bool{ // Whether the chunk must wait.
+		"block_whole": true, "block_part": true, "block_touch": false, "block_untrusted": true, "block_unknown": true,
+		"block_kept_by_neighbor": false, "block_half_kept": true, "block_neighbor_deleted": true,
+		"claim_live": false, "claim_deleted": true, "claim_deleted_elsewhere": false, "block_chain": true, "block_lifted": true,
+	}
+	for name := range blocks {
+		cases = append(cases, name)
+	}
 	for _, id := range []string{"A", "B", "C"} {
 		for _, flag := range []string{"v3_audio_purge_pending", "v3_audio_erased"} {
 			cases = append(cases, "chain_"+id+"_"+flag)
@@ -142,6 +153,42 @@ func TestVendorDeletion(t *testing.T) {
 					f.exec(`UPDATE session_chunks SET metadata=metadata||'{"untrusted_capture":true}'`)
 				}
 				put("conversations/"+id, map[string]any{"started_at": time.Unix(60, 0), "deleted": false, "v3_audio_purge_pending": false, "deleted_spans": cuts})
+			case "block_whole", "block_part", "block_touch", "block_untrusted", "block_unknown", "block_kept_by_neighbor", "block_half_kept",
+				"block_neighbor_deleted", "claim_live", "claim_deleted", "claim_deleted_elsewhere", "block_chain", "block_lifted":
+				own := func(card string, start, end int64) map[string]any {
+					return map[string]any{"conversation_id": card, "start": time.Unix(start, 0), "end": time.Unix(end, 0)}
+				}
+				put("deleted_conversations/gone", map[string]any{"deleted_at": time.Unix(200, 0)})
+				block, claims, id := []any{own("gone", 90, 120)}, []any{own("gone", 90, 120)}, "bound"
+				switch when {
+				case "block_part":
+					block = []any{own("gone", 90, 101)}
+					claims = nil
+				case "block_touch":
+					block, claims = []any{own("gone", 90, 100)}, []any{own("gone", 90, 100), own("kept", 110, 120)}
+				case "block_untrusted":
+					f.exec(`UPDATE session_chunks SET metadata=metadata||'{"untrusted_capture":true}'`)
+					block, claims = []any{own("gone", 1, 2)}, nil
+				case "block_unknown":
+					block, claims = []any{map[string]any{"conversation_id": "gone"}}, nil
+				case "block_kept_by_neighbor":
+					claims = append(claims, own("kept", 95, 115))
+				case "block_half_kept":
+					claims = append(claims, own("kept", 95, 105))
+				case "block_neighbor_deleted":
+					claims = append(claims, own("other", 95, 115))
+					put("deleted_conversations/other", map[string]any{"deleted_at": time.Unix(200, 0)})
+				case "claim_live":
+					block, claims = nil, []any{own("kept", 90, 120)}
+				case "claim_deleted":
+					block = nil // A full recording has no room for the block.
+				case "claim_deleted_elsewhere":
+					block, claims = nil, []any{own("gone", 0, 90), own("kept", 90, 120)}
+				case "block_chain":
+					put("conversations/bound", map[string]any{"deleted": true, "sync_merged_into": "target"})
+					id = "target"
+				}
+				put("conversations/"+id, map[string]any{"recording": true, "deleted": false, "send_blocked_spans": block, "claims": claims})
 			case "bad_type":
 				put("conversations/bound", map[string]any{"deleted": "malformed"})
 			case "before":
@@ -177,6 +224,10 @@ func TestVendorDeletion(t *testing.T) {
 				case "during_overlap":
 					put("conversations/bound", map[string]any{"deleted": false, "deleted_spans": []any{
 						map[string]any{"start": time.Unix(104, 0), "end": time.Unix(106, 0)}}})
+				case "during_block":
+					own := []any{map[string]any{"conversation_id": "gone", "start": time.Unix(90, 0), "end": time.Unix(120, 0)}}
+					put("deleted_conversations/gone", map[string]any{"deleted": true})
+					put("conversations/bound", map[string]any{"deleted": false, "send_blocked_spans": own, "claims": own})
 				}
 			}}
 			if route == session.Soniox {
@@ -195,16 +246,16 @@ func TestVendorDeletion(t *testing.T) {
 			}
 			began := time.Now()
 			run()
-			if when == "during_overlap" {
+			if strings.HasPrefix(when, "during_") {
 				if time.Since(began) > 2*time.Second || sends != 1 {
-					t.Fatalf("a cut during the call held the slot for %v", time.Since(began))
+					t.Fatalf("a cut or a block during the call held the slot for %v", time.Since(began))
 				}
 				f.exec("UPDATE session_chunks SET ready_at=now()")
-				run() // The next pass reads the cut before the grant.
+				run() // The next pass reads it before the grant.
 				f.want(session.Pending, route)
 			}
 			spanWait := when == "span_overlap" || when == "span_unknown" || when == "span_untrusted"
-			pending := spanWait || when == "bad_type" || when == "chain_missing" || when == "chain_cycle"
+			pending := spanWait || blocks[when] || when == "bad_type" || when == "chain_missing" || when == "chain_cycle"
 			if when == "timeout" || when == "post_timeout" || pending {
 				f.want(session.Pending, route)
 				var attempts int
@@ -221,6 +272,9 @@ func TestVendorDeletion(t *testing.T) {
 					}
 					if when == "span_overlap" {
 						outcome = "span_overlap"
+					}
+					if blocks[when] {
+						outcome = "send_blocked"
 					}
 					if audioMeter(t, reg, "omi_session_vendor_deletion_checks_total")[outcome] != 1 {
 						t.Fatalf("missing outcome %s", outcome)
@@ -283,7 +337,9 @@ func TestVendorDeletion(t *testing.T) {
 			switch when {
 			case "live", "span_touch", "chain", "post_timeout", "missing", "timeout", "reply_timeout":
 				want, external = 1, 1
-			case "during", "during_overlap":
+			case "block_touch", "block_kept_by_neighbor", "claim_live", "claim_deleted_elsewhere":
+				want, external = 1, 1
+			case "during", "during_overlap", "during_block":
 				external = 1
 			}
 			billed := audioMeter(t, reg, "omi_batch_pipeline_vendor_attempt_audio_seconds_total")
@@ -318,7 +374,25 @@ func TestVendorDeletion(t *testing.T) {
 					t.Fatal("live neighbor blocked")
 				}
 			}
-			if want == 0 && !pending && when != "during_overlap" {
+			if blocks[when] {
+				f.tenant(func(a queue.Admitting) error {
+					if err := f.gpu.store.CheckVendorDeletion(t.Context(), a, "", handoverKey().UploadID()); err != nil {
+						t.Fatalf("an unfinished delete refused the upload's receipt: %v", err)
+					}
+					return nil
+				})
+			}
+			if when == "block_lifted" {
+				// A merge gave the interval to a live card, so the waiting chunk is sent.
+				put("conversations/bound", map[string]any{"recording": true, "deleted": false, "send_blocked_spans": []any{},
+					"claims": []any{map[string]any{"conversation_id": "merged", "start": time.Unix(90, 0), "end": time.Unix(120, 0)}}})
+				f.exec("UPDATE session_chunks SET ready_at=now()")
+				run()
+				if sends != 1 {
+					t.Fatal("a lifted block still held the chunk")
+				}
+			}
+			if want == 0 && !pending && !strings.HasPrefix(when, "during_") {
 				f.tenant(func(a queue.Admitting) error {
 					if err := f.gpu.store.CheckVendorDeletion(t.Context(), a, handoverKey(), ""); !errors.Is(err, session.ErrDeleted) {
 						t.Fatalf("fence %v", err)

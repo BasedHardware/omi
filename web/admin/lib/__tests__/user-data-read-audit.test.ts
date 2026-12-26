@@ -25,6 +25,7 @@ vi.mock("@/lib/firebase/admin", () => ({
 vi.mock("@/lib/dev-auth", () => ({ DEV_BYPASS_ENABLED: false }));
 
 import { GET as userNotificationsGET } from "@/app/api/omi/notifications/user-notifications/route";
+import { MARK_READ_TIMEOUT_MS } from "@/lib/deletion-marks";
 import { GET as chatLabQuestionsGET } from "@/app/api/omi/chat-lab/questions/route";
 import { GET as fairUseUserGET } from "@/app/api/omi/fair-use/user/[uid]/route";
 import {
@@ -227,7 +228,7 @@ describe("fail-closed user_data.read audit", () => {
       actor: { uid: "admin", email: null },
       targetUid: TARGET,
       route: "GET /api/omi/notifications/user-notifications",
-      fieldsAccessed: expect.arrayContaining(["messages", "memories"]),
+      fieldsAccessed: expect.arrayContaining(["messages", "conversations"]),
       reason: "ticket 42 follow-up",
     });
     expect(Date.parse(rows[0].timestamp)).not.toBeNaN();
@@ -250,6 +251,56 @@ describe("fail-closed user_data.read audit", () => {
         fieldsAccessed: ["messages"],
       }),
     ]);
+  });
+
+  it.each([
+    ["is being deleted", { wipe_status: "pending_deletion" }, false],
+    ["kept its account", { wipe_status: "cancelled" }, true],
+  ])(
+    "samples the messages of an owner who %s only if the account is kept",
+    async (_case, deletion, sampled) => {
+      state.db.table("account_deletions").set(TARGET, deletion);
+      const body = JSON.stringify(await (await questions("deputy")).json());
+      expect(body.includes(SAMPLED_QUESTION)).toBe(sampled);
+      expect(body).toContain(CURATED_QUESTION);
+    }
+  );
+
+  it.each<[string, () => Promise<never>]>([
+    ["fail", () => Promise.reject(new Error("synthetic read failure"))],
+    ["never end", () => new Promise<never>(() => {})],
+  ])("samples nobody when the deletion reads %s", async (_case, getAll) => {
+    state.db.getAll = getAll;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const response = questions("deputy");
+      await vi.advanceTimersByTimeAsync(MARK_READ_TIMEOUT_MS);
+      const body = JSON.stringify(await (await response).json());
+      expect(body).not.toContain(SAMPLED_QUESTION);
+      expect(body).toContain(CURATED_QUESTION);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks the account it always samples like any other", async () => {
+    const getAll = vi.spyOn(state.db, "getAll");
+    await questions("deputy");
+    const [fixed] = getAll.mock.calls[0] as { id: string }[];
+    expect(fixed.id).not.toBe(TARGET);
+    const own = "how long did the planning meeting take";
+    state.db.table(`users/${fixed.id}/messages`).set("m", {
+      sender: "human",
+      text: own,
+      created_at: "2026-07-01T09:00:00Z",
+    });
+    const sampled = async () =>
+      JSON.stringify(await (await questions("deputy")).json()).includes(own);
+    expect(await sampled()).toBe(true);
+    state.db
+      .table("account_deletions")
+      .set(fixed.id, { wipe_status: "pending_deletion" });
+    expect(await sampled()).toBe(false);
   });
 
   it("keeps reads out of the team audit log that team:read and the agent can list", async () => {
@@ -377,16 +428,16 @@ describe("enhanced data protection in user-notifications", () => {
     const byId = Object.fromEntries(
       body.notifications.map((n: any) => [n.id, n])
     );
-    expect(byId["m-enh"].text).toBe("[encrypted]");
+    expect(byId["m-enh"].text).toBe("[not available]");
     expect(byId["m-enh"].conversation_context).toEqual([
       { id: "c-enh", title: "Enhanced", overview: "", transcript: "" },
     ]);
-    // Standard data still flows: compressed transcripts and memories.
-    expect(byId["m-std"].text).toBe(PLAIN_TEXT);
+    // A standard transcript still flows; message text and memories never do.
+    expect(byId["m-std"].text).toBe("[not available]");
     expect(byId["m-std"].conversation_context[0].transcript).toContain(
       PLAIN_SEGMENT
     );
-    expect(body.user_context.user_facts).toContain("likes green tea");
+    expect(body.user_context.user_facts).toBe("[not available]");
   });
 
   it("holds no decryption code or key", () => {

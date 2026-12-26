@@ -32,6 +32,8 @@ import { deleteFCMToken } from '@/lib/firebase';
 describe('deleteFCMToken', () => {
   const unsubscribe = vi.fn();
   const getSubscription = vi.fn();
+  const close = vi.fn();
+  let shown: { close: () => void }[];
 
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -39,9 +41,16 @@ describe('deleteFCMToken', () => {
     getSubscription.mockReset().mockResolvedValue(null);
     getSubscription.mockResolvedValueOnce({ unsubscribe });
     messaging.deleteToken.mockReset().mockResolvedValue(true);
+    close.mockReset();
+    shown = [{ close }];
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
-      value: { getRegistration: async () => ({ pushManager: { getSubscription } }) },
+      value: {
+        getRegistration: async () => ({
+          pushManager: { getSubscription },
+          getNotifications: async () => shown.splice(0),
+        }),
+      },
     });
   });
   afterEach(() => {
@@ -66,6 +75,25 @@ describe('deleteFCMToken', () => {
     getSubscription.mockResolvedValue({ unsubscribe });
     await expect(deleteFCMToken()).rejects.toThrow('still active');
     expect(messaging.deleteToken).not.toHaveBeenCalled();
+  });
+
+  it('closes the shown notifications at once', async () => {
+    unsubscribe.mockReturnValue(new Promise(() => {})); // no network
+    void deleteFCMToken();
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalled());
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['ended', async () => true],
+    ['could not be ended', () => Promise.reject(new Error('offline'))],
+  ])('closes one shown before the subscription %s', async (_name, end) => {
+    unsubscribe.mockImplementation(() => {
+      shown.push({ close });
+      return end();
+    });
+    await deleteFCMToken().catch(() => {});
+    expect(close).toHaveBeenCalledTimes(2);
   });
 
   it('succeeds when another tab ended the subscription first', async () => {

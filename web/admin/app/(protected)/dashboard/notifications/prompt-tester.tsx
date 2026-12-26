@@ -237,6 +237,7 @@ export default function PromptTester() {
     []
   );
   const [loading, setLoading] = useState(false);
+  const [partial, setPartial] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState("");
@@ -263,6 +264,7 @@ export default function PromptTester() {
       if (!res.ok) throw new Error(data.error || "Failed to load");
       setNotifications(data.notifications);
       setUserContext(data.user_context);
+      setPartial(data.partial === true);
       setRegenerated(new Array(data.notifications.length).fill(null));
     } catch (e: any) {
       setError(e.message);
@@ -276,10 +278,6 @@ export default function PromptTester() {
     setRegenerating(true);
     setProgress(0);
 
-    const recentNotificationsStr = notifications
-      .map((n) => `[${new Date(n.created_at).toLocaleDateString()}]: ${n.text}`)
-      .join("\n");
-
     const items = notifications.map((n) => {
       let convoContext: string;
       if (n.conversation_context.length > 0) {
@@ -292,14 +290,13 @@ export default function PromptTester() {
         });
         convoContext = parts.join("\n\n");
       } else {
-        convoContext = `[Conversation transcript not stored. The notification originally generated from this conversation was: "${n.text}"]`;
+        convoContext = "[Conversation not available]";
       }
 
       return {
         current_conversation: convoContext,
-        recent_notifications: recentNotificationsStr,
+        recent_notifications: "[not available]",
         past_conversations: "No relevant past conversations found.",
-        original_notification_text: n.text,
       };
     });
 
@@ -413,6 +410,11 @@ export default function PromptTester() {
         {/* Results */}
         {notifications.length > 0 && (
           <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Message text, facts and goals are not available here, so the
+              prompt runs on the conversations alone.
+              {partial && " Some conversations could not be checked."}
+            </p>
             <div className="flex flex-wrap items-center justify-between gap-2 [overflow-wrap:anywhere]">
               <p className="text-sm text-muted-foreground">
                 {notifications.length} notifications for{" "}

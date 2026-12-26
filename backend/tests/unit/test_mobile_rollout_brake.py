@@ -113,6 +113,7 @@ class FakePlay:
 class BrakeTests(unittest.TestCase):
     def setUp(self):
         self.installs = patch.object(brake.train, "_android_installs", return_value=({}, 1000)).start()
+        patch.dict(brake.os.environ, {"ANDROID_SUBMIT_ALLOWED_BUILD": "1.0.569/1477"}).start()
         self.addCleanup(patch.stopall)
 
     def run_action(self, play, action="halt", code="1471", confirm="brake"):
@@ -309,6 +310,16 @@ class BrakeTests(unittest.TestCase):
                             self.stage(play)
                     self.assertEqual([call for call, _ in play.calls], ["get", "get", "get", "delete"])
 
+    def test_only_stage_needs_the_exact_allowed_build(self):
+        for value in ("", "unset", "1.0.569/1478"):
+            play = self.halted_play()
+            with self.subTest(value=value), patch.dict(brake.os.environ, {"ANDROID_SUBMIT_ALLOWED_BUILD": value}):
+                with self.assertRaisesRegex(brake.BrakeError, "^ANDROID_SUBMIT_ALLOWED_BUILD is "):
+                    self.stage(play)
+                self.assertEqual([call for call, _ in play.calls], ["get", "get", "get", "delete"])
+                self.assertIn("status_after=halted", self.run_action(FakePlay()))
+                self.assertIn("status_after=inProgress", self.run_action(FakePlay("halted"), "resume"))
+
     def test_stage_accepts_a_recorded_start_for_the_halted_release(self):
         play = self.halted_play()
         self.installs.return_value = ({1471: 51}, 1000)
@@ -325,7 +336,12 @@ class BrakeTests(unittest.TestCase):
     def test_codemagic_declares_every_brake_input(self):
         text = (SCRIPTS.parents[1] / "codemagic.yaml").read_text(encoding="utf-8")
         workflow = text.split("\n  android-rollout-brake:\n")[1].split("\n    scripts:\n")[0]
-        for name in ("BRAKE_NOTES_LINE", "ANDROID_WEEKLY_EXCEPTION", "ANDROID_RELEASE_STARTED"):
+        for name in (
+            "BRAKE_NOTES_LINE",
+            "ANDROID_WEEKLY_EXCEPTION",
+            "ANDROID_RELEASE_STARTED",
+            "ANDROID_SUBMIT_ALLOWED_BUILD",
+        ):
             self.assertIn(f'        {name}: "unset"', workflow)
         with self.assertRaisesRegex(brake.BrakeError, "BRAKE_NOTES_LINE"):
             brake.run_brake("stage", "1477", "brake", user_fraction="0.01", supersedes="1471", notes_line="unset")
