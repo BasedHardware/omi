@@ -11,6 +11,12 @@ import (
 // merged reports whether a row was absorbed by another conversation. Such a row is marked deleted.
 func merged(fields map[string]any) bool { return value[string](fields, mergedInto) != "" }
 
+// givenAway also covers a merge that has copied this row's words and has yet to replace the row.
+// Words written meanwhile would go with it.
+func givenAway(fields map[string]any) bool {
+	return merged(fields) || value[string](fields, "transcript_corrections_moved_to") != ""
+}
+
 // refused returns the speech a conversation must not gain, or nil when all of it may be published.
 // The caller read the row in the transaction that would publish, so a concurrent merge or share
 // either stops that write or sees its words already there.
@@ -18,7 +24,7 @@ func refused(tx *docstore.Tx, row session.Session, stored map[string]any, chunks
 	published := value[int64](stored, "sync_batch_session_revision")
 	closed := session.ClosedError{}
 	switch {
-	case merged(stored):
+	case givenAway(stored):
 		gone, err := tx.ConversationDeleted(row.UID, row.ConversationID)
 		if err != nil {
 			return err
@@ -35,7 +41,7 @@ func refused(tx *docstore.Tx, row session.Session, stored map[string]any, chunks
 		if c.ResultRevision <= published {
 			continue
 		}
-		if !merged(stored) && row.Live && withinRecording(stored, row, c) {
+		if !givenAway(stored) && row.Live && withinRecording(stored, row, c) {
 			closed.Rest = true
 			continue
 		}
@@ -46,7 +52,7 @@ func refused(tx *docstore.Tx, row session.Session, stored map[string]any, chunks
 	if row.Live || closed.Rest {
 		closed.Untouched = false
 	}
-	if len(closed.Keys) == 0 && len(closed.BlockedRetries) == 0 && !merged(stored) {
+	if len(closed.Keys) == 0 && len(closed.BlockedRetries) == 0 && !givenAway(stored) {
 		return nil
 	}
 	return closed
