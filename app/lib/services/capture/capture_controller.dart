@@ -5007,9 +5007,10 @@ class CaptureController extends ChangeNotifier
 
   /// A connected pendant left paused for hours: one reminder, and Resume on Home. Asked when the
   /// pendant reconnects and, while it is linked, when the app returns to the foreground and on the
-  /// sync watchdog's rounds.
+  /// sync watchdog's rounds. Not while the pendant has not confirmed the pause ([pausePending]):
+  /// it may still record, or a Resume is on its way.
   void checkPausedReminder() {
-    if (_captureControllerDisposed || !isPaused || silencePaused) return;
+    if (_captureControllerDisposed || !isPaused || pausePending || silencePaused) return;
     if (!PendantAbsence.isPendant(_recordingDevice)) return;
     final owner = _capture.stagedReadModel;
     if (owner.phoneOwnsCapture || owner.callActive) return;

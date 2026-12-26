@@ -107,6 +107,15 @@ void main() {
     expect(posts, 0);
   });
 
+  test('a pause the pendant has not confirmed on this link earns nothing', () async {
+    await pausedFor(const Duration(hours: 13));
+    world.controller.pendantLinkInterrupted();
+    expect(world.controller.pausePending, isTrue);
+    world.controller.checkPausedReminder();
+    await world.settle();
+    expect(events, isEmpty);
+  });
+
   test('a pause the phone only learns of on reconnect counts from then', () async {
     await world.controller.streamDeviceRecording(device: pendant);
     await world.settle();
