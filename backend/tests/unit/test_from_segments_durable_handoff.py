@@ -276,6 +276,23 @@ def test_delete_while_processing_wins(store, client):
 AT = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
 
+@pytest.mark.parametrize('removed', ['gone', 'hidden'])
+def test_a_card_deleted_after_its_answer_stays_deleted(store, client, removed):
+    """The client hears ``completed`` and asks again before it shows the card, or later."""
+    store.after_admit = lambda _conversation_id: store.finish()
+    assert client.post(PATH, json=_body()).json()['status'] == 'completed'
+    [upload] = store.rows
+    store.tombstones[upload] = {}
+    if removed == 'gone':
+        store.rows.clear()
+    else:
+        store.rows[upload]['deleted'] = True
+
+    assert [client.post(PATH, json=_body()).json()['status'] for _ in range(2)] == ['deleted', 'deleted']
+    assert store.jobs == [upload]
+    assert not [row for row in store.rows.values() if not row.get('deleted')]
+
+
 def _claim(conversation_id, start, end):
     return {
         'conversation_id': conversation_id,

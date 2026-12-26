@@ -114,7 +114,6 @@ class RecordingTextNotStored(HTTPException):
 
 def _not_stored(outcome: str, conversation_id: str) -> NoReturn:
     """The counter counts answers, and apps ask again every hour. The lines tell how many recordings those are."""
-    OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome=outcome, reason='none').inc()
     logger.warning('from_segments_text_%s upload=%s', outcome, hash_log_identifier(conversation_id))
     raise RecordingTextNotStored
 
@@ -125,6 +124,7 @@ def _checked(conversation_id: str) -> Iterator[None]:
     try:
         yield
     except RecordingTextRefused:
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='refused', reason='none').inc()
         _not_stored('refused', conversation_id)
     except RecordingTextUnclear as doubt:
         OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(
@@ -163,6 +163,7 @@ def store_text(create: Callable[..., bool], uid: str, payload: dict[str, Any], *
 def confirm_stored(conversation_id: str, external_data: Mapping[str, Any] | None) -> None:
     """Raise when the conversation lacks passages of its recording, so that the client keeps its copy."""
     if (external_data or {}).get(HELD_BACK):
+        OMI_FROM_SEGMENTS_TEXT_CHECKS_TOTAL.labels(outcome='partial', reason='none').inc()
         _not_stored('partial', conversation_id)
 
 
