@@ -16,6 +16,9 @@ var (
 	ErrMissing = errors.New("conversation not found")
 	// ErrLocked reports a row behind the stored entitlement.
 	ErrLocked = errors.New("conversation locked")
+	// ErrHistory reports a row a free account can no longer open because of its age. Clients
+	// read it as ErrLocked; the header says which of the two it is.
+	ErrHistory = errors.New("conversation outside the free history")
 	// ErrUnsupported reports a projection unavailable in the draft.
 	ErrUnsupported = errors.New("conversation projection unavailable")
 	// ErrPendingAudio marks a failed lookup of the synthetic processing row.
@@ -123,6 +126,7 @@ type DetailRead struct {
 	IncludeDiscarded *bool // nil = omitted
 	StatusPoll       bool
 	Platform         string
+	AppVersion       string
 }
 
 const (
@@ -149,7 +153,7 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	// (ErrUnsupported), so the route is a pure read.
 	detail := policy
 	detail.Effect = apix.EffectPureRead
-	detail.Headers = []string{explicitOpenHeader, platformHeader, DetailFallbackHeader}
+	detail.Headers = []string{explicitOpenHeader, platformHeader, versionHeader, DetailFallbackHeader}
 	routes := append(collectionRoutes(reader, policy, clk), apix.Route{
 		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: detail,
 		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailRead) (json.RawMessage, error) {
@@ -170,7 +174,7 @@ const DetailFallbackHeader = "X-Omi-Apid-Fallback"
 const explicitOpenHeader = "X-Omi-Recording-Detail"
 
 func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
-	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader)}
+	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader), AppVersion: in.Header(versionHeader)}
 	if value, ok := queryValue(in, "source"); ok {
 		query.Source = &value
 	}
@@ -205,6 +209,11 @@ func responseError(err error) error {
 		return &apix.Error{Status: 404, Reason: missing, Detail: "Conversation not found"}
 	case errors.Is(err, ErrLocked):
 		return &apix.Error{Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation."}
+	case errors.Is(err, ErrHistory):
+		return &apix.Error{
+			Status: 402, Reason: locked, Detail: "A paid plan is required to access this conversation.",
+			Header: map[string]string{"X-Omi-Lock-Reason": "history"},
+		}
 	case errors.Is(err, ErrScanBudget):
 		return &apix.Error{Status: 503, Reason: scanBudget, Detail: "Filtered conversation count exceeds scan budget"}
 	case errors.Is(err, ErrPendingAudio):

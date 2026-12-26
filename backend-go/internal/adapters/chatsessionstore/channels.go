@@ -158,9 +158,9 @@ func visibleChannels(tx docstore.TenantReadTx, fields []string) ([]docstore.Scan
 	return slices.DeleteFunc(rows, func(row docstore.ScanRow) bool { return !visible[textOr(row.Fields["channel_link_id"], "")] }), err
 }
 
-func mergeChannels(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsessions.SessionList, now time.Time, extra []docstore.ScanRow) ([]chatsessions.Session, error) {
+func (s *Store) mergeChannels(tx docstore.TenantReadTx, owner string, scan docstore.GroupScan, req chatsessions.SessionList, now time.Time, extra []docstore.ScanRow) ([]chatsessions.Session, error) {
 	if len(extra) == 0 {
-		return listSessions(tx, scan, req, now)
+		return s.listSessions(tx, owner, scan, req, now)
 	}
 	if req.Offset > maxScanRows-req.Limit {
 		return nil, gatedHistory()
@@ -168,7 +168,7 @@ func mergeChannels(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatse
 	page := req
 	page.Offset = 0
 	page.Limit += req.Offset
-	result, err := listSessions(tx, scan, page, now)
+	result, err := s.listSessions(tx, owner, scan, page, now)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func mergeChannels(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatse
 		if row.Fields["created_at"] == nil || row.Fields["updated_at"] == nil {
 			return nil, invalidSession()
 		}
-		session, err := sessionResponse(rowID(row), row.Fields, now, nil)
+		session, err := s.sessionResponse(owner, rowID(row), row.Fields, now, nil)
 		if err != nil {
 			return nil, err
 		}

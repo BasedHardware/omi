@@ -538,6 +538,4 @@ def _count_decisions(decisions: Dict[str, SearchDecision], decision: SearchDecis
 
 
 # Neutral symbol aliases (memory names remain valid via shim)
-DEFAULT_VECTOR_SEARCH_LIMIT = DEFAULT_MEMORY_VECTOR_SEARCH_LIMIT
-MAX_VECTOR_SEARCH_LIMIT = MAX_MEMORY_VECTOR_SEARCH_LIMIT
 fetch_default_vector_memory_search = fetch_default_vector_memory_search

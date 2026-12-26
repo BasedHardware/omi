@@ -12,6 +12,7 @@ from config import batch_pipeline_ambient as ambient
 PREFIX = 'BATCH_PIPELINE_BACKLOG_RELEASE_'
 MIN_REACH_SECONDS = 30 * 86400
 MAX_OWNER_KEYS = 100
+MAX_OPEN_OWNERS = 10  # An open gate names every account it releases, and never more than this.
 
 
 def pause_on_fresh() -> bool:
@@ -49,6 +50,7 @@ class WriterConfig:
             or type(self.reach_seconds) is not int
             or (self.reach_seconds != 0 and self.reach_seconds < MIN_REACH_SECONDS)
             or not valid_owner_keys(self.owner_keys)
+            or (self.state == 'open' and (self.mode != 'allowlist_only' or len(self.owner_keys) > MAX_OPEN_OWNERS))
         ):
             raise ValueError('invalid backlog heartbeat configuration')
         return self

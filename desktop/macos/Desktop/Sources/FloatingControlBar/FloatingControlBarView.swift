@@ -596,7 +596,10 @@ struct FloatingControlBarView: View {
       case .meetingSummaryShare(let conversationID, let recipients)? = notification.action
     {
       MeetingSummaryShareCard(
-        notification: notification, conversationID: conversationID, recipients: recipients)
+        notification: notification, conversationID: conversationID, recipients: recipients
+      )
+      // The next meeting reuses this branch; it must not inherit a typed address or "Sent".
+      .id(notification.id)
     } else if notification.assistantId == "suggestion" {
       suggestionCard(notification)
     } else if notification.assistantId == IntegrationNudgeCoordinator.assistantID,
@@ -3039,6 +3042,7 @@ private struct MeetingSummaryShareCard: View {
     phase = .done(confirmation)
     Task { @MainActor in
       try? await Task.sleep(for: .seconds(FloatingBarNoticePolicy.confirmation))
+      guard FloatingControlBarManager.shared.isCurrentNotification(notification.id) else { return }
       FloatingControlBarManager.shared.dismissCurrentNotification()
     }
   }

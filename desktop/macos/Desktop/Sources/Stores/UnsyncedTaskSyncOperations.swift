@@ -9,7 +9,7 @@ struct UnsyncedTaskSyncOperations {
   let reloadCurrent: @MainActor (Int64) async throws -> ActionItemRecord?
   let createRemote:
     @MainActor (UnsyncedTaskCreateProjection, RuntimeOwnerAuthorizationSnapshot) async throws -> TaskActionItem
-  private let markSyncedOperation: @MainActor (Int64, String, LocalMutationAuthorization) async throws -> Void
+  private let markSyncedOperation: @MainActor (Int64, TaskActionItem, LocalMutationAuthorization) async throws -> Void
   let flushDeletions: (@MainActor () async -> Void)?
 
   init(
@@ -27,11 +27,8 @@ struct UnsyncedTaskSyncOperations {
       TaskActionItem = {
         try await $0.create(authorizationSnapshot: $1)
       },
-    markSynced: @escaping @MainActor (Int64, String, LocalMutationAuthorization) async throws -> Void = {
-      try await ActionItemStorage.shared.markSynced(
-        id: $0,
-        backendId: $1,
-        authorization: $2)
+    markSynced: @escaping @MainActor (Int64, TaskActionItem, LocalMutationAuthorization) async throws -> Void = {
+      _ = try await ActionItemStorage.shared.markSynced(id: $0, created: $1, authorization: $2)
     },
     flushDeletions: (@MainActor () async -> Void)? = nil
   ) {
@@ -43,7 +40,7 @@ struct UnsyncedTaskSyncOperations {
     self.flushDeletions = flushDeletions
   }
 
-  func markSynced(id: Int64, backendId: String, authorization: LocalMutationAuthorization) async throws {
-    try await markSyncedOperation(id, backendId, authorization)
+  func markSynced(id: Int64, created: TaskActionItem, authorization: LocalMutationAuthorization) async throws {
+    try await markSyncedOperation(id, created, authorization)
   }
 }

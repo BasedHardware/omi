@@ -366,11 +366,6 @@ env:
     value: "25"
   - name: CONVERSATION_RELEVANCE_JEV_PERCENT
     value: "0"
-  - name: FAL_KEY
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: FAL_KEY
   - name: HOSTED_SPEAKER_EMBEDDING_API_URL
     value: "http://diarizer.omiapi.com:80"
   - name: PINECONE_API_KEY
@@ -441,8 +436,6 @@ env:
       secretKeyRef:
         name: dev-omi-backend-secrets
         key: GOOGLE_CLIENT_SECRET
-  - name: NO_SOCKET_TIMEOUT
-    value: "true"
   - name: BUCKET_TEMPORAL_SYNC_LOCAL
     value: "syncing-local-development"
   - name: ENCRYPTION_SECRET
@@ -456,23 +449,8 @@ env:
     value: "plugin_resources"
   - name: DD_SERVICE
     value: "pusher"
-  - name: DD_ENV
-    value: "dev"
-  - name: DD_TRACE_SAMPLE_RATE
-    value: "1"
-  - name: DD_SITE
-    value: "us5.datadoghq.com"
-  - name: DD_TRACE_PROPAGATION_STYLE
-    value: "datadog"
-  - name: DD_TRACE_ENABLED
-    value: "false"
   - name: DD_VERSION
     value: "1"
-  - name: DD_API_KEY
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: DD_API_KEY
   - name: LANGCHAIN_TRACING_V2
     value: "false"
   - name: LANGCHAIN_ENDPOINT
@@ -484,8 +462,6 @@ env:
         key: LANGCHAIN_API_KEY
   - name: LANGCHAIN_PROJECT
     value: "development"
-  - name: DD_LOGS_ENABLED
-    value: "false"
   - name: STRIPE_API_KEY
     valueFrom:
       secretKeyRef:

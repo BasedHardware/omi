@@ -35,6 +35,13 @@ class CollectedContextReady(Exception):
     """
 
 
+class ToolLimitReached(Exception):
+    """The turn has used every tool call it may make.
+
+    The agent should answer from what the earlier calls returned.
+    """
+
+
 def _canonical_params(params: Dict[str, Any]) -> tuple:
     """Stable comparable form. Missing keys and None are equivalent."""
     if not params:
@@ -106,13 +113,11 @@ class AgentSafetyGuard:
         Raises:
             SafetyGuardError: If a hard safety limit is exceeded
             CollectedContextReady: Exact-duplicate tool call after useful results exist
+            ToolLimitReached: The turn already made ``max_tool_calls`` calls
         """
         # Check tool call limit
         if self.tool_call_count >= self.max_tool_calls:
-            raise SafetyGuardError(
-                "I'm having trouble finding all the information you need. "
-                "Could you try asking a simpler question or breaking this into separate questions?"
-            )
+            raise ToolLimitReached()
 
         # Check for tool call loops
         if self._is_loop_detected(tool_name, params):
@@ -181,15 +186,6 @@ class AgentSafetyGuard:
             if past_tool == tool_name and _canonical_params(past_params) == canonical:
                 return True
         return False
-
-    def _params_similar(self, params1: Dict[str, Any], params2: Dict[str, Any], threshold: float = 0.8) -> bool:
-        """Exact canonical match. Shared defaults plus a different query are not similar.
-
-        ``threshold`` is retained for call-site compatibility and ignored: key-overlap
-        ratios treated ``query`` as one of N keys and aborted David's recall searches.
-        """
-        del threshold
-        return _canonical_params(params1) == _canonical_params(params2)
 
     def get_stats(self) -> Dict[str, Any]:
         """

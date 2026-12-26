@@ -128,9 +128,10 @@ extension SettingsContentView {
                       selectedId: transcriptionLanguage,
                       minWidth: 180
                     ) { option in
+                      let previous = transcriptionLanguage
                       transcriptionLanguage = option.id
                       AssistantSettings.shared.transcriptionLanguage = option.id
-                      saveSingleLanguageSelection(option.id)
+                      saveSingleLanguageSelection(option.id, replacing: previous)
                       restartTranscriptionIfNeeded()
                     }
                   }
@@ -349,10 +350,10 @@ extension SettingsContentView {
   /// Persists a Single-Language selection to the account in the one order that survives a reload.
   ///
   /// See `TranscriptionLanguageWriter` for why the order is the whole point.
-  func saveSingleLanguageSelection(_ language: String) {
+  func saveSingleLanguageSelection(_ language: String, replacing previous: String) {
     AnalyticsManager.shared.languageChanged(language: language)
     Task { @MainActor in
-      _ = await TranscriptionLanguageWriter.apply(
+      let outcome = await TranscriptionLanguageWriter.apply(
         language: language,
         singleLanguageMode: true,
         setLanguage: { code in
@@ -362,6 +363,16 @@ extension SettingsContentView {
           _ = try await APIClient.shared.updateTranscriptionPreferences(singleLanguageMode: mode)
         }
       )
+      guard !outcome.isComplete else { return }
+      OmiToastCenter.shared.notice(
+        "Couldn't save the language. Try again.", systemImage: "exclamationmark.triangle")
+      // Without the account's agreement the old language would return at the next load, so
+      // return to it now, unless another one has been chosen since.
+      if !outcome.languageWritten, transcriptionLanguage == language {
+        transcriptionLanguage = previous
+        AssistantSettings.shared.transcriptionLanguage = previous
+        restartTranscriptionIfNeeded()
+      }
     }
   }
 

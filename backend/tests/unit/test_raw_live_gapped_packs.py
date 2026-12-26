@@ -1014,3 +1014,152 @@ def test_strict_listing_tolerates_an_unpositioned_invalid_pack():
 def test_strict_listing_raises_for_an_uncovered_invalid_pack():
     with pytest.raises(ValueError, match='uncovered raw capture is invalid'):
         _strict_listing(_refused_listing(2000.0, 2010.0, 'uncovered raw capture is invalid'), [])
+
+
+def _middle_pack(remote, monkeypatch, frames):
+    """A readable pack at 1000, the given one, a readable pack at 3000."""
+    wire(remote, monkeypatch)
+    receipts = []
+    for index, pack in enumerate(
+        [
+            [(1000.0, tone(320, 1)), (1000.02, tone(320, 2))],
+            frames,
+            [(3000.0, tone(320, 1)), (3000.02, tone(320, 2))],
+        ]
+    ):
+        monkeypatch.setattr(sys.modules[__name__], 'NAME', f'{CID}/0/0/session/{index}')
+        receipts.append(build_pack(remote, pack)[0])
+    return receipts[1]
+
+
+def _rewrite_manifest(remote, receipt, change):
+    """An intact manifest with other contents, as if the writer had written it so."""
+    blob = remote.blobs[receipt.manifest_path]
+    manifest = json.loads(blob.data)
+    change(manifest)
+    blob.data = json.dumps(manifest).encode()
+    blob.metadata['sha256'] = blob.stored_metadata['sha256'] = hashlib.sha256(blob.data).hexdigest()
+
+
+def _overlapping(manifest):
+    # The frames of the packs of 2026-12-20: each is intact, and one starts before the last one ends.
+    manifest['frames'][1]['start'] = manifest['frames'][0]['start'] + 0.01
+
+
+def _strict_gaps(remote):
+    gaps = []
+    chunks = storage.list_audio_chunks(
+        UID,
+        CID,
+        max_count=4096,
+        require_archive=True,
+        source_metadata=True,
+        client=client(remote),
+        strict_raw=True,
+        raw_gaps=gaps,
+    )
+    return [chunk['timestamp'] for chunk in chunks], [(gap['timestamp'], gap['raw_end'], gap['code']) for gap in gaps]
+
+
+def _missing(remote, receipt):
+    remote.blobs[receipt.manifest_path].data = None
+
+
+def _ambiguous(remote, receipt):
+    manifest = remote.blob(receipt.manifest_path)
+    duplicate = remote.blob(manifest.name.rsplit('/', 1)[0] + '/duplicate.json')
+    duplicate.metadata = dict(manifest.metadata)
+    duplicate.upload_from_string(manifest.data, if_generation_match=0)
+
+
+@pytest.mark.parametrize(
+    'break_pack, code',
+    [
+        (lambda remote, receipt: _rewrite_manifest(remote, receipt, _overlapping), 'frame_overlap'),
+        (_missing, 'missing_manifest'),
+        (_ambiguous, 'ambiguous_manifest'),
+    ],
+)
+def test_strict_listing_names_a_pack_whose_frames_have_no_place(remote, monkeypatch, native_opus, break_pack, code):
+    receipt = _middle_pack(remote, monkeypatch, _shift(gapped_frames(), 2000.0))
+    stored = set(remote.blobs)
+    break_pack(remote, receipt)
+    readable, gaps = _strict_gaps(remote)
+    assert readable == [1000.0, 3000.0] and gaps == [(2000.0, 2003.03, code)]
+    assert stored <= set(remote.blobs) and remote.blobs[receipt.path].data  # The pack itself is kept.
+    # A caller that did not ask for the gaps is refused as before.
+    with pytest.raises(ValueError):
+        storage.list_audio_chunks(
+            UID, CID, max_count=4096, require_archive=True, client=client(remote), strict_raw=True
+        )
+
+
+def _corrupt(remote, receipt):
+    remote.blobs[receipt.manifest_path].data += b' '
+
+
+def _foreign(remote, receipt):
+    def change(manifest):
+        _overlapping(manifest)
+        manifest['media']['path'] = manifest['media']['path'].replace('owner', 'another')
+
+    _rewrite_manifest(remote, receipt, change)
+
+
+def _other_count(remote, receipt):
+    blob = remote.blobs[receipt.path]
+    blob.metadata['gap_count'] = blob.stored_metadata['gap_count'] = '2'
+
+
+def _other_schema(remote, receipt):
+    _rewrite_manifest(remote, receipt, lambda manifest: manifest.update(schema='another'))
+
+
+@pytest.mark.parametrize(
+    'break_pack, reason',
+    [
+        (_corrupt, 'frame manifest checksum mismatch'),
+        (_foreign, 'capture frame media mismatch'),
+        (_other_count, 'capture gap count differs from frame table'),
+        (_other_schema, 'unknown capture frame schema'),
+    ],
+)
+def test_strict_listing_still_refuses_a_pack_that_is_not_what_was_stored(
+    remote, monkeypatch, native_opus, break_pack, reason
+):
+    break_pack(remote, _middle_pack(remote, monkeypatch, _shift(gapped_frames(), 2000.0)))
+    with pytest.raises(ValueError, match=reason):
+        raw_audio_read.list_packs(remote, UID, CID, strict=True, fresh=True)
+    with pytest.raises(ValueError, match='uncovered raw capture is invalid') as refused:
+        _strict_gaps(remote)
+    assert refused.value.refusal_code == reason
+
+
+def test_the_named_fault_never_quotes_a_path_or_a_manifest():
+    assert audio_frame_table.broken_pack_refusal(KeyError('owner/private.json')) == 'KeyError'
+    mismatch = 'frame receipt sample mismatch'
+    assert audio_frame_table.broken_pack_refusal(ValueError(mismatch)) == mismatch
+
+
+def test_only_the_part_that_encoded_audio_does_not_cover_is_a_gap():
+    def list_raw(*_, refusals=None, **__):
+        refusals.append(raw_audio_read._refusal(2000.0, 2010.0, 'uncovered raw capture is invalid', 'frame_overlap'))
+        return []
+
+    def gaps(chunks):
+        found = []
+        raw_audio_read.raw_chunks_for_listing(
+            None,
+            UID,
+            CID,
+            chunks,
+            enabled=True,
+            require_archive=True,
+            list_raw=list_raw,
+            strict_raw=True,
+            raw_gaps=found,
+        )
+        return [(gap['timestamp'], gap['raw_end']) for gap in found]
+
+    assert gaps([_encoded(2002.0, 3)]) == [(2000.0, 2002.0), (2005.0, 2010.0)]
+    assert gaps([_encoded(1990.0, 30)]) == []

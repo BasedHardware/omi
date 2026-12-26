@@ -59,7 +59,8 @@ def test_typesense_and_transcript_branches_run_concurrently(monkeypatch):
     first_call = {'done': False}
 
     async def gated_run_blocking(_executor, fn, *args, **kwargs):
-        if not first_call['done']:
+        # The free-history date floor is read before the two branches start.
+        if fn.__name__ != 'floor_timestamp' and not first_call['done']:
             first_call['done'] = True
             entered['typesense'].set()
             await release.wait()
@@ -544,7 +545,10 @@ def test_speaker_browse_skips_late_recovery_without_revealing_locked_page(monkey
 def test_deadline_before_candidates_keeps_attributed_503(monkeypatch, caplog):
     monkeypatch.setattr(conv, 'CONVERSATION_SEARCH_READ_BUDGET_SECONDS', 0.5)
 
-    async def stalled(*args, **kwargs):
+    async def stalled(_executor, fn, *args, **kwargs):
+        # The free-history date floor is read before the search itself.
+        if fn.__name__ == 'floor_timestamp':
+            return fn(*args, **kwargs)
         await asyncio.sleep(3)
 
     monkeypatch.setattr(conv, 'run_blocking', stalled)

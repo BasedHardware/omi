@@ -155,3 +155,15 @@ def test_openrouter_credit_error_propagates_only_for_validated_byok(monkeypatch)
         connector_synthesis.synthesize_connector_items('uid', 'notes', ['Bought a piano'])
     assert exc.value is error
     assert connector_synthesis.synthesize_connector_items('uid', 'notes', ['Bought a piano']) is None
+
+
+def test_existing_memories_are_truncated_individually(monkeypatch):
+    capture = {}
+    patch_llm_response(monkeypatch, '{"memories": [], "tasks": [], "profile": ""}', capture)
+    result = connector_synthesis.synthesize_connector_items(
+        'uid', 'notes', ['note'], existing_memories=['x' * 4000 + 'tail', 'short memory', 'y' * 4000 + 'tail']
+    )
+    assert result is not None
+    assert 'x' * 4000 in capture['prompt'] and 'y' * 4000 in capture['prompt']
+    assert 'tail' not in capture['prompt']
+    assert 'short memory' in capture['prompt']

@@ -227,3 +227,16 @@ waits reached 50 ms, the longest 130 ms. The run used preloaded jobs and rebuilt
 chunk data. The paired plans isolate the selection change better than the two
 worker runs. TestScheduledTurns compares 250 actual lease decisions to a seeded
 model of tenant turns, pauses, lane heads and duration ceilings.
+
+## Randomized recovery checks
+
+`FuzzQueueModel` assigns one column of a byte stream to each of six tenants.
+Each row drives a claim round across old and new replicas. Low bits select the
+outcome, high bits select format, expiry, renewal and checkpoint writes.
+The oracle counts attempts at handler entry, deducts refunds, and checks the
+persisted state and stale tokens after each round. The final pass requires
+every eligible tenant to get a turn before a second turn for any tenant.
+
+Run the seed corpus with `./scripts/with-postgres.sh go test -v -run '^FuzzQueueModel$' ./internal/queue`.
+For a longer run replace `-run` with `-parallel=2 -fuzztime=10m -fuzzminimizetime=20x -fuzz`.
+Go logs the input in hex and minimizes failures into testdata/fuzz for replay.
