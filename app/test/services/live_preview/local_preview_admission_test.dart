@@ -47,6 +47,25 @@ void main() {
   });
   tearDown(() => preview.dispose());
 
+  test('only the initial ready can enable fallback and the next capture starts fresh', () {
+    void open(bool offer) {
+      admission.socketPublished(declared: true, send: send);
+      admission.verdict(granted: true, socketDeclared: true, ready: true, liveWordsFallback: offer, send: send);
+    }
+
+    open(false);
+    admission.verdict(granted: true, socketDeclared: true, liveWordsFallback: true, send: send);
+    expect(admission.liveWordsFallbackAllowed, false);
+    admission.revoke();
+    open(true);
+    expect(admission.liveWordsFallbackAllowed, false);
+    admission.end();
+    open(true);
+    expect(admission.liveWordsFallbackAllowed, true);
+    admission.revoke();
+    expect(admission.liveWordsFallbackAllowed, false);
+  });
+
   test('engine refusal sends control once before held frames and resets only at capture end', () {
     final order = <Object>[];
     void flush(HeldPendantFrame frame) => order.add(frame.payload.single);

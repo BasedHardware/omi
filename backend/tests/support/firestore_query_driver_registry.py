@@ -219,7 +219,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '6b2b866396550223961f9d200e4a6381dc35816bc95115c43887ba431a2f0c26',
-    'database.conversations_v3.commit_projection': 'f0b6383865e9f08c2b1e6c1bf5ee272a2fdf352f43ed5de75c41a9efa041d957',
+    'database.conversations_v3.commit_projection': '939a2d53c9afe8b90fc4b2dc76291650504d8b376d1e58ac056d840b66a8fc99',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'fa8b615ce3c7e54c72b26017c4f9bf4b2e83b7a227a554dc03f8ad3b70d4ca7d',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -1019,7 +1019,7 @@ _add(
             'database.action_items.create_action_item',
             'database.action_items.get_action_item_ids',
             'database.action_items.get_active_action_item_by_description',
-            'database.action_items.get_visible_action_item_ids',
+            'database.action_items.get_visible_action_item_refs',
             'database.action_items.iter_all_action_items',
         ),
         reason='page iterator reached by each listed consumer driver',
@@ -1133,7 +1133,7 @@ _add(DriverEntry('database.action_items.get_pending_apple_reminders_sync', base=
 _add(DriverEntry('database.action_items.has_completed_action_item', base={'uid': UID}))
 _add(
     DriverEntry(
-        'database.action_items.get_visible_action_item_ids',
+        'database.action_items.get_visible_action_item_refs',
         base={'uid': UID},
         domains={'completed': [False, True]},
         neutrals={'budget': _BUDGET},
@@ -1346,6 +1346,7 @@ _add(
             'request_id': (None, 'ownership fencing only; does not change query shape'),
             'owner_token': (None, 'ownership fencing only; does not change query shape'),
             'owner_epoch': (None, 'durable ownership fence only; does not change chat-session query shape'),
+            'delivery_key': (None, 'names the stored document only; does not change query shape'),
         },
     )
 )
@@ -4439,7 +4440,9 @@ for entry in (
         'SCA-2520 prepares claim growth from the fenced source snapshot and writes immutable parts by digest. '
         'Readback compares the staged patch against the same by-ID reread. No new query. '
         'Re-reviewed 2026-12-16: source receipt recordings whose untrusted claims all target quarantined rows '
-        'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query.',
+        'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query. '
+        'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
+        'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),
