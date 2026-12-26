@@ -11,9 +11,9 @@ ARTIFACT_UNION_SCAN = 'CONVERSATION_PURGE_ARTIFACT_UNION_SCAN_ENABLED'
 # A transient deletion of another kind holding the account gate is a busy hand-off, not an HTTP 500 retry.
 GATE_PEER_BUSY = 'CONVERSATION_PURGE_GATE_PEER_BUSY_ENABLED'
 # Copies of held audio are erased only for conversations deleted at or after this ISO time. ``all`` ends the limit:
-# erasing the copies that earlier deletions left behind is a separate decision. ``off`` stops the erasing. The default
-# lies after the rollout of the code that writes the reasons, because an older worker's deletion does not say who still
-# needs the audio.
+# erasing the copies that earlier deletions left behind is a separate decision. ``off``, an empty value and anything
+# that is not a time stop the erasing. Production sets ``off`` until the start is approved. The date lies after the
+# rollout of the code that writes the reasons, because an older worker's deletion does not say who still needs the audio.
 HELD_COPIES_SINCE = 'HELD_COPY_DELETIONS_SINCE'
 _HELD_COPIES_SINCE_DEFAULT = datetime(2026, 12, 30, tzinfo=timezone.utc)
 HELD_COPIES_STOPPED = datetime.max.replace(tzinfo=timezone.utc)
@@ -34,9 +34,10 @@ def gate_peer_busy_enabled() -> bool:
 
 def held_copies_deleted_since() -> datetime | None:
     """None when every deletion counts. Any value that is not a time stops the erasing, so a typo never erases more."""
-    value = os.getenv(HELD_COPIES_SINCE, '').strip()
-    if not value:
+    value = os.getenv(HELD_COPIES_SINCE)
+    if value is None:
         return _HELD_COPIES_SINCE_DEFAULT
+    value = value.strip()
     if value.lower() == 'all':
         return None
     try:

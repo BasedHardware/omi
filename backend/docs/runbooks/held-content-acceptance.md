@@ -131,8 +131,24 @@ means that a check could not prove what the deletion took, for example because t
 sorted yet and it can hold speech of another recording. None of these is released by waiting: ask the approver before
 you change the limit. No value of the limit releases `unknown`.
 
-To stop the releases set `HELD_COPY_DELETIONS_SINCE=off` on `backend-sync`, and in the deploy configuration, or the
-next deploy lifts the stop. Requests that already run keep the old value, so count on the stop only after 30 minutes.
+Production sets `HELD_COPY_DELETIONS_SINCE=off`, so a deletion releases no copy, apart from the exceptions listed
+below. The start needs the approver's yes and a passed trial on a test account. It is its own pull request: replace `off` on the four Cloud Run services in
+`backend/deploy/runtime_env/prod.overlay.yaml` with a date after the end of the rollout of #30168.
+
+To stop the releases again, change the live value first, because a merge takes hours:
+
+```bash
+sync=(backend-sync --region us-central1 --project based-hardware)
+gcloud run services describe "${sync[@]}" --format='yaml(status.traffic)'   # note the revision to go back to
+gcloud run services update "${sync[@]}" --no-traffic --update-env-vars HELD_COPY_DELETIONS_SINCE=off
+new=$(gcloud run services describe "${sync[@]}" --format='value(status.latestCreatedRevisionName)')
+gcloud run revisions describe "$new" --region us-central1 --project based-hardware --format=yaml | grep -A1 HELD_COPY_DELETIONS_SINCE
+gcloud run services update-traffic "${sync[@]}" --to-revisions "$new=100"
+gcloud run services describe "${sync[@]}" --format='yaml(status.traffic)'   # the new revision has percent: 100
+```
+
+Then set `off` in the overlay too, or the next deploy brings the date back. An empty value or one that is not a time
+also stops the releases. Requests that already run keep the old value, so count on the stop only after 30 minutes.
 It does not hold a copy
 - that is already released (it goes, usually within two minutes);
 - of an upload that has finished, also when it finishes during the stop;

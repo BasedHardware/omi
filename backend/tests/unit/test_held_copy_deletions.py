@@ -5,9 +5,11 @@
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from config import conversation_purge_switches as switches
 from database import conversation_tombstones, held_copy_deletions
@@ -22,7 +24,8 @@ BOUND = {'projection_binding': {'segment_ids': ['p']}}
     ('value', 'since'),
     [
         (None, LIMIT),
-        ('', LIMIT),
+        ('', switches.HELD_COPIES_STOPPED),
+        (' ', switches.HELD_COPIES_STOPPED),
         ('off', switches.HELD_COPIES_STOPPED),
         ('2099-1-1', switches.HELD_COPIES_STOPPED),
         ('2026-12-31T08:00:00Z', LIMIT + timedelta(hours=32)),
@@ -35,6 +38,15 @@ def test_the_limit_ends_only_on_the_exact_word(monkeypatch, value, since):
     if value is not None:
         monkeypatch.setenv(switches.HELD_COPIES_SINCE, value)
     assert switches.held_copies_deleted_since() == since
+
+
+def test_production_always_names_the_limit():
+    # Without the line the date in the code would start the erasing.
+    manifest = Path(__file__).parents[2] / 'deploy/runtime_env.yaml'
+    services = yaml.safe_load(manifest.read_text())['environments']['prod']['cloud_run']['services']
+    assert 'backend-sync' in services
+    for name, service in services.items():
+        assert (service['env'].get(switches.HELD_COPIES_SINCE) or {}).get('value'), name
 
 
 class Owner:
