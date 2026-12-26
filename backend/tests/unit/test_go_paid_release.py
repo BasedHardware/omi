@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
 import json
+import logging
 from types import SimpleNamespace
 
 import httpx
@@ -17,6 +18,7 @@ from models.users import PlanType, Subscription, SubscriptionStatus
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import subscription as subscription_utils
 from utils.batch_pipeline import go_paid_release, go_session
+from utils.batch_pipeline.go_session import cover_due
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.subscription import TranscriptionAllowance
 
@@ -250,6 +252,7 @@ def test_a_long_backlog_is_asked_for_again_until_nothing_more_fits(workerd):
     workerd.rows = [Snapshot('owner')]
     workerd.reply['owner'] = {'state': 'processing', 'chunks': 90, 'seconds': 28800.0, 'over_limit': 40}
     assert go_paid_release.reconcile() == 1
+    workerd.rows[0].row['key'] = 'next'
     workerd.reply['owner'] = {'state': 'capped', 'chunks': 0, 'seconds': 0.0, 'over_limit': 40}  # a spent allowance
     assert go_paid_release.reconcile() == 1
     assert workerd.settled == [('again', 'owner', 7200.0), ('finish', 'owner')]
@@ -268,6 +271,7 @@ def test_a_release_whose_answer_was_lost_is_asked_for_the_rest_and_counted_in_fu
     assert go_paid_release.reconcile() == 1
     assert workerd.settled == [('again', 'owner', 7200.0)]
     assert workerd.redis[go_paid_release._released_key(NOW)] == 28800
+    workerd.rows[0].row['key'] = 'next'
     workerd.reply['owner'] = {'state': 'none', 'chunks': 0, 'seconds': 0.0}
     assert go_paid_release.reconcile() == 1
     assert workerd.settled[-1] == ('finish', 'owner')
@@ -335,12 +339,14 @@ def test_an_owner_that_keeps_failing_lets_the_rest_through_and_goes_round_again(
     assert workerd.calls[-1][0] == 'a' and 'next_at' in json.loads(workerd.redis[go_paid_release.REVIEW_STATE])
 
 
-def test_an_owner_that_always_fails_cannot_hold_up_the_next_review(workerd):
+def test_an_owner_that_always_fails_cannot_hold_up_the_next_review(workerd, caplog):
+    caplog.set_level(logging.INFO, logger=go_paid_release.__name__)
     workerd.due, workerd.reply['a'] = ['a'], GoAdmissionUnavailable('down')
     asked = 2 * go_paid_release.REVIEW_TRIES  # in a row, then once in each later round
     for _ in range(asked + 3):
         go_paid_release.reconcile()
     assert len(workerd.calls) == asked
+    assert '"failed_remaining": 1' in caplog.text
 
 
 def test_a_walk_that_fails_goes_on_from_the_last_page(workerd, monkeypatch):
@@ -493,3 +499,98 @@ def test_release_paid_held_only_treats_an_answer_as_final(monkeypatch, status, b
 def test_other_workerd_reads_still_treat_404_as_absent(monkeypatch):
     _workerd(monkeypatch, lambda request: httpx.Response(404))
     assert go_session.status('owner', 'bp_go_' + 'a' * 64) is None
+
+
+def test_failed_defer_retries_the_continuation_without_booking_again(workerd, monkeypatch):
+    snapshot = Snapshot('buyer')
+    workerd.rows = [snapshot]
+    workerd.reply['buyer'] = {'state': 'processing', 'chunks': 3, 'seconds': 120, 'over_limit': 2}
+
+    def defer(row, *, due_at, attempts, key):
+        assert row is snapshot and attempts == 0
+        saved.append((due_at, key))
+        if len(saved) == 1:
+            raise TimeoutError
+
+    saved = []
+    monkeypatch.setattr(go_paid_release.store, 'defer', defer)
+    with pytest.raises(TimeoutError):
+        go_paid_release.reconcile()
+    workerd.reply['buyer'] = {'state': 'processing', 'chunks': 0, 'seconds': 0}
+    monkeypatch.setattr(go_paid_release, 'time', SimpleNamespace(time=lambda: NOW + 60))
+    go_paid_release.reconcile()
+    assert workerd.redis[go_paid_release._released_key(NOW)] == 120
+    assert saved == [(NOW + 30, 'next')] * 2
+    assert len(workerd.calls) == 1
+    snapshot.row['key'] = 'next'
+    workerd.reply['buyer'] = {'state': 'capped', 'chunks': 0, 'seconds': 0, 'over_limit': 2}
+    go_paid_release.reconcile()
+    assert workerd.settled == [('finish', 'buyer')]
+    assert workerd.redis[go_paid_release._released_key(NOW)] == 120
+
+
+def test_listing_failure_is_distinct_from_owner_failure_and_resumes(workerd, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=go_paid_release.__name__)
+    pages = iter(
+        [
+            (200, {'version': 1, 'owners': [{'oldest': 2, 'uid': 'private-a'}], 'next': 'private-a'}),
+            (503, {'detail': 'private-error'}),
+            (200, {'version': 1, 'owners': [{'oldest': 1, 'uid': 'private-b'}], 'next': 'private-b'}),
+            (200, {'version': 1, 'owners': None, 'next': ''}),
+        ]
+    )
+
+    def respond(request):
+        status, body = next(pages)
+        return httpx.Response(status, json=body)
+
+    seen = _workerd(monkeypatch, respond)
+    monkeypatch.setattr(go_session, 'cover_due', cover_due)
+    monkeypatch.setattr(go_paid_release, 'REVIEW_LIST_OWNERS', 1)
+    go_paid_release.reconcile()
+    assert not workerd.calls
+    assert 'event=go_cover_list reason=http status=503' in caplog.text and 'resumed=1' in caplog.text
+    assert 'event=go_cover_review outcome=unavailable error=GoAdmissionUnavailable' in caplog.text
+    assert 'owner_failed' not in caplog.text and 'private-' not in caplog.text
+    go_paid_release.reconcile()
+    assert [json.loads(req.content)['after'] for req in seen] == ['', 'private-a', 'private-a', 'private-b']
+    assert [call[0] for call in workerd.calls] == ['private-b', 'private-a']
+    assert 'outcome=complete mode=release' in caplog.text
+    assert json.loads(caplog.messages[-1].split('totals=')[1]) == {
+        'owners': 2,
+        'covered': 2,
+        'chunks': 6,
+        'seconds': 240,
+        'reopened': 2,
+        'over_limit': 0,
+        'already_recorded': 0,
+        'failed_remaining': 0,
+    }
+
+
+@pytest.mark.parametrize(
+    'failure, expected',
+    [
+        ('identity', 'identity'),
+        (403, 'forbidden'),
+        ('timeout', 'timeout'),
+        (200, 'receipt_body'),
+    ],
+)
+def test_listing_diagnostics_never_include_request_or_response_details(monkeypatch, caplog, failure, expected):
+    def respond(request):
+        if failure == 'timeout':
+            raise httpx.ReadTimeout('private-error')
+        return httpx.Response(failure, content=b'private-body')
+
+    _workerd(monkeypatch, respond)
+    if failure == 'identity':
+        monkeypatch.setattr(
+            go_session, 'fetch_id_token', lambda *args: (_ for _ in ()).throw(ValueError('private-token'))
+        )
+
+    with pytest.raises(GoAdmissionUnavailable) as exc:
+        cover_due('private-cursor', 50)
+    assert exc.value.reason.value == expected
+    assert f'event=go_cover_list reason={expected} ' in caplog.text
+    assert 'private-' not in caplog.text

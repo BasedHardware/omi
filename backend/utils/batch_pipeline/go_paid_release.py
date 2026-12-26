@@ -145,7 +145,15 @@ def reconcile(limit: int = 4) -> int:
             _fallback('none', 'delivery_expired', 'exhausted')
             store.finish(snapshot)
             continue
+        # The Go key is unique per intent step. If its Firestore defer failed,
+        # only the write is owed, even after midnight or when today's budget is full.
+        continuation = f'go_cover_continue:{key}'
         try:
+            due_at = redis_db.r.get(continuation)
+            if due_at is not None:
+                store.defer(snapshot, due_at=float(due_at), attempts=0, key=store.new_key())
+                answered += 1
+                continue
             if not _day_open(now, DAILY_SECONDS):
                 store.defer(snapshot, due_at=now + MAX_RETRY_WAIT_SECONDS, attempts=attempts - 1)
                 continue
@@ -164,7 +172,14 @@ def reconcile(limit: int = 4) -> int:
         if reply and (seconds > 0 or reply.get('already_recorded')) and (reply.get('over_limit') or _repeated(reply)):
             # One call releases 8 h and reads 800 conversations at most. Ask for the rest when workerd
             # has worked through these.
-            store.defer(snapshot, due_at=now + seconds / RELEASE_RATE, attempts=0, key=store.new_key())
+            due_at = now + seconds / RELEASE_RATE
+            # Remember only the time, never the claim or audio. Keep it through
+            # the intent's retry horizon, including an ambiguous Firestore write.
+            try:
+                redis_db.r.set(continuation, due_at, ex=GIVE_UP_SECONDS)
+            except Exception as error:  # noqa: BLE001 - still advance the durable intent if Redis went away
+                logger.warning('event=go_paid_release outcome=continuation_unavailable error=%s', type(error).__name__)
+            store.defer(snapshot, due_at=due_at, attempts=0, key=store.new_key())
         else:
             store.finish(snapshot)
     try:
@@ -216,7 +231,7 @@ def review(now: float) -> None:
                 release = partial(_release, uid, f'cover-review:{state["started"]}', claim, dry_run=not enabled)
                 reply = _booked(now, release) if enabled else release()
         except Exception as error:  # noqa: BLE001 - one owner must not stop the rest for long
-            logger.warning('event=go_cover_review outcome=owner_failed uid=%s error=%s', uid, type(error).__name__)
+            logger.warning('event=go_cover_review outcome=owner_failed error=%s', type(error).__name__)
             totals['failed'] += 1
             state['in_a_row'] = state.get('in_a_row', 0) + 1
             if state['tries'] == 0 and state['in_a_row'] < REVIEW_TRIES:
@@ -237,6 +252,7 @@ def review(now: float) -> None:
     if not state['owners'] and state['failed'] and state['tries'] < REVIEW_TRIES:
         state.update(owners=state['failed'], failed=[], tries=state['tries'] + 1)
     elif not state['owners']:
+        totals['failed_remaining'] = len(state['failed'])
         mode = 'release' if enabled else 'dry_run'
         logger.info(
             'event=go_cover_review outcome=complete mode=%s totals=%s', mode, json.dumps(totals, sort_keys=True)

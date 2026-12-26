@@ -304,7 +304,9 @@ minutes are not cover: that audio waits for the owner's own Process choice.
 prepaid Shopify claim, support credit, both grace grants) writes a `go_paid_releases` intent in its
 own transaction. `reconcile_go_paid_releases` (60 s, own lease, only where the Go transport is
 configured) resolves the allowance again, answers due intents and retries with backoff for six
-days.
+days. Before advancing a partial release to a new key, Redis records its next due time under the
+old intent key for six days. While that entry exists, a retry only advances the Firestore intent.
+It neither requests more audio nor books the old step again.
 
 **Reviewed before expiry.** Six hours after the last review, the same loop walks every owner
 through workerd (`POST /internal/batch/session-cover-due`, up to 200 a minute) for held audio that
