@@ -42,10 +42,11 @@ def list_memories(
 ) -> None:
     ctx = _ctx(typer_ctx)
     with ctx.make_client() as client:
-        items = client.get(
+        items, hint = client.get_page(
             "/v1/dev/user/memories",
             params={"limit": limit, "offset": offset, "categories": categories},
         )
+    ctx.renderer.incomplete_list(hint)
     if ctx.renderer.json_mode:
         ctx.renderer.emit(items)
         return

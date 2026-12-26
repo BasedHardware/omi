@@ -124,6 +124,16 @@ class OmiClient:
     def get(self, path: str, *, params: Optional[Mapping[str, Any]] = None) -> Any:
         return self._request("GET", path, params=params)
 
+    def get_page(self, path: str, *, params: Mapping[str, Any]) -> tuple[Any, Optional[str]]:
+        """Fetch one list page, plus a hint when the server says it stopped before the page was complete."""
+        page, headers = self._request("GET", path, params=params, with_headers=True)
+        if headers.get("X-Omi-List-Truncated", "").strip().lower() != "true":
+            return page, None
+        resume = headers.get("X-Omi-Next-Offset", "")
+        if resume.isdecimal() and int(resume) > params["offset"]:
+            return page, f"Continue with --offset {int(resume)}."
+        return page, "Retry later, or ask for a smaller page with --limit."
+
     def find_by_id(self, path: str, item_id: str, label: str, *, page_size: int, max_pages: int) -> dict[str, Any]:
         """Scan developer lists without treating a budget stop as proof of absence."""
         offset = 0
