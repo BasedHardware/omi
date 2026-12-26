@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CaptureCommand, ListenMessage, ListenStartArgs } from '../../../shared/types'
+import type {
+  CaptureCommand,
+  ListenMessage,
+  ListenStartArgs,
+  LocalConversation
+} from '../../../shared/types'
 
 // A whole meeting over the real transcription client: only the bridge, the sign-in state and
 // the always-on microphone are fakes.
@@ -31,10 +36,10 @@ vi.mock('./liveMicSession', () => ({
 
 import { buildListenEndpoint } from '../../../main/ipc/omiListen'
 import {
-  isPresentLocalData,
-  localDataIdFor,
-  setRewindAccount,
-  startNewLocalData
+  getLocalDataId,
+  handLocalDataTo,
+  startNewLocalData,
+  takesRecording
 } from '../../../main/rewind/rewindAccount'
 import { LAST_UID_KEY } from '../lib/authTeardown'
 import { startMeetingSession, type MeetingSessionHandle } from './meetingSession'
@@ -47,11 +52,13 @@ let stoppedIds: string[]
 let messages: Set<(m: ListenMessage) => void>
 let commands: Set<(c: CaptureCommand) => void>
 // The real rule of the main process: saved only into the local data that was named.
-const saved: { transcript: string }[] = []
-const insertLocalConversation = vi.fn(async (c: unknown, localDataId?: number): Promise<void> => {
-  if (isPresentLocalData(localDataId)) saved.push(c as { transcript: string })
-})
-const localDataId = vi.fn(async (uid: string | null) => localDataIdFor(uid))
+const saved: LocalConversation[] = []
+const insertLocalConversation = vi.fn(
+  async (c: LocalConversation, startedIn?: number, owner?: string): Promise<void> => {
+    if (takesRecording(startedIn, owner)) saved.push(c)
+  }
+)
+const localDataId = vi.fn(async () => getLocalDataId())
 
 const emit = (m: ListenMessage): void => [...messages].forEach((fn) => fn(m))
 const lanes = (source: 'mic' | 'system'): ListenStartArgs[] =>
@@ -89,7 +96,8 @@ beforeEach(() => {
   h.auth.currentUser = user('a')
   insertLocalConversation.mockClear()
   saved.length = 0
-  setRewindAccount('a')
+  startNewLocalData()
+  handLocalDataTo('a')
   const captureEvents = new Set<(e: unknown) => void>()
   vi.stubGlobal('localStorage', { getItem: (key: string) => (key === LAST_UID_KEY ? 'a' : null) })
   vi.stubGlobal('window', {
@@ -225,7 +233,6 @@ describe('what the others said when the session expires', () => {
   const expired = async (): Promise<Awaited<ReturnType<typeof start>>> => {
     const meeting = await started()
     say('first')
-    setRewindAccount(null)
     signIn(null)
     return meeting
   }
@@ -235,6 +242,22 @@ describe('what the others said when the session expires', () => {
     await vi.advanceTimersByTimeAsync(10)
     await session.stop()
     expect(saved.map((c) => c.transcript)).toEqual(['Meeting (Zoom)\n\nfirst'])
+    expect(window.omi.notifyConversationsChanged).toHaveBeenCalledOnce()
+  })
+
+  it('is saved in order and with the times of the meeting', async () => {
+    const begin = Date.now()
+    const { session } = await started()
+    say('first')
+    await vi.advanceTimersByTimeAsync(30_000)
+    say('second')
+    const end = Date.now()
+    signIn(null)
+    await vi.advanceTimersByTimeAsync(5_000)
+    await session.stop()
+    expect(saved).toMatchObject([
+      { transcript: 'Meeting (Zoom)\n\nfirst\nsecond', startedAt: begin, endedAt: end }
+    ])
   })
 
   it('is saved when the meeting ends before this window hears of it', async () => {
@@ -245,37 +268,88 @@ describe('what the others said when the session expires', () => {
     expect(saved).toHaveLength(1)
   })
 
+  it('is saved when the meeting began before the account was open', async () => {
+    startNewLocalData()
+    const { session } = await started()
+    say('while opening')
+    handLocalDataTo('a')
+    say('after')
+    signIn(null)
+    await session.stop()
+    expect(saved.map((c) => c.transcript)).toEqual(['Meeting (Zoom)\n\nwhile opening\nafter'])
+  })
+
+  it('holds the end of the meeting until it is saved', async () => {
+    let written = (): void => {}
+    insertLocalConversation.mockImplementationOnce(() => new Promise((r) => (written = r)))
+    const { session } = await expired()
+    const ended = vi.fn()
+    void session.stop().then(ended)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(ended).not.toHaveBeenCalled()
+    written()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ended).toHaveBeenCalledOnce()
+    expect(insertLocalConversation).toHaveBeenCalledOnce()
+  })
+
+  it('is reported at the end when it could not be saved', async () => {
+    insertLocalConversation.mockRejectedValueOnce(new Error('disk full'))
+    const { session } = await expired()
+    await vi.advanceTimersByTimeAsync(10)
+    await expect(session.stop()).rejects.toThrow('disk full')
+    expect(insertLocalConversation).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['the account was never open', (): void => startNewLocalData()],
+    [
+      'the local data has no name',
+      (): void => void localDataId.mockRejectedValueOnce(new Error('gone'))
+    ]
+  ])('is reported at the end when %s', async (_, before) => {
+    before()
+    const { session } = await expired()
+    await vi.advanceTimersByTimeAsync(10)
+    await expect(session.stop()).rejects.toThrow()
+    expect(saved).toEqual([])
+  })
+
   it.each(['switch', 'sign-out'])('is not saved once a %s has started', async () => {
     const { session } = await started()
     say('first')
     startNewLocalData()
-    setRewindAccount(null)
     vi.setSystemTime(0) // the time plays no part in it
     signIn(null)
     await vi.advanceTimersByTimeAsync(10)
-    setRewindAccount('b')
+    handLocalDataTo('b')
     await session.stop()
     expect(insertLocalConversation).toHaveBeenCalledOnce()
     expect(saved).toEqual([])
   })
 
-  it('is not saved when the account was already changing at the start', async () => {
-    setRewindAccount(null)
-    const { session } = await expired()
-    await vi.advanceTimersByTimeAsync(10)
-    await session.stop()
-    expect(insertLocalConversation).not.toHaveBeenCalled()
-  })
-
-  it.each([
-    ['refused', async (): Promise<number | null> => Promise.reject(new Error('gone'))],
-    ['not known', async (): Promise<number | null> => null]
-  ])('a normal end is saved as before when the name is %s', async (_, answer) => {
-    localDataId.mockImplementationOnce(answer)
+  it('a normal end is saved as before when the local data has no name', async () => {
+    localDataId.mockRejectedValueOnce(new Error('gone'))
     const { session } = await started()
     say('first')
     await session.stop()
     expect(saved).toHaveLength(1)
+  })
+
+  it('a normal end is saved as before while the account is not open yet', async () => {
+    startNewLocalData()
+    const { session } = await started()
+    say('first')
+    await session.stop()
+    expect(saved).toHaveLength(1)
+  })
+
+  it('a normal end is not saved into local data that was cleared meanwhile', async () => {
+    const { session } = await started()
+    say('first')
+    startNewLocalData()
+    await session.stop()
+    expect(saved).toEqual([])
   })
 
   it('leaves no empty row', async () => {

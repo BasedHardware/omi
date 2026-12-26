@@ -710,10 +710,16 @@ export type PickedChatFile = {
 export type OmiBridgeApi = {
   getCaptureSources: () => Promise<CaptureSource[]>
   remapConversationId: (fromId: string, toId: string) => Promise<number>
-  /** `localDataId` names the local data it belongs to: it is not saved into any other. */
-  insertLocalConversation: (c: LocalConversation, localDataId?: number) => Promise<void>
-  /** Names the local data of `uid`, or null when that account is not the one working. */
-  localDataId: (uid: string | null) => Promise<number | null>
+  /** `startedIn` names the local data the recording started in: it is not saved into any other.
+   *  `owner` is its account once nobody is signed in: rejects unless the local data is known to
+   *  be that account's. */
+  insertLocalConversation: (
+    c: LocalConversation,
+    startedIn?: number,
+    owner?: string
+  ) => Promise<void>
+  /** Names the present local data. An account change that clears it starts another one. */
+  localDataId: () => Promise<number>
   getLocalConversation: (id: string) => Promise<LocalConversation | null>
   listLocalConversations: () => Promise<LocalConversation[]>
   pruneSyncedRecording: (

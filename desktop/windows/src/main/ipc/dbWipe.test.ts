@@ -52,7 +52,7 @@ describe('wipeUserDataOn (sign-out teardown)', () => {
     }
     // The save itself asks: db.ts cannot be loaded here (see the top of this file).
     expect(readFileSync(new URL('./db.ts', import.meta.url), 'utf-8')).toMatch(
-      /function insertLocalConversation\(c: LocalConversation, localDataId\?: number\): void \{\n {2}if \(startedBeforeWipe\(c\) \|\| !isPresentLocalData\(localDataId\)\) return/
+      /function insertLocalConversation\(c: LocalConversation\): void \{\n {2}if \(startedBeforeWipe\(c\)\) return/
     )
   })
 

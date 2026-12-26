@@ -86,8 +86,8 @@ export async function startMeetingSession(args: {
   const sameOwner = captureOwner()
   // The system lane's text exists only here, so an expired session saves it too. The main
   // process then decides: it takes the text only into the local data the meeting started in.
-  const localDataId = window.omi.localDataId?.(startedBy).catch(() => null)
-  const save = async (): Promise<void> => {
+  const localDataId = window.omi.localDataId?.().catch(() => undefined)
+  const store = async (): Promise<void> => {
     const transcript = formatMeetingTranscript(systemLines)
     const mine = sameOwner()
     if (!transcript || (!mine && auth.currentUser)) return
@@ -98,11 +98,15 @@ export async function startMeetingSession(args: {
       transcript: `Meeting (${args.appName})\n\n${transcript}`,
       createdAt: Date.now()
     }
-    const id = (await localDataId) ?? undefined
-    if (!mine && id === undefined) return
-    await window.omi.insertLocalConversation(conversation, id)
+    const startedIn = await localDataId
+    if (mine) await window.omi.insertLocalConversation(conversation, startedIn)
+    else if (startedIn === undefined || !startedBy) throw new Error('its account is not known')
+    else await window.omi.insertLocalConversation(conversation, startedIn, startedBy)
     window.omi.notifyConversationsChanged()
   }
+  // One save per meeting. Stop waits for one that an expired session has begun.
+  let saving: Promise<void> | null = null
+  const save = (): Promise<void> => (saving ??= store())
   // One server conversation for the meeting's microphone, however often it reconnects.
   const micConversationId = crypto.randomUUID()
   // Reconnect state per lane. `openedAt` stays undefined until the lane first connects.
@@ -294,7 +298,7 @@ export async function startMeetingSession(args: {
 
   return {
     stop: async (): Promise<void> => {
-      if (stopped) return
+      if (stopped) return void (await saving)
       stopStartingHandles()
       // The mic already went to the backend's own conversation pipeline.
       await save()

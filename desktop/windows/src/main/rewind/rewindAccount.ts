@@ -36,20 +36,31 @@ export function getRewindAccountEpoch(): number {
   return epoch
 }
 
-// Counts the account changes that clear local data.
+// Counts the account changes that clear local data, and names the account it was handed to since
+// the last one. That account keeps it while its session is expired.
 let localData = 0
+let localDataOwner: string | null = null
 
 /** An account change starts now. What was recorded before it can no longer be saved. */
 export function startNewLocalData(): void {
   localData += 1
+  localDataOwner = null
 }
 
-/** Names the local data of `uid`. null while it is not the account that is working. */
-export function localDataIdFor(uid: string | null): number | null {
-  return uid && uid === account ? localData : null
+export function handLocalDataTo(uid: string): void {
+  localDataOwner = uid
 }
 
-/** Whether local data named earlier is still the present one. True when none was named. */
-export function isPresentLocalData(id?: number): boolean {
-  return id === undefined || id === localData
+export function getLocalDataId(): number {
+  return localData
+}
+
+/** Whether a recording that started in this local data can still be saved. `owner` is given when
+ *  nobody is signed in any more: throws unless the local data is known to be that account's. */
+export function takesRecording(startedIn?: number, owner?: string): boolean {
+  if (startedIn !== undefined && startedIn !== localData) return false
+  if (owner !== undefined && owner !== localDataOwner) {
+    throw new Error('the local data of this account was not ready')
+  }
+  return true
 }

@@ -1,15 +1,22 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { LocalConversation, OmiBridgeApi } from '../../shared/types'
 
 const h = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => Promise<void>>(),
   main: {},
   finishErase: vi.fn<(uid: string) => Promise<boolean>>(),
+  insert: vi.fn(),
   clearAccountData: vi.fn(async () => {}),
   restoreAccountData: vi.fn(async () => {})
 }))
 vi.mock('electron', () => ({
-  ipcMain: { handle: (name: string, fn: never) => void h.handlers.set(name, fn) }
+  ipcMain: { handle: (name: string, fn: never) => void h.handlers.set(name, fn) },
+  ipcRenderer: {
+    invoke: (name: string, ...args: unknown[]) => h.handlers.get(name)!({ sender: {} }, ...args)
+  },
+  contextBridge: {}
 }))
+vi.mock('@electron-toolkit/preload', () => ({ electronAPI: {} }))
 vi.mock('../ipc/kg', () => ({ withKgGraphCleared: (fn: () => unknown) => fn() }))
 vi.mock('./accountData', () => ({
   clearAccountData: h.clearAccountData,
@@ -20,14 +27,12 @@ vi.mock('./eraseHistory', () => ({ finishErase: h.finishErase }))
 vi.mock('./heldFile', () => ({ reason: (e: { code?: string }) => e.code ?? 'Error' }))
 
 import { registerRewindAccountHandlers } from './accountIpc'
-import { getRewindAccount, isPresentLocalData, setRewindAccount } from './rewindAccount'
+import { getRewindAccount, setRewindAccount } from './rewindAccount'
 
 const setAccount = (uid: string | null, sender: object = h.main): Promise<void> =>
   h.handlers.get('rewind:setAccount')!({ sender }, uid)
 const wipe = (uid: string | null, sender: object = h.main): Promise<void> =>
   h.handlers.get('db:wipeUserData')!({ sender }, uid, 'sign-out')
-const localDataId = (uid: string | null): Promise<unknown> =>
-  h.handlers.get('db:localDataId')!({ sender: {} }, uid)
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -35,7 +40,7 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   h.finishErase.mockResolvedValue(false)
   setRewindAccount(null)
-  registerRewindAccountHandlers(() => h.main as never)
+  registerRewindAccountHandlers(() => h.main as never, h.insert)
 })
 afterEach(() => vi.useRealTimers())
 
@@ -112,47 +117,80 @@ describe('leaving an account', () => {
 })
 
 describe('local data a recording belongs to', () => {
-  it('is named only for the account that is working', async () => {
-    expect(await localDataId('a')).toBeNull()
-    await setAccount('a')
-    expect(await localDataId('b')).toBeNull()
-    expect(await localDataId(null)).toBeNull()
-    expect(await localDataId('a')).toEqual(expect.any(Number))
+  // As a window asks: through the real preload script.
+  const recording = { id: 'one' } as LocalConversation
+  let omi: OmiBridgeApi
+  const localDataId = (): Promise<number> => omi.localDataId()
+  const save = (startedIn?: number, owner?: string): Promise<void> =>
+    omi.insertLocalConversation(recording, startedIn, owner)
+  beforeAll(async () => {
+    const window = {} as { omi: OmiBridgeApi }
+    vi.stubGlobal('window', window)
+    await import('../../preload/index')
+    omi = window.omi
+    vi.unstubAllGlobals()
   })
 
-  it('stays the same after an expired session and the same sign-in', async () => {
-    await setAccount('a')
-    const id = (await localDataId('a')) as number
+  it('takes it after an expired session, also when it began before the account was open', async () => {
+    let open!: () => void
+    h.finishErase.mockReturnValueOnce(new Promise((r) => (open = () => r(false))))
+    const opening = setAccount('a')
+    const id = await localDataId()
+    await save(id, 'a')
+    open()
+    await opening
     await setAccount(null)
-    expect(isPresentLocalData(id)).toBe(true)
+    await save(id, 'a')
+    expect(h.insert.mock.calls).toEqual([[recording], [recording]])
     await setAccount('a')
-    expect(isPresentLocalData(id)).toBe(true)
-    expect(await localDataId('a')).toBe(id)
+    expect(await localDataId()).toBe(id)
+  })
+
+  it('refuses aloud when it is not known to be of that account', async () => {
+    await wipe('a')
+    const id = await localDataId()
+    await expect(save(id, 'a')).rejects.toThrow('not ready')
+    await setAccount('a', {})
+    await expect(save(id, 'a')).rejects.toThrow('not ready')
+    await setAccount('b')
+    await setAccount(null)
+    await expect(save(id, 'a')).rejects.toThrow('not ready')
+    expect(h.insert).not.toHaveBeenCalled()
   })
 
   it('is another one from the start of a clearing on, also when that fails', async () => {
     await setAccount('a')
-    const id = (await localDataId('a')) as number
+    const id = await localDataId()
+    const saveBoth = async (): Promise<void> => {
+      await save(id)
+      await save(id, 'a')
+      expect(h.insert).not.toHaveBeenCalled()
+    }
     h.clearAccountData.mockImplementationOnce(async () => {
-      expect(isPresentLocalData(id)).toBe(false)
+      await saveBoth()
       throw new Error('in use')
     })
     await expect(wipe('a')).rejects.toThrow()
     vi.setSystemTime(0)
-    expect(isPresentLocalData(id)).toBe(false)
+    await saveBoth()
+    await setAccount('a')
+    await saveBoth()
     await setAccount('b')
-    expect(isPresentLocalData(id)).toBe(false)
-    expect(isPresentLocalData((await localDataId('b')) as number)).toBe(true)
+    await saveBoth()
+    await save(await localDataId())
+    expect(h.insert).toHaveBeenCalledOnce()
   })
 
-  it('changes nothing for a save that names none', () => {
-    expect(isPresentLocalData(undefined)).toBe(true)
+  it('changes nothing for a save that names none', async () => {
+    await wipe('a')
+    await save()
+    expect(h.insert).toHaveBeenCalledExactlyOnceWith(recording)
   })
 
   it('does not change on a refused request', async () => {
     await setAccount('a')
-    const id = (await localDataId('a')) as number
+    const id = await localDataId()
     await expect(wipe('a', {})).rejects.toThrow('refused')
-    expect(isPresentLocalData(id)).toBe(true)
+    expect(await localDataId()).toBe(id)
   })
 })
