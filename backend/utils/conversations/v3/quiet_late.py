@@ -1,4 +1,4 @@
-"""A conversation that becomes a card more than a day after its words were ready is saved quietly.
+"""A conversation that becomes a card, or is first shown, more than a day after its words were ready is saved quietly.
 
 An account whose builder was stuck gets all its overdue cards at once when it runs again. Each would
 otherwise send what a new conversation sends: a push, the person's webhooks and apps, and tasks, for
@@ -42,8 +42,11 @@ def text_ready_at(row, sources):
 
 
 def mark(row, prior, recordings, now):
-    """Mark a card finished for the first time by this pass when its text has been ready for over a day."""
-    if row.get('backfilled') or (prior or {}).get('v3_notes_written'):
+    """Mark a card this pass finishes, or shows, for the first time when its text has been ready for over a day."""
+    prior = prior or {}
+    # Notes of a hidden card were written without an announcement, which it would get when it is first shown.
+    revealed = prior.get('home_hidden') and not row.get('home_hidden') and not prior.get('v3_created_delivered_at')
+    if row.get('backfilled') or (prior.get('v3_notes_written') and not revealed):
         return  # Neither owes a delivery: history never sends one, and written notes already had theirs.
     ready = text_ready_at(row, [recordings[rid] for rid in row['v3_recording_ids'] if rid in recordings])
     if ready is not None and now - ready > AFTER:

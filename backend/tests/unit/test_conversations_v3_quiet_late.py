@@ -118,6 +118,47 @@ def test_a_card_whose_notes_are_written_stays_ordinary():
     assert 'v3_quiet_repair' not in row
 
 
+async def shown_later(strict, monkeypatch, landed, now, **stored):  # noqa: F811
+    """A card finished in time with its notes, hidden from Home because it was not clear who spoke. Its recording is
+    built again days later, and then the card belongs on Home."""
+    put(strict, synced('old', T0, 1000, landed))
+    await run(strict, monkeypatch, landed + timedelta(minutes=5))
+    hidden = finished(strict, 'old')
+    written(strict, hidden)
+    hidden = strict.rows[path(hidden['id'])]
+    hidden.update(home_hidden=True, home_hidden_reason='wearer_recognition_uncertain', **stored)
+    assert not hidden.get('v3_quiet_repair') and not policy.created_eligible(hidden)  # not announced while hidden
+    strict.rows[path('old')].update(v3_pending=True, v3_pending_since=landed)
+    await run(strict, monkeypatch, now)
+    card = finished(strict, 'old')
+    assert card['id'] == hidden['id'] and card['home_hidden'] is False
+    return card
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('waited, quiet', [(timedelta(hours=1), None), (DAY, None), (DAY + timedelta(seconds=1), True)])
+async def test_a_hidden_card_first_shown_a_day_after_its_text_is_not_announced(
+    strict, monkeypatch, waited, quiet  # noqa: F811
+):
+    card = await shown_later(strict, monkeypatch, READY, READY + waited)
+    assert card.get('v3_quiet_repair') is quiet
+    assert bool(card.get('v3_created_pending')) is (quiet is None)  # what connected apps and the webhook are sent from
+    assert card['v3_process_pending'] is False and card['v3_notes_written'] is True
+
+
+@pytest.mark.asyncio
+async def test_a_card_announced_before_it_was_hidden_is_left_as_it_is(strict, monkeypatch):  # noqa: F811
+    card = await shown_later(strict, monkeypatch, READY, NOW, v3_created_delivered_at=READY)
+    assert not card.get('v3_quiet_repair') and not card.get('v3_created_pending')
+
+
+@pytest.mark.asyncio
+async def test_fresh_words_in_an_old_talk_are_announced(strict, monkeypatch):  # noqa: F811
+    """The talk is three days old, its text is an hour old: the phone was late, so the person has not seen it."""
+    card = await shown_later(strict, monkeypatch, NOW, NOW + timedelta(hours=1))
+    assert not card.get('v3_quiet_repair') and card['v3_created_pending'] is True
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('rest_landed, quiet', [(READY, True), (NOW - timedelta(hours=1), None)])
 async def test_a_card_built_in_parts_is_marked_only_when_it_is_whole(
