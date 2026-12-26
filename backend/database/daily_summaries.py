@@ -27,7 +27,7 @@ users/{uid}/desktop_daily_usage/{date}__{client_device_id}
     └── updated_at
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from collections.abc import Mapping
 from typing import Any, Callable, Dict, List, Optional, cast
 
@@ -46,6 +46,10 @@ from . import redis_db
 
 DAILY_SUMMARIES_COLLECTION = 'daily_summaries'
 DESKTOP_DAILY_USAGE_COLLECTION = 'desktop_daily_usage'
+# ``created_at`` is stamped when a recap is finished; its conversations were read a little earlier.
+_RECAP_WRITING_TIME = timedelta(hours=1)
+_MAX_DELETION_RECORDS = 500
+_DELETIONS_SECONDS = 2.0
 
 
 def _is_hidden_daily_summary(row: Mapping[str, Any]) -> bool:
@@ -263,6 +267,53 @@ def get_daily_summaries(
         if close is not None:
             close()
     return summaries
+
+
+def without_deleted_days(uid: str, summaries: List[Dict[str, Any]], *, client: Any = None) -> List[Dict[str, Any]]:
+    """Leave out recaps that don't list their conversations when one of that day was deleted later.
+
+    A recap with ``conversation_refs`` is checked against its own list by ``visible_records``.
+    An older one names only some of its conversations or none, so the day decides.
+    A failed read raises: the caller must not use the recaps unchecked.
+    """
+    unlisted = [row for row in summaries if row.get('conversation_refs') is None]
+    if not unlisted:
+        return summaries
+    client = client if client is not None else db
+    written = [utc_datetime(row.get('created_at')) for row in unlisted]
+    query = client.collection('users').document(uid).collection('deleted_conversations')
+    if all(written):
+        query = query.where(filter=FieldFilter('deleted_at', '>=', min(filter(None, written)) - _RECAP_WRITING_TIME))
+    query = query.select(['deleted_at', 'started_at', 'created_at', 'has_merged_sources', 'sync_merged_into'])
+    records = [
+        doc.to_dict() or {}
+        for doc in query.limit(_MAX_DELETION_RECORDS).stream(retry=FIRESTORE_NO_RETRY, timeout=_DELETIONS_SECONDS)
+    ]
+    if len(records) == _MAX_DELETION_RECORDS:
+        return [row for row in summaries if row.get('conversation_refs') is not None]
+    # A merge keeps the words in another conversation.
+    records = [record for record in records if not record.get('sync_merged_into')]
+    return [
+        row
+        for row in summaries
+        if row.get('conversation_refs') is not None or not any(_may_have_covered(row, record) for record in records)
+    ]
+
+
+def _may_have_covered(summary: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
+    """Whether the recap can hold words of the deleted conversation. Unknown times count as yes."""
+    written, deleted = utc_datetime(summary.get('created_at')), utc_datetime(record.get('deleted_at'))
+    if written and deleted and deleted < written - _RECAP_WRITING_TIME:
+        return False
+    started = utc_datetime(record.get('started_at')) or utc_datetime(record.get('created_at'))
+    try:
+        day = datetime.strptime(str(summary.get('date')), '%Y-%m-%d').replace(tzinfo=timezone.utc)
+    except ValueError:
+        return True
+    if started is None or record.get('has_merged_sources'):
+        return True
+    # The recap doesn't store its time zone: take the day from UTC+14 to UTC-12.
+    return day - timedelta(hours=14) <= started < day + timedelta(hours=36)
 
 
 def update_daily_summary(uid: str, summary_id: str, summary_data: Dict[str, Any]) -> None:

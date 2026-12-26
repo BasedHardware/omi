@@ -2149,6 +2149,14 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.daily_summaries.without_deleted_days',
+        base={'uid': UID},
+        domains={'summaries': [[{'date': '2026-01-01'}], [{'date': '2026-01-01', 'created_at': T0}]]},
+        neutrals={'client': (None, 'defaults to the shared Firestore client')},
+    )
+)
+_add(
+    DriverEntry(
         'database.daily_summaries._count_quarantined_day_recordings',
         base={'collection': ref_collection(f'users/{UID}/conversations'), 'start': T0, 'end': T1},
         neutrals={'read_budget': _BUDGET},

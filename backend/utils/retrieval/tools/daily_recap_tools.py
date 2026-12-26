@@ -382,6 +382,7 @@ def get_daily_recaps_tool(
             start_date=first.isoformat(),  # not-model-facing: Firestore date filter
             end_date=last.isoformat(),  # not-model-facing: Firestore date filter
         )
+        rows = daily_summaries_db.without_deleted_days(str(uid), rows)
     except Exception as error:
         logger.error('get_daily_recaps_tool read failed error_type=%s', type(error).__name__)
         return _finish('error', 'Daily recaps could not be read right now. Use get_conversations_tool for this range.')
