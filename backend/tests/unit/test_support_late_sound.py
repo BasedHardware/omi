@@ -60,6 +60,17 @@ def test_the_command_opens_the_deletions_of_that_time_before_it_asks_for_the_sou
     assert counts == {'deletions_to_open': 2, 'recordings_planned_again': 1, 'sessions_to_publish': 2}
 
 
+def test_the_command_does_not_count_a_recording_that_its_owner_deleted(command, monkeypatch):
+    """The builder makes no conversation of it, so nothing of it comes back."""
+    rows = [{'id': 'copy', 'recording': True}, {'id': 'own', 'recording': True, 'v3_owner_deleted': True}]
+    monkeypatch.setattr(late_sound.deleted_intervals, 'rows_between', lambda *a: rows)
+    counts, done = command(apply=True)
+    assert counts['recordings_planned_again'] == 1 and [step for step in done if step[0] == 'plan'] == [
+        ('plan', 'copy')
+    ]
+    assert 'v3_owner_deleted' in late_sound.deleted_intervals.ROW_FIELDS
+
+
 def test_a_repeat_after_an_error_plans_the_same_recordings_again(command, monkeypatch):
     """The first run opened the marks and then failed, so they are open already."""
     command(apply=True)

@@ -43,9 +43,9 @@ margin, when a line of the recording really lies in that time). Differences from
   its owner's own deletion would have: a `deleted_spans` entry named `hidden_speech_term`. Each part
   (`v3_hidden_spans`) has an end of its own (`until`), and `v3_hidden_until` is the first of them. The codes of the
   hidden lines (`v3_hidden_lines`) tell a new line, which gets a later end, from a known one. Time that a conversation
-  shows by then is never cut: an older builder may have shown it since. A recording that shows no conversation is then
-  purged as after any deletion, except one from the move to v3, which is only cut. One that shows others is only cut
-  too, as after any deletion of one of several conversations, and goes with the last of them.
+  shows by then is never cut: an older builder may have shown it since. A recording that shows no conversation is
+  purged as after any deletion when its last part is cut, except one from the move to v3, which is only cut. One that
+  shows others is only cut too, as after any deletion of one of several conversations, and goes with the last of them.
 - No setting of the account ends a term early. The owner's own deletion of the last conversation of the recording, and
   the deletion of the account, wait for no term.
 - The sweep cuts nothing while any of these holds, and looks again a day later. All of it is read in the transaction of
@@ -62,9 +62,9 @@ margin, when a line of the recording really lies in that time). Differences from
   merged into it: after the cut and the purge nothing there can be brought back. The sweep asks workerd (`hidden-until`)
   and looks again an hour after the last of those words' time is over, but it waits three days at most.
 - A recording that shows nothing is cut then, and erased only when none of its own sound still waits to be shown: in
-  Go, in Batch, or in a cap hold (`stt_cap_holds`) that a release can still give to it
-  (`database/batch_pipeline_waiting_sound.py`). The purge is that of every deleted recording, and asks once more. The
-  sweep looks again every day until the recording is erased, also when it is not finished yet or its purge failed.
+  Go, in Batch, or in a cap hold that a release can still give to it (`database/batch_pipeline_waiting_sound.py`). The
+  purge asks once more. What stops it then ends an erasure that has not begun, and puts off for a day one that has. The
+  sweep looks every day until the recording is erased, also when a part of it waits, it is open or its purge failed.
 - A data export treats a recording with hidden lines as one with a cut: it has the lines that conversations show, and
   no sound of that recording or of the conversations made from it.
 - An operator's re-derive (`load_live_rederive`) leaves a recording with hidden lines, and its conversations, alone.
@@ -82,11 +82,11 @@ deletions each recording asks for its own time. `omi_conversations_v3_deleted_co
 with deleted time, once per load.
 
 `omi_conversations_v3_hidden_speech_ended_total` counts what the sweep did with each recording whose term was over, by
-outcome. The terms leave four days for what puts them off. `omi_conversations_v3_hidden_speech_late_total` counts a
-look at a part more than a day after its own end, or at a recording that shows nothing and is cut but not erased by then,
-by its reason. workerd has `omi_session_privacy_pending_age_seconds` with the kind `hidden_term`, from day 27. The alert
-`omi-hidden-speech-term-late` reads both, failed reads of that age and the phase `hidden_speech` of
-`omi_conversations_v3_sweep_steps_total`. A legal hold, a deletion of the account and the operators' list do not fire it.
+outcome. The terms leave four days for what puts them off. `omi_conversations_v3_hidden_speech_late_total` counts by
+reason a look a day after the end of a part, also of a cut one that is not erased, or 27 days after the first part was
+hidden (`v3_hidden_since`) when a later one keeps it. workerd has `omi_session_privacy_pending_age_seconds` with the kind
+`hidden_term`, from day 27. The alert `omi-hidden-speech-term-late` reads both, failed reads of that age and the phase
+`hidden_speech` of `omi_conversations_v3_sweep_steps_total`. A hold, a list or an account deletion does not fire it.
 
 Rollout and rollback: a reader of an older revision does not know `v3_hides_speech`. It opens a conversation around
 deleted time without title and notes, and exports the hidden lines, until it runs this code again. The stored title and

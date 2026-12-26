@@ -25,7 +25,7 @@ from database import batch_go_privacy, deleted_intervals, hidden_speech_deletion
 from database.account_deletion_marker import account_deletion_blocks_user_work, account_deletion_firestore_client
 from database.support_actions import ActionContext, ActionRecord
 from utils.batch_pipeline import deleted_speech
-from utils.conversations.v3 import triggers
+from utils.conversations.v3 import OWNER_DELETED, triggers
 
 MAX_WINDOW_SECONDS = 24 * 3600
 
@@ -55,7 +55,9 @@ def _moment(value: str) -> float:
 
 
 def _recordings(client: Any, uid: str, first: float, last: float, marks: list[dict]) -> list[str]:
-    """The recordings of this time and of all that these marks hid. An opened mark may be left from a failed command."""
+    """The recordings of this time and of all that these marks hid. An opened mark may be left from a failed command.
+
+    Not one that its owner deleted itself: the builder makes no conversation of it any more."""
     for mark in marks:
         start, end = deleted_speech.start_of(mark), deleted_speech.seconds(mark.get('finished_at'))
         if start is not None:  # A mark without a start hides nothing and is not in the list.
@@ -65,7 +67,7 @@ def _recordings(client: Any, uid: str, first: float, last: float, marks: list[di
     )
     if len(rows) >= deleted_intervals.ROW_PAGE:
         raise LateSoundError('too many conversations in this time: pass a shorter one')
-    return [row['id'] for row in rows if row.get('recording') and not row.get('deleted')]
+    return [row['id'] for row in rows if row.get('recording') and not row.get('deleted') and not row.get(OWNER_DELETED)]
 
 
 def show(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:

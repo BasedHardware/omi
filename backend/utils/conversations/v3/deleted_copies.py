@@ -51,13 +51,14 @@ DELETED = '_v3_deleted_time'
 DELETIONS = '_v3_deletions'
 HIDDEN = '_v3_hidden'
 # Stored on a recording by the builder's commit: that it has hidden lines, when they were said, a code for each of them,
-# and when the first of them ends.
+# when the first of them was hidden, and when somebody has to look at them again: at the end of the first, or earlier.
 HIDES_SPEECH = 'v3_hides_speech'
 HIDDEN_SPANS = 'v3_hidden_spans'
 HIDDEN_LINES = 'v3_hidden_lines'
+HIDDEN_SINCE = 'v3_hidden_since'
 HIDDEN_UNTIL = 'v3_hidden_until'
 # No hidden speech waits, or not any more.
-NOTHING_HIDDEN = {HIDDEN_SPANS: [], HIDDEN_LINES: '', HIDDEN_UNTIL: None}
+NOTHING_HIDDEN = {HIDDEN_SPANS: [], HIDDEN_LINES: '', HIDDEN_SINCE: None, HIDDEN_UNTIL: None}
 # Go has the same two terms (``backend-go/internal/adapters/sessionstore/hidden_speech.go``). Hidden speech is gone 30 days
 # after it was hidden: the four days in between are for whatever delays its end, and for somebody to look at that.
 TERM = timedelta(days=26)
@@ -337,7 +338,7 @@ def stored(row: Mapping[str, Any], now: datetime) -> dict[str, Any]:
         nothing = {HIDES_SPEECH: False, **NOTHING_HIDDEN}
         if not row[HIDES_SPEECH]:
             # A recording whose term is over can still wait to be erased (``erasure_waits``), also since this pass began.
-            del nothing[HIDDEN_UNTIL]
+            del nothing[HIDDEN_UNTIL], nothing[HIDDEN_SINCE]
         return nothing
     lines = _hidden_lines(row, now)
     ends = sorted({end for *_, end in lines if end is not None})
@@ -348,7 +349,8 @@ def stored(row: Mapping[str, Any], now: datetime) -> dict[str, Any]:
             {'start': low, 'end': high, DELETED_BY: hid(low, high, end), UNTIL: end} for low, high, end in spans
         ],
         HIDDEN_LINES: ''.join(sorted({_code(low, high) for low, high, end in lines if end is not None})),
-        HIDDEN_UNTIL: ends[0],
+        HIDDEN_SINCE: utc(row.get(HIDDEN_SINCE)) or now,
+        HIDDEN_UNTIL: min(ends[0], utc(row.get(HIDDEN_UNTIL)) or ends[0]),
     }
 
 

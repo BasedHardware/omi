@@ -41,7 +41,7 @@ def test_the_correct_waits_do_not_fire():
     waits = set(left_out[1].split('|'))
     reasons = {sample.labels['reason'] for family in metrics.HIDDEN_SPEECH_LATE.collect() for sample in family.samples}
     assert waits == {'legal_hold', 'owner_deleting', 'listed', 'go_waits'} and waits < reasons
-    stuck = {'no_list', 'mark_gone', 'pass_owed', 'sound_waits', 'not_finished', 'not_erased', 'failed'}
+    stuck = {'no_list', 'mark_gone', 'pass_owed', 'sound_waits', 'part_waits', 'not_finished', 'not_erased', 'failed'}
     assert reasons - waits == {*stuck, 'not_looked_at'}
 
 

@@ -34,6 +34,7 @@ ROW_FIELDS = [
     'deleted_spans',
     'claims',
     'v3_recording_ids',
+    'v3_owner_deleted',
 ]
 
 

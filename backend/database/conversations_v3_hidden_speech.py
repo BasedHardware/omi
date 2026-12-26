@@ -26,10 +26,12 @@ from utils.conversations.lifecycle_clocks import utc
 from utils.conversations.v3 import OWNER_DELETED, metrics
 from utils.conversations.v3.deleted_copies import (
     DELETED_BY,
+    HIDDEN_SINCE,
     HIDDEN_SPANS,
     HIDDEN_UNTIL,
     HIDES_SPEECH,
     NOTHING_HIDDEN,
+    TERM,
     UNTIL,
     cut_by_owner,
     ended_from_to,
@@ -98,7 +100,11 @@ def _note_late(row: dict[str, Any], now: datetime, outcome: str) -> None:
     It is still there in a recording that shows nothing else, also after the cut, until that recording is erased. An
     alert reads this: three days are left then (``deleted_copies.TERM``)."""
     hidden = row.get(HIDDEN_SPANS) or []
-    ends = [utc(span.get(UNTIL)) for span in (term_cut_already(row) if _shows_nothing(row, [], hidden) else hidden)]
+    ends = [utc(span.get(UNTIL)) for span in hidden]
+    if _shows_nothing(row, []):
+        # A part that was hidden later keeps the first one stored: that counts from when it was hidden.
+        since = utc(row.get(HIDDEN_SINCE))
+        ends += [since and since + TERM] if hidden else [utc(cut.get(UNTIL)) for cut in term_cut_already(row)]
     look = utc(row.get(HIDDEN_UNTIL))
     if outcome not in ENDED and any(end is not None and now - end > LATER for end in ends):
         metrics.safe_metric(lambda: metrics.HIDDEN_SPEECH_LATE.labels(outcome).inc())
@@ -136,12 +142,10 @@ def _asked_for(client: Any, uid: str, tx: Any, row: dict[str, Any]) -> bool | No
     return False if named and all(mark.exists for mark in found) else None
 
 
-def _shows_nothing(row: dict[str, Any], cuts: list[Any], left: list[Any]) -> bool:
-    """Whether no conversation shows anything of a recording that the term cut, and nothing of it waits for its term. A
-    move to v3 can still be undone."""
+def _shows_nothing(row: dict[str, Any], cuts: list[Any]) -> bool:
+    """Whether no conversation shows anything of a recording that the term cut. A move to v3 can still be undone."""
     return (
         bool(cuts or term_cut_already(row))
-        and not left
         and bool(row.get('recording'))
         and not row.get('claims')
         and not row.get('v3_backfill_run')
@@ -149,8 +153,14 @@ def _shows_nothing(row: dict[str, Any], cuts: list[Any], left: list[Any]) -> boo
 
 
 def _erases(row: dict[str, Any], cuts: list[Any], left: list[Any]) -> bool:
-    """Whether the end of the term erases the whole recording. One that is not finished is looked at again."""
-    return _shows_nothing(row, cuts, left) and row.get('status') == 'completed'
+    """Whether the end of the term erases the whole recording. One that is not finished, or has another hidden part that
+    waits for its own term, is looked at again."""
+    return _shows_nothing(row, cuts) and not left and row.get('status') == 'completed'
+
+
+def _erasure_goes_on(row: dict[str, Any]) -> bool:
+    """Its erasure has begun, so nothing can be shown again, and something of it is still stored."""
+    return bool(row.get('deleted') and row.get('v3_audio_purge_pending'))
 
 
 def _waits(client: Any, uid: str, rid: str, row: dict[str, Any], erases: bool) -> tuple[datetime | None, bool]:
@@ -195,11 +205,14 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
         row = ref.get(transaction=tx).to_dict() or {}
         if not _over(row, now):
             return 'changed'
-        if row.get('deleted'):
+        if row.get('deleted') and not _erasure_goes_on(row):
             # Erased, or merged: its words are in the other recording, which has a time of its own.
             tx.update(ref, NOTHING_HIDDEN)
             return 'changed'
         kept = _why_kept(client, uid, now, tx)
+        if row.get('deleted'):
+            tx.update(ref, {HIDDEN_UNTIL: now + LATER})
+            return kept or 'not_erased'
         asked_for = _asked_for(client, uid, tx, row)
         if kept or asked_for is None:
             tx.update(ref, {HIDDEN_UNTIL: now + LATER})
@@ -219,24 +232,27 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
             return 'pass_owed'
         cuts, left = term_cuts(row, now)
         ends = [end for span in row.get(HIDDEN_SPANS) or [] if (end := utc(span[UNTIL])) is not None]
-        if go_until is not None and ends and go_until + AFTER_GO <= min(ends) + FOR_GO:
+        if cuts and go_until is not None and ends and go_until + AFTER_GO <= min(ends) + FOR_GO:
             tx.update(ref, {HIDDEN_UNTIL: max(go_until, now) + AFTER_GO})
             return 'go_waits'
-        shows_nothing, erase = _shows_nothing(row, cuts, left), _erases(row, cuts, left) and not sound_waits
+        shows_nothing, erase = _shows_nothing(row, cuts), _erases(row, cuts, left) and not sound_waits
         if erase and not erases:
             # It showed something a moment ago, so nobody asked what of it still waits.
             tx.update(ref, {HIDDEN_UNTIL: now + LATER})
             return 'changed'
-        still = [end for span in left if (end := utc(span[UNTIL])) is not None]
-        waiting = {HIDDEN_SPANS: left, HIDDEN_UNTIL: min(still)} if left else None
-        look_again = {HIDDEN_UNTIL: now + LATER} if shows_nothing else {}
+        looks = [end for span in left if (end := utc(span[UNTIL])) is not None]
+        waiting: dict[str, Any] = {HIDDEN_SPANS: left} if left else {HIDES_SPEECH: False, **NOTHING_HIDDEN}
+        if shows_nothing:
+            # Also when the purge erases it now: whatever stops the purge is found a day later. The first hidden part is
+            # stored until then, also when another one is hidden meanwhile.
+            looks.append(now + LATER)
+            waiting[HIDDEN_SINCE] = row.get(HIDDEN_SINCE)
         tx.update(
             ref,
             {
                 'deleted_spans': [*(row.get('deleted_spans') or []), *cuts],
-                **(waiting or {HIDES_SPEECH: False, **NOTHING_HIDDEN}),
-                # Also when the purge erases it now: whatever stops the purge is found a day later.
-                **look_again,
+                **waiting,
+                HIDDEN_UNTIL: min(looks, default=None),
                 **({'v3_audio_purge_pending': True} if erase else {}),
             },
         )
@@ -244,7 +260,9 @@ def _end(client: Any, uid: str, rid: str, now: datetime) -> str:
             return 'not_erased' if row.get('v3_audio_purge_pending') else 'erased'
         if cuts:
             return 'cut'
-        return 'sound_waits' if sound_waits else 'not_finished' if look_again else 'changed' if left else 'shown'
+        if shows_nothing:
+            return 'sound_waits' if sound_waits else 'part_waits' if left else 'not_finished'
+        return 'changed' if left else 'shown'
 
     outcome = cut(client.transaction())
     _note_late(before, now, outcome)
@@ -269,8 +287,13 @@ def erasure_waits(uid: str, rid: str, *, firestore_client: Any = None) -> bool:
 
     @firestore.transactional
     def later(tx: Any) -> bool:
-        if not by_the_term(ref.get(transaction=tx).to_dict() or {}):
+        row = ref.get(transaction=tx).to_dict() or {}
+        if not by_the_term(row):
             return False
+        if _erasure_goes_on(row):
+            # Nobody can take it back any more: it stays owed, or what is left would stay for good.
+            tx.update(ref, {'v3_audio_purge_retry_after': now + LATER})
+            return True
         # Not only a later look: sound that is sent to a recording with this bit is refused as deleted.
         tx.update(ref, {'v3_audio_purge_pending': False, HIDES_SPEECH: False, HIDDEN_UNTIL: now + LATER})
         return True

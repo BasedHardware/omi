@@ -21,5 +21,11 @@ Then it is erased.
 - The terms leave four days before the thirtieth. What is a day late fires the alert `omi-hidden-speech-term-late` for the
   agents, with three days left, also when the time is cut and the recording is not erased yet. The first list has to be
   sent before that.
+- An erasure that has begun is never dropped. Whatever stops it puts it off for a day, and it stays late until it is done.
+- Only a whole recording is erased. When another part of it is hidden much later, the term of that part can pass the
+  thirtieth day of the first one: a part that came more than 16 days later, or one of a conversation that was deleted
+  more than 4 days later. The alert says so before that day.
+- Words that an operator opened, and that cannot be shown because the owner then turned end-to-end encryption on, wait
+  without an alert. The owner asked for them. `omi_session_privacy_waiting_rows` counts them as `restore`.
 
 No flag. The term erases nothing in the first 14 days after its release, and nothing before the first list is sent.

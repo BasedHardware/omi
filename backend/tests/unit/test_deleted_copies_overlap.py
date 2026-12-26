@@ -71,10 +71,11 @@ async def test_a_line_that_the_next_one_covers_in_part_stays_hidden(owner, monke
 
 
 @pytest.mark.asyncio
-async def test_no_pass_changes_what_the_first_one_showed(owner, monkeypatch):
-    random_ = random.Random(3)
+@pytest.mark.parametrize('seed', range(15))
+async def test_no_pass_changes_what_the_first_one_showed(owner, monkeypatch, seed):
+    random_ = random.Random(seed)
     before = deepcopy(dict(owner.rows))
-    for _ in range(150):
+    for _ in range(10):
         owner.rows.clear()
         owner.rows.update(deepcopy(before))
         starts = sorted(random_.uniform(0, 90) for _ in range(random_.randint(2, 6)))

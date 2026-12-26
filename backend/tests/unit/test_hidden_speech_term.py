@@ -343,7 +343,7 @@ async def test_speech_that_is_hidden_later_does_not_keep_the_rest_longer(owner, 
     assert await sweep(soon) == (['cut'], 0)
     row = owner.rows[OTHER]
     assert [(cut['start'], cut['end']) for cut in row['deleted_spans']] == [(at(2), at(20)), (at(50), at(58))]
-    assert (row['v3_hidden_spans'], row['v3_hides_speech'], until(owner)) == ([later], True, later['until'])
+    assert (row['v3_hidden_spans'], row['v3_hides_speech'], until(owner)) == ([later], True, soon + DAY)
     assert not store._audio_purge_due(row), 'the rest of it still waits'
     assert not await cards_after(owner, monkeypatch, row)
     assert owner.rows[OTHER]['v3_hidden_spans'] == [later]
