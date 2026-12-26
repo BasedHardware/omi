@@ -146,17 +146,18 @@ def repair(client, ref, now):
     return outcome != 'busy'
 
 
+def due_markers(client, now, after, limit):
+    rows = client.collection(outbox.COLLECTION)
+    query = rows.where(RETRY_AT, '<=', now).order_by(RETRY_AT).order_by('__name__').limit(limit)
+    if after:
+        query = query.start_after({RETRY_AT: after[0], '__name__': rows.document(after[1])})
+    return query.stream()
+
+
 def sweep(*, now):
     if not outbox.owns_runtime():
         return
     client = get_firestore_client()
-    rows = client.collection(outbox.COLLECTION)
-
-    def fetch(after, size):
-        query = rows.where(RETRY_AT, '<=', now).order_by(RETRY_AT).order_by('__name__').limit(size)
-        if after:
-            query = query.start_after({RETRY_AT: after[0], '__name__': rows.document(after[1])})
-        return query.stream()
 
     def handle(snapshot):
         try:
@@ -170,4 +171,8 @@ def sweep(*, now):
                 )
             raise
 
-    SCAN.run(fetch, handle, lambda snapshot: (snapshot.get(RETRY_AT), snapshot.id))
+    SCAN.run(
+        lambda after, limit: due_markers(client, now, after, limit),
+        handle,
+        lambda snapshot: (snapshot.get(RETRY_AT), snapshot.id),
+    )
