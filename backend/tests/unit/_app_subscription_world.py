@@ -338,10 +338,13 @@ def world(monkeypatch):
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_x')
     for name in ('search', 'list', 'retrieve', 'modify', 'cancel'):
         monkeypatch.setattr(stripe.Subscription, name, getattr(fake, name))
-    monkeypatch.setattr(stripe.Invoice, 'list', fake.invoices)
-    monkeypatch.setattr(stripe.Event, 'list', fake.events)
-    monkeypatch.setattr(stripe.Price, 'list', fake.prices)
-    monkeypatch.setattr(stripe.PaymentLink, 'list', fake.list_links)
+    for resource, listing in (
+        (stripe.Invoice, fake.invoices),
+        (stripe.Event, fake.events),
+        (stripe.Price, fake.prices),
+        (stripe.PaymentLink, fake.list_links),
+    ):
+        monkeypatch.setattr(resource, 'list', listing)
     monkeypatch.setattr(stripe.PaymentLink, 'retrieve', fake.retrieve_link)
     monkeypatch.setattr(stripe.PaymentLink, 'modify', fake.modify_link)
     monkeypatch.setattr(stripe.Product, 'retrieve', lambda product: {'name': 'Sleep Coach Monthly Plan'})

@@ -96,9 +96,14 @@ def test_a_pass_never_writes_over_a_newer_order(world, monkeypatch, write):
     assert world.store.order()['next_try_at'] < later()
 
 
-def test_a_long_pass_gives_its_thread_back_and_goes_on_later(world, monkeypatch):
-    clock = [0.0]
-    monkeypatch.setattr(stops.time, 'monotonic', lambda: clock[0])
+@pytest.fixture
+def clock(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(stops.time, 'monotonic', lambda: now[0])
+    return now
+
+
+def test_a_long_pass_gives_its_thread_back_and_goes_on_later(world, clock, monkeypatch):
     for number in range(3):
         world.stripe.add(f'sub_{number}')
     world.store.docs[('plugins_data', 'second')] = {**world.app()}
@@ -119,9 +124,7 @@ def test_a_long_pass_gives_its_thread_back_and_goes_on_later(world, monkeypatch)
     assert len(world.stripe.ending()) == 3 and world.store.order()['changes'] == {'stopped': 3}
 
 
-def test_a_slow_read_never_keeps_a_pass_from_getting_anywhere(world, monkeypatch):
-    clock = [0.0]
-    monkeypatch.setattr(stops.time, 'monotonic', lambda: clock[0])
+def test_a_slow_read_never_keeps_a_pass_from_getting_anywhere(world, clock):
     world.stripe.add('sub_1')
     world.stripe.add('sub_2')
     reject(world)
@@ -263,9 +266,7 @@ def test_the_timer_outlives_a_failed_pass(monkeypatch):
     assert len(passes) == 3
 
 
-def test_one_slow_failure_does_not_starve_another_payer(world, monkeypatch):
-    clock = [0]
-    monkeypatch.setattr(stops.time, 'monotonic', lambda: clock[0])
+def test_one_slow_failure_does_not_starve_another_payer(world, clock):
     world.stripe.add('sub_1')
     world.stripe.add('sub_2', uid='other payer')
     reject(world)
@@ -274,10 +275,10 @@ def test_one_slow_failure_does_not_starve_another_payer(world, monkeypatch):
         clock[0] += stops.PASS_SECONDS + 1
         raise stripe.APIConnectionError('timeout')
 
-    for minute in (0, 6):
-        world.stripe.before['retrieve'] = slow if not minute else lambda: None
-        if minute:
-            world.stripe.refuse.add('sub_1')
-        assert stops.run_due(later(minutes=minute)) == {'failed': 1}
+    world.stripe.before['retrieve'] = slow
+    assert stops.run_due(later()) == {'failed': 1}
+    assert world.store.order()['deferred'] == ['sub_1']
+    world.stripe.refuse.add('sub_1')
+    assert stops.run_due(later(minutes=6)) == {'failed': 1}
     assert world.store.order()['attempts'] == 2
     assert 'sub_2' in world.stripe.ending()
