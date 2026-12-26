@@ -691,7 +691,8 @@ blocked for hours needs investigation. An owner whose builder has committed noth
 with `stopped="over_a_day"`, so this is about how many owners stand still, by reason:
 `sum by (reason) (increase(omi_conversations_v3_blocked_total{stopped="over_a_day"}[24h])) / 24`. This is a lower
 estimate: an app open that commits starts the day again, and one that is refused delays the hourly retry. An owner who no
-longer records counts too while an old recording waits. With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
+longer records counts too while an old recording waits. See the
+[change note](../listen_pusher_pipeline/changes/2026-12-25-v3-stopped-people-count.md). With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
 closure-budget or document-size park gets an early background attempt. A closure-budget park
 starts with eight seeds and can fall back to one. A document-size park starts with one seed.
 The final commit remembers a successful smaller page on the builder lease. Before loading
