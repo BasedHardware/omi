@@ -12,6 +12,13 @@ from config.go_batch import go_refuses_id, workerd_url
 GO_SESSION_BINDING = 'sync_batch_session_id'
 MAX_MERGE_HOPS = 16
 MAX_REMOVED_PARTS = 5_000  # Far above the live and retired parts of one conversation.
+# Ids of listed sources whose pointers broke off when a delete or a manual merge met them. On the conversation that
+# has the words, and on its deletion mark, which outlives it.
+UNRESOLVED_SOURCES = 'unresolved_source_ids'
+# On a source's deletion mark: which erasure it goes with, so that a repeat finds it after the rows between are gone.
+ERASED_WITH = 'erased_with'
+# Beside it: its pointers broke off, and no living conversation listed it at the time.
+UNLISTED = 'erased_unlisted'
 # Identity, policy and the merge job's own markers. Never words, titles or times.
 REDIRECT_FIELDS = (
     'uid',
@@ -83,22 +90,29 @@ def merge_end(conversation_id, row, read, *, stop=None):
 
     ``read`` returns a conversation's row, or an empty one when it has none.
     """
+    return follow_merge(conversation_id, row, read, stop=stop)[0]
+
+
+def follow_merge(conversation_id, row, read, *, stop=None):
+    """``merge_end``, and why the redirects break off: 'no_row', 'no_pointer', 'dead_end' or 'loop'."""
     seen = set()
     while conversation_id != stop:
         if row and not row.get('deleted'):
-            return conversation_id
+            return conversation_id, None
         seen.add(conversation_id)
         conversation_id = row.get('sync_merged_into')
-        if (
-            not isinstance(conversation_id, str)
-            or not conversation_id
-            or '/' in conversation_id
-            or conversation_id in seen
-            or len(seen) > MAX_MERGE_HOPS
-        ):
-            return None
+        if not isinstance(conversation_id, str) or not conversation_id or '/' in conversation_id:
+            return None, 'dead_end' if len(seen) > 1 else 'no_pointer' if row else 'no_row'
+        if conversation_id in seen or len(seen) > MAX_MERGE_HOPS:
+            return None, 'loop'
         row = {} if conversation_id == stop else read(conversation_id)
-    return stop
+    return stop, None
+
+
+def moved_by_its_mark(mark):
+    """The redirect of a source whose row a merge removed. Its mark names the conversation that took the words."""
+    target = (mark.to_dict() or {}).get('sync_merged_into')
+    return {'deleted': True, 'sync_merged_into': target} if target else {}
 
 
 def _tombstoned(transaction, user_ref, conversation_id):
@@ -167,7 +181,7 @@ def delete_document(
             # The same list as a delete of this row by its owner, which shares the obligation's id.
             covered = covered_by_delete(transaction, client, uid, conversation_id)
             # ``review_overlay_merge.transfer`` wrote the others on the merged row when it moved the words.
-            sources, _ = split_sources(transaction, client, uid, row)
+            sources, _ = split_sources(transaction, client, uid, conversation_id, row)
             schedule(transaction, client, uid, sources, conversation_id, covered)
         for part in parts:
             transaction.delete(part)

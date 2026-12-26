@@ -75,7 +75,7 @@ def delete_conversation_and_frame_evidence(
     except Exception:
         raise object_lake.LakeFetchError('Lake conversation inventory unavailable') from None
     # A listed source that has moved on to another conversation stays, with its row and its files.
-    source_ids = merged_sources.claim(uid, conversation_id, conversation.get("sync_merged_from") or [])
+    source_ids = merged_sources.claim(uid, conversation_id, merged_sources.named_by(conversation))
     lake_wipe.purge_conversation_lake_objects(uid, conversation_id, source_ids)
     if default_deleter is not None:
         default_deleter(uid, conversation_id, conversation_row={**conversation, "sync_merged_from": source_ids})

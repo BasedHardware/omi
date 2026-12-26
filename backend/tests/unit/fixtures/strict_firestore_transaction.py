@@ -315,6 +315,7 @@ class StrictFirestoreDocument:
                     'deleted',
                     'sync_merged_from',
                     'sync_merged_into',
+                    'unresolved_source_ids',
                     'status',
                     'sync_batch_session_id',
                     'finished_at',
@@ -413,6 +414,8 @@ class StrictFirestoreDocument:
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
                 ],
+                # session_audio_purge_jobs.split_sources: the same, and what earlier merges passed on.
+                ['deleted', 'sync_merged_into', 'unresolved_source_ids'],
                 # merged_sources.claim: where a listed merge source now belongs.
                 [
                     'deleted',

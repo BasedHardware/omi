@@ -6,6 +6,7 @@ Real transactions, dispatch query, account gate and legal hold. The bucket is lo
 
 import asyncio
 import itertools
+import threading
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -15,7 +16,8 @@ from google.api_core.exceptions import InvalidArgument
 from google.cloud import firestore
 import pytest
 
-from database import conversation_batch_purge_jobs, conversation_tombstones, legal_holds, review_overlay_merge
+from database import conversation_batch_purge_jobs, conversation_merge_jobs, conversation_tombstones, legal_holds
+from database import merged_sources, review_overlay_merge
 from database import session_audio_purge_jobs as jobs
 from database.privacy_check_metrics import SESSION_AUDIO_PURGE_PASSES
 from routers import users as users_router
@@ -354,6 +356,83 @@ def test_a_delete_of_a_full_row_hides_it_and_writes_down_the_source_it_cannot_pl
     assert marks[0] == marks[1] and marks[0][jobs.UNRESOLVED_SOURCES] == ['lost'] and marks[0]['deleted_at']
 
 
+def _listing(field, cid):
+    row = [cid]
+    for key in reversed(field.split('.')):
+        row = {key: row}
+    return row
+
+
+@pytest.fixture
+def lost_source(plane, monkeypatch):
+    """A deleted conversation that lists a source with no row and no mark."""
+    monkeypatch.setattr('database._client.db', plane.client)
+    monkeypatch.setattr(cloud_tasks, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
+    _row(plane, CID).set({'id': CID, 'deleted': True, 'sync_merged_from': ['lost']})
+    return lambda: merged_sources.claim(plane.uid, CID, ['lost'])
+
+
+@pytest.mark.parametrize('field', merged_sources.LISTS)
+def test_a_source_that_a_living_conversation_lists_stays_and_later_passes_ask_again(
+    plane, bucket, sent, lost_source, field
+):
+    _row(plane, OTHER).set({'id': OTHER, 'deleted': False, **_listing(field, 'lost')})
+    mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/lost')
+    assert lost_source() == [] and not mark.get().exists
+    _row(plane, OTHER).update({'deleted': True})
+    assert lost_source() == ['lost'] == lost_source()
+    assert mark.get().to_dict()[jobs.ERASED_WITH] == CID
+    job, row = _the_owed_row(plane)
+    assert row['conversation_ids'] == ['lost'] and row['due_at'] == row['armed_at'] + jobs.PASSES[0]
+    late = _store(plane, bucket, 'lost')
+    _row(plane, OTHER).update({'deleted': False})
+    _due(plane, job, age=jobs.PASSES[0])
+    assert '"kept"' in _pass(sent)[0][1] and late.exists()
+    _row(plane, OTHER).delete()
+    _due(plane, job, age=jobs.PASSES[1])
+    assert '"erased"' in _pass(sent)[0][1] and not late.exists()
+
+
+def test_a_source_is_decided_once_no_merge_can_move_it(plane, lost_source):
+    merge_job = plane.client.collection(conversation_merge_jobs.COLLECTION).document(f'merge-{plane.uid}')
+    merge_job.set(
+        {
+            'uid': plane.uid,
+            'kind': conversation_merge_jobs.KIND,
+            'status': 'leased',
+            'conversation_ids': ['lost', OTHER],
+        }
+    )
+    mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/lost')
+    with pytest.raises(conversation_tombstones.SourcesUndecided):
+        lost_source()
+    assert not mark.get().exists
+    merge_job.update({'status': 'dead_letter'})
+    assert lost_source() == ['lost'] and mark.get().exists
+    merge_job.delete()
+
+
+def test_a_list_written_while_the_source_is_decided_comes_wholly_before_or_after(plane, lost_source, monkeypatch):
+    listed, row = merged_sources.listed_by_a_living, {'id': OTHER, 'sync_merged_from': ['lost']}
+    writer = threading.Thread(target=_row(plane, OTHER).set, args=(row,))
+
+    def while_another_conversation_starts_to_list_it(*args):
+        answer = listed(*args)
+        if writer.ident is None:
+            writer.start()
+            writer.join(3)
+        return answer
+
+    monkeypatch.setattr(merged_sources, 'listed_by_a_living', while_another_conversation_starts_to_list_it)
+    claimed = lost_source()
+    writer.join()
+    mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/lost').get()
+    if mark.exists:  # No merge moves a source that has the mark.
+        assert claimed == ['lost'] and _row(plane, OTHER).get().create_time > mark.create_time
+    else:
+        assert claimed == []
+
+
 def test_a_v3_delete_owes_one_row_for_the_card_and_its_recording(plane, route, bucket, sent, monkeypatch):
     """The real delete request, claim release and purge, then both passes and what they read."""
     _purge_world(plane, monkeypatch)
@@ -391,9 +470,9 @@ def test_a_v3_delete_owes_one_row_for_the_card_and_its_recording(plane, route, b
         by_caller = delta_reads(before).by_caller.items()
         reads.append(sum(n for caller, n in by_caller if '.session_audio_purge_jobs:' in caller or 'legal_h' in caller))
     assert rows() == set() and unrelated.exists()
-    # The row twice, the two absent cards, the recording and its tombstone, the hold and the gate twice. The scan
+    # The row twice, the two absent cards and the recording with their tombstones, the hold and the gate twice. The scan
     # and the dispatch claim add two, shared here with the batch purges.
-    assert reads == [9, 9]
+    assert reads == [11, 11]
 
 
 def test_the_later_erasures_cover_a_merged_card_and_only_the_recording_nobody_plays(plane, bucket, sent, monkeypatch):

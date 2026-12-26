@@ -3,7 +3,8 @@
 from database import listen_audio_writers, transcript_pointer
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import publication
-from database.session_audio_purge_jobs import UNRESOLVED_SOURCES, split_sources
+from database.go_conversation_purge import UNRESOLVED_SOURCES
+from database.session_audio_purge_jobs import split_sources
 
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -134,8 +135,9 @@ def transfer(
         if sorted(placed) != list(range(len(segments))):
             raise store.ReviewConflict('Merged speech shape changed')
         retained_updates = publication(tx, owner, source_rows, destination_id, raw_target, retention_plan)
-        # The clean-up removes each source's row and its list, so the merged row takes over what they cannot place.
-        unresolved = [cid for row in source_rows.values() for cid in split_sources(tx, database, uid, row)[1]]
+        # The clean-up removes each source's row and its list, so the merged row takes over what they cannot place. A
+        # merge that fails before this commit leaves the sources their lists, and one that fails after it goes on.
+        unresolved = [cid for key, row in source_rows.items() for cid in split_sources(tx, database, uid, key, row)[1]]
         if unresolved:
             tx.update(target, {UNRESOLVED_SOURCES: firestore.ArrayUnion(unresolved)})
         for cid, patch in retained_updates.items():

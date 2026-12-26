@@ -611,6 +611,13 @@ _add(
         base={'collection': ref_collection('session_audio_purge_jobs'), 'now': T0},
     )
 )
+# Deletes that still owe their erasure: one single-field ``accepted_at`` range in their queue.
+_add(
+    DriverEntry(
+        'database.privacy_check_metrics.observe_erasures_overdue',
+        base={'collection': ref_collection('conversation_erasure_jobs'), 'now': T0},
+    )
+)
 _add(
     DriverEntry(
         'database.privacy_check_metrics.observe_post_window_pending',
@@ -5790,6 +5797,15 @@ for _entry in (
     DriverEntry(
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
+    ),
+    DriverEntry(
+        'database.merged_sources._open_merge',
+        base={'uid': UID, 'source': 'conv-1', 'tx': ref_transaction()},
+    ),
+    DriverEntry(
+        'database.merged_sources.listed_by_a_living',
+        base={'uid': UID, 'source': 'conv-1', 'besides': 'conv-2'},
+        domains={'tx': [None, ref_transaction()]},
     ),
     DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',

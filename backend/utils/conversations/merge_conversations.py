@@ -1281,7 +1281,7 @@ def delete_conversation_with_sync_sources(
         or {}
     )
     # A listed source that has moved on to another conversation stays, with its row and its files.
-    listed = row.get('sync_merged_from') or []
+    listed = (row.get('sync_merged_from') or []) if merged_into else merged_sources.named_by(row)
     row = {**row, 'sync_merged_from': merged_sources.claim(uid, conversation_id, listed, merging=bool(merged_into))}
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.

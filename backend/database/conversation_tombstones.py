@@ -43,6 +43,10 @@ class ConversationDeleteTargetChanged(RuntimeError):
     """The conversation disappeared after the delete request observed it."""
 
 
+class SourcesUndecided(RuntimeError):
+    """It is not known yet whether a merged source goes with its conversation. Nothing was decided for it; repeat."""
+
+
 class RecordingCutOwed(RuntimeError):
     """The card is hidden, but one of its recordings is too full to take the cut. Nothing is erased yet."""
 
@@ -168,7 +172,7 @@ def accept_deletion(
     """
     from database._client import get_firestore_client
     from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
-    from database.go_conversation_purge import GO_SESSION_BINDING, arm
+    from database.go_conversation_purge import GO_SESSION_BINDING, UNRESOLVED_SOURCES, arm
     from database.legal_holds import assert_account_deletion_permitted
 
     if not legal_hold_deferred:
@@ -188,6 +192,7 @@ def accept_deletion(
                 'deleted',
                 'sync_merged_from',
                 'sync_merged_into',
+                UNRESOLVED_SOURCES,
                 'status',
                 GO_SESSION_BINDING,
                 *CARD_FIELDS,
@@ -209,7 +214,7 @@ def accept_deletion(
         # Merge donors are read now, while the row exists: their canonical audio is erased with it.
         # A retry after the row is gone keeps the donors an earlier acceptance recorded.
         sources = list((owed.to_dict() or {}).get('audio_source_ids') or []) if owed is not None and owed.exists else []
-        for source in row.get('sync_merged_from') or []:
+        for source in [*(row.get('sync_merged_from') or []), *(row.get(UNRESOLVED_SOURCES) or [])]:
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
         # A hold can still land after this commit, so the cut waits for the erasure's own gate.
@@ -237,6 +242,7 @@ def accept_deletion(
         if owed.exists:
             # The acceptance owes a full cascade. An earlier response-time audio purge cannot settle it.
             owed_fields['audio_purge_revision'] = None
+            del owed_fields['accepted_at']  # a repeat does not make what is owed any younger
             transaction.update(obligation_ref, owed_fields)  # generation/attempts/lease survive a re-accept
         else:
             transaction.set(obligation_ref, owed_fields)
@@ -487,9 +493,9 @@ def record_deletion(
     from google.cloud import firestore
 
     from database.conversation_sources import names_a_document
-    from database.go_conversation_purge import arm
+    from database.go_conversation_purge import UNRESOLVED_SOURCES, arm
     from database.legal_holds import LegalHoldActive
-    from database.session_audio_purge_jobs import UNRESOLVED_SOURCES, covered_by_delete, schedule, split_sources
+    from database.session_audio_purge_jobs import covered_by_delete, schedule, split_sources
 
     user = db.collection('users').document(uid)
     conversation_ref = user.collection('conversations').document(conversation_id)
@@ -525,7 +531,8 @@ def record_deletion(
         # A merged source is on the list of the conversation it merged into.
         owes_audio = deferred is not None and not row.get('sync_merged_into')
         covered = covered_by_delete(transaction, db, uid, conversation_id) if owes_audio else []
-        sources, unresolved = split_sources(transaction, db, uid, row) if owes_audio else ([], [])
+        merged = bool(row.get('sync_merged_into'))
+        sources, unresolved = ([], []) if merged else split_sources(transaction, db, uid, conversation_id, row)
         for reference, fields in obligations:
             snapshot = reference.get(transaction=transaction)
             if not snapshot.exists and not fields.get('post_window'):
@@ -540,6 +547,9 @@ def record_deletion(
             transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, kept_by_merge=kept_by_merge))
         if row_snapshot.exists:
             hide_row(transaction, conversation_ref, row, drop_content=drop_content)
+            if set(unresolved) - set(row.get(UNRESOLVED_SOURCES) or []):
+                # The erasure that follows reads them here, with the sources that the row lists.
+                transaction.update(conversation_ref, {UNRESOLVED_SOURCES: unresolved})
         # A retried delete preserves the original tombstone and re-arms both passes.
         arm(transaction, db, uid, conversation_id, row, owner_deleted=not kept_by_merge)
         for reference, fields in obligations:

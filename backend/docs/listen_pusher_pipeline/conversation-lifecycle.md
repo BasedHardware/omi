@@ -304,7 +304,8 @@ so the listen `memory_created` event for it carries `discarded=true`, detail
 reads redirect to the survivor, and the survivor's deletion purges it. Deleting
 a conversation follows each listed source's redirects first: a source that has
 moved on to another living conversation stays whole, and one whose redirects
-break off stays and is counted (`database/merged_sources.py`). The new
+break off goes along unless a living conversation lists it too
+(`database/merged_sources.py`). The new
 conversation's own derived effects never run; the donor's search/vector rows
 are retracted through the sync bridge seam, retained audio is copied when the
 survivor keeps cloud audio, and the survivor is reprocessed once per merge

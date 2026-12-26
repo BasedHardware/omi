@@ -31,7 +31,14 @@ from database.conversation_batch_purge_jobs import (
     TOMBSTONES,
     lost_gate_to_peer,
 )
-from database.go_conversation_purge import merge_end
+from database.go_conversation_purge import (
+    ERASED_WITH,
+    UNLISTED,
+    UNRESOLVED_SOURCES,
+    follow_merge,
+    merge_end,
+    moved_by_its_mark,
+)
 from database.legal_holds import LegalHoldActive
 
 # When a row runs, counted from when it was written. Only a run that starts after the last one ends it.
@@ -40,9 +47,6 @@ PASSES = (timedelta(hours=1), timedelta(hours=24))
 OVERDUE_AFTER = timedelta(hours=1)
 # Deleted cards whose rows one recording's row replaces. Each costs its delete a read. The rest keep their own.
 MAX_CARDS = 20
-# Ids of listed sources whose files a delete or a manual merge kept, because nothing shows what became of them. On the
-# conversation that has the words, then on its deletion mark. Only ``split_sources`` reads it.
-UNRESOLVED_SOURCES = 'unresolved_source_ids'
 
 
 def _now() -> datetime:
@@ -72,27 +76,38 @@ def covered_by_delete(transaction: Any, client: Any, uid: str, conversation_id: 
     return row.get('conversation_ids') or []
 
 
-def split_sources(transaction: Any, client: Any, uid: str, row: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """The sources this conversation lists that have a row or a deletion mark, and the unresolved ones. Reads only.
+def split_sources(
+    transaction: Any, client: Any, uid: str, conversation_id: str, row: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    """The sources this conversation lists whose place is known, and the unresolved ones. Reads only.
 
-    Nothing shows what became of a source with neither, so ``merged_sources.claim`` keeps its files. The later
-    erasures must leave them alone too. Whoever removes the row must write the second list down in the same commit.
-    It includes what earlier merges wrote on this row and on the rows of its sources.
+    A source is unresolved when its pointers break off and no mark says that it goes with this conversation.
+    ``merged_sources.claim`` decides what becomes of it, and the later erasures leave it alone until then. Whoever
+    removes the row must write the second list down in the same commit. It includes what earlier merges wrote on
+    this row and on the rows of its sources.
     """
     user = client.collection('users').document(uid)
+
+    def read(cid: str) -> dict[str, Any]:
+        fields = ['deleted', 'sync_merged_into', UNRESOLVED_SOURCES]
+        found = user.collection('conversations').document(cid).get(field_paths=fields, transaction=transaction)
+        # A live row can lack them all, and must not read as a missing one.
+        return {'deleted': False, **(found.to_dict() or {})} if found.exists else {}
+
     known, unresolved = [], list(row.get(UNRESOLVED_SOURCES) or [])
     listed = [cid for cid in row.get('sync_merged_from') or [] if isinstance(cid, str) and cid and '/' not in cid]
     for cid in dict.fromkeys(listed):
-        source = (
-            user.collection('conversations')
-            .document(cid)
-            .get(field_paths=[UNRESOLVED_SOURCES], transaction=transaction)
-        )
-        if source.exists:
-            unresolved += (source.to_dict() or {}).get(UNRESOLVED_SOURCES) or []
-        elif not user.collection(TOMBSTONES).document(cid).get(transaction=transaction).exists:
-            unresolved.append(cid)
-            continue
+        source, mark = read(cid), None
+        unresolved += source.get(UNRESOLVED_SOURCES) or []
+        if not source:
+            mark = user.collection(TOMBSTONES).document(cid).get(transaction=transaction)
+            source = moved_by_its_mark(mark)
+        if follow_merge(cid, source, read, stop=conversation_id)[0] is None:
+            mark = mark or user.collection(TOMBSTONES).document(cid).get(transaction=transaction)
+            # A removal erases the files first and the row last. Its mark says that it was one.
+            if not (mark.exists and (not source or (mark.to_dict() or {}).get(ERASED_WITH) == conversation_id)):
+                unresolved.append(cid)
+                continue
         known.append(cid)
     return known, list(dict.fromkeys(unresolved))
 
@@ -154,7 +169,8 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
     A merge can remove a row without a tombstone, so an absent row counts. One with a card, a backfill, speech
     still to be placed or another recording's custody does not. Neither does a redirect, even with a tombstone:
     its survivor may still play the source's audio. It counts once the survivor's own purge has marked it,
-    unless it leads to a live conversation.
+    unless it leads to a live conversation. A source that no living conversation listed when its erasure was decided
+    does not count once one does.
     """
     user = client.collection('users').document(uid)
 
@@ -164,16 +180,25 @@ def _erasable(client: Any, uid: str, conversation_id: str, deleted_id: str) -> b
         # A live row can lack them all, and must not read as a missing one.
         return {'deleted': False, **(snapshot.to_dict() or {})} if snapshot.exists else {}
 
-    row = read(conversation_id)
-    if not row:
-        return True
+    row, mark = read(conversation_id), user.collection(TOMBSTONES).document(conversation_id).get()
     if row.get('claims') or row.get('v3_pending') or row.get('v3_backfill_run'):
         return False
     if row.get(MERGE_TARGET_FIELD) not in (None, deleted_id):
         return False
-    if row.get('sync_merged_into'):
-        return row.get('v3_audio_erased') is True and merge_end(conversation_id, row, read) is None
-    return user.collection(TOMBSTONES).document(conversation_id).get().exists
+    if row.get('sync_merged_into') and row.get('v3_audio_erased') is not True:
+        return False
+    redirect = row if row else moved_by_its_mark(mark)
+    if redirect.get('sync_merged_into'):
+        if merge_end(conversation_id, redirect, read) is not None:
+            return False
+    elif row and not mark.exists:
+        return False
+    decided = mark.to_dict() or {}
+    if not decided.get(UNLISTED):
+        return True
+    from database.merged_sources import listed_by_a_living
+
+    return not listed_by_a_living(client, uid, conversation_id, str(decided.get(ERASED_WITH)))
 
 
 def run(job: str, generation: int, *, erase: Callable[[str, list[str]], None], firestore_client: Any = None) -> str:

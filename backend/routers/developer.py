@@ -2866,6 +2866,7 @@ def delete_conversation_endpoint(
     # ``utils.memory.*`` tests can load this module without a complete retraction_scope.
     import os
 
+    from database import merged_sources
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
     from database.legal_holds import (
         DestructiveGateTakeover,
@@ -2923,17 +2924,17 @@ def delete_conversation_endpoint(
                 if not cascade:
                     conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
-                source_ids = list(conversation.get('sync_merged_from') or [])
+                source_ids = merged_sources.named_by(conversation)
                 if os.getenv('BUCKET_CANONICAL_AUDIO'):
                     try:
                         raw = conversations_db.get_conversation_raw_snapshot(
-                            uid, conversation_id, field_paths=['sync_merged_from']
+                            uid, conversation_id, field_paths=list(merged_sources.NAMES)
                         )
                     except Exception as error:
                         raise HTTPException(
                             status_code=503, detail='Conversation storage deletion is busy, please retry'
                         ) from error
-                    source_ids = list((raw or {}).get('sync_merged_from') or [])
+                    source_ids = merged_sources.named_by(raw or {})
                 try:
                     delete_privacy_conversation_audio(uid, conversation_id, source_ids=source_ids)
                 except StoragePrefixPurgeError as error:
@@ -2975,6 +2976,8 @@ def delete_conversation_endpoint(
             status_code=409,
             detail='Conversation changed during deletion; refresh and retry',
         ) from error
+    except conversation_tombstones.SourcesUndecided as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     except (
         DestructiveGateTakeover,
         DestructiveOperationInProgress,
