@@ -369,7 +369,8 @@ function App(): React.JSX.Element {
             ) : !onboarded ? (
               <Navigate to="/onboarding" replace />
             ) : (
-              <AppShell />
+              // One shell per session.
+              <AppShell key={user.uid} />
             )
           }
         />

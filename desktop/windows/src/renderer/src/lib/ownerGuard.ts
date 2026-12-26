@@ -89,6 +89,19 @@ export function captureSession(): () => boolean {
   return holds() ? holds : () => false
 }
 
+/**
+ * For a whole part of the signed-in app, such as the chat. It can open before the saved
+ * sign-in is restored: the first session it sees is then its own.
+ */
+export function captureFirstSession(): () => boolean {
+  watchAccount()
+  let session = auth.currentUser ? captureSession() : null
+  return () => {
+    if (!session && auth.currentUser) session = captureSession()
+    return session ? session() : !signingOut
+  }
+}
+
 /** Calls `fn` when a sign-out starts, and after each sign-out or sign-in of another account. */
 export function onAccountChange(fn: () => void): () => void {
   watchAccount()

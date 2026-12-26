@@ -3,6 +3,8 @@ import { Link, useLocation } from 'react-router-dom'
 import { ListChecks, Check, RefreshCw, Plus, Trash2, Calendar, X, Loader2 } from 'lucide-react'
 import { omiApi } from '../lib/apiClient'
 import { fetchAllActionItems } from '../lib/actionItems'
+import { captureFirstSession, onAccountChange } from '../lib/ownerGuard'
+import { cache, resetTasksCache, type ConvMeta } from '../lib/tasksCache'
 import { PageHeader } from '../components/layout/PageHeader'
 import { TasksGoalsToggle } from '../components/layout/TasksGoalsToggle'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -10,18 +12,6 @@ import { toast } from '../lib/toast'
 import { bucketOf, formatDue, startOfDay, startOfDayOffset, type Bucket } from '../lib/taskBuckets'
 import type { ActionItemRecord } from '../../../shared/types'
 import type { Conversation as CloudConversation } from '../lib/omiApi.generated'
-
-type ConvMeta = { title: string; emoji?: string }
-
-// Module-level cache so navigating away and back is instant; refresh re-fetches.
-// Reads are already local-first-instant (SQLite via IPC); the cache just avoids a
-// skeleton flash on revisit. `onTasksChanged` keeps it fresh, so we no longer keep
-// an optimistic mirror here — main owns optimism + revert-on-failure.
-const cache = {
-  items: null as ActionItemRecord[] | null,
-  convs: {} as Record<string, ConvMeta>,
-  loaded: false
-}
 
 function apiError(e: unknown): string {
   return (
@@ -104,9 +94,14 @@ export function Tasks(): React.JSX.Element {
   // This panel stays mounted while the user is on another tab, so "mounted" is not
   // "on screen". Same signal the Conversations panel gates its fetches on.
   const tasksPanelIsActive = pathname === TASKS_PATH
-  const [items, setItems] = useState<ActionItemRecord[]>(cache.items ?? [])
-  const [convs, setConvs] = useState<Record<string, ConvMeta>>(cache.convs)
-  const [loading, setLoading] = useState(!cache.loaded)
+  // The session the rows and the draft on screen belong to. Nothing cached is shown until this
+  // device is ready for it.
+  const [first] = useState(captureFirstSession)
+  const owner = useRef(first)
+  const [ready] = useState(first)
+  const [items, setItems] = useState<ActionItemRecord[]>(ready ? (cache.items ?? []) : [])
+  const [convs, setConvs] = useState<Record<string, ConvMeta>>(ready ? cache.convs : {})
+  const [loading, setLoading] = useState(!ready || !cache.loaded)
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [filter, setFilter] = useState<'all' | 'open' | 'done'>('open')
@@ -129,16 +124,19 @@ export function Tasks(): React.JSX.Element {
   // Re-read the local task store. Called on mount, on every `onTasksChanged`
   // (optimistic write OR a background sync landing), and on manual refresh.
   const readTasks = useCallback(async (): Promise<void> => {
+    const sameOwner = owner.current
+    if (!sameOwner()) return
     try {
       const list = await fetchAllActionItems()
+      if (!sameOwner()) return
       cache.items = list
       cache.loaded = true
       setItems(list)
       setError(null)
     } catch (e) {
-      setError(apiError(e))
+      if (sameOwner()) setError(apiError(e))
     } finally {
-      setLoading(false)
+      if (sameOwner()) setLoading(false)
     }
   }, [])
 
@@ -146,9 +144,11 @@ export function Tasks(): React.JSX.Element {
     // `cache.convs` was written on every load and never consulted, so this re-paid a
     // 200-conversation fetch for a label map it already had. Once per session is what
     // the old mount-only call effectively gave us, and this keeps that.
-    if (Object.keys(cache.convs).length > 0) return
+    const sameOwner = owner.current
+    if (!sameOwner() || Object.keys(cache.convs).length > 0) return
     try {
       const map = await fetchConvMeta()
+      if (!sameOwner()) return
       cache.convs = map
       setConvs(map)
     } catch {
@@ -166,6 +166,28 @@ export function Tasks(): React.JSX.Element {
       await readTasks()
     })()
   }, [readTasks])
+
+  // What is on screen belongs to its session and goes with it at once, not after the wipe.
+  useEffect(
+    () =>
+      onAccountChange(() => {
+        owner.current = captureFirstSession()
+        resetTasksCache()
+        setItems([])
+        setConvs({})
+        setError(null)
+        setLoading(true)
+        setComposing(false)
+        setDraft('')
+        setDraftDue('')
+        setEditingId(null)
+        setEditDraft('')
+        setDueEditingId(null)
+        setKeyboardSelectedTaskId(null)
+        void readTasks()
+      }),
+    [readTasks]
+  )
 
   // The conversation title map waits until this panel is actually on screen. MainViews
   // mounts every panel 1.8s after launch and never unmounts them, so an unconditional
@@ -213,7 +235,7 @@ export function Tasks(): React.JSX.Element {
   // `onTasksChanged`, which re-reads the list. All mutations require a synced row
   // (non-null backendId); the caller gates on that before invoking these.
   const toggleItem = async (t: ActionItemRecord): Promise<void> => {
-    if (!t.backendId) return
+    if (!t.backendId || !owner.current()) return
     markBusy(t.id, true)
     try {
       await window.omi.tasksToggle({ backendId: t.backendId, completed: !t.completed })
@@ -228,7 +250,7 @@ export function Tasks(): React.JSX.Element {
     t: ActionItemRecord,
     fields: Parameters<typeof window.omi.tasksUpdate>[0]['fields']
   ): Promise<void> => {
-    if (!t.backendId) return
+    if (!t.backendId || !owner.current()) return
     markBusy(t.id, true)
     try {
       await window.omi.tasksUpdate({ backendId: t.backendId, fields })
@@ -240,7 +262,7 @@ export function Tasks(): React.JSX.Element {
   }
 
   const deleteItem = async (t: ActionItemRecord): Promise<void> => {
-    if (!t.backendId) return
+    if (!t.backendId || !owner.current()) return
     markBusy(t.id, true)
     try {
       await window.omi.tasksDelete({ backendId: t.backendId })
@@ -253,7 +275,7 @@ export function Tasks(): React.JSX.Element {
 
   const saveNew = async (): Promise<void> => {
     const text = draft.trim()
-    if (!text || saving) return
+    if (!text || saving || !owner.current()) return
     setSaving(true)
     try {
       const dueAt = dateInputToMs(draftDue)

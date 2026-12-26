@@ -15,6 +15,7 @@ vi.mock('./firebase', () => ({
 
 import { LAST_UID_KEY, reconcileAccountForSignIn } from './authTeardown'
 import {
+  captureFirstSession,
   captureOwner,
   captureSession,
   endSessions,
@@ -157,6 +158,35 @@ describe('captureSession', () => {
     expect(session()).toBe(false)
     expect(captureSession()()).toBe(true)
     off()
+  })
+})
+
+describe('captureFirstSession', () => {
+  const signIn = async (uid: string): Promise<void> => {
+    h.auth.currentUser = { uid }
+    await reconcileAccountForSignIn(uid)
+    h.listener(h.auth.currentUser)
+  }
+
+  it('takes the first session it sees, and only that one', async () => {
+    h.listener(null)
+    const first = captureFirstSession()
+    expect(first()).toBe(true)
+    await signIn('a')
+    expect(first()).toBe(true)
+    h.auth.currentUser = null
+    h.listener(null)
+    expect(first()).toBe(false)
+    await signIn('a')
+    expect(first()).toBe(false)
+  })
+
+  it('is closed while a sign-out runs with nobody signed in', () => {
+    h.listener(null)
+    const first = captureFirstSession()
+    const over = endSessions()
+    expect(first()).toBe(false)
+    over()
   })
 })
 

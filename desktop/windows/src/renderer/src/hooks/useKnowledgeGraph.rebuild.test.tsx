@@ -19,6 +19,10 @@ vi.mock('../lib/knowledgeGraphClient', () => ({
   fetchKnowledgeGraph: (): Promise<KnowledgeGraph> => fetchMock(),
   rebuildKnowledgeGraph: (): Promise<unknown> => rebuildMock()
 }))
+vi.mock('../lib/firebase', () => ({
+  auth: { currentUser: { uid: 'me' } },
+  onAuthStateChanged: () => () => {}
+}))
 vi.mock('../lib/toast', () => ({
   toast: (...args: unknown[]): unknown => toastMock(...args)
 }))
@@ -38,6 +42,8 @@ const G2: KnowledgeGraph = { nodes: [node('a'), node('b')], edges: [] }
 type HookModule = typeof import('./useKnowledgeGraph')
 async function freshHook(): Promise<HookModule> {
   vi.resetModules()
+  const { reconcileAccountForSignIn } = await import('../lib/authTeardown')
+  await reconcileAccountForSignIn('me')
   return import('./useKnowledgeGraph')
 }
 

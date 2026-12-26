@@ -2,12 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import { fetchKnowledgeGraph, rebuildKnowledgeGraph } from '../lib/knowledgeGraphClient'
 import type { KnowledgeGraph } from '../../../shared/types'
 import { toast } from '../lib/toast'
-
-const cache = {
-  graph: null as KnowledgeGraph | null,
-  error: null as string | null,
-  loaded: false
-}
+import { auth } from '../lib/firebase'
+import { whenAccountReady } from '../lib/authTeardown'
+import { cache, resetKnowledgeGraphCache } from '../lib/knowledgeGraphCache'
+import { captureSession, onAccountChange } from '../lib/ownerGuard'
 
 // Poll cadence after kicking a rebuild: the server-side job is an LLM pass over
 // up to 500 memories, so give it a generous ~80s before giving up (the old
@@ -62,36 +60,50 @@ export function useKnowledgeGraph(): {
   rebuild: () => Promise<void>
   refetch: () => Promise<void>
 } {
-  const [graph, setGraph] = useState<KnowledgeGraph | null>(cache.graph)
-  const [loading, setLoading] = useState(!cache.loaded)
-  const [error, setError] = useState<string | null>(cache.error)
+  // Nothing cached is shown until this device is ready for the session.
+  const [ready] = useState(() => captureSession()())
+  const [graph, setGraph] = useState<KnowledgeGraph | null>(ready ? cache.graph : null)
+  const [loading, setLoading] = useState(!ready || !cache.loaded)
+  const [error, setError] = useState<string | null>(ready ? cache.error : null)
   const [rebuilding, setRebuilding] = useState(false)
 
   useEffect(() => {
-    if (cache.loaded) return
     let cancelled = false
-    ;(async () => {
+    const load = async (): Promise<void> => {
+      const uid = auth.currentUser?.uid
+      if (!uid) return setLoading(false)
+      await whenAccountReady(uid)
+      const sameOwner = captureSession()
+      if (cancelled || !sameOwner()) return
       try {
-        const g = await fetchKnowledgeGraph()
-        if (!cancelled) {
+        if (!cache.loaded) {
+          const g = await fetchKnowledgeGraph()
+          if (cancelled || !sameOwner()) return
           cache.graph = g
           cache.error = null
-          setGraph(g)
         }
       } catch (e) {
-        if (!cancelled) {
-          cache.error = errMessage(e)
-          setError(cache.error)
-        }
-      } finally {
-        if (!cancelled) {
-          cache.loaded = true
-          setLoading(false)
-        }
+        if (cancelled || !sameOwner()) return
+        cache.error = errMessage(e)
       }
-    })()
+      cache.loaded = true
+      setGraph(cache.graph)
+      setError(cache.error)
+      setLoading(false)
+    }
+    void load()
+    // The graph belongs to its session and goes with it at once, not after the wipe.
+    const off = onAccountChange(() => {
+      resetKnowledgeGraphCache()
+      setGraph(null)
+      setError(null)
+      setRebuilding(false)
+      setLoading(true)
+      void load()
+    })
     return () => {
       cancelled = true
+      off()
     }
   }, [])
 
@@ -105,12 +117,20 @@ export function useKnowledgeGraph(): {
   // pollRebuiltGraph); on timeout or error the old graph stays and a toast
   // explains, so refresh can never leave a blank page.
   const rebuild = async (): Promise<void> => {
+    const sameOwner = captureSession()
+    if (!sameOwner()) return
     setRebuilding(true)
     setError(null)
     try {
       await rebuildKnowledgeGraph()
+      if (!sameOwner()) return
       const hadGraph = (cache.graph?.nodes.length ?? 0) > 0
-      const g = await pollRebuiltGraph(fetchKnowledgeGraph, hadGraph)
+      const poll = async (): Promise<KnowledgeGraph> => {
+        if (!sameOwner()) throw new Error('Session ended')
+        return fetchKnowledgeGraph()
+      }
+      const g = await pollRebuiltGraph(poll, hadGraph)
+      if (!sameOwner()) return
       if (g) {
         cache.graph = g
         cache.error = null
@@ -121,12 +141,13 @@ export function useKnowledgeGraph(): {
         })
       }
     } catch (e) {
+      if (!sameOwner()) return
       const msg = errMessage(e)
       cache.error = msg
       setError(msg)
       toast('Could not rebuild the brain map', { tone: 'error', body: msg })
     } finally {
-      setRebuilding(false)
+      if (sameOwner()) setRebuilding(false)
     }
   }
 
@@ -134,13 +155,17 @@ export function useKnowledgeGraph(): {
   // is cached so navigating to Memories is instant, but that means a delete is
   // never reflected; callers invalidate via refetch when memories change.
   const refetch = useCallback(async (): Promise<void> => {
+    const sameOwner = captureSession()
+    if (!sameOwner()) return
     try {
       const g = await fetchKnowledgeGraph()
+      if (!sameOwner()) return
       cache.graph = g
       cache.error = null
       setGraph(g)
       setError(null)
     } catch (e) {
+      if (!sameOwner()) return
       cache.error = errMessage(e)
       setError(cache.error)
     }
