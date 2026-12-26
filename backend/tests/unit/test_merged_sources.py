@@ -8,7 +8,8 @@ import pytest
 from google.api_core.exceptions import AlreadyExists, ServiceUnavailable
 from google.cloud import firestore
 
-from database import _client, conversation_merge_jobs, conversation_tombstones, go_conversation_purge, merged_sources
+from database import _client, audio_purge, conversation_merge_jobs, conversation_tombstones, go_conversation_purge
+from database import merged_sources
 from database import review_overlay_merge, session_audio_purge_jobs as later_erasures
 from database import conversations as conversations_db
 from database.legal_holds import LEGAL_HOLD_SCHEMA_VERSION, LEGAL_HOLDS_COLLECTION, LegalHoldActive
@@ -683,3 +684,69 @@ def test_a_delete_that_stops_after_a_source_still_finishes_what_that_source_was_
     db.erase = erase
     request_delete(db, 'm')
     assert db.held('lost') == 0 and db.state('m') == (None, True, 0)
+
+
+class Originals:
+    """The phone's original uploads, by what their labels say. The purge that finds them is the real one."""
+
+    def __init__(self, db, **labels):
+        self.kept = dict(labels)
+        files = db.erase
+
+        def erase(uid, cid, **kwargs):
+            files(uid, cid, **kwargs)
+            audio_purge.delete_linked_originals(self, uid, cid, real_gcs=False)
+
+        db.erase = erase
+
+    def list_blobs(self, prefix, versions):
+        if not prefix.startswith('raw-sync/'):
+            return []
+        return [
+            SimpleNamespace(metadata=label, delete=lambda name=name: self.kept.pop(name))
+            for name, label in self.kept.items()
+        ]
+
+
+SAYS = {
+    'one': {'conversation_id': 'd'},
+    'several': {'conversation_id': 'x', 'conversation_ids': '["x", "d"]'},
+    'living': {'conversation_id': 'other'},
+}
+
+
+@pytest.mark.parametrize('bound', [True, False])
+@pytest.mark.parametrize('order', ['s, l', 'l, s'])
+def test_the_originals_of_a_source_that_moved_go_with_the_conversation_it_moved_to(world, bound, order):
+    db = world(s={'sync_merged_from': ['d']}, d=into('l', bound), l={'sync_merged_from': ['d']}, other={})
+    originals = Originals(db, **SAYS)
+    first, second = order.split(', ')
+    request_delete(db, first)
+    assert set(originals.kept) == (set(SAYS) if first == 's' else {'living'})
+    request_delete(db, second)
+    assert set(originals.kept) == {'living'} and db.state('d') == (None, True, 0)
+
+
+@pytest.mark.parametrize('deleted', ['s, l', 'l, s', 'l'])
+def test_the_originals_of_a_source_go_after_a_manual_merge_that_stopped_half_way(world, monkeypatch, deleted):
+    db = world(s={'sync_merged_from': ['d']}, d=into('s'), l={}, other={})
+    originals = Originals(db, **SAYS)
+    remove = merge._delete_document
+
+    def stop(uid, cid, merged_into, claim=None):
+        if cid == 's':
+            raise RuntimeError('worker stopped')
+        remove(uid, cid, merged_into, claim)
+
+    with monkeypatch.context() as patched, pytest.raises(RuntimeError):
+        patched.setattr(merge, '_delete_document', stop)
+        merge.delete_conversation_with_sync_sources('u', 's', merged_into='l')
+    # The pointer and the list are one commit, and the merge erased the source's uploads before it.
+    assert db.rows[row_of('d')]['sync_merged_into'] == 'l' and db.rows[row_of('l')]['sync_merged_from'] == ['d']
+    assert set(originals.kept) == {'living'}
+    originals.kept['late'] = {'conversation_id': 'd'}
+    order = deleted.split(', ')
+    for cid in order:
+        request_delete(db, cid)
+        assert ('late' in originals.kept) == (order[0] == cid == 's')
+    assert set(originals.kept) == {'living'} and db.state('d') == (None, True, 0)

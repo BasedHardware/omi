@@ -38,6 +38,7 @@ SOURCES = Counter(
     ['outcome', 'reason'],
 )
 SOURCES.labels('kept', 'moved')
+SOURCES.labels('waiting', 'held_merge')
 for _outcome in ('erased', 'listed', 'passed_on', 'waiting'):
     for _reason in BROKEN:
         SOURCES.labels(_outcome, _reason)
@@ -69,6 +70,10 @@ def named_by(row: Mapping[str, Any]) -> list[Any]:
     return [cid for field in NAMES for cid in row.get(field) or []]
 
 
+class _HeldMerge(tombstones.SourcesUndecided):
+    """A person can resume this merge. Its sources are still claimed."""
+
+
 def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
     """Whether a merge of this source can still move it. A finished merge and one that gave up cannot."""
     from database.conversation_merge_jobs import COLLECTION, KIND
@@ -78,9 +83,10 @@ def _open_merge(client: Any, uid: str, source: str, tx: Any) -> bool:
     )
     page = list(jobs.limit(_LISTING_PAGE).stream(transaction=tx))
     rows = [snapshot.to_dict() or {} for snapshot in page]
-    if any(
-        row.get('uid') == uid and row.get('kind') == KIND and row.get('status') in ('queued', 'leased') for row in rows
-    ):
+    matching = [row for row in rows if row.get('uid') == uid and row.get('kind') == KIND]
+    if any(row.get('phase') == 'held' for row in matching):
+        raise _HeldMerge('a merge awaits a decision')
+    if any(row.get('status') in ('queued', 'leased') for row in matching):
         return True
     if len(page) == _LISTING_PAGE:
         raise tombstones.SourcesUndecided('too many merges name the source')
@@ -199,6 +205,8 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
         except (tombstones.SourcesUndecided, GoogleAPICallError, RetryError) as error:
             if broken is None:
                 raise
+            if isinstance(error, _HeldMerge):
+                broken = 'held_merge'
             SOURCES.labels('waiting', broken).inc()
             logger.info('event=conversation_merge_source outcome=waiting reason=%s', broken)
             raise tombstones.SourcesUndecided(conversation_id) from error

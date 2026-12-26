@@ -718,3 +718,47 @@ def test_a_pass_counts_an_overdue_erasure(plane, sent):
     _owed(plane, job).update({'overdue_at': jobs._now() - timedelta(seconds=1)})
     deletion_batch_purge.reconcile_conversation_batch_purges()
     assert (count('clear'), count('overdue')) == (clear + 1, overdue + 1)
+
+
+@pytest.mark.parametrize('end', ['completed', 'rolled_back'])
+def test_a_delete_waits_for_a_held_merge_without_showing_the_conversation_again(plane, route, monkeypatch, end):
+    from database.privacy_check_metrics import ERASURE_PASSES
+    from tests.integration.test_conversation_batch_purge_emulator import _drain_erasures
+
+    monkeypatch.setattr('database._client.db', plane.client)
+    row = _row(plane, CID)
+    row.set({'id': CID, 'status': 'completed', 'sync_merged_from': ['lost']})
+    merge_job = plane.client.collection(conversation_merge_jobs.COLLECTION).document(f'merge-{plane.uid}')
+    merge_job.set(
+        {
+            'uid': plane.uid,
+            'kind': conversation_merge_jobs.KIND,
+            'status': 'dead_letter',
+            'phase': 'held',
+            'conversation_ids': ['lost', OTHER],
+        }
+    )
+    waiting = merged_sources.SOURCES.labels('waiting', 'held_merge')._value
+    before = waiting.get()
+    with TestClient(route.app) as client:
+        assert client.delete(f'/v1/conversations/{CID}?cascade=true').status_code == 204
+    owed = conversation_batch_purge_jobs.erasure_job_ref(plane.client, plane.uid, CID)
+    accepted = owed.get().to_dict()['accepted_at']
+    assert row.get().to_dict()['deleted'] and waiting.get() > before
+    mark = plane.client.document(f'users/{plane.uid}/deleted_conversations/lost')
+    overdue = ERASURE_PASSES.labels('overdue')._value
+    previous = overdue.get()
+    monkeypatch.setattr(conversation_batch_purge_jobs, '_now', lambda: accepted + timedelta(days=3))
+    for phase in ('held', 'recovering'):
+        if phase == 'recovering':
+            merge_job.update({'status': 'leased', 'phase': phase})
+        with pytest.raises(conversation_tombstones.SourcesUndecided):
+            _drain_erasures(monkeypatch, route)
+        pending = owed.get().to_dict()
+        assert pending['accepted_at'] == accepted and pending['last_outcome'] == 'failed'
+        assert pending['due_at'] > conversation_batch_purge_jobs._now()
+        assert not mark.get().exists and row.get().to_dict()['deleted']
+    assert overdue.get() > previous
+    merge_job.update({'status': 'completed' if end == 'completed' else 'dead_letter', 'phase': end})
+    assert _drain_erasures(monkeypatch, route) == ['erased']
+    assert not row.get().exists and not owed.get().exists and mark.get().exists
