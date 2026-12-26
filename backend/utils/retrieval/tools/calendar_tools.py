@@ -414,6 +414,7 @@ async def get_google_calendar_events(
     time_max: Optional[datetime] = None,
     max_results: int = 10,
     search_query: Optional[str] = None,
+    newest_first: bool = False,
     *,
     uid: Optional[str] = None,
     selections: Optional[Dict[str, Any]] = None,
@@ -427,6 +428,7 @@ async def get_google_calendar_events(
                 time_max,
                 max_results,
                 search_query,
+                newest_first=newest_first,
                 uid=uid,
                 selections=selections,
                 on_degraded=on_degraded,
@@ -443,17 +445,14 @@ async def _get_selected_calendar_events(
     time_max: Optional[datetime] = None,
     max_results: int = 10,
     search_query: Optional[str] = None,
+    newest_first: bool = False,
     *,
     uid: Optional[str] = None,
     selections: Optional[Dict[str, Any]] = None,
     on_degraded: Optional[Callable[[], None]] = None,
 ) -> List[Dict[str, Any]]:
     """Read only the owner's selected calendars, globally ordered and bounded.
-
-    Each calendar has its own pagination cursor. Calendar-qualified references
-    preserve identity through linking, import dedupe and later event mutations.
-    Callers without an Omi owner retain the legacy primary-only helper contract.
-    """
+    Preserve identity via calendar-qualified references; non-Omi callers retain primary-only contract."""
     now = datetime.now(timezone.utc)
     time_min = (time_min or now).astimezone(timezone.utc)
     time_max = (time_max or (time_min + timedelta(days=7))).astimezone(timezone.utc)
@@ -518,7 +517,7 @@ async def _get_selected_calendar_events(
                     event['id'] = event_reference(calendar_id, provider_id)
                 events.append(event)
             page = data.get('nextPageToken')
-            if len(events) >= max_results or not page:
+            if (not newest_first and len(events) >= max_results) or not page or len(events) >= 2500:
                 break
             if not isinstance(page, str) or page in seen_pages:
                 raise ValueError('invalid_calendar_event_pagination')
@@ -526,17 +525,15 @@ async def _get_selected_calendar_events(
             params['pageToken'] = page
         else:
             raise ValueError('calendar_event_page_limit_exceeded')
-        collected.extend(events[:max_results])
+        collected.extend(events[-max_results:] if newest_first else events[:max_results])
     if len(calendars) > 1:
-
-        def starts_at(event: Dict[str, Any]) -> datetime:
-            start = event.get('start') or {}
-            return coerce_utc_datetime(start.get('dateTime') or start.get('date')) or datetime.max.replace(
-                tzinfo=timezone.utc
+        collected.sort(
+            key=lambda e: coerce_utc_datetime(
+                (e.get('start') or {}).get('dateTime') or (e.get('start') or {}).get('date')
             )
-
-        collected.sort(key=starts_at)
-    return collected[:max_results]
+            or datetime.max.replace(tzinfo=timezone.utc)
+        )
+    return collected[-max_results:] if newest_first else collected[:max_results]
 
 
 DEVICE_CALENDAR_SOURCE_NOTE = "Source: calendars synced from the user's phone."
@@ -784,6 +781,7 @@ async def get_calendar_events_tool(
                     time_max=time_max,
                     max_results=max_results,
                     search_query=search_query,
+                    newest_first=True,
                 )
             elif days_range > 30 and time_max is not None and time_max <= datetime.now(timezone.utc):
                 # Most-recent-first only suits a range that has already ended. A range reaching into the
@@ -874,6 +872,7 @@ async def get_calendar_events_tool(
                             time_max=time_max,
                             max_results=max_results,
                             search_query=search_query,
+                            newest_first=bool(search_query),
                         )
                         order = "soonest first"  # the retry reads the whole range in start-time order
                     except Exception as retry_error:
