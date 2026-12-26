@@ -23,6 +23,8 @@ from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
 PAYER_REFUSALS = Counter('omi_record_audio_partial_byok_refusals_total', 'Partial finishes refused for BYOK')
 
+NEXT_PAGE_ALLOWANCE = 'record_partial_next_page'
+
 
 def continuation_refusal(store, pending):
     """Fresh row/payer read immediately before continuation storage IO."""
@@ -208,8 +210,72 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
         return 'privacy_refused'
 
 
-def update_run(store, pending, barrier, expected_run, run, *, now, applied=False, completed_page=None):
-    """CAS the coordinator and marker in one transaction; never overwrite text."""
+def longest_waits(waiting: dict, limit: int) -> dict:
+    """The recordings that wait longest, as many as the day and each account's share have room for."""
+    listed: dict = {}
+    accounts: dict[str, int] = {}
+    total = 0
+    for key, turn in sorted(waiting.items(), key=lambda item: (item[1]['since'], item[0])):
+        used = accounts.get(turn['account'], 0)
+        if (total and total + turn['units'] > limit) or used + turn['units'] > config.next_page_account_units(limit):
+            continue
+        listed[key] = turn
+        total += turn['units']
+        accounts[turn['account']] = used + turn['units']
+        if len(listed) == config.NEXT_PAGE_MAX_LISTED:
+            break
+    return listed
+
+
+def next_page_turn(tx, pending: dict, run: dict, units: int, now: float, *, take=False) -> bool:
+    """Whether this recording may admit its next page behind an open one now. ``take`` uses the allowance for it.
+
+    The day begins with an hour in which nothing is admitted and the longest waits are listed. Then a recording goes ahead
+    when its page fits behind all listed ones that wait longer. Accounts appear only as the hash the jobs carry.
+    """
+    # Not at import time: the seal row must not load the web framework.
+    from utils.batch_pipeline.scheduler import owner_key
+
+    limit = config.next_page_daily_units(now)
+    if not limit:
+        return False
+    day, elapsed = config.next_page_day(now)
+    state: dict = tx.get('control', NEXT_PAGE_ALLOWANCE)
+    if state.get('day') != day.strftime('%Y-%m-%d'):
+        state = {'day': day.strftime('%Y-%m-%d'), 'units': 0, 'accounts': {}, 'waiting': {}}
+    key, account, waiting = pending['segment_id'], owner_key(pending['owner_id']), state['waiting']
+    # A run planned before this field existed waits at most since its recording was registered.
+    since = run.get('waiting_since', pending.get('enqueued_at', now))
+    turn = {'since': since, 'units': units, 'account': account}
+    if elapsed < config.NEXT_PAGE_LISTING_SECONDS:
+        listed = longest_waits({**waiting, key: turn}, limit)
+        if listed != waiting:
+            tx.put('control', NEXT_PAGE_ALLOWANCE, {**state, 'waiting': listed})
+        return False
+    ahead = state['units']
+    if elapsed < config.NEXT_PAGE_TURNS_SECONDS:  # Later a listed recording that never came holds nobody back.
+        ahead += sum(t['units'] for k, t in waiting.items() if (t['since'], k) < (turn['since'], key))
+    used = state['accounts'].get(account, 0)
+    if (ahead and ahead + units > limit) or used + units > config.next_page_account_units(limit):
+        return False
+    if take:
+        state = {
+            'day': state['day'],
+            'units': state['units'] + units,
+            'accounts': {**state['accounts'], account: used + units},
+            'waiting': {k: t for k, t in waiting.items() if k != key},
+        }
+        tx.put('control', NEXT_PAGE_ALLOWANCE, state)
+    return True
+
+
+def update_run(
+    store, pending, barrier, expected_run, run, *, now, applied=False, completed_page=None, next_page_units=0
+):
+    """CAS the coordinator and marker in one transaction; never overwrite text.
+
+    ``next_page_units`` is set when the run continues behind an open page; without allowance nothing is written.
+    """
     uid, cid, segment = pending['owner_id'], pending['conversation_id'], pending['segment_id']
     row_ref = store.client.collection('users').document(uid).collection('conversations').document(cid)
 
@@ -235,6 +301,8 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
         require_record_audio_barrier(row, expected=barrier)
         tx.check_privacy(uid, (cid,), expected_generation=pending['privacy_generation'])
         if repair_hold.is_held(uid, cid):
+            return False
+        if next_page_units and not next_page_turn(tx, pending, expected_run, next_page_units, now, take=True):
             return False
         mark = dict(row['record_audio_partial'])
         waited_for = int(mark.get('generation') or 0)
