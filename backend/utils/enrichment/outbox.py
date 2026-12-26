@@ -660,6 +660,7 @@ def mark_update(
         if old and old.get('dormant') and 'batch_rollout_engine' in row:
             row['batch_rollout_engine'] = None
             row['batch_rollout_accepted_at'] = None
+            row['go_summary_cohort'] = None
         if old and old.get('dormant') and row.get('go_late'):
             row['go_late'] = None  # The late-words rebuild ended; this one is Python's own.
 
@@ -1006,6 +1007,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         context_token = summary_delivery.REPAIR_CONTEXT.set(row if row.get('summary_repair') else None)
         admitted_token = ADMITTED_OWNER.set(row['uid'] if preserves_admitted(row) else None)
         batch_token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(row))
+        cohort_token = batch_rollout.SUMMARY_COHORT.set(batch_rollout.summary_cohort(row))
         attempt = None
         try:
             beating = _heartbeat(document_id, task_token, owner, process_context) if process_context else nullcontext()
@@ -1108,6 +1110,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                 raise
             process_context = {'defer_reason': tail_refresh.WARMING, 'defer_until': attempt.retry_at}
         finally:
+            batch_rollout.SUMMARY_COHORT.reset(cohort_token)
             batch_rollout.SUMMARY_SOURCE.reset(batch_token)
             ADMITTED_OWNER.reset(admitted_token)
             summary_delivery.REPAIR_CONTEXT.reset(context_token)

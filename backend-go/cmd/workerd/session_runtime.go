@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 
 	"sync"
 	"time"
@@ -148,7 +149,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	outbox.Observe = registerBatchCandidates(registry)
+	configureSummaryMeasurement(store, &outbox, registry, logger)
 	writer.WakeV3 = v3Waker(outbox, steps)
 	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
@@ -158,6 +159,12 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, ages: ages, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
+}
+
+func configureSummaryMeasurement(store *sessionstore.Store, outbox *batchfollow.SessionOutbox, registry *prometheus.Registry, logger *slog.Logger) {
+	store.SummaryRevision = readSummaryRevision(os.DirFS("/var/run/workerd-summary"), logger)
+	outbox.MeasureSummary = store.SummaryRevision != ""
+	outbox.Observe = registerBatchCandidates(registry)
 }
 
 func newAmbientText(registry *prometheus.Registry) prometheus.Histogram {
@@ -376,6 +383,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.expireCompute) })
 	group.Go(func() { s.tick(ctx, logger, "reopen_hidden", time.Minute, s.store.ReopenHidden) })
+	group.Go(func() { s.tick(ctx, logger, "overdue_speech", 5*time.Minute, s.store.ResolveOverdueSpeech) })
 	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
 		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
 	}

@@ -46,7 +46,10 @@ class ApiClient {
 
 class AuthTokenUnavailableException implements Exception {
   final AuthTokenResult result;
-  AuthTokenUnavailableException(this.result);
+
+  /// The session was already ended for this. Whoever is signed in by now keeps theirs.
+  final bool sessionEnded;
+  AuthTokenUnavailableException(this.result, {this.sessionEnded = false});
 
   @override
   String toString() => 'AuthTokenUnavailableException(${result.runtimeType})';
@@ -131,14 +134,14 @@ Future<String> getAuthHeader({
         if (expireTerminalSession) {
           await service.expireSession(const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingToken));
         }
-        throw AuthTokenUnavailableException(refreshResult);
+        throw AuthTokenUnavailableException(refreshResult, sessionEnded: expireTerminalSession);
       case AuthTokenTerminalFailure(:final code):
         if (expireTerminalSession) {
           await service.expireSession(
             AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.terminalTokenFailure, code: code),
           );
         }
-        throw AuthTokenUnavailableException(refreshResult);
+        throw AuthTokenUnavailableException(refreshResult, sessionEnded: expireTerminalSession);
       case AuthTokenTransientFailure():
         final expiry = jwtExpiry(storedToken);
         if (storedToken.isNotEmpty &&
@@ -195,14 +198,14 @@ Future<String> getAuthHeader({
             const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingToken),
           );
         }
-        throw AuthTokenUnavailableException(refreshResult);
+        throw AuthTokenUnavailableException(refreshResult, sessionEnded: expireTerminalSession);
       case AuthTokenTerminalFailure(:final code):
         if (expireTerminalSession) {
           await service.expireSession(
             AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.terminalTokenFailure, code: code),
           );
         }
-        throw AuthTokenUnavailableException(refreshResult);
+        throw AuthTokenUnavailableException(refreshResult, sessionEnded: expireTerminalSession);
     }
     final savedNow = SharedPreferencesUtil().authToken;
     hasAuthToken = savedNow.isNotEmpty && !_signedForAnother(service, savedNow);
@@ -552,7 +555,7 @@ Future<void> _handleAuthUnavailable(
   required bool expireTerminalSession,
   AuthService? authService,
 }) async {
-  if (!expireTerminalSession) return;
+  if (!expireTerminalSession || exception.sessionEnded) return;
   final event = switch (exception.result) {
     AuthTokenMissingUser() => null,
     AuthTokenMissingToken() => const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingToken),

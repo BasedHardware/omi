@@ -10477,7 +10477,7 @@
     "chatScopeAbout": "O: {title}",
     "askAboutThisConversation": "Vprašaj o tem",
     "sendRawAudioToOmi": "Pošiljaj neobdelan zvok v Omi",
-    "sendRawAudioToOmiDescription": "Izklopite, da preprečite pošiljanje neobdelanega zvoka v Omi. Prepisi in podatki, potrebni za funkcije v oblaku, se lahko še vedno pošiljajo v Omi.",
+    "sendRawAudioToOmiDescription": "Če to izklopite, se kopija zvoka v živo ne bo več pošiljala skupaj s prepisom vašega ponudnika. Glasovna vprašanja in druge funkcije lahko še vedno pošiljajo zvok v Omi.",
     "findDevice": "Poišči",
     "diagnosticsShareFailed": "Diagnostike ni bilo mogoče deliti. Poskusi znova.",
     "appDisabledTitle": "Ta aplikacija je onemogočena in je ni mogoče namestiti.",

@@ -179,3 +179,20 @@ def test_spans_merge_and_stay_bounded(monkeypatch):
     for start in (1020.0, 1030.0, 1040.0, 1050.0):
         admission.note_held(start + 1, 1)
     assert len(admission.held_spans) == 3  # Oldest dropped: billed as before, never over-subtracted.
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('custom', [False, True])
+async def test_final_usage_is_written_even_when_speech_metering_fails(usage, monkeypatch, custom):
+    import routers.listen.runtime as listen_runtime
+
+    runtime = _runtime(None)
+    runtime.use_custom_stt = custom
+    runtime.receiver.vad_gate = SimpleNamespace(consume_speech_ms_delta=lambda: 3000)
+    monkeypatch.setattr(listen_runtime, 'FAIR_USE_ENABLED', True)
+    monkeypatch.setattr(listen_runtime, 'record_speech_ms', Mock(side_effect=ConnectionError('meter unavailable')))
+    with pytest.raises(ConnectionError, match='meter unavailable'):
+        await _flush(runtime, monkeypatch, 1000.0, 1060.0, final=True)
+    assert len(usage) == 1
+    assert usage[0]['speech_seconds'] == 3
+    assert usage[0].get('transcription_seconds', 0) == (0 if custom else 60)
