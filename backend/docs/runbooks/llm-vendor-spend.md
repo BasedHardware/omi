@@ -5,6 +5,12 @@ estimates. They are not vendor invoices. Never sum estimated savings across
 model/routing changes without checking that cost did not move to another vendor.
 Dream's prepaid Vertex PT is outside this optimization scope.
 
+The gateway accepts the `spoken_task_dates` usage label before the task writer starts sending it.
+The writer and its `SPOKEN_TASK_DATES_ENABLED` switch arrive in the next PR. Until that rollout,
+the counters should stay at zero. Ordinary `conv_action_items` calls must never count as spoken dates.
+
+The spoken task dates alert adds 0.0005 USD per unpriced Omi-paid attempt to the priced 24-hour total. Check pricing coverage before treating the result as spend.
+
 ## Per-lane daily table
 
 `llm_gateway_accounted_attempts_total`, `llm_gateway_accounted_tokens_total`
