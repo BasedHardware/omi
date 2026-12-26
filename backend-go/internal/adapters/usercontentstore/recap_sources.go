@@ -89,6 +89,7 @@ func recapSources(row record) []string {
 	var ids []string
 	for _, source := range []struct{ list, field string }{
 		{"conversation_refs", "id"},
+		{"earlier_recap_refs", "id"},
 		{"highlights", "conversation_ids"},
 		{"action_items", "source_conversation_id"},
 		{"unresolved_questions", "conversation_id"},

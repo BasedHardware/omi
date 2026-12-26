@@ -9,6 +9,8 @@ from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
 from database.firestore_retry import FIRESTORE_NO_RETRY
 
 T = TypeVar('T')
+# The conversations behind the earlier recaps a recap was written from.
+EARLIER_RECAP_REFS = 'earlier_recap_refs'
 
 # A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
 _TOOL_IDS = re.compile(
@@ -123,6 +125,7 @@ def memory_conversation_ids(row):
 def _summary_sources(row):
     for field in (
         'conversation_refs',
+        EARLIER_RECAP_REFS,
         'highlights',
         'action_items',
         'unresolved_questions',
@@ -133,7 +136,7 @@ def _summary_sources(row):
         for item in row.get(field) or ():
             if not isinstance(item, Mapping):
                 continue
-            if field == 'conversation_refs':
+            if field in ('conversation_refs', EARLIER_RECAP_REFS):
                 yield item.get('id')
             elif field == 'highlights':
                 values = item.get('conversation_ids')

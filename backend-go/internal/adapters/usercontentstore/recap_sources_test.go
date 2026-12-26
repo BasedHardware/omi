@@ -90,6 +90,7 @@ func TestSharedHidesARecapWithADeletedSource(t *testing.T) {
 		"a private question":         {list("unresolved_questions", "conversation_id", "gone"), 404},
 		"a private location":         {list("locations", "conversation_id", "gone"), 404},
 		"a private reference":        {list("conversation_refs", "id", "gone"), 404},
+		"behind an earlier recap":    {list("earlier_recap_refs", "id", "gone"), 404},
 		"a list in place of one id":  {list("locations", "conversation_id", []any{"gone"}), 404},
 		"private, unreadable marker": {map[string]any{"visibility": "private", "conversation_refs": []any{map[string]any{"id": "a/b"}}}, 404},
 		"hidden, unreadable marker":  {map[string]any{"hidden": true, "conversation_refs": []any{map[string]any{"id": "a/b"}}}, 404},
