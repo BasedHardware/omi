@@ -9,7 +9,6 @@ Handles:
 """
 
 import asyncio
-import contextlib
 import base64
 import hashlib
 import json
@@ -25,7 +24,7 @@ import httpx
 
 from database import redis_db
 from models.app import ChatTool
-from utils.http_client import PINNED_FALLBACK_ERRORS, UnsafeWebhookURLError, pinned_request, safe_request_targets_async
+from utils.http_client import UnsafeWebhookURLError, pinned_request, pinned_stream
 from utils.log_sanitizer import sanitize
 import logging
 
@@ -74,33 +73,6 @@ def _raise_if_answer_lost(error: Exception) -> None:
 # ---------------------------------------------------------------------------
 
 _MAX_METADATA_REDIRECTS = 3
-
-
-@contextlib.asynccontextmanager
-async def _pinned_stream(client: httpx.AsyncClient, url: str, headers: dict[str, str]):
-    """Open a GET stream to a user-supplied URL through the public-address guard,
-    trying each checked address in order (see `pinned_request`)."""
-    last_error: Optional[Exception] = None
-    for pinned_url, pin in await safe_request_targets_async(url):
-        cm = client.stream(
-            "GET",
-            pinned_url,
-            headers={**headers, **pin["headers"]},
-            extensions=pin["extensions"],
-            follow_redirects=False,
-        )
-        try:
-            stream = await cm.__aenter__()
-        except PINNED_FALLBACK_ERRORS as e:
-            last_error = e
-            continue
-        try:
-            yield stream
-        finally:
-            await cm.__aexit__(None, None, None)
-        return
-    assert last_error is not None  # safe_request_targets never returns an empty list
-    raise last_error
 
 
 # ---------------------------------------------------------------------------
@@ -566,7 +538,7 @@ async def _sse_send_and_receive_inner(
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(30.0, connect=10.0), limits=httpx.Limits(max_keepalive_connections=0)
     ) as client:
-        async with _pinned_stream(client, sse_url, headers) as stream:
+        async with pinned_stream(client, sse_url, headers) as stream:
             if stream.status_code == 401:
                 raise McpAuthenticationRequired("MCP server returned 401 Unauthorized")
             if stream.status_code >= 400 or 300 <= stream.status_code < 400:

@@ -77,7 +77,7 @@ func (s *Store) Clear(ctx context.Context, call apix.Call, scope chatsessions.Me
 	}
 	scan := docstore.GroupScan{
 		Collection: messages, Filters: []docstore.Filter{messageFilter(scope)},
-		Fields: []string{"id", "chat_session_id", "session_id", "text"}, Limit: 200,
+		Fields: []string{"id", "chat_session_id", "session_id", "text", "data_protection_level"}, Limit: 200,
 	}
 	result := chatsessions.Deleted{Status: chatsessions.Status{Status: "ok"}}
 	for {
@@ -88,7 +88,7 @@ func (s *Store) Clear(ctx context.Context, call apix.Call, scope chatsessions.Me
 				deleted = 0
 				return err
 			}
-			if err := clearBatch(tx, parent, owner, rows); err != nil {
+			if err := s.clearBatch(tx, parent, owner, rows); err != nil {
 				return err
 			}
 			deleted = len(rows)
@@ -115,7 +115,7 @@ type sessionChange struct {
 	fields map[string]any
 }
 
-func clearBatch(tx *docstore.Tx, parent docstore.Ref, owner string, rows []docstore.ScanRow) error {
+func (s *Store) clearBatch(tx *docstore.Tx, parent docstore.Ref, owner string, rows []docstore.ScanRow) error {
 	var user map[string]any
 	_, err := tx.Get(parent, &user)
 	if err != nil {
@@ -123,7 +123,7 @@ func clearBatch(tx *docstore.Tx, parent docstore.Ref, owner string, rows []docst
 	}
 	// Update uses Firestore's existence precondition, as in the Python batch.
 	generation := integer(user["chat_context_generation"])
-	changes, err := clearSessionChanges(tx, owner, rows)
+	changes, err := s.clearSessionChanges(tx, owner, rows)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func clearBatch(tx *docstore.Tx, parent docstore.Ref, owner string, rows []docst
 	return nil
 }
 
-func clearSessionChanges(tx *docstore.Tx, owner string, rows []docstore.ScanRow) ([]sessionChange, error) {
+func (s *Store) clearSessionChanges(tx *docstore.Tx, owner string, rows []docstore.ScanRow) ([]sessionChange, error) {
 	bySession := make(map[string]*deletedMessages)
 	for _, row := range rows {
 		id := textOr(row.Fields["chat_session_id"], textOr(row.Fields["session_id"], ""))
@@ -156,7 +156,8 @@ func clearSessionChanges(tx *docstore.Tx, owner string, rows []docstore.ScanRow)
 		batch.rows++
 		messageID := textOr(row.Fields["id"], rowID(row))
 		batch.ids[messageID] = true
-		if text, ok := row.Fields["text"].(string); ok && text != "" {
+		text, textErr := s.messageText(owner, textOr(row.Fields["text"], ""), row.Fields["data_protection_level"])
+		if textErr == nil && text != "" {
 			batch.previews[preview(text)] = true
 		}
 	}
@@ -172,13 +173,13 @@ func clearSessionChanges(tx *docstore.Tx, owner string, rows []docstore.ScanRow)
 			return nil, err
 		}
 		if exists {
-			changes = append(changes, sessionChange{ref: ref, fields: clearSessionFields(fields, batch)})
+			changes = append(changes, sessionChange{ref: ref, fields: clearSessionFields(fields, s.sessionPreview(owner, fields), batch)})
 		}
 	}
 	return changes, nil
 }
 
-func clearSessionFields(session map[string]any, batch *deletedMessages) map[string]any {
+func clearSessionFields(session map[string]any, line *string, batch *deletedMessages) map[string]any {
 	revision := integer(session["shaped_context_revision"])
 	fields := map[string]any{"shaped_context": docstore.DeleteField, "shaped_context_revision": revision + 1}
 	if ids, ok := session["message_ids"].([]any); ok {
@@ -190,8 +191,11 @@ func clearSessionFields(session map[string]any, batch *deletedMessages) map[stri
 	if count, ok := session["message_count"].(int64); ok && count > 0 {
 		fields["message_count"] = max(0, count-batch.rows)
 	}
-	if text, ok := session["preview"].(string); ok && batch.previews[text] {
+	if line != nil && batch.previews[*line] {
 		fields["preview"] = nil
+		if _, sealed := session[protectedPreview]; sealed {
+			fields[protectedPreview] = docstore.DeleteField
+		}
 	}
 	return fields
 }
