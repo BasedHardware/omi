@@ -1,8 +1,6 @@
 """A phone sends a recording's sound again: it is stored only where it is proven, and never twice."""
 
 from datetime import datetime, timedelta, timezone
-import io
-import json
 import os
 import struct
 from unittest.mock import Mock
@@ -104,20 +102,18 @@ class Phone:
             (resent_audio, '_today', lambda: self.day),
             (resent_audio, 'rows_touching', self._touching),
             (storage, 'list_audio_chunks', self._stored),
+            (loader, 'LINES', 1),  # As if nothing could be missing. The real number has a test of its own.
         ):
             monkeypatch.setattr(module, name, fake)
-        keys = [{'uid': UID, 'session': SESSION, 'keys': [p['key'] for p in self.pieces]}]
-        out = io.StringIO()
-        loader.record(keys, set(), go_session.unsaved_audio, out)
-        self.recorded = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.recorded = [{'uid': UID, 'session': SESSION, 'keys': [p['key'] for p in self.pieces]}]
+        self.answers = {(UID, SESSION): (CID, [[p['key'], p['start'], p['end']] for p in self.pieces])}
         world.states = {p['key']: 'staged_missing' for p in self.pieces}  # A save came first and found nothing.
         self.load(self.recorded)
 
     def load(self, rows, **options):
         calls = loader.Calls(
             audio_resend.consent,
-            go_session.unsaved_audio,
-            go_session.owns_pieces,
+            lambda *session: self.answers.get(session),
             go_session_audio.in_place,
             go_session_audio.transient,
             write=self._write,
