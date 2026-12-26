@@ -154,17 +154,39 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
         client.collection('users').document(job['uid']).collection('conversations').document(job['merge_target_id'])
     )
     snapshot = target.get()
-    if (
-        snapshot.exists
-        and python_owns_finalization(snapshot.to_dict() or {})
-        and not cleanup_failed_merge_target(job['uid'], job['merge_target_id'], job['conversation_ids'])
-    ):
-        return 'cleanup_pending'
+    row = snapshot.to_dict() or {}
+    if snapshot.exists and python_owns_finalization(row):
+        # A listen connection can record under any ID its client names, also this one.
+        if row.get(conversation_merge_policy.TARGET_JOB) != job_id or store.claimed_elsewhere(
+            client, job['uid'], job['merge_target_id']
+        ):
+            record_fallback(
+                component='other',
+                from_mode='conversation_merge',
+                to_mode='manual_recovery',
+                reason='other',
+                outcome='degraded',
+            )
+            logger.warning('event=conversation_merge outcome=target_kept reason=not_proven_ours')
+            # The originals come back. The row and its sound stay for a person to look at.
+            closed = store.finish_recovery(
+                job_id, job['lease_epoch'], failure_code='merge_target_unproven', firestore_client=firestore_client
+            )
+            return 'target_kept' if closed else 'fenced'
+        claim = store.TargetClaim(job_id)
+        if not cleanup_failed_merge_target(job['uid'], job['merge_target_id'], job['conversation_ids'], claim=claim):
+            return 'cleanup_pending'
     return (
         'rolled_back'
         if store.finish_recovery(job_id, job['lease_epoch'], firestore_client=firestore_client)
         else 'fenced'
     )
+
+
+def clean_leftovers(job_id: str, *, firestore_client: Any = None) -> str:
+    from utils.conversations import merge_leftovers
+
+    return merge_leftovers.clean(job_id, firestore_client=firestore_client)
 
 
 def resume_source_cleanup(job: dict) -> bool:

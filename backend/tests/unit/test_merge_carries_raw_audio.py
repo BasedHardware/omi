@@ -344,10 +344,39 @@ def test_the_counter_tells_what_was_hidden_and_what_became_of_it(world, monkeypa
     played(START + 1, noise[2])
     before = counted()
     assert run_merge(world, caplog)[0] is True
-    changed = {
-        k: (a - before[k][0], round(s - before[k][1], 3)) for k, (a, s) in counted().items() if (a, s) != before[k]
-    }
-    assert changed == {'hidden': (1, 1.0), 'carried': (1, 1.0)}
+    assert since(before) == {'hidden': (1, 1.0), 'carried': (1, 1.0)}
+
+
+def since(before):
+    now = counted()
+    return {k: (now[k][0] - n, round(now[k][1] - s, 3)) for k, (n, s) in before.items() if now[k] != (n, s)}
+
+
+def test_a_piece_moved_on_by_a_second_merge_counts_once_with_its_seconds(world, caplog):
+    raw(world, START, noise[0] + noise[1])
+    played(START + 1, noise[2])
+    assert run_merge(world, caplog)[0] is True
+    before = counted()
+    assert merge.perform_merge_async(
+        UID, ['merged', 'c'], reprocess=False, merge_job_id='job2', merge_lease_epoch=1, merge_target_id='again'
+    )
+    assert since(before) == {'carried': (1, 2.0)}
+
+
+def test_copies_that_succeeded_beside_a_failed_one_are_counted(world, monkeypatch, caplog):
+    packs = [raw(world, START + 10 * n, noise[n], root=f'phone{n}') for n in range(3)]
+    for n in range(3):
+        played(START + 10 * n, noise[5])
+    carry, before = merge_carried_audio._carry, counted()
+
+    def fail_the_first(uid, target_id, stored, private):
+        if stored['path'] == packs[0].name:
+            raise ServiceUnavailable('no answer')
+        carry(uid, target_id, stored, private)
+
+    monkeypatch.setattr(merge_carried_audio, '_carry', fail_the_first)
+    assert run_merge(world, caplog)[0] is False
+    assert since(before) == {'hidden': (3, 3.0), 'stopped': (1, 1.0), 'carried': (2, 2.0)}
 
 
 def test_files_of_the_same_start_never_replace_each_other(world, monkeypatch, caplog):

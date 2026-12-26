@@ -14,6 +14,7 @@ from typing import Any
 from google.api_core.exceptions import PreconditionFailed
 from google.cloud.storage.retry import DEFAULT_RETRY
 
+from database.audio_timeline import parse_span_blob_metadata
 from utils.conversations.merge_skipped_audio import MergeAudioOutcome, count_audio, stored_seconds
 from utils.executors import storage_executor
 from utils.other import storage
@@ -35,19 +36,30 @@ def carry_audio(uid: str, target_id: str, items: list[dict[str, Any]], source_id
         copies = [storage_executor.submit(_carry, uid, target_id, item.get('run', item), private) for item in batch]
         wait(copies)  # None may still be writing once a failed merge is rolled back.
         for item, copy in zip(batch, copies):
-            if copy.exception() is not None:
-                count_audio(MergeAudioOutcome.STOPPED, 1, stored_seconds(item))
+            if not item.get('manifest'):  # Part of the piece it describes, which is counted.
+                outcome = MergeAudioOutcome.CARRIED if copy.exception() is None else MergeAudioOutcome.STOPPED
+                count_audio(outcome, 1, stored_seconds(item))
+        for copy in copies:
             copy.result()
-            count_audio(MergeAudioOutcome.CARRIED, 1, stored_seconds(item))
 
 
 def _set_aside_before(uid: str, source_ids: list[str], private: Any) -> list[dict[str, Any]]:
     """A source that is itself a merged recording can hold audio no listing shows."""
     return [
-        {'path': blob.name, 'generation': blob.generation}
+        {'path': blob.name, 'generation': blob.generation, **_described(blob)}
         for source_id in source_ids
         for blob in private.list_blobs(prefix=f'audio-outbox/{uid}/{source_id}/{SET_ASIDE}/', timeout=30, retry=RETRY)
     ]
+
+
+def _described(blob: Any) -> dict[str, Any]:
+    """What the counter needs to know about a set-aside object: the seconds it holds, or that it is a manifest."""
+    if blob.name.split('/')[5] == 'audio-outbox':
+        return {'manifest': True}
+    metadata = blob.metadata or {}
+    if span := parse_span_blob_metadata(metadata):
+        return {'seconds': span['samples'] / span['sample_rate']}
+    return {'start': metadata.get('capture_start'), 'end': metadata.get('capture_end')}
 
 
 def _carry(uid: str, target_id: str, stored: dict[str, Any], private: Any) -> None:

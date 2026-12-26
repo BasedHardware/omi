@@ -223,8 +223,8 @@ def test_month_query_selects_only_that_utc_month():
     assert result['capped'] is False
     # 2 query rows + legal_holds + deletion gate + account_deletions
     assert result['firestore_reads'] == 5
-    # 4 prefixes x (versions + soft-deleted) per conversation
-    assert result['listing_calls'] == 16
+    # 5 prefixes x (versions + soft-deleted) per conversation
+    assert result['listing_calls'] == 20
     assert record.summary['conversations_checked'] == 2
 
 
@@ -249,6 +249,7 @@ def test_single_conversation_reports_fields_and_compressed_segment_count():
     assert [p['prefix'] for p in conv['storage']] == [
         f'chunks/{UID}/c1/',
         f'raw-live/{UID}/c1/',
+        f'audio-outbox/{UID}/c1/',
         f'playback/{UID}/c1/',
         f'{UID}/c1.wav',
     ]
@@ -373,7 +374,7 @@ def test_summary_holds_only_content_free_counts():
     blob = json.dumps(record.summary)
     for secret in ('Secret Meeting Title', 'conv-secret-id', UID, 'Named Lawyer', 'omi-private-cloud-sync'):
         assert secret not in blob
-    assert record.summary['listing_calls'] == result['listing_calls'] == len(storage.calls) == 8
+    assert record.summary['listing_calls'] == result['listing_calls'] == len(storage.calls) == 10
     assert record.summary['firestore_reads'] == result['firestore_reads'] == len(fs.gets) == 4
 
 
@@ -413,5 +414,8 @@ def test_storage_prefixes_include_the_derived_bucket_when_configured(monkeypatch
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     assert not [b for b, _ in retention._storage_prefixes('u', 'c') if b == 'omi-audio-derived-uc1']
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'omi-audio-derived-uc1')
-    derived = [p for b, p in retention._storage_prefixes('u', 'c') if b == 'omi-audio-derived-uc1']
+    monkeypatch.setattr(retention, '_private_cloud_sync_bucket', lambda: 'private')
+    listed = retention._storage_prefixes('u', 'c')
+    assert ('private', 'audio-outbox/u/c/') in listed, 'where a merge sets sound aside'
+    derived = [p for b, p in listed if b == 'omi-audio-derived-uc1']
     assert derived == ['chunks/u/c/', 'audio/u/c/', 'merged/u/c/', 'playback/u/c/']

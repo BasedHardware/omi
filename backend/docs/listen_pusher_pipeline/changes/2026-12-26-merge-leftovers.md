@@ -1,0 +1,26 @@
+# Copies of a merge that stopped are removed
+
+A merge copies its sources' sound before it saves the merged recording. If it stops in between, the originals come
+back, and the copies used to stay under an ID that never became a recording. Deletion and a data export start from a
+recording, so neither found them.
+
+Now the rolled-back job stays owed (`leftovers_owed`, no `expires_at`), and the finalization sweep removes them
+(`utils/conversations/merge_leftovers.py`):
+
+1. It starts 30 minutes after the rollback. A stopped worker's task ends after 25.
+2. It lists the exact versions under the merged ID in `chunks/`, `raw-live/` and `audio-outbox/`.
+3. Then it checks what names that ID: a recording, a listen session, a deletion marker, an original's forward link or a
+   regional route. Any of them keeps every copy. Listen saves its session or its row before it stores sound, so sound
+   that was in the list always has one of them. Only a recording ends the job, because export and deletion find sound
+   under it. Anything else is asked again the next day.
+4. It deletes only the listed versions, and never one stored before the job was admitted.
+
+A legal hold or a busy account is a wait. A failure repeats after 10 minutes, and daily after the fifth.
+`omi_conversation_merge_leftover_objects_total` counts `removed`, `kept_older`, `kept_referenced`, `kept_changed` and
+`failed`. `MERGE_LEFTOVER_CLEANUP_ENABLED=false` stops all deletes and keeps the jobs owed. Jobs closed before this
+shipped are not touched.
+
+**A merged row belongs to its job.** Listen accepts an ID the client names, and the merge endpoint returns the merged ID
+before its row exists. So the row now carries `merge_target_job_id`, and a merge never writes over a row without its own
+job's ID. A rollback removes only such a row, and only without a listen session or deletion marker. Otherwise it gives
+the originals back, leaves the row and its sound alone, and closes the job as `merge_target_unproven`.

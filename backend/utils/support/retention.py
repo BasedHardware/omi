@@ -191,6 +191,7 @@ def _storage_prefixes(uid: str, conversation_id: str) -> list[tuple[str, str]]:
     return [
         (sync, f'chunks/{uid}/{conversation_id}/'),
         (sync, f'raw-live/{uid}/{conversation_id}/'),
+        (sync, f'audio-outbox/{uid}/{conversation_id}/'),
         *(
             [(regional, f'{prefix}/{uid}/{conversation_id}/') for prefix in ('raw-live', 'audio-outbox')]
             if (regional := canonical_regional_bucket())

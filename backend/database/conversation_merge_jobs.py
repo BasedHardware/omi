@@ -22,13 +22,17 @@ from database._client import get_firestore_client
 from config import listen_merge_drain
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import plan_retention, RetainedMergeDeferred
-from database import listen_audio_writers as writers
-from database.conversation_merge_policy import UploadPending, source_has_merge_receipt
+from database import listen_audio_writers as writers, raw_live_routes
+from database.conversation_merge_policy import TARGET_JOB, UploadPending, source_has_merge_receipt
 from utils.conversations import terminal_settled
 
 COLLECTION = 'conversation_finalization_jobs'
 KIND = 'conversation_merge'
 LEASE = timedelta(minutes=10)
+# On a rolled-back job: copies may still lie under its merged ID (utils/conversations/merge_leftovers.py).
+LEFTOVERS = 'leftovers_owed'
+# A stopped worker can still finish a copy: its task ends after 25 minutes, and one storage call later.
+LEFTOVERS_AFTER = timedelta(minutes=30)
 logger = logging.getLogger(__name__)
 
 
@@ -390,7 +394,28 @@ def begin_recovery(job_id: str, *, owner_epoch: int | None = None, firestore_cli
     return commit(client.transaction())
 
 
-def finish_recovery(job_id: str, epoch: int, *, firestore_client: Any = None) -> bool:
+def claimed_elsewhere(client: Any, uid: str, target: str) -> bool:
+    """Whether a listen connection named this ID, or its owner deleted it. A failed read raises."""
+    user = client.collection('users').document(uid)
+    return any(
+        user.collection(name).document(target).get().exists for name in ('recording_sessions', 'deleted_conversations')
+    )
+
+
+@dataclass(frozen=True)
+class TargetClaim:
+    """Lets a rollback delete the merged row only while it is the one its own job created."""
+
+    job_id: str
+
+    def check(self, client, tx, uid, cid, row):
+        if row.get(TARGET_JOB) != self.job_id:
+            raise RuntimeError('merged row is not proven to belong to this job')
+
+
+def finish_recovery(
+    job_id: str, epoch: int, *, failure_code: str = 'merge_lease_expired', firestore_client: Any = None
+) -> bool:
     client = client_for(firestore_client)
     ref = client.collection(COLLECTION).document(job_id)
 
@@ -401,6 +426,11 @@ def finish_recovery(job_id: str, epoch: int, *, firestore_client: Any = None) ->
             return False
         refs = [_source(client, row['uid'], cid) for cid in row['conversation_ids']]
         sources = [source.get(transaction=transaction).to_dict() or {} for source in refs]
+        target = row['merge_target_id']
+        unused = not _source(client, row['uid'], target).get(transaction=transaction).exists and not any(
+            data.get('transcript_corrections_moved_to') == target for data in sources
+        )
+        now = _now()
         for source, data in zip(refs, sources):
             if (
                 python_owns_finalization(data)
@@ -428,16 +458,14 @@ def finish_recovery(job_id: str, epoch: int, *, firestore_client: Any = None) ->
             disposition='dead_letter',
         )
         stage_queue_rows(transaction, 'finalization_dead_letters', 'parked')
+        # While copies are owed the row doesn't expire: nothing else remembers their ID.
+        after = (
+            {LEFTOVERS: True, 'reconcile_after_at': now + LEFTOVERS_AFTER}
+            if unused
+            else {'expires_at': now + FINALIZATION_HISTORY_TTL, 'reconcile_after_at': firestore.DELETE_FIELD}
+        )
         transaction.update(
-            ref,
-            dict(
-                status='dead_letter',
-                expires_at=_now() + FINALIZATION_HISTORY_TTL,
-                phase='rolled_back',
-                failure_code='merge_lease_expired',
-                updated_at=_now(),
-                reconcile_after_at=firestore.DELETE_FIELD,
-            ),
+            ref, dict(status='dead_letter', phase='rolled_back', failure_code=failure_code, updated_at=now, **after)
         )
         return True
 
@@ -445,3 +473,72 @@ def finish_recovery(job_id: str, epoch: int, *, firestore_client: Any = None) ->
     if finished:
         stop_quiet_checks_for_job(job_id, firestore_client=client)
     return finished
+
+
+def claim_leftovers(job_id: str, *, firestore_client: Any = None) -> dict | None:
+    """Take one due cleanup for a lease. A worker that dies leaves it due again."""
+    client = client_for(firestore_client)
+    ref = client.collection(COLLECTION).document(job_id)
+
+    @firestore.transactional
+    def commit(transaction: Any) -> dict | None:
+        row = ref.get(transaction=transaction).to_dict() or {}
+        now, due = _now(), row.get('reconcile_after_at')
+        if row.get('kind') != KIND or not row.get(LEFTOVERS) or not isinstance(due, datetime) or due > now:
+            return None
+        deleting = client.collection('account_deletions').document(row['uid']).get(transaction=transaction)
+        blocked = account_deletion_marker_blocks_access(
+            marker_exists=deleting.exists, raw_status=(deleting.to_dict() or {}).get('wipe_status')
+        )
+        patch = dict(reconcile_after_at=now + LEASE, updated_at=now)
+        transaction.update(ref, patch)
+        return row | patch | {'job_id': job_id, 'account_pending_deletion': blocked}
+
+    return commit(client.transaction())
+
+
+def leftovers_named_by(job: dict, *, firestore_client: Any = None) -> str | None:
+    """What names the merged ID now: ``row`` for a recording, ``other`` for anything else. A failed read raises."""
+    client = client_for(firestore_client)
+    uid, target = job['uid'], job['merge_target_id']
+    if _source(client, uid, target).get().exists:
+        return 'row'
+    if (
+        claimed_elsewhere(client, uid, target)
+        or any(
+            (_source(client, uid, cid).get().to_dict() or {}).get('transcript_corrections_moved_to') == target
+            for cid in job['conversation_ids']
+        )
+        or raw_live_routes.committed_and_pending_routes(uid, target, limit=1, timeout=10)
+    ):
+        return 'other'
+    return None
+
+
+def settle_leftovers(
+    job: dict, *, retry_in: timedelta | None = None, failed: bool = False, firestore_client: Any = None
+) -> bool:
+    """End a claimed cleanup, or owe it again after ``retry_in``. Only then may the job row expire."""
+    client = client_for(firestore_client)
+    ref = client.collection(COLLECTION).document(job['job_id'])
+
+    @firestore.transactional
+    def commit(transaction: Any) -> bool:
+        row = ref.get(transaction=transaction).to_dict() or {}
+        if not row.get(LEFTOVERS) or row.get('reconcile_after_at') != job['reconcile_after_at']:
+            return False
+        now = _now()
+        if retry_in is None:
+            patch = {
+                LEFTOVERS: firestore.DELETE_FIELD,
+                'reconcile_after_at': firestore.DELETE_FIELD,
+                'expires_at': now + FINALIZATION_HISTORY_TTL,
+            }
+        else:
+            patch = {'reconcile_after_at': now + retry_in}
+            if failed:
+                patch['leftovers_failures'] = int(row.get('leftovers_failures') or 0) + 1
+        transaction.update(ref, patch | {'updated_at': now})
+        return True
+
+    return commit(client.transaction())
