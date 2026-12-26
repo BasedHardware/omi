@@ -142,7 +142,7 @@ type PaidRelease struct {
 	// is missing or a deletion may be theirs; their copy may be gone. AfterDeletion of them stay
 	// closed because of a deletion. Only a dry run counts them.
 	Reopened, OverLimit, Gone, SentAgain, NotConsidered, Unsealed, Unproven, AfterDeletion int64
-	// StorageOff is an owner whose storage setting is off, the reason why nothing was released.
+	// StorageOff is an owner whose storage setting is off, the reason why ReleaseOlder released nothing.
 	StorageOff bool
 	// Recorded more were set aside: the owner's conversations already have
 	// RecordedSeconds of them. LeftSeconds of them were in no conversation.
@@ -156,8 +156,7 @@ type PaidRelease struct {
 // returns its first state and releases nothing. A dry run reports the same
 // answer and writes nothing.
 //
-// An owner who has switched storage off gets no release, whether or not the notice of it
-// arrived here. The state is then "none": the caller has nothing to try again.
+// An owner who has switched storage off since still gets the audio they had sent transcribed (#30426).
 //
 // The edge's signed allowance decision, when it sent one, replaces the plan read
 // here, and audio that expired while held is released too if Copies still finds it.
@@ -166,7 +165,8 @@ func (s *Store) ReleasePaid(ctx context.Context, uid, key string, claim *session
 }
 
 // ReleaseOlder is ReleasePaid that also releases older expired audio (expiredFence).
-// Nothing calls it by itself: every such release names its owner.
+// Nothing calls it by itself: every such release names its owner. While the owner's storage is
+// off it releases nothing, whether or not the notice of it arrived here. The state is then "none".
 func (s *Store) ReleaseOlder(ctx context.Context, uid, key string, claim *session.AllowanceClaim, dryRun bool) (PaidRelease, error) {
 	return s.releasePaid(ctx, uid, key, claim, true, dryRun)
 }
@@ -182,7 +182,7 @@ func (s *Store) releasePaid(ctx context.Context, uid, key string, claim *session
 		if err != nil {
 			return err
 		}
-		if plan.StorageOff {
+		if older && plan.StorageOff {
 			out = PaidRelease{State: "none", StorageOff: true}
 			return nil
 		}

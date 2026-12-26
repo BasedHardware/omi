@@ -378,7 +378,7 @@ not prove a transcript reached a conversation.
 proof. Python calls it for an owner whose transcription is covered and signs the allowance decision in
 `X-Omi-Allowance`. With it, `sessionstore.ReleasePaid` releases held and expired chunks up to that
 allowance; without it, workerd reads the plan and releases nothing for an unpaid owner.
-Either way it reads the owner's storage setting first: while that is off, it releases nothing and answers `none`, with `storage_off` in the log.
+An owner who has switched cloud sync off since still gets this audio transcribed, as any audio accepted before.
 An expired chunk is reopened only while the bucket still has the exact copy its row names. A copy past the bucket's
 age rule counts only under our own temporary hold (`mux-held-audio`), which that rule skips. A copy of any age under
 another hold stays closed: a legal hold, also on top of ours, or `mux-keep`, audio that must not be opened. A chunk
@@ -387,7 +387,9 @@ Chunks of a sealed epoch come back while one of its chunks is still unsettled.
 
 Two kinds of older expired audio come back only when the request has `"older": true`: chunks of a sealed epoch with no
 work left, and copies past the age rule. The request needs the signed decision, and an older workerd answers it 422. No
-schedule sends it, so each such release is a call for one owner; `session-cover-due` does not list this audio. Its rules,
+schedule sends it, so each such release is a call for one owner; `session-cover-due` does not list this audio. Such a call
+reads the owner's storage setting first: while that is off, it releases nothing at all and answers `none`, with
+`storage_off` in the log. Its rules,
 besides those of all expired audio:
 - Go took every epoch since the chunk's, whatever work its epoch has left.
 - Its capture time is no guess.
@@ -474,7 +476,7 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 | Expired audio of an epoch Go continued, or under a hold, is compared before it is reopened: a repeat is set aside once and can be given back, one with more than 10 s of new audio is released; one that was sent again is set aside too | `TestReopenedAudioThatIsAlreadyRecordedIsSetAside`, `TestReopenedAudioWithMoreThanTenNewSecondsIsReleased`, `TestAudioSentAgainAndAlreadyRecordedIsSetAside`, `TestARepeatWithoutItsCopyIsNotSetAside` in sessionstore |
 | Older audio comes back only when asked for, needs Go's receipts also in an unfinished epoch, and stays closed while an unsealed conversation stores it or after a deletion of unknown time | `TestOlderAudioWaitsForACallThatAsks`, `TestOlderAudioThatAnUnsealedConversationStoresStaysClosed`, `TestUnfinishedWorkDoesNotOpenAnOldCopyWithoutReceipts`, `TestOlderAudioStaysClosedAfterADeletionOfUnknownTime`, `TestOlderAudioOfADeletedIPhoneRecordingStaysClosed`, `TestADeletedRecordingOfGoClosesItsOwnTimeOnly` in sessionstore, `TestOlderAudioOfADeletedRecordingThatGoJoinedStaysClosed`, `TestPaidReleaseReopensOnlyAudioTheBucketStillHas` |
 | Only our own hold opens an old copy, and any other hold keeps a copy closed; a second release opens nothing that the first kept closed; another phone's audio is not a repeat | `TestStoredFindsOnlyTheExactGeneration` in batchobjects, `TestACopyUnderAnotherHoldStaysClosed`, `TestASecondReleaseOpensNothingTheFirstKeptClosed`, `TestReopenedAudioKeepsAnUnfinishedEpochOpen`, `TestAnotherPhonesAudioDoesNotCloseAnExpiredChunk` in sessionstore |
-| Storage switched off closes every release, also when no notice of it arrived | `TestAReleaseReadsTheStorageSettingItself`, `TestAPaidReleaseWithoutADecisionReadsTheStorageSetting` in sessionstore, `TestRefreshFindsLostRefusalForRetainedAudio` in sessionprivacy |
+| Storage switched off closes a release with `older`, also when no notice of it arrived. Any other release goes on | `TestAReleaseOfOlderAudioReadsTheStorageSetting`, `TestAPaymentReleasesHeldAudioAfterStorageWasSwitchedOff` in sessionstore, `TestAPaymentAfterCloudSyncOffPublishesHeldAudioThenErasesIt` in workerd, `TestRefreshFindsLostRefusalForRetainedAudio` in sessionprivacy |
 | Audio released again after its copy was gone is charged for its speech only, and its minutes are given back once | `TestAudioReleasedAgainAfterItsCopyWasGoneIsSettledAgain`, `TestAnUnlimitedReleaseGivesNoMinutesBackTwice` in sessionstore |
 | Missing copies and a large owner cost a call a bounded number of look-ups and queries, and the next call goes on behind them | `TestMissingCopiesHoldUpAReleaseForOneCallOnly`, `TestAReleaseOfALargeOwnerIsBounded` in sessionstore |
 | The comparison is bounded per call and never blocks the owner's later audio | `TestRecordedLookupIsBoundedPerCall`, `TestRecordedQueriesAreBoundedPerCall`, `TestACrowdedHalfDayDoesNotBlockTheRelease` in sessionstore |

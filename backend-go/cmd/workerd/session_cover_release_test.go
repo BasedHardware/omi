@@ -115,6 +115,39 @@ func TestReleasedDeviceUploadReachesAConversation(t *testing.T) {
 	}
 }
 
+// The owner switched cloud sync off while the upload waited for minutes, and then paid. Its words are
+// published and its audio goes, as for any upload accepted before the switch.
+func TestAPaymentAfterCloudSyncOffPublishesHeldAudioThenErasesIt(t *testing.T) {
+	f, wire := closedUpload(t, false)
+	now := time.Now()
+	f.store.Plans = &sessionstore.PlanReader{Docs: f.db.Store, Clock: clock.Fixed{T: now}}
+	f.store.Copies = everyCopy{}
+	if code := f.post(f.uid, wire); code != http.StatusOK {
+		t.Fatalf("admit = %d", code)
+	}
+	if err := f.pool.QueryRow(t.Context(), `SELECT session_id FROM session_chunks WHERE state='pending' AND allowance_deadline IS NOT NULL`).Scan(&f.sid); err != nil {
+		t.Fatalf("the upload was not held: %v", err)
+	}
+	f.cloudSync(false, "1")
+	claim := session.AllowanceClaim{Funded: true, Period: now.UTC().Format("2006-01")}
+	if got, err := f.store.ReleaseOlder(t.Context(), f.uid, "older", &claim, false); err != nil || got != (sessionstore.PaidRelease{State: "none", StorageOff: true}) {
+		t.Fatalf("older = %+v %v", got, err)
+	}
+	if got, err := f.store.ReleasePaid(t.Context(), f.uid, "payment", &claim, false); err != nil || got != (sessionstore.PaidRelease{State: "processing", Chunks: 1, Seconds: 6}) {
+		t.Fatalf("payment = %+v %v", got, err)
+	}
+	f.settle()
+	f.publishTwice()
+	for range 2 {
+		if err := f.purgePass(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if words, audio := f.words(f.sid), f.audioLeft(); words != 1 || audio != 0 {
+		t.Fatalf("published %d chunks, kept the audio of %d", words, audio)
+	}
+}
+
 // The route asks the bucket itself. An outage is a 503 that the caller retries, and a missing copy is not.
 // Audio of an epoch that Go continued comes back only when the call asks for older audio.
 func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {

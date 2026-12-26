@@ -1,6 +1,7 @@
 package sessionstore
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -8,17 +9,22 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
-// Workerd got no notice that the owner switched storage off. A release reads the setting itself.
-func TestAReleaseReadsTheStorageSettingItself(t *testing.T) {
+func (f coverFixture) storage(setting any, plan map[string]any) {
+	f.t.Helper()
+	user := map[string]any{"private_cloud_sync_enabled": setting}
+	if plan != nil {
+		user["subscription"] = plan
+	}
+	if _, err := f.docs.Raw.Doc("users/owner").Set(f.t.Context(), user); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// Workerd got no notice that the owner switched storage off. A release of older audio reads the setting itself.
+func TestAReleaseOfOlderAudioReadsTheStorageSetting(t *testing.T) {
 	for _, age := range []string{"1 day", "23 days", "30 days", "59 days"} {
 		t.Run(age, func(t *testing.T) {
 			f := newCoverFixture(t)
-			storage := func(setting any) {
-				t.Helper()
-				if _, err := f.docs.Raw.Doc("users/owner").Set(t.Context(), map[string]any{"private_cloud_sync_enabled": setting}); err != nil {
-					t.Fatal(err)
-				}
-			}
 			admitRecording(t, f.Store, "owner", 1000, 40)
 			f.expire("owner")
 			admitRecording(t, f.Store, "owner", 5000, 40) // still held
@@ -26,20 +32,17 @@ func TestAReleaseReadsTheStorageSettingItself(t *testing.T) {
 			f.exec(`UPDATE session_chunks SET received_at=clock_timestamp()-$1::interval,
 				object_generation=(extract(epoch FROM clock_timestamp()-$1::interval)*1000000)::bigint WHERE state='failed'`, age)
 			for _, setting := range []any{false, "unreadable"} {
-				storage(setting)
-				for _, f.automatic = range []bool{false, true} {
-					for _, dryRun := range []bool{true, false} {
-						if got := f.release("off", session.AllowanceClaim{Seconds: 500}, dryRun); got != (PaidRelease{State: "none", StorageOff: true}) {
-							t.Fatalf("storage %v, automatic %t, dry run %t = %+v", setting, f.automatic, dryRun, got)
-						}
+				f.storage(setting, nil)
+				for _, dryRun := range []bool{true, false} {
+					if got := f.release("off", session.AllowanceClaim{Seconds: 500}, dryRun); got != (PaidRelease{State: "none", StorageOff: true}) {
+						t.Fatalf("storage %v, dry run %t = %+v", setting, dryRun, got)
 					}
 				}
 			}
 			if n, reserved := f.transcribe(5), f.one(monthlyReserved); n != 0 || reserved != 0 {
 				t.Fatalf("transcribed %d, reserved %v", n, reserved)
 			}
-			storage(true)
-			f.automatic = false
+			f.storage(true, nil)
 			if got := f.release("on", fullCover, false); got.Chunks != 2 || got.Reopened != 1 {
 				t.Fatalf("storage on = %+v", got)
 			}
@@ -47,19 +50,43 @@ func TestAReleaseReadsTheStorageSettingItself(t *testing.T) {
 	}
 }
 
-// Without a signed decision workerd reads the plan itself. The storage setting counts there too.
-func TestAPaidReleaseWithoutADecisionReadsTheStorageSetting(t *testing.T) {
-	f := newCoverFixture(t)
-	admitRecording(t, f.Store, "owner", 1000, 40)
-	const held = `SELECT count(*) FROM session_chunks WHERE state='pending' AND allowance_deadline IS NOT NULL`
-	for _, on := range []bool{false, true} {
-		if _, err := f.docs.Raw.Doc("users/owner").Set(t.Context(), map[string]any{"private_cloud_sync_enabled": on,
-			"subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC).Unix()}}); err != nil {
-			t.Fatal(err)
-		}
-		got, err := f.ReleasePaid(t.Context(), "owner", "payment", nil, false)
-		if err != nil || got.StorageOff == on || got.Chunks == 1 != on || f.one(held) == 0 != on {
-			t.Fatalf("storage on %t = %+v %v", on, got, err)
+// Storage switched off ends the keeping of audio, not the transcription of what was sent before (#30426). A payment
+// releases that, with the edge's decision or without one, and never older audio.
+func TestAPaymentReleasesHeldAudioAfterStorageWasSwitchedOff(t *testing.T) {
+	unlimited := map[string]any{"plan": "unlimited", "status": "active", "current_period_end": time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC).Unix()}
+	for name, tc := range map[string]struct {
+		claim            *session.AllowanceClaim
+		age              string
+		chunks, reopened int64
+	}{
+		"with a decision":                {&session.AllowanceClaim{Funded: true, Period: "2026-12"}, "1 day", 2, 1},
+		"with a decision, old held copy": {&session.AllowanceClaim{Funded: true, Period: "2026-12"}, "30 days", 1, 0},
+		"by the plan that workerd reads": {nil, "1 day", 1, 0},
+	} {
+		for _, noticed := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, notice arrived %t", name, noticed), func(t *testing.T) {
+				f := newCoverFixture(t)
+				admitRecording(t, f.Store, "owner", 1000, 40)
+				f.expire("owner")
+				admitRecording(t, f.Store, "owner", 5000, 40) // still held
+				f.bucket.held = true
+				f.exec(`UPDATE session_chunks SET received_at=clock_timestamp()-$1::interval,
+					object_generation=(extract(epoch FROM clock_timestamp()-$1::interval)*1000000)::bigint WHERE state='failed'`, tc.age)
+				f.storage(false, unlimited)
+				if noticed {
+					f.exec(`INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting,purge_staging)
+						VALUES ('owner',now(),0,'',false,false,true)`)
+				}
+				for _, dryRun := range []bool{true, false} {
+					got, err := f.ReleasePaid(t.Context(), "owner", "payment", tc.claim, dryRun)
+					if err != nil || got.State != "processing" || got.Chunks != tc.chunks || got.Reopened != tc.reopened {
+						t.Fatalf("dry run %t = %+v %v", dryRun, got, err)
+					}
+				}
+				if n := f.transcribe(5); n != int(tc.chunks) {
+					t.Fatalf("transcribed %d", n)
+				}
+			})
 		}
 	}
 }

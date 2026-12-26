@@ -21,10 +21,11 @@ const refreshSlices = 24
 
 // The bucket's age rule removes staged audio after at most 21 days, whatever object_uri
 // still says, but skips a copy under our temporary hold. A hold of 60 days that is placed on the
-// last of them ends on day 81. One without an end can outlast this window: a release reads the
-// setting itself (sessionstore's releasePaid). A copy replaced by a later upload is younger than received_at, and its generation is its
-// creation time in microseconds. A scheduled purge needs no further notice. LATERAL keeps
-// the owner's own key range as the only way into session_chunks.
+// last of them ends on day 81. One without an end can outlast this window: the release of such
+// audio reads the setting itself (sessionstore's ReleaseOlder). A copy replaced by a later upload
+// is younger than received_at, and its generation is its creation time in microseconds. A
+// scheduled purge needs no further notice. LATERAL keeps the owner's own key range as the only
+// way into session_chunks.
 const refreshOwnersSQL = `
 		SELECT uid FROM session_chunks WHERE state IN ('pending','reserved')
 		UNION
