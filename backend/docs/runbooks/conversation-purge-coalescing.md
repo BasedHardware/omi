@@ -62,6 +62,27 @@ write again. A legacy takeover changes the token and invalidates the saved scan,
 even if the legacy worker subsequently releases its lease. Handback emits the
 shared `record_fallback` event once per committed transition.
 
+## Transaction size rejections
+
+On Firestore's `InvalidArgument` for an oversized transaction, a rejected seal
+falls back to individual execution. An existing group hands back the jobs it
+still owns with a nonempty discovery cursor. Old and new workers both honor
+this cursor and resume each job with its own segment journal. Discovery can
+split journal writes, advancing the cursor only with the final chunk. Removal
+of receipts can split only after the corresponding bindings have been erased.
+Delayed batches can shrink admission and persist the remaining members after
+each successful completion chunk.
+
+An HTTP 200 with `outcome=transaction_too_big` acknowledges a **terminal
+failure**. Alert the deletion owner on any such outcome. The job stays in the
+collection with this `last_outcome`, a new generation, no active lease and
+neither due field. Count these separately from scheduled work when checking
+the oldest outstanding obligation. A delayed job rewinds to the initial cursor
+so it cannot block other jobs for that owner. Its membership and journal stay
+intact. A fresh deletion arm can schedule work again. Reverting code alone
+does not reschedule terminal failures. Investigate and resolve them through
+the deletion review process before any production replay.
+
 ## Switch, mixed versions and rollback
 
 `CONVERSATION_BATCH_PURGE_COALESCING_ENABLED` is an `ops_kill`, default **on**.
@@ -168,7 +189,7 @@ old ones by their leases. An old reconciler can still send a second job of one p
 consumer. Tasks that were queued before the rollout still run, so the limits hold fully only after they drain.
 
 **Rollback.** Redeploy the old revision. There is nothing to undo in the data: the only new value is
-`last_outcome: dispatched`, which old code ignores, and every job keeps a finite schedule.
+`last_outcome: dispatched`, which old code ignores. The transaction size exception above applies on rollback too.
 
 [Why it changed](../listen_pusher_pipeline/changes/2026-12-25-delayed-erasure-fair-queue.md).
 

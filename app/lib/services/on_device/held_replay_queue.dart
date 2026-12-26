@@ -33,10 +33,10 @@ class HeldReplayQueue {
   );
 
   static Future<String> _location(String account) async {
-    // The native journal directory is backup-excluded and available after
+    // The native replay directory is backup-excluded and available after
     // first unlock. Android disables application backup in its manifest.
     final dir = Platform.isIOS
-        ? await const MethodChannel('com.omi/pendant_journal').invokeMethod<String>('directory')
+        ? await const MethodChannel('com.omi/held_replay').invokeMethod<String>('directory')
         : (await getApplicationSupportDirectory()).path;
     if (dir == null || dir.isEmpty) throw StateError('Private storage unavailable');
     return '$dir/held-$account.sqlite';

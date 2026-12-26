@@ -723,8 +723,8 @@ Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
 }
 
 /// List Google Calendar events within a time range for the event picker.
-/// Returns a list of CalendarEventLink objects, or empty list on error.
-Future<List<CalendarEventLink>> listGoogleCalendarEvents({
+/// Returns null when the calendar could not be read.
+Future<List<CalendarEventLink>?> listGoogleCalendarEvents({
   DateTime? timeMin,
   DateTime? timeMax,
   String? query,
@@ -744,7 +744,7 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
   }
 
   var response = await makeApiCall(url: url, headers: {}, method: 'GET', body: '');
-  if (response == null) return [];
+  if (response == null) return null;
   if (response.statusCode == 200) {
     var body = utf8.decode(response.bodyBytes);
     final events = (jsonDecode(body) as List<dynamic>)
@@ -763,7 +763,7 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
     return events;
   }
   debugPrint('listGoogleCalendarEvents error: ${response.statusCode}');
-  return [];
+  return null;
 }
 
 typedef ConversationByIdResult = ({ServerConversation? item, bool ok, bool inaccessible});

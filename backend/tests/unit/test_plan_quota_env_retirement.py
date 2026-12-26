@@ -126,7 +126,6 @@ def test_deploy_action_remove_lists_name_every_overlay(action: str) -> None:
         assert RETIRED_PLAN_QUOTA_ENV <= set(entry.split(',')), (action, entry)
 
 
-@pytest.mark.slow
 def test_plan_display_and_enforcement_ignore_retired_quota_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     from config.plan_catalog import PlanType, allocation_limit
     from utils import subscription

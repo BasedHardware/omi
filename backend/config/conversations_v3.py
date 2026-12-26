@@ -130,6 +130,15 @@ def multipart_transcript_reclamation_enabled() -> bool:
     return default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
 
 
+def released_audio_purge_paused() -> bool:
+    """Keep stored sound that outlives a deleted conversation until it is checked for speech no card shows.
+
+    Paused, the sweep leaves ``v3_audio_purge_pending`` owed, and a conversation delete leaves an upload original that
+    other conversations are linked to. Account erasure and operator erasures never ask. ``false`` resumes both.
+    """
+    return default_on('CONVERSATIONS_V3_AUDIO_PURGE_PAUSED')
+
+
 def size_quarantine_enabled() -> bool:
     """A one-seed pass Firestore rejects for size sets the seed and the pending sources its rejected commit
     writes aside, so the rest of the backlog drains."""
@@ -245,6 +254,19 @@ def pending_capture_hold_enabled() -> bool:
     (``v3/pending_hold.py``), so its speech joins the card instead of starting one seconds later. Off restores the
     plain lock delay."""
     return default_on('CONVERSATIONS_V3_PENDING_CAPTURE_HOLD')
+
+
+def open_capture_hold_visible_enabled() -> bool:
+    """Default on. A pass that placed no speech from a capture still owing its transcript leaves it pending until the
+    end of its hold, so later passes load it and ``pending_hold`` sees it. Off clears the mark on the first pass."""
+    return default_on('CONVERSATIONS_V3_OPEN_CAPTURE_HOLD_VISIBLE')
+
+
+def outline_tail_bleed_guard_enabled() -> bool:
+    """Default on. Speech after a published card never inherits that card's outline title or line
+    (``outline_reuse.growth_reuse``, ``planner.preserve_finished_windows``), and an outline-only overview goes with
+    the title it came with (``planner.build``). Off restores the shared outline and the sticky overview."""
+    return default_on('CONVERSATIONS_V3_OUTLINE_TAIL_BLEED_GUARD')
 
 
 def sitdown_at_default_enabled() -> bool:

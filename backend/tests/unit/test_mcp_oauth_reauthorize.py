@@ -274,6 +274,9 @@ def test_atomic_commit_preserves_other_current_integration_fields():
         'app-1', 'owner', tokens, 'https://mcp.example.test/resolved', [], firestore_client=database
     )
     saved = database.rows[path]
-    assert saved['external_integration']['setup_completed_url'] == 'https://example.test/setup'
-    assert saved['description'] == app['description']
+    candidate = database.rows['marketplace_drafts', 'app-1']['fields']
+    assert candidate['external_integration']['setup_completed_url'] == 'https://example.test/setup'
+    assert candidate['description'] == app['description']
+    assert 'mcp_oauth_tokens' not in candidate['external_integration']
+    assert saved['external_integration']['mcp_oauth_tokens']['access_token'] == 'synthetic-access'
     assert saved['status'] == 'approved'

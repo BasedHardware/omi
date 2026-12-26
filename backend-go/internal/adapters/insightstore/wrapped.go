@@ -7,6 +7,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/insights"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
 )
 
 // Wrapped reads the saved recap status for the requested year.
@@ -47,23 +48,4 @@ func (s *Store) Wrapped(ctx context.Context, call apix.Call, year int) (insights
 	return out, nil
 }
 
-func truthy(raw any) bool {
-	switch v := raw.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	case []any:
-		return len(v) != 0
-	case map[string]any:
-		return len(v) != 0
-	default:
-		return true
-	}
-}
+func truthy(value any) bool { return pyvalue.Truthy(value) }

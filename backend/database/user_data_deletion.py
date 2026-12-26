@@ -142,6 +142,10 @@ def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
         batch.commit()
 
 
+def _creator_drafts(uid: str, client: Any):
+    return client.collection('marketplace_drafts').where(filter=FieldFilter('uid', '==', uid)).stream()
+
+
 def _creator_owned_apps(uid: str, client: Any) -> list[tuple[str, dict[str, Any]]]:
     """Enumerate creator-owned marketplace apps on ``client`` with authoritative document IDs."""
     return creator_owned_apps(uid, client)
@@ -284,8 +288,13 @@ def purge_user_subtree(
         app_ref = client.collection(apps_collection).document(doc_id)
         for subcollection in app_ref.collections():
             delete_collection(subcollection, client=client)
+        client.collection('marketplace_drafts').document(doc_id).delete()
         app_ref.delete()
         delete_app_cache_by_id(doc_id)
+    # Retry orphan cleanup independently of parent existence. Only a held creator app keeps its draft.
+    for draft in _creator_drafts(uid, client):
+        if draft.id not in preserved_creator_app_ids:
+            draft.reference.delete()
     # This user's reviews of other creators' apps (plugins_data/{app_id}/reviews/{uid}) and their
     # entry in each app's cached review set. Redis goes first so a failure (which fails the wipe)
     # retries while Firestore still lists the apps; it goes again after, for a reader that

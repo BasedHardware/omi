@@ -55,8 +55,8 @@ func (u unit) reorder(ctx context.Context, call apix.Call, entries []rules.Reord
 		return out, nil
 	}
 	writes, err := u.p.Writer.Mutate(ctx, call, rules.MutationReorder, updates, MutationOptions{},
-		func(id string, found bool, _ rules.Fields) (rules.Write, error) {
-			if !found {
+		func(id string, found bool, current rules.Fields) (rules.Write, error) {
+			if !found || current.Hidden() {
 				return rules.Write{}, nil
 			}
 			return rules.Write{Fields: pending[id], Changed: true}, nil
@@ -273,7 +273,7 @@ func (u unit) remove(ctx context.Context, call apix.Call, id string) (struct{}, 
 }
 
 func anyLocked(rows []rules.Fields) bool {
-	return slices.ContainsFunc(rows, func(row rules.Fields) bool { return row != nil && row.Locked() })
+	return slices.ContainsFunc(rows, func(row rules.Fields) bool { return row != nil && row.Locked() && !row.Hidden() })
 }
 
 // removeMany deletes up to 10,000 items. A request that fits one transaction is screened

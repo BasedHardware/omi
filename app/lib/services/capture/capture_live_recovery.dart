@@ -375,6 +375,7 @@ extension _CaptureLiveRecovery on CaptureController {
     _noteStartStep(isPaused ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio, activeRecordingId);
     final phone = source != CaptureMuteSource.pendantState && _capture.stagedReadModel.liveOwnerName == 'phone';
     if (!isPaused && !phone && source != CaptureMuteSource.pendantState) _pendantResumedByHand = true;
+    if (!isPaused && !phone) PausedPendantReminder.instance.pauseEnded(onHome: source == CaptureMuteSource.homeRow);
     PlatformManager.instance.analytics.recordingMuteToggled(
       muted: isPaused,
       recordingType: phone ? 'phone' : 'device',

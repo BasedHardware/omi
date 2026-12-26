@@ -30,10 +30,7 @@ def check_owner(tx, client, uid):
 
 def guard_owner(tx, client, uid):
     """Every full conversation write reads the owner's deletion marker in its own transaction."""
-    if enabled():
-        check_owner(tx, client, uid)
-    else:
-        require_account_not_erasing(tx, client, uid)
+    require_account_not_erasing(tx, client, uid)
 
 
 def restore_metadata(data):

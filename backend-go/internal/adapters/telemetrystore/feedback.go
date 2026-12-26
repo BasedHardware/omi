@@ -10,6 +10,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/telemetry/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pyvalue"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // storedFeedback is one feedback_events document (backend/database/feedback.py,
@@ -62,23 +64,6 @@ func (d storedFeedback) record() rules.FeedbackRecord {
 	}
 }
 
-// truthy is Python truthiness for the stored flags the route tests.
-func truthy(value any) bool {
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return v != ""
-	case int64:
-		return v != 0
-	case float64:
-		return v != 0
-	}
-	return true
-}
-
 // binding reads the caller's recording-session binding for the target, when the request
 // may name one. An id that cannot name a document names no binding.
 func binding(tx *docstore.Tx, owner string, request rules.FeedbackRequest) (rules.BindingFacts, error) {
@@ -110,8 +95,11 @@ func conversation(tx *docstore.Tx, owner, id string) (rules.ConversationFacts, e
 	if err != nil {
 		return rules.ConversationFacts{}, err
 	}
+	if playback.Quarantined(doc) {
+		return rules.ConversationFacts{}, nil
+	}
 	return rules.ConversationFacts{
-		Found: true, Recording: truthy(doc["recording"]), Deleted: truthy(doc["deleted"]), Provenance: rules.ProvenanceOf(doc),
+		Found: true, Recording: pyvalue.Scalar(doc["recording"]), Deleted: pyvalue.Scalar(doc["deleted"]), Provenance: rules.ProvenanceOf(doc),
 	}, nil
 }
 

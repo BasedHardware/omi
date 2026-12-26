@@ -7,8 +7,10 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from database._client import get_firestore_client
+from utils.other.list_budget import ListReadBudget, budgeted_document_get
 from models.pre_pairing_quarantine import (
     DEVICE_KEY_HASH_LENGTH,
+    OPENED_FIELD,
     QUARANTINE_EXPIRES_FIELD,
     QUARANTINE_FIELD,
     QUARANTINE_HOLD_FIELD,
@@ -16,13 +18,16 @@ from models.pre_pairing_quarantine import (
     RETENTION_DAYS,
     SKEW_MARGIN,
     hash_device_key,
+    is_opened,
     is_pre_pairing_quarantine_held,
     is_pre_pairing_quarantined,
     utc_datetime,
 )
 
 __all__ = [
+    'AccountDateUnavailable',
     'DEVICE_KEY_HASH_LENGTH',
+    'OPENED_FIELD',
     'QUARANTINE_EXPIRES_FIELD',
     'QUARANTINE_FIELD',
     'QUARANTINE_HOLD_FIELD',
@@ -32,14 +37,20 @@ __all__ = [
     'group_quarantined',
     'has_untrusted_recording',
     'hash_device_key',
+    'is_opened',
     'is_pre_pairing_quarantine_held',
     'is_pre_pairing_quarantined',
     'resolve_pairing_anchor',
+    'settle_quarantine',
     'should_quarantine_derived',
     'should_quarantine_untrusted_conversation',
     'stamp_quarantine',
     'utc_datetime',
 ]
+
+
+class AccountDateUnavailable(TimeoutError):
+    """The account service did not say when the account was created. That says nothing about the account."""
 
 
 def _iter_recordings(
@@ -120,6 +131,7 @@ def resolve_pairing_anchor(
     device_key: str | None = None,
     firestore_client: Any = None,
     strict: bool = False,
+    budget: ListReadBudget | None = None,
 ) -> datetime | None:
     """Resolve the owner's earliest safe capture anchor when untrusted recordings exist.
 
@@ -133,7 +145,7 @@ def resolve_pairing_anchor(
         return None
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    snapshot = client.collection('users').document(uid).get()
+    snapshot = budgeted_document_get(client.collection('users').document(uid), budget)
     user_data = snapshot.to_dict() if getattr(snapshot, 'exists', False) else None
     if isinstance(user_data, Mapping):
         candidates = _candidate_device_keys(recordings, device_key)
@@ -157,7 +169,7 @@ def resolve_pairing_anchor(
         auth_ts = sync_capture_clock.account_created_at(uid)
     except Exception as exc:
         if strict and not isinstance(exc, (ValueError, sync_capture_clock.auth.UserNotFoundError)):
-            raise TimeoutError('Account creation time unavailable') from exc
+            raise AccountDateUnavailable from exc
         return None
     return utc_datetime(auth_ts)
 
@@ -174,6 +186,8 @@ def should_quarantine_derived(
         return False
     if any(not rec or rec.get('capture_time_trust') != 'untrusted' for rec in source_recordings):
         return False
+    if all(is_opened(rec) for rec in source_recordings):
+        return False  # one source that Support did not open keeps the whole card under the rule
     anchor_utc = utc_datetime(anchor)
     if anchor_utc is None:
         return False
@@ -192,7 +206,7 @@ def should_quarantine_untrusted_conversation(
     """Return True iff a non-V3 untrusted conversation falls before the pre-pairing anchor."""
     if not isinstance(row, Mapping) or row.get('v3_derived'):
         return False
-    if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end'):
+    if row.get('capture_time_trust') != 'untrusted' or row.get('manual_end') or is_opened(row):
         return False
     anchor_utc = utc_datetime(anchor)
     if anchor_utc is None:
@@ -239,6 +253,7 @@ def stamp_quarantine(
     row['home_hidden'] = True
     row['home_hidden_reason'] = QUARANTINE_REASON
     row[QUARANTINE_FIELD] = True
+    row.pop(OPENED_FIELD, None)
     if held:
         row[QUARANTINE_HOLD_FIELD] = True
         row.pop(QUARANTINE_EXPIRES_FIELD, None)
@@ -257,3 +272,37 @@ def stamp_quarantine(
     row['v3_process_pending'] = False
     row['v3_unlocked'] = False
     return row
+
+
+def settle_quarantine(
+    row: dict[str, Any],
+    sources: Sequence[Mapping[str, Any]],
+    anchor: datetime | None,
+    *,
+    untrusted: bool,
+    existing: Mapping[str, Any] | None,
+    manual_end: Any,
+    visibility: tuple[Any, Any],
+    now: datetime,
+) -> None:
+    """Mark a rebuilt card, or leave it without any mark and with its own ``visibility``.
+
+    ``untrusted``: no source has a trusted date. Such a card carries ``OPENED_FIELD`` exactly while Support has every
+    source of it open and the card is not on hold; a mark it already had stays otherwise.
+    """
+    opened = (
+        untrusted
+        and bool(sources)
+        and all(is_opened(source) for source in sources)
+        and not is_pre_pairing_quarantine_held(existing)
+    )
+    kept = is_pre_pairing_quarantined(existing) and not manual_end and not opened
+    if untrusted and (kept or should_quarantine_derived(row, sources, anchor)):
+        stamp_quarantine(row, now=now, existing=existing)
+        return
+    for field in (QUARANTINE_FIELD, QUARANTINE_EXPIRES_FIELD, QUARANTINE_HOLD_FIELD, OPENED_FIELD):
+        row.pop(field, None)
+    if opened:
+        row[OPENED_FIELD] = True
+    if row.get('home_hidden_reason') == QUARANTINE_REASON:
+        row['home_hidden'], row['home_hidden_reason'] = visibility

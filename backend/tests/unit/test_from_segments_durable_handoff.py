@@ -1,5 +1,6 @@
 """POST /v1/conversations/from-segments stores the transcript and leaves the notes to the finalization job."""
 
+import asyncio
 import copy
 import threading
 from datetime import datetime, timezone
@@ -13,6 +14,7 @@ import database.conversations as conversations_db
 from database import conversation_tombstones, legal_holds
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
+from utils.batch_pipeline import realtime_webhooks
 from utils.byok import set_byok_keys
 from utils.conversations import deleted_upload, finalizer
 
@@ -353,3 +355,84 @@ def test_inline_notes_run_outside_the_shared_postprocess_pool(store, client, byo
 
     assert client.post(PATH, json=_body()).status_code == 200
     assert [name.startswith('from-segments') for name in threads] == [True]
+
+
+class Sinks:
+    """The owner's realtime webhook and one realtime app, with the Redis claims that guard them."""
+
+    def __init__(self, monkeypatch):
+        self.webhook, self.app, claims = [], [], set()
+
+        async def webhook(uid, segments, **_kwargs):
+            self.webhook.append((uid, [s['text'] for s in segments]))
+
+        async def app(uid, segments, conversation_id, **_kwargs):
+            self.app.append((uid, [s['text'] for s in segments], conversation_id))
+
+        def claim(segment_id, part_index):
+            fresh = (segment_id, part_index) not in claims
+            claims.add((segment_id, part_index))
+            return fresh
+
+        def submit(make):
+            asyncio.run(make())
+            return True
+
+        monkeypatch.setattr(realtime_webhooks, 'realtime_transcript_webhook', webhook)
+        monkeypatch.setattr(realtime_webhooks, 'trigger_realtime_integrations', app)
+        monkeypatch.setattr(realtime_webhooks, 'try_claim_batch_realtime_webhook_delivery', claim)
+        monkeypatch.setattr(realtime_webhooks, 'user_webhook_status_db', lambda *_: True)
+        monkeypatch.setattr(realtime_webhooks, 'get_user_webhook_db', lambda *_: 'https://example.invalid/rt')
+        monkeypatch.setattr(realtime_webhooks, 'get_enabled_apps', lambda _uid: ['app'])
+        monkeypatch.setattr(realtime_webhooks, '_has_realtime_app', lambda _uid: True)
+        monkeypatch.setattr(realtime_webhooks._dispatcher, 'submit', submit)
+
+
+@pytest.fixture
+def sinks(monkeypatch):
+    return Sinks(monkeypatch)
+
+
+MAC = {'X-App-Platform': 'macos'}
+WINDOWS = {'X-App-Platform': 'windows'}
+ON_DEVICE = 'macos-local-7-1767225600000'
+
+
+def _recent(**overrides):
+    return _body(started_at=datetime.now(timezone.utc).isoformat(), **overrides)
+
+
+@pytest.mark.parametrize('inline', [False, True], ids=['durable', 'inline'])
+def test_an_on_device_mac_recording_reaches_the_realtime_webhook_and_apps_once(store, client, sinks, request, inline):
+    if inline:
+        request.getfixturevalue('byok')
+    developer.process_conversation.side_effect = lambda _uid, _language, conversation, **_kwargs: conversation
+    body = _recent(client_session_id=ON_DEVICE)
+
+    for _ in range(3):  # the app resends the same upload until it reads the finished conversation
+        client.post(PATH, json=body, headers=MAC)
+        [conversation_id] = store.rows
+        store.rows[conversation_id]['status'] = ConversationStatus.completed
+
+    assert sinks.webhook == [('uid1', ['hello world'])]
+    assert sinks.app == [('uid1', ['hello world'], conversation_id)]
+
+
+SESSION = '6f0f4f0e-0000-4000-8000-000000000001'
+
+
+@pytest.mark.parametrize(
+    ('body', 'headers'),
+    [
+        (_recent(client_session_id=f'local-{SESSION}'), WINDOWS),
+        (_recent(client_session_id=SESSION), MAC),
+        (_recent(), {'X-App-Platform': 'ios'}),
+        (_body(client_session_id=ON_DEVICE), MAC),
+    ],
+    ids=['Windows, maybe a rescued live session', 'Mac cloud session', 'phone', 'recorded long ago'],
+)
+def test_an_upload_a_live_socket_may_have_delivered_is_not_sent(store, client, sinks, body, headers):
+    client.post(PATH, json=body, headers=headers)
+
+    assert len(store.rows) == 1
+    assert sinks.webhook == sinks.app == []

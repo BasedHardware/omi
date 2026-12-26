@@ -238,14 +238,20 @@ enum SiriIntentService {
     }
   }
 
+  @MainActor
   private static func liveCompleteTask(_ id: String) async throws -> TaskActionItem {
     guard let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else {
       throw SiriFailure.auth
     }
-    let result = try await APIClient.shared.updateActionItem(
-      id: id, completed: true, expectedOwnerId: authorization.ownerID,
-      authorizationSnapshot: authorization)
-    guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) else { throw SiriFailure.cancelled }
+    var confirmed: TaskActionItem?
+    try await TasksStore.shared.finishTask(id: id, authorizationSnapshot: authorization) {
+      confirmed = try await APIClient.shared.updateActionItem(
+        id: id, completed: true, expectedOwnerId: authorization.ownerID,
+        authorizationSnapshot: authorization)
+    }
+    guard let result = confirmed, RuntimeOwnerIdentity.isAuthorizationCurrent(authorization) else {
+      throw SiriFailure.cancelled
+    }
     do {
       try await ActionItemStorage.shared.syncTaskActionItems(
         [result],

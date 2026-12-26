@@ -113,12 +113,14 @@ actor APIClient {
     includeBYOK: Bool = true,
     expectedAuthOwnerId: String? = nil
   ) async throws -> [String: String] {
-    try await transport.buildHeaders(
+    let headers = try await transport.buildHeaders(
       requireAuth: requireAuth,
       forceRefreshAuth: forceRefreshAuth,
       includeBYOK: includeBYOK,
       expectedAuthOwnerId: expectedAuthOwnerId ?? RecordingOwnerScope.authorization?.ownerID
     )
+    try RecordingOwnerScope.requireAuthorization()
+    return headers
   }
 
   /// Executes a fresh public-only lookup through the desktop chat endpoint.
@@ -216,7 +218,8 @@ actor APIClient {
     expectedOwnerId: String? = nil,
     authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil,
     allowsAuthRetry: Bool = true,
-    requestTimeout: TimeInterval? = nil
+    requestTimeout: TimeInterval? = nil,
+    idempotencyKey: String? = nil
   ) async throws -> T {
     var authPolicy = try resolvedRequestAuthPolicy(
       expectedOwnerId: expectedOwnerId,
@@ -239,6 +242,9 @@ actor APIClient {
       includeBYOK: includeBYOK,
       expectedAuthOwnerId: authOwnerId)
     try validateExpectedOwner(authPolicy)
+    if let idempotencyKey {
+      request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+    }
     request.httpBody = try transport.encoder.encode(body)
 
     return try await performRequest(

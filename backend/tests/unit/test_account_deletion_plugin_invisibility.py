@@ -132,18 +132,18 @@ class _FakeDocumentRef:
 
 
 def test_ownerless_app_visibility_for_signed_out_visitors(monkeypatch):
-    """uid is not None hides only ownerless private docs from signed-out callers; public docs stay visible."""
+    """Only approved public records are visible to signed-out callers."""
     monkeypatch.setattr(apps_utils, 'is_tester', lambda _u: False)
 
     public_unapproved = {'id': 'pub-unapproved', 'uid': None, 'private': False, 'approved': False}
     public_approved = {'id': 'pub-approved', 'uid': None, 'private': False, 'approved': True}
     private_ownerless = {'id': 'priv-ownerless', 'uid': None, 'private': True, 'approved': False}
 
-    assert apps_utils._app_is_available(public_unapproved, None) is True
-    assert apps_utils._app_is_available(public_approved, None) is True
-    assert apps_utils._app_is_available(private_ownerless, None) is False
+    assert apps_utils.marketplace_record_for_viewer(public_unapproved, None) is None
+    assert apps_utils.marketplace_record_for_viewer(public_approved, None) == public_approved
+    assert apps_utils.marketplace_record_for_viewer(private_ownerless, None) is None
     # Signed-in non-tester also cannot see an ownerless private doc.
-    assert apps_utils._app_is_available(private_ownerless, OTHER_UID) is False
+    assert apps_utils.marketplace_record_for_viewer(private_ownerless, OTHER_UID) is None
 
 
 def test_verify_api_key_rejects_deleted_creator_and_returns_503_on_transient_error(monkeypatch):
@@ -162,7 +162,7 @@ def test_verify_api_key_rejects_deleted_creator_and_returns_503_on_transient_err
             'get_api_key_by_hash_db': lambda aid, _h: {'id': 'k1'} if aid in ('active-app', 'kept-app') else None,
             'get_app_cache_by_id': lambda aid: active_app if aid == 'active-app' else None,
             'get_app_by_id_db': _fake_db_read,
-            'account_deletion_blocks_user_work': lambda u: u == UID,
+            'account_deletion_blocks_user_work': lambda u, **kwargs: u == UID,
         },
     )
 
@@ -241,10 +241,12 @@ def test_audio_bytes_startup_unchanged_and_send_path_blocks_deleted_creator(monk
             'get_memory_cache': lambda: SimpleNamespace(get_or_fetch=lambda _k, fn, ttl=30: fn()),
             'get_enabled_apps': lambda _u: ['kept-audio-app'],
             'get_public_approved_apps_cached_db': lambda: [kept_audio_app],
+            'current_app_records': lambda ids: [kept_audio_app],
+            'get_apps_installs_count': lambda ids: {},
             'get_private_apps': lambda _u: [],
             'get_public_unapproved_apps': lambda _u: [],
             'get_apps_for_tester_db': lambda _u: [],
-            'account_deletion_blocks_user_work': lambda u: u == UID,
+            'account_deletion_blocks_user_work': lambda u, **kwargs: u == UID,
             'is_tester': lambda _u: False,
         },
     )
@@ -306,7 +308,7 @@ def test_kept_record_is_invisible_and_unusable_across_product_surfaces(monkeypat
         monkeypatch,
         apps_utils,
         {
-            'account_deletion_blocks_user_work': lambda u: u == UID,
+            'account_deletion_blocks_user_work': lambda u, **kwargs: u == UID,
             'is_tester': lambda _u: True,
             'get_app_cache_by_id': lambda aid: deleted_app if aid == 'kept-app-1' else None,
             'get_app_by_id_db': lambda aid: deleted_app if aid == 'kept-app-1' else None,
@@ -358,7 +360,6 @@ def test_kept_record_is_invisible_and_unusable_across_product_surfaces(monkeypat
         {
             'get_enabled_apps': lambda _u: ['kept-app-1'],
             'get_app_by_id_db': lambda aid: deleted_app if aid == 'kept-app-1' else None,
-            'account_deletion_blocks_user_work': lambda u: u == UID,
         },
     )
     assert app_tools.load_app_tools(OTHER_UID) == []
@@ -373,8 +374,7 @@ def test_kept_record_is_invisible_and_unusable_across_product_surfaces(monkeypat
     assert reprocess_exc.value.status_code == 404
 
     with _loaded_oauth_router() as (oauth_mod, _fb, _apps_db):
-        oauth_mod.get_app_by_id_db = lambda _aid: deleted_app
-        oauth_mod.is_app_creator_deletion_blocked = lambda app: app.get('uid') == UID
+        oauth_mod.get_available_app_by_id = apps_utils.get_available_app_by_id
         with pytest.raises(HTTPException) as auth_exc:
             oauth_mod.oauth_authorize(MagicMock(), app_id='kept-app-1')
         assert auth_exc.value.status_code == 404
@@ -417,6 +417,7 @@ def test_admin_routes_and_verify_ownership_honor_deletion_fence(monkeypatch):
             'consume_mcp_oauth_state': lambda _s: ('kept-app-1', OTHER_UID),
         },
     )
+    monkeypatch.setattr(apps_utils, 'active_creator_ids', lambda owners: owners - {UID})
     mod_store = _TransactionalFakeFirestore()
     mod_store.docs[('account_deletions', UID)] = {'wipe_status': 'completed'}
     mod_store.docs[('plugins_data', 'kept-app-1')] = dict(deleted_app)

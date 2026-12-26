@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:posthog_flutter/posthog_flutter.dart' show PostHogMaskWidget;
 
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
@@ -32,7 +33,6 @@ class PendantStopQuestion {
     required bool Function() isCurrentUser,
     required bool Function() isOnboarded,
     required bool Function() isForeground,
-    required BtDevice Function() paired,
     required bool Function() connected,
     required PlanType? Function() readPlan,
     Future<bool> Function()? disabled,
@@ -40,6 +40,7 @@ class PendantStopQuestion {
     Future<void> Function(String uid, PendantStopQuestionAnsweredReason reason, String note, int days)? sendNote,
   }) {
     final track = emit ?? const TypedEvents().emit;
+    BtDevice paired() => SharedPreferencesUtil().accountSavedDevice;
 
     bool canCheck() => uid.isNotEmpty && isCurrentUser() && isOnboarded() && isForeground();
 

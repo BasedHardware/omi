@@ -10,6 +10,18 @@ from database.legal_holds import DestructiveGateTakeover, audio_purge_authority,
 from database.raw_live_routes import route_ref, route_collection
 
 
+def existing_for_merge(uid, path, private_bucket):
+    """Honor destinations reserved by older merge workers without creating or publishing a route."""
+    row = route_ref(get_firestore_client(), uid, path).get(timeout=3, retry=None).to_dict()
+    if row is None:
+        return {'bucket': private_bucket}
+    if row['path'] != path:
+        raise ValueError('raw-live reservation protection changed')
+    if row['bucket'] != private_bucket and not row.get('receipt'):
+        raise ValueError('regional merge destination has no committed receipt')
+    return row
+
+
 def reserve(uid, cid, path, choose_bucket):
     client = get_firestore_client()
     ref = route_ref(client, uid, path)

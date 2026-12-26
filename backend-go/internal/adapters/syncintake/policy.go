@@ -281,8 +281,13 @@ func privacyAuthority(tx *docstore.Tx, hash string, epoch int64) (authority, err
 	if err != nil || epoch > 0 && privacy["go_batch_custody"] != true {
 		return authority{}, api.ErrUnavailable
 	}
-	if denied(privacy, "blocked", "purging", "go_user_refused", "go_deleting", "go_deletion_refused") {
+	if denied(privacy, "blocked", "go_user_refused", "go_deleting", "go_deletion_refused") {
 		return authority{}, api.ErrPrivacyBlocked
+	}
+	if denied(privacy, "purging") {
+		// A protection change is erasing old batch state and then reopens. The phone
+		// never sends a file again after a 409, so ask it to come back.
+		return authority{}, api.ErrUnavailable
 	}
 	generation, ok := privacy["generation"].(int64)
 	if _, present := privacy["generation"]; present && (!ok || generation < 0) {
@@ -297,9 +302,11 @@ func privacyAuthority(tx *docstore.Tx, hash string, epoch int64) (authority, err
 func targetPolicy(tx *docstore.Tx, user row, uid, conversation string) (string, string, error) {
 	syncEnabled, hasSync := user["private_cloud_sync_enabled"]
 	protection, hasProtection := user["data_protection_level"]
-	if user["migration_status"] != nil || hasSync && syncEnabled != true ||
-		hasProtection && protection != "enhanced" && protection != "standard" {
+	if hasSync && syncEnabled != true || hasProtection && protection != "enhanced" && protection != "standard" {
 		return "", "", api.ErrPrivacyBlocked
+	}
+	if user["migration_status"] != nil {
+		return "", "", api.ErrUnavailable // Ends with the migration, like purging above.
 	}
 	if keys, exists := user["byok"]; exists {
 		byok, valid := keys.(row)

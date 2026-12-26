@@ -67,6 +67,7 @@ def announcements_router():
     for name in (
         "database.announcements",
         "models.announcement",
+        "utils.free_history_notice",
         "utils.other",
         "utils.other.endpoints",
     ):

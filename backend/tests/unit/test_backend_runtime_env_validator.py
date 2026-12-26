@@ -289,8 +289,6 @@ def with_memory_env(payload: str) -> str:
         {"name": "BUCKET_AUDIO_DERIVED", "value": ""},
         {"name": "REDIS_DB_PORT", "value": "13151"},
         {"name": "CLIENT_SUMMARIES_AT_CAP_ENABLED", "value": "true"},
-        {"name": "DESKTOP_UPDATE_POINTERS_MODE", "value": "primary"},
-        {"name": "DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE", "value": "0.01"},
         {"name": "OMI_ENV_STAGE", "value": "dev"},
         {"name": "HOSTED_PARAKEET_API_URL", "value": "http://parakeet.omiapi.com"},
         {"name": "HOSTED_SPEAKER_EMBEDDING_API_URL", "value": "http://diarizer.omiapi.com:80"},
@@ -307,7 +305,6 @@ def with_memory_env(payload: str) -> str:
         {"name": "GOOGLE_CLIENT_SECRET", "valueFrom": {"secretKeyRef": {"name": "GOOGLE_CLIENT_SECRET", "key": "latest"}}},
         {"name": "POSTHOG_PROJECT_API_KEY", "valueFrom": {"secretKeyRef": {"name": "POSTHOG_PROJECT_API_KEY", "key": "latest"}}},
         {"name": "MEMORY_ENABLED", "value": "on"},
-        {"name": "MEMORY_V3_CURSOR_SECRET_VERSION", "value": "dev-v1"},
 '''
     return payload.replace(
         '        {"name": "GOOGLE_CLOUD_PROJECT", "value": "based-hardware"},',

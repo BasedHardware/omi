@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/startup/launch_shell.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/auth/finish_account_deletion.dart';
@@ -39,23 +40,29 @@ class _RestoreAccountState extends State<RestoreAccount> {
       _busy = true;
       _restoring = restoring;
     });
+    final page = context;
+    var uid = '';
+    // The page speaks only to the account that asked, and that one can be gone when the answer comes.
+    bool stillHere() => mounted && !accountToDeleteReplaced(uid);
     try {
+      uid = accountToDelete();
       final result = restoring
           ? await (widget.restore ?? const AccountDeletionApi().restore)()
           : await (widget.finish ?? const AccountDeletionApi().finishDeleting)();
-      if (!mounted) return;
       if (result case ApiSuccess<bool>(data: true)) {
         if (restoring) {
-          widget.onRestored();
+          if (mounted) widget.onRestored();
         } else {
-          await clearFinishedDeletion(context);
-          if (mounted) widget.onFinished();
+          // An accepted deletion is finished on the phone, also when the page is gone. It checks the context itself.
+          // ignore: use_build_context_synchronously
+          await clearFinishedDeletion(page, uid);
+          if (stillHere()) widget.onFinished();
         }
-      } else {
+      } else if (mounted && stillHere()) {
         OmiFeedback.error(context, restoring ? context.l10n.somethingWentWrong : context.l10n.deleteAccountFailed);
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && stillHere()) {
         OmiFeedback.error(context, restoring ? context.l10n.somethingWentWrong : context.l10n.deleteAccountFailed);
       }
     } finally {
@@ -201,6 +208,8 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
       switch (result) {
         case ApiSuccess<AccountDeletionStatus>(:final data):
           _answered = true;
+          // A page opened over the product would cover the answer that replaces it.
+          if (data.pendingDeletion) Navigator.of(context).popUntil((route) => route.isFirst);
           if (admits && !data.pendingDeletion) widget.onAdmitted?.call();
         case ApiFailure<AccountDeletionStatus>(:final problem):
           // Counted once drawn: a newer answer that is already here replaces it within the same frame.
@@ -251,15 +260,14 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
               onFinished: widget.onFinished,
             );
           }
+          if (snapshot.connectionState != ConnectionState.done) return LaunchWaiting(onRetry: _retry);
           return Scaffold(
             backgroundColor: OmiColors.surface0,
-            body: snapshot.connectionState != ConnectionState.done
-                ? const OmiLoadingState()
-                : OmiErrorState(
-                    key: const Key('deletion_status_retry'),
-                    message: context.l10n.somethingWentWrong,
-                    onRetry: _retry,
-                  ),
+            body: OmiErrorState(
+              key: const Key('deletion_status_retry'),
+              message: context.l10n.somethingWentWrong,
+              onRetry: _retry,
+            ),
           );
         },
       );

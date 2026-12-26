@@ -1,6 +1,7 @@
 package soniox
 
 import (
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"strconv"
@@ -24,10 +25,10 @@ type Segment struct {
 }
 
 type response struct {
-	Tokens    []token  `json:"tokens"`
-	Processed *float64 `json:"total_audio_proc_ms"`
-	Finished  bool     `json:"finished"`
-	Error     any      `json:"error_code"`
+	Tokens    []token `json:"tokens"`
+	Processed any     `json:"total_audio_proc_ms"`
+	Finished  bool    `json:"finished"`
+	Error     any     `json:"error_code"`
 }
 
 type token struct {
@@ -40,9 +41,28 @@ type token struct {
 	Speaker     any    `json:"speaker"`
 }
 
+// The receiver skips non-dictionaries even among valid final tokens.
+func (t *token) UnmarshalJSON(data []byte) error {
+	if data[0] != '{' {
+		return nil
+	}
+	type fields token
+	return jsonv2.Unmarshal(data, (*fields)(t))
+}
+
 func parse(data []byte) (response, error) {
 	var msg *response
-	if len(data) > 256<<10 || jsonv2.Unmarshal(data, &msg) != nil || msg == nil || len(msg.Tokens) > 2048 {
+	if len(data) > 256<<10 {
+		return response{}, ErrProtocol
+	}
+	if err := jsonv2.Unmarshal(data, &msg); err != nil {
+		// SafeSonioxSocket skips JSONDecodeError without flushing a partial word.
+		if !json.Valid(data) {
+			return response{}, nil
+		}
+		return response{}, ErrProtocol
+	}
+	if msg == nil || len(msg.Tokens) > 2048 {
 		return response{}, ErrProtocol
 	}
 	if msg.Error != nil && msg.Error != float64(0) && msg.Error != "" {
@@ -54,6 +74,10 @@ func parse(data []byte) (response, error) {
 		}
 	}
 	return *msg, nil
+}
+
+func pythonSpace(r rune) bool {
+	return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f)
 }
 
 func speakerLabel(value any) string {
@@ -80,7 +104,7 @@ type assembler struct {
 
 func (a *assembler) flush(ready []Segment) []Segment {
 	if a.pending != nil {
-		a.pending.Text = strings.TrimSpace(a.pending.Text)
+		a.pending.Text = strings.TrimFunc(a.pending.Text, pythonSpace)
 		ready = append(ready, *a.pending)
 		a.pending = nil
 	}
@@ -108,10 +132,10 @@ func (a *assembler) apply(msg response) [][]Segment {
 			continue
 		}
 		first, _ := utf8.DecodeRuneInString(t.Text)
-		if unicode.IsSpace(first) {
+		if pythonSpace(first) {
 			ready = a.flush(ready)
 		}
-		if strings.TrimSpace(t.Text) == "" || t.Start == nil || t.End == nil {
+		if strings.TrimFunc(t.Text, pythonSpace) == "" || t.Start == nil || t.End == nil {
 			continue
 		}
 		ready = a.add(t, ready)
@@ -128,13 +152,14 @@ func (a *assembler) apply(msg response) [][]Segment {
 
 func (a *assembler) settled(msg response) bool {
 	for _, t := range msg.Tokens {
-		if t.Final || t.Translation == "translation" || strings.TrimSpace(t.Text) == "" {
+		if t.Final || t.Translation == "translation" || strings.TrimFunc(t.Text, pythonSpace) == "" {
 			continue
 		}
 		first, _ := utf8.DecodeRuneInString(t.Text)
-		return unicode.IsSpace(first)
+		return pythonSpace(first)
 	}
-	return msg.Processed != nil && *msg.Processed/1000-a.pending.End >= 1
+	processed, ok := msg.Processed.(float64)
+	return ok && processed/1000-a.pending.End >= 1
 }
 
 func (a *assembler) add(t token, ready []Segment) []Segment {
@@ -165,7 +190,7 @@ func (a *assembler) add(t token, ready []Segment) []Segment {
 		}
 	}
 	last, _ := utf8.DecodeLastRuneInString(t.Text)
-	if unicode.IsSpace(last) {
+	if pythonSpace(last) {
 		return a.flush(ready)
 	}
 	return ready

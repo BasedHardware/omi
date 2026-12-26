@@ -131,6 +131,11 @@ func restartInventory(raw any, now float64) error {
 		return ErrSchema
 	}
 	delete(run, "retired_at")
+	if run["complete"] == false {
+		// As Python's rearmed_run: a page in work goes on, or its audio would be recognized and billed twice.
+		run["rescan_pending"] = true
+		return nil
+	}
 	maps.Copy(run, row{"next_inventory_at": now, "inventory_changed_at": now, "complete": true, "fingerprint": ""})
 	return nil
 }

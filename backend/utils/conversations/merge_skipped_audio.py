@@ -28,7 +28,7 @@ class MergeAudioOutcome(StrEnum):
     """What a merge did with stored audio that isn't in its sources' playback list, once per attempt."""
 
     UNKNOWN = 'unknown'
-    HIDDEN = 'hidden'  # Only its time is stored elsewhere. Ends as carried or stopped.
+    HIDDEN = 'hidden'  # Time alone cannot prove identity. Ends as proven, carried or stopped.
     PROVEN = 'proven'  # Another copy holds the same bytes.
     CARRIED = 'carried'
     STOPPED = 'stopped'
