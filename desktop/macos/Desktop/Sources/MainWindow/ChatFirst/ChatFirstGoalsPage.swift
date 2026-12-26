@@ -41,11 +41,9 @@ struct ChatFirstGoalsPage: View {
       Group {
         switch goalsStore.availability {
         case .unavailable:
-          GlassErrorState(
-            title: "Couldn't Load Goals",
-            retryAccessibilityIdentifier: "chat-first-goals-unavailable-refresh",
-            retry: { Task { await refreshProjectionAndDetail() } }
-          )
+          loadFailedState("Couldn't Load Goals", identifier: "chat-first-goals-unavailable-refresh") {
+            await refreshProjectionAndDetail()
+          }
         case .inactive, .loading:
           if goalsStore.activeGoals.isEmpty {
             GlassLoadingState(label: "Loading goals…")
@@ -164,18 +162,29 @@ struct ChatFirstGoalsPage: View {
     }
   }
 
-  /// One goal is missing, not the page, so it says so without a warning sign.
   @ViewBuilder
   private func missingDetailState(_ error: CanonicalGoalsStore.DetailError) -> some View {
     switch error {
     case .gone:
       GlassEmptyState(systemImage: "target", title: "This Goal Was Deleted", placement: .scrolling)
     case .failed:
-      GlassEmptyState(systemImage: "target", title: "Couldn't Load This Goal", placement: .scrolling) {
-        Button(GlassPageState.retryTitle) { Task { await loadDetailForCurrentFocus() } }
-          .buttonStyle(GlassPageState.retryStyle)
-          .accessibilityIdentifier("chat-first-goal-detail-retry")
+      loadFailedState(
+        "Couldn't Load This Goal", placement: .scrolling, identifier: "chat-first-goal-detail-retry"
+      ) {
+        await loadDetailForCurrentFocus()
       }
+    }
+  }
+
+  /// The page's own glyph, not a warning sign: a failed load is not an alarm.
+  private func loadFailedState(
+    _ title: String, placement: GlassPageStatePlacement = .page, identifier: String,
+    retry: @escaping () async -> Void
+  ) -> some View {
+    GlassEmptyState(systemImage: "target", title: title, placement: placement) {
+      Button(GlassPageState.retryTitle) { Task { await retry() } }
+        .buttonStyle(GlassPageState.retryStyle)
+        .accessibilityIdentifier(identifier)
     }
   }
 
