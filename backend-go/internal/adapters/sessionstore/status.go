@@ -101,7 +101,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	if status.Total == 0 {
 		return UploadStatus{}, session.ErrAbsent
 	}
-	status.finalize(result, speechSeconds, parked+status.waiting())
+	status.finalize(result, speechSeconds, parked, status.waiting())
 	// Only an upload whose every chunk lapsed unfunded may be sent again as new.
 	if status.Status == "failed" && expired == status.Total {
 		status.Reason = "allowance_expired"
@@ -109,7 +109,7 @@ func (s *Store) Status(ctx context.Context, a queue.Admitting, handle string) (U
 	return status, nil
 }
 
-func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64, parked int) {
+func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64, parked, aside int) {
 	if status.Processed == status.Total {
 		status.Status = "completed"
 		if status.Failed == status.Total {
@@ -132,9 +132,14 @@ func (status *UploadStatus) finalize(result *UploadResult, speechSeconds float64
 		status.Status = "processing"
 	}
 	// A mixed upload keeps polling normally while any other work can progress.
-	if parked > 0 && parked+status.Processed == status.Total {
+	if held := parked + aside; held > 0 && held+status.Processed == status.Total {
 		status.Reason = "allowance_held"
 		status.PollAfter = 300000
+		// No plan or minutes release a repeat. This is the answer that makes the phone keep its copy
+		// without showing the recording as waiting for them.
+		if parked == 0 {
+			status.Status, status.Reason = "processing", "batch_unit_held"
+		}
 	}
 }
 

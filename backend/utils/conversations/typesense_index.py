@@ -50,6 +50,7 @@ from typing import Any, Callable, Dict, Optional, cast
 
 from prometheus_client import Counter, Gauge
 
+from models.conversation_enums import CategoryEnum
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 logger = logging.getLogger(__name__)
@@ -300,9 +301,13 @@ def build_conversation_index_document(uid: str, conversation_data: Dict[str, Any
     finished_at = _epoch_seconds(conversation_data.get("finished_at"))
     if finished_at is not None:
         document["finished_at"] = finished_at
-    structured = conversation_data.get("structured")
-    if isinstance(structured, dict) and structured:
-        document["structured"] = _json_safe(structured)
+    stored = conversation_data.get("structured")
+    structured = _json_safe(stored) if isinstance(stored, dict) else {}
+    category = structured.get("category")
+    if not isinstance(category, str) or not category.strip():
+        # The collection requires a category and refuses the whole document without one.
+        structured["category"] = CategoryEnum.other.value
+    document["structured"] = structured
     geolocation = _geolocation_point(conversation_data.get("geolocation"))
     if geolocation is not None:
         document["geolocation"] = geolocation
@@ -502,6 +507,26 @@ def sync_conversation_index_after_write(
         _record_index_fallback(exc)
         logger.warning("conversation Typesense sync failed uid=%s conversation_id=%s: %s", uid, conversation_id, exc)
         return False
+
+
+def user_has_indexed_conversations(uid: str) -> bool:
+    """Whether the index still answers for this owner. Raises when it cannot be asked."""
+    if not typesense_configured():
+        raise RuntimeError("Typesense env is not configured; the conversation index cannot be read")
+    result = _payload_or_empty(
+        _typesense_client()
+        .collections[CONVERSATION_TYPESENSE_COLLECTION]
+        .documents.search(
+            {
+                "q": "*",
+                "query_by": "userId",
+                "filter_by": f"userId:={_typesense_filter_literal(uid)}",
+                "include_fields": "id",
+                "per_page": 1,
+            }
+        )
+    )
+    return int(result["found"]) > 0
 
 
 def purge_user_conversation_index(uid: str, *, raise_on_failure: bool = False) -> int:

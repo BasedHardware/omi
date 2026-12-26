@@ -7,6 +7,7 @@ from typing import Any, List, Optional
 
 from pydantic import ValidationError
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 
@@ -84,6 +85,11 @@ def read_developer_memories(
             )
         except ListReadBudgetExhausted as exc:
             budget.mark_exhausted(exc.reason)
+            break
+        except ConversationMarkersUnavailable:
+            if len(matched) <= offset:
+                raise
+            budget.mark_partial()
             break
         if not batch:
             source_exhausted = True

@@ -193,6 +193,10 @@ the old full-page behavior. Privacy blocking, partial-page waits and
 `RECORD_DRAIN_PRIVACY_DEFER_SECONDS` (default 900) remain independent.
 See [drain pacing](changes/2026-11-14-record-drain-pacing.md).
 
+Within a pass, rows a seal woke (`available_at` 0) are claimed before the
+backlog, for at most half the page. `RECORD_DRAIN_WOKEN_FIRST=off` restores one
+shuffled page. See [woken first](changes/2026-12-24-record-drain-woken-first.md).
+
 [Inventory overflow](changes/2026-12-18-inventory-overflow.md) retries after
 60s, 5m at 10m, daily past 1h. `RECORD_DRAIN_INVENTORY_BACKOFF=off` restores
 60s; rows already deferred stay 24h unless `available_at` resets. Compare [admission retries](changes/2026-12-11-audio-discovery-admission.md)
@@ -381,6 +385,10 @@ removes the staged upload files.
 - **Match rule.** A packet matches only by identity: equal (SHA-256, duration, size) to the live packet at a unique position placed by an
   anchor of four distinct consecutive digests or by one diagonal step from a placed neighbour, with placements strictly increasing and
   time-contiguous, and no live packet claimed twice.
+- **Near packs first.** The manifests of packs captured within 10 s of the uploaded files are read first. If every packet of every file is
+  there, no more than 10 s from its own time, the answer is `matched` (`near=True` in the log) and the rest of the record is not read. A gap,
+  a phone clock further off, the same bytes twice in the packs read, or a pack without capture times leads to the full read below, with the same
+  limits: if it does not finish, the phone keeps its file.
 - **Admitted audio only.** A live packet counts only inside the record jobs' admitted source slices, so audio dropped by overlap trimming
   never matches. `enforce` strictly requires the intake's `wal_duplicate_source_v1` attestation for the current record revision and units.
   `shadow` alone may derive slices from committed jobs' authenticated `OMIRECORD1` manifests.
@@ -420,7 +428,11 @@ switch (2026-11-17-drop-hold-regate.md).
 
 `listen_batch_producer` is server-owned metadata: version, producer token, origin, session binding, phase, lease expiry, hard boundary,
 drain proof, and optional fixed deadline. It contains no audio/transcript. Claim, renewal, drain release, quiet expiry and normal
-finalization conflict on the same parent document. Only the current token may publish audio bounds, close the archive, or release its lease.
+finalization conflict on the same parent document. Only the current token may close the archive or release its lease. A window that
+another socket of the same recording has already stored (a replaced connection, or a phone's native background socket) is accepted and
+receipted while the recording is open and not deleted. It moves the audio bounds only over a pause of at most 120 s with no other
+recording of the device and nothing deleted in between
+([2026-12-25-late-window-from-another-socket.md](changes/2026-12-25-late-window-from-another-socket.md)).
 A new socket never clears `server_batch_audio_closed`, a batch job ID, revision, generation or terminal status. Archive capture-session IDs
 keep each socket's packs immutable; custody ACKs still require their committed receipts.
 

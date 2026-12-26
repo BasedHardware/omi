@@ -43,6 +43,7 @@ from utils.sync.repeat_work_metrics import (
 
 import database._client as db_client_module
 from database import redis_db
+from database.conversation_markers import deleted_ids
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
@@ -181,6 +182,7 @@ from utils.conversations.owner_attribution import (
     quote_source_attribution,
     explicitly_self_referential,
 )
+from utils.conversations.owner_subject_metrics import observe_owner_subject
 from utils.conversations.processing_speakers import resolve_speakers_for_processing
 from utils.observability.owner_identity_retry import identity_pass
 from utils.memory import memory_service as _memory_service_module
@@ -1589,6 +1591,8 @@ def _l1_candidate_subject(
         owner_about = about_norm in {'user', 'the user', 'primary user'} or bool(
             user_alias and about_norm == user_alias
         )
+        if owner_about or subject[1] == SubjectAttribution.user:
+            observe_owner_subject(subject[1], evidence_quotes, segments)
         if owner_about and not explicitly_self_referential(evidence_quotes, segments):
             # A speaker can report somebody else's fact. An ungrounded model
             # subject must not be silently replaced with the quote's author.
@@ -3353,6 +3357,8 @@ def _process_conversation_steps(
     payload = _normal_persist_payload(conversation, clear_terminal_marker=clear_stale_terminal_marker)
     if explicit:
         payload['v3_quiet_repair'] = False
+        # The person asked for the tasks of an old conversation. Their webhooks and apps must not get it as a new one.
+        payload['v3_created_withheld'] = True
     if settle_manual_deferral:
         payload['deferred'] = False
     if user_kept and not conversation.discarded:
@@ -3759,4 +3765,7 @@ def retrieve_in_progress_conversation(uid: str) -> Optional[Dict[str, Any]]:
 
     if not existing:
         existing = conversations_db.get_in_progress_conversation(uid)
+    # A delete writes its marker before the row says so. Speech added there would go with it.
+    if existing and deleted_ids(uid, (existing['id'],)):
+        return None
     return existing
