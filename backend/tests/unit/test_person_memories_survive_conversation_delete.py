@@ -341,6 +341,9 @@ def test_graph_record_follows_the_kept_memory(adapter, db):
 
 
 def test_repeating_an_interrupted_deletion_finishes_it(adapter, db, monkeypatch):
+    from utils.metrics import MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL as kept
+
+    before = kept._value.get()
     edited = _edited(adapter, db)
     untouched = _extracted(adapter, db, "User likes tea", evidence_id="ev_untouched")
     real = adapter.replace_conversation_source_firestore
@@ -356,6 +359,7 @@ def test_repeating_an_interrupted_deletion_finishes_it(adapter, db, monkeypatch)
     monkeypatch.setattr(adapter, "replace_conversation_source_firestore", real)
     assert _delete(adapter, db)["retracted_memory_ids"] == [untouched]
     assert db.docs[_path(edited)]["item_revision"] == 3  # extracted, edited, detached once
+    assert kept._value.get() == before + 1
 
 
 def test_deletion_waits_while_the_account_moves_between_writers(adapter, db):

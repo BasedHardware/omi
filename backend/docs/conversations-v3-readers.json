@@ -123,6 +123,10 @@
     "policy": "storage",
     "reason": "Reads only the fields that place a recording in time and custody for one owner-scoped conversation, by id, to count whether the live lane stored the held minutes; a deletion marker reads as gone and nothing is written."
   },
+  "backend/database/conversation_batch_purge_jobs.py:collection": {
+    "policy": "storage",
+    "reason": "The erasure worker checks whether the owner's conversation still exists before clearing a released hold's deferral."
+  },
   "backend/database/conversation_tombstones.py:collection": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."

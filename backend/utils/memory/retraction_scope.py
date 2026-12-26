@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any, Optional, Set, Tuple
 
 from config.memory_rollout import MemoryRolloutMode, rollout_mode_env_value
+from database import memory_source_index
 from models.product_memory import MemoryItemStatus
 from utils.memory.memory_service import MemoryService
 from utils.memory.product_memory_read_service import fetch_authoritative_product_memory_items_for_source
@@ -60,12 +61,13 @@ def source_retraction_is_a_noop(
     memory_service: MemoryService,
     db_client: Any,
     historical_source_ids: Optional[Set[str]] = None,
+    cascade_sources: frozenset[str] = frozenset(),
 ) -> bool:
     """Whether retracting this source would tombstone nothing at all.
 
     Covers everything ``MemoryService.retract_conversation_memories`` touches,
-    not just the canonical cohort: it also tombstones historical live records
-    whose ``conversation_id`` or evidence names the source. A source with
+    including inactive history on an explicit owner deletion. The merge-only
+    snapshot contains live rows alone. A source with
     historical rows but no canonical items still has evidence that would be left
     dangling, so it is not a no-op.
 
@@ -81,17 +83,11 @@ def source_retraction_is_a_noop(
     if any(item.status != MemoryItemStatus.tombstoned for item in canonical_items):
         return False
 
-    if historical_source_ids is not None:
+    if historical_source_ids is not None and not cascade_sources:
         return conversation_id not in historical_source_ids
 
-    for record in memory_service.history.iter_all_live(uid):
-        memory = record.memory
-        if memory.conversation_id == conversation_id:
-            return False
-        if any(
-            evidence.source_type == "conversation" and evidence.source_id == conversation_id
-            for evidence in memory.evidence
-        ):
+    for record in memory_service.history.iter_all_live(uid, include_inactive=bool(cascade_sources)):
+        if memory_source_index.in_retraction(record, conversation_id, cascade_sources):
             return False
     return True
 
@@ -125,6 +121,7 @@ def retraction_can_be_skipped(
     memory_service: MemoryService,
     db_client: Any,
     historical_source_ids: Optional[Set[str]] = None,
+    cascade_sources: frozenset[str] = frozenset(),
 ) -> bool:
     """Skip retraction only while the fence is closed and there is nothing to retract.
 
@@ -159,6 +156,7 @@ def retraction_can_be_skipped(
         memory_service=memory_service,
         db_client=db_client,
         historical_source_ids=historical_source_ids,
+        cascade_sources=cascade_sources,
     )
     if not is_noop or not canonical_intake_is_fenced():
         return False

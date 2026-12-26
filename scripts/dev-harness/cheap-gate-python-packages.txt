@@ -1,9 +1,12 @@
-# Cheap-gate Python packages for a lane worktree.
+# Cheap-gate Python packages for a lane worktree and YAML-only guard wrappers.
 #
 # Pins match backend/pylock.macos.toml. This is NOT a full lock: `uv pip sync`
 # of pylock.macos.toml pulls llvmlite/scipy/av/pyarrow and stalled ~20 minutes
 # in a Spine A worktree. Install only these so pre-push cheap gates and
-# `dev_harness.cli` (python-dotenv) can import. Backend unit tests still need
-# `make lane-backend` (wheels) or `make setup-backend` (locked pylock sync).
+# `dev_harness.cli` (python-dotenv) can import. The YAML-only guard wrappers
+# also install just this list via `sync-python-deps.sh --cheap-gate`, so they
+# never fetch the Linux-only PyOgg git dependency from GitHub. Backend unit
+# tests still need `make lane-backend` (wheels) or `make setup-backend` (locked
+# pylock sync).
 python-dotenv==1.2.2
 PyYAML==6.0.1
