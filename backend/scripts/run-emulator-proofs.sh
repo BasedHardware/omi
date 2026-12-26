@@ -229,6 +229,8 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_card_delete_atomic_firestore.py \
       tests/integration/test_conversations_v3_sync_custody_firestore.py::test_a_recording_that_shows_a_deletion_keeps_its_claims \
       tests/integration/test_conversations_v3_sync_custody_firestore.py::test_an_upload_does_not_absorb_a_recording_that_shows_a_deletion
+  run_proof "summary save (the recordings behind the card, in its transaction)" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_summary_open_delete_race_firestore.py
   run_proof "record retry write (concurrent deletion and privacy fences)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_retry_write_firestore.py
   run_proof "chat file text (chat clear, chat delete, account erasure, legal hold)" \

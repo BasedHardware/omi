@@ -211,7 +211,10 @@ def admit_native_summary(uid, cid, token, revision, *, firestore_client=None):
     return result
 
 
-def store_summary(uid, cid, token, revision, structured, covers, *, live_input=None, firestore_client=None):
+def store_summary(
+    uid, cid, token, revision, structured, covers, *, live_input=None, verify=None, firestore_client=None
+):
+    """``verify(client, transaction)`` raises if the text these notes were made from may no longer be used."""
     client = firestore_client or store.get_firestore_client()
     ref, held = store.user_conversations(client, uid).document(cid), leases.lease_ref(client, uid, 'summary-' + cid)
     live_cache = None
@@ -259,6 +262,8 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             or lease['until'] <= datetime.now(timezone.utc)
         ):
             raise Conflict('summary_source_changed')
+        if verify is not None:
+            verify(client, tx)
         if live_input is not None:
             if not policy.live_summary_target(current) or (
                 snapshot.update_time != revision

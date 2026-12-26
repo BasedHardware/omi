@@ -4408,7 +4408,12 @@ async def conversation_summary_stream(
     first_open_gating = v3_summary_first_open_gating_enabled()
     promote_llm = detail_intent == '1' and (gated or first_open_gating or background_outline_flex_enabled())
     allow_generation = detail_intent == '1' if gated else not first_open_gating or detail_intent != '0'
-    if allow_generation and v3_policy.needs_open_reconcile(conversation, promote_llm=promote_llm):
+    reconciles = v3_policy.needs_open_reconcile(conversation, promote_llm=promote_llm)
+    if allow_generation and reconciles:
+        # The outline is written from the same lines as the notes.
+        card = await run_blocking(db_executor, read_card, uid, conversation['id'], conversation)
+        allow_generation = media_disclosure.keeps_notes(card, conversation)
+    if allow_generation and reconciles:
         retry_outline = promote_llm and not first_open_gating and v3_policy.outline_recovery_target(conversation)
         reconcile_pending = True
         try:

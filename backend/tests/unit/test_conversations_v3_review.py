@@ -167,6 +167,7 @@ async def test_detail_open_recovers_terminal_flex_outline_with_summary_gating_of
         'updated_at': end,
     }
     monkeypatch.setattr(media_disclosure, '_load_page', lambda client, user, ids, budget: {'r': (claimed, False)})
+    monkeypatch.setattr(media_disclosure, '_load', lambda *_a, **_kw: {'r': (claimed, False)})
     prepare = AsyncMock(return_value=None)
     monkeypatch.setattr(conversation_routes.v3_summary, 'prepare', prepare)
     create_task = Mock(return_value=True)

@@ -1536,9 +1536,9 @@ async def test_summary_holder_stores_before_releasing_lease_and_detail_sees_resu
     )
     original = writers.store_summary
 
-    def persist(*args):
+    def persist(*args, **kwargs):
         assert leases.acquire('synthetic', 'summary-c', firestore_client=strict) is None
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(writers, 'store_summary', persist)
     token = await summary.prepare('synthetic', row)
