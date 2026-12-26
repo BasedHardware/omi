@@ -7,6 +7,7 @@ import math
 import os
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from urllib.parse import urlsplit
 from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, STTServingSurface, parakeet_supports_language
 from config.live_stt_replay import ReplayLimits, parse_replay_limits
@@ -83,6 +84,7 @@ def registry() -> tuple[Target, ...]:
     return policy.targets if policy is not None else parse_registry(routing_targets_json())
 
 
+@lru_cache(maxsize=32)
 def parse_registry(raw: str) -> tuple[Target, ...]:
     raw = raw.strip()
     targets: tuple[Target, ...] = DEFAULT_TARGETS

@@ -117,9 +117,11 @@ def conv():
         "utils.conversations.calendar_utils": AutoMockModule("utils.conversations.calendar_utils"),
         "utils.conversations.location": AutoMockModule("utils.conversations.location"),
         "utils.conversations.analytics": AutoMockModule("utils.conversations.analytics"),
+        "utils.conversations.v3.service": AutoMockModule("utils.conversations.v3.service"),
         "utils.llm.conversation_processing": AutoMockModule("utils.llm.conversation_processing"),
         "utils.speaker_identification": AutoMockModule("utils.speaker_identification"),
         "utils.app_integrations": AutoMockModule("utils.app_integrations"),
+        "utils.review_projection": AutoMockModule("utils.review_projection"),
         "utils.retrieval.tools.calendar_tools": AutoMockModule("utils.retrieval.tools.calendar_tools"),
         "utils.retrieval.tools.google_utils": AutoMockModule("utils.retrieval.tools.google_utils"),
         "utils.memory": memory_pkg,
@@ -128,6 +130,7 @@ def conv():
         "utils.memory.canonical_activation": canonical_activation_stub,
         "utils.memory.retraction_scope": retraction_scope_stub,
         "utils.memory.canonical_memory_adapter": canonical_adapter_stub,
+        "utils.memory.short_term_lifecycle": AutoMockModule("utils.memory.short_term_lifecycle"),
         "utils.request_validation": request_validation_stub,
     }
 
@@ -136,6 +139,7 @@ def conv():
             "routers.conversations",
             os.path.join(str(_BACKEND), "routers", "conversations.py"),
         )
+        module.deleted_ids = lambda uid, ids: set()
         yield module
 
 

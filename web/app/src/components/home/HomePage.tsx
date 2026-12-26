@@ -17,6 +17,7 @@ import { GoalCard } from './GoalCard';
 import { GoalComposer } from './GoalComposer';
 import { GoalDetailSheet } from './GoalDetailSheet';
 import { HomeTaskList } from './HomeTaskList';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import type { MessageFile } from '@/types/conversation';
 
@@ -63,6 +64,7 @@ export function HomePage() {
     items: tasks,
     loading: tasksLoading,
     error: tasksError,
+    refresh: refreshTasks,
     completeError: completeTaskError,
     complete: completeTask,
   } = useHomeTasks();
@@ -70,6 +72,8 @@ export function HomePage() {
     goals,
     loading: goalsLoading,
     error: goalsError,
+    loadFailed: goalsLoadFailed,
+    refresh: refreshGoals,
     addGoal,
     editGoal,
     setProgress,
@@ -237,6 +241,7 @@ export function HomePage() {
                     items={tasks}
                     loading={tasksLoading}
                     error={tasksError}
+                    onRetry={refreshTasks}
                     onComplete={completeTask}
                   />
                   {completeTaskError && (
@@ -280,6 +285,13 @@ export function HomePage() {
                     </button>
                   </header>
 
+                  {goalsLoadFailed && !(goalsLoading && goals.length === 0) && (
+                    <LoadError
+                      what="your goals"
+                      onRetry={refreshGoals}
+                      className="mt-4"
+                    />
+                  )}
                   {goalsLoading && goals.length === 0 ? (
                     <div className="mt-4 space-y-3">
                       {[0, 1].map((key) => (
@@ -290,16 +302,18 @@ export function HomePage() {
                       ))}
                     </div>
                   ) : goals.length === 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setComposerOpen(true)}
-                      className="mt-4 w-full rounded-card border border-dashed border-stroke bg-bg-raised/40 px-6 py-8 text-center transition-colors hover:bg-bg-raised/70"
-                    >
-                      <Target className="mx-auto h-6 w-6 text-text-quaternary" />
-                      <p className="mt-2 text-sm text-text-quaternary">
-                        Set a goal and Omi will track progress against it.
-                      </p>
-                    </button>
+                    goalsLoadFailed ? null : (
+                      <button
+                        type="button"
+                        onClick={() => setComposerOpen(true)}
+                        className="mt-4 w-full rounded-card border border-dashed border-stroke bg-bg-raised/40 px-6 py-8 text-center transition-colors hover:bg-bg-raised/70"
+                      >
+                        <Target className="mx-auto h-6 w-6 text-text-quaternary" />
+                        <p className="mt-2 text-sm text-text-quaternary">
+                          Set a goal and Omi will track progress against it.
+                        </p>
+                      </button>
+                    )
                   ) : (
                     <ul className="mt-4 grid gap-3">
                       {goals.map((goal) => (
@@ -314,7 +328,9 @@ export function HomePage() {
                       ))}
                     </ul>
                   )}
-                  {goalsError && <p className="mt-3 text-sm text-error">{goalsError}</p>}
+                  {goalsError && !goalsLoadFailed && (
+                    <p className="mt-3 text-sm text-error">{goalsError}</p>
+                  )}
                 </section>
               </motion.section>
               {(exchangeStart !== null || isStreaming) && (

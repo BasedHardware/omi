@@ -15,8 +15,10 @@ from starlette.websockets import WebSocketState
 from database import conversation_finalization_jobs as jobs
 from database import recording_sessions
 from database import conversation_quiet_checks as checks
+from database.go_conversation_purge import GO_SESSION_BINDING
 from routers import conversation_finalization as worker
 from services import conversation_finalization as service
+from services import conversation_selfheal as selfheal
 from routers.listen.contracts import ListenRequest
 from routers.listen.runtime import ListenSessionRuntime
 from utils.conversations import demand_processing, lifecycle, quiet_finalization as quiet
@@ -25,6 +27,9 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 NOW = datetime(2026, 10, 22, tzinfo=timezone.utc)
 ROW = ('users', 'synthetic', 'conversations', 'old')
 SESSION = ('users', 'synthetic', 'recording_sessions', 'recording-old')
+# Go binds an upload before its first words land, and writes null when it held none.
+GO_BOUND = {GO_SESSION_BINDING: 'bss_upload'}
+GO_LET_GO = {GO_SESSION_BINDING: None}
 
 
 @pytest.fixture
@@ -73,6 +78,8 @@ def store(monkeypatch):
             recovery_cutoff=kwargs['recovery_cutoff'],
             account_deletion_ref=db.collection('account_deletions').document(uid),
             require_expired_recording_lease=kwargs.get('require_expired_recording_lease', False),
+            allow_pilot_clock_fallback=kwargs.get('allow_pilot_clock_fallback', False),
+            selfheal_pilot_id=kwargs.get('selfheal_pilot_id'),
             recording_sessions_collection=db.collection('users').document(uid).collection('recording_sessions'),
         )
 
@@ -547,6 +554,51 @@ def test_quiet_deadline_and_recovery_admission_share_speech_clock_in_serve(store
     assert jobs.recovery_admission_refusal('synthetic', row, NOW - timedelta(seconds=120)) is None
 
 
+def test_pilot_fallback_clock_is_flagged_and_attributed_in_durable_job(store, monkeypatch):
+    from config.selfheal_pilot import PILOT_ID
+
+    row = store.rows[ROW]
+    row.pop('finished_at')
+    row['updated_at'] = NOW - timedelta(minutes=10)
+    store.rows[SESSION]['lease_expires_at'] = NOW - timedelta(seconds=1)
+    monkeypatch.setenv('SELFHEAL_PILOT_ENABLED', 'false')
+    assert jobs.recovery_admission_refusal('synthetic', row, NOW - timedelta(minutes=2)) == 'no_finished_at'
+
+    monkeypatch.setenv('SELFHEAL_PILOT_ENABLED', 'true')
+    monkeypatch.setattr(lifecycle, '_record_ledger_end', lambda *args, **kwargs: None)
+    result = lifecycle.request_finalization(
+        'synthetic',
+        'old',
+        has_byok_keys=False,
+        trigger=quiet.ProcessingTrigger.SERVER_RECOVERY,
+        require_cloud_tasks=True,
+        recovery_cutoff=NOW - timedelta(minutes=2),
+        allow_pilot_clock_fallback=True,
+        selfheal_pilot_id=PILOT_ID,
+        firestore_client=store,
+    )
+
+    assert result['status'] == 'queued'
+    assert result['selfheal_pilot_id'] == PILOT_ID
+    assert store.rows[('conversation_finalization_jobs', result['job_id'])]['selfheal_pilot_id'] == PILOT_ID
+
+    # Replay after the admission transaction committed but the manifest was not confirmed.
+    recovered = lifecycle.request_finalization(
+        'synthetic',
+        'old',
+        has_byok_keys=False,
+        trigger=quiet.ProcessingTrigger.SERVER_RECOVERY,
+        require_cloud_tasks=True,
+        recovery_cutoff=NOW - timedelta(minutes=2),
+        allow_pilot_clock_fallback=True,
+        selfheal_pilot_id=PILOT_ID,
+        firestore_client=store,
+    )
+    assert recovered['job_id'] == result['job_id']
+    assert recovered['selfheal_pilot_id'] == PILOT_ID
+    assert not recovered['created']
+
+
 from google.api_core.exceptions import InvalidArgument as FirestoreInvalidArgument
 
 
@@ -917,6 +969,7 @@ def test_quiet_empty_switch_is_dark_and_fail_closed(monkeypatch):
 @pytest.mark.parametrize(
     'change',
     [
+        {jobs.RETAINED_AT: NOW},
         {'record_upload_sessions': {'racing': True}},
         {'record_upload_failed': True},
         {'server_batch_audio_received': True},
@@ -1060,3 +1113,334 @@ def test_foreign_conversation_retires_python_quiet_check(store, monkeypatch):
     assert _job(store)['dispatch_generation'] == 1
     assert _job(store)['reconcile_after_at'] == firestore.DELETE_FIELD
     assert store.rows[ROW] == before
+
+
+def _closed_v3_capture(row, *, audio):
+    row.update(
+        recording=True,
+        terminal_no_derived_effects=True,
+        record_lane_owner='batch_live_v1',
+        server_batch_only=True,
+        record_audio_closed=True,
+        private_cloud_sync_enabled=True,
+        has_content=audio,
+        transcript_segments=[],
+        server_batch_audio_received=audio,
+    )
+    if audio:
+        row.update(server_batch_audio_start=1_790_000_000.0, server_batch_audio_end=1_790_000_019.2)
+
+
+def test_closed_v3_audio_recovers_without_a_listen_close_marker(store, monkeypatch):
+    _closed_v3_capture(store.rows[ROW], audio=True)
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    job_id = checks.quiet_check_id('synthetic', 'old')
+    _advance(monkeypatch, 121)
+    assert quiet.run(job_id, 1, firestore_client=store) == 'deferred'
+    assert 'finalization_job_id' not in store.rows[ROW]
+    _advance(monkeypatch, 301)
+    assert quiet.run(job_id, 2, firestore_client=store) == 'queued'
+    row = store.rows[ROW]
+    assert row['status'] == 'processing'
+    assert row['server_batch_audio_closed'] is True
+    assert row['terminal_no_derived_effects'] is True
+    assert quiet.run(job_id, 2, firestore_client=store) == 'stale'
+
+
+@pytest.mark.parametrize('lease', ['missing', 'invalid'])
+def test_closed_empty_unknown_lease_parks_across_selfheal_and_history_expiry(store, monkeypatch, lease):
+    _closed_v3_capture(store.rows[ROW], audio=False)
+    monkeypatch.setenv('QUIET_EMPTY_EXIT_ENABLED', 'false')
+    monkeypatch.setattr(selfheal, 'account_deletion_blocks_user_work', lambda uid: False)
+    proof = MagicMock(return_value=True)
+    monkeypatch.setattr(quiet, '_empty_storage_proof', proof)
+    session = store.rows.pop(SESSION)
+    if lease == 'invalid':
+        store.rows[SESSION] = {**session, 'lease_expires_at': 'bad'}
+    _advance(monkeypatch, 301)
+    jid = checks.quiet_check_id('synthetic', 'old')
+
+    def sweep():
+        counters = {'errors': 0}
+        selfheal._act_on_eligible(
+            [{'uid': 'synthetic', 'conversation_id': 'old', 'data': store.rows[ROW], 'closed_batch_empty': True}],
+            [],
+            mode='heal',
+            dry_run=False,
+            uid_allowlist=None,
+            stale_cutoff=checks._now(),
+            request_finalization_fn=MagicMock(),
+            firestore_client=store,
+            counters=counters,
+            now=checks._now(),
+        )
+        assert counters['errors'] == 0
+
+    sweep()
+    assert quiet.run(jid, 1, firestore_client=store) == 'done'
+    assert _job(store)['status'] == 'quiet_done'
+    assert _job(store)['last_failure_code'] == 'operator_review'
+    assert _job(store)['reconcile_after_at'] is firestore.DELETE_FIELD
+    assert store.rows[ROW]['closed_batch_lease_review_at'] == checks._now()
+    sweep()
+    assert _job(store)['dispatch_generation'] == 1
+    del store.rows[jobs.FINALIZATION_JOBS_COLLECTION, jid]
+    sweep()
+    assert (jobs.FINALIZATION_JOBS_COLLECTION, jid) not in store.rows
+    quiet.enqueue_listen_finalization_job.assert_called_once()
+    proof.assert_not_called()
+    store.rows[SESSION] = session
+    sweep()
+    assert _job(store)['status'] == 'waiting_quiet'
+    assert store.rows[ROW]['closed_batch_lease_review_at'] is firestore.DELETE_FIELD
+
+
+def test_closed_v3_empty_waits_for_storage_proof_then_deletes(store, monkeypatch):
+    _closed_v3_capture(store.rows[ROW], audio=False)
+    monkeypatch.setenv('QUIET_EMPTY_EXIT_ENABLED', 'false')
+    monkeypatch.setattr(lifecycle.conversations_db, 'delete_conversation_photos', MagicMock())
+    monkeypatch.setattr(lifecycle, '_log_retained_empty_recording_audio', MagicMock())
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(side_effect=[False, True, True]))
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    job_id = checks.quiet_check_id('synthetic', 'old')
+    _advance(monkeypatch, 121)
+    assert quiet.run(job_id, 1, firestore_client=store) == 'deferred'
+    quiet._empty_storage_proof.assert_not_called()
+    _advance(monkeypatch, 301)
+    monkeypatch.setattr(recording_sessions, '_now', checks._now)
+    assert quiet.run(job_id, 2, firestore_client=store) == 'deferred'
+    assert ROW in store.rows
+    _advance(monkeypatch, 362)
+    monkeypatch.setattr(recording_sessions, '_now', checks._now)
+    assert quiet.run(job_id, 3, firestore_client=store) == 'empty_deleted'
+    assert ROW not in store.rows
+
+
+@pytest.mark.parametrize('audio', [True, False])
+def test_retention_retires_previously_queued_check_without_work(store, monkeypatch, audio):
+    row = store.rows[ROW]
+    _closed_v3_capture(row, audio=audio)
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    _advance(monkeypatch, 301)
+    row[jobs.RETAINED_AT] = NOW
+    before = dict(row)
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(side_effect=AssertionError))
+    quiet.enqueue_listen_finalization_job.reset_mock()
+    job_id = checks.quiet_check_id('synthetic', 'old')
+    assert not jobs.closed_batch_recovery(row)
+    assert jobs.recovery_admission_refusal('synthetic', row, checks._now()) == 'retained_without_transcription'
+    assert quiet.run(job_id, 1, firestore_client=store) == 'done'
+    assert checks.arm_quiet_check('synthetic', 'old', 120, firestore_client=store) is None
+    assert quiet.run(job_id, 1, firestore_client=store) == 'stale'
+    assert store.rows[ROW] == before
+    quiet.enqueue_listen_finalization_job.assert_not_called()
+    lifecycle.enqueue_listen_finalization_job.assert_not_called()
+
+
+@pytest.mark.parametrize('audio', [True, False])
+def test_retention_after_quiet_evaluation_fences_final_transaction(store, monkeypatch, audio):
+    row = store.rows[ROW]
+    _closed_v3_capture(row, audio=audio)
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    _advance(monkeypatch, 301)
+    monkeypatch.setattr(recording_sessions, '_now', checks._now)
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(return_value=True))
+    before = dict(row)
+    monkeypatch.setattr(quiet, '_dispatch', lambda check: store.rows[ROW].update({jobs.RETAINED_AT: NOW}))
+    result = quiet.run(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store)
+    assert result == ('refused_retained_without_transcription' if audio else 'deferred')
+    assert store.rows[ROW] == {**before, jobs.RETAINED_AT: NOW}
+    lifecycle.enqueue_listen_finalization_job.assert_not_called()
+
+
+@pytest.mark.parametrize('exit_enabled', ['true', 'false'])
+@pytest.mark.parametrize('outcome', ['speech', 'silence'])
+def test_the_quiet_check_stays_armed_until_go_settles(store, monkeypatch, exit_enabled, outcome):
+    monkeypatch.setattr(lifecycle.conversations_db, 'delete_conversation_photos', MagicMock())
+    monkeypatch.setenv('QUIET_EMPTY_EXIT_ENABLED', exit_enabled)
+    monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
+    row = store.rows[ROW]
+    row.update(has_content=False, transcript_segments=[], **GO_BOUND)
+    job_id = checks.quiet_check_id('synthetic', 'old')
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+
+    def run_at(seconds):
+        _advance(monkeypatch, seconds)
+        monkeypatch.setattr(recording_sessions, '_now', checks._now)
+        generation = _job(store)['dispatch_generation']
+        return quiet.run(job_id, generation, firestore_client=store)
+
+    assert run_at(301) == 'deferred'
+    assert ROW in store.rows
+    assert _job(store)['status'] == 'waiting_quiet'
+
+    if outcome == 'speech':
+        row.update(has_content=True, transcript_segments=[{'text': 'recovered words'}], sync_content_revision=1)
+    else:
+        row.update(GO_LET_GO)
+    assert run_at(362) == ('queued' if outcome == 'speech' else 'empty_deleted')
+    if outcome == 'speech':
+        assert row['status'] == 'processing'
+    else:
+        assert ROW not in store.rows
+
+
+def test_a_sealed_v3_row_waits_for_go_then_is_deleted_when_silent(store, monkeypatch):
+    monkeypatch.setattr(lifecycle.conversations_db, 'delete_conversation_photos', MagicMock())
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(return_value=True))
+    row = store.rows[ROW]
+    _closed_v3_capture(row, audio=False)
+    row.update(GO_BOUND)
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    job_id = checks.quiet_check_id('synthetic', 'old')
+    results = []
+    for seconds in (301, 362, 423):
+        _advance(monkeypatch, seconds)
+        monkeypatch.setattr(recording_sessions, '_now', checks._now)
+        results.append(quiet.run(job_id, len(results) + 1, firestore_client=store))
+        if len(results) == 2:
+            row.update(GO_LET_GO)
+    assert results == ['deferred', 'deferred', 'empty_deleted']
+    assert ROW not in store.rows
+
+
+def test_the_quiet_check_still_hands_other_refusals_to_repair(store, monkeypatch):
+    monkeypatch.setenv('QUIET_EMPTY_EXIT_ENABLED', 'true')
+    monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
+    store.rows[ROW].update(has_content=False, transcript_segments=[])
+    monkeypatch.setattr(lifecycle, 'delete_empty_recording_conversation', MagicMock(return_value=False))
+    quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    _advance(monkeypatch, 301)
+    assert quiet.run(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store) == 'deferred'
+    assert _job(store)['last_failure_code'] == 'record_orphan_repair'
+
+
+def test_mobile_preview_delay_is_renewed_on_reconnect_but_does_not_delay_words(store, monkeypatch):
+    store.rows[ROW].update(has_content=False, transcript_segments=[])
+    assert quiet.arm('synthetic', 'old', 120, mobile_preview=True, firestore_client=store)
+    assert checks.quiet_deadline(store.rows[ROW], 120) == NOW + timedelta(hours=1)
+    monkeypatch.setattr(checks, '_now', lambda: NOW + timedelta(minutes=20))
+    assert quiet.arm('synthetic', 'old', 120, mobile_preview=True, firestore_client=store)
+    assert checks.quiet_deadline(store.rows[ROW], 120) == NOW + timedelta(minutes=80)
+    store.rows[ROW]['has_content'] = True
+    assert checks.quiet_deadline(store.rows[ROW], 120) == NOW + timedelta(seconds=120)
+
+
+@pytest.mark.parametrize(
+    'case', ['accepted', 'no_target', 'stale_target', 'deleted', 'account_deleted', 'discarded', 'missing']
+)
+def test_mobile_archive_marks_only_an_existing_bound_recording(store, monkeypatch, case):
+    from database import mobile_batch_guard
+
+    store.rows[ROW].update(has_content=False, transcript_segments=[], private_cloud_sync_enabled=True)
+    if case == 'missing':
+        del store.rows[ROW]
+    elif case == 'deleted':
+        store.rows[ROW]['deleted'] = True
+    elif case == 'discarded':
+        store.rows[SESSION]['lifecycle_phase'] = 'discarded'
+    check = MagicMock(side_effect=PermissionError if case == 'account_deleted' else None)
+    monkeypatch.setattr(mobile_batch_guard, 'assert_batch_write_allowed', check)
+    cid = None if case == 'no_target' else 'wrong' if case == 'stale_target' else 'old'
+
+    def upload():
+        mobile_batch_guard.mark_archived('synthetic', 'recording-old', cid, firestore_client=store)
+
+    if case == 'account_deleted':
+        with pytest.raises(PermissionError):
+            upload()
+    else:
+        upload()
+        upload()
+    if case in ('accepted', 'no_target'):
+        assert store.rows[ROW]['mobile_batch_archived']
+        assert not store.rows[ROW]['has_content']
+        check.assert_called_once()
+    else:
+        assert not store.rows.get(ROW, {}).get('mobile_batch_archived')
+        assert (ROW in store.rows) == (case != 'missing')
+
+
+@pytest.mark.parametrize('late', ['silence', 'before_close', 'after_close', 'pending', 'self_delete', 'account_wipe'])
+def test_preview_finish_before_or_after_journal(store, monkeypatch, late):
+    from database import mobile_batch_guard
+
+    metrics = MagicMock()
+    warning = MagicMock()
+    monkeypatch.setattr(checks, 'EMPTY_OUTCOMES', metrics)
+    monkeypatch.setattr(quiet.logger, 'warning', warning)
+    row = store.rows[ROW]
+    _closed_v3_capture(row, audio=False)
+    row['server_batch_audio_closed'] = True
+    monkeypatch.setattr(lifecycle.conversations_db, 'delete_conversation_photos', MagicMock())
+    monkeypatch.setattr(lifecycle, '_log_retained_empty_recording_audio', MagicMock())
+    monkeypatch.setattr(quiet, '_empty_storage_proof', MagicMock(return_value=True))
+    monkeypatch.setattr(mobile_batch_guard, 'assert_batch_write_allowed', MagicMock())
+    monkeypatch.setattr(recording_sessions, '_now', checks._now)
+    assert quiet.arm('synthetic', 'old', 120, mobile_preview=True, firestore_client=store)
+
+    def receive():
+        mobile_batch_guard.mark_archived('synthetic', 'recording-old', None, firestore_client=store)
+
+    if late == 'before_close':
+        receive()
+    assert not lifecycle.delete_empty_recording_conversation(
+        'synthetic', 'old', 'recording-old', allow_empty_server_batch=True, firestore_client=store
+    )
+    assert store.rows[SESSION]['lifecycle_phase'] == 'in_progress'
+    assert not store.rows[ROW]['has_content']
+    if late in ('self_delete', 'account_wipe'):
+        del store.rows[ROW]
+        if late == 'account_wipe':
+            del store.rows[SESSION]
+        receive()
+        assert ROW not in store.rows
+        return
+    if late == 'after_close':
+        receive()
+    elif late == 'pending':
+        store.rows[SESSION]['capture_end'] = {'pending_wals': 1}
+    _advance(monkeypatch, 3601)
+    monkeypatch.setattr(recording_sessions, '_now', checks._now)
+    result = quiet.run(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store)
+    if late == 'silence':
+        assert result == 'empty_deleted'
+        assert not any('mobile_' in str(c) for c in metrics.labels.call_args_list)
+        assert ROW not in store.rows
+    else:
+        assert result == 'done'
+        assert _job(store)['last_failure_code'] == 'operator_review'
+        assert _job(store)['status'] != 'waiting_quiet'
+        assert quiet.run(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store) == 'stale'
+        assert not quiet.arm('synthetic', 'old', 120, firestore_client=store)
+        disposition = 'mobile_pending_review' if late == 'pending' else 'mobile_archive_review'
+        metrics.labels.assert_called_once_with(disposition=disposition, mode='serve')
+        metrics.labels.return_value.inc.assert_called_once_with()
+        warning.assert_called_once_with('event=quiet_finalization outcome=operator_review reason=%s', disposition)
+        quiet._empty_storage_proof.assert_not_called()
+        assert not store.rows[ROW]['has_content']
+        if late == 'pending':
+            store.rows[SESSION]['capture_end'] = {'pending_wals': 0}
+            assert quiet.arm('synthetic', 'old', 120, firestore_client=store)
+
+
+def test_mobile_archive_with_received_audio_is_not_operator_review(store, monkeypatch):
+    metrics = MagicMock()
+    warning = MagicMock()
+    monkeypatch.setattr(checks, 'EMPTY_OUTCOMES', metrics)
+    monkeypatch.setattr(quiet.logger, 'warning', warning)
+    store.rows[ROW].update(
+        has_content=False,
+        transcript_segments=[],
+        record_lane_owner='batch_live_v1',
+        server_batch_only=True,
+        server_batch_audio_closed=True,
+        server_batch_audio_received=True,
+        mobile_batch_archived=True,
+    )
+    assert quiet.arm('synthetic', 'old', 120, firestore_client=store)
+    _advance(monkeypatch, 301)
+    assert quiet.run(checks.quiet_check_id('synthetic', 'old'), 1, firestore_client=store) == 'done'
+    assert _job(store)['last_failure_code'] == 'record_orphan_repair'
+    metrics.labels.assert_not_called()
+    warning.assert_not_called()

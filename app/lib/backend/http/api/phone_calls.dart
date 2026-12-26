@@ -19,12 +19,18 @@ Future<Map<String, dynamic>?> verifyPhoneNumber(String phoneNumber) async {
     body: jsonEncode({'phone_number': phoneNumber}),
   );
   if (response == null) return null;
-  Logger.debug('verifyPhoneNumber: ${response.body}');
+  Logger.debug('verifyPhoneNumber: ${response.statusCode}');
   if (response.statusCode == 200) {
-    final generated = wire.GeneratedVerifyPhoneNumberResponse.fromJson(
-      jsonDecode(response.body) as Map<String, dynamic>,
-    );
-    return generated.toJson();
+    // A malformed 200 is a failed request, not an uncaught throw that strands the caller's loading state.
+    try {
+      final generated = wire.GeneratedVerifyPhoneNumberResponse.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
+      return generated.toJson();
+    } catch (e) {
+      Logger.debug('verifyPhoneNumber: malformed response (${e.runtimeType})');
+      return null;
+    }
   }
   final detail = errorDetailMessage(response.body);
   if (detail != null) {
@@ -41,24 +47,30 @@ Future<Map<String, dynamic>?> checkPhoneVerification(String phoneNumber) async {
     body: jsonEncode({'phone_number': phoneNumber}),
   );
   if (response == null) return null;
-  Logger.debug('checkPhoneVerification: ${response.body}');
+  Logger.debug('checkPhoneVerification: ${response.statusCode}');
   if (response.statusCode == 200) {
-    final generated = wire.GeneratedCheckVerificationResponse.fromJson(
-      jsonDecode(response.body) as Map<String, dynamic>,
-    );
-    return generated.toJson();
+    try {
+      final generated = wire.GeneratedCheckVerificationResponse.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
+      return generated.toJson();
+    } catch (e) {
+      Logger.debug('checkPhoneVerification: malformed response (${e.runtimeType})');
+      return null;
+    }
   }
   return null;
 }
 
-Future<List<VerifiedPhoneNumber>> getVerifiedPhoneNumbers() async {
+/// Null when the server did not answer. A refusal (402, 403) means this account has no numbers to call from.
+Future<List<VerifiedPhoneNumber>?> getVerifiedPhoneNumbers() async {
   var response = await makeApiCall(url: '${Env.apiBaseUrl}v1/phone/numbers', headers: {}, method: 'GET', body: '');
-  if (response == null) return [];
+  if (response == null) return null;
   if (response.statusCode == 200) {
     final generated = wire.GeneratedPhoneNumbersResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     return generated.numbers.toList();
   }
-  return [];
+  return response.statusCode == 402 || response.statusCode == 403 ? [] : null;
 }
 
 Future<bool> deleteVerifiedPhoneNumber(String phoneNumberId) async {
@@ -89,8 +101,14 @@ Future<PhoneCallTokenResult> getPhoneCallToken() async {
   // A 200 body is a live call access token; log only the status.
   Logger.debug('getPhoneCallToken: ${response.statusCode}');
   if (response.statusCode == 200) {
-    final generated = wire.GeneratedTokenResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
-    return PhoneCallTokenResult(token: PhoneCallToken.fromGenerated(generated));
+    try {
+      final generated = wire.GeneratedTokenResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+      return PhoneCallTokenResult(token: PhoneCallToken.fromGenerated(generated));
+    } catch (e) {
+      // Never log the body: a well-formed one carries a live access token.
+      Logger.debug('getPhoneCallToken: malformed response (${e.runtimeType})');
+      return const PhoneCallTokenResult();
+    }
   }
   return PhoneCallTokenResult(error: errorDetailMessage(response.body));
 }

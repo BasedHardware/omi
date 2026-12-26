@@ -293,7 +293,7 @@ void main() {
     // terminal error card has an explicit Retry action; it must not claim that
     // an automatic retry is already in progress.
     final localizedFailure = AppLocalizationsEn().syncStatusFailed;
-    expect(localizedFailure, contains('Failed'));
+    expect(localizedFailure, 'Upload failed');
     expect(localizedFailure, isNot(contains('retrying')));
     expect(provider.syncError, isNot(contains('connection')));
     provider.dispose();

@@ -273,6 +273,7 @@ def test_real_transcription_restores_the_offset_of_the_first_word(monkeypatch):
         'encoding': 'linear16',
         'channels': 1,
         'language': 'en',
+        'language_hint': None,
         'size': 8,
     }
     # postprocess_words starts its clock at the first word; the unit clock starts at its audio.
@@ -581,7 +582,7 @@ def _admit(monkeypatch, current, units, *, fast='written', promoted=True, member
         calls['promote'] += 1
         return promoted
 
-    def changed(uid, cid, *, manual_end=False):
+    def changed(uid, cid, *, manual_end=False, **_):
         assert manual_end is True
         calls['cut'] += 1
 

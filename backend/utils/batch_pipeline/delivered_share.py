@@ -143,14 +143,17 @@ def enabled() -> bool:
 
 def route_of(job: dict) -> str:
     """The route the unit executed, else its admission route, else unknown."""
-    route = (job.get('stt_route') or {}).get('stt_route')
+    executed_route = job.get('stt_route')
+    route = executed_route.get('stt_route') if isinstance(executed_route, dict) else None
     if route not in ('parakeet', 'provider'):
-        route = (job.get('policy') or {}).get('stt_route')
+        policy = job.get('policy')
+        route = policy.get('stt_route') if isinstance(policy, dict) else None
     return route if route in ('parakeet', 'provider') else 'unknown'
 
 
 def language_of(job: dict) -> str:
-    raw = (job.get('projection_binding') or {}).get('language')
+    binding = job.get('projection_binding')
+    raw = binding.get('language') if isinstance(binding, dict) else None
     code = raw.split('-')[0].split('_')[0].strip().lower() if isinstance(raw, str) else ''
     if not code:
         return UNKNOWN
@@ -169,6 +172,24 @@ def cells(rows) -> dict[tuple[str, str], tuple[int, int]]:
 
 def share(admitted: int, delivered: int) -> float | None:
     return delivered / admitted if admitted else None
+
+
+def _log_sample_failure(stage, error):
+    logger = logging.getLogger(__name__)
+    if isinstance(error, AttributeError):
+        attribute = getattr(error, 'name', None)
+        if not isinstance(attribute, str) or not attribute.isascii() or not attribute.isidentifier():
+            attribute = 'unknown'
+        logger.warning(
+            'event=batch_delivered_share outcome=retry stage=%s exception_type=%s missing_attribute=%s',
+            stage,
+            type(error).__name__,
+            attribute[:64],
+        )
+    else:
+        logger.warning(
+            'event=batch_delivered_share outcome=retry stage=%s exception_type=%s', stage, type(error).__name__
+        )
 
 
 def alarm_cells(cells_by_key, baselines) -> list[tuple[str, str, float, float]]:
@@ -225,14 +246,17 @@ class DeliveredShare:
                 self._sample = None
             try:
                 rows, truncated = delivered_share_page(store.client, store.namespace, time.time())
-                sample = (cells(rows), truncated)
-                with self._lock:
-                    self._sample = sample
-                    self._observed = time.monotonic()
             except Exception as error:
-                logging.getLogger(__name__).warning(
-                    'event=batch_delivered_share outcome=retry exception_type=%s', type(error).__name__
-                )
+                _log_sample_failure('page', error)
+                return
+            try:
+                sample = (cells(rows), truncated)
+            except Exception as error:
+                _log_sample_failure('materialize', error)
+                return
+            with self._lock:
+                self._sample = sample
+                self._observed = time.monotonic()
         finally:
             self._refresh_lock.release()
 

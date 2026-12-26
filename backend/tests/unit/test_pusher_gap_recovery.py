@@ -84,6 +84,7 @@ async def test_kill_switch_preserves_legacy_archive_receipt(remote, monkeypatch)
 
 @pytest.mark.asyncio
 async def test_cancel_after_media_commit_retains_original_and_withholds_phone_receipt(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')  # The previous behavior, kept behind the switch.
     h = host()
     archive = live_audio_archive.LiveAudioArchive(h)
     await archive.append(tone(320, 4), CID, 1000, 320)

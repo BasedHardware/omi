@@ -3,7 +3,7 @@
 Default-on `EPISODE_COMPOSER_THRIFT` stops throwing away composer calls that
 were already paid for. It is the first item of the 2026-11-10 LLM-efficiency
 report (`data/run-2026-11-08-pipeline-refactor/fable-llm-efficiency-2026-11-10.md`,
-section 4). The [environment contract](../../listen_pusher_pipeline.mdx#closed-episode-compose-cost-control)
+section 4). The [environment contract](../../listen_pusher_pipeline.mdx)
 describes rollback.
 
 ## What changes

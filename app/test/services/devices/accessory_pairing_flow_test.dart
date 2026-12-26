@@ -45,6 +45,77 @@ void main() {
     expect(connects, 0);
   });
 
+  test('a closed sheet that listed nothing is told apart from one that listed a device', () async {
+    final picks = <AccessoryPick>[
+      const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
+      const AccessoryPick(AccessoryPickOutcome.cancelled,
+          discovery: AccessoryDiscovery(filtered: true, found: 1, rows: 1)),
+      // Below iOS 26.1 the sheet lists its own finds: unknown, so not "nothing found".
+      const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: false)),
+      const AccessoryPick(AccessoryPickOutcome.cancelled),
+    ];
+    final flow = AccessoryPairingFlow(pick: (_) async => picks.removeAt(0), connect: (_) async => true);
+    final seen = <bool>[];
+    for (var i = 0; i < 4; i++) {
+      await flow.start();
+      expect(flow.phase, AccessoryPairingPhase.cancelled);
+      seen.add(flow.nothingFound);
+    }
+    expect(seen, [true, false, false, false]);
+  });
+
+  test('"nothing found" belongs to the closed sheet only', () async {
+    final pending = Completer<AccessoryPick>();
+    final picks = <Future<AccessoryPick>>[
+      Future.value(const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true))),
+      pending.future,
+    ];
+    final flow = AccessoryPairingFlow(pick: (_) => picks.removeAt(0), connect: (_) async => false);
+    await flow.start();
+    expect(flow.nothingFound, isTrue);
+    final retry = flow.start();
+    expect(flow.phase, AccessoryPairingPhase.picking);
+    expect(flow.nothingFound, isFalse, reason: 'cleared once the sheet is up again');
+    pending.complete(_picked('ID-1'));
+    await retry;
+    expect(flow.phase, AccessoryPairingPhase.failed);
+    expect(flow.nothingFound, isFalse);
+  });
+
+  test('a sheet iOS refused (550) even after its retry ends on pickerUnavailable; Try again picks again', () async {
+    final picks = <AccessoryPick>[
+      AccessoryPick.fromNative({
+        'outcome': 'unavailable',
+        'error': 'ASErrorDomain:550',
+        'stage': 'show_picker',
+        'appState': 'active',
+        'retry': 'failed',
+      }),
+      _picked('ID-1'),
+    ];
+    final reported = <AccessoryPick>[];
+    final connected = <String>[];
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => picks.removeAt(0),
+      connect: (device) async {
+        connected.add(device.id);
+        return true;
+      },
+      onPick: reported.add,
+    );
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.failed);
+    expect(flow.failure, AccessoryPairingFailure.pickerUnavailable);
+    expect(flow.canRetrySame, isFalse, reason: 'nothing was picked, so Try again opens the picker');
+    expect(connected, isEmpty);
+    expect(reported.single.analyticsProperties['error'], 'ASErrorDomain:550');
+    expect(reported.single.analyticsProperties['picker_retry'], 'failed');
+
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.connected);
+    expect(connected, ['ID-1']);
+  });
+
   test('every failure ends on a retryable failed phase with its reason', () async {
     for (final (pick, failure) in [
       (const AccessoryPick(AccessoryPickOutcome.unavailable), AccessoryPairingFailure.pickerUnavailable),
@@ -518,6 +589,43 @@ void main() {
       expect(flow.choices.map((c) => c.device.id), containsAll(['MINE', 'STUCK']));
     });
 
+    test('a sheet closed under the list starts over once the last listed device is gone', () async {
+      const empty = AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true));
+      var listed = [_device('ONLY')];
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => empty,
+        pickNew: () async => empty,
+        connect: (_) async => true,
+        devices: () async => listed,
+        nearby: (_) async => const {},
+        remove: (device) async {
+          listed = listed.where((d) => d.id != device.id).toList();
+          return true;
+        },
+      );
+      await flow.loadChoices();
+      await flow.pairNew();
+      expect(flow.phase, AccessoryPairingPhase.cancelled);
+      expect(await flow.removeChoice(_device('ONLY')), isTrue);
+      expect(flow.phase, AccessoryPairingPhase.idle, reason: 'removed in the app');
+      expect(flow.nothingFound, isFalse);
+
+      // Removed in Settings → the app → Accessories: the reload finds none.
+      listed = [_device('ONLY')];
+      await flow.loadChoices();
+      await flow.pairNew();
+      expect(flow.phase, AccessoryPairingPhase.cancelled);
+      listed = [];
+      await flow.loadChoices();
+      expect(flow.phase, AccessoryPairingPhase.idle, reason: 'removed in Settings');
+
+      // Nothing was listed when the sheet closed (back from the sheet, the page reloads): it stays.
+      await flow.pairNew();
+      await flow.loadChoices();
+      expect(flow.phase, AccessoryPairingPhase.cancelled);
+      expect(flow.nothingFound, isTrue);
+    });
+
     test('the list shows before the nearby check ends', () async {
       final seen = Completer<Map<String, int>>();
       final flow = AccessoryPairingFlow(
@@ -534,6 +642,49 @@ void main() {
       await loading;
       expect(flow.checkingNearby, isFalse);
       expect(flow.choices.single.rssi, -50);
+    });
+
+    test('closing the sheet from Pair a New Device rechecks the listed devices and keeps the list', () async {
+      // Apple's sheet hides devices already set up for this app: someone looking for one closes it.
+      var loads = 0;
+      var nearbyChecks = 0;
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        pickNew: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
+        connect: (_) async => true,
+        devices: () async {
+          loads++;
+          return [_device('MINE')];
+        },
+        nearby: (_) async => {if (++nearbyChecks > 1) 'MINE': -55},
+      );
+      await flow.start();
+      expect(loads, 1);
+      expect(flow.choices.single.nearby, isFalse);
+      await flow.pairNew();
+      await pumpEventQueue();
+      expect(flow.phase, AccessoryPairingPhase.cancelled);
+      expect(loads, 2);
+      expect(flow.choices.single.device.id, 'MINE');
+      expect(flow.choices.single.rssi, -55, reason: 'the device in hand now shows as nearby');
+    });
+
+    test('closing the sheet with nothing set up does not reload anything', () async {
+      var loads = 0;
+      final flow = AccessoryPairingFlow(
+        pick: (_) async => _picked('X'),
+        pickNew: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
+        connect: (_) async => true,
+        devices: () async {
+          loads++;
+          return const [];
+        },
+        nearby: (_) async => const {},
+      );
+      await flow.start();
+      await pumpEventQueue();
+      expect(flow.phase, AccessoryPairingPhase.cancelled);
+      expect(loads, 1);
     });
   });
 }

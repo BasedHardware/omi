@@ -13,7 +13,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/action_items/action_items_page.dart';
-import 'package:omi/pages/chat/widgets/chat_followup_chip.dart';
+
 import 'package:omi/pages/chat/widgets/jump_to_latest_button.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
@@ -553,16 +553,15 @@ Future<SurfaceSemanticsReport> _measureChat(WidgetTester tester) async {
   return _tryMeasure(
     tester,
     surface: 'chat',
-    pumpedWidget: 'ChatJumpToLatestButton + ChatFollowUpChip',
+    pumpedWidget: 'ChatJumpToLatestButton',
     notes: [
-      'ChatPage not pumped: architect B1 teardown on #14315. These two widgets already set Semantics.label separately from Key.',
+      'ChatPage not pumped: architect B1 teardown on #14315. The jump control sets Semantics.label separately from Key.',
     ],
     app: _app(
       Scaffold(
         body: Column(
           children: [
             ChatJumpToLatestButton(label: 'Latest', onTap: () {}),
-            ChatFollowUpChip(question: 'What was decided?', onSend: (_) {}),
           ],
         ),
       ),
@@ -600,6 +599,9 @@ class _StubTaskIntegrationProvider extends ChangeNotifier implements TaskIntegra
 }
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   // A paired wearable, so Home's connect-a-device prompt stays out of these layouts.
   @override
   bool get hasRememberedDevice => true;
@@ -613,6 +615,9 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
 
   @override
   bool get isSyncStalled => false; // The watchdog's stall (#15501) is not under test here.
+
+  @override
+  bool get supportsInteractiveTutorial => false;
 
   @override
   BtDevice? get connectedDevice => null;
@@ -642,7 +647,9 @@ class _EmptySearchSource extends GlobalSearchSource {
           items: [], currentPage: 1, totalPages: 1, outcome: ConversationSearchResultOutcome.success);
 
   @override
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) async => const [];
+  Future<ConversationScopePage> conversationsIn(
+          {String? folderId, bool starred = false, int offset = 0, String? cursor}) async =>
+      (items: const <ServerConversation>[], nextOffset: null, nextCursor: null);
 
   @override
   Future<ApiResult<List<DailySummary>>> recaps(String query) async => const ApiSuccess([]);

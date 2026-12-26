@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-android-trial-offer-navigation-bar.png",
+      "platform": "mobile-android",
+      "description": "Trial offer on a Samsung A15: before and after in the light theme, then before and after in the dark theme",
+      "captured_by": "agent",
+      "source": "manual"
+    }
+  ]
+}

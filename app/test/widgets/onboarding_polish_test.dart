@@ -1,12 +1,10 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_provider_utilities/flutter_provider_utilities.dart';
@@ -15,7 +13,6 @@ import 'package:omi/providers/base_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/capture/connect.dart';
@@ -31,7 +28,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 
 import '../../integration_test/visual_audit/fakes.dart' show AuditDeviceProvider;
-import '../helpers/sfpro_font_fixtures.dart';
+import '../helpers/render_shells.dart';
 
 typedef Reason = DeviceConnectFailureShownFailureReason;
 
@@ -57,11 +54,13 @@ Widget host(Widget child, {double scale = 1, TargetPlatform platform = TargetPla
   );
 }
 
-Widget survey() => Stack(children: [
-      Positioned.fill(child: Image.asset(Assets.images.onboardingBg1.path, fit: BoxFit.cover)),
-      OnboardingStepLayout(
-          reserveHeader: false, onBack: () {}, child: FoundOmiWidget(goNext: () {}, saveSource: (_) async => true)),
-    ]);
+Widget survey() => OnboardingStepShell(
+      child: OnboardingStepLayout(
+        reserveHeader: false,
+        onBack: () {},
+        child: FoundOmiWidget(goNext: () {}, saveSource: (_) async => true),
+      ),
+    );
 
 class PairingProvider extends BaseProvider with MessageNotifierMixin implements OnboardingProvider {
   @override
@@ -70,6 +69,10 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   int pairingFailureVersion = 0;
   @override
   bool isConnected = false;
+  @override
+  bool isClicked = false;
+  @override
+  bool hasBluetoothPermission = true;
   @override
   String deviceName = '';
   @override
@@ -92,13 +95,17 @@ class PairingProvider extends BaseProvider with MessageNotifierMixin implements 
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   @override
-  Future<void> scanDevices({required VoidCallback onShowDialog, VoidCallback? onShowLocationDialog}) async {}
+  Future<void> scanDevices({required VoidCallback onShowDialog}) async {}
   @override
   void cancelActiveScan() {}
   @override
   bool get pairingBlockNeedsSettings => false;
   @override
   Future<bool> recheckPermissionBlock() async => false;
+  @override
+  Future<bool> maySearch() async => true;
+  @override
+  bool get foundNothing => deviceList.isEmpty && enableInstructions && pairingFailureReason == null;
 }
 
 class PairingHomeProvider extends HomeProvider {
@@ -114,37 +121,6 @@ Widget connect(OnboardingProvider pairing, {DeviceProvider? device}) => MultiPro
         ChangeNotifierProvider<DeviceProvider>.value(value: device),
       ChangeNotifierProvider<HomeProvider>(create: (_) => PairingHomeProvider()),
     ], child: const ConnectDevicePage());
-
-Future<void> loadFonts() async {
-  final manifest = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List;
-  for (final family in manifest) {
-    final loader = FontLoader(family['family'] as String);
-    for (final font in family['fonts'] as List) {
-      loader.addFont(rootBundle.load(font['asset'] as String));
-    }
-    await loader.load();
-  }
-  for (final name in ['.SF UI Text', '.SF UI Display', '.SF Pro Text', 'SF Pro Display', 'CupertinoSystemText']) {
-    final loader = FontLoader(name)..addFont(sfProFont('SFPRODISPLAYREGULAR.OTF'));
-    await loader.load();
-  }
-  var dir = File(Platform.resolvedExecutable).parent;
-  Directory? fonts;
-  for (var i = 0; i < 8; i++) {
-    final candidate = Directory('${dir.path}/material_fonts');
-    if (File('${candidate.path}/Roboto-Regular.ttf').existsSync()) {
-      fonts = candidate;
-      break;
-    }
-    dir = dir.parent;
-  }
-  expect(fonts, isNotNull);
-  final loader = FontLoader('Roboto');
-  for (final weight in ['Regular', 'Medium', 'Bold']) {
-    loader.addFont(Future.value(ByteData.sublistView(File('${fonts!.path}/Roboto-$weight.ttf').readAsBytesSync())));
-  }
-  await loader.load();
-}
 
 void main() {
   setUp(() async {
@@ -235,8 +211,7 @@ void main() {
     }
   });
 
-  testWidgets('a Bluetooth permission block leads with Open Settings; Try Again and the guide stay under it',
-      (tester) async {
+  testWidgets('a permission block leads with Open Settings; Try Again and the guide stay under it', (tester) async {
     viewport(tester);
     for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
       for (final reason in Reason.values) {
@@ -255,7 +230,11 @@ void main() {
             platform: platform));
         // MaterialApp animates the theme (and its platform) between iterations.
         await tester.pump(const Duration(milliseconds: 300));
-        final permission = reason == Reason.bluetoothPermissionDenied || reason == Reason.nearbyDevicesDenied;
+        final permission = const {
+          Reason.bluetoothPermissionDenied,
+          Reason.nearbyDevicesDenied,
+          Reason.locationPermissionMissing, // Android 11 and older search only with it
+        }.contains(reason);
         final openSettings = find.byKey(const Key('pairing_failure_open_settings'));
         final retry = tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_retry')));
         expect(tester.widget<OmiButton>(find.byKey(const Key('pairing_failure_guide'))).variant,

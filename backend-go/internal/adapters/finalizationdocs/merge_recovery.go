@@ -136,7 +136,8 @@ func rollbackSources(tx *docstore.Tx, job document, claim finalization.MergeJob)
 		if readErr != nil {
 			return nil, readErr
 		}
-		if found && !deleted && !field[bool](row, "deleted") && field[string](row, "status") == string(rules.Merging) &&
+		if found && !deleted && !field[bool](row, "deleted") && !field[bool](row, "is_deleted") &&
+			field[string](row, "status") == string(rules.Merging) &&
 			field[string](row, "merge_job_id") == claim.ID {
 			updates = append(updates, rollbackSource{ref: ref, row: row})
 		}

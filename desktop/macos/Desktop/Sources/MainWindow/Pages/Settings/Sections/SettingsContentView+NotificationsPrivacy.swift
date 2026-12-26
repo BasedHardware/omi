@@ -191,26 +191,21 @@ extension SettingsContentView {
 
             Spacer()
 
-            Toggle("", isOn: $dailySummaryEnabled)
-              .toggleStyle(OmiToggleStyle())
-              .labelsHidden()
-              .onChange(of: dailySummaryEnabled) { _, newValue in
-                updateDailySummarySettings(enabled: newValue)
-              }
+            dailySummarySwitch
           }
 
           Text("Receive a daily summary of your conversations and activities")
             .scaledFont(size: OmiType.body)
             .foregroundColor(Ink.secondary)
 
-          if let dailySummaryEnabledError {
+          if let dailySummaryEnabledError, savedDailySummaryEnabled != nil {
             Text(dailySummaryEnabledError)
               .scaledFont(size: OmiType.caption)
               .foregroundColor(Ink.errorRed)
               .accessibilityIdentifier("notifications-dailysummary-save-error")
           }
 
-          if dailySummaryEnabled {
+          if savedDailySummaryEnabled != nil && dailySummaryEnabled {
             GlassSeparator()
 
             settingRow(
@@ -341,27 +336,11 @@ extension SettingsContentView {
         VStack(alignment: .leading, spacing: OmiSpacing.lg) {
           settingsCardHeader(icon: "shield", title: "Data Controls")
 
-          privacyToggleRow(
-            icon: "mic.fill",
-            title: "Store Recordings",
-            subtitle: "Allow Omi to store audio recordings of your conversations",
-            isOn: $recordingPermissionEnabled,
-            errorText: recordingPermissionError
-          ) { newValue in
-            updateRecordingPermission(newValue)
-          }
+          storeRecordingsRow
 
           GlassSeparator()
 
-          privacyToggleRow(
-            icon: "cloud.fill",
-            title: "Private Cloud Sync",
-            subtitle: "Upload your recordings to your own cloud storage",
-            isOn: $privateCloudSyncEnabled,
-            errorText: privateCloudSyncError
-          ) { newValue in
-            updatePrivateCloudSync(newValue)
-          }
+          privateCloudSyncRow
 
           GlassSeparator()
 
@@ -481,6 +460,107 @@ extension SettingsContentView {
         }
       }
     }
+  }
+
+  private var privateCloudSyncRow: some View {
+    privacySettingRow(
+      icon: "cloud.fill",
+      title: "Private Cloud Sync",
+      subtitle: "Upload your recordings to your own cloud storage",
+      errorText: privateCloudSyncError
+    ) {
+      switch privateCloudSyncPhase {
+      case .idle, .loading:
+        ProgressView()
+          .controlSize(.small)
+          .accessibilityLabel("Loading Private Cloud Sync")
+      case .loadFailed:
+        SettingLoadFailure(identifier: "privacy.privatecloudsync", retry: reloadFailedAccountSettings)
+      case .ready(let value), .saveFailed(let value):
+        privateCloudSyncToggle(value: value)
+      case .saving(let value):
+        HStack(spacing: OmiSpacing.sm) {
+          ProgressView()
+            .controlSize(.small)
+            .accessibilityLabel("Saving Private Cloud Sync")
+          privateCloudSyncToggle(value: value)
+            .disabled(true)
+        }
+      }
+    }
+    .onAppear(perform: loadPrivateCloudSync)
+  }
+
+  var privateCloudSyncPhase: PrivateCloudSyncSetting.Phase {
+    if let authorization = privateCloudSyncAuthorization,
+      !RuntimeOwnerIdentity.isAuthorizationCurrent(authorization)
+    {
+      return .idle
+    }
+    return privateCloudSyncSetting.phase
+  }
+
+  private var privateCloudSyncError: String? {
+    if case .saveFailed = privateCloudSyncPhase { return "Couldn't confirm the change. Try again." }
+    return nil
+  }
+
+  private func privateCloudSyncToggle(value: Bool) -> some View {
+    Toggle(
+      "",
+      isOn: Binding(
+        get: { value },
+        set: { enabled in
+          guard let authorization = privateCloudSyncAuthorization else { return }
+          let setting = privateCloudSyncSetting
+          Task {
+            await setting.save(
+              enabled,
+              write: {
+                try await APIClient.shared.setPrivateCloudSync(enabled: $0, authorizationSnapshot: authorization)
+              },
+              read: {
+                try await APIClient.shared.getPrivateCloudSync(authorizationSnapshot: authorization).enabled
+              })
+          }
+        }
+      )
+    )
+    .toggleStyle(OmiToggleStyle())
+    .labelsHidden()
+    .controlSize(.small)
+    .accessibilityLabel("Private Cloud Sync")
+    .accessibilityIdentifier("privacy.privatecloudsync.toggle")
+  }
+
+  func loadPrivateCloudSync() {
+    if let authorization = privateCloudSyncAuthorization,
+      !RuntimeOwnerIdentity.isAuthorizationCurrent(authorization)
+    {
+      resetPrivateCloudSync()
+    }
+    let setting = privateCloudSyncSetting
+    Task {
+      await setting.loadAfterOwnerTransition(capture: {
+        guard let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else {
+          throw AuthError.userChangedDuringRequest
+        }
+        return authorization
+      }) { authorization in
+        guard setting === privateCloudSyncSetting else { throw AuthError.userChangedDuringRequest }
+        let response = try await APIClient.shared.getPrivateCloudSync(authorizationSnapshot: authorization)
+        guard RuntimeOwnerIdentity.isAuthorizationCurrent(authorization), setting === privateCloudSyncSetting else {
+          throw AuthError.userChangedDuringRequest
+        }
+        privateCloudSyncAuthorization = authorization
+        return response.enabled
+      }
+    }
+  }
+
+  private func resetPrivateCloudSync() {
+    privateCloudSyncAuthorization = nil
+    privateCloudSyncSetting = PrivateCloudSyncSetting()
   }
 
   // MARK: - Account Section

@@ -826,12 +826,12 @@ void main() {
       final worker = await WalFileManager.createIndexWorker(seedFromDisk: true);
       addTearDown(worker.close);
       await worker.apply({1: wal.toJson()}, [], journal: true);
-      Future<int> purge() => WalFileManager.purgeUnindexedLiveWalReceipts(
+      Future<LiveWalReceiptPurgeResult> purge() => WalFileManager.purgeUnindexedLiveWalReceipts(
           owners: {'owner'}, reservedNames: const {}, mayDelete: (_) => true);
 
       // Before the first checkpoint the row exists only in the journal.
       await journal().copy('${dir.path}/journal-with-row');
-      expect(await purge(), 0);
+      expect(await purge(), (removed: 0, referenceScanIncomplete: false));
       expect(await audio.exists(), isTrue);
       // After the checkpoint both snapshot files hold the row, so its receipt may retire.
       await worker.apply({}, [], journal: true);
@@ -852,9 +852,9 @@ void main() {
       final cleanupWorker = await start();
       addTearDown(cleanupWorker.close);
       await cleanupWorker.apply({2: orphanWal.toJson()}, [], journal: true);
-      expect(await purge(), 0);
+      expect(await purge(), (removed: 0, referenceScanIncomplete: false));
       await cleanupWorker.apply({}, [2], journal: true);
-      expect(await purge(), 1);
+      expect(await purge(), (removed: 1, referenceScanIncomplete: false));
       expect(await orphan.exists(), isFalse);
       expect(await audio.exists(), isTrue);
     });

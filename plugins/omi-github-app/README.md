@@ -129,6 +129,14 @@ GITHUB_TOOLS_SECRET=change-me
 # and the OAuth callback cannot issue a session.
 GITHUB_SETTINGS_SECRET=change-me-too
 
+# Omi account binding (omi_plugin_auth.py): the settings page, OAuth start and
+# setup status need a launch grant signed by the Omi backend, which must register
+# this app in its OMI_PLUGIN_TRANSPORT_JSON. Unset, those routes fail closed (503).
+OMI_PLUGIN_APP_ID=your_omi_app_id
+OMI_PLUGIN_VERIFY_KEYS= # Environment-specific public keyring
+OMI_PLUGIN_COOKIE_SECRET= # Base64url-encoded 32 random bytes, shared by replicas
+OMI_PLUGIN_REPLAY_REDIS_URL= # Shared nonce store, or set OMI_PLUGIN_REPLAY_DB_PATH
+
 # App Settings
 APP_HOST=0.0.0.0
 APP_PORT=8000
@@ -194,6 +202,10 @@ GITHUB_CLIENT_SECRET
 OPENAI_API_KEY
 GITHUB_TOOLS_SECRET
 GITHUB_SETTINGS_SECRET
+OMI_PLUGIN_APP_ID
+OMI_PLUGIN_VERIFY_KEYS
+OMI_PLUGIN_COOKIE_SECRET
+OMI_PLUGIN_REPLAY_REDIS_URL (or OMI_PLUGIN_REPLAY_DB_PATH)
 OAUTH_REDIRECT_URL=https://your-app.up.railway.app/auth/callback
 APP_HOST=0.0.0.0
 APP_PORT=8000
@@ -206,6 +218,11 @@ existing settings sessions. If it is missing, settings writes return `503` and
 OAuth cannot issue a session. Existing users who linked GitHub before the
 upgrade can reconnect once from the settings page with the same GitHub account;
 the callback recognises the stored username and re-issues the session.
+
+Set the `OMI_PLUGIN_*` values and register the app in the backend's
+`OMI_PLUGIN_TRANSPORT_JSON` before deploying the account-binding version: the
+settings page, `/auth` and `/setup-completed` only answer a request carrying an
+Omi-signed launch grant (or the session it starts), and fail closed otherwise.
 
 ## 🧪 Testing
 

@@ -20,6 +20,7 @@ import types
 import pytest
 
 FINOPS = pathlib.Path(__file__).resolve().parents[2] / "scripts" / "finops"
+SYNTHETIC_CONFIG = pathlib.Path(__file__).parent / "fixtures" / "finops" / "synthetic_config"
 
 
 def load(name):
@@ -32,6 +33,7 @@ def load(name):
 @pytest.fixture
 def loader(monkeypatch):
     monkeypatch.syspath_prepend(str(FINOPS))
+    monkeypatch.setenv("FINOPS_CONFIG_DIR", str(SYNTHETIC_CONFIG))
     monkeypatch.delenv("FINOPS_AUTH", raising=False)
     return load("load_bigquery")
 
@@ -76,7 +78,13 @@ def test_mercury_load_proceeds_after_the_reconcile(loader, monkeypatch, tmp_path
                 "start": day,
                 "end": day,
                 "rows": [
-                    {"date": day, "vendor": "vercel", "category": "saas", "amount_usd": "30", "transaction_count": 1},
+                    {
+                        "date": day,
+                        "vendor": "sample_saas_a",
+                        "category": "saas",
+                        "amount_usd": "30",
+                        "transaction_count": 1,
+                    },
                     {
                         "date": day,
                         "vendor": "unmapped",
@@ -95,8 +103,10 @@ def test_mercury_load_proceeds_after_the_reconcile(loader, monkeypatch, tmp_path
     }
     cmds = []
 
-    def fake_run(args, input=None, capture_output=True, text=True, timeout=None):
+    def fake_run(args, input=None, capture_output=True, text=True, timeout=None, check=False):
         cmd = args[2]  # after "bq", "--project_id=..."
+        if cmd == "rm":
+            assert check and args[3:5] == ["-f", "-t"]
         if cmd == "show":
             fields = tables.get(args[-1].split(".")[-1])
             if fields is None:
@@ -114,6 +124,7 @@ def test_mercury_load_proceeds_after_the_reconcile(loader, monkeypatch, tmp_path
         tmp_path, "run-1", "2026-10-16T00:00:00Z", loader.ensure_table, loader.load_replace, loader.bq
     )
     assert set(result) == {"mercury_vendor_spend_daily", "mercury_saas_daily", "mercury_infra_non_gcp_daily"}
+    assert sum(c == "rm" for c, _ in cmds) == 3
     alters = [i for c, i in cmds if c == "query" and i and "ADD COLUMN IF NOT EXISTS" in i]
     assert len(alters) == 1
     assert "annual_estimated_usd NUMERIC" in alters[0]

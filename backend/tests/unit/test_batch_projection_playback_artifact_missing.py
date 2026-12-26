@@ -23,7 +23,7 @@ ITEM = WorkItem(
     conversation_id='conv-1',
     privacy_generation=0,
 )
-BINDING = SimpleNamespace(owner_id='owner-1', data_protection_level='standard')
+BINDING = SimpleNamespace(owner_id='owner-1', data_protection_level='standard', private_cloud_sync_enabled=True)
 RECEIPT = {'speaker_scope': 'sync:seg-1', 'incoming_segment_count': 1}
 
 
@@ -31,8 +31,8 @@ class _Doc:
     def __init__(self, row):
         self.row = row
 
-    def get(self):
-        return SimpleNamespace(to_dict=lambda: self.row)
+    def get(self, **_options):  # the owner's cloud-sync read passes field_paths/transaction
+        return SimpleNamespace(exists=True, to_dict=lambda: self.row)
 
     def collection(self, _name):
         return self
@@ -85,8 +85,10 @@ def test_other_fetch_errors_still_retry(row, monkeypatch):
 
 
 def test_present_object_still_stores_playback(row, monkeypatch):
-    stored, projected = [], []
-    monkeypatch.setattr(merge_audio, 'store_intake_audio', lambda *args: stored.append(args))
+    stored, projected, options = [], [], []
+    monkeypatch.setattr(
+        merge_audio, 'store_intake_audio', lambda *args, **kwargs: (stored.append(args), options.append(kwargs))
+    )
     monkeypatch.setattr(
         record_projection_rebuild, 'persist_sync_playback', lambda *args: projected.append((stored[:], args))
     )
@@ -94,5 +96,7 @@ def test_present_object_still_stores_playback(row, monkeypatch):
     _projector(row, lambda _item: b'RIFF-wav').persist_playback(ITEM, BINDING, 'conv-1', RECEIPT)
 
     assert len(stored) == 1 and stored[0][2] == b'RIFF-wav'
+    # Transient store failures retry through the projection's own classifier.
+    assert options == [{'retry_on': projection.projection_exception_transient}]
     # The audio_files projection runs once, after the chunks are stored, on the same row.
     assert projected == [(stored, ('owner-1', 'conv-1', row))]

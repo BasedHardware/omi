@@ -10,6 +10,7 @@ import sys
 import threading
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -29,7 +30,7 @@ from google.cloud import firestore
 from config.record_audio import record_identity
 from config.server_batch import MARKER
 from config import listen_reconnect
-from database import listen_batch_reconnect, server_batch_audio
+from database import listen_audio_writers, listen_batch_reconnect, record_projection_rebuild, server_batch_audio
 from database import conversation_finalization_jobs as finalization_jobs_db
 from database import conversations as conversations_db
 from database import recording_sessions as recording_sessions_db
@@ -595,16 +596,193 @@ def _assert_batch_reconnect_contention(client: Any, uid: str) -> None:
         )
         == 'fenced'
     )
+    # The replaced socket's last stored window is this open recording's sound. It widens the bounds, nothing else.
+    late_window = {'start': now.timestamp(), 'end': now.timestamp() + 10}
+    assert server_batch_audio.note_server_batch_audio(
+        uid, 'reconnect', *late_window.values(), producer_token=winner, firestore_client=client
+    )
+    noted = row_ref.get().to_dict()
+    assert noted[listen_reconnect.FIELD]['token'] == 'successor'
+    assert noted['server_batch_audio_start'] == late_window['start'], noted['server_batch_audio_start']
+    assert noted['server_batch_audio_end'] == late_window['end'], noted['server_batch_audio_end']
+
+    def start_after_an_earlier_window():
+        assert server_batch_audio.note_server_batch_audio(
+            uid,
+            'reconnect',
+            now.timestamp() - 60,
+            now.timestamp() - 55,
+            producer_token=winner,
+            firestore_client=client,
+        )
+        return row_ref.get().to_dict()['server_batch_audio_start']
+
+    # The window is kept in each case. The start does not cross another recording of the device or an erased one.
+    beside = {'source': 'omi', 'client_device_id': 'synthetic-phone', 'started_at': now - timedelta(seconds=30)}
+    neighbour = user.collection('conversations').document('beside')
+    neighbour.set({**beside, 'finished_at': now - timedelta(seconds=25)})
+    assert start_after_an_earlier_window() == now.timestamp()
+    neighbour.delete()
+    marker = user.collection('deleted_conversations').document('erased')
+    marker.set({'started_at': now - timedelta(seconds=30)})
+    assert start_after_an_earlier_window() == now.timestamp()
+    marker.delete()
+    assert start_after_an_earlier_window() == now.timestamp() - 60
+    row_ref.update({'server_batch_audio_closed': True})
     assert not server_batch_audio.note_server_batch_audio(
         uid,
         'reconnect',
-        now.timestamp(),
-        now.timestamp() + 10,
+        late_window['start'] - 65,
+        late_window['end'] + 5,
         producer_token=winner,
         firestore_client=client,
     )
-    assert row_ref.get().to_dict()[listen_reconnect.FIELD]['token'] == 'successor'
-    print('PASS: mobile batch competing claims, reconnect ABA and late producer bounds are fenced')
+    assert row_ref.get().to_dict()['server_batch_audio_end'] == late_window['end']
+    print(
+        'PASS: mobile batch competing claims and reconnect ABA are fenced; a late window only widens an open recording'
+    )
+
+
+def _new_pushd_finalization_job(client: Any, uid: str, *, byok: bool = False):
+    cid = f'pushd-finalization-{uuid.uuid4().hex}'
+    _seed_empty_live_conversation(client, uid, cid)
+    assert conversations_db.store_conversation_photos(
+        uid,
+        cid,
+        [ConversationPhoto(id='photo', base64='aGVsbG8=', description='synthetic finalization fixture')],
+        firestore_client=client,
+    )
+    with patch.dict(os.environ, {'LISTEN_FINALIZATION_DISPATCH_MODE': 'inline'}):
+        intent = lifecycle_service.request_finalization(
+            uid, cid, has_byok_keys=byok, listen_local_byok=byok, firestore_client=client
+        )
+    assert intent['route'] == ('listen_local' if byok else 'pusher'), intent
+    ref = client.collection(finalization_jobs_db.FINALIZATION_JOBS_COLLECTION).document(intent['job_id'])
+    return cid, ref, intent['dispatch_generation']
+
+
+def _assert_pushd_legacy_104_claims_and_replay(client: Any, uid: str) -> None:
+    jobs = finalization_jobs_db
+    cid, ref, generation = _new_pushd_finalization_job(client, uid)
+    ready = threading.Barrier(2)
+
+    def claim_and_finish(*, inline: bool) -> tuple[str, bool]:
+        # Pre-P0 Python ignores the route discriminator and supplies the same
+        # job coordinates as backend-sync. Exercise their real transaction race.
+        ready.wait(timeout=10)
+        claim = jobs.claim_finalization_job(
+            ref.id,
+            generation,
+            expected_uid=uid if inline else None,
+            expected_conversation_id=cid if inline else None,
+            count_worker_claim=not inline,
+            firestore_client=client,
+        )
+        if claim['status'] != 'claimed':
+            return claim['status'], False
+        epoch = claim['lease_epoch']
+        assert epoch is not None
+        # Simulate a successful integration delivery on the winning job.
+        assert jobs.mark_finalization_fanout_completed(ref.id, generation, epoch, firestore_client=client)
+        terminal = jobs.mark_finalization_completed(ref.id, generation, epoch, firestore_client=client)
+        return 'claimed', terminal
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        contenders = [pool.submit(claim_and_finish, inline=inline) for inline in (True, False)]
+        results = [contender.result(timeout=15) for contender in contenders]
+    assert results.count(('claimed', True)) == 1 and any(
+        status in {'leased', 'completed'} for status, _ in results
+    ), results
+    assert ref.get().to_dict()['status'] == 'completed'
+
+    _, ref, generation = _new_pushd_finalization_job(client, uid)
+    # The Go wire test shows the legacy 201 leaves the row untouched. Age
+    # that queued row past the recovery threshold without waiting in real time.
+    now = datetime.now(timezone.utc)
+    with patch.object(jobs, '_now', return_value=now + timedelta(seconds=301)):
+        replay = jobs.claim_finalization_replay(ref.id, stale_after=timedelta(seconds=300), firestore_client=client)
+    assert replay['status'] == 'queued' and replay['dispatch_generation'] == generation + 1 and replay['created']
+    assert jobs.claim_finalization_job(ref.id, generation, firestore_client=client)['status'] == 'stale_generation'
+    assert jobs.claim_finalization_job(ref.id, generation + 1, firestore_client=client)['status'] == 'claimed'
+    print('PASS: pre-P0 and Cloud Tasks claims have one terminal winner; delayed platform work replays')
+
+
+def _assert_pushd_listen_local_byok_recovers_after_lease_expiry(client: Any, uid: str) -> None:
+    jobs = finalization_jobs_db
+    cid, ref, generation = _new_pushd_finalization_job(client, uid, byok=True)
+    assert jobs.claim_finalization_job(ref.id, generation, firestore_client=client)['status'] == 'blocked_byok'
+    claim = jobs.claim_finalization_job(
+        ref.id, generation, allow_byok=True, expected_uid=uid, expected_conversation_id=cid, firestore_client=client
+    )
+    assert claim['status'] == 'claimed'
+    epoch = claim['lease_epoch']
+    assert epoch is not None
+    expires = ref.get().to_dict()['lease_expires_at']
+    # Model process loss by leaving the live lease untouched.
+    with patch.object(jobs, '_now', return_value=expires + timedelta(seconds=1)):
+        recovery = jobs.recover_stranded_byok_jobs(firestore_client=client)
+        assert recovery['blocked'] == 1, recovery
+        assert ref.get().to_dict()['status'] == 'blocked_byok'
+        assert not jobs.mark_finalization_completed(ref.id, generation, epoch, firestore_client=client)
+        assert jobs.claim_finalization_job(ref.id, generation, firestore_client=client)['status'] == 'blocked_byok'
+        resumed = lifecycle_service.request_finalization(
+            uid, cid, has_byok_keys=True, listen_local_byok=True, firestore_client=client
+        )
+        assert resumed['route'] == 'listen_local' and resumed['job_id'] == ref.id
+        replacement = jobs.claim_finalization_job(
+            ref.id, resumed['dispatch_generation'], allow_byok=True, firestore_client=client
+        )
+        assert replacement['status'] == 'claimed'
+        replacement_epoch = replacement['lease_epoch']
+        assert replacement_epoch is not None and replacement_epoch > epoch
+        assert jobs.mark_finalization_fanout_completed(
+            ref.id, resumed['dispatch_generation'], replacement_epoch, firestore_client=client
+        )
+        assert jobs.mark_finalization_completed(
+            ref.id, resumed['dispatch_generation'], replacement_epoch, firestore_client=client
+        )
+    print('PASS: expired listen-local BYOK lease is fenced, blocked for Cloud Tasks, and resumed by a keyed session')
+
+
+def _assert_projection_settlement(client, uid):
+    cid, token = 'source', 'writer'
+    owner = client.collection('users').document(uid)
+    owner.set({'private_cloud_sync_enabled': True})
+    source = owner.collection('conversations').document(cid)
+    source.set({'private_cloud_sync_enabled': True, **listen_audio_writers.initial(token)})
+    debt = record_projection_rebuild
+    debt.mark_due(uid, cid, firestore_client=client)
+    before = debt.pending_version(uid, cid, firestore_client=client)
+    assert before is not None
+
+    def finish():
+        return listen_audio_writers.settle(uid, cid, token, retry_projection=True, firestore_client=client)
+
+    # Fail after staging the marker but before releasing the writer.
+    mark = debt.mark_due
+
+    def abort(*args, **kwargs):
+        mark(*args, **kwargs)
+        raise OSError('injected settlement failure')
+
+    with patch.object(debt, 'mark_due', abort):
+        try:
+            finish()
+        except OSError:
+            pass
+        else:
+            raise AssertionError('expected settlement to abort')
+    assert token in source.get().to_dict()[listen_audio_writers.WRITERS]
+    assert debt.pending_version(uid, cid, firestore_client=client) == before
+
+    assert finish()
+    after = debt.pending_version(uid, cid, firestore_client=client)
+    assert after is not None and after > before
+    assert not debt.retire_observed(uid, cid, observed_update_time=before, firestore_client=client)
+    assert not finish()
+    assert debt.pending_version(uid, cid, firestore_client=client) == after
+    assert not source.get().to_dict()[listen_audio_writers.WRITERS]
+    print('PASS: writer settlement restores projection debt atomically and fences a stale consumer')
 
 
 def main() -> int:
@@ -613,6 +791,7 @@ def main() -> int:
 
     client: Any = firestore.Client(project=PROJECT_ID)
     uid = f'listen-lifecycle-emulator-{uuid.uuid4().hex}'
+    _assert_projection_settlement(client, uid + '-projection')
     with patch.dict(os.environ, {'LISTEN_BATCH_RECONNECT_ENABLED': 'true'}):
         _assert_batch_reconnect_contention(client, uid)
     _assert_segment_content_contract(client, uid)
@@ -620,6 +799,8 @@ def main() -> int:
     _assert_photo_only_finalization_is_admitted(client, uid)
     _assert_legacy_photo_only_finalization_is_admitted(client, uid)
     _assert_restore_fences_fanout_until_record_registration(client, uid)
+    _assert_pushd_legacy_104_claims_and_replay(client, uid)
+    _assert_pushd_listen_local_byok_recovers_after_lease_expiry(client, uid)
     print('PASS: Firestore emulator fenced cleanup races and preserved listen content through fresh-generation replay')
     return 0
 

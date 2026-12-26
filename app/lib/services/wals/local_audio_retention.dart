@@ -7,10 +7,13 @@ import 'package:omi/services/wals/wal.dart';
 /// decides which retained recordings may go and in what order; `LocalWalSyncImpl` deletes them.
 ///
 /// Only two kinds of file are ever deletable here: pendant playback copies (never custody; they go
-/// first) and confirmed, retained audio (`synced` with `syncedAt > 0`), never the only copy of a
-/// conversation's audio (an on-device result has no server audio).
+/// first) and confirmed, retained audio (`server_audio`, `synced`, `syncedAt > 0`). Local-only on-device
+/// runner results (`onDeviceConversation != null`) are never deletable. Server-confirmed
+/// audio with `onDeviceOnly` keeps at least [confirmationGraceSeconds] even under
+/// cap or low-disk pressure.
+/// A transcript match alone cannot authorize removal, even under pressure.
 /// Custody (waiting, uploading, failed, refused), on-device pending, Transcribe Later holds,
-/// transport-only `syncedAt == 0` rows and sole copies are never selected (CUSTODY rule 2).
+/// transport-only `syncedAt == 0` rows and local-only runner results are never selected (CUSTODY rule 2).
 class LocalAudioRetention {
   const LocalAudioRetention({
     this.days = defaultDays,
@@ -19,6 +22,14 @@ class LocalAudioRetention {
   });
 
   static const defaultDays = 7;
+  static const speechRetentionSeconds = 60 * Duration.secondsPerDay;
+
+  static bool speechAgeProtected(Wal wal, int nowSeconds) =>
+      wal.speechDetectedNoText && wal.syncedAt > nowSeconds - speechRetentionSeconds;
+
+  static bool ageProtected(Wal wal, int nowSeconds) =>
+      speechAgeProtected(wal, nowSeconds) || wal.needsAudioProofForCleanup;
+
   static const defaultCapBytes = 2 * 1024 * 1024 * 1024;
 
   /// Below this much free space, retained audio is freed oldest first until [lowDiskTargetBytes].
@@ -34,6 +45,31 @@ class LocalAudioRetention {
 
   /// Kill switch: only an explicit `true` restores the legacy 30-day sweep for new installs.
   static const killSwitchFlag = 'local_audio_retention_v2_off';
+
+  static final _uploadWindowStart = DateTime.utc(2026, 12, 13, 16, 51).millisecondsSinceEpoch ~/ 1000;
+  static final _uploadWindowEnd = DateTime.utc(2026, 12, 23, 5, 10).millisecondsSinceEpoch ~/ 1000;
+  static final _uploadWindowKeptUntil = DateTime.utc(2027, 1, 31).millisecondsSinceEpoch ~/ 1000;
+
+  /// Below 2 GB free the other recordings go first; these only once less than this is free. New
+  /// recordings are refused below 512 MB, so they must go before that.
+  static const uploadWindowFloorBytes = 768 * 1024 * 1024;
+
+  /// Finished without the server ever confirming the sound, so this file may be the only copy:
+  /// released on a transcript match, transcribed on the phone, or written by an app that stored no
+  /// evidence.
+  static bool _lacksAudioEvidence(Wal wal) =>
+      !wal.playbackCopy && wal.syncedAt > 0 && wal.audioEvidence != WalAudioEvidence.serverAudio;
+
+  /// What automatic clean-up keeps past every age and size limit. Audio without evidence stays however
+  /// full the phone is. Recordings from these dates stay until January 31, unless it is nearly full:
+  /// the stored upload time alone cannot tell them (a reply without a job leaves it empty and a later
+  /// attempt replaces it), nor can the recording time (a device clock can run ahead).
+  static bool keepsUploadWindow(Wal wal, int nowSeconds, int? freeBytes) =>
+      _lacksAudioEvidence(wal) ||
+      (freeBytes == null || freeBytes >= uploadWindowFloorBytes) &&
+          nowSeconds < _uploadWindowKeptUntil &&
+          (wal.uploadedAt >= _uploadWindowStart || wal.syncedAt >= _uploadWindowStart) &&
+          (wal.timerStart <= _uploadWindowEnd || (wal.uploadedAt > 0 && wal.uploadedAt <= _uploadWindowEnd));
 
   final int days;
   final int capBytes;
@@ -84,12 +120,26 @@ class LocalAudioRetention {
     return seconds * perSecond;
   }
 
+  // Upgrades use confirmation age, never a capture-age or pressure shortcut.
+  // Even if the 2 GB target cannot be met, the seven-day floor wins.
+  static bool existingInstallEligible(Wal wal, int nowSeconds) {
+    final age = nowSeconds - wal.syncedAt;
+    return !wal.playbackCopy &&
+        deletable(wal) &&
+        !keepsUploadWindow(wal, nowSeconds, null) &&
+        wal.filePath?.endsWith('.bin') == true &&
+        age >= defaultDays * Duration.secondsPerDay &&
+        age >= confirmationGraceSeconds &&
+        !speechAgeProtected(wal, nowSeconds);
+  }
+
   /// Whether retention may ever delete [wal].
   static bool deletable(Wal wal) {
     if (wal.storage != WalStorage.disk) return false;
     // A playback copy is never custody: always deletable, and deleted first.
     if (wal.playbackCopy) return true;
-    return wal.status == WalStatus.synced &&
+    return !wal.needsAudioProofForCleanup &&
+        wal.status == WalStatus.synced &&
         wal.syncedAt > 0 &&
         wal.onDeviceConversation == null &&
         !wal.holdForUser &&
@@ -108,20 +158,23 @@ class LocalAudioRetention {
   }) {
     final candidates = rows.where((wal) => deletable(wal) && !protectedIds.contains(wal.id)).toList()
       ..sort(_oldestFirst);
-    final cutoff = nowSeconds - days * 86400;
     final chosen = <Wal>[];
     final kept = <Wal>[];
     for (final wal in candidates) {
-      final recordedEnd = wal.timerStart + wal.seconds;
-      final confirmedLongEnough = wal.playbackCopy || wal.syncedAt <= nowSeconds - confirmationGraceSeconds;
-      if (recordedEnd <= cutoff && confirmedLongEnough) {
+      if (expiresByAge(wal, nowSeconds)) {
         chosen.add(wal);
       } else {
         kept.add(wal);
       }
     }
     var retained = kept.fold<int>(0, (total, wal) => total + sizeOf(wal));
-    final byAge = List.of(kept)..sort(_oldestFirst);
+    final byAge = [
+      for (final wal in kept)
+        if (!wal.onDeviceOnly || wal.syncedAt <= nowSeconds - confirmationGraceSeconds) wal,
+    ]..sort((a, b) {
+        final rank = _pressureRank(a).compareTo(_pressureRank(b));
+        return rank != 0 ? rank : _oldestFirst(a, b);
+      });
     var index = 0;
     while (retained > capBytes && index < byAge.length) {
       final wal = byAge[index++];
@@ -138,6 +191,14 @@ class LocalAudioRetention {
     }
     return chosen;
   }
+
+  bool expiresByAge(Wal wal, int nowSeconds) =>
+      wal.timerStart + wal.seconds <= nowSeconds - days * Duration.secondsPerDay &&
+      (wal.playbackCopy || wal.syncedAt <= nowSeconds - confirmationGraceSeconds) &&
+      !ageProtected(wal, nowSeconds);
+
+  /// Among eligible copies, prefer keeping speech that produced no text.
+  static int _pressureRank(Wal wal) => wal.speechDetectedNoText ? 1 : 0;
 
   /// Playback copies before confirmed audio, then the oldest recording first.
   static int _oldestFirst(Wal a, Wal b) {

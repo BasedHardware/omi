@@ -40,6 +40,9 @@ the ring fills and overwrite-oldest discards audio.
   u8]`. The firmware acks with `NOTIFY_ACK` status 0, plus the granted caps where the ack format
   allows; otherwise the app re-reads INFO.
 - The app sends it after each connection, once it has read INFO and seen `CAP_LIVE_PERSIST` advertised.
+  Without an answer, or with one other than success or `INVALID_COMMAND`, it asks up to three times
+  before it subscribes to live audio; until then the firmware writes the ring as if disconnected. If
+  no try succeeds, live audio starts without a pendant copy, and the next start asks again.
   The firmware enables live persistence **for that connection only**. It reverts to legacy live
   behaviour (no ring write while subscribed) when a new connection has not opted in. While
   disconnected, the firmware writes the ring as it always has.
@@ -240,7 +243,8 @@ until fresh INFO confirms read_seq, preserving replay after lost/ambiguous ACKs.
 Known validated spans inside a READ may be skipped to avoid another file; that
 snapshot alone never authorizes ADVANCE, whose refs are validated again. A chunk
 never joins audio on opposite sides of a skipped span. Malformed packed audio
-retains the record; an exact-fit terminal frame is saved in full.
+is released only after §11 has kept its bytes; an exact-fit terminal frame is saved
+in full.
 
 One read owner covers the entire bounded-window pass through STOP, queued notification processing,
 in-flight index saves and final exact-prefix ADVANCE. Cancellation completes the
@@ -313,3 +317,190 @@ The upload header uses a hash of the physical device identifier. A whole-file
 match against admitted live bytes can settle the upload through the server
 duplicate receipt. Pendant ADVANCE continues to require verified phone-disk
 custody. Rollback uses `mobile-wal-source-positions-off=true`.
+
+## 9. Legacy CV1 3.0.20/3.0.21 windows, receipts and backoff (app-only)
+
+Legacy firmware (31-byte INFO, contract 0, caps 0, no ring id) keeps the rules
+in §6 and adds three app-side parts. None changes firmware, the WAL upload path
+or the custody contract for capability firmware.
+
+**Bounded windows** (`legacy_ring_windows.dart`). When the pass uses legacy
+framing and drain recovery owns the reader, a pass reads 13-byte CMD_RING_READ
+windows of 36, 72, 144, 288 and 576 records instead of one unbounded read. The
+ladder is kept in memory per device (at most 8) across passes. It climbs one
+rung after a window that requested the full rung and advanced, and drops to 36
+after any incomplete window. Each window is flushed and stored at its end; no
+tail is carried into the next window, because 3.0.21 frees a window at DONE
+before the app has stored it. `_readRingRange` completion rules are unchanged:
+DONE consistency, full proof, the 3.0.20 `clean` gate and one ADVANCE per
+window. A 3.0.20 window that stays unclean logs `legacy_window_unclean` and is
+never advanced. Other caps-0 firmware keeps the single read.
+
+**Content receipts** (`legacy_ring_receipts.dart`). Without a ring id a stored
+record is identified by content: the first 16 bytes of SHA-256 over the raw
+444-byte record as drained. A receipt is one contiguous seq run in one WAL
+file, kept in `<docs>/pendant_ring_custody/legacy_receipts_<device>.json`
+(tmp + flush + rename, serialized), scoped to the signed-in owner, expiring
+after 14 days and capped at 4096 records. It is written only after the WAL is
+flushed and its index row is durable; legacy windowed chunks now stamp the
+file digest for this. Every use revalidates the receipt as `_validateIndexedWal`
+does: index row present, not corrupted, on disk, same owner as the receipt and
+the current account, same device, frames and digest, no ring ids, file length
+and SHA-256 unchanged, all inside an `indexRevision` fence; nothing is
+memoized across notifications. A record is skipped only when device, owner,
+seq and fingerprint all match. Skipped seqs fold into the proven sequence, so a
+duplicate run in the middle of a window cannot stall its ADVANCE, and they are
+revalidated before that ADVANCE. The same seq with different content purges
+every receipt (ring cleared or reset); so does a write head below any receipt
+at pass start. Runs below the read pointer, or below a successful ADVANCE, are
+dropped. After a guard resync the read stops matching and recording.
+
+**Off-charger shutdown backoff** (`legacy_ring_backoff.dart`). Legacy firmware
+powers off on one low 5-second battery sample, so reading a sagging cell causes
+the shutdown it then retries. A strike is a windowed legacy pass that loses the
+link (stream closed or connection epoch changed; not an app cancel or the 15 s
+idle expiry) within 15 s of its first READ while charging is not known true.
+Three strikes defer automatic passes for 5, then 15, then 60 minutes; a pass is
+admitted at expiry as a probe. A completed pass, a read that kept receiving
+transfer data for 20 s after its first READ (measured to the last DATA, not to
+when the pass ended), charging observed true, or a manual sync clears it. A
+pass that ends later without a lost link and without 20 s of data (the pendant
+went silent and the idle timer ended it, or the app cancelled) leaves the
+strikes unchanged: it is neither evidence of a brownout nor of a healthy read.
+A user's Sync tap counts as manual on both paths: the independent drain and,
+with `mobile-pendant-independent-ring-drain` off, the coordinated pass that
+`WalSyncs.prepareManualRetry` arms. Unknown charging defers.
+State is per device in SharedPreferences (`legacyRingBrownoutBackoffV1`, 8
+devices, 24 h expiry, entries more than 60 minutes ahead ignored as a clock
+jump). The gate runs in `syncAll` before sync state changes and does no I/O
+unless engaged.
+
+**Capture mute on legacy firmware.** Capture mute first ships in 3.0.23 with a
+41-byte INFO, so a 31-byte INFO on the current connection proves there is none.
+`setCaptureMuted` skips the features read when this connection already proved
+no capture mute, or when it has a 31-byte INFO and the pendant is known legacy.
+That evidence is scoped to the physical connection: a lost link clears the INFO
+and the evidence epoch, so 3.0.23+ firmware still fails closed on a failed read.
+
+**Implicit state.** Window ladder: process memory, lost state restarts at 36.
+Receipts: owner-scoped atomic file validated on every use; a missing or stale
+receipt only causes a duplicate. `fileSha256` on legacy ring rows: new rows
+only, and only those are referenced by receipts. Backoff: SharedPreferences
+with expiry; lost state costs at most three strikes. `lastChargingStatus` and
+the mute evidence epoch: reset on connect and loss. Kill switches (read once per
+pass; absent or unloaded keeps the fix on): `mobile-ring-legacy-windows-off`
+(also turns off receipts), `mobile-ring-legacy-dedup-off`,
+`mobile-ring-legacy-backoff-off`.
+
+Residual risks: a crash between the index commit and the receipt write stores
+one chunk again; once a synced copy is purged its receipt fails validation and
+the record would be stored again; on 3.0.21 a WAL deleted between a skip and
+the pre-ADVANCE revalidation was already freed by the firmware at DONE.
+
+## 10. Old records on an updated pendant (app-only, #27949)
+
+3.0.23+ adopts the ring of 3.0.20/3.0.21, so the records in front were written
+by the old firmware. Those end with the size of a frame stored in the next
+record, followed by whatever the uncleared buffer held. The custody writer never
+stores a size without its frame and fills with zeros. The decoder is therefore
+chosen per record, not by the connected firmware (`LegacyFramedRecords`).
+
+- Every record goes through the strict decoder first. Only a record it refuses
+  is considered, and only under CAP_APP_ACK_RECLAIM with a ring id.
+- It must have the old shape: an RTC timestamp, valid encoder frames from byte
+  0, one size of 2..160 directly behind them, reserved last byte 0.
+- It must be proven old. Proof is a pair of blocks from one uncleared buffer:
+  the second opens with the size the first announced (or the first is filled
+  exactly), and behind the second's final size stand the first's bytes, with at
+  least one non-zero byte (eight behind an exactly filled block). Zeros prove
+  nothing, the custody writer leaves them too. A copy of the block before proves
+  nothing, a repeated notification delivers one.
+- The pair is either the record before and this one, or two of the next 16
+  records, found before any record only the new writer makes (room left behind
+  its frames, or the uptime flag). The ring runs old to new once, so everything
+  in front of a proven pair is old. Only damage is then left to rule out: behind
+  the size stand zeros (a restart) or the bytes of the block before, or the next
+  record opens with that size.
+- A record the records behind it do not settle yet is neither saved nor
+  released; the next READ asks for it together with them. When nothing follows,
+  it is refused.
+- Anything else is refused: the pass fails visibly, the diagnostics name the
+  record, and it stays on the pendant until §11 has kept its bytes.
+
+Only the last record read is remembered. A read that ended inconsistent may
+have delivered shifted bytes under its sequence numbers, so a record from it can
+still prove the next one old but never refuse it or call it new.
+
+Accepted records are saved, indexed and released like any other. Each pass that
+met such records logs `legacy_framed_records` with two counts (accepted,
+refused), which are also in the diagnostics export.
+
+Residual: the last old block stays refused, and is kept raw (§11), when nothing
+proves it: the block before it is not known (it is the only one
+left, the app restarted exactly there, or the pendant restarted just before it),
+or that block was filled exactly and fewer than 8 non-zero bytes stand behind
+the final size. A block alone between two restarts is read only when a proven
+pair stands behind it.
+
+**Pause.** The old firmware has no capture mute, so a record known to be old goes
+through the pause filter of 3.0.20/3.0.21 whatever the pendant runs now: same
+stored windows, same one-second margin after the tap, same fallback to the
+stored position without a valid clock. A record goes by its one timestamp,
+whole. That includes exactly filled blocks that a proven pair behind them
+places in the old part, which the strict decoder accepts. All other records
+never meet the filter: the pendant's own mute covers them. An exactly filled old
+block with no proven pair behind it, in practice one of the last old blocks
+(about 1 in 80 is filled exactly), is therefore not filtered. A dropped record
+is stored as an empty marker (range only, no audio, nothing to upload), which is
+what lets ADVANCE release it.
+
+The windows (`legacyCapturePauseWindowsV1`, SharedPreferences) survive an app
+restart and a firmware update. They are gone after sign-out, after a reinstall
+or on another phone, 30 days after the pause ended, or past the newest 64
+pauses; pauses made before the app kept windows were never stored. Without a
+window that covers it a record is kept.
+
+## 11. Records that do not decode (app-only, VP-03)
+
+One record the decoder refused used to stop every read at its position. The
+phone asked for it again forever, and good audio behind it was overwritten as
+recording went on. Now the phone keeps the bytes and reads on:
+
+- The first refusal still ends the read. Nothing is saved or released: the bytes
+  may have come in wrong. The app remembers the record in memory.
+- **Two real reads.** Only a second READ command to the pendant that returns the
+  same bytes for the same pendant, ring id and sequence proves what the card holds.
+  Different bytes replace the remembered ones and prove nothing.
+- **Write, flush, read back, then release.** The phone writes the 444 bytes into the
+  `.ring-empty` marker of that position (`raw`: sequence to base64), fsyncs it, reads
+  the file back and compares every byte, and indexes it with its digest. The ordinary
+  proof then hashes the file again before ADVANCE. If any step fails (storage full,
+  I/O error, changed bytes, index not durable), nothing is released and the next read
+  tries again.
+- **A crash loses and repeats nothing.** Once indexed, the next connection releases the
+  record from the index without reading it again. Before that, the pendant still has it,
+  and saving it again replaces the same file, which is named by its content.
+- **At most three per connection.** After that the record is refused, as with the kill
+  switch, until the pendant reconnects. A decoder bug or a new format must not empty the
+  pendant into files nothing can play.
+- Only under CAP_APP_ACK_RECLAIM with a ring id. Older firmware is unchanged.
+
+**Ownership and cleanup.** The marker belongs to the signed-in account, like any
+recording. After sign-out it stays on the phone, hidden from other accounts; account
+deletion removes it. That includes a file the app wrote but died before indexing, even one
+cut short: it names its owner ahead of the bytes, and account deletion (or, if interrupted,
+the next app start) looks for such files by owner. It is never uploaded and never gets the audio proof automatic
+retention and "Free up space" require, so only "Delete everything" removes it earlier.
+Nothing decodes the kept bytes yet.
+
+**Telemetry.** `Undecodable Ring Record` with `outcome` (`kept` or `session_cap`), the
+count on this connection and the firmware version. No bytes, position or device id.
+
+**Implicit state.** The remembered record and the count: process memory, one per reader.
+After a restart the record needs two more reads. Kill switch: `mobile-ring-raw-record-off`
+(absent or unloaded keeps the fix on). With it on, nothing is saved raw, released or
+skipped. Records kept before it is set stay kept.
+
+A batch the card cannot return at all (VP-02) is not covered. There are no bytes to
+keep, and READ answers a bad batch and a busy card with the same status, so the app
+cannot tell a permanent loss from a passing one.

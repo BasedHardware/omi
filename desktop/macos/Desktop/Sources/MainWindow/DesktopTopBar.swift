@@ -5,8 +5,7 @@ import SwiftUI
 ///
 /// **It carries the destinations flat, and nothing opens.** On the left, one pill per destination:
 /// `Chat`, `Brain`, `Tasks`, `Apps`. On the right, operational status and Settings
-/// stay persistent; referral remains available from Settings without competing
-/// with the product's primary destinations.
+/// stay persistent.
 ///
 /// The bar used to spell out `Home · Memory · Tasks · Apps` beside `Listening` and `Capture`, and both
 /// halves were wrong once Home became a search surface. A **`Memory` destination sitting next to a
@@ -48,7 +47,6 @@ struct DesktopTopBar: View {
   /// Items created after this instant count as "new" — updated whenever Omi
   /// last resigned front (see DesktopHomeView).
   let sinceDate: Date
-  @State private var showingReferral = false
 
   private var newConversations: Int {
     appState.conversations.filter { $0.createdAt > sinceDate && $0.deleted != true }.count
@@ -105,14 +103,6 @@ struct DesktopTopBar: View {
     // belongs to the shared top-bar component so every shell and exported preview paints it above the
     // destination sibling rather than relying on each call site to remember (INV-NAV-1).
     .zIndex(1)
-    .sheet(isPresented: $showingReferral) {
-      ReferralSheetView()
-    }
-    .onReceive(NotificationCenter.default.publisher(for: .openReferralSheet)) { _ in
-      // The rating prompt's refer-a-friend proposal opens the same sheet as
-      // the top bar's own Refer control.
-      showingReferral = true
-    }
   }
 
   /// The complete primary navigation remains available when the full row of pills will not fit beside

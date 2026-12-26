@@ -212,6 +212,15 @@ describe('analyze — confidence gate', () => {
 // --- onContextSwitch: departing frame + gating ------------------------------
 
 describe('onContextSwitch', () => {
+  it('has no earlier frame to fall back to after the account changed', async () => {
+    const a = new TaskAssistant()
+    await a.analyze(makeFrame({ app: 'Notion' }))
+    h.runScreenTaskPipeline.mockClear()
+    a.forgetAccount()
+    await a.onContextSwitch(null, 'Chrome', null)
+    expect(h.runScreenTaskPipeline).not.toHaveBeenCalled()
+  })
+
   it('extracts from the DEPARTING frame, not the new context', async () => {
     h.runScreenTaskPipeline.mockResolvedValue({ results: [makeTask()], gateOutcome: 'passed', auditSample: false })
     const departing = makeFrame({ app: 'Slack', windowTitle: 'Acme — general' })

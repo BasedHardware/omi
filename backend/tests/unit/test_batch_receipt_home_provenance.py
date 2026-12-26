@@ -13,6 +13,12 @@ from tests.unit.test_sync_future_recovery_admission import admission as admissio
 from tests.unit.test_sync_capture_time_skew import _default_skew as _default_skew  # pyright: ignore[reportPrivateUsage]
 
 
+@pytest.fixture(autouse=True)
+def ordinary_intake_for_synthetic_audio(monkeypatch):
+    # These fixtures use silent audio to exercise ordinary STT admission.
+    monkeypatch.setenv('BATCH_PIPELINE_INTAKE_SILENCE_DROP_ENABLED', 'false')
+
+
 @pytest.mark.parametrize('runs', [('shared', 'shared'), ('left', 'right')])
 def test_projected_parts_keep_only_their_proven_relative_clock(admission, tmp_path, monkeypatch, runs):
     from utils.batch_pipeline.projection_parts import split_result
@@ -55,8 +61,9 @@ def test_projected_parts_keep_only_their_proven_relative_clock(admission, tmp_pa
 
 
 def test_relative_upload_anchor_requires_one_device_run_and_one_time_basis(monkeypatch):
+    from utils.sync.clock_run import ESTIMATED_POLICY
     from utils.sync.receipt_provenance import upload_run
-    from utils.sync.receipt_clock import ESTIMATED_POLICY, POLICY
+    from utils.sync.receipt_clock import POLICY
 
     paths = ['audio_clkerun1_1700000000.bin', 'audio_clkerun1_1700000002.bin']
     context = {'capture_clock_policy': ESTIMATED_POLICY}

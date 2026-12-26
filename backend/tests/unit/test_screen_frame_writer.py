@@ -12,6 +12,7 @@ the env-driven HMAC signer, with the cache reset around each test so the
 env var actually takes effect.
 """
 
+import contextlib
 import hashlib
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
@@ -69,6 +70,13 @@ def _stub_boundaries(monkeypatch):
     fake_redis.try_consume_screen_frame_jti.return_value = True
     monkeypatch.setattr(writer_mod, "storage", fake_storage)
     monkeypatch.setattr(writer_mod, "redis_db", fake_redis)
+    # A live conversation on an account with no destructive operation in flight.
+    fake_conversations = MagicMock()
+    fake_conversations.get_conversation_raw_snapshot.return_value = {"id": "conv-1"}
+    fake_conversations.is_soft_deleted.return_value = False
+    monkeypatch.setattr(writer_mod, "conversations_db", fake_conversations)
+    monkeypatch.setattr(writer_mod.conversation_tombstones, "is_deleted", lambda *_: False)
+    monkeypatch.setattr(writer_mod, "external_write_fence", lambda _uid: contextlib.nullcontext())
 
     monkeypatch.delenv("SCREEN_FRAME_KMS_KEY", raising=False)
     monkeypatch.setenv("SCREEN_FRAME_SIGNING_SECRET", "test-secret")

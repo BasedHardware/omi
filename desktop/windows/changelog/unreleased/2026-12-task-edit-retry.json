@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Task edits that could not be saved are now sent again, without undoing a newer change from another device."
+  ]
+}

@@ -20,14 +20,18 @@ from utils.model_text import (
     UNTRUSTED_LEGEND,
     count_header,
     format_instant,
+    sign_in_failed,
     truncation_note,
     untrusted_block,
 )
 from utils.user_clock import clock_for_config
 
 # Import shared Google utilities
+from utils.integrations_registry import scope_consent_pending
+from utils.retrieval.turn_refs import register_record_ref
 from utils.retrieval.tools.google_utils import (
     GMAIL_READONLY_SCOPE,
+    GOOGLE_INTEGRATION_KEY,
     google_api_request,
     google_integration_has_scope,
     refresh_google_token,
@@ -35,6 +39,8 @@ from utils.retrieval.tools.google_utils import (
 import logging
 
 logger = logging.getLogger(__name__)
+
+SIGN_IN_EXPIRED = "Google authentication expired. Please reconnect your Google account from settings."
 
 
 async def get_gmail_messages(
@@ -268,6 +274,12 @@ async def get_gmail_messages_tool(
     Returns:
         Formatted list of emails with their details.
     """
+    # No new grant can carry the Gmail scope while it is pending, so never ask the user to (re)connect.
+    unavailable = (
+        'Gmail access is not available in Omi yet.'
+        if scope_consent_pending(GOOGLE_INTEGRATION_KEY, GMAIL_READONLY_SCOPE)
+        else None
+    )
     try:
         uid, integration, access_token, access_err = await run_blocking(
             db_executor,
@@ -275,8 +287,9 @@ async def get_gmail_messages_tool(
             cast(Optional[Dict[str, Any]], config),
             'google_calendar',
             'Gmail',
-            'Gmail is not connected. Please connect your Google account from settings to view your emails.',
-            'Gmail access token not found. Please reconnect your Google account from settings.',
+            unavailable
+            or 'Gmail is not connected. Please connect your Google account from settings to view your emails.',
+            unavailable or 'Gmail access token not found. Please reconnect your Google account from settings.',
             'Error checking Gmail connection',
         )
         if access_err:
@@ -286,9 +299,9 @@ async def get_gmail_messages_tool(
         clock = clock_for_config(config, uid)
 
         # A Google grant created before Gmail was requested carries no Gmail scope; calling
-        # the Gmail API with it fails with an opaque 403, so ask for a reconnect instead.
+        # the Gmail API with it fails with an opaque 403. Only suggest consent when it is available.
         if not google_integration_has_scope(integration, GMAIL_READONLY_SCOPE):
-            return (
+            return unavailable or (
                 'Gmail access has not been granted for this Google account. '
                 'Please reconnect Gmail from settings and approve email access.'
             )
@@ -322,7 +335,7 @@ async def get_gmail_messages_tool(
             refresh_google_token,
             uid,
             integration,
-            "Google authentication expired. Please reconnect your Google account from settings.",
+            unavailable or SIGN_IN_EXPIRED,
             (
                 "Authentication failed",
                 "401",
@@ -331,6 +344,8 @@ async def get_gmail_messages_tool(
             ),
         )
         if err:
+            if err == SIGN_IN_EXPIRED and not unavailable:
+                return sign_in_failed(err, must_reconnect=bool(integration.get('reauth_required')))
             return err
 
         if not messages:
@@ -338,6 +353,8 @@ async def get_gmail_messages_tool(
             label_info = f" in {label}" if label else ""
             return f"No emails found{query_info}{label_info}."
 
+        for message in messages:
+            register_record_ref((config or {}).get('configurable'), 'gmail_messages', message.get('id'))
         return _format_gmail_messages(messages, clock, max_results=max_results, query=query, label=label)
     except Exception as e:
         logger.error(f"❌ Unexpected error in get_gmail_messages_tool: {e}", exc_info=True)

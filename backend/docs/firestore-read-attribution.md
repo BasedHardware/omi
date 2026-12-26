@@ -12,10 +12,13 @@ emitted when `FIRESTORE_READ_LEDGER=1`. The service label is
 use `DD_SERVICE` (`backend-listen` and `pusher`). The ledger reuses the probe's billed
 `amount` and `kind`, scoped to clients in `based-hardware`; unknown client
 projects are counted and mark the day incomplete. It is sampled at p=1, so
-sampling error is zero. `backend`, `backend-listen` and `backend-projection-pump` must show a
+sampling error is zero. `backend` and `backend-listen` must show a
 snapshot in the last 15 minutes of the UTC day; other required services must appear
-at least once. `backend-projection-pump` is required only from 2026-11-22, its first full ledger
-day (`REQUIRED_FROM`); deleting the pump service needs that requirement reverted first. `pusher` stays in the shipped set and its rows still count,
+at least once. The Cloud Run service `backend-projection-pump` was deleted on
+2026-12-11 (SCA-8585) and is absent from `SHIPPED_SERVICES`,
+`COMPLETENESS_EXCLUDED`, and `REQUIRED_FROM`. Its historical ledger rows still
+count toward the total because `reduce_ledger` does not filter by membership in
+`SHIPPED_SERVICES`. `pusher` stays in the shipped set and its rows still count,
 but prod pusher is still the pre-ledger image, so a missing pusher snapshot
 is a recorded exclusion and does not make the day incomplete. Clear
 `COMPLETENESS_EXCLUDED` in `backend/scripts/firestore_read_reconcile.py`
@@ -203,7 +206,7 @@ means batch reads no longer follow completed work: the rolling hourly ratio exce
 completed in that hour. First query: compare
 `sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read"}[1h]))`
 with the same expression using `[1h] offset 1d`, then inspect
-`sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600`.
+`sum(increase(omi_batch_pipeline_completed_audio_seconds_total{job="prod-omi-batch-pipeline-worker"}[1h])) / 3600`. The job selector keeps Go Batch audio (job `prod-omi-workerd`, same metric name) out of the denominator until Go's Firestore reads are in the numerator (SCA-10339).
 Owner: Firestore cost owner, SCA-2173. A firing ticket on introduction is expected;
 keep agent routing (no human page) until the ratio has been below 45,000 once.
 Promotion is a separate reviewed change, not an automatic severity transition.
@@ -393,7 +396,7 @@ entrypoints do that before they read:
 |---|---|---|
 | backend, backend-listen, backend-sync, backend-sync-backfill | `backend/main.py` | imports `routers`, which import `database` |
 | backend-integration | `backend/main.py` | imports the same database-backed router process and is included in the required ledger service set |
-| backend-projection-pump | `backend/main.py` | `OMI_PROCESS_ROLE=projection_pump` limits startup to the pump; `FIRESTORE_READ_LEDGER_SERVICE=backend-projection-pump`; required and hot-tail from 2026-11-22 |
+| backend-projection-pump (Cloud Run service deleted 2026-12-11, SCA-8585) | `backend/main.py` (historical) | Absent from `SHIPPED_SERVICES`, `COMPLETENESS_EXCLUDED`, and `REQUIRED_FROM`. Historical ledger rows still count toward the total because `reduce_ledger` does not filter by membership in `SHIPPED_SERVICES`. |
 | llm_gateway | `backend/llm_gateway/main.py` | Gateway still records provider accounting through its retained accounting boundary |
 | desktop-backend | `backend/desktop_backend.py` | imports `routers` |
 | pusher | `backend/pusher/main.py` | imports `routers.pusher`, which imports `database.users` |
@@ -401,15 +404,14 @@ entrypoints do that before they read:
 | frame-request-retention-job | `backend/modal/frame_request_retention_job.py` | retention service imports `database._client` |
 | notifications-job | `backend/modal/job.py` | `utils/other/jobs.py` imports `utils/x_connector.py`, which imports `database._client` |
 
-`diarizer`, `parakeet`, `nllb-translation`, and `plugins` do not construct a
+`diarizer`, `parakeet`, and `plugins` do not construct a
 Firestore client.
 
 Production `firestore.Client(` construction is in `backend/database/_client.py`.
 There is no `firebase_admin.firestore.client(` and no product `AsyncClient(`.
 Operator and emulator scripts that call `firestore.Client(` without importing
 `database._client` are not covered. They are not the always-on fleet. Scripts
-that import a module which imports `_client` (for example
-`backend/scripts/enrich_historical_memory_graph.py`) are covered by the class
+that import a module which imports `_client` are covered by the class
 patch. Scripts that do not, including
 `backend/scripts/support/find_stripe_entitlement_mismatches.py` and
 `backend/scripts/scan_wake_word_variants.py`, are not.
@@ -580,8 +582,6 @@ and an overlapping context for the same entrypoint.
 | `routers/dream_sweep.py:canary_dream_agent` (`/v2/dream-agent/canary`) | `@read_origin('job:dream_agent_canary')` |
 | `routers/dream_sweep.py:sweep_dream_agent` (`/v2/dream-agent/sweep`) | `@read_origin('job:dream_agent_sweep')` |
 | `routers/candidate_integration_sweep.py:sweep_candidate_integrations` (`/v2/candidate-integrations/sweep`) | `@read_origin('job:candidate_integration_sweep')` |
-| `routers/feedback_admin.py:generate_yesterdays_feedback_report` (nightly target) | `@read_origin('job:feedback_report_yesterday')` |
-| `routers/feedback_admin.py:generate_feedback_report` (scheduled/manual dated backfill) | `@read_origin('job:feedback_report_generate')` |
 
 Cron HTTP routes already receive their route-template origins without these
 optional job decorators. `main.py` also launches live-STT refresh,

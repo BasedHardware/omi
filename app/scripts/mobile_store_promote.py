@@ -77,6 +77,15 @@ IOS_REVIEW_HOLD_STATES = (
 )
 
 
+def submission_hold(platform: str, version: str, build: str) -> str | None:
+    """Why this build may not be submitted to its store, or None when the variable names exactly it."""
+    name = f"{platform.upper()}_SUBMIT_ALLOWED_BUILD"
+    allowed = os.environ.get(name, "").strip()
+    if allowed == f"{version}/{build}":
+        return None
+    return f"{name} {f'is {allowed!r}' if allowed else 'is not set'}, not {version}/{build}; nothing submitted"
+
+
 class PromotionError(ValueError):
     pass
 
@@ -133,7 +142,7 @@ def require_notes(path: Path, version: str, platform: str) -> str:
             raise PromotionError("mobile changelog tooling unavailable")
         module = module_from_spec(spec)
         spec.loader.exec_module(module)
-        notes = module.store_notes(version, platform)
+        notes = module.store_notes(version, platform, release_path=path)
     except (ValueError, OSError) as exc:
         raise PromotionError(f"release notes are invalid: {exc}") from exc
     if not isinstance(notes, str) or not notes.strip():
@@ -615,6 +624,7 @@ def prepare_android(version: str, build_number: str) -> tuple[object, str]:
 
 
 PLAY_RELEASE_STATUSES = ("completed", "draft", "inProgress", "halted")
+ANDROID_INITIAL_ROLLOUT_FRACTION = 0.10
 
 
 def submit_android(
@@ -694,9 +704,13 @@ def _submit_android_edit(
     retained (one staged release per PUT), and their version codes must not
     overlap the written release's.
     """
-    if hold_if_required and (not automatic_review or status != "inProgress" or user_fraction != 0.01
-                             or base_release is not None):
-        raise PromotionError("Play held fallback is permitted only for an initial 1% submission")
+    initial_submission = (
+        status == "inProgress" and user_fraction == ANDROID_INITIAL_ROLLOUT_FRACTION and base_release is None
+    )
+    if hold_if_required and not (automatic_review and (initial_submission or status == "halted")):
+        raise PromotionError(
+            f"Play held fallback is permitted only for a halt or an initial {ANDROID_INITIAL_ROLLOUT_FRACTION:.0%} submission"
+        )
     if status is None:
         status = "draft" if CHANGES_NOT_SENT_FOR_REVIEW else "completed"
     if status not in PLAY_RELEASE_STATUSES:
@@ -746,8 +760,8 @@ def _submit_android_edit(
                 client.edits().commit(**commit_kwargs).execute()
                 return False
             except Exception as exc:
-                # A fallback is safe only for a new 1% submission and Play's explicit
-                # refusal to accept the automatic commit. A network error is ambiguous.
+                # A fallback is safe only for a new 10% submission or a halt, and only on Play's
+                # explicit refusal to accept the automatic commit. A network error is ambiguous.
                 if (
                     not hold_if_required
                     or getattr(getattr(exc, "resp", None), "status", None) != 400
@@ -815,6 +829,10 @@ def main() -> int:
             require_build(args.android_build, "PROMOTE_ANDROID_BUILD")
         elif args.android_build:
             raise PromotionError("Android build supplied for iOS-only promotion")
+        if ios and (hold := submission_hold("ios", args.version, args.ios_build)):
+            raise PromotionError(hold)
+        if android and (hold := submission_hold("android", args.version, args.android_build)):
+            raise PromotionError(hold)
         release = Path(__file__).resolve().parents[1] / "changelog/releases" / f"{args.version}.json"
         ios_notes = require_notes(release, args.version, "ios") if ios else ""
         android_notes = require_notes(release, args.version, "android") if android else ""

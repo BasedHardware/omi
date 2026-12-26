@@ -29,7 +29,10 @@ if str(ROOT / "backend") not in sys.path:
 
 # One fingerprint for writer and verifier: the dev qualification records
 # exactly what the production promotion recomputes.
-from scripts.verify_pusher_promotion_evidence import contract_fingerprint  # noqa: E402
+from scripts.verify_pusher_promotion_evidence import (  # noqa: E402
+    contract_fingerprint,
+    workflow_config_map_projection_fingerprints,
+)
 
 # SCA-4763: the isolated image-only canary is derived from the live workload, not
 # rendered from the dispatching main, so its receipt must derive the expected
@@ -381,6 +384,8 @@ def validate_live_identity(
 
     items = pods.get("items") if isinstance(pods.get("items"), list) else []
     identities: list[dict[str, Any]] = []
+    template_hashes = set()
+    pod_created_at = {}
     for pod in items:
         if not isinstance(pod, dict):
             continue
@@ -415,6 +420,9 @@ def validate_live_identity(
             raise ReceiptError("a live Pusher pod identity is incomplete")
         if not isinstance(image_id, str) or not image_id.endswith(f"@{digest}") or statuses[0].get("ready") is not True:
             raise ReceiptError("a live Pusher pod has not started the exact candidate digest as Ready")
+        template_hashes.add((pod_metadata.get("labels") or {}).get("pod-template-hash"))
+        # Qualification and canary receipts require exactly three fields per pod.
+        pod_created_at[pod_name] = pod_metadata.get("creationTimestamp")
         identities.append({"name": pod_name, "uid": pod_uid, "image_id": image_id})
     if len(identities) != replicas:
         raise ReceiptError("live Pusher pod identities do not cover every ready replica")
@@ -427,6 +435,9 @@ def validate_live_identity(
         "namespace": namespace,
         "ready_replicas": ready_replicas,
         "replicas": replicas,
+        "pod_template_hash": next(iter(template_hashes)) if len(template_hashes) == 1 else None,
+        "deployment_template_sha256": _canonical_sha256(template),
+        "pod_created_at": pod_created_at,
         "pods": identities,
     }
 
@@ -445,6 +456,8 @@ def record_live_receipt(
     derived_from_live: bool = False,
     live_release_name: str | None = None,
     live_config_map_name: str | None = None,
+    manifest_path: Path | None = None,
+    manifest_paths: list[Path] | None = None,
 ) -> dict[str, Any]:
     if not SHA_RE.fullmatch(source_sha):
         raise ReceiptError("Pusher receipt requires a full lowercase source SHA")
@@ -512,6 +525,17 @@ def record_live_receipt(
             + pod_template_semantic_difference(expected_projection, live_projection)
             + ")"
         )
+    try:
+        manifests = list(manifest_paths or [])
+        if not manifests:
+            manifests = [manifest_path or (ROOT / "backend/deploy/runtime_env.yaml")]
+        config_projections = workflow_config_map_projection_fingerprints(
+            config_map,
+            environment="prod" if environment == "prod" else "dev",
+            manifest_paths=manifests,
+        )
+    except (OSError, ValueError) as exc:
+        raise ReceiptError(f"could not project the live ConfigMap onto workflow-rendered keys: {exc}") from exc
     return {
         "schema_version": RECEIPT_SCHEMA_VERSION,
         "environment": "development" if environment == "dev" else "prod",
@@ -523,6 +547,8 @@ def record_live_receipt(
         "expected_pod_template_sha256": expected_template_sha,
         "live_pod_template_sha256": live_template_sha,
         "config_sha256": config_fingerprint(config_map, expected_name=config_name),
+        "rendered_config_sha256": config_projections["rendered_config_sha256"],
+        "preserved_config_sha256": config_projections["preserved_config_sha256"],
         "live_identity": identity,
     }
 
@@ -588,6 +614,7 @@ def main() -> int:
     )
     live.add_argument("--live-release-name")
     live.add_argument("--live-config-map-name")
+    live.add_argument("--manifest", type=Path, action="append")
     live.add_argument("--output", type=Path, required=True)
     qualification = subparsers.add_parser("record-qualification")
     qualification.add_argument("--deployment-receipt", type=Path, required=True)
@@ -610,6 +637,7 @@ def main() -> int:
                 derived_from_live=args.derived_from_live,
                 live_release_name=args.live_release_name,
                 live_config_map_name=args.live_config_map_name,
+                manifest_paths=args.manifest,
             )
         else:
             raw = json.loads(args.deployment_receipt.read_text(encoding="utf-8"))

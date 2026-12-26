@@ -34,6 +34,9 @@ from google.cloud import firestore, storage
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from config.rollout_cohorts import NO_SERVER_TEXT_COHORT
+from database.operator_firestore import operator_firestore_database
+from database.rollout_cohorts import read_memberships
 from utils.conversations.empty_capture_recovery import (
     Changed,
     AuthorityBlocked,
@@ -120,6 +123,11 @@ def encode_segments(modules, uid, segments, level):
     require(level in {'standard', 'enhanced'}, 'protection_unproven')
     compressed = zlib.compress(json.dumps(segments).encode('utf-8'))
     return modules.encryption.encrypt(compressed.hex(), uid) if level == 'enhanced' else compressed
+
+
+def server_text_allowed(client, uid):
+    """These tools run outside the serving processes, which hold the list themselves (utils.stt.server_text)."""
+    return not read_memberships(uid, firestore_client=client).get('prod', {}).get(NO_SERVER_TEXT_COHORT)
 
 
 class Census:
@@ -371,6 +379,7 @@ class Audio:
                 output = recognizers.canonical_wav(pcm)
                 provider = importlib.import_module('utils.stt.pre_recorded')
                 self.authorize(observed)
+                require(server_text_allowed(self.client, observed.uid), 'server_text_off')
                 response = provider.modulate_prerecorded_from_bytes(
                     output, language=None, return_language=True, attempts=2
                 )
@@ -500,7 +509,7 @@ def run(args):
     require(not args.apply or os.getenv('GCP_AGENT_TIER') not in {'ro-prod', 'ro-dev'}, 'read_only_tier')
     require(not args.apply or os.getenv('CAPTURE_EMPTY_APPLY_AUTHORIZED') == OPERATION, 'apply_authorization_required')
     modules = runtime()
-    census = Census(firestore.Client(project=PROJECT), args.pace_seconds)
+    census = Census(firestore.Client(project=PROJECT, database=operator_firestore_database(PROJECT)), args.pace_seconds)
     audio = Audio(
         storage.Client(project=PROJECT),
         modules,

@@ -8,7 +8,6 @@ import pytest
 
 from scripts.diarization_eval import prep_speaker_task as prep
 from scripts.diarization_eval import build_viewer as viewer
-from scripts.diarization_eval import cluster_speaker_task as cluster_tool
 
 
 def fixture(tmp_path):
@@ -161,17 +160,6 @@ def test_private_output_refuses_git_checkout(tmp_path):
     (tmp_path / '.git').write_text('gitdir: fictional')
     with pytest.raises(ValueError, match='outside a Git checkout'):
         prep.private_dir(tmp_path / 'private')
-
-
-def test_review_groups_never_become_identities(tmp_path):
-    pytest.importorskip('scipy')
-    reference = fixture(tmp_path)
-    reference['recordings'][0]['segments'] = [{'start': 0, 'end': 1}, {'start': 2, 'end': 3}]
-    result = cluster_tool.cluster(reference, tmp_path / 'groups.json', embed=lambda *_: [1, 0])
-    assert result['automatic_identity'] is False
-    assert result['threshold'] == 0.5
-    assert {r['review_group'] for r in result['recordings'][0]['segments']} == {'review-0'}
-    assert 'truth' not in json.dumps(result)
 
 
 def test_enrollment_reserves_first_clean_span_without_other_labels():

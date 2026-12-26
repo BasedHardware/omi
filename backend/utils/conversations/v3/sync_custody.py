@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 
+from database.recording_cuts import SEND_BLOCKED
 from utils.conversations.v3.policy import builder_eligible
 
 MAX_DONORS = 8
@@ -65,6 +66,7 @@ def transfer(survivor, donors, load_card):
             for field in (
                 'audio_files',
                 'deleted_spans',
+                SEND_BLOCKED,
                 'v3_audio_erased',
                 'v3_audio_purge_pending',
                 'v3_backfill_run',

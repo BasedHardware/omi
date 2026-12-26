@@ -49,6 +49,9 @@ class _ThrottledSync extends ChangeNotifier with WalDerivedSyncViews implements 
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   String get currentFirmwareVersion => 'Unknown';
   @override
   Future<void> refreshRingStorageStatus() async {}
@@ -59,6 +62,10 @@ class _Device extends ChangeNotifier implements DeviceProvider {
 class _User extends ChangeNotifier implements UserProvider {
   @override
   bool get privateCloudSyncEnabled => false;
+  @override
+  bool get privateCloudSyncKnown => true;
+  @override
+  bool get privateCloudSyncSaving => false;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

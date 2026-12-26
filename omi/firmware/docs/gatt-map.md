@@ -61,7 +61,7 @@ per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 | 1 | 4 | Zephyr reset-cause flags, captured before early raw-register clearing |
 | 5 | 4 | Uptime seconds |
 | 9 | 2 | Uncorrected battery ADC millivolts; `0xffff` unavailable |
-| 11 | 1 | Charging state; `0xff` unavailable |
+| 11 | 1 | Active charger output (/CHG low = 1); `0xff` unavailable |
 | 12 | 1 | Reserved zero |
 | 13 | 4 | Microphone overrun count |
 | 17 | 4 | BLE TX drop count |
@@ -74,6 +74,11 @@ per-connection snapshot, refreshed at offset zero; split reads stay coherent.
 | 34 | 2 | Negotiated supervision timeout, 10 ms units; `0xffff` unavailable |
 | 36 | 1 | TX PHY: 1 = 1M, 2 = 2M, 4 = Coded; `0xff` unavailable |
 | 37 | 1 | RX PHY, same encoding as TX |
+
+The Settings charging byte and diagnostic charging byte report the active charger
+pin. A powered dock can read 0 after termination. BAS can then report 100 once
+VIN, released /CHG and near-regulation cell voltage agree. The critical cutoff
+and diagnostic mV use measured terminal voltage before display compensation.
 
 Reset cause defaults to `0xffffffff` if unavailable. Counters start at zero.
 The current firmware leaves bytes 25–29 unavailable, preserving their existing

@@ -22,6 +22,7 @@ from tests.unit.fixtures.strict_firestore_transaction import (
 )
 from utils import encryption
 from utils.conversations import finalizer, lifecycle, transcribing_hold
+from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.recovery import raw_transcript_bytes
 from utils.conversations.terminal_relevance import valid_decision
 
@@ -80,7 +81,6 @@ def pipeline(monkeypatch):
     monkeypatch.setattr(worker, 'release_job_run_lock', lambda *args: None)
     monkeypatch.setattr(worker, 'should_skip_background_account_mutation', lambda *args, **kwargs: False)
     monkeypatch.setattr(finalizer, 'get_cached_user_geolocation', lambda uid: None)
-    monkeypatch.setattr(finalizer, '_maybe_start_shadow', lambda *args: None)
     monkeypatch.setattr(pc, 'is_release_probe_uid', lambda uid: False)
     monkeypatch.setattr(pc, '_enrich_meeting_context', lambda *args: None)
     monkeypatch.setattr(pc, 'resolve_speakers_for_processing', lambda *args, **kwargs: False)
@@ -548,6 +548,26 @@ def test_decode_status_is_opt_in_and_not_written(pipeline):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('sealed_native', [False, True], ids=['ordinary', 'sealed-native'])
+async def test_capture_end_strictly_decodes_only_sealed_native_candidates(pipeline, monkeypatch, sealed_native):
+    _seed(
+        pipeline,
+        record_lane_owner='batch_live_v1' if sealed_native else None,
+        record_audio_closed=sealed_native,
+        private_cloud_sync_enabled=True,
+    )
+    monkeypatch.setattr(finalizer, 'reserve_recording', lambda *_: None)
+
+    disposition, data, conversation = await finalizer._load_admitted_conversation(
+        UID, CID, JOB, 1, 1, ProcessingTrigger.CAPTURE_END
+    )
+
+    assert disposition is None
+    assert conversation.transcript_segments == []
+    assert data.get('_recovery_transcript_decoded') is (True if sealed_native else None)
+
+
+@pytest.mark.asyncio
 async def test_rule_discard_keeps_stored_speaker_metadata_with_its_transcript(pipeline, monkeypatch):
     """Resolution runs before relevance; a discard that keeps the stored
     transcript must also keep the speaker metadata describing it."""
@@ -675,7 +695,7 @@ def test_recovery_does_not_regenerate_admitted_audio(pipeline, monkeypatch, trig
 
     monkeypatch.setattr(pc, '_get_structured', keep)
     monkeypatch.setattr(pc, 'trigger_conversation_apps', lambda *args, **kwargs: None)
-    monkeypatch.setattr(pc, '_extract_memories', lambda *args: None)
+    monkeypatch.setattr(pc, '_extract_memories', lambda *args, **kwargs: None)
     monkeypatch.setattr(pc, 'submit_with_context', lambda *args, **kwargs: None)
     monkeypatch.setattr(pc.conversations_db, 'update_conversation', lambda *args: None)
     factory = MagicMock(return_value=[])

@@ -25,9 +25,9 @@ routers/<domain>.py         → returns the normalized dict
 FastAPI response_model      → validates dict against Pydantic model, serializes to JSON
 ```
 
-**Exemplar:** `database/goals.py:get_user_goal()` →
+**Exemplar:** `database/goals.py:get_goal_by_id()` →
 `utils/goals_response.py:normalize_goal_response()` →
-`routers/goals.py:get_current_goal(response_model=GoalResponse)`.
+`routers/goals.py:get_goal_by_id(response_model=GoalResponse)`.
 
 The normalizer handles coercion that Pydantic's runtime validation cannot:
 Firestore `Datetime` → `datetime`, stringy booleans, missing-field defaults,

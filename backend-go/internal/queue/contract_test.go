@@ -316,6 +316,7 @@ func TestOpenRejectsInvalidPolicyAndDeclarations(t *testing.T) {
 		"no attempts":         func(c *Config) { c.MaxAttempts = 0 },
 		"no deterministic":    func(c *Config) { c.DeterministicMax = 0 },
 		"no reconcile budget": func(c *Config) { c.ReconcileMax = 0 },
+		"negative spare":      func(c *Config) { c.ExtraConns = -1 },
 		"no workers":          func(c *Config) { c.Workers = 0 },
 		"no gate timeout":     func(c *Config) { c.GateTimeout = 0 },
 		"no gate cause":       func(c *Config) { c.GateAbandoned = "" },
@@ -369,5 +370,18 @@ func TestUndeclaredCauseIsRecordedAsUnknown(t *testing.T) {
 	apply(t, claim(t, ctx, s), Retry("nobody-declared-this", time.Hour))
 	if j, err := s.Get(ctx, "job"); err != nil || j.Reason == nil || *j.Reason != CauseUnknown {
 		t.Fatalf("got %+v %v, want reason unknown", j, err)
+	}
+}
+
+func TestVendorPoolHeadroom(t *testing.T) {
+	cfg := testConfig()
+	cfg.Workers = 4
+	cfg.ExtraConns = 8
+	store := openStore(t, pgtest.New(t), cfg, testKinds())
+	if got := store.pool.Config().MaxConns; got != 24 {
+		t.Fatalf("main pool size %d, want 24", got)
+	}
+	if got := store.heartbeat.Config().MaxConns; got != heartbeatMaxConns(cfg.Workers) {
+		t.Fatalf("extra connections changed heartbeat pool size to %d", got)
 	}
 }

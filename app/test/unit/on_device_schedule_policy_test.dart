@@ -18,6 +18,8 @@ void main() {
     Duration pending = const Duration(minutes: 30),
     DateTime? lastRunAt,
     bool transcribeNow = false,
+    bool foreground = false,
+    bool hot = false,
   }) {
     return policy.decide(OnDeviceRunInputs(
       schedule: schedule,
@@ -27,8 +29,36 @@ void main() {
       lastRunAt: lastRunAt,
       now: now,
       transcribeNowRequested: transcribeNow,
+      isForeground: foreground,
+      isHot: hot,
     ));
   }
+
+  group('a hot phone', () {
+    const waitsForHeat = OnDeviceRunDecision.wait(OnDeviceRunReason.phoneTooHot);
+
+    test('waits on every schedule, on a charger and in the foreground', () {
+      for (final schedule in OnDeviceSchedule.values) {
+        expect(decide(schedule: schedule, charging: true, hot: true), waitsForHeat);
+        expect(decide(schedule: schedule, foreground: true, hot: true), waitsForHeat);
+        expect(decide(schedule: schedule, hot: true), waitsForHeat);
+      }
+    });
+
+    test('still runs when the reader asks for it', () {
+      expect(
+        decide(charging: true, hot: true, transcribeNow: true),
+        const OnDeviceRunDecision.run(OnDeviceRunReason.userRequested),
+      );
+    });
+
+    test('with nothing pending reports nothing pending', () {
+      expect(
+        decide(pending: Duration.zero, hot: true),
+        const OnDeviceRunDecision.wait(OnDeviceRunReason.nothingPending),
+      );
+    });
+  });
 
   group('nothing pending', () {
     test('waits on every schedule, even on a charger or when asked', () {

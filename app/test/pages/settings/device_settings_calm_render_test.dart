@@ -29,7 +29,7 @@ import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/services/wals/wal_derived_views.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../../helpers/sfpro_font_fixtures.dart';
@@ -56,6 +56,9 @@ class _Device extends ChangeNotifier implements DeviceProvider {
       : settingsBatteryLevel = firstChargePending ? -1 : batteryLevel;
 
   final device = BtDevice(id: 'omi-evidence', name: 'Omi', type: DeviceType.omi, rssi: -40);
+  @override
+  bool get supportsInteractiveTutorial => true;
+
   @override
   BtDevice? get connectedDevice => device;
   @override
@@ -90,6 +93,8 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   @override
   String get latestStableFirmwareVersion => '';
   @override
+  bool get offersStableFirmwareRollback => false;
+  @override
   Future<void> getDeviceInfo({bool forceRefresh = false}) async {}
   @override
   void markDisconnectIntentional(String deviceId) {}
@@ -117,12 +122,23 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   double get bleReceiveRateKbps => 0;
   @override
   double get wsSendRateKbps => 0;
+  _Capture({this.pausePending = false, this.resumePending = false});
+
+  /// The reader paused the pendant, which has not confirmed it.
   @override
-  String? get liveCaptureSource => null;
+  final bool pausePending;
+
+  /// And then resumed it, which is not confirmed either.
   @override
-  bool get isPaused => false;
+  final bool resumePending;
   @override
-  bool get havingRecordingDevice => false;
+  String? get liveCaptureSource => pausePending ? 'omi' : null;
+  @override
+  bool get isPaused => pausePending;
+  @override
+  bool get isCallActive => false;
+  @override
+  bool get havingRecordingDevice => pausePending;
   @override
   List<TranscriptSegment> get segments => const [];
   @override
@@ -135,56 +151,21 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _Sync extends ChangeNotifier implements SyncProvider {
+class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   _Sync(this.wals);
 
   final List<Wal> wals;
-
-  late final _views = WalDerivedViews(wals);
-  @override
-  WalDerivedViews get derivedWals {
-    _views.refresh();
-    return _views;
-  }
-
-  @override
-  void dispose() {
-    _views.dispose();
-    super.dispose();
-  }
 
   @override
   SyncState get syncState => const SyncState();
   @override
   bool get isSyncing => false;
   @override
-  bool get isPendantTransferActive => false;
-  @override
-  bool get uploadsFailing => false;
-  @override
-  int get readyRingSeconds => 0;
-  @override
   bool get isRateLimited => false;
   @override
   int get missingWalsInSeconds => 0;
   @override
   List<Wal> get allWals => wals;
-  @override
-  List<Wal> get uploadedWals => derivedWals.uploaded;
-  @override
-  List<Wal> get pendingSyncWals => derivedWals.syncing;
-  @override
-  List<Wal> get attentionWals => derivedWals.attention;
-  @override
-  List<Wal> get refusedWals => derivedWals.refused;
-  @override
-  List<Wal> get pendingWorkWals => derivedWals.pendingWork;
-  @override
-  int get needsAttentionWalsCount => attentionWals.length;
-  @override
-  int get terminallyFailedWalsCount => refusedWals.length;
-  @override
-  WalRefusalSummary get refusalSummary => derivedWals.refusalSummary();
   @override
   List<Wal> get displaySortedWals => [...wals]..sort((a, b) => b.timerStart.compareTo(a.timerStart));
   @override
@@ -258,7 +239,11 @@ void main() {
     });
   }
 
-  Future<_Device> pumpDevice(WidgetTester tester, {int batteryLevel = 72, bool firstChargePending = false}) async {
+  Future<_Device> pumpDevice(WidgetTester tester,
+      {int batteryLevel = 72,
+      bool firstChargePending = false,
+      bool pausePending = false,
+      bool resumePending = false}) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -271,7 +256,7 @@ void main() {
       loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
     );
     final device = _Device(batteryLevel, firstChargePending: firstChargePending);
-    final capture = _Capture();
+    final capture = _Capture(pausePending: pausePending, resumePending: resumePending);
     final sync = _Sync([_stalledUpload()]);
     final conversations = ConversationProvider(isSignedIn: () => false);
     final home = HomeProvider();
@@ -347,6 +332,26 @@ void main() {
       expect(find.text('Try Again'), findsNothing);
     } finally {
       semantics.dispose();
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Device Settings does not say Paused before the device confirms it', (tester) async {
+    try {
+      await pumpDevice(tester, pausePending: true);
+      expect(tester.widget<Text>(find.byKey(const Key('device_status_label'))).data, 'Still recording · Connected');
+      expect(find.textContaining('Paused'), findsNothing);
+      await writeFrame(tester, '005-mobile-ios-device-pause-pending');
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('Device Settings says neither Paused nor recording before the device confirms a Resume', (tester) async {
+    try {
+      await pumpDevice(tester, pausePending: true, resumePending: true);
+      expect(tester.widget<Text>(find.byKey(const Key('device_status_label'))).data, 'Waiting for device… · Connected');
+    } finally {
       debugDefaultTargetPlatformOverride = null;
     }
   });

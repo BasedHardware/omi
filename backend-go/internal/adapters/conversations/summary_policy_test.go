@@ -1,6 +1,7 @@
 package conversations
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -25,6 +26,22 @@ func TestBoundCompletedMinimumMustStillOweNotes(t *testing.T) {
 		t.Fatal("an intentional short-clip minimum reopened notes debt")
 	}
 	delete(row, "relevance_decision")
+	row["pre_pairing_quarantined"] = true
+	if finalizerMinimum(row, structured, nil) {
+		t.Fatal("a pre-pairing quarantined row reopened notes debt")
+	}
+	if err := readable(true, row); !errors.Is(err, ErrRestricted) {
+		t.Fatalf("readable on quarantined row: got %v, want ErrRestricted", err)
+	}
+	delete(row, "pre_pairing_quarantined")
+	row["home_hidden_reason"] = "pre_account_untrusted_capture"
+	if finalizerMinimum(row, structured, nil) {
+		t.Fatal("a pre_account_untrusted_capture row reopened notes debt")
+	}
+	if err := readable(true, row); !errors.Is(err, ErrRestricted) {
+		t.Fatalf("readable on quarantine-reason row: got %v, want ErrRestricted", err)
+	}
+	delete(row, "home_hidden_reason")
 	delete(row, "finalization_job_id")
 	if finalizerMinimum(row, structured, nil) {
 		t.Fatal("a worker took unbound notes debt")

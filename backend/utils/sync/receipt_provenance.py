@@ -8,7 +8,7 @@ import re
 from typing import Any, TYPE_CHECKING
 
 from config.conversations_v3 import absorb_late_speech_enabled
-from utils.sync.clock_run import capture_clock_run_from_path
+from utils.sync.clock_run import ESTIMATED_POLICY, capture_clock_run_from_path
 
 if TYPE_CHECKING:
     from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
@@ -21,8 +21,6 @@ def upload_run(
     content_id: str, device: str | None, paths: Sequence[str], context: Mapping[str, Any] | None
 ) -> str | None:
     """Freeze one relative clock only when every original in this upload explicitly declares the same run."""
-    from utils.sync.receipt_clock import ESTIMATED_POLICY
-
     if (
         not context
         or context.get('capture_clock_policy') != ESTIMATED_POLICY

@@ -41,7 +41,10 @@ class _PhoneSync extends LocalWalSyncImpl {
   }
 
   @override
-  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({
+    IWalSyncProgressListener? progress,
+    Duration? maxCaptureAge,
+  }) async {
     events?.add('phone-live');
     return null;
   }
@@ -82,6 +85,7 @@ class _SpyStorage extends StorageSyncImpl {
   BtDevice? attached;
   int refreshes = 0;
   int reads = 0;
+  final manualReads = <bool>[];
   final pending = Wal(
     timerStart: 1704067200,
     codec: BleAudioCodec.opus,
@@ -102,8 +106,9 @@ class _SpyStorage extends StorageSyncImpl {
   Future<List<Wal>> getMissingWals() async => attached == null ? [] : [pending];
 
   @override
-  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress, bool manual = false}) async {
     reads++;
+    manualReads.add(manual);
     return null;
   }
 }
@@ -124,7 +129,7 @@ class _SettlingStorage extends StorageSyncImpl {
   Future<List<Wal>> getMissingWals() async => [pending];
 
   @override
-  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress, bool manual = false}) async {
     events.add('device-start');
     started.complete();
     await settled;
@@ -328,6 +333,31 @@ void main() {
       await pass;
       expect(events, ['phone-live', 'device-start', 'device-settled']);
     });
+
+    test('park cancellation during device custody skips the later phone backlog', () async {
+      final events = <String>[];
+      final settled = Completer<void>();
+      final device = _SettlingStorage(events, settled.future)..fail = false;
+      final syncs = WalSyncs(_Listener(), phoneSync: _PhoneSync(events: events), storageSync: device)
+        ..setDevice(_pendant, firmwareVersion: '3.0.18');
+      final pass = syncs.syncAll();
+      await device.started.future;
+      syncs.cancelPhoneUploadPass();
+      settled.complete();
+      await pass;
+      expect(events, ['phone-live', 'device-start', 'device-settled']);
+    });
+  });
+
+  test('a Sync the person taps reads multi-file recordings as asked for, once', () async {
+    final storage = _SpyStorage();
+    final syncs = WalSyncs(_Listener(), phoneSync: _PhoneSync(events: []), storageSync: storage)
+      ..setDevice(_pendant, firmwareVersion: '3.0.18');
+    await syncs.syncAll();
+    syncs.prepareManualRetry();
+    await syncs.syncAll();
+    await syncs.syncAll();
+    expect(storage.manualReads, [false, true, false]);
   });
 
   group('legacy SD isolation', () {

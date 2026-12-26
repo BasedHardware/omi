@@ -80,27 +80,49 @@ class LocalConversationAudio {
   /// (CUSTODY invariant 3: owner before anything, including playback); the caller confirms each
   /// file still exists. Pure: it reads, never changes, a WAL.
   static LocalConversationAudio match(ServerConversation conversation, Iterable<Wal> wals,
-      {required String? ownerUid}) {
-    if (ownerUid == null || ownerUid.isEmpty) return none;
+          {required String? ownerUid}) =>
+      matchCandidates(conversation, candidates(conversation, wals, ownerUid: ownerUid));
+
+  /// The files in [wals] that may hold [conversation]'s audio, in one pass with no intermediate
+  /// list: the owner and the stamp or time window reject nearly every row in a few field reads
+  /// before the playability checks run (a phone ledger holds thousands of rows).
+  ///
+  /// Stamped files are the conversation's own lineage (live snapshot cut, on-device result).
+  /// Unstamped audio (drained or offline uploads that the server binds by time, and pendant
+  /// playback copies, which are never stamped) joins them by a trusted clock only: never an
+  /// app-estimated one, never a file stamped to another conversation.
+  static List<Wal> candidates(ServerConversation conversation, Iterable<Wal> wals, {required String? ownerUid}) {
+    if (ownerUid == null || ownerUid.isEmpty) return const [];
+    final window = playbackWindow(conversation);
+    return [
+      for (final wal in wals)
+        if (isCandidate(wal, ownerUid, conversation.id, window.start, window.end)) wal,
+    ];
+  }
+
+  static ({double start, double end}) playbackWindow(ServerConversation conversation) {
+    final start = (conversation.startedAt ?? conversation.createdAt).millisecondsSinceEpoch / 1000;
+    return (start: start - windowSlackSeconds, end: _endSeconds(conversation, start) + windowSlackSeconds);
+  }
+
+  /// Shared by the warm pass and the SQLite reader. Keep subsecond boundaries
+  /// here even though the index uses whole seconds for its initial selection.
+  static bool isCandidate(Wal wal, String ownerUid, String id, double windowStart, double windowEnd) =>
+      wal.ownerUid == ownerUid &&
+      (_stampedFor(wal, id) ||
+          (wal.timerStart < windowEnd &&
+              wal.timerStart + wal.seconds > windowStart &&
+              wal.conversationId == null &&
+              wal.onDeviceConversation == null &&
+              wal.clockRun == null &&
+              walTimerStartPlausible(wal.timerStart))) &&
+      _playable(wal, ownerUid);
+
+  /// Places files chosen by [LocalConversationAudio.candidates] on [conversation]'s wall clock.
+  static LocalConversationAudio matchCandidates(ServerConversation conversation, List<Wal> candidates) {
     final start = conversation.startedAt ?? conversation.createdAt;
     final startSeconds = start.millisecondsSinceEpoch / 1000;
-    final playable = wals.where((wal) => _playable(wal, ownerUid)).toList();
-
-    // Stamped files are the conversation's own lineage (live snapshot cut, on-device result).
-    // Unstamped audio (drained or offline uploads that the server binds by time, and pendant
-    // playback copies, which are never stamped) joins them by a trusted clock only: never an
-    // app-estimated one, never a file stamped to another conversation.
     final endSeconds = _endSeconds(conversation, startSeconds);
-    final candidates = playable
-        .where((wal) =>
-            _stampedFor(wal, conversation.id) ||
-            (wal.clockRun == null &&
-                walTimerStartPlausible(wal.timerStart) &&
-                wal.conversationId == null &&
-                wal.onDeviceConversation == null &&
-                wal.timerStart + wal.seconds > startSeconds - windowSlackSeconds &&
-                wal.timerStart < endSeconds + windowSlackSeconds))
-        .toList();
     if (candidates.isEmpty) return none;
 
     // One device per conversation: never interleave a phone copy and its pendant twin.

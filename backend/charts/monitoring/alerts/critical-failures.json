@@ -218,7 +218,7 @@
             {
               "evaluator": {
                 "params": [
-                  6000
+                  20000
                 ],
                 "type": "gt"
               },
@@ -261,7 +261,7 @@
       "scope": "Cloud Tasks enrichment queue, project based-hardware; native Cloud Monitoring gauge, not an exported DELTA.",
       "verification": "Run the exact query in this rule on its declared datasource and compare sample freshness and the replay coverage in the runbook.",
       "safe_next_action": "Inspect dispatch health, worker responses and drain rate before changing capacity. Repair errors or scheduling limits and retain queued tasks.",
-      "threshold": ">6000 tasks for 15m using the 5m maximum. Retained Nov1 max 1216, Nov2 max 5261, Nov3 max 22552; 6000 clears both reference-day maxima.",
+      "threshold": ">20000 tasks for 15m using the 5m maximum (SCA-7910, David Zhang 2026-12-09). Since 2026-12-03 the queue runs at its 25 tasks/s dispatch cap with 8,500-13,500 queued (about 9 minutes of work), so 6000 paged continuously. Replay of 20000 on GMP 2026-12-02 to 12-09: no fire; the 2026-11-03/04 incident (22,552 and 23,817) still fires. Saturation below 20000 belongs to a ticket-tier rule (SCA-6639).",
       "runbook": "backend/charts/monitoring/critical-failures.md"
     },
     "labels": {

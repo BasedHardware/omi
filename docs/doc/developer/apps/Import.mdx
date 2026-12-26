@@ -317,6 +317,8 @@ GET https://api.omi.me/v2/integrations/{app_id}/conversations?uid={user_id}
 }
 ```
 
+Conversations the user deleted are not returned. `title` and `overview` can be empty, and `transcript_segments` can hold only part of the conversation. If the API answers `503`, wait for the seconds in `Retry-After` and ask again.
+
 <Accordion title="Example: paginated retrieval" icon="list">
 ```python
 response = requests.get(
@@ -389,6 +391,7 @@ All endpoints return consistent error codes:
 | 404 | Not Found | App not found |
 | 422 | Unprocessable Entity | Valid format but invalid content (e.g., empty text and memories) |
 | 429 | Too Many Requests | Rate limit exceeded - implement exponential backoff |
+| 503 | Service Unavailable | Temporary failure - retry after a short delay |
 
 <Tip>
 Implement exponential backoff when you receive a 429 error. Start with a 1-second delay and double it on each retry.

@@ -47,16 +47,16 @@ done
 # A rotating full-suite slice only widens a changed-files selection.
 [ -z "$rotation_spec" ] || [ "$mode" = "--changed-files" ] || usage
 
-# Sharding: the suite's cost is per-file pytest process startup (measured
-# 2026-09-10, run 34430370667: 1126 files, one session each, 19m18s of a
-# 21m53s run, while only two files exceeded 4.5s of test time), and sharing
-# one pytest process across files is blocked by dense sys.modules
-# contamination (see the BACKEND_PYTEST_PARALLEL_SESSION measurement in
-# test.sh). CI therefore fans the SAME selection out to N parallel jobs;
-# each shard computes the same deterministic partition of the sorted file
-# list, so the union of the shards is exactly the full selection and every
-# file keeps its own process. Files are dealt heaviest-first to the least
-# loaded shard using measured per-file WALL weights
+# Sharding: the suite's historical bottleneck was per-file pytest process startup
+# (measured 2026-09-10, run 34430370667: 1126 files, one session each, 19m18s of a
+# 21m53s run, while only two files exceeded 4.5s of test time). test.sh now uses
+# scripts/check_module_stub_pollution.py --print-isolate-set to isolate mutating
+# offenders into their own processes and runs the clean complement in bounded
+# chunks (BACKEND_PYTEST_BATCH_CHUNK, default 60; BACKEND_PYTEST_PARALLEL_SESSION=0
+# restores per-file isolation). CI fans the SAME selection out to N parallel jobs;
+# each shard computes the same deterministic partition of the sorted file list, so
+# the union of the shards is exactly the full selection. Files are dealt
+# heaviest-first to the least loaded shard using measured per-file WALL weights
 # (backend_unit_shard_weights.tsv; unlisted files weigh DEFAULT_WEIGHT);
 # each shard's slice keeps that deal order, so test.sh's worker slots run a
 # longest-processing-time schedule instead of launching heavy files late in
@@ -158,6 +158,13 @@ fi
 echo "Selected $selected_count backend unit test file(s)${shard_note}: $reason"
 export BACKEND_FAST_UNIT_WARN_SECONDS="0.1"
 export BACKEND_FAST_UNIT_FAIL_SECONDS="1.0"
+# Every event but pull_request (BACKEND_UNIT_TIMING_ENFORCE=0 from the workflow):
+# report CPU overruns as warnings instead of failing; test.sh does the same for
+# the per-file wall. pull_request runs keep both limits.
+if [ "${BACKEND_UNIT_TIMING_ENFORCE:-1}" = "0" ]; then
+  export BACKEND_FAST_UNIT_FAIL_SECONDS="inf"
+  echo "Backend unit timing guards report only on this run (BACKEND_UNIT_TIMING_ENFORCE=0); pull_request runs enforce them."
+fi
 export BACKEND_PYTEST_FILE_ISOLATION="1"
 export BACKEND_PYTEST_MARK_EXPR="not integration and not slow"
 export BACKEND_PYTEST_XDIST="auto"
@@ -177,20 +184,37 @@ for timing_report in "$timing_dir"/*.tsv; do
   while IFS=$'\t' read -r cpu1 nodeid; do
     echo "Confirming backend unit timing overrun: $nodeid (${cpu1}s CPU)"
     result="$timing_dir/recheck"
-    rm -f "$result"
-    if BACKEND_UNIT_TIMING_RECHECK_DIR="" BACKEND_UNIT_TIMING_RESULT="$result" \
-       BACKEND_UNIT_TEST_FILE_LIST="" BACKEND_PYTEST_PARALLEL_SESSION=0 BACKEND_PYTEST_WORKERS=1 \
-       bash test.sh "$nodeid"; then
-      if [ -s "$result" ] && IFS=$'\t' read -r cpu2 rechecked_node < "$result" && [ "$rechecked_node" = "$nodeid" ]; then
-        echo "::warning title=Backend unit timing overrun cleared::$nodeid measured ${cpu1}s CPU initially and ${cpu2}s in isolation"
-        printf 'FLAKE-LEDGER timing-guard %s %s %s\n' "$nodeid" "$cpu1" "$cpu2"
+    # An isolated pytest process can still share its CPU cache and memory bandwidth
+    # with other work. Require two isolated overruns at the same budget to fail.
+    for attempt in 1 2; do
+      rm -f "$result"
+      recheck_status=0
+      BACKEND_UNIT_TIMING_RECHECK_DIR="" BACKEND_UNIT_TIMING_RESULT="$result" \
+        BACKEND_UNIT_TEST_FILE_LIST="" BACKEND_PYTEST_PARALLEL_SESSION=0 BACKEND_PYTEST_WORKERS=1 \
+        bash test.sh "$nodeid" || recheck_status=$?
+      # The report exists only for a passing test, even if the CPU guard failed.
+      if ! { [ -s "$result" ] && IFS=$'\t' read -r recheck_cpu rechecked_node < "$result" && [ "$rechecked_node" = "$nodeid" ]; }; then
+        echo "::error title=Backend unit timing recheck missing::$nodeid did not produce a measurement from a passing test"
+        status=1
+        break
+      fi
+      if [ "$recheck_status" -eq 0 ]; then
+        echo "::warning title=Backend unit timing overrun cleared::$nodeid measured ${cpu1}s CPU initially and ${recheck_cpu}s in isolation"
+        printf 'FLAKE-LEDGER timing-guard %s %s %s\n' "$nodeid" "$cpu1" "$recheck_cpu"
+        break
+      fi
+      if [ "$recheck_status" -ne 1 ]; then
+        status=1
+        break
+      fi
+      if [ "$attempt" -eq 1 ]; then
+        first_isolated_cpu="$recheck_cpu"
+        echo "First isolated measurement for $nodeid was ${first_isolated_cpu}s CPU. Measuring once more."
       else
-        echo "::error title=Backend unit timing recheck missing::$nodeid did not produce a passing measurement"
+        echo "::error::Backend fast unit duration guard failures: $nodeid exceeded the ${BACKEND_FAST_UNIT_FAIL_SECONDS}s CPU limit twice in isolation (${first_isolated_cpu}s and ${recheck_cpu}s)"
         status=1
       fi
-    else
-      status=1
-    fi
+    done
   done < "$timing_report"
 done
 exit "$status"

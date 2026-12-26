@@ -1,0 +1,7 @@
+{
+  "path": "scripts/dev-harness/tests/spine/test_client_compat.py",
+  "owner": "C10",
+  "before": "6cb911dd3f183cd64b94f314674f92874a59c8ce8d7abc9c3495850b9976b547",
+  "after": "c8b602c1bb882d2ae8c0e7a70ba4f8f0ea706659891ac1d2bb2da14e44b74c50",
+  "reason": "SCA-7202: the hermetic scope shell moved from an inline run block in backend-hermetic-e2e.yml into .github/actions/detect-changes (74550d764df/9956d88e60a), so the oracle's StopIteration escaped xfail and hard-failed unrelated PRs. The test now asserts the workflow delegates with backend_hermetic: 'true', extracts the detect-changes scope block, and keeps the same fixture-only selection assertion. Pending markers are unchanged."
+}

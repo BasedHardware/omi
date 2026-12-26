@@ -13,6 +13,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// ApplyMigration bounds each lock wait and statement in a migration file.
+// Use the ledger transaction so a timeout rolls back the DDL and receipt together.
+func ApplyMigration(ctx context.Context, tx pgx.Tx, sql string) error {
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '5s'; SET LOCAL statement_timeout = '120s'"); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, sql)
+	return err
+}
+
 // InTx runs fn in a transaction. It commits when fn returns nil and rolls back otherwise,
 // including when fn panics. A rollback failure is joined to fn's error, never dropped.
 func InTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) (err error) {

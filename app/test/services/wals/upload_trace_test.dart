@@ -39,6 +39,47 @@ void main() {
     expect(trace.holdHeadersAtSend(upload, holdEnabled: false), {'X-Omi-Upload-Hold': 'none'});
   });
 
+  test('split timing uses the labelled WAL, keeps hold age, and resamples only wait', () {
+    trace.prepare(
+      firstFilePath: '/a.bin',
+      oldestId: 'w1',
+      sealedAtSeconds: 1990,
+      holdState: 'bg300',
+      holdSealedAtMs: 1980000,
+      holdReleaseSealedAtMs: 1990000,
+      holdReleasedAtMs: 1999000,
+    );
+    final upload = trace.take('/a.bin');
+    expect(trace.holdHeadersAtSend(upload, holdEnabled: true)['X-Omi-Upload-Hold-Age-Ms'], '20000');
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: true), {
+      'X-Omi-Upload-Hold-Duration-Ms': '9000',
+      'X-Omi-Upload-Post-Release-Wait-Ms': '1000',
+    });
+    clock = at(2002);
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: true), {
+      'X-Omi-Upload-Hold-Duration-Ms': '9000',
+      'X-Omi-Upload-Post-Release-Wait-Ms': '3000',
+    });
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: false), isEmpty);
+    clock = at(1998);
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: true)['X-Omi-Upload-Post-Release-Wait-Ms'], '0');
+    clock = at(200000);
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: true)['X-Omi-Upload-Post-Release-Wait-Ms'], '86400000');
+  });
+
+  test('in-flight overlap only labels the WAL that became ready during the pass', () {
+    trace.prepare(firstFilePath: '/a.bin', oldestId: 'a', sealedAtSeconds: 1990, overlapAtMs: 1999000);
+    expect(trace.take('/a.bin')?.trace, contains('gate=in_flight;'));
+    trace.accepted('a');
+
+    trace.prepare(firstFilePath: '/b.bin', oldestId: 'b', sealedAtSeconds: 1990);
+    expect(trace.take('/b.bin')?.trace, contains('gate=none;'));
+
+    trace.noteGate('offline');
+    trace.prepare(firstFilePath: '/c.bin', oldestId: 'c', sealedAtSeconds: 1990, overlapAtMs: 1999000);
+    expect(trace.take('/c.bin')?.trace, contains('gate=offline;'));
+  });
+
   for (final state in ['none', 'bg300', 'fg_preview300', 'fg60']) {
     test('WAL seal age for $state matches the reported state at each send', () {
       final wasHeld = state != 'none';
@@ -122,6 +163,8 @@ void main() {
       trace: 'trace',
       holdState: 'fg60',
       holdSealedAtMs: 2010000,
+      holdDurationMs: null,
+      holdReleasedAtMs: null,
       sealedAtMs: null,
       recovered: false,
       journalRecovery: null,
@@ -134,6 +177,8 @@ void main() {
       trace: 'trace',
       holdState: 'none',
       holdSealedAtMs: 2010000,
+      holdDurationMs: null,
+      holdReleasedAtMs: null,
       sealedAtMs: null,
       recovered: false,
       journalRecovery: null,
@@ -161,8 +206,15 @@ void main() {
 
   test('a first attempt with no gate reports none and one attempt', () {
     trace.prepare(firstFilePath: '/a.bin', oldestId: 'w1', sealedAtSeconds: 1990);
-    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=2000;gate=none;attempts=1');
+    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=2000;gate=none;attempts=1;returned=0');
     expect(trace.take('/a.bin'), isNull, reason: 'taken once');
+  });
+
+  test('names how many files had been lost from the list, on every attempt', () {
+    for (final attempt in [1, 2]) {
+      trace.prepare(firstFilePath: '/a.bin', oldestId: 'w1', sealedAtSeconds: 1990, returned: 3);
+      expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=2000;gate=none;attempts=$attempt;returned=3');
+    }
   });
 
   test('a gate that closed after the seal is named; later attempts keep the first attempt time', () {
@@ -172,7 +224,7 @@ void main() {
     trace.noteGate('rate_limited');
     clock = at(4000);
     trace.prepare(firstFilePath: '/a.bin', oldestId: 'w1', sealedAtSeconds: 1990);
-    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=2000;gate=rate_limited;attempts=2');
+    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=2000;gate=rate_limited;attempts=2;returned=0');
   });
 
   test('a gate from before the file was sealed did not hold it', () {
@@ -198,7 +250,7 @@ void main() {
     trace.accepted('w1');
     clock = at(3000);
     trace.prepare(firstFilePath: '/a.bin', oldestId: 'w1', sealedAtSeconds: 1990);
-    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=3000;gate=none;attempts=1');
+    expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=3000;gate=none;attempts=1;returned=0');
   });
 
   test('memory stays bounded', () {

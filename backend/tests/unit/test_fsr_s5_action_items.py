@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from database import conversation_markers
 from fastapi.encoders import jsonable_encoder
 from redis.exceptions import ConnectionError
 
@@ -76,6 +77,7 @@ class Query:
 
 @pytest.fixture
 def installed(monkeypatch):
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kw: set())
     fake = Redis()
     reads = [0]
     rows = [

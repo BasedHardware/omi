@@ -40,7 +40,7 @@ def failed(check: str, error: Exception) -> None:
 
 def trim_maps(uid, paths, maps, *, device_id=None, recording_session_id=None, origin: CoverageOrigin = 'sync'):
     """Uses the S1 materializer without decoding, joining or inferring frames."""
-    from utils.sync.wal_audio_coverage import apply_wal_audio_coverage
+    from utils.capture.frame_maps import apply_wal_audio_coverage
     from utils.sync.audio_coverage import plan_unreceived_frames
 
     output, mapped, generated = [], {}, set()
@@ -100,7 +100,8 @@ async def apply_sync_coverage(
     cleanup_paths: set[str] | None = None,
     **dependencies,
 ):
-    from utils.sync.wal_audio_coverage import apply_sync_wal_audio_coverage, build_sync_source_frame_maps
+    from utils.capture.frame_maps import build_sync_source_frame_maps
+    from utils.sync.wal_audio_coverage import apply_sync_wal_audio_coverage
 
     if refactor_modes.shadow_or_serve(coverage.FLAG):
         original = list(wav_paths)

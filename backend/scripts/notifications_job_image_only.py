@@ -164,9 +164,9 @@ def request_job(token, path, body=None):
         raise ValueError(f'Cloud Run {request.method} failed with HTTP {exc.code}') from None
 
 
-def patch_job(request, body, *, validate_only):
+def patch_job(request, body, *, validate_only, job_name=JOB):
     query = '?validateOnly=true' if validate_only else '?validateOnly=false'
-    operation = request(JOB + query, body)
+    operation = request(job_name + query, body)
     name = operation.get('name', '')
     deadline = time.monotonic() + 300
     if not validate_only and 'error' not in operation:

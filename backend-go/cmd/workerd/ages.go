@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+)
+
+// ageFresh is how long a sample is served. The pass runs every 30 s, so a leader that
+// stops sampling leaves no series within three minutes instead of a frozen last value.
+const ageFresh = 3 * time.Minute
+
+// ageCollector serves the leader's last age and held-audio sample. A replica that is not
+// the leader, or whose sample is stale, exports no age series, so max() over the fleet
+// is the leader's value and a missing sample is visible as an absent series.
+type ageCollector struct {
+	store  *sessionstore.Store
+	leader *leader
+	now    func() time.Time
+	// gpuAttempts is the GPU attempt cap the claim applies.
+	gpuAttempts int
+	samples     *prometheus.CounterVec
+
+	mu       sync.Mutex
+	last     sessionstore.Ages
+	observed time.Time
+
+	age, held, truncated, observedAt *prometheus.Desc
+}
+
+func newAgeCollector(store *sessionstore.Store, l *leader, gpuAttempts int) *ageCollector {
+	return &ageCollector{store: store, leader: l, now: time.Now, gpuAttempts: gpuAttempts,
+		samples: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_age_samples_total",
+			Help: "Leader age and held-audio sample attempts by outcome."}, []string{"outcome"}),
+		age: prometheus.NewDesc("omi_go_batch_oldest_age_seconds",
+			"Age of the oldest waiting Go Batch work, from the leader replica only. stage: unpublished_session (oldest session the publisher owes), ready_chunk (oldest claimable pending chunk), held_chunk (oldest chunk parked for allowance or funding).", []string{"stage"}, nil),
+		held: prometheus.NewDesc("omi_go_batch_held_audio_seconds",
+			"Capture audio seconds of chunks held for allowance or funding, from the leader replica only; a lower bound while omi_go_batch_held_audio_truncated is 1.", nil, nil),
+		truncated: prometheus.NewDesc("omi_go_batch_held_audio_truncated",
+			"1 when the held-audio sum stopped at its row cap.", nil, nil),
+		observedAt: prometheus.NewDesc("omi_go_batch_age_observed_at_seconds",
+			"Unix time of the leader's last successful age sample.", nil, nil)}
+}
+
+func (c *ageCollector) refresh(ctx context.Context) error {
+	if !c.leader.Acquire(ctx) {
+		return nil
+	}
+	pass, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	v, err := c.store.AgeSample(pass, c.now(), c.gpuAttempts)
+	if err != nil {
+		c.samples.WithLabelValues("error").Inc()
+		return err
+	}
+	c.samples.WithLabelValues("ok").Inc()
+	c.mu.Lock()
+	c.last, c.observed = v, c.now()
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *ageCollector) Describe(ch chan<- *prometheus.Desc) {
+	ch <- c.age
+	ch <- c.held
+	ch <- c.truncated
+	ch <- c.observedAt
+	c.samples.Describe(ch)
+}
+
+func (c *ageCollector) Collect(ch chan<- prometheus.Metric) {
+	c.samples.Collect(ch)
+	c.mu.Lock()
+	v, observed := c.last, c.observed
+	c.mu.Unlock()
+	if !c.leader.Leading() || observed.IsZero() || c.now().Sub(observed) > ageFresh {
+		return
+	}
+	for stage, seconds := range map[string]float64{"unpublished_session": v.UnpublishedSession, "ready_chunk": v.ReadyChunk, "held_chunk": v.HeldChunk} {
+		ch <- prometheus.MustNewConstMetric(c.age, prometheus.GaugeValue, seconds, stage)
+	}
+	truncated := 0.0
+	if v.HeldTruncated {
+		truncated = 1
+	}
+	ch <- prometheus.MustNewConstMetric(c.held, prometheus.GaugeValue, v.HeldAudioSeconds)
+	ch <- prometheus.MustNewConstMetric(c.truncated, prometheus.GaugeValue, truncated)
+	ch <- prometheus.MustNewConstMetric(c.observedAt, prometheus.GaugeValue, float64(observed.Unix()))
+}

@@ -12,6 +12,9 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/home/widgets/payment_issue_row.dart';
+import 'package:omi/pages/home/widgets/plan_choice_row.dart';
 import 'package:omi/pages/on_device/free_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_device_at_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
@@ -31,6 +34,8 @@ import 'package:omi/services/experiments/free_tier_on_device_stt_gate.dart';
 import 'package:omi/services/experiments/on_device_overflow_gate.dart';
 import 'package:omi/services/freemium_transcription_service.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/services.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
@@ -47,6 +52,7 @@ class FreemiumSwitchHandler {
   final FreemiumTranscriptionService _freemiumService = FreemiumTranscriptionService();
   final PromptQueue _queue;
   bool _wasEligible = false;
+  int? _lastPlusMeterPeriodEnd;
 
   FreemiumTranscriptionService get service => _freemiumService;
 
@@ -55,12 +61,15 @@ class FreemiumSwitchHandler {
     if (!context.mounted) return false;
     final usage = context.read<UsageProvider>();
     if (!usage.showSubscriptionUI) return false;
-    if (OnDeviceTranscriptionController.instance.storefrontActive && usage.isOutOfCredits) return true;
+    final plan = usage.subscription?.subscription.plan;
+    if (plan == PlanType.basic && OnDeviceTranscriptionController.instance.storefrontActive && usage.isOutOfCredits) {
+      return true;
+    }
     if (freeCapEligible(usage)) return true;
     return FreemiumThresholdTracker.shouldShowPlusMeterPaywall(
       reached: captureProvider.freemiumThresholdReached,
       requiresUserAction: captureProvider.freemiumRequiresUserAction,
-      plan: usage.subscription?.subscription.plan,
+      plan: plan,
     );
   }
 
@@ -70,12 +79,28 @@ class FreemiumSwitchHandler {
   /// queued.
   bool checkAndShowPaywall(BuildContext context, CaptureProvider captureProvider) {
     final eligible = _eligible(context, captureProvider);
-    final crossed = eligible && !_wasEligible;
+    final usage = context.read<UsageProvider>();
+    final subscription = usage.subscription?.subscription;
+    final isPlusMeterWarning = FreemiumThresholdTracker.shouldShowPlusMeterPaywall(
+      reached: captureProvider.freemiumThresholdReached,
+      requiresUserAction: captureProvider.freemiumRequiresUserAction,
+      plan: subscription?.plan,
+    );
+    final periodEnd = isPlusMeterWarning ? subscription?.currentPeriodEnd : null;
+    final periodChanged = periodEnd != null && periodEnd != _lastPlusMeterPeriodEnd;
+    final crossed = eligible && (!_wasEligible || periodChanged);
     _wasEligible = eligible;
+    if (isPlusMeterWarning) _lastPlusMeterPeriodEnd = periodEnd;
     if (!crossed || _freemiumService.dialogShownThisSession) return false;
 
+    // Plus' explicit meter warning is a paid-plan prompt and must survive capture-session resets
+    // and page rebuilds. Scope the latch to the billing period reported by the subscription.
+    final prefs = SharedPreferencesUtil();
+    final periodKey = periodEnd != null && prefs.uid.isNotEmpty ? 'plusMeterPromptPeriodEnd:${prefs.uid}' : null;
+    if (periodKey != null && prefs.getString(periodKey) == periodEnd.toString()) return false;
+
     _freemiumService.markDialogShown();
-    return _queue.enqueue(
+    final queued = _queue.enqueue(
       kFreemiumPlansPromptId,
       PromptPriority.low,
       // Still relevant when it is finally shown (the plan may have changed meanwhile).
@@ -90,6 +115,8 @@ class FreemiumSwitchHandler {
         return showPlansSheetPrompt(promptContext, source: 'freemium_switch');
       },
     );
+    if (queued && periodKey != null) unawaited(prefs.saveString(periodKey, periodEnd.toString()));
+    return queued;
   }
 
   /// A free plan at this month's cloud cap that hasn't chosen the phone yet gets [showFreeCapSheet].
@@ -129,13 +156,43 @@ class FreemiumSwitchHandler {
     return true;
   }
 
+  static NavigatorState? _activeUpgradeNavigator;
+  static bool _openingUpgradeFlow = false;
+
+  /// Runs [action] only while no cap or held-audio upgrade prompt is already opening or visible on
+  /// the active navigator, preventing adjacent Home rows (`PlanChoiceRow` / `HomeLockedRowView` /
+  /// multi-day rows) from stacking sheets or paywalls across async flag, router, or portal awaits.
+  static Future<T?> runGuardedUpgradeFlow<T>(BuildContext context, Future<T?> Function() action) async {
+    final active = _activeUpgradeNavigator;
+    if (_openingUpgradeFlow && (active == null || active.mounted)) return null;
+    final nav = Navigator.maybeOf(context);
+    _openingUpgradeFlow = true;
+    _activeUpgradeNavigator = nav;
+    try {
+      return await action();
+    } finally {
+      if (identical(_activeUpgradeNavigator, nav)) {
+        _openingUpgradeFlow = false;
+        _activeUpgradeNavigator = null;
+      }
+    }
+  }
+
   /// The free-cap sheet and what its choice opens, for the at-cap prompt and a held recording's Upgrade.
-  static Future<void> _showFreeCapSheet(BuildContext context, UsageProvider usage, {required String source}) async {
-    final limit = usage.subscription?.transcriptionSecondsLimit ?? 0;
+  static Future<void> _showFreeCapSheet(BuildContext context, UsageProvider usage, {required String source}) =>
+      runGuardedUpgradeFlow(context, () => _showFreeCapSheetUnlocked(context, usage, source: source));
+
+  static Future<void> _showFreeCapSheetUnlocked(
+    BuildContext context,
+    UsageProvider usage, {
+    required String source,
+  }) async {
     PaywallPacing.markShown();
     PlatformManager.instance.analytics
         .paywallOpened(source, currentPlan: usage.subscription?.subscription.plan.wireName ?? 'unknown');
-    final choice = await showFreeCapSheet(context, capMinutes: (limit / 60).round(), subscription: usage.subscription);
+    // The offer under Upgrade comes from the same prices the paywall it opens reads.
+    loadFreeCapPrices(usage);
+    final choice = await showFreeCapSheet(context, subscription: usage.subscription, usage: usage);
     const TypedEvents().emit(FreeCapSheetChoice(
       choice: switch (choice) {
         FreeCapChoice.upgrade => FreeCapSheetChoiceChoice.upgrade,
@@ -146,30 +203,59 @@ class FreemiumSwitchHandler {
     if (!context.mounted || choice == null) return;
     switch (choice) {
       case FreeCapChoice.upgrade:
+        // A declined first charge is fixed with the card, not with a second purchase.
+        final declined = usage.subscription?.paymentIssue;
+        if (declined != null && declined.isTrialChargeDeclined) {
+          await openPaymentIssuePortal(context, trialChargeDeclined: 1);
+          return;
+        }
         // The sheet already counted this open; the plans it hands off to don't count it again.
         if (await PaywallRouter.openVariant(context, source: source, trackOpen: false)) return;
         if (!context.mounted) return;
         await showPlansSheetPrompt(context, source: source, trackOpen: false);
       case FreeCapChoice.transcribeOnPhone:
         await routeToPage(context, const TranscriptionSettingsPage(choosePhone: true));
+        // The reader's own choice answers Home's plan-choice row for good.
+        if (PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil())) await PlanChoice.markMade();
     }
   }
+
+  /// Home's plan-choice row: the free-cap sheet (Omi Pro first, this phone second) whenever the phone
+  /// option exists, also while a credit still pays for the cloud. Otherwise the paywall.
+  static Future<void> openPlanChoice(BuildContext context, {required String source}) => runGuardedUpgradeFlow(
+        context,
+        () async {
+          final usage = context.read<UsageProvider>();
+          if (!usage.showSubscriptionUI) return;
+          if (FreeTierOnDeviceSttFlag.isEnabled() && !await FreeTierOnDeviceSttFlag.killed()) {
+            if (context.mounted) await _showFreeCapSheetUnlocked(context, usage, source: source);
+            return;
+          }
+          if (!context.mounted) return;
+          if (await PaywallRouter.openVariant(context, source: source)) return;
+          if (!context.mounted) return;
+          await showPlansSheetPrompt(context, source: source);
+        },
+      );
 
   /// Upgrade on a recording held by the free plan's monthly allowance. The reader asked, so no
   /// pacing or once-a-month gate: the free-cap sheet where it applies (Omi Pro first, this phone
   /// second), else the paywall the router picks, else the plans sheet.
-  static Future<void> openHeldRecordingUpgrade(BuildContext context, {required String source}) async {
-    final usage = context.read<UsageProvider>();
-    if (!usage.showSubscriptionUI) return;
-    if (freeCapEligible(usage) && !await FreeTierOnDeviceSttFlag.killed()) {
-      if (context.mounted) await _showFreeCapSheet(context, usage, source: source);
-      return;
-    }
-    if (!context.mounted) return;
-    if (await PaywallRouter.openVariant(context, source: source)) return;
-    if (!context.mounted) return;
-    await showPlansSheetPrompt(context, source: source);
-  }
+  static Future<void> openHeldRecordingUpgrade(BuildContext context, {required String source}) => runGuardedUpgradeFlow(
+        context,
+        () async {
+          final usage = context.read<UsageProvider>();
+          if (!usage.showSubscriptionUI) return;
+          if ((freeCapEligible(usage) || PlanChoice.of(usage) != null) && !await FreeTierOnDeviceSttFlag.killed()) {
+            if (context.mounted) await _showFreeCapSheetUnlocked(context, usage, source: source);
+            return;
+          }
+          if (!context.mounted) return;
+          if (await PaywallRouter.openVariant(context, source: source)) return;
+          if (!context.mounted) return;
+          await showPlansSheetPrompt(context, source: source);
+        },
+      );
 
   /// With the on-device flag on and this month's usage limit reached, offers transcribing on this phone before
   /// the plans sheet. Returns true when it handled the prompt.
@@ -227,6 +313,13 @@ class FreemiumSwitchHandler {
     switch (choice) {
       case OnDeviceAtCapChoice.transcribeOnPhone:
         await controller.updateSettings(controller.settings.copyWith(enabled: true));
+        if (ServiceManager.isInitialized) {
+          final phoneSync = ServiceManager.instance().wal.getSyncs().phone;
+          if (phoneSync is LocalWalSyncImpl) {
+            final reclaimed = await phoneSync.reclaimAllowanceHeldForOnDevice();
+            if (reclaimed > 0) unawaited(controller.runPending?.call(false));
+          }
+        }
         if (context.mounted && !controller.model.status.isInstalled) {
           await openOnDeviceSetup(context);
         }

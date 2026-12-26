@@ -1,6 +1,6 @@
 # Wake a held manual End when batch text lands
 
-[Pipeline contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
+[Pipeline contract](../conversations-v3.md#recording-derived-conversations-v3).
 
 On the baseline, the End task runs the v3 builder. With capture continuity enabled,
 `outline._held_cuts` holds a recording-level manual cut for up to `policy.FINISH_WAIT`

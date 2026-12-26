@@ -18,6 +18,7 @@ export interface UseHomeTasksReturn {
   items: ActionItem[];
   loading: boolean;
   error: string | null;
+  refresh: () => Promise<void>;
   /** Why the last tick did not save. The task is back in `items` by then. */
   completeError: string | null;
   complete: (id: string) => Promise<void>;
@@ -29,7 +30,7 @@ export function useHomeTasks(): UseHomeTasksReturn {
   // by it even though every other surface treats them as open. The unfiltered
   // list is active-first and includes those documents; openness is decided here
   // the same way the Tasks page decides it.
-  const { data, loading, error } = useAsyncResource('home:tasks', () =>
+  const { data, loading, error, refresh } = useAsyncResource('home:tasks', () =>
     getActionItems({ limit: LIMIT }),
   );
 
@@ -62,5 +63,5 @@ export function useHomeTasks(): UseHomeTasksReturn {
     }
   }, []);
 
-  return { items, loading, error, completeError, complete };
+  return { items, loading, error, refresh, completeError, complete };
 }

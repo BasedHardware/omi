@@ -55,7 +55,6 @@ write, promotion or product tier changes.
 - `backend/database/product_memory_items.py`
 - `backend/database/short_term_memories.py`
 - `backend/utils/memory/**`
-- `backend/utils/memory_ingestion/**`
 - `backend/utils/mcp_memories.py`
 - `backend/routers/memories.py`
 - `backend/routers/memory_*.py`

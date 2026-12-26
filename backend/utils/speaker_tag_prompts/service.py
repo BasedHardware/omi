@@ -5,6 +5,7 @@ quota and never grant enrollment consent. Paid naming cards retain the existing
 manual tagging and quality-gated, preference-controlled teaching behavior.
 """
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 import asyncio
 import contextvars
@@ -84,8 +85,10 @@ from utils.speaker_tag_prompts.selection import (
     speaker_id_of,
     select_prompts,
 )
+from utils.stt import server_text_send
 from utils.stt.speaker_embedding import extract_embedding_from_bytes
 from utils.speaker_permissions import named_speaker_prompts_allowed
+from utils.speakers.name_evidence import enabled as speaker_name_evidence_enabled
 from utils.stt.speaker_match import mean_embedding
 from utils.speaker_tag_prompts import embedding_cache as owner_embedding_cache
 from utils.speaker_tag_prompts.recurring import metric_origin, current_ids
@@ -200,16 +203,21 @@ def verified_clip_pcm(
         if cached.get('valid') is True:
             return pcm
     try:
-        if verification_deadline is None:
-            _transcript, valid, reason = asyncio.run(
-                verify_and_transcribe_sample(
-                    pcm_to_wav(pcm), CLIP_SAMPLE_RATE, expected_text, language=conversation.get('language')
+        with server_text_send.sound_of(uid):
+            if verification_deadline is None:
+                _transcript, valid, reason = asyncio.run(
+                    verify_and_transcribe_sample(
+                        pcm_to_wav(pcm), CLIP_SAMPLE_RATE, expected_text, language=conversation.get('language')
+                    )
                 )
-            )
-        else:
-            _transcript, valid, reason = verify_and_transcribe_sample_in_worker(
-                pcm_to_wav(pcm), CLIP_SAMPLE_RATE, expected_text, conversation.get('language'), verification_deadline
-            )
+            else:
+                _transcript, valid, reason = verify_and_transcribe_sample_in_worker(
+                    pcm_to_wav(pcm),
+                    CLIP_SAMPLE_RATE,
+                    expected_text,
+                    conversation.get('language'),
+                    verification_deadline,
+                )
     except Exception:
         SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason='verify_error').inc()
         redis_db.set_generic_cache(
@@ -460,6 +468,7 @@ def get_prompts(uid: str, now: Optional[datetime] = None, *, owner_excerpt: bool
         pinned=pinned,
         ignored=voice_profiles_db.ignored_voice_keys(state),
         prior_enabled=pinned_speaker_prior_enabled(),
+        name_evidence=speaker_name_evidence_enabled(),
         verify=verify_in_budget,
         owner_evidence=owner_evidence,
         on_skip=lambda reason: SPEAKER_TAG_PROMPTS_SKIPPED.labels(reason=reason).inc(),
@@ -945,9 +954,8 @@ IGNORED_VOICES_LIST_LIMIT = 50
 def list_ignored_voices(uid: str) -> IgnoredVoicesResponse:
     entries = voice_profiles_db.ignored_voices(voice_profiles_db.get_tag_prompt_state(uid))
     ids = list(dict.fromkeys(entry['conversation_id'] for entry in entries))
-    conversations = (
-        {c.get('id'): c for c in conversations_db.get_conversations_by_id_without_photos(uid, ids) if c} if ids else {}
-    )
+    rows = [c for c in conversations_db.get_conversations_by_id_without_photos(uid, ids) if c] if ids else []
+    conversations = {c.get('id'): c for c in history_gate.apply(uid, rows)}
     voices = []
     for entry in entries:
         conversation = conversations.get(entry['conversation_id'])
@@ -1139,9 +1147,10 @@ async def store_owner_voice_sample(
             if len(pcm) < int(MIN_CLIP_SECONDS * CLIP_SAMPLE_RATE) * 2:
                 return 'clip_not_clean', b'', ''
             clip_wav = pcm_to_wav(pcm)
-            _, clip_valid, clip_reason = await verify_and_transcribe_sample(
-                clip_wav, CLIP_SAMPLE_RATE, text, language=language
-            )
+            with server_text_send.sound_of(uid):
+                _, clip_valid, clip_reason = await verify_and_transcribe_sample(
+                    clip_wav, CLIP_SAMPLE_RATE, text, language=language
+                )
             if clip_valid:
                 return '', clip_wav, clip_reason
             failed = 'transient_failure' if clip_reason.startswith('transcription_failed') else 'rejected_quality'

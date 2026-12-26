@@ -61,7 +61,7 @@ FAKE_SDKMANAGER = """\
     exit 0
     """
 
-# Variant whose first invocation hangs past the per-attempt timeout. Like the
+# Variant that produces nothing at all until the stall watchdog fires. Like the
 # real cmdline-tools wrapper it does NOT exec its worker: the hang lives in a
 # background child whose pid is recorded, and the retry invocation records
 # whether that worker still exists, so the test can prove the installer killed
@@ -97,6 +97,61 @@ FAKE_HANGING_SDKMANAGER = """\
     mkdir -p "$ndk_dir"
     printf 'Pkg.Desc = Android NDK\\nPkg.Revision = %s\\n' "$ver" > "$ndk_dir/source.properties"
     exit 0
+    """
+
+# Variant that is slow but always alive: it adds bytes to the NDK tree every
+# 0.2 s for ~2.4 s before finishing, so it runs well past a 1 s stall window
+# while never standing still. This is the shape of job 151207876125 (degraded
+# runner disk, extract advancing ~8 percentage points per 240 s) and proves the
+# watchdog measures progress instead of elapsed time.
+FAKE_PROGRESSING_SDKMANAGER = """\
+    #!/bin/sh
+    root="$ANDROID_HOME"
+    ver=""
+    for arg in "$@"; do
+      case "$arg" in
+        --sdk_root=*) root="${arg#--sdk_root=}" ;;
+        'ndk;'*) ver="${arg#ndk;}" ;;
+      esac
+    done
+    mkdir -p "$root"
+    echo "$*" >> "$root/.fake-invocations"
+    ndk_dir="$root/ndk/$ver"
+    mkdir -p "$ndk_dir"
+    chunk="$ndk_dir/.extracting"
+    i=0
+    while [ "$i" -lt 12 ]; do
+      head -c 65536 /dev/zero >> "$chunk"
+      i=$((i + 1))
+      sleep 0.2
+    done
+    rm -f "$chunk"
+    printf 'Pkg.Desc = Android NDK\\nPkg.Revision = %s\\n' "$ver" > "$ndk_dir/source.properties"
+    exit 0
+    """
+
+# Variant that never finishes but keeps adding bytes, so only the optional hard
+# ceiling can stop it. Proves --attempt-timeout still bounds a chattering
+# process that the stall watchdog would otherwise leave running until the job's
+# own timeout-minutes.
+FAKE_ENDLESS_PROGRESS_SDKMANAGER = """\
+    #!/bin/sh
+    root="$ANDROID_HOME"
+    ver=""
+    for arg in "$@"; do
+      case "$arg" in
+        --sdk_root=*) root="${arg#--sdk_root=}" ;;
+        'ndk;'*) ver="${arg#ndk;}" ;;
+      esac
+    done
+    mkdir -p "$root"
+    echo "$*" >> "$root/.fake-invocations"
+    ndk_dir="$root/ndk/$ver"
+    mkdir -p "$ndk_dir"
+    while :; do
+      head -c 65536 /dev/zero >> "$ndk_dir/.extracting"
+      sleep 0.2
+    done
     """
 
 
@@ -207,18 +262,19 @@ class InstallAndroidNdkTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual(1, len(self.invocations()))
 
-    def test_hung_attempt_kills_the_whole_process_group_then_retries(self) -> None:
+    def test_stalled_attempt_kills_the_whole_process_group_then_retries(self) -> None:
         self.write_fake(self.sdkmanager, FAKE_HANGING_SDKMANAGER)
         self.seed_failures(1)
-        result = self.run_installer("--sdkmanager", str(self.sdkmanager), "--attempt-timeout", "1")
+        result = self.run_installer("--sdkmanager", str(self.sdkmanager), "--stall-timeout", "1")
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn("installed on retry", result.stdout)
         self.assertIn("killing its process group", result.stderr)
+        self.assertIn("made no progress", result.stderr)
         self.assertEqual(2, len(self.invocations()))
         child_pid = int((self.android_home / ".fake-child-pid").read_text().strip())
         self.assertTrue(
             pid_is_gone(child_pid),
-            f"sdkmanager's non-exec'd worker {child_pid} survived the timeout; it would keep "
+            f"sdkmanager's non-exec'd worker {child_pid} survived the stall kill; it would keep "
             "writing into the tree the retry purges",
         )
         self.assertEqual(
@@ -227,6 +283,34 @@ class InstallAndroidNdkTests(unittest.TestCase):
             "the retry started while the killed worker still existed; the purge must wait "
             "for the whole process group to exit first",
         )
+
+    def test_slow_but_progressing_attempt_is_never_killed(self) -> None:
+        self.write_fake(self.sdkmanager, FAKE_PROGRESSING_SDKMANAGER)
+        result = self.run_installer("--sdkmanager", str(self.sdkmanager), "--stall-timeout", "1")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("installed on first attempt", result.stdout)
+        self.assertNotIn("killing its process group", result.stderr)
+        self.assertEqual(
+            1,
+            len(self.invocations()),
+            "a progressing install that outlives the stall window must not be killed and retried",
+        )
+
+    def test_explicit_attempt_ceiling_still_bounds_a_chattering_attempt(self) -> None:
+        self.write_fake(self.sdkmanager, FAKE_ENDLESS_PROGRESS_SDKMANAGER)
+        result = self.run_installer(
+            "--sdkmanager",
+            str(self.sdkmanager),
+            "--stall-timeout",
+            "1",
+            "--attempt-timeout",
+            "1",
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertIn("exceeded 1s", result.stderr)
+        self.assertIn("killing its process group", result.stderr)
+        self.assertIn("did not install after retry", result.stderr)
+        self.assertEqual(2, len(self.invocations()))
 
     def test_missing_android_home_is_a_usage_error(self) -> None:
         result = self.run_installer("--sdkmanager", str(self.sdkmanager), env_android_home=None)

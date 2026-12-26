@@ -8,6 +8,8 @@ import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from tests.support.billing_stripe import read_subscription_endpoint
+
 import pytest
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
@@ -169,6 +171,9 @@ class FakeUsers:
     def get_stripe_customer_id(self, uid):
         return self.customers.get(uid)
 
+    def get_user_subscription_promo(self, uid):
+        return None
+
 
 @pytest.fixture
 def env(monkeypatch):
@@ -226,6 +231,7 @@ def test_active_purchase_acknowledges_binds_and_grants_omi_pro(env):
     assert (row.plan, row.status, row.provider) == (PlanType.unlimited_v2, SubscriptionStatus.active, 'play')
     assert row.current_period_end == NOW + 30 * DAY and row.cancel_at_period_end is False
     assert row.stripe_subscription_id is None
+    assert row.trial_start is None and row.trial_end is None
     # The configured trial offer is an active entitlement, not proof of a first charge.
     assert env.users.writes[-1][1]['_first_week_payment_status'] == 'trialing'
     # Same side effects as a Stripe Omi Pro upgrade.
@@ -260,6 +266,8 @@ def test_play_trial_conversion_requires_a_successful_paid_phase(env):
     play_billing._grant(UID, trial, play_db.token_key(TOKEN))
     assert env.users.writes[-1][1]['_first_week_payment_status'] == 'trialing'
 
+    assert (_row(env).trial_start, _row(env).trial_end) == (NOW - DAY, NOW + 7 * DAY)
+
     converted_resource = resource(expiry=NOW + 37 * DAY)
     converted_resource['lineItems'][0]['offerPhase'] = {'basePrice': {}}
     converted_resource['lineItems'][0]['latestSuccessfulOrderId'] = 'GPA.1234-5678-9012-34567'
@@ -267,6 +275,7 @@ def test_play_trial_conversion_requires_a_successful_paid_phase(env):
     play_billing._grant(UID, converted, play_db.token_key(TOKEN))
     written = env.users.writes[-1][1]
     assert written['_first_week_payment_status'] == 'active'
+    assert 'trial_start' not in written and 'trial_end' not in written
     # With no paid phase/order, the still-trialing marker is not cleared into a false payment.
     converted_resource['lineItems'][0]['latestSuccessfulOrderId'] = None
     unconfirmed = play_billing._first_week_payment_context(play_billing.read_state(converted_resource))
@@ -661,7 +670,7 @@ def _byok_subscription_json(monkeypatch, platform, build):
     monkeypatch.setattr(users, 'request_has_llm_byok_key', lambda: True)
     monkeypatch.setattr(users.users_db, 'get_user_valid_subscription', lambda *a, **k: None)
     monkeypatch.setattr(users.play_subscriptions_db, 'remember_account_once', lambda *a: None)
-    response = users.get_user_subscription_endpoint(
+    response = read_subscription_endpoint(
         request=Request({'type': 'http', 'headers': []}),
         uid=UID,
         x_app_platform=platform,
@@ -850,3 +859,61 @@ def test_publisher_rest_urls_and_missing_token_mapping():
         ('GET', f'{base}/purchases/subscriptionsv2/tokens/missing%2Ftoken'),
         ('POST', f'{base}/purchases/subscriptions/omi_pro/tokens/tok:acknowledge'),
     ]
+
+
+@pytest.mark.parametrize('case', ['disabled', 'active', 'expired', 'revoked', 'conflict', 'malformed', 'bound'])
+def test_restore_hint_requires_current_unambiguous_access(env, monkeypatch, play_routes, case):
+    monkeypatch.setenv('ANDROID_PLAY_RESTORE_HINT', '0' if case == 'disabled' else '1')
+    account = play_billing.obfuscated_account_id(OTHER)
+    data = resource(
+        account='invalid' if case == 'malformed' else account, expiry=NOW - 1 if case == 'expired' else NOW + DAY
+    )
+    if case == 'bound':
+        data['externalAccountIdentifiers'] = {}
+    env.publisher.resources[TOKEN] = data
+    if case in ('revoked', 'conflict', 'bound'):
+        env.store.docs[play_db.token_key(TOKEN)] = {
+            'uid': UID if case == 'conflict' else OTHER,
+            'revoked': case == 'revoked',
+        }
+    with pytest.raises(play_billing.PlayBillingError) as error:
+        _verify()
+    response = play_routes._error(error.value)
+    assert json.loads(response.body)['detail'] == 'purchase_owned_elsewhere'
+    assert (response.headers.get('X-Omi-Play-Restore') == 'entitled') == (case in ('active', 'bound'))
+    assert not env.publisher.acks and not env.users.writes
+
+
+def test_restore_counter_has_bounded_retention(monkeypatch):
+    from datetime import timedelta
+    from unittest.mock import Mock
+
+    from database import play_restore_counts as counts
+
+    bucket = Mock()
+    monkeypatch.setattr(counts, '_bucket', bucket)
+    before = datetime.now(timezone.utc)
+    counts.increment('hint_shown')
+    write = bucket.return_value.set.call_args
+    assert write.kwargs == {'merge': True}
+    assert set(write.args[0]) == {'hint_shown', 'expires_at'}
+    recorded = write.args[0]['expires_at'] - timedelta(days=90)
+    assert before <= recorded <= datetime.now(timezone.utc)
+    bucket.assert_called_once_with(recorded.date())
+
+
+def test_restore_counts_suppress_before_division(monkeypatch):
+    from datetime import date
+    from database import play_restore_counts as counts
+
+    row = {'hint_shown': 11, 'restore_succeeded': 9}
+    first = date(2026, 12, 1)
+    monkeypatch.setattr(
+        counts,
+        '_bucket',
+        lambda day: SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: row if day == first else {})),
+    )
+    assert counts.fortnight(first)['restore_succeeded'] is None
+    assert counts.fortnight(first)['restore_per_hint'] is None
+    row['restore_succeeded'] = 10
+    assert counts.fortnight(first)['restore_per_hint'] == 10 / 11

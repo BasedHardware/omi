@@ -13,6 +13,8 @@ from routers import developer
 from utils.conversations import render, transcript_for_llm
 from utils.llm import chat
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 
 @pytest.fixture
 def sources(monkeypatch):

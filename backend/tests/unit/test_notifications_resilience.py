@@ -2,7 +2,9 @@ import pytest
 from unittest.mock import MagicMock, call
 
 from database.id_sanitizer import clean_id
+import database.notifications as notifications_module
 from database.notifications import save_token, get_all_tokens
+from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 
 
 def _mock_client_no_user():
@@ -70,7 +72,10 @@ def test_get_all_tokens_success_and_fallback():
     ]
 
 
-def test_save_token_happy_path_sanitizes_ids():
+@pytest.mark.usefixtures('direct_account_writes')
+def test_save_token_happy_path_sanitizes_ids(monkeypatch):
+    # Schedule defaults are covered elsewhere; keep this test on id sanitization.
+    monkeypatch.setattr(notifications_module, '_update_summary_schedule', MagicMock())
     mock_client, mock_user_ref = _mock_client_no_user()
     result = save_token(
         "  user_123  ",
@@ -80,10 +85,7 @@ def test_save_token_happy_path_sanitizes_ids():
     assert result is True
     # Stripped ids reach Firestore: user doc 'user_123', token doc 'dev_1'.
     users_collection = mock_client.collection.return_value
-    assert users_collection.document.call_args_list == [
-        call("user_123"),
-        call("user_123"),
-    ]
+    assert users_collection.document.call_args_list == [call("user_123")]
     tokens_collection = mock_user_ref.collection.return_value
     assert tokens_collection.document.call_args_list == [
         call("dev_1"),
@@ -94,7 +96,9 @@ def test_save_token_happy_path_sanitizes_ids():
     assert token_ref.set.call_args.args[0]["token"] == "tok1"
 
 
-def test_save_token_null_device_key_writes_unknown_default():
+@pytest.mark.usefixtures('direct_account_writes')
+def test_save_token_null_device_key_writes_unknown_default(monkeypatch):
+    monkeypatch.setattr(notifications_module, '_update_summary_schedule', MagicMock())
     mock_client, mock_user_ref = _mock_client_no_user()
     result = save_token("user_1", {"device_key": None, "fcm_token": "tok1"}, firestore_client=mock_client)
     assert result is True
@@ -113,7 +117,9 @@ def test_save_token_rejects_overlong_ids():
         save_token("user_1", {"device_key": "d" * 257, "fcm_token": "tok1"})
 
 
-def test_save_token_registration_order_uses_transaction():
+def test_save_token_registration_order_uses_transaction(monkeypatch):
+    # Account-deletion fence is covered by its own tests; open account here.
+    monkeypatch.setattr(notifications_module, 'require_active_account', lambda *_: None)
     mock_client, mock_user_ref = _mock_client_no_user()
     result = save_token(
         "user_1",

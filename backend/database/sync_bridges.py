@@ -3,6 +3,18 @@
 from google.cloud import firestore
 
 from database._client import get_firestore_client, run_transactional
+from database.firestore_index_registry import SYNC_BRIDGE_PENDING_WAITERS_QUERY
+
+
+def pending_bridge_waiter_ids(uid, target_id, *, limit, firestore_client=None):
+    """Conversation ids holding a ``sync_bridge_pending`` marker for ``target_id``."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    query = SYNC_BRIDGE_PENDING_WAITERS_QUERY.build(
+        client.collection('users').document(uid).collection('conversations'),
+        {'target_id': target_id},
+        field_filter_factory=firestore.FieldFilter,
+    ).limit(limit)
+    return [snapshot.id for snapshot in query.stream()]
 
 
 def mark_sync_bridge_cleaned(uid, source_id, revision, audio_target, *, firestore_client=None):

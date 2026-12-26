@@ -38,7 +38,10 @@ DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alrea
   var onPhoneSeconds = 0;
   var pendingSeconds = 0;
   var checkingSeconds = 0;
-  final spans = <(DateTime, DateTime)>[];
+  // Only the most recent pending day reaches the span: keep the pieces ending on or after the
+  // midnight before the latest end, as epoch seconds, instead of dating and sorting all history.
+  var spans = <(int, int)>[];
+  var midnight = 0, nextMidnight = 0;
   final ids = <String>{};
   int? expiresAt;
   var hasPending = false, hasUploaded = false;
@@ -79,11 +82,20 @@ DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alrea
       logImplausibleRecordingStart('catch_up_card', w.id, w.timerStart);
       continue;
     }
-    final from = DateTime.fromMillisecondsSinceEpoch(w.timerStart * 1000);
-    final to = from.add(Duration(seconds: w.seconds));
-    spans.add((from, to));
+    final end = w.timerStart + w.seconds;
+    if (end >= nextMidnight) {
+      final day = DateTime.fromMillisecondsSinceEpoch(end * 1000);
+      midnight = DateTime(day.year, day.month, day.day).millisecondsSinceEpoch ~/ 1000;
+      nextMidnight = DateTime(day.year, day.month, day.day + 1).millisecondsSinceEpoch ~/ 1000;
+      spans = [
+        for (final span in spans)
+          if (span.$2 >= midnight) span
+      ];
+    }
+    if (end >= midnight) spans.add((w.timerStart, end));
   }
-  final (start, end) = pendingCatchUpSpan(spans);
+  DateTime at(int seconds) => DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  final (start, end) = pendingCatchUpSpan([for (final (from, to) in spans) (at(from), at(to))]);
   final targets = ids.toList()..sort();
   final result = (
     onDeviceSeconds: onDeviceSeconds,

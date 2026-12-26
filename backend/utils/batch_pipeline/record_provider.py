@@ -7,14 +7,20 @@ recorded language, never the current env or a learned primary-language hint.
 from dataclasses import replace
 import logging
 
+from config.policy import kill_switch
 from config.server_batch import UNSUPPORTED
 from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
 from config.record_drain import record_intake_priority
 from database.batch_pipeline_intake import admit
 from utils.batch_pipeline.language_metrics import record_route
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue, resolve_route
+from utils.batch_pipeline.route_selection import select_route
 
 logger = logging.getLogger(__name__)
+
+# Recordings in these languages start on the vendor the served route table names, as uploads do.
+# Every other language Parakeet cannot serve still starts on Modulate here, whatever its row says.
+TABLE_ROUTED_LANGUAGES = frozenset({'he'})
 
 
 def native_finish_route(uid, row):
@@ -23,6 +29,9 @@ def native_finish_route(uid, row):
         return None
     language = normalized_stt_language(row.get('language'))
     if language not in {'', 'multi'} and not soniox_accepts_language_hint(language):
+        return None
+    # Parakeet-capable and auto languages keep the idle GPU lane, as automatic captures do.
+    if language not in UNSUPPORTED and kill_switch('BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED', log=False):
         return None
     from utils.conversations.v3 import fast_finish, fast_finish_soniox
 
@@ -38,6 +47,16 @@ def native_finish_route(uid, row):
         return None
     logger.info('event=batch_native_finish_route provider=soniox')
     return SttRoute('provider', 'none', 'soniox', language or 'multi')
+
+
+def _vendor_route(uid, language, policy):
+    byok = policy.provider_reason == 'byok'
+    if language in TABLE_ROUTED_LANGUAGES:
+        # Never raises; a kill switch, an owner outside the cohort or an unusable table answers Modulate.
+        return select_route(
+            language, byok=byok, uid=uid, batch_percent=policy.batch_percent, vendor_eligible=True
+        ).route
+    return resolve_route(language, byok=byok)
 
 
 def admit_record_units(
@@ -56,7 +75,7 @@ def admit_record_units(
         return admit(store, items, binding, now, policy=policy, **kwargs)
     # Canonical vendor jobs keep the ordinary privacy, funding, merge and all-sibling proof.
     if route is None:
-        route = resolve_route(language, byok=policy.provider_reason == 'byok')
+        route = _vendor_route(binding.owner_id, language, policy)
     if policy.provider_reason == 'byok' and route.provider_reason != 'byok':
         route = replace(route, provider_reason='byok')
     if provider_outbox_factory is None:

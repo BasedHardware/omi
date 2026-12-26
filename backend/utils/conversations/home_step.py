@@ -52,6 +52,11 @@ WRITING_NOTES = 'writing_notes'
 FAILED = 'failed'
 NOISE = 'noise'
 
+# Written by database/conversations_v3_processing.py begin_processing when a notes pass begins.
+PROCESS_STARTED_FIELD = 'v3_process_started_at'
+# What a field mask must read, besides the capture end, to time a processing row (processing_anchor).
+WAIT_FIELDS = ('arrival_at', PROCESS_STARTED_FIELD)
+
 # Matches the stamped HOME_TRANSCRIPTION_DEADLINE_SECONDS default and the batch SLA.
 LEGACY_TRANSCRIPTION_SECONDS = 2 * 60 * 60
 
@@ -61,6 +66,7 @@ class HomeProcessingAgeReason(StrEnum):
     INVALID_CONFIG = 'invalid_config'
     MISSING_TIMESTAMP = 'missing_timestamp'
     EXPIRED = 'expired'
+    AGED_UNRESOLVED = 'aged_unresolved'
 
 
 PROCESSING_AGE_TOTAL = Counter(
@@ -74,12 +80,13 @@ def _value(value: Any) -> Any:
     return getattr(value, 'value', value)
 
 
-def classify(row: Mapping[str, Any], *, show_held: bool = False) -> str | None:
+def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processing_age: bool = True) -> str | None:
     """The row's Home step, or None for live rows and when the projection is off.
 
     Call on the stored read copy, before ``transcribing_hold.project`` rewrites
     status and title for the wire. ``show_held`` is the legacy Home list's
-    opt-in for sync pieces held for notes (``held_for_notes``).
+    opt-in for sync pieces held for notes (``held_for_notes``). Disable
+    ``count_processing_age`` for synthetic processing states on the wire.
     """
     if not home_step_projection_enabled():
         return None
@@ -91,17 +98,19 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False) -> str | None:
     if status in ('processing', 'merging'):
         seconds = home_processing_max_age_seconds()
         if seconds is None:
-            PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.INVALID_CONFIG).inc()
+            if count_processing_age:
+                PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.INVALID_CONFIG).inc()
             seconds = DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS
         # processing_admitted_at is a renewable lease, not an entry clock.
-        # There is no stored processing_started. Capture end is the best stable
-        # fallback; created_at covers legacy rows. Never use updated_at or the
+        # processing_anchor picks the stable clock. Never use updated_at or the
         # recording start (started_at) to measure a processing wait.
-        anchor = next((row[key] for key in ('finished_at', 'created_at') if isinstance(row.get(key), datetime)), None)
+        anchor = processing_anchor(row)
         if anchor is None:
-            PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.MISSING_TIMESTAMP).inc()
+            if count_processing_age:
+                PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.MISSING_TIMESTAMP).inc()
         elif _older_than(anchor, seconds):
-            PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.EXPIRED).inc()
+            if count_processing_age:
+                PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.EXPIRED).inc()
             return FAILED
         # A derived preview outside the live slot still shows its outline.
         # Keep the normal age bound if its source stops reaching the builder.
@@ -109,7 +118,7 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False) -> str | None:
             return READY
         # A placeholder stamped on a capture stub is not evidence of a transcript.
         return TRANSCRIBING if untitled_pending(structured) else WRITING_NOTES
-    if status == 'failed':
+    if status == 'failed' or row.get('tile_state') == 'failed':
         return FAILED
     if status != 'completed':
         return None
@@ -176,12 +185,28 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False) -> str | None:
     return READY
 
 
+def processing_anchor(row: Mapping[str, Any]) -> datetime | None:
+    """Capture end, else creation, but never before the audio arrived or the running pass began.
+
+    Go Batch stores a processing row before it transcribes, so a recording a phone
+    kept offline for days starts its wait at ``arrival_at``. Writers keep the first
+    arrival, so a later pass on the same row counts from ``PROCESS_STARTED_FIELD``.
+    """
+    captured = next((row[key] for key in ('finished_at', 'created_at') if isinstance(row.get(key), datetime)), None)
+    if captured is None:
+        return None
+    later = (row.get(key) for key in WAIT_FIELDS)
+    return max([captured, *(at for at in later if isinstance(at, datetime))], key=_utc)
+
+
+def _utc(moment: datetime) -> datetime:
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment
+
+
 def _older_than(moment: Any, seconds: float) -> bool:
     if not isinstance(moment, datetime):
         return False
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - moment).total_seconds() >= seconds
+    return (datetime.now(timezone.utc) - _utc(moment)).total_seconds() >= seconds
 
 
 def project(row: dict[str, Any], *, show_held: bool = False) -> dict[str, Any]:

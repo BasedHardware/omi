@@ -61,6 +61,21 @@ void main() {
       expect(title, isNot(l.syncCardBackendBusy));
     });
 
+    for (final prefs in [
+      {'autoSyncOfflineRecordings': false},
+      {'customSttConfig': '{"provider":"deepgramLive"}'},
+    ]) {
+      test('no automatic resume with ${prefs.keys.single}', () async {
+        SharedPreferences.setMockInitialValues(prefs);
+        await SharedPreferencesUtil.init();
+        for (final reason in [null, ...RateLimitReason.values]) {
+          final paused =
+              reason == RateLimitReason.fairUse ? l.fairUseBannerStatus(l.syncCardBackendBusy) : l.syncCardBackendBusy;
+          expect(syncCooldownTitle(reason, l), paused, reason: '$reason');
+        }
+      });
+    }
+
     test('server pacing reads as a pause in every locale: no outage, no location, no dashes', () {
       // Users read "Omi servers are busy" as an outage and stopped recording. The cooldown is
       // account-wide, so the title says nothing about where the audio is.
@@ -82,9 +97,14 @@ void main() {
 
     test('only server pacing gets a line', () {
       for (final reason in [null, ...RateLimitReason.values]) {
-        if (reason == RateLimitReason.backendBusy) continue;
+        if (reason == RateLimitReason.backendBusy || reason == RateLimitReason.planRefused) continue;
         expect(syncCooldownHint(reason, l, pending: [_wal()]), isNull, reason: '$reason');
       }
+    });
+
+    test('a plan refusal says what ends it, whatever is waiting', () {
+      expect(hint(const [], RateLimitReason.planRefused), l.phoneKeptAudioUnsupported);
+      expect(hint([_wal(storage: WalStorage.sdcard)], RateLimitReason.planRefused), l.phoneKeptAudioUnsupported);
     });
 
     test('names the phone only when every waiting recording has a file there, with no count', () {

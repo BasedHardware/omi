@@ -12,9 +12,7 @@ UserSubscriptionResponse _subscription(PlanType plan) => UserSubscriptionRespons
       transcriptionSecondsUsed: 0,
       transcriptionSecondsLimit: 0,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
     );
 
 void main() {
@@ -23,6 +21,37 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
+  });
+
+  test('a confirmed interval switch replaces the old active price even if a monthly catalog read finishes last',
+      () async {
+    final monthly = {
+      'plans': [
+        {'id': 'monthly', 'is_active': true},
+        {'id': 'yearly', 'is_active': false},
+      ],
+    };
+    final yearly = {
+      'plans': [
+        {'id': 'monthly', 'is_active': false},
+        {'id': 'yearly', 'is_active': true},
+      ],
+    };
+    final beforeSwitch = Completer<Map<String, dynamic>?>();
+    var reads = 0;
+    final provider = UsageProvider(
+      subscriptionRequest: () async => _subscription(PlanType.unlimited),
+      availablePlansRequest: () => reads++ == 0 ? beforeSwitch.future : Future.value(yearly),
+    )..debugSetAvailablePlans(monthly);
+    addTearDown(provider.dispose);
+
+    final oldRead = provider.loadAvailablePlans();
+    await provider.refreshAfterCancelOffer(priceChanged: true);
+    expect(provider.availablePlans, yearly);
+    beforeSwitch.complete(monthly);
+    await oldRead;
+    expect(provider.availablePlans, yearly);
+    expect(provider.isLoadingPlans, isFalse);
   });
 
   test('fetchSubscription single-flights: a second caller awaits the real in-flight request', () async {
@@ -89,5 +118,25 @@ void main() {
     await next;
     expect(provider.subscription?.subscription.plan, PlanType.basic);
     provider.dispose();
+  });
+
+  test('the next account reads its own plan while the previous read is still running', () async {
+    final gates = <Completer<UserSubscriptionResponse?>>[];
+    final provider = UsageProvider(subscriptionRequest: () {
+      gates.add(Completer());
+      return gates.last.future;
+    });
+    addTearDown(provider.dispose);
+
+    final stale = provider.fetchSubscription();
+    provider.clearUserData();
+    final next = provider.fetchSubscription();
+    expect(gates, hasLength(2));
+    gates[0].complete(_subscription(PlanType.unlimited));
+    await stale;
+    expect(identical(provider.fetchSubscription(), next), isTrue, reason: 'the late read leaves the new one alone');
+    gates[1].complete(_subscription(PlanType.basic));
+    await next;
+    expect(provider.subscription?.subscription.plan, PlanType.basic);
   });
 }

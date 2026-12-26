@@ -72,8 +72,8 @@ def test_fresh_window_is_off_unless_a_bounded_value_is_set(monkeypatch, value, e
         ('900', 0),
         ('901', 901),
         ('86400', 86400),
-        ('604800', 604800),
-        ('604801', 0),
+        ('172800', 172800),
+        ('172801', 0),
     ]
     + [('x', 0)],
 )
@@ -278,7 +278,9 @@ def test_an_owner_the_rule_does_not_admit_is_left_to_the_sweep(lane):
 def test_catchup_page_drains_older_stock_in_age_order_an_eighth_pass_at_a_time(lane, monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', '86400')
     monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE', '16')
-    old = [(f'old-{index}', OWNER, -5000.0 + index, -5000.0 + index) for index in range(5)]
+    old = [('old-0', OWNER, -5000.0, -5000.0)] + [
+        (f'old-{index}', 'other-owner', -5000.0 + index, -5000.0 + index) for index in range(1, 5)
+    ]
 
     def page(client, namespace, since, *, limit, after, catchup):
         if not catchup:
@@ -292,7 +294,7 @@ def test_catchup_page_drains_older_stock_in_age_order_an_eighth_pass_at_a_time(l
     assert lane.recovery.plan_windows() == [
         ('new-1', OWNER, 'fresh'),
         ('old-0', OWNER, 'fresh'),  # Found by both pages: handed over once.
-        ('old-1', OWNER, 'catchup'),
+        ('old-1', 'other-owner', 'catchup'),
     ]
     assert [c[0] for c in lane.recovery.plan_windows() if c[2] == 'catchup'] == ['old-2', 'old-3']
     assert [c[0] for c in lane.recovery.plan_windows() if c[2] == 'catchup'] == ['old-4']

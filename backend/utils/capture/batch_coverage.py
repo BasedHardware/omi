@@ -16,7 +16,7 @@ MAX_RUNS = 32
 
 
 def prepare(uid, wavs, frames, context):
-    from utils.sync.wal_audio_coverage import build_sync_source_frame_maps
+    from utils.capture.frame_maps import build_sync_source_frame_maps
 
     if not refactor_modes.shadow_or_serve(coverage.FLAG) or not context:
         return wavs, {}, set()

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "FC-setting-hydration-reverts-confirmed-write",
+  "family": "write-fence",
+  "violated_contract": "A settings read that began before a confirmed edit must not replace that edit or issue another write. A control without a confirmed server value must not imply that the user chose a setting.",
+  "canonical_prevention": "Keep settings hydration distinct from user-initiated saves. Fence stale reads with the current account and write revision or serialize them with writes. Render the unknown state until the server value is confirmed.",
+  "canonical_prevention_artifact": [
+    "app/test/providers/user_provider_private_cloud_sync_test.dart",
+    "app/test/pages/private_cloud_sync_page_test.dart",
+    "desktop/macos/Desktop/Tests/PrivateCloudSyncSettingTests.swift"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/providers/user_provider.dart",
+    "app/lib/pages/conversations/private_cloud_sync_page.dart",
+    "desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Components/PrivateCloudSyncSetting.swift"
+  ],
+  "status": "open"
+}

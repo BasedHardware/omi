@@ -102,6 +102,9 @@ class ReviewProvider extends ChangeNotifier {
   bool _disposed = false;
   Future<void>? _inFlight;
 
+  /// Bumped by [clearUserData]; a load that started under an older epoch writes nothing.
+  int _loadEpoch = 0;
+
   bool get isOn => availability == ReviewAvailability.on;
 
   /// The pending question about [entityId], if one is queued (shown inline on that entity's page).
@@ -130,7 +133,15 @@ class ReviewProvider extends ChangeNotifier {
     if (result case ApiFailure(:final problem)) Logger.debug('release channel not recorded: $problem');
   }
 
-  Future<void> load() => _inFlight ??= _load().whenComplete(() => _inFlight = null);
+  Future<void> load() {
+    final existing = _inFlight;
+    if (existing != null) return existing;
+    late final Future<void> current;
+    current = _load().whenComplete(() {
+      if (identical(_inFlight, current)) _inFlight = null;
+    });
+    return _inFlight = current;
+  }
 
   /// The organizations and projects [conversationId] belongs to; empty while Review is off.
   Future<List<EntityRef>> conversationEntities(String conversationId) async {
@@ -143,13 +154,33 @@ class ReviewProvider extends ChangeNotifier {
 
   Future<void> loadProjects() async {
     if (!isOn) return;
-    if (await _loadProjects() case ApiSuccess(:final data)) {
+    final epoch = _loadEpoch;
+    if (await _loadProjects() case ApiSuccess(:final data) when epoch == _loadEpoch) {
       projects = {for (final project in data) project.entityId: project};
       _notify();
     }
   }
 
+  /// Forgets the signed-out account's queue so the next account starts from `unknown` (Home then
+  /// loads again) and an in-flight load cannot refill it.
+  Future<void> clearUserData() async {
+    _loadEpoch++;
+    _inFlight = null;
+    availability = ReviewAvailability.unknown;
+    items = const [];
+    openLoopCards = const [];
+    projects = const {};
+    remainingToday = 0;
+    loading = false;
+    loadFailed = false;
+    lastAnswerConflict = false;
+    _clips.clear();
+    _notify();
+    await stopPlayback();
+  }
+
   Future<void> _load() async {
+    final epoch = _loadEpoch;
     // Availability comes from the server, including Store builds and auto-only changes.
     if (!_isEligible()) {
       availability = ReviewAvailability.off;
@@ -163,6 +194,7 @@ class ReviewProvider extends ChangeNotifier {
       _loadItems(),
       _loadOpenLoopCards(),
     ).wait;
+    if (epoch != _loadEpoch) return;
     switch (itemsResult) {
       case ApiSuccess(:final data):
         availability = ReviewAvailability.on;
@@ -193,6 +225,8 @@ class ReviewProvider extends ChangeNotifier {
     _notify();
   }
 
+  int _serverCounts = 0;
+
   /// True when the last failed answer was a stale suggestion (409): it stays gone.
   bool lastAnswerConflict = false;
 
@@ -203,27 +237,38 @@ class ReviewProvider extends ChangeNotifier {
     final index = items.indexWhere((i) => i.itemId == item.itemId);
     if (index < 0) return false;
     if (playingItemId == item.itemId) await stopPlayback();
-    final before = items;
-    final beforeRemaining = remainingToday;
     items = [...items]..removeAt(index);
-    remainingToday = remainingToday > 0 ? remainingToday - 1 : 0;
+    final counted = remainingToday > 0;
+    if (counted) remainingToday--;
     _notify();
-    switch (await _sendAnswer(item, answer)) {
+    final epoch = _loadEpoch;
+    final serverCounts = _serverCounts;
+    // A count the server sent meanwhile already includes this unanswered item.
+    void uncount() {
+      if (counted && serverCounts == _serverCounts) remainingToday++;
+    }
+
+    final sent = await _sendAnswer(item, answer);
+    // Signed out meanwhile: the answer belonged to the previous account's queue.
+    if (epoch != _loadEpoch) return sent is ApiSuccess;
+    switch (sent) {
       case ApiSuccess(:final data):
         remainingToday = data < items.length ? items.length : data;
+        _serverCounts++;
         _notify();
         return true;
       case ApiFailure(:final problem):
         Logger.debug('review answer failed: $problem');
         if (problem.statusCode == 409) {
           lastAnswerConflict = true;
-          remainingToday = beforeRemaining;
+          uncount();
           _notify();
           return false;
         }
         if (!items.any((i) => i.itemId == item.itemId)) {
-          items = before;
-          remainingToday = beforeRemaining;
+          // Only this one: another answer may have changed the list meanwhile.
+          items = [...items]..insert(index.clamp(0, items.length), item);
+          uncount();
         }
         _notify();
         return false;
@@ -240,7 +285,10 @@ class ReviewProvider extends ChangeNotifier {
     if (index < 0) return OpenLoopAnswerStatus.failed;
     openLoopCards = [...openLoopCards]..removeAt(index);
     _notify();
-    switch (await _sendOpenLoopAnswer(card, action)) {
+    final epoch = _loadEpoch;
+    final sent = await _sendOpenLoopAnswer(card, action);
+    if (epoch != _loadEpoch) return sent is ApiSuccess ? OpenLoopAnswerStatus.saved : OpenLoopAnswerStatus.failed;
+    switch (sent) {
       case ApiSuccess():
         return OpenLoopAnswerStatus.saved;
       case ApiFailure(:final problem):
@@ -348,6 +396,7 @@ class ReviewProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _loadEpoch++;
     _disposed = true;
     _player?.dispose();
     super.dispose();

@@ -12,7 +12,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 // in `chat/page.dart`: they are the catalogued controls (omi.chat.input / omi.chat.send).
 
 /// The soft shadow that lifts the composer card off the transcript.
-List<BoxShadow> get kChatComposerShadow => OmiColors.active == OmiPalette.dark
+List<BoxShadow> get kChatComposerShadow => !OmiColors.isLight
     ? const [
         BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.65), blurRadius: 60, spreadRadius: 14, offset: Offset(0, -16)),
         BoxShadow(color: Color.fromRGBO(0, 0, 0, 0.45), blurRadius: 32, spreadRadius: 6, offset: Offset(0, -8)),

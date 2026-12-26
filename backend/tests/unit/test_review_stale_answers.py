@@ -7,9 +7,11 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import Aborted
 
 from database import review_store as store, review_changes, task_intelligence_control
 from database.legal_holds import DestructiveOperationInProgress
+from database.transcript_part_retirement import TranscriptRetirementQueueFull
 from models.agent_tools import HarnessQuestion
 from models.review import AgentProposalItem, EntitySummary, ReviewItem, ReviewItemV2, SamePersonItem
 from models.dream_edit import Term
@@ -21,6 +23,7 @@ from tests.support.dream_firestore import DreamFirestore
 from utils import dream_review_policy, entity_pages, review
 from utils.agent_capabilities import reads, staging, tools
 from utils.task_intelligence import chat_first_eligibility
+from utils.other.account_gate_app import register_account_gate_handlers
 
 UID = 'synthetic-stale-owner'
 NOW = datetime.now(timezone.utc)
@@ -72,12 +75,12 @@ def harness(monkeypatch):
     monkeypatch.setattr(
         entity_pages.knowledge_graph,
         'get_knowledge_node',
-        lambda uid, key: store.user(uid).collection('knowledge_nodes').document(key).get().to_dict(),
+        lambda uid, key, **kwargs: store.user(uid).collection('knowledge_nodes').document(key).get().to_dict(),
     )
     monkeypatch.setattr(
         entity_pages.users,
         'get_person',
-        lambda uid, key: store.user(uid).collection('people').document(key).get().to_dict(),
+        lambda uid, key, **kwargs: store.user(uid).collection('people').document(key).get().to_dict(),
     )
     for key in ('a', 'b'):
         store.user(UID).collection('people').document(key).set({'name': key})
@@ -85,6 +88,7 @@ def harness(monkeypatch):
             {'id': 'person:' + key, 'label': key, 'node_type': 'person', 'aliases': []}
         )
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(router.router)
     app.dependency_overrides[router.auth.get_current_user_uid] = lambda: UID
     with TestClient(app) as client:
@@ -104,6 +108,58 @@ def answer(client, item_id, decision='yes'):
 
 def proposal(item_id):
     return store.user(UID).collection('review_proposals').document(store.safe_id(item_id))
+
+
+@pytest.mark.parametrize(
+    'dream_origin, dream_allowed, exhausted',
+    [(True, False, False), (True, True, True), (True, True, False), (False, False, False)],
+)
+def test_entity_question_admission_preserves_offer_source(harness, monkeypatch, dream_origin, dream_allowed, exhausted):
+    client, db = harness
+    item = question()
+    source = {'synthetic_evidence': 'preserve me'}
+    store.enqueue_review_proposal(UID, item, evidence_version='v1', source=source)
+    proposal(item.item_id).set({'dream_origin': dream_origin}, merge=True)
+    monkeypatch.setattr(review, 'dream_visible', lambda uid: dream_allowed)
+    monkeypatch.setattr(entity_pages.knowledge_graph, 'get_knowledge_edges', lambda uid, **kwargs: [])
+    monkeypatch.setattr(entity_pages, '_facts', lambda *args: ([], [], set()))
+    monkeypatch.setattr(entity_pages, '_entity_page_conversation_page', lambda uid: ({}, set()))
+    if exhausted:
+        day = datetime.now(timezone.utc).date().isoformat()
+        store.user(UID).collection('review_attention').document(day).set({'used': store.DAILY_BUDGET})
+
+    response = client.get('/v1/entities/person:a/page')
+    assert response.status_code == 200, response.text
+    pending = response.json()['pending_question']
+    offer_path = ('users', UID, 'review_answers', store.safe_id(item.item_id))
+    if (dream_allowed or not dream_origin) and not exhausted:
+        assert pending['item_id'] == item.item_id
+        assert store.require_doc(UID, db.rows[offer_path])['source'] == source
+    else:
+        assert pending is None
+        assert offer_path not in db.rows
+
+
+def test_offer_retries_read_contention_with_a_fresh_transaction(harness, monkeypatch):
+    _, db = harness
+    item = question()
+    document_type = type(store.user(UID))
+    original_get = document_type.get
+    transactions = []
+
+    def get(document, transaction=None, **kwargs):
+        if document.path[-2] == 'review_answers' and transaction is not None:
+            transactions.append(transaction)
+            if len(transactions) == 1:
+                raise Aborted('Synthetic read contention')
+        return original_get(document, transaction=transaction, **kwargs)
+
+    monkeypatch.setattr(document_type, 'get', get)
+
+    assert store.offer_item(UID, item, {}, 'v1')
+    assert len(transactions) == 2
+    assert transactions[0] is not transactions[1]
+    assert ('users', UID, 'review_answers', store.safe_id(item.item_id)) in db.rows
 
 
 def test_yes_after_redirects_converge_resolves_without_second_merge(harness):
@@ -562,19 +618,25 @@ def test_missing_entity_is_not_on_the_terminal_allowlist(harness):
     assert_released(client, item_id)
 
 
-def test_destructive_gate_releases_the_offered_answer_for_retry(harness, monkeypatch):
-    """A live account gate releases the answer with a retryable non-conflict status."""
+@pytest.mark.parametrize(
+    'refusal,status,detail,retry_after',
+    [
+        (DestructiveOperationInProgress('held'), 503, 'account_gate_busy', '2'),
+        (TranscriptRetirementQueueFull('full'), 409, 'Transcript correction history is full', None),
+    ],
+)
+def test_refused_write_releases_the_offered_answer_for_retry(
+    harness, monkeypatch, refusal, status, detail, retry_after
+):
+    """A write refused before its commit releases the answer."""
     client, _ = harness
     item_id = offer(client)
 
-    def gate_busy(*args, **kwargs):
-        raise DestructiveOperationInProgress('external data write blocked by destructive operation')
-
-    monkeypatch.setattr(review_changes, 'merge_review_entities', gate_busy)
+    monkeypatch.setattr(review_changes, 'merge_review_entities', Mock(side_effect=refusal))
     response = answer(client, item_id)
-    assert response.status_code == 503, response.text
-    assert response.json() == {'detail': 'account_gate_busy'}
-    assert response.headers['Retry-After'] == '2'
+    assert response.status_code == status, response.text
+    assert response.json() == {'detail': detail}
+    assert response.headers.get('Retry-After') == retry_after
     row = store.user(UID).collection('review_answers').document(store.safe_id(item_id)).get().to_dict()
     assert row['state'] == 'offered'
     assert store.remaining_today(UID) == 3

@@ -40,8 +40,12 @@ class _FakeTransport implements DeviceTransport {
     physicallyConnected = true;
   }
 
+  Future<void>? disposeHold;
   @override
-  Future<void> dispose() async => disposed = true;
+  Future<void> dispose() async {
+    if (disposeHold != null) await disposeHold;
+    disposed = true;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -280,6 +284,24 @@ void main() {
     expect(built[glassId]!.transport.disposed, isFalse);
   });
 
+  test('a failed saved-reconnect disarm never strands forgetDevice', () async {
+    await service.ensureConnection(audioId, force: true);
+
+    // The native saved-reconnect disarm throws (e.g. the host API is unreachable
+    // while the link is dropping). Forget must still tear the band down, not bail
+    // on the error and leave it armed for the native layer to keep retrying.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMessageHandler(
+      'dev.flutter.pigeon.omi_pigeon.BleHostApi.configureSavedReconnect',
+      (ByteData? message) async =>
+          BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>['disarm_error', 'host api unreachable', null]),
+    );
+
+    await service.forgetDevice(audioId); // must not throw
+
+    expect(service.connectionFor(audioId), isNull);
+    expect(built[audioId]!.transport.disposed, isTrue);
+  });
+
   test('a device the accessory picker authorized connects without a scan or a saved entry', () async {
     const pickedId = 'A1B2C3D4-0000-4000-8000-0000000000AA';
     expect(await service.ensureConnection(pickedId, force: true), isNull, reason: 'unknown ids still do nothing');
@@ -310,6 +332,42 @@ void main() {
       removeAccessory: (_) async => throw StateError('session gone'),
     );
     await failing.forgetDevice(glassId); // a failed removal never strands the forget
+  });
+
+  test('forgetDevice honors removeAccessory: false and bails out when cancelled mid-flight', () async {
+    final removed = <String>[];
+    final disposeGate = Completer<void>();
+    var cancelled = false;
+    final fencedService = DeviceService(
+      connectionBuilder: (device) {
+        final conn = _FakeConnection(device);
+        conn.transport.disposeHold = disposeGate.future;
+        return built[device.id] = conn;
+      },
+      removeAccessory: (id) async {
+        removed.add(id);
+        return true;
+      },
+    );
+    await fencedService.ensureConnection(audioId, force: true);
+    final inFlight = fencedService.forgetDevice(audioId, isCancelled: () => cancelled);
+    await Future<void>.delayed(Duration.zero);
+    cancelled = true;
+    disposeGate.complete();
+    await inFlight;
+    expect(removed, isEmpty, reason: 'cancelled forgetDevice must not remove a subsequently paired accessory');
+
+    final skipAccessoryService = DeviceService(
+      connectionBuilder: (device) => built[device.id] = _FakeConnection(device),
+      removeAccessory: (id) async {
+        removed.add(id);
+        return true;
+      },
+    );
+    await skipAccessoryService.ensureConnection(audioId, force: true);
+    await skipAccessoryService.forgetDevice(audioId, removeAccessory: false);
+    expect(removed, isEmpty);
+    expect(skipAccessoryService.connections, isEmpty);
   });
 
   test('stopping the service tears down every connection', () async {

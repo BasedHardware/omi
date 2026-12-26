@@ -28,7 +28,13 @@ from llm_gateway.gateway.accounting import (
     openai_usage_from_response,
     vertex_usage_from_response,
 )
-from llm_gateway.gateway.cache_policy import INTERNAL_POLICY, cache_owner_scope, provider_cache_request
+from llm_gateway.gateway.cache_policy import (
+    INTERNAL_POLICY,
+    OUTLINE_LANE,
+    cache_owner_scope,
+    provider_cache_request,
+    shared_outline_request,
+)
 from llm_gateway.gateway.vertex_cache import CacheReceipt, VertexContentCache, scoped_cache_stream, validated_stream
 from llm_gateway.gateway.credentials import CredentialContext
 from llm_gateway.gateway.vertex_embedding_cache import VertexEmbeddingRunner
@@ -109,6 +115,28 @@ class SystemOneProvider(Protocol):
     ) -> 'ProviderResponse': ...
 
 
+def _chat_cache_request(
+    request: Mapping[str, Any], provider_ref: ProviderRef, credentials: CredentialContext
+) -> tuple[dict[str, Any], str]:
+    policy = request.get(INTERNAL_POLICY, {})
+    owner = cache_owner_scope(credentials.caller)
+    body = provider_cache_request(request, owner=owner)
+    if (
+        owner
+        and credentials.mode == CredentialMode.OMI_PAID
+        and provider_ref.provider == 'openai'
+        and provider_ref.model == body.get('model')
+        and policy.get('lane') == OUTLINE_LANE
+        and policy.get('mode') == 'explicit'
+    ):
+        shared = shared_outline_request(body)
+        if shared is not None:
+            return shared, 'shared_outline'
+    if not body.get('prompt_cache_options'):
+        return body, 'implicit'
+    return body, 'explicit' if cache_requested_for_openai_request(body) else 'none'
+
+
 class OpenAICompatibleChatCompletionProvider:
     def __init__(
         self,
@@ -133,7 +161,7 @@ class OpenAICompatibleChatCompletionProvider:
         timeout_ms: int,
     ) -> ProviderResponse:
         cache_policy = request.get(INTERNAL_POLICY, {})
-        request = provider_cache_request(request, owner=cache_owner_scope(credentials.caller))
+        request, cache_mode = _chat_cache_request(request, provider_ref, credentials)
         api_key = _resolve_provider_api_key(
             credentials=credentials,
             provider_ref=provider_ref,
@@ -179,11 +207,7 @@ class OpenAICompatibleChatCompletionProvider:
             accounting=replace(
                 openai_usage_from_response(parsed, cache_requested=cache_requested_for_openai_request(request)),
                 lane_id=cache_policy.get('lane', 'unknown'),
-                cache_mode=(
-                    'explicit'
-                    if cache_requested_for_openai_request(request) and request.get('prompt_cache_options')
-                    else 'none' if request.get('prompt_cache_options') else 'implicit'
-                ),
+                cache_mode=cache_mode,
                 cacheable_prefix_tokens=cache_policy.get('prefix_tokens', 0),
             ),
         )
@@ -197,7 +221,7 @@ class OpenAICompatibleChatCompletionProvider:
         timeout_ms: int,
     ):
         cache_policy = request.get(INTERNAL_POLICY, {})
-        request = provider_cache_request(request, owner=cache_owner_scope(credentials.caller))
+        request, cache_mode = _chat_cache_request(request, provider_ref, credentials)
         api_key = _resolve_provider_api_key(
             credentials=credentials,
             provider_ref=provider_ref,
@@ -239,12 +263,7 @@ class OpenAICompatibleChatCompletionProvider:
                         if isinstance(data, dict) and isinstance(data.get('usage'), Mapping):
                             data['_gateway_cache_receipt'] = {
                                 'lane': cache_policy.get('lane', 'unknown'),
-                                'mode': (
-                                    'explicit'
-                                    if cache_requested_for_openai_request(request)
-                                    and request.get('prompt_cache_options')
-                                    else 'none' if request.get('prompt_cache_options') else 'implicit'
-                                ),
+                                'mode': cache_mode,
                                 'prefix_tokens': cache_policy.get('prefix_tokens', 0),
                             }
                         yield f'data: {json.dumps(data, separators=(",", ":"))}\n\n'.encode()
@@ -1244,6 +1263,12 @@ def _raise_for_status(
     if status_code == 408:
         raise ProviderFailure(
             FailureClass.TIMEOUT_BEFORE_OUTPUT,
+            safe_message=_provider_error_message(status_code, body),
+            upstream_http_status=status_code,
+        )
+    if status_code == 402:
+        raise ProviderFailure(
+            FailureClass.BYOK_QUOTA if byok else FailureClass.PROVIDER_402_OMI_PAID,
             safe_message=_provider_error_message(status_code, body),
             upstream_http_status=status_code,
         )

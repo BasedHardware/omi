@@ -1,6 +1,7 @@
 #ifndef SETTINGS_H
 #define SETTINGS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <zephyr/drivers/rtc.h>
 
@@ -75,6 +76,34 @@ int app_settings_save_rtc_epoch(uint64_t epoch_s);
  * @return UTC seconds since 1970-01-01, or 0 if not set.
  */
 uint64_t app_settings_get_rtc_epoch(void);
+
+/**
+ * @brief Get whether the device has ever received a valid UTC Time Sync.
+ *
+ * Thread-safe atomic read. Remains false on a factory-fresh unit until
+ * the first valid Time Sync (or OTA migration from a persisted UTC epoch).
+ *
+ * @return true if time has ever been synced, false otherwise.
+ */
+bool app_settings_get_ever_synced_time(void);
+
+/**
+ * @brief Mark ever_synced_time in RAM immediately without NVS I/O.
+ *
+ * Safe to call from BLE GATT callbacks before deferred NVS persistence runs.
+ */
+void app_settings_mark_ever_synced_time(void);
+
+/**
+ * @brief Persist the ever-synced-time flag (`omi/ever_synced_time`).
+ *
+ * Idempotent no-op when already persisted as 1 so repeated Time Syncs
+ * cause zero NVS flash wear.
+ *
+ * @param synced Non-zero when synced, 0 to clear.
+ * @return 0 on success, negative error code otherwise.
+ */
+int app_settings_save_ever_synced_time(uint8_t synced);
 
 /**
  * @brief Save an LSM6DSL timestamp base for timekeeping across system_off.
