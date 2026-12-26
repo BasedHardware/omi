@@ -127,7 +127,7 @@ somebody deleted conversations in the app, and never for a request to delete the
 
 | Command | Effect |
 | --- | --- |
-| `deleted-time show <uid>` | Lists the deleted times with their `index`, and the `revision` that `lift` needs |
+| `deleted-time show <uid>` | The `switch`, the deleted times with their `index`, the `revision` that `lift` needs, and in `notes` what else waits because of them. `set` prints the same before it writes |
 | `deleted-time set <uid> --everything --before <time> --apply` | Everything recorded before that time |
 | `deleted-time set <uid> --from <time> --before <time> --apply` | Only that period. Times need a zone and may not be in the future. If the owner named single recordings, set one period for each, from its start to its end: a piece that comes back can have another id and other cuts, but not another time |
 | `deleted-time lift <uid> --index N --revision R --apply` | Takes one back. Held sound goes on by itself: on the server within 15 minutes to an hour, on the phone within a day if the app syncs, however old it is by then. Recordings that were built without their lines are built again |
@@ -139,8 +139,8 @@ sound until somebody lifts it.
 
 A new time is in force everywhere after five minutes. Before that, look at nothing the owner might still see.
 
-The command erases nothing that is stored. It exists only where `DELETED_TIME_ENABLED=on` is set: without it `ops.py`
-does not know `deleted-time`. Set it only when every server has it on too: the command cannot see their setting, and
+The command erases nothing that is stored. Without `DELETED_TIME_ENABLED=on` where it runs, `ops.py` knows only `show`.
+Set it only when every server has it on too: `switch` is the setting of the command, not of the servers, and
 without them the time has no effect (`docs/listen_pusher_pipeline/sync-and-recovery.md`).
 
 ## Retention check and DSAR export

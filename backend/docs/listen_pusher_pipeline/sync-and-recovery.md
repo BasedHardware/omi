@@ -850,7 +850,8 @@ because older apps then erase their file.
 
 `DELETED_TIME_ENABLED` is `off` (default, also when empty or not set) or `on`, in exactly these words. Any other word
 stops the process as it starts, in Python and in Go. Off reads nothing of it, also not what an earlier run left behind:
-no document, no field, no metric, and `ops.py` has no `deleted-time` command. A data export then lists a leftover
+no document, no field, no metric. Of the `deleted-time` commands `ops.py` then knows only `show`, which reads the
+account somebody asks for and says that the switch is off. A data export then lists a leftover
 `deletion_times` as `undeclared`, as it does any collection it does not know.
 
 An earlier draft called the switch `DELETED_TIME_MODE` (Helm: `intake.deletedTime`). This code ignores the old name, but

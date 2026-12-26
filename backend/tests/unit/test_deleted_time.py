@@ -272,8 +272,10 @@ async def test_a_recording_across_the_time_goes_on_after_it(first):
     assert [await status(piece) for piece in pieces] == [409, 409, 409, None, None]
 
 
-async def test_an_unsure_clock_waits_and_is_never_told_that_it_is_done(first):
-    doubted = name(datetime(2026, 11, 3, 8, 0, tzinfo=timezone.utc).timestamp(), 'clke7_')
+@pytest.mark.parametrize(
+    'doubted', [name(datetime(2026, 11, 3, 8, 0, tzinfo=timezone.utc).timestamp(), 'clke7_'), 'audio_phone.bin']
+)
+async def test_an_unsure_clock_or_no_date_waits_and_is_never_told_that_it_is_done(first, doubted):
     answer = (await ask(doubted)).answer
     assert answer.status_code == 409 and body(answer)['detail'] == 'Retain local audio'
 
@@ -455,6 +457,20 @@ def test_set_is_a_dry_run_until_apply(operator):
     assert stored.read_spans(UID, firestore_client=operator.store) == rule.parse_spans(operator.store.rows[PLACE])
 
 
+def test_show_and_set_say_the_switch_and_what_else_waits(operator):
+    nothing = operator.run('show')
+    assert nothing['switch'] == 'on' and nothing['spans'] == [] and len(nothing['notes']) == 1
+    border = operator.run('set', *EVERYTHING)['after']
+    assert border['switch'] == 'on' and len(border['notes']) == 3
+    assert 'cannot see the servers' in border['notes'][0] and 'without a sure date' in border['notes'][1]
+    # Named recordings are periods. Whoever sets one reads both limits before --apply.
+    named = operator.run('set', *PERIOD)
+    assert named['dry_run'] is True and operator.spans == []
+    assert 'about a minute' in named['after']['notes'][2] and 'a second one' in named['after']['notes'][3]
+    operator.run('set', *PERIOD, '--apply')
+    assert operator.run('show')['notes'] == named['after']['notes']
+
+
 @pytest.mark.parametrize(
     'flags,message',
     [
@@ -532,12 +548,15 @@ def test_only_speech_that_landed_while_the_time_stood_is_built_again(monkeypatch
 
 
 @pytest.mark.parametrize('off', ['off', '', None])
-def test_there_is_no_command_while_the_switch_is_off(operator, monkeypatch, off):
+def test_only_show_is_left_while_the_switch_is_off_and_it_says_so(operator, monkeypatch, off):
     operator.run('set', *EVERYTHING, '--apply')
     before, audits = json.dumps(operator.store.rows[PLACE], default=str), len(operator.audit.docs)
     monkeypatch.delenv('DELETED_TIME_ENABLED') if off is None else monkeypatch.setenv('DELETED_TIME_ENABLED', off)
+    shown = operator.run('show')
+    assert shown['switch'] == 'off' and [span['case'] for span in shown['spans']] == ['1234']
+    audits += 1
     monkeypatch.setattr(command, '_firestore_client', Mock(side_effect=AssertionError('read')))
-    for asked in (('show',), ('set', *PERIOD), ('set', *PERIOD, '--apply'), ('lift', *LOOKED, '1', '--apply')):
+    for asked in (('rebuild',), ('set', *PERIOD), ('set', *PERIOD, '--apply'), ('lift', *LOOKED, '1', '--apply')):
         with pytest.raises(SystemExit):
             operator.run(*asked)
     # Not from other code either.

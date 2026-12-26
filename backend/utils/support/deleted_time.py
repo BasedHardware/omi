@@ -41,6 +41,22 @@ def _time(value: str) -> datetime:
     return parsed
 
 
+_NOTES = (
+    'the switch is the one where this command runs: it cannot see the servers, so check that each of them is on',
+    'sound without a sure date waits too, on the whole account and also if it is new',
+    'a piece that touches one of these times waits whole: up to about a minute of the sound next to it',
+)
+_PERIOD_NOTE = 'in a period every recorder is held: also a second one that ran at the same time as a named recording'
+
+
+def _standing(document: dict[str, Any]) -> dict[str, Any]:
+    """The stored times with the switch and with what else they hold, for whoever is about to rely on them."""
+    shown = _shown(document)
+    period = any(row['start'] is not None for row in shown['spans'])
+    notes = [*_NOTES, *([_PERIOD_NOTE] if period else [])] if shown['spans'] else [_NOTES[0]]
+    return {'switch': mode().value, **shown, 'notes': notes}
+
+
 def _shown(document: dict[str, Any]) -> dict[str, Any]:
     fields = ('start', 'end', 'set_at', 'case')
     spans = [{'index': at, **{key: row.get(key) for key in fields}} for at, row in enumerate(document['spans'])]
@@ -69,14 +85,14 @@ def _change(ctx: ActionContext, record: ActionRecord, change: Callable[..., dict
         'dry_run': not ctx.apply,
         'changed': result['changed'],
         'before': _shown(result['before']),
-        'after': _shown(result['after']),
+        'after': _standing(result['after']),
     }
 
 
 def show(args: argparse.Namespace, _ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
     document = _guarded(lambda: deleted_time_changes.read_document(args.uid, firestore_client=_firestore_client()))
     record.summary = {'spans': len(document['spans'])}
-    return _shown(document)
+    return _standing(document)
 
 
 def place(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
@@ -113,15 +129,15 @@ def _build_again(uid: str) -> int:
 
 
 def register(groups: Any) -> None:
-    """Only while the switch is on: else the tool does not know this command."""
-    if mode() is not Mode.ON:
-        return
+    """While the switch is off the tool knows only ``show``, which says so and writes nothing."""
     group = groups.add_parser('deleted-time', help='the time an owner deleted, so older sound does not come back')
     actions = group.add_subparsers(dest='action', required=True)
 
-    show_parser = actions.add_parser('show', help='list the deleted times and the revision a change needs')
+    show_parser = actions.add_parser('show', help='the switch, the deleted times and the revision a change needs')
     show_parser.add_argument('uid')
     show_parser.set_defaults(handler=show)
+    if mode() is not Mode.ON:
+        return
 
     set_parser = actions.add_parser('set', help='add one: only for a deleted period or for everything so far')
     set_parser.add_argument('uid')
