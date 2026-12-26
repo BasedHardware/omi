@@ -217,7 +217,9 @@ def owner_sees(content, labels, **overrides):
 
 @pytest.mark.parametrize('label', ['health', 'financial'])
 def test_a_typed_memory_survives_an_unsure_text_check(label):
-    text = 'Customer 48210007 since March'
+    text = 'Runs Couch5K every week'
+    assert not owner_sees('Customer 48210007 since March', [label], user_asserted=True)
+    assert not owner_sees(text, [label], user_asserted=True, body='Customer 48210007 since March')
     assert owner_sees(text, [label], user_asserted=True)
     assert not owner_sees(text, [label], user_asserted=False)
     assert not owner_sees(text, [label, 'secret'], user_asserted=True)

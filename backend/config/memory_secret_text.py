@@ -27,7 +27,7 @@ SECRET_TEXT_REASONS = (
     SPELLED_CODE,
     MIXED_TOKEN,
 )
-UNSURE_REASONS = frozenset({LONG_NUMBER, SPELLED_CODE, MIXED_TOKEN})
+UNSURE_REASONS = frozenset({SPELLED_CODE, MIXED_TOKEN})
 
 
 def _normalize(text: str) -> str:
