@@ -157,6 +157,7 @@ When the memory provider did not answer, a settled conversation was marked finis
 **Limits.** 8 memory calls for the same words, over about 19 hours, and 40 in a conversation's whole life; the same
 two limits hold separately for the automatic summary app. A call is counted before it is made, on the exact row that
 was read. The end of the limit is stored as `given_up`, never as `done`.
+A summary app call that failed is still not tried again, as before; its limits only bound a worker that dies.
 
 **State.** `demand_memories` and `demand_app` on the conversation row. While memories are owed, no finished mark
 (`demand_enrichment_applied_hash`, `go_eager_applied_revision`) is written.
