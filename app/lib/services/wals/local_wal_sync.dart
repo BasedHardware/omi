@@ -2805,15 +2805,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       freeBytes: free,
       protectedIds: _playbackLeases.keys.toSet(),
     );
-    if (doomed.isNotEmpty) {
-      final allowed = await _warnBeforeCleanup(doomed, generation, free: free);
-      if (!_isCurrent(generation)) return 0;
-      doomed.removeWhere((wal) => !allowed.contains(wal));
-    }
     if (doomed.isEmpty) {
       _reportSpeechRetention(rows, 'recent_audio', 0, sizeOf);
       return 0;
     }
+    final allowed = await _warnBeforeCleanup(doomed, generation, free: free);
+    if (!_isCurrent(generation)) return 0;
+    doomed.removeWhere((wal) => !allowed.contains(wal));
+    if (doomed.isEmpty) return 0;
     final protectedAtSelection = HashSet<Wal>.identity()
       ..addAll(doomed.where((wal) => LocalAudioRetention.speechAgeProtected(wal, nowSeconds)));
     final ageRemovals = HashSet<Wal>.identity()..addAll(doomed.where((wal) => policy.expiresByAge(wal, nowSeconds)));

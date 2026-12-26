@@ -1,5 +1,3 @@
-import 'package:omi/services/notifications/audio_cleanup_notice.dart';
-import '../support/cleanup_warning_fixture.dart';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -18,6 +16,8 @@ import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/adapters/posthog_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
+import 'package:omi/services/notifications/audio_cleanup_notice.dart';
+import '../support/cleanup_warning_fixture.dart';
 import '../support/custody_test_helpers.dart';
 
 const _mb = 1024 * 1024;
