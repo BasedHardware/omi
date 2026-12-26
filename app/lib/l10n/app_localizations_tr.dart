@@ -473,6 +473,20 @@ class AppLocalizationsTr extends AppLocalizations {
   String get autoSyncDescription => 'Cihazınız bağlandığında çevrimdışı kayıtları otomatik olarak eşitleyin';
 
   @override
+  String get savedRecordingsToCustomStt => 'Kayıtlı ses kayıtlarını STT sunucuma gönder';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Telefondan uzaktayken yapılan kayıtlar otomatik olarak eşitlenir ve Omi yerine kendi transkripsiyon sunucunuza gider. Otomatik eşitleme gerekir.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Transkriptlerini Omi\'ye de gönder';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Kapalı: bu kayıtlarla ilgili hiçbir şey Omi\'ye ulaşmaz. Açık: transkript (ses değil) Omi konuşmalarınıza eklenir.';
+
+  @override
   String get omiButtonActions => 'Omi Düğme İşlemleri';
 
   @override

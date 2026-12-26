@@ -473,6 +473,20 @@ class AppLocalizationsNl extends AppLocalizations {
   String get autoSyncDescription => 'Synchroniseer offline-opnamen automatisch wanneer je apparaat verbinding maakt';
 
   @override
+  String get savedRecordingsToCustomStt => 'Opgeslagen opnames naar mijn STT-server sturen';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Opnames die zonder telefoon zijn gemaakt, synchroniseren automatisch en gaan naar je eigen transcriptieserver in plaats van naar Omi. Vereist automatisch synchroniseren.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Ook hun transcripties naar Omi sturen';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Uit: niets van deze opnames bereikt Omi. Aan: de transcriptie (niet de audio) wordt aan je Omi-gesprekken toegevoegd.';
+
+  @override
   String get omiButtonActions => 'Omi-knopacties';
 
   @override

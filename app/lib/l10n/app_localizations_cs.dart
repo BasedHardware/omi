@@ -472,6 +472,20 @@ class AppLocalizationsCs extends AppLocalizations {
   String get autoSyncDescription => 'Automaticky synchronizovat offline nahrávky při připojení zařízení';
 
   @override
+  String get savedRecordingsToCustomStt => 'Posílat uložené nahrávky na můj STT server';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Nahrávky pořízené mimo telefon se synchronizují automaticky a jdou na váš vlastní přepisovací server místo do Omi. Vyžaduje automatickou synchronizaci.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Posílat do Omi také jejich přepisy';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Vypnuto: nic z těchto nahrávek se do Omi nedostane. Zapnuto: přepis (ne zvuk) se přidá do vašich konverzací v Omi.';
+
+  @override
   String get omiButtonActions => 'Akce tlačítka Omi';
 
   @override

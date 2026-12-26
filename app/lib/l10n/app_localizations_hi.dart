@@ -470,6 +470,20 @@ class AppLocalizationsHi extends AppLocalizations {
   String get autoSyncDescription => 'जब आपका डिवाइस कनेक्ट हो, तो ऑफ़लाइन रिकॉर्डिंग अपने आप सिंक करें';
 
   @override
+  String get savedRecordingsToCustomStt => 'सहेजी गई रिकॉर्डिंग मेरे STT सर्वर पर भेजें';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'फ़ोन से दूर बनी रिकॉर्डिंग अपने आप सिंक होती हैं और Omi के बजाय आपके अपने प्रतिलेखन सर्वर पर जाती हैं। स्वतः सिंक ज़रूरी है।';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'उनके प्रतिलेख Omi को भी भेजें';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'बंद: इन रिकॉर्डिंग की कोई भी जानकारी Omi तक नहीं पहुँचती। चालू: प्रतिलेख (ऑडियो नहीं) आपकी Omi बातचीत में जोड़ा जाता है।';
+
+  @override
   String get omiButtonActions => 'Omi बटन क्रियाएँ';
 
   @override

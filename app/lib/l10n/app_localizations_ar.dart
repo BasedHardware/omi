@@ -468,6 +468,20 @@ class AppLocalizationsAr extends AppLocalizations {
   String get autoSyncDescription => 'مزامنة التسجيلات دون اتصال تلقائيًا عند توصيل جهازك';
 
   @override
+  String get savedRecordingsToCustomStt => 'إرسال التسجيلات المحفوظة إلى خادم STT الخاص بي';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'تتم مزامنة التسجيلات التي تمت بعيدًا عن الهاتف تلقائيًا وتُرسل إلى خادم النسخ الخاص بك بدلًا من Omi. يتطلب المزامنة التلقائية.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'إرسال نصوصها إلى Omi أيضًا';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'إيقاف: لا يصل أي شيء عن هذه التسجيلات إلى Omi. تشغيل: يُضاف النص (وليس الصوت) إلى محادثاتك في Omi.';
+
+  @override
   String get omiButtonActions => 'إجراءات زر Omi';
 
   @override

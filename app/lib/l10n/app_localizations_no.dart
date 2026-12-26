@@ -472,6 +472,20 @@ class AppLocalizationsNo extends AppLocalizations {
   String get autoSyncDescription => 'Synkroniser frakoblede opptak automatisk når enheten din kobles til';
 
   @override
+  String get savedRecordingsToCustomStt => 'Send lagrede opptak til min STT-server';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Opptak gjort borte fra telefonen synkroniseres automatisk og sendes til din egen transkripsjonsserver i stedet for Omi. Krever automatisk synkronisering.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Send også transkripsjonene deres til Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Av: ingenting om disse opptakene når Omi. På: transkripsjonen (ikke lyden) legges til i Omi-samtalene dine.';
+
+  @override
   String get omiButtonActions => 'Omi-knapphandlinger';
 
   @override

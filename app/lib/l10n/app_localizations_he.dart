@@ -469,6 +469,20 @@ class AppLocalizationsHe extends AppLocalizations {
   String get autoSyncDescription => 'סנכרן אוטומטית הקלטות לא מקוונות כשהמכשיר שלך מתחבר';
 
   @override
+  String get savedRecordingsToCustomStt => 'שליחת הקלטות שמורות לשרת ה-STT שלי';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'הקלטות שנעשו הרחק מהטלפון מסתנכרנות אוטומטית ונשלחות לשרת התמלול שלך במקום ל-Omi. דורש סנכרון אוטומטי.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'לשלוח גם את התמלולים שלהן ל-Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'כבוי: שום דבר מההקלטות האלה לא מגיע ל-Omi. פועל: התמלול (לא השמע) נוסף לשיחות שלך ב-Omi.';
+
+  @override
   String get omiButtonActions => 'פעולות כפתור Omi';
 
   @override

@@ -470,6 +470,20 @@ class AppLocalizationsTh extends AppLocalizations {
   String get autoSyncDescription => 'ซิงค์การบันทึกแบบออฟไลน์โดยอัตโนมัติเมื่ออุปกรณ์ของคุณเชื่อมต่อ';
 
   @override
+  String get savedRecordingsToCustomStt => 'ส่งการบันทึกที่บันทึกไว้ไปยังเซิร์ฟเวอร์ STT ของฉัน';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'การบันทึกที่ทำขณะอยู่ห่างจากโทรศัพท์จะซิงค์โดยอัตโนมัติและส่งไปยังเซิร์ฟเวอร์ถอดเสียงของคุณเองแทน Omi ต้องเปิดซิงค์อัตโนมัติ';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'ส่งข้อความถอดเสียงไปยัง Omi ด้วย';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'ปิด: ไม่มีข้อมูลใดของการบันทึกเหล่านี้ไปถึง Omi เปิด: ข้อความถอดเสียง (ไม่ใช่เสียง) จะถูกเพิ่มในบทสนทนา Omi ของคุณ';
+
+  @override
   String get omiButtonActions => 'การทำงานของปุ่ม Omi';
 
   @override

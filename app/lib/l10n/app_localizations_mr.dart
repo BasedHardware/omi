@@ -472,6 +472,20 @@ class AppLocalizationsMr extends AppLocalizations {
   String get autoSyncDescription => 'तुमचे डिव्हाइस कनेक्ट झाल्यावर ऑफलाइन रेकॉर्डिंग आपोआप सिंक करा';
 
   @override
+  String get savedRecordingsToCustomStt => 'जतन केलेली रेकॉर्डिंग माझ्या STT सर्व्हरवर पाठवा';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'फोनपासून दूर असताना केलेली रेकॉर्डिंग आपोआप सिंक होतात आणि Omi ऐवजी तुमच्या स्वतःच्या प्रतिलेख सर्व्हरवर जातात. स्वयंचलित सिंक आवश्यक.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'त्यांचे प्रतिलेख Omi लाही पाठवा';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'बंद: या रेकॉर्डिंगबद्दल काहीही Omi पर्यंत पोहोचत नाही. चालू: प्रतिलेख (ऑडिओ नाही) तुमच्या Omi संभाषणांत जोडला जातो.';
+
+  @override
   String get omiButtonActions => 'Omi बटण क्रिया';
 
   @override

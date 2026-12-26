@@ -472,6 +472,20 @@ class AppLocalizationsEt extends AppLocalizations {
   String get autoSyncDescription => 'Sünkrooni võrguühenduseta salvestised automaatselt, kui seade ühendatakse';
 
   @override
+  String get savedRecordingsToCustomStt => 'Saada salvestatud salvestised minu STT-serverisse';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Telefonist eemal tehtud salvestised sünkroonitakse automaatselt ja saadetakse Omi asemel sinu enda transkriptsiooniserverisse. Vajab automaatset sünkroonimist.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Saada nende transkriptsioonid ka Omile';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Väljas: nendest salvestistest ei jõua Omile midagi. Sees: transkriptsioon (mitte heli) lisatakse sinu Omi vestlustesse.';
+
+  @override
   String get omiButtonActions => 'Omi nupu toimingud';
 
   @override

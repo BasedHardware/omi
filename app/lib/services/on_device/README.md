@@ -19,6 +19,10 @@ hours with Process on Phone Now, Use This Month's Minutes and Upgrade
 (`pages/held_audio/held_audio_cards.dart`). A debug build can override it with
 `--dart-define=OMI_ON_DEVICE_OVERFLOW=true`. No remote flag is changed by the app.
 
+While saved recordings go to the user's own STT server (`customSttBacklogActive`), the runner
+skips drained pendant audio (`phoneDrain`); `services/custom_stt_backlog/` owns it (see
+`services/wals/CUSTODY.md`).
+
 The existing WAL / native batch writer owns audio. `on_device_only` excludes a WAL
 from all cloud-audio drains; `omibatchoverflow` identifies native batch files in
 the existing recordings directory. The account-owned WAL index commits results

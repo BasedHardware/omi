@@ -475,6 +475,20 @@ class AppLocalizationsEl extends AppLocalizations {
   String get autoSyncDescription => 'Αυτόματος συγχρονισμός των εκτός σύνδεσης εγγραφών όταν συνδέεται η συσκευή σας';
 
   @override
+  String get savedRecordingsToCustomStt => 'Αποστολή αποθηκευμένων ηχογραφήσεων στον διακομιστή STT μου';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Οι ηχογραφήσεις που έγιναν μακριά από το τηλέφωνο συγχρονίζονται αυτόματα και πηγαίνουν στον δικό σας διακομιστή απομαγνητοφώνησης αντί για το Omi. Απαιτεί αυτόματο συγχρονισμό.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Αποστολή και των απομαγνητοφωνήσεών τους στο Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Off: τίποτα από αυτές τις ηχογραφήσεις δεν φτάνει στο Omi. On: η απομαγνητοφώνηση (όχι ο ήχος) προστίθεται στις συνομιλίες σας στο Omi.';
+
+  @override
   String get omiButtonActions => 'Ενέργειες κουμπιού Omi';
 
   @override

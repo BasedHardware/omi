@@ -471,6 +471,20 @@ class AppLocalizationsUr extends AppLocalizations {
   String get autoSyncDescription => 'جب آپ کا آلہ منسلک ہو تو آف لائن ریکارڈنگز کو خودکار طور پر سنک کریں';
 
   @override
+  String get savedRecordingsToCustomStt => 'محفوظ ریکارڈنگز میرے STT سرور پر بھیجیں';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'فون سے دور رہتے ہوئے کی گئی ریکارڈنگز خودکار طور پر ہم آہنگ ہوتی ہیں اور Omi کے بجائے آپ کے اپنے ٹرانسکرپشن سرور پر جاتی ہیں۔ خودکار مطابقت درکار ہے۔';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'ان کی تحریریں بھی Omi کو بھیجیں';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'بند: ان ریکارڈنگز کے بارے میں کچھ بھی Omi تک نہیں پہنچتا۔ چالو: تحریر (آڈیو نہیں) آپ کی Omi گفتگو میں شامل کی جاتی ہے۔';
+
+  @override
   String get omiButtonActions => 'Omi بٹن کے اعمال';
 
   @override

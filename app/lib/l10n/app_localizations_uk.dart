@@ -473,6 +473,20 @@ class AppLocalizationsUk extends AppLocalizations {
   String get autoSyncDescription => 'Автоматично синхронізувати офлайн-записи під час підключення пристрою';
 
   @override
+  String get savedRecordingsToCustomStt => 'Надсилати збережені записи на мій STT-сервер';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Записи, зроблені далеко від телефона, синхронізуються автоматично й надходять на ваш власний сервер транскрипції замість Omi. Потрібна автоматична синхронізація.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Також надсилати їхні транскрипти в Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Вимк.: нічого про ці записи не потрапляє в Omi. Увімк.: транскрипт (не аудіо) додається до ваших розмов в Omi.';
+
+  @override
   String get omiButtonActions => 'Дії кнопки Omi';
 
   @override

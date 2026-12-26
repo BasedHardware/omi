@@ -474,6 +474,20 @@ class AppLocalizationsCa extends AppLocalizations {
       'Sincronitza automàticament els enregistraments fora de línia quan el dispositiu es connecti';
 
   @override
+  String get savedRecordingsToCustomStt => 'Envia les gravacions desades al meu servidor STT';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Les gravacions fetes lluny del telèfon se sincronitzen automàticament i van al teu propi servidor de transcripció en lloc d\'Omi. Cal la sincronització automàtica.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Envia també les seves transcripcions a Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Desactivat: res d\'aquestes gravacions arriba a Omi. Activat: la transcripció (no l\'àudio) s\'afegeix a les teves converses d\'Omi.';
+
+  @override
   String get omiButtonActions => 'Accions del botó Omi';
 
   @override

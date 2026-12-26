@@ -470,6 +470,20 @@ class AppLocalizationsFi extends AppLocalizations {
   String get autoSyncDescription => 'Synkronoi offline-tallenteet automaattisesti, kun laitteesi yhdistetään';
 
   @override
+  String get savedRecordingsToCustomStt => 'Lähetä tallennetut nauhoitteet omalle STT-palvelimelleni';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Puhelimen ulottumattomissa tehdyt nauhoitteet synkronoidaan automaattisesti ja lähetetään omalle litterointipalvelimellesi Omin sijaan. Vaatii automaattisen synkronoinnin.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Lähetä myös niiden litteroinnit Omiin';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Pois: mitään näistä nauhoitteista ei päädy Omiin. Päällä: litterointi (ei ääntä) lisätään Omi-keskusteluihisi.';
+
+  @override
   String get omiButtonActions => 'Omi-painikkeen toiminnot';
 
   @override

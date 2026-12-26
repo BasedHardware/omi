@@ -471,6 +471,20 @@ class AppLocalizationsBn extends AppLocalizations {
   String get autoSyncDescription => 'আপনার ডিভাইস সংযুক্ত হলে অফলাইন রেকর্ডিংগুলি স্বয়ংক্রিয়ভাবে সিঙ্ক করুন';
 
   @override
+  String get savedRecordingsToCustomStt => 'সংরক্ষিত রেকর্ডিং আমার STT সার্ভারে পাঠান';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'ফোন থেকে দূরে থাকা অবস্থায় করা রেকর্ডিং স্বয়ংক্রিয়ভাবে সিঙ্ক হয় এবং Omi-এর বদলে আপনার নিজের ট্রান্সক্রিপশন সার্ভারে যায়। স্বয়ংক্রিয় সিঙ্ক প্রয়োজন।';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'এগুলোর ট্রান্সক্রিপ্টও Omi-তে পাঠান';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'বন্ধ: এই রেকর্ডিংগুলোর কিছুই Omi-তে যায় না। চালু: ট্রান্সক্রিপ্ট (অডিও নয়) আপনার Omi কথোপকথনে যোগ হয়।';
+
+  @override
   String get omiButtonActions => 'Omi বোতাম অ্যাকশন';
 
   @override

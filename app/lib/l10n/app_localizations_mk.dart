@@ -473,6 +473,20 @@ class AppLocalizationsMk extends AppLocalizations {
   String get autoSyncDescription => 'Автоматски синхронизирај офлајн снимки кога ќе се поврзе уредот';
 
   @override
+  String get savedRecordingsToCustomStt => 'Испраќај ги зачуваните снимки на мојот STT сервер';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Снимките направени подалеку од телефонот се синхронизираат автоматски и одат на вашиот сопствен сервер за транскрипција наместо на Omi. Потребна е автоматска синхронизација.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Испраќај ги и нивните транскрипти на Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Исклучено: ништо од овие снимки не стигнува до Omi. Вклучено: транскриптот (не звукот) се додава во вашите Omi разговори.';
+
+  @override
   String get omiButtonActions => 'Дејства на копчето Omi';
 
   @override

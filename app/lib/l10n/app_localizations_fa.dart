@@ -472,6 +472,20 @@ class AppLocalizationsFa extends AppLocalizations {
   String get autoSyncDescription => 'هنگام اتصال دستگاه، ضبط‌های آفلاین به‌طور خودکار همگام‌سازی شوند';
 
   @override
+  String get savedRecordingsToCustomStt => 'ارسال ضبط‌های ذخیره‌شده به سرور STT من';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'ضبط‌هایی که دور از گوشی انجام شده‌اند خودکار همگام می‌شوند و به‌جای Omi به سرور رونویسی خودتان می‌روند. به همگام‌سازی خودکار نیاز دارد.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'رونوشت آن‌ها را هم به Omi بفرست';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'خاموش: چیزی از این ضبط‌ها به Omi نمی‌رسد. روشن: رونوشت (نه صدا) به گفتگوهای Omi شما اضافه می‌شود.';
+
+  @override
   String get omiButtonActions => 'عملکردهای دکمه Omi';
 
   @override

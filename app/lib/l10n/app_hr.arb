@@ -552,6 +552,10 @@
     "offlineSync": "Offline sinkronizacija",
     "autoSync": "Automatska sinkronizacija",
     "autoSyncDescription": "Automatski sinkroniziraj izvanmrežne snimke kada se uređaj poveže",
+    "savedRecordingsToCustomStt": "Šalji spremljene snimke na moj STT poslužitelj",
+    "savedRecordingsToCustomSttDescription": "Snimke nastale daleko od telefona sinkroniziraju se automatski i idu na vaš vlastiti poslužitelj za transkripciju umjesto na Omi. Potrebna je automatska sinkronizacija.",
+    "savedRecordingsTranscriptsToOmi": "Šalji i njihove transkripte na Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "Isključeno: ništa o ovim snimkama ne stiže do Omija. Uključeno: transkript (ne zvuk) dodaje se vašim Omi razgovorima.",
     "omiButtonActions": "Radnje gumba Omi",
     "@offlineSync": {
         "description": "Page title for offline sync"

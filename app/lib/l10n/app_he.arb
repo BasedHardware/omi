@@ -552,6 +552,10 @@
     "offlineSync": "סינכרון במצב לא מחובר",
     "autoSync": "סנכרון אוטומטי",
     "autoSyncDescription": "סנכרן אוטומטית הקלטות לא מקוונות כשהמכשיר שלך מתחבר",
+    "savedRecordingsToCustomStt": "שליחת הקלטות שמורות לשרת ה-STT שלי",
+    "savedRecordingsToCustomSttDescription": "הקלטות שנעשו הרחק מהטלפון מסתנכרנות אוטומטית ונשלחות לשרת התמלול שלך במקום ל-Omi. דורש סנכרון אוטומטי.",
+    "savedRecordingsTranscriptsToOmi": "לשלוח גם את התמלולים שלהן ל-Omi",
+    "savedRecordingsTranscriptsToOmiDescription": "כבוי: שום דבר מההקלטות האלה לא מגיע ל-Omi. פועל: התמלול (לא השמע) נוסף לשיחות שלך ב-Omi.",
     "omiButtonActions": "פעולות כפתור Omi",
     "@offlineSync": {
         "description": "Page title for offline sync"

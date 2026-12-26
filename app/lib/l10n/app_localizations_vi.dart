@@ -473,6 +473,20 @@ class AppLocalizationsVi extends AppLocalizations {
   String get autoSyncDescription => 'Tự động đồng bộ các bản ghi ngoại tuyến khi thiết bị của bạn kết nối';
 
   @override
+  String get savedRecordingsToCustomStt => 'Gửi bản ghi đã lưu đến máy chủ STT của tôi';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Các bản ghi được tạo khi không ở gần điện thoại sẽ tự động đồng bộ và được gửi đến máy chủ phiên âm của riêng bạn thay vì Omi. Cần bật tự động đồng bộ.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Gửi cả bản phiên âm đến Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Tắt: không có gì về các bản ghi này đến Omi. Bật: bản phiên âm (không phải âm thanh) được thêm vào các cuộc trò chuyện Omi của bạn.';
+
+  @override
   String get omiButtonActions => 'Tác vụ nút Omi';
 
   @override

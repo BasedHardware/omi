@@ -9,15 +9,18 @@ Every byte of captured audio that the server has not confirmed lives in exactly 
 ledger owned by `LocalWalSyncImpl` (its durable index, `wal_index.sqlite` or under the kill switch
 `wals.json` — see [Durable index store](#durable-index-store-sca-6336) — plus the `.bin` files beside it). Every upload goes
 through that ledger's drain (`SyncUploadGate`, `SyncJobPoller`). Nothing else on the phone uploads
-audio, polls sync jobs, or decides when audio may be deleted.
+audio to Omi, polls sync jobs, or decides when audio may be deleted. The one path that sends custody
+audio anywhere else, the user's own STT server, only reads WALs the ledger hands it and commits
+through the ledger ([below](#saved-recordings-to-the-users-own-stt-server)).
 
-There are exactly three audio paths:
+There are four audio paths:
 
 | Path | What | Code |
 |---|---|---|
 | Live | frames streamed to `/v4/listen` | `services/sockets`, `services/capture` |
 | Custody | audio the server has not confirmed, uploaded to `/v2/sync-local-files` | `services/wals` (this folder) |
 | On-device | transcripts made on the phone from custody audio, posted to `from-segments` | `services/on_device` (a consumer of custody WALs marked `onDeviceOnly`) |
+| Own STT server | drained pendant audio streamed to the user's Custom Live provider, committed on its `Done` | `services/custom_stt_backlog` (a consumer of `phoneDrain` custody WALs, see below) |
 
 ## Producers (who may add audio to custody)
 
@@ -82,6 +85,34 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 Overflow discovery runs before native migration retires the legacy owners file, and also in
 `OnDeviceRunner` (foreground and background). This replaces the old dependency on the Home
 provider's scan: keeping that dependency would strand overflow once Home becomes a ledger view.
+
+## Saved recordings to the user's own STT server
+
+`CustomSttBacklogRunner` (`services/custom_stt_backlog/`) consumes the same `phoneDrain` lane as
+the on-device runner, which skips that lane while `customSttBacklogActive` holds (Custom Live with
+**Send saved recordings to my STT server** on). With the route on,
+`SyncProvider._configureRingDrain` drains the pendant automatically under a custom provider (it did
+not before, so the ring could fill and overwrite its oldest audio: INV-CAP-1), and
+`DrainedAudioCustody.phoneOnlyAtPersist` stamps the chunks phone-only, like the on-device pendant
+ring drain in the table above (`onDeviceOnly` and `capturedOnDeviceOnly`).
+
+- It never calls `SyncUploadGate`, never uploads audio to Omi and never deletes custody bytes.
+- It streams one group (`groupOnDeviceWork`) per WebSocket, with silence for the gaps, and commits
+  through `persistOnDeviceConversation` only after the provider's `Done` for that `recording_id`
+  (protocol: `docs/doc/developer/custom-stt.mdx`, "Saved recordings"). No `Done` leaves the WALs
+  pending. The bytes then follow the on-device retention rules.
+- Only Custom Live qualifies (`customSttBacklogAvailable`): Deepgram and Gemini Live never send
+  `Done`, so their audio would wait forever.
+- `recording_id` comes from the WAL file names, unique even with an unknown device clock.
+- The conversation id starts with `ondevice-`, so the app keeps it across server refreshes and
+  deletes its WAL bytes with it (`deletePhoneOnlyConversation`, registered by whichever runner is
+  up).
+- `savedRecordingsTranscriptsToOmi` (off by default) also posts the transcript, never the audio,
+  to `from-segments`; only then does the commit pass `serverConfirmed`. A transcript over 500
+  segments keeps the WALs pending with `lastError` set. A `deleted` answer finishes the recording
+  (`settleDeletedOnDeviceRecordings`), like the on-device runner.
+- It polls every 30 s in the foreground only; in the background each durable ring chunk wakes it
+  after the drain has been quiet for 20 s.
 
 ## Invariants (each has a test)
 

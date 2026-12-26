@@ -472,6 +472,20 @@ class AppLocalizationsBs extends AppLocalizations {
   String get autoSyncDescription => 'Automatski sinkronizuj offline snimke kada se vaš uređaj poveže';
 
   @override
+  String get savedRecordingsToCustomStt => 'Šalji sačuvane snimke na moj STT server';
+
+  @override
+  String get savedRecordingsToCustomSttDescription =>
+      'Snimci napravljeni dalje od telefona sinhronizuju se automatski i idu na vaš vlastiti server za prepis umjesto na Omi. Potrebna je automatska sinkronizacija.';
+
+  @override
+  String get savedRecordingsTranscriptsToOmi => 'Šalji i njihove prepise na Omi';
+
+  @override
+  String get savedRecordingsTranscriptsToOmiDescription =>
+      'Isključeno: ništa o ovim snimcima ne stiže do Omija. Uključeno: prepis (ne zvuk) dodaje se vašim Omi razgovorima.';
+
+  @override
   String get omiButtonActions => 'Radnje Omi dugmeta';
 
   @override
