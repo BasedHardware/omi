@@ -20,6 +20,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/writeacct"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Store connects the content routes to Firestore and Redis.
@@ -99,10 +100,11 @@ func (s *Store) SummaryRating(ctx context.Context, c apix.Call, id string) (*int
 	var rating *int64
 	err = s.docs.FencedRead(ctx, c, owner, func(tx *docstore.Tx) error {
 		rating = nil
-		if _, readErr := get(tx, source); readErr != nil {
-			if errors.Is(readErr, usercontent.ErrMissing) {
-				return nil
-			}
+		rated, readErr := get(tx, source)
+		if errors.Is(readErr, usercontent.ErrMissing) || readErr == nil && playback.Quarantined(rated) {
+			return nil
+		}
+		if readErr != nil {
 			return readErr
 		}
 		row, readErr := get(tx, ref)

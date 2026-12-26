@@ -1,6 +1,6 @@
-"""Pure add-only task reconciliation. Receipts remember exact identities after hard deletion.
+"""Pure task reconciliation. Receipts remember exact identities after hard deletion.
 
-No anchor matching. An edited task is never overwritten; its prior normalized key
+An edited task is never overwritten; its prior normalized key
 remains an alias once enrolled. Missing receipt targets are deletion intent, not
 permission to recreate. The commit that creates tasks enrolls them; hard deletes/edits
 of tasks from before that cannot be reconstructed. A receipt that would outgrow its
@@ -15,7 +15,16 @@ from hashlib import sha256
 from typing import Any, Callable
 
 from config.action_item_identity_key import identity_key
-from config.action_item_similarity import core_tokens, extends_tokens, near_duplicate_tokens, tokens
+from config.action_item_similarity import (
+    core_tokens,
+    extends_tokens,
+    letter_pairs,
+    likeness,
+    near_duplicate_tokens,
+    sketch,
+    sketch_likeness,
+    tokens,
+)
 
 LIMIT = 2000  # Also after a merge by hand, which keeps the tasks of all its sources.
 REWRITE_LIMIT = 200  # A rewrite can delete and create a full set together in one transaction.
@@ -42,12 +51,58 @@ def remember(receipt: dict, generation: int, ledger: dict[str, list[str]]) -> di
     """The next receipt. ``ledger`` must already hold the entries of ``receipt``."""
     if _over_budget(ledger, REWRITE_LIMIT):
         return {'keys': {}, **receipt, 'generation': generation, 'full': True}
-    return {'generation': generation, 'keys': ledger}
+    return {**receipt, 'generation': generation, 'keys': ledger}
+
+
+def lines(row: dict) -> set[str]:
+    return {line for ref in row.get('provenance') or [] for line in ref.get('transcript_segment_ids') or []}
+
+
+def newest(removed: dict, limit: int = 100) -> dict:
+    """Firestore maps have no insertion order. Concurrent deletions in one commit can tie."""
+    return dict(sorted(removed.items(), key=lambda entry: entry[1].get('at', 0), reverse=True)[:limit])
+
+
+def pair(items: list[dict], rows: dict[str, dict], receipt: dict) -> dict[int, str]:
+    """Match once per task, exact words and aliases first, then similar wording on shared transcript lines."""
+    spelled, words, identity_of = cache(letter_pairs), cache(tokens), cache(key)
+    # At most 2,000 fingerprints even for a very large set of notes. Exact aliases are still known.
+    removed = newest(receipt.get('removed') or {}, min(100, 2000 // max(1, len(items))))
+    known = {i: row for i, row in rows.items() if not row.get('refresh_duplicate_of')}
+    heard = {i: lines(row) for i, row in known.items()}
+    heard.update({i: set(entry['lines']) for i, entry in removed.items() if i not in rows})
+    matches = []
+    for index, item in enumerate(items):
+        text, cited = item.get('description'), lines(item)
+        identity = key(text)
+        aliases = (receipt.get('keys') or {}).get(identity, ())
+        for task_id in sorted(heard.keys() | set(aliases)):
+            row = known.get(task_id, {})
+            other = row.get('description')
+            shared = len(cited & heard.get(task_id, set()))
+            active = bool(row) and _lives(row) and not _done(row)
+            rank = (bool(row) and row.get('due_at') == item.get('due_at'), active, shared)
+            if identity and (
+                task_id in aliases or identity == identity_of(other) or near_duplicate_tokens(words(text), words(other))
+            ):
+                matches.append(((1, *rank), index, task_id))
+            elif shared:
+                if row:
+                    alike = likeness(spelled(text), spelled(other))
+                else:
+                    alike = sketch_likeness(sketch(text, task_id), removed[task_id].get('sketch') or b'')
+                if alike >= 0.5:
+                    matches.append(((0, alike, *rank), index, task_id))
+    found: dict[int, str] = {}
+    for _, index, task_id in sorted(matches, reverse=True):
+        if index not in found and task_id not in found.values():
+            found[index] = task_id
+    return found
 
 
 def rewrite(
     rows: dict[str, dict], untouched: set[str], items: list[dict], receipt: dict
-) -> tuple[dict[str, list[str]], list[dict], set[str], list[str]]:
+) -> tuple[dict[str, list[str]], list[dict], dict[str, dict], list[str]]:
     """Return the ledger, the items to create, the untouched tasks that stay and those to remove.
 
     Every other row belongs to the person. It stays, and no item says it again. Neither does an item
@@ -58,24 +113,31 @@ def rewrite(
     handled = {identity for identity, ids in ledger.items() if not untouched.issuperset(ids)}
     keys = {task_id: key(row.get('description')) for task_id, row in rows.items()}
     replaceable = {task_id for task_id in untouched if keys[task_id] not in handled}
-    kept_tokens = {i: tokens(row.get('description')) for i, row in rows.items() if i not in replaceable}
-    generated = {keys[task_id] for task_id in replaceable}
+    pairs = pair(items, rows, receipt)
+    kept_words = {i: tokens(row.get('description')) for i, row in rows.items() if i not in replaceable}
     creates: list[dict] = []
-    stay: set[str] = set()
-    for item in items:
-        identity, words = key(item.get('description')), tokens(item.get('description'))
+    stay: dict[str, dict] = {}
+    for index, item in enumerate(items):
+        identity = key(item.get('description'))
         if identity in handled:
             continue
-        same = (i for i in sorted(replaceable - stay) if keys[i] == identity)
-        if match := next((i for i in same if rows[i].get('due_at') == item.get('due_at')), None):
-            stay.add(match)
-            continue
-        said = next((i for i, kept in kept_tokens.items() if near_duplicate_tokens(words, kept)), None)
-        if said is not None and identity not in generated:
-            ledger[identity] = [said]  # Stays away after the person edits or deletes that task, too.
-            continue
+        match = pairs.get(index)
+        if match is None and kept_words:
+            words = tokens(item.get('description'))
+            match = next((i for i, kept in kept_words.items() if near_duplicate_tokens(words, kept)), None)
+        if match is not None:
+            if match not in replaceable:
+                ledger[identity] = [match]
+                handled.add(identity)
+                continue
+            if rows[match].get('due_at') == item.get('due_at'):
+                stay[match] = {}
+                if keys[match] != identity:
+                    stay[match] = {field: item.get(field) for field in ('description', 'provenance')}
+                    ledger[identity] = [match]
+                continue
         creates.append(item)
-    removed = sorted(replaceable - stay)
+    removed = sorted(replaceable - stay.keys())
     for identity, ids in list(ledger.items()):
         if left := [task_id for task_id in ids if task_id not in removed]:
             ledger[identity] = left
@@ -140,7 +202,9 @@ def follow_person(lines: list, ledger: dict[str, list[str]], rows: dict[str, dic
 
 def protected_donor(row: dict, aliases: list[str]) -> bool:
     """Keep manual, edited, linked or curated rows. Uncertain historical edits stay kept."""
-    if row.get('source') not in (None, 'legacy', 'conversation') or len(aliases) > 1:
+    updated = row.get('updated_at')
+    by_notes = bool(updated) and updated == row.get('notes_written_at')  # The notes' own rewording is no edit.
+    if row.get('source') not in (None, 'legacy', 'conversation') or (len(aliases) > 1 and not by_notes):
         return True
     if any(
         row.get(field)
@@ -156,10 +220,10 @@ def protected_donor(row: dict, aliases: list[str]) -> bool:
         )
     ):
         return True
-    created, updated = row.get('created_at'), row.get('updated_at')
+    created = row.get('created_at')
     # All user updates stamp updated_at, including pre-receipt edits. Export and
     # completion updates can also do so: retain these ambiguous rows conservatively.
-    return not created or not updated or updated != created
+    return not created or not updated or (updated != created and not by_notes)
 
 
 def retired(row: dict) -> bool:
@@ -177,11 +241,6 @@ def _lives(row: dict) -> bool:
 
 def _done(row: dict) -> bool:
     return bool(row.get('completed')) or row.get('status') == 'completed'
-
-
-def _lines(row: dict) -> set[str]:
-    """The transcript lines a task was heard in."""
-    return {line for ref in row.get('provenance') or [] for line in ref.get('transcript_segment_ids') or []}
 
 
 Read = Callable[[object], tuple[str, frozenset[str], frozenset[str]]]
@@ -209,13 +268,22 @@ def repeats(row: dict, keys: dict[str, list[str]], kept: dict[str, dict], read: 
 
 
 def current_receipt(rows: dict[str, dict], receipt: dict) -> dict:
-    """The receipt, or nothing if it lacks a task the notes wrote.
+    """The receipt, or only the owner's recorded removals if it lacks a task the notes wrote.
 
     A reprocess replaced them all since, so its missing ones do not mean that their owner removed them.
     """
     recorded = {task_id for task_ids in (receipt.get('keys') or {}).values() for task_id in task_ids}
     by_notes = {i for i, row in rows.items() if row.get('source') == 'conversation' and not row.get('candidate_id')}
-    return {} if by_notes - recorded else receipt
+    if not by_notes - recorded:
+        return receipt
+    if not (removed := receipt.get('removed')):
+        return {}
+    keys = {identity: [i for i in ids if i in removed] for identity, ids in (receipt.get('keys') or {}).items()}
+    return {
+        'generation': receipt.get('generation', 0),
+        'keys': {k: v for k, v in keys.items() if v},
+        'removed': removed,
+    }
 
 
 def kept_wordings(
@@ -252,9 +320,9 @@ def rewordings(
     as it is has no other wording there, so that item is a task of its own.
     """
     read = read or reader()
-    heard = set[str]().union(*(_lines(item) for item in items))
-    kept = {task_id: row for task_id, row in kept.items() if _lives(row) and _lines(row)}
-    if heard.isdisjoint(line for row in kept.values() for line in _lines(row)):
+    heard = set[str]().union(*(lines(item) for item in items))
+    kept = {task_id: row for task_id, row in kept.items() if _lives(row) and lines(row)}
+    if heard.isdisjoint(line for row in kept.values() for line in lines(row)):
         return {}
     left = [item for item in items if key(item.get('description')) and not repeats(item, keys, kept, read)]
     said = {
@@ -268,7 +336,7 @@ def rewordings(
         words = read(item.get('description'))[1]
         for task_id in sorted(kept.keys() - said):
             others = read(kept[task_id].get('description'))[1]
-            if len(words & others) > 1 and extends_tokens(words, others) and _lines(item) & _lines(kept[task_id]):
+            if len(words & others) > 1 and extends_tokens(words, others) and lines(item) & lines(kept[task_id]):
                 found[key(item.get('description'))] = [task_id]
                 said.add(task_id)
                 break
@@ -408,9 +476,10 @@ def plan(
             updates.setdefault(task_id, {}).update(patch)
             counts['transferred_from_donor'] += 1
     else:
+        pairs = pair(items, rows, receipt)
         existing_tokens = {task_id: tokens(row.get('description')) for task_id, row in rows.items()}
         before = dict(ledger) if merged else ledger
-        for item in items:
+        for index, item in enumerate(items):
             identity = key(item.get('description'))
             if not identity:
                 raise ValueError('refresh requires a nonempty exact task identity')
@@ -418,7 +487,7 @@ def plan(
                 counts['skipped_duplicate'] += 1
                 continue
             candidate_tokens = tokens(item.get('description'))
-            match = next(
+            match = pairs.get(index) or next(
                 (
                     task_id
                     for task_id, words in existing_tokens.items()
@@ -438,5 +507,8 @@ def plan(
             counts['added_new'] += 1
     if _over_budget(ledger, LIMIT) or len(rows.keys() | creates.keys() | updates.keys()) > LIMIT:
         raise ValueError('refresh task budget exceeded')
-    full = {'full': True} if receipt.get('full') or (donor_receipt or {}).get('full') else {}
+    full: dict[str, Any] = {'full': True} if receipt.get('full') or (donor_receipt or {}).get('full') else {}
+    removed = {**((donor_receipt or {}).get('removed') or {}), **(receipt.get('removed') or {})}
+    if removed:
+        full['removed'] = newest(removed)
     return {'generation': generation, 'keys': ledger, **full}, creates, updates, counts

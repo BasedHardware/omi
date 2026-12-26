@@ -1175,7 +1175,15 @@ def test_get_memory_summary_rating_without_an_owned_score(stored_rating):
     assert result == {'has_rating': False}
 
 
-@pytest.mark.parametrize('owner_record', [None, {'deleted': True}])
+@pytest.mark.parametrize(
+    'owner_record',
+    [
+        None,
+        {'deleted': True},
+        {'pre_pairing_quarantined': True},
+        {'home_hidden_reason': 'pre_account_untrusted_capture'},
+    ],
+)
 def test_get_memory_summary_rating_requires_an_active_owner_record(owner_record):
     rating_patch = patch.object(
         users_router, 'get_conversation_summary_rating_score', return_value={'uid': 'owner', 'value': 1}
@@ -1187,7 +1195,8 @@ def test_get_memory_summary_rating_requires_an_active_owner_record(owner_record)
         result = users_router.get_memory_summary_rating(memory_id='mem-1', uid='owner')
 
     assert result == {'has_rating': False}
-    read.assert_called_once_with('owner', 'mem-1', field_paths=['deleted'])
+    fields = ['deleted', 'pre_pairing_quarantined', 'home_hidden_reason']
+    read.assert_called_once_with('owner', 'mem-1', field_paths=fields)
 
 
 def test_chat_rating_reporting_requires_a_saved_owner_rating():
