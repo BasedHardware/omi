@@ -1,4 +1,4 @@
-"""Controlled independent recognition; hard one-minute per-intent spend bound."""
+"""Controlled independent recognition with separate Soniox and guarded Modulate bounds."""
 
 import math
 import os
@@ -17,6 +17,10 @@ MAX_AUDIO_SECONDS = 60.0
 # diagnosis; no full positive VAD frame can be reclassified by this rule.
 SILENCE_THRESHOLD_SECONDS = 0.032
 ESTIMATED_USD_PER_AUDIO_HOUR = 0.10
+# Less strict-VAD speech than this has no language to detect and nothing a multilingual recognizer can
+# transcribe; near-silence reads as ja/nb/sv to vendor LID and Velma multi invents text on it (SCA-6889).
+# The native-record language proof and quarantine recovery read this one floor (speech_first_lid).
+SPEECH_FLOOR_SECONDS = 1.0
 
 
 def inherited_language(conversation_language, user_language):
@@ -35,7 +39,7 @@ def inherited_language(conversation_language, user_language):
 
 
 def enabled():
-    return os.getenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED', 'false').strip().lower() == 'true'
+    return os.getenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED', 'true').strip().lower() == 'true'
 
 
 def allowed(seconds):
@@ -46,9 +50,20 @@ def allowed(seconds):
         return False
 
 
+def long_recovery_allowed(seconds):
+    """Permit one guarded Modulate attempt; never widen the Soniox ceiling."""
+    try:
+        cap = float(os.getenv('BATCH_PIPELINE_GUARDED_LONG_RECOVERY_MAX_SECONDS', '0') or '0')
+        return enabled() and math.isfinite(cap) and MAX_AUDIO_SECONDS < seconds <= min(cap, 7200.0)
+    except (TypeError, ValueError):
+        return False
+
+
 def language_guarded(job):
     # Both unsupported/blocked and unknown/blocked worker routes use this reason.
-    return (job.get('worker_failure') or {}).get('reason') == 'unsupported_language'
+    return (job.get('worker_failure') or {}).get('reason') == 'unsupported_language' or (
+        job.get('stt_route') or {}
+    ).get('provider_reason') == 'unsupported_language'
 
 
 def below_silence_threshold(seconds):
@@ -56,9 +71,36 @@ def below_silence_threshold(seconds):
     return math.isfinite(seconds) and 0 <= round(seconds * 16000) < round(SILENCE_THRESHOLD_SECONDS * 16000)
 
 
+def below_speech_floor(seconds):
+    return seconds is not None and math.isfinite(seconds) and 0 <= seconds < SPEECH_FLOOR_SECONDS
+
+
 def independent_attempted(job):
     receipt = ((job.get('recovery') or {}).get('recognizers') or {}).get(PROVIDER) or {}
     return receipt.get('outcome') in {'started', 'words', 'empty', 'error'}
+
+
+PARKED_RECOVERY_ENABLED_ENV = 'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED'
+PARKED_RECOVERY_OWNERS_ENV = 'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_OWNERS'
+PARKED_RECOVERY_UNITS_ENV = 'BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_UNITS'
+ALL_OWNERS = '*'
+
+
+def _listed(raw):
+    return tuple(dict.fromkeys(value.strip() for value in raw.split(',') if value.strip()))
+
+
+def parked_recovery_scope():
+    """(owner uids, unit ids) the parked language pass may return to recovery, or None while it is off.
+
+    Default off. Needs the switch and at least one explicit owner uid or unit id; ``*`` as an
+    owner takes every owner. Read per pass (#28410).
+    """
+    if os.getenv(PARKED_RECOVERY_ENABLED_ENV, 'false').strip().lower() != 'true':
+        return None
+    owners = _listed(os.getenv(PARKED_RECOVERY_OWNERS_ENV, ''))
+    units = _listed(os.getenv(PARKED_RECOVERY_UNITS_ENV, ''))
+    return (owners, units) if owners or units else None
 
 
 REPAIR_EPOCH = 4

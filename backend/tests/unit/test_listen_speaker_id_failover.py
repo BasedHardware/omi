@@ -290,6 +290,8 @@ def _provider_segment(segment_id, start, end, text):
 # ---------------------------------------------------------------------------
 class FailoverStack:
     def __init__(self, monkeypatch, *, v2: bool, create_speakers: bool = False, owner_name: str = 'Alice'):
+        # Historical-clock transport replay exercises the live persistence rollback.
+        monkeypatch.setenv('LATE_AUDIO_SYNC_INTAKE_ENABLED', 'false')
         # The legacy connector remains live for BYOK sessions; these tests
         # pin its capture and speaker behavior across provider failover.
         monkeypatch.setattr('utils.byok.get_byok_keys', lambda: {'deepgram': 'test-key'})
@@ -372,6 +374,8 @@ class FailoverStack:
                 return {}
             if fn is continuity_cache.authority_snapshot:
                 return fn(*args, **kwargs, firestore_client=self.store)
+            if fn is conversations_db.sync_conversation_search_index_public:
+                return True
             if fn is conversations_db.update_conversation_finished_at:
                 _uid, conversation_id, finished_at = args
                 self.store.rows[('users', UID, 'conversations', conversation_id)]['finished_at'] = finished_at

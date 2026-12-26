@@ -29,7 +29,8 @@ from utils.llm import shaped_notes_transport
 from utils.llm.usage_tracker import LLMUsageCallback, set_usage_context, reset_usage_context
 from utils.llm.conversation_processing import notes_mount
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix, build_conversation_prompt_prefix
-from utils.retrieval import agentic, graph
+from utils.observability import langsmith_prompts
+from utils.retrieval import agentic, chat_mount as chat_mount_module, graph
 from utils.retrieval.agentic import chat_mount
 
 
@@ -216,6 +217,34 @@ def test_loop_enforces_budgets(budget, expected, tool_count):
     assert execute.await_count == tool_count
 
 
+def test_cached_tool_calls_can_be_free_without_loosening_the_default_budget():
+    execute = AsyncMock(side_effect=[[], shaped.LoopStop('submitted')])
+    model = AsyncMock(
+        side_effect=[
+            shaped.Turn(tool_calls=('cached',) * 30, charged_tool_calls=0),
+            shaped.Turn(tool_calls=('submit',), charged_tool_calls=1),
+        ]
+    )
+    result = asyncio.run(
+        shaped.run_loop(shaped.Mount(tools=('tool',), budget=shaped.Budget(turns=3, tool_calls=1)), [], model, execute)
+    )
+    assert result.reason == 'finished' and result.value == 'submitted' and result.tool_calls == 1
+    assert execute.await_count == 2
+
+
+@pytest.mark.parametrize('charge', [-1, 2, True, 0.5])
+def test_loop_rejects_invalid_tool_call_charges(charge):
+    execute = AsyncMock()
+    model = AsyncMock(return_value=shaped.Turn(tool_calls=('call',), charged_tool_calls=charge))
+    with pytest.raises(ValueError, match='tool-call charge'):
+        asyncio.run(
+            shaped.run_loop(
+                shaped.Mount(tools=('tool',), budget=shaped.Budget(turns=3, tool_calls=3)), [], model, execute
+            )
+        )
+    execute.assert_not_awaited()
+
+
 def test_loop_stops_without_tool_calls():
     model = AsyncMock(return_value=shaped.Turn(value='done'))
     result = asyncio.run(shaped.run_loop(shaped.Mount(budget=shaped.Budget(turns=10)), [], model))
@@ -348,6 +377,7 @@ def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_i
         monkeypatch.setenv(shaped.FLAG, mode)
     monkeypatch.setattr(agentic, '_get_agentic_qa_prompt', lambda *a, **k: 'Original prompt bytes')
     monkeypatch.setattr(agentic, 'load_app_tools', lambda *a: [])
+    monkeypatch.setattr(langsmith_prompts, 'get_prompt_metadata', lambda: ('legacy-prompt', 'abc123', 'langsmith'))
     captured = []
 
     async def runner(*args):
@@ -382,6 +412,17 @@ def test_execute_chat_stream_mount_wiring_and_off_bytes(monkeypatch, mode, opt_i
     assert captured[0][0].startswith('Original prompt bytes')
     assert captured[0][1] == [{'role': 'user', 'content': 'Today\n\nHello'}]
     forbidden.assert_not_awaited()
+    stamp = (callback_data['prompt_name'], callback_data['prompt_commit'])
+    assert stamp == (chat_mount_module.shaped_prompt_version() if new_path else ('legacy-prompt', 'abc123'))
+
+
+def test_shaped_prompt_version_changes_with_the_instructions(monkeypatch):
+    name, version = chat_mount_module.shaped_prompt_version()
+    assert name == 'omi-shaped-chat'
+    assert chat_mount_module.shaped_prompt_version() == (name, version)
+    assert chat_mount_module.shaped_prompt_version('Channel skill') != (name, version)
+    monkeypatch.setattr(chat_mount_module, 'EDIT_GUARDRAIL', 'Changed rule')
+    assert chat_mount_module.shaped_prompt_version() != (name, version)
 
 
 @pytest.mark.parametrize('mode', ['on', 'cohort', 'off', None, 'unknown'])

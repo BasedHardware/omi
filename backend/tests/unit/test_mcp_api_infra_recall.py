@@ -3,13 +3,16 @@
 from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
 from database import firestore_read_metrics  # noqa: F401 - retain metric ownership across isolated handler loads
+from utils.conversations import summary_delivery  # noqa: F401 - same, for the summary delivery counters
 from testing.import_isolation import load_module_fresh, stub_modules
 from utils.mcp_memories import parse_mcp_bool
+
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
 
 BACKEND = Path(__file__).resolve().parents[2]
 
@@ -27,6 +30,7 @@ def core():
         'database.vector_db',
         query_vectors=Mock(return_value=[]),
         embeddings=SimpleNamespace(embed_query=Mock(return_value=[1.0])),
+        index=object(),  # a configured index; an unconfigured one reports keyword_only
     )
     search = module(
         'utils.conversations.search',
@@ -77,10 +81,25 @@ def test_empty_vectors_recover_keyword_matches(core):
         handler.search_conversations_core('owner', 'budget', limit=10, start_dt=None, end_dt=None)[0]['id'] == 'keyword'
     )
     search.keyword_search_conversation_ids.assert_called_once_with(
-        'owner', 'budget', limit=10, start_date=None, end_date=None, raise_on_error=True
+        'owner', 'budget', limit=10, start_date=None, end_date=None, raise_on_error=True, read_budget=ANY
     )
+    assert isinstance(search.keyword_search_conversation_ids.call_args.kwargs['read_budget'], handler.ListReadBudget)
     vector.embeddings.embed_query.assert_called_once()
     telemetry.assert_called_once()
+
+
+def test_developer_search_asks_the_keyword_index_once_and_omits_mcp_event(core, caplog):
+    handler, _, _, search, _ = core
+    search.keyword_search_conversation_ids.side_effect = TimeoutError()
+    with pytest.raises(handler.ToolExecutionError) as exc:
+        handler.search_conversation_hits(
+            'owner', 'budget', limit=10, start_dt=None, end_dt=None, include_transcript=False
+        )
+    assert exc.value.http_status == 503
+    search.keyword_search_conversation_ids.assert_called_once()
+    # No budget of its own: the reader then applies its single five-second attempt (test_lexical_recall).
+    assert search.keyword_search_conversation_ids.call_args.kwargs['read_budget'] is None
+    assert not any(getattr(record, 'event', None) == 'mcp_conversation_search_503' for record in caplog.records)
 
 
 def test_empty_embedding_does_not_query_vector_provider(core):
@@ -94,10 +113,12 @@ def test_empty_embedding_does_not_query_vector_provider(core):
 def test_stale_vector_hydration_recovers_keywords(core):
     handler, db, vector, _, _ = core
     vector.query_vectors.return_value = ['deleted']
-    db.get_mcp_conversations_by_id.side_effect = [[], [row()]]
-    assert (
-        handler.search_conversations_core('owner', 'budget', limit=10, start_dt=None, end_dt=None)[0]['id'] == 'keyword'
-    )
+    db.get_mcp_conversations_by_id.side_effect = lambda uid, ids, **_: [row(cid) for cid in ids if cid != 'deleted']
+    assert [
+        r['id'] for r in handler.search_conversations_core('owner', 'budget', limit=1, start_dt=None, end_dt=None)
+    ] == ['keyword']
+    # The stale vector id took the only slot, so the keyword hit is hydrated in a second read.
+    assert [call.args[1] for call in db.get_mcp_conversations_by_id.call_args_list] == [['deleted'], ['keyword']]
 
 
 def test_index_failure_is_actionable_and_not_silent_empty(core):
@@ -118,9 +139,9 @@ def test_hydrated_dates_filter_stale_index_and_keep_end_day_fraction(core):
         row('outside', datetime(2026, 10, 2, tzinfo=timezone.utc)),
         row('inside', end),
     ]
+    search.keyword_search_conversation_ids.return_value = []
     rows = handler.search_conversations_core('owner', 'budget', limit=10, start_dt=None, end_dt=end)
     assert [r['id'] for r in rows] == ['inside']
-    search.keyword_search_conversation_ids.assert_not_called()
 
 
 def test_shared_search_can_return_cards_without_hydrating_transcripts(core):
@@ -140,7 +161,7 @@ def test_offset_page_emits_keyset_cursor_and_does_not_skip_lookahead(core):
         result['next_cursor'],
         kind='get_conversations',
         uid='owner',
-        filters={'categories': [], 'start': None, 'end': None},
+        filters={'categories': [], 'start': None, 'end': None, 'shown_only': True},
     )
     assert position['id'] == 'a'
     assert result['conversations'][0]['id'] == 'a'

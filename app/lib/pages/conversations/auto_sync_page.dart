@@ -1,69 +1,56 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversations/wal_server_delete_copy.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/local_storage_page.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
-import 'package:omi/pages/conversations/sync_pending_work.dart' show walAttentionLabel;
+import 'package:omi/pages/conversations/sync_pending_work.dart'
+    show AutoUploadOffLine, walAttentionLabel, walWaitingLabel;
 import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
+import 'package:omi/pages/conversations/widgets/synced_history_footer.dart';
+import 'package:omi/providers/synced_history_pager.dart';
+import 'package:omi/pages/conversations/recording_display_date.dart';
+import 'package:omi/pages/conversations/widgets/phone_recordings.dart';
 import 'package:omi/pages/conversations/widgets/device_download_meter.dart';
 import 'package:omi/pages/conversations/widgets/device_storage_card.dart';
+import 'package:omi/pages/conversations/widgets/offline_sync_storage_sheet.dart';
+import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
 import 'package:omi/pages/conversations/widgets/sync_details_sheet.dart';
 import 'package:omi/pages/conversations/widgets/sync_step_bar.dart';
+import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
-import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals.dart';
+import 'package:omi/services/wals/device_capture_clock.dart' show deviceCaptureFutureToleranceSeconds;
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
+import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'synced_conversations_page.dart';
 import 'wal_item_detail/wal_item_detail_page.dart';
+import 'widgets/too_old_recording_help.dart';
 import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
-
-/// The Manage Storage clear actions, each paired with the storage re-read.
-///
-/// The storage card renders the ring status this page read when it opened, so a
-/// clear performed while the page stayed open left the card showing the
-/// pre-clear numbers — the device still reported as full after its recordings
-/// were gone. Pairing happens here, in one place, rather than in each handler:
-/// the original defect was three independent handlers that each had to remember
-/// the re-read, and none of which did.
-///
-/// The re-read has to follow the clear; taken first it would return exactly the
-/// stale numbers being corrected. It also runs when the clear throws, because a
-/// clear that failed part-way still deleted files and leaves the card just as
-/// wrong; the failure itself still propagates to the caller.
-({Future<void> Function() synced, Future<void> Function() pending, Future<void> Function() all})
-    buildStorageClearActions({
-  required Future<void> Function() clearSynced,
-  required Future<void> Function() clearPending,
-  required Future<void> Function() clearAll,
-  required Future<void> Function() refreshDeviceStorage,
-}) {
-  Future<void> thenRefresh(Future<void> Function() clear) async {
-    try {
-      await clear();
-    } finally {
-      await refreshDeviceStorage();
-    }
-  }
-
-  return (
-    synced: () => thenRefresh(clearSynced),
-    pending: () => thenRefresh(clearPending),
-    all: () => thenRefresh(clearAll),
-  );
-}
+import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 
 class AutoSyncPage extends StatefulWidget {
   const AutoSyncPage({super.key});
+
+  /// Test-only: how many times the recordings list was flattened into day rows.
+  @visibleForTesting
+  static int dayFlattenings = 0;
 
   @override
   State<AutoSyncPage> createState() => _AutoSyncPageState();
@@ -92,25 +79,48 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       await deviceProvider.refreshRingStorageStatus();
       await RecordingTransferCoordinator.instance.wake(WakeTrigger.foregrounded);
     });
+    _held.addListener(_heldChanged);
+  }
+
+  // Held recordings: confirmed on this phone, read only, before the page says so.
+  final _held = HeldOnPhone();
+  final _pending = PendingRecordingBlocks();
+  final _synced = RecordingBlocksMemo();
+  void _heldChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _held.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Consumer3<SyncProvider, UserProvider, DeviceProvider>(
-      builder: (context, syncProvider, userProvider, deviceProvider, _) {
+    return Consumer<SyncProvider>(
+      builder: (context, syncProvider, _) {
+        // Only what this page shows: a battery or connection tick on the device rebuilds nothing.
+        final (ringFirmware, ringStatus) = context.select((DeviceProvider d) {
+          final ring = WalSyncs.isRingBufferFirmware(d.currentFirmwareVersion);
+          return (ring, ring ? d.ringStatus : null);
+        });
+        _held.watch(syncProvider.derivedWals);
         final syncState = syncProvider.syncState;
-        final hasAnyRecording = syncProvider.allWals.isNotEmpty;
-        // Compute the lists once per build and pass them down — the
-        // SliverList.builder uses them via index, so filtering again inside
-        // itemBuilder would re-sort+re-filter on every visible row.
-        final toSync = hasAnyRecording
-            ? syncProvider.displaySortedWals.where((w) => w.syncDisplayState != WalSyncDisplayState.synced).toList()
-            : const <Wal>[];
-        final filteredWals = !hasAnyRecording
-            ? const <Wal>[]
-            : _filter == WalDisplayFilter.synced
-                ? syncProvider.walsForDisplayFilter(WalDisplayFilter.synced)
-                : toSync;
+        final history = syncProvider.syncedHistory;
+        // An account whose recordings are all older history has no warm row.
+        final hasAnyRecording = syncProvider.allWals.isNotEmpty || history?.hasRows == true;
+        _pending.update(syncProvider.derivedWals, () => syncProvider.displaySortedWals, SharedPreferencesUtil().uid);
+        final singleRowRetry = _singleRowRetry(context, syncProvider, ringFirmware: ringFirmware);
+        final rowShowsError = syncState.hasError &&
+            SyncProvider.isPendingUploadError(syncState.errorMessage) &&
+            singleRowRetry &&
+            (syncState.failedWal == null || syncProvider.retryableAttentionWals.contains(syncState.failedWal));
+        final blocks = hasAnyRecording && _filter == WalDisplayFilter.synced
+            // Older history lives in wal_index.sqlite; loaded pages join the list in place.
+            ? _synced.of(history?.merge(syncProvider.walsForDisplayFilter(WalDisplayFilter.synced), walDisplaySynced) ??
+                syncProvider.walsForDisplayFilter(WalDisplayFilter.synced))
+            : _pending.rows;
 
         return Scaffold(
           // One name for the device-storage sync screen everywhere: "Offline Sync", as Settings calls it.
@@ -126,24 +136,35 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                 sliver: SliverList(
                   delegate: SliverChildListDelegate.fixed([
                     const SizedBox(height: 8),
-                    _buildOverallStatusCard(syncProvider, syncState),
-                    if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
-                    if (WalSyncs.isRingBufferFirmware(deviceProvider.currentFirmwareVersion) &&
-                        deviceProvider.ringStatus != null) ...[
+                    _buildOverallStatusCard(syncProvider, syncState, ringFirmware: ringFirmware),
+                    AutoUploadOffLine(
+                        wals: syncProvider.derivedWals.pendingWork,
+                        off: autoUploadOffShown(syncing: syncProvider.syncState.isSyncing)),
+                    PhoneRecordings(syncProvider),
+                    const OnDeviceChargerWaitLine(),
+                    if (syncState.hasError && !rowShowsError) ...[
                       const SizedBox(height: 16),
-                      DeviceStorageCard(status: deviceProvider.ringStatus!),
+                      _buildErrorCard(syncState, syncProvider),
+                    ],
+                    if (ringFirmware && ringStatus != null) ...[
+                      const SizedBox(height: 16),
+                      DeviceStorageCard(status: ringStatus),
                     ],
                     const SizedBox(height: 32),
-                    _buildStorageSettings(userProvider, syncProvider),
+                    _buildStorageSettings(syncProvider),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
-                      _buildFilterChips(walSeconds(toSync.where(walIsSyncable))),
+                      _buildFilterChips(syncProvider.derivedWals.pendingNonConversationSeconds),
                       const SizedBox(height: 4),
                     ],
                   ]),
                 ),
               ),
-              if (hasAnyRecording) _buildWalListSliver(syncProvider, groupRecordingBlocks(filteredWals)),
+              if (hasAnyRecording)
+                ChangeNotifierProvider<HeldOnPhone>.value(
+                    value: _held, child: _buildWalListSliver(syncProvider, blocks)),
+              if (hasAnyRecording && _filter == WalDisplayFilter.synced && history?.hasMore == true)
+                SyncedHistoryFooterSliver(pager: history!),
               const SliverToBoxAdapter(child: SizedBox(height: 48)),
             ],
           ),
@@ -156,35 +177,70 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // Overall status card
   // ─────────────────────────────────────────
 
+  // The Synced tab hides Pending rows, AX5 pushes rows below the fold, and
+  // waiting or ring audio or custom transcription still need the card action.
+  bool _singleRowRetry(BuildContext context, SyncProvider p, {required bool ringFirmware}) =>
+      _filter == WalDisplayFilter.pending &&
+      _pending.attentionCount == 1 &&
+      _pending.retryableCount == 1 &&
+      _pending.rows.length == 1 &&
+      _pending.rows.single.wals.every(walRetryCanHelp) &&
+      (!ringFirmware || p.readyRingSeconds == 0) &&
+      MediaQuery.textScalerOf(context).scale(1) < 1.6 &&
+      !SharedPreferencesUtil().useCustomStt;
+
   /// Every amount on this card is audio length. File, upload-part and server-job
   /// counts used to leak through ("Processing 0/5914"); they are in Sync details now.
-  Widget _buildOverallStatusCard(SyncProvider p, SyncState s) {
+  Widget _buildOverallStatusCard(SyncProvider p, SyncState s, {required bool ringFirmware}) {
     final l = context.l10n;
     String dur(int seconds) => OmiDuration.compact(seconds, l);
-    final step = _runTracker.update(s, p.allWals);
-    final uploaded = p.uploadedWals.length;
-    final sorted = p.displaySortedWals;
-    final attentionWals = sorted.where((w) => _needsAttention(w.syncDisplayState)).toList();
-    final readyWals = sorted
+    final step = _runTracker.update(s, p.allWals, pendingWork: p.derivedWals.pendingWork);
+    final uploaded = p.derivedWals.pendingWork.where((w) => w.status == WalStatus.uploaded).length;
+    final amounts = SyncPipelineAmounts.fromPending(p.derivedWals.pendingWork);
+    // Every upload is held for the monthly allowance: it waits, nothing is transcribing.
+    final heldOnly = amounts.onlyAllowanceHeldUploads;
+    final waitingWals = p.derivedWals.pendingWork
         .where(
           (w) =>
               w.syncDisplayState == WalSyncDisplayState.waiting || w.syncDisplayState == WalSyncDisplayState.retrying,
         )
         .toList();
+    // Backup copies of conversations the server already has are not ready to sync and never headline
+    // the card (ruling David 2026-12-14); only the sync details support export counts them.
+    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
+    final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     final isActive = s.isSyncing || s.isFetchingConversations;
-    final bool showSpinner = (isActive || uploaded > 0) && !p.isRateLimited;
+    // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
+    final paused = p.isRateLimited && p.rateLimitReason != RateLimitReason.edgeThrottle;
+    final ringDownloading = ringFirmware && p.isRingDownloading;
+    final unlistedRingSeconds =
+        !ringFirmware || readyWals.any((wal) => wal.storage == WalStorage.sdcard && wal.fileNum == -1)
+            ? 0
+            : p.readyRingSeconds;
+    final bool showSpinner = ringDownloading || ((isActive || (uploaded > 0 && !heldOnly)) && !paused);
 
     String title;
     String? subtitle;
     Color titleColor = OmiColors.textPrimary;
     Widget? action;
+    String? actionLabel;
+    Widget pill(String label, Color color, VoidCallback onTap) {
+      actionLabel = label;
+      return statusActionPill(label, color, onTap);
+    }
+
     SyncStep? barStep;
     double? barFraction;
 
     Future<void> startSync() async {
-      if (await confirmSyncForCustomStt(context) && context.mounted) p.syncWals();
+      if (await confirmSyncForCustomStt(context) && context.mounted) p.syncWalsAfterConfirmation();
     }
+
+    // Audio held for the monthly allowance is waiting, never counted as transcribing.
+    final heldTitle = amounts.allowanceHeldSeconds > 0
+        ? '${l.heldAudioWaitingStatus} · ${dur(amounts.allowanceHeldSeconds)}'
+        : l.heldAudioWaitingStatus;
 
     if (isActive && step != null && step.step != SyncStep.transcribe) {
       final run = _runTracker.runSeconds ?? 0;
@@ -197,7 +253,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         barFraction = s.progress > 0 ? s.progress : null;
       } else if (s.phase == SyncPhase.waitingForInternet) {
         title = l.syncCardWaitingInternet;
-        titleColor = Colors.orangeAccent;
         barFraction = known ? step.fraction : 0;
       } else {
         subtitle = known ? l.syncStepUploadingAmount(dur(step.doneSeconds), dur(step.totalSeconds)) : null;
@@ -205,48 +260,81 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       }
       // Live-capture uploads run before the device drain: the bar stays on the device step, unfilled.
       if (barStep != step.step) barFraction = 0;
-      action = statusActionPill(l.cancel, Colors.redAccent, () => _confirmCancel(context, p));
-    } else if (p.isRateLimited) {
+      action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+    } else if (ringDownloading && (paused || !isActive || s.phase == SyncPhase.idle)) {
+      title = l.syncCardDownloadingTitle;
+      barStep = SyncStep.download;
+      action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+    } else if (paused) {
+      // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(p.rateLimitReason, l);
-      titleColor = Colors.orangeAccent;
-    } else if (isActive || uploaded > 0) {
+      subtitle = syncCooldownHint(p.rateLimitReason, l, pending: p.derivedWals.pendingWork);
+      if (p.rateLimitReason == RateLimitReason.planRefused && canUpgradePlan(context.read<UsageProvider?>())) {
+        action = pill(l.upgrade, OmiColors.accent, () => openHeldAudioPlans(context));
+      }
+    } else if (isActive && step == null) {
+      title = l.syncCardSyncingTitle;
+      action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+    } else if (isActive || (uploaded > 0 && !heldOnly)) {
       // Uploads finished; the server is turning them into conversations.
-      final job = p.offlineServerProcessingSeconds;
-      title = job.totalSeconds > 0 ? l.syncCardTranscribingAmount(dur(job.totalSeconds)) : l.syncCardProcessing;
-      subtitle = job.tracked && job.totalSeconds > 0
-          ? l.syncCardTranscribedOf(dur(job.doneSeconds), dur(job.totalSeconds))
-          : l.syncProcessingBackgroundHint;
-      barStep = SyncStep.transcribe;
-      barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
-      if (isActive) action = statusActionPill(l.cancel, Colors.redAccent, () => _confirmCancel(context, p));
-    } else if (attentionWals.isNotEmpty) {
-      title = l.syncCardNeedsAttention(groupRecordingBlocks(attentionWals).length);
-      titleColor = Colors.orangeAccent;
+      if (heldOnly) {
+        title = heldTitle;
+        subtitle = l.heldAudioKeptNotice;
+      } else {
+        final job = p.offlineServerProcessingSeconds;
+        title = amounts.transcribingSeconds > 0
+            ? '${l.syncSectionUploaded} · ${dur(amounts.transcribingSeconds)}'
+            : l.syncCardProcessing;
+        subtitle = l.syncProcessingBackgroundHint;
+        barStep = SyncStep.transcribe;
+        barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
+      }
+      if (isActive) action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
+    } else if (_pending.attentionCount > 0) {
+      title = '${l.activityNeedsAttention} · ${l.captureRecordingsCount(_pending.attentionCount)}';
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
-      if (p.retryableAttentionWals.isNotEmpty) {
+      if (!_singleRowRetry(context, p, ringFirmware: ringFirmware) && p.retryableAttentionWals.isNotEmpty) {
         action = KeyedSubtree(
           key: const Key('offline_sync_card_retry_attention'),
-          child: statusActionPill(l.retry, OmiColors.accent, () async {
+          child: pill(l.retry, OmiColors.accent, () async {
             if (await confirmSyncForCustomStt(context) && context.mounted) p.retryNeedsAttentionWals();
           }),
         );
       }
-    } else if (readyWals.isNotEmpty) {
-      final seconds = walSeconds(readyWals);
+    } else if (readyWals.isNotEmpty && pipeline.state == AudioPipelineState.notUploading) {
+      // A server or account error, named as one; Sync stays available for a deliberate retry.
+      title = l.uploadsNotGoingThrough;
+      subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
+      action = pill(l.sync, OmiColors.accent, startSync);
+    } else if (readyWals.isNotEmpty || unlistedRingSeconds > 0) {
+      final seconds = walSeconds(readyWals) + unlistedRingSeconds;
       title = seconds > 0
           ? l.syncCardReadyAmount(dur(seconds))
           : l.syncCardReadyCount(groupRecordingBlocks(readyWals).length);
-      action = statusActionPill(l.sync, OmiColors.accent, startSync);
+      // Recordings kept for the owner are not in the ready amount; name them once, apart.
+      final heldSeconds = _held.unresolved ? null : _held.availableSeconds;
+      if (heldSeconds != null) subtitle = heldOnPhoneTitle(heldSeconds, l);
+      action = pill(l.sync, OmiColors.accent, startSync);
+    } else if (heldOnly) {
+      // Only after every action the user can take: held audio needs nothing from them here.
+      title = heldTitle;
+      subtitle = l.heldAudioKeptNotice;
+    } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
+      title = l.deviceUploadsWaitingOnServer;
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
+      // The card's permanent Sync details link below opens the same sheet.
     } else {
-      // All synced, or nothing recorded yet: the same calm baseline, so the card never pops in/out.
-      title = l.syncCardAllBackedUp;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
+      // Backup copies of saved conversations alone are internal custody, not user work, so they
+      // never hold back the synced claim (ruling David 2026-12-14). They stay on disk and upload.
+      title = idleSyncTitle(p, l, held: _held);
+      titleColor = OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textSecondary;
     }
     // Independent of the branch above: a sync that created conversations can
     // still leave jobs processing or a recording that needs the user.
     final created = p.syncCompleted ? p.syncedConversationsPointers.length : 0;
 
+    final titleStyle = TextStyle(color: titleColor, fontSize: 16, fontWeight: FontWeight.w600, height: 1.25);
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 15, 16, 4),
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(16)),
@@ -254,33 +342,59 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              if (showSpinner) ...[const OmiSpinner(size: OmiSpinnerSize.small), const SizedBox(width: 12)],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      style: TextStyle(color: titleColor, fontSize: 16, fontWeight: FontWeight.w600, height: 1.25),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: 3),
-                      Text(
-                        subtitle,
-                        style: TextStyle(color: Colors.grey.shade500, fontSize: 13, fontWeight: FontWeight.w400),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final spinner = showSpinner && barStep == null;
+              final titleWidth = constraints.maxWidth - (spinner ? 32 : 0) - 10;
+              final stacked =
+                  actionLabel != null && !titleFitsBesideAction(context, title, titleStyle, actionLabel!, titleWidth);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      // The step bar is the indicator when it shows; the spinner covers the steps without one.
+                      if (spinner && !stacked) ...[
+                        const OmiSpinner(size: OmiSpinnerSize.small),
+                        const SizedBox(width: 12),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(title, style: titleStyle),
+                            if (subtitle != null) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                subtitle,
+                                style:
+                                    TextStyle(color: OmiColors.textTertiary, fontSize: 13, fontWeight: FontWeight.w400),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
+                      if (action != null && !stacked) ...[const SizedBox(width: 10), action],
                     ],
+                  ),
+                  if (action != null && stacked) ...[
+                    const SizedBox(height: OmiSpacing.xs),
+                    Row(
+                      children: [
+                        if (spinner) ...[
+                          const OmiSpinner(size: OmiSpinnerSize.small),
+                          const SizedBox(width: 12),
+                        ],
+                        Flexible(child: action),
+                      ],
+                    ),
                   ],
-                ),
-              ),
-              if (action != null) ...[const SizedBox(width: 10), action],
-            ],
+                ],
+              );
+            },
           ),
           if (barStep != null) ...[
             const SizedBox(height: 14),
@@ -294,7 +408,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           Divider(height: 1, color: OmiColors.border),
           _cardLink(
             l.syncDetailsTitle,
-            () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)),
+            () => showSyncDetailsSheet(context, pending: _pending, onHowSyncingWorks: () => _showInfoSheet(context)),
           ),
         ],
       ),
@@ -308,20 +422,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         padding: const EdgeInsets.symmetric(vertical: 12),
         child: Row(
           children: [
-            Expanded(child: Text(label, style: TextStyle(color: Colors.grey.shade400, fontSize: 14))),
-            FaIcon(FontAwesomeIcons.chevronRight, color: Colors.grey.shade600, size: 12),
+            Expanded(child: Text(label, style: TextStyle(color: OmiColors.textSecondary, fontSize: 14))),
+            FaIcon(FontAwesomeIcons.chevronRight, color: OmiColors.textTertiary, size: 12),
           ],
         ),
       ),
     );
   }
-
-  static bool _needsAttention(WalSyncDisplayState s) =>
-      s == WalSyncDisplayState.failed ||
-      s == WalSyncDisplayState.corrupted ||
-      s == WalSyncDisplayState.outsideRecoveryWindow ||
-      s == WalSyncDisplayState.unsupportedAudio ||
-      s == WalSyncDisplayState.uploadRejected;
 
   // ─────────────────────────────────────────
   //  Error card
@@ -331,20 +438,20 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.red.withValues(alpha: 0.08),
+        color: OmiColors.danger.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.red.withValues(alpha: 0.2)),
+        border: Border.all(color: OmiColors.danger.withValues(alpha: 0.2)),
       ),
       child: Row(
         children: [
-          const FaIcon(FontAwesomeIcons.circleExclamation, color: Colors.redAccent, size: 16),
+          FaIcon(FontAwesomeIcons.circleExclamation, color: OmiColors.danger, size: 16),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
               SyncProvider.isPendingUploadError(syncState.errorMessage)
                   ? context.l10n.syncStatusFailed
                   : syncState.errorMessage ?? context.l10n.syncFailed,
-              style: const TextStyle(color: Colors.redAccent, fontSize: 13),
+              style: TextStyle(color: OmiColors.danger, fontSize: 13),
             ),
           ),
           const SizedBox(width: 8),
@@ -353,12 +460,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               decoration: BoxDecoration(
-                color: Colors.red.withValues(alpha: 0.15),
+                color: OmiColors.danger.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(100),
               ),
               child: Text(
                 context.l10n.retry,
-                style: const TextStyle(color: Colors.redAccent, fontSize: 13, fontWeight: FontWeight.w500),
+                style: TextStyle(color: OmiColors.danger, fontSize: 13, fontWeight: FontWeight.w500),
               ),
             ),
           ),
@@ -371,11 +478,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // Storage settings
   // ─────────────────────────────────────────
 
-  Widget _buildStorageSettings(UserProvider userProvider, SyncProvider syncProvider) {
-    final isPhoneOn = SharedPreferencesUtil().unlimitedLocalStorageEnabled;
-    final isCloudOn = userProvider.privateCloudSyncEnabled;
+  Widget _buildStorageSettings(SyncProvider syncProvider) {
     final autoRemoveOn = SharedPreferencesUtil().autoRemoveSyncedCopies;
     final autoRemoveDays = SharedPreferencesUtil().autoRemoveSyncedCopiesDays;
+    final recentPolicy = SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent;
 
     // One group for every storage choice. Auto-remove used to be its own
     // "Local Copies" section, and Manage Storage hid behind an app bar menu
@@ -386,31 +492,35 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         OmiSettingsRow(
           leading: const FaIcon(FontAwesomeIcons.mobile),
           title: context.l10n.storeAudioOnPhone,
-          value: isPhoneOn ? context.l10n.on : context.l10n.off,
+          value: keepAudioOnPhoneValue(context.l10n),
           onTap: () => routeToPage(context, const LocalStoragePage()).then((_) => setState(() {})),
         ),
-        OmiSettingsRow(
-          leading: const FaIcon(FontAwesomeIcons.cloud),
-          title: context.l10n.storeAudioOnCloud,
-          value: isCloudOn ? context.l10n.on : context.l10n.off,
-          onTap: () => routeToPage(context, const PrivateCloudSyncPage()),
+        Builder(
+          builder: (context) => OmiSettingsRow(
+            leading: const FaIcon(FontAwesomeIcons.cloud),
+            title: context.l10n.storeAudioOnCloud,
+            value: cloudStorageStatus(context),
+            onTap: () => routeToPage(context, const PrivateCloudSyncPage()),
+          ),
         ),
-        OmiSettingsRow.toggle(
-          leading: const Icon(Icons.auto_delete),
-          title: context.l10n.autoRemoveSyncedCopiesTitle,
-          subtitle: context.l10n.autoRemoveSyncedCopiesDays(autoRemoveDays),
-          value: autoRemoveOn,
-          onChanged: (value) async {
-            SharedPreferencesUtil().autoRemoveSyncedCopies = value;
-            if (value) {
-              // Apply immediately: expired copies should not wait for the
-              // next sync pass or app restart.
-              await context.read<SyncProvider>().applySyncedCopyRetention();
-            }
-            if (context.mounted) setState(() {});
-          },
-        ),
-        if (syncProvider.clearableWalsCount > 0)
+        // The 7-day policy replaces Auto-Remove; upgraded installs keep their legacy toggle.
+        if (!recentPolicy)
+          OmiSettingsRow.toggle(
+            leading: const Icon(Icons.auto_delete),
+            title: context.l10n.autoRemoveSyncedCopiesTitle,
+            subtitle: context.l10n.autoRemoveSyncedCopiesDays(autoRemoveDays),
+            value: autoRemoveOn,
+            onChanged: (value) async {
+              SharedPreferencesUtil().autoRemoveSyncedCopies = value;
+              if (value) {
+                // Apply immediately: expired copies should not wait for the
+                // next sync pass or app restart.
+                await context.read<SyncProvider>().applySyncedCopyRetention();
+              }
+              if (context.mounted) setState(() {});
+            },
+          ),
+        if (syncProvider.storageAmounts.allCount > 0)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.trashCan),
             title: context.l10n.manageStorage,
@@ -428,29 +538,33 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     Widget chip(WalDisplayFilter f, String label) {
       final selected = _filter == f;
       return Expanded(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => setState(() => _filter = f),
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? OmiColors.textPrimary.withValues(alpha: 0.08) : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: selected ? OmiColors.textPrimary : Colors.grey.shade500,
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+        child: Semantics(
+            button: true,
+            selected: selected,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _filter = f),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: kOmiMinTapTarget),
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: selected ? OmiColors.textPrimary.withValues(alpha: 0.08) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected ? OmiColors.textPrimary : OmiColors.textTertiary,
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
+            )),
       );
     }
 
@@ -486,7 +600,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
             padding: const EdgeInsets.all(32),
             decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(20)),
             child: Center(
-              child: Text(emptyMsg, style: TextStyle(color: Colors.grey.shade500, fontSize: 14)),
+              child: Text(emptyMsg, style: TextStyle(color: OmiColors.textTertiary, fontSize: 14)),
             ),
           ),
         ),
@@ -499,53 +613,89 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       sliver: SliverList.builder(
         itemCount: items.length,
         itemBuilder: (context, i) => switch (items[i]) {
-          _DayLabel(:final label) => Padding(
+          _DayLabel(:final day) => Padding(
               padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
               child: Text(
-                label,
+                // Formatted here, so only the headers in view pay for it.
+                day == null ? context.l10n.onTheWayNoDate : OmiDateFormat.of(context).dayHeader(day),
                 style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, fontWeight: FontWeight.w600),
               ),
             ),
-          _DayRow(:final block, :final isFirst, :final isLast) =>
-            _buildBlockListItem(syncProvider, block, i, isFirst: isFirst, isLast: isLast),
+          _DayRow(:final block, :final start, :final isFirst, :final isLast) =>
+            _buildBlockListItem(syncProvider, block, start, isFirst: isFirst, isLast: isLast),
         },
       ),
     );
   }
 
-  /// Flattens newest-first recordings into day labels and rows.
+  List<RecordingBlock>? _dayItemsBlocks;
+  DateTime? _dayItemsToday;
+  int? _nextPlausibilityBoundarySec;
+  int? _prevPlausibilityBoundarySec;
+  List<_DayItem> _dayItemsCache = const [];
+
+  /// Flattens newest-first recordings into day labels and rows. Sync progress
+  /// rebuilds this page many times a second; the memoized blocks list keeps its
+  /// identity while its recordings are unchanged, so the rows are reused until
+  /// the list or the calendar day changes, or the clock crosses any recording's
+  /// future-plausibility threshold in either direction.
   List<_DayItem> _dayItems(List<RecordingBlock> blocks) {
-    final dates = OmiDateFormat.of(context);
-    final items = <_DayItem>[];
-    DateTime? currentDay;
-    for (var i = 0; i < blocks.length; i++) {
-      final start = DateTime.fromMillisecondsSinceEpoch(blocks[i].startSeconds * 1000).toLocal();
-      final day = DateTime(start.year, start.month, start.day);
-      final isFirst = day != currentDay;
-      if (isFirst) {
-        currentDay = day;
-        items.add(_DayLabel(dates.dayHeader(start)));
-      }
-      final next = i + 1 < blocks.length
-          ? DateTime.fromMillisecondsSinceEpoch(blocks[i + 1].startSeconds * 1000).toLocal()
-          : null;
-      final isLast = next == null || DateTime(next.year, next.month, next.day) != day;
-      items.add(_DayRow(blocks[i], isFirst: isFirst, isLast: isLast));
+    final now = clock.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final nowSeconds = now.millisecondsSinceEpoch ~/ 1000;
+    final nextBoundary = _nextPlausibilityBoundarySec;
+    final prevBoundary = _prevPlausibilityBoundarySec;
+    if (identical(blocks, _dayItemsBlocks) &&
+        today == _dayItemsToday &&
+        (nextBoundary == null || nowSeconds < nextBoundary) &&
+        (prevBoundary == null || nowSeconds >= prevBoundary)) {
+      return _dayItemsCache;
     }
-    return items;
+    AutoSyncPage.dayFlattenings++;
+    _dayItemsBlocks = blocks;
+    _dayItemsToday = today;
+    _nextPlausibilityBoundarySec = null;
+    _prevPlausibilityBoundarySec = null;
+    final days = <DateTime?, List<(RecordingBlock, DateTime?)>>{};
+    for (final block in blocks) {
+      final start = recordingDisplayDate(block.startSeconds, nowSeconds: nowSeconds);
+      final datedAt = block.startSeconds - deviceCaptureFutureToleranceSeconds;
+      if (start == null && block.startSeconds > nowSeconds) {
+        // Undated only because the phone clock has not caught up: it gets a day once now passes this.
+        final next = _nextPlausibilityBoundarySec;
+        if (next == null || datedAt < next) _nextPlausibilityBoundarySec = datedAt;
+      } else if (start != null) {
+        // If a backward same-day clock correction moves now below datedAt, this row becomes undated.
+        final prev = _prevPlausibilityBoundarySec;
+        if (prev == null || datedAt > prev) _prevPlausibilityBoundarySec = datedAt;
+      }
+      final day = start == null ? null : DateTime(start.year, start.month, start.day);
+      days.putIfAbsent(day, () => []).add((block, start));
+    }
+    // Untrusted clocks sit together, after the recordings with known dates.
+    final undated = days.remove(null);
+    if (undated != null) days[null] = undated;
+    final items = <_DayItem>[];
+    for (final MapEntry(key: day, value: rows) in days.entries) {
+      items.add(_DayLabel(day));
+      for (var i = 0; i < rows.length; i++) {
+        final (block, start) = rows[i];
+        items.add(_DayRow(block, start, isFirst: i == 0, isLast: i == rows.length - 1));
+      }
+    }
+    return _dayItemsCache = items;
   }
 
-  /// A one-file recording keeps the swipe-to-delete row; a longer one is a single row that opens
-  /// its files, so a continuous recording no longer reads as a column of 75 s and 3 min rows.
+  /// Both single-file and grouped recording rows support swipe-to-delete; a grouped row opens
+  /// its files on tap, so a continuous recording no longer reads as a column of 75 s and 3 min rows.
   Widget _buildBlockListItem(
     SyncProvider syncProvider,
     RecordingBlock block,
-    int i, {
+    DateTime? start, {
     required bool isFirst,
     required bool isLast,
   }) {
     final wal = block.wals.first;
-    final state = wal.syncDisplayState;
     return Container(
       decoration: BoxDecoration(
         color: OmiColors.surface1,
@@ -558,72 +708,78 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (block.wals.length > 1)
-            _blockRow(block)
-          else
-            Dismissible(
-              // Storage suffix because `wal.id` (device_timerStart) is shared by the
-              // SD-card and on-phone copies of one recording. Not the row index: rows
-              // shift after a dismiss, and a reused key asserts.
-              key: ValueKey('${wal.id}#${wal.storage.name}'),
-              direction: state == WalSyncDisplayState.syncing ? DismissDirection.none : DismissDirection.endToStart,
-              confirmDismiss: (direction) {
-                final uploading = wal.syncDisplayState == WalSyncDisplayState.uploaded;
-                return showOmiConfirm(
-                  context,
-                  title: uploading ? context.l10n.deleteWhileProcessingTitle : context.l10n.deleteRecording,
-                  message: uploading ? context.l10n.deleteWhileProcessingMessage : context.l10n.thisCannotBeUndone,
-                  confirmLabel: context.l10n.delete,
-                  destructive: true,
-                );
-              },
-              background: Container(
-                alignment: Alignment.centerRight,
-                padding: const EdgeInsets.only(right: 20.0),
-                color: Colors.red,
-                child: const Icon(Icons.delete, color: Colors.white),
-              ),
-              onDismissed: (direction) {
-                syncProvider.deleteWal(wal);
-              },
-              child: _walRow(wal, showDay: false),
+          Dismissible(
+            // Storage suffix because `wal.id` (device_timerStart) is shared by the
+            // SD-card and on-phone copies of one recording. Not the row index: rows
+            // shift after a dismiss, and a reused key asserts.
+            key: ValueKey('${wal.id}#${wal.storage.name}'),
+            direction: block.wals.any((w) => w.syncDisplayState == WalSyncDisplayState.syncing)
+                ? DismissDirection.none
+                : DismissDirection.endToStart,
+            confirmDismiss: (direction) async {
+              final copy =
+                  walDeleteConfirmation(context.l10n, block.wals, notUploadedMessage: context.l10n.thisCannotBeUndone);
+              final confirmed = await showOmiConfirm(
+                context,
+                title: copy.title,
+                message: copy.message,
+                confirmLabel: context.l10n.delete,
+                destructive: true,
+              );
+              if (!confirmed || !mounted) return false;
+              return _deleteWalsVerified(syncProvider, List<Wal>.of(block.wals));
+            },
+            background: Container(
+              alignment: Alignment.centerRight,
+              padding: const EdgeInsets.only(right: 20.0),
+              color: OmiColors.danger,
+              child: const Icon(Icons.delete, color: Colors.white),
             ),
+            onDismissed: (direction) {},
+            child: block.wals.length > 1 ? _blockRow(block, start) : _walRow(wal, start, showDay: false),
+          ),
           if (!isLast) _rowDivider,
         ],
       ),
     );
   }
 
-  Widget _blockRow(RecordingBlock block) {
+  Widget _blockRow(RecordingBlock block, DateTime? start) {
     final state = block.state;
-    final (color, label) = _rowLabel(block.representative);
+    final (color, label) = _rowLabel(block.representative, block: block.wals);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => _showBlockFiles(block),
+      onTap: () => _showBlockFiles(block, start),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _blockTitle(block, showDay: false),
-                    style: _rowTitleStyle(synced: state == WalSyncDisplayState.synced),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _rowSubtitleStyle(color),
-                  ),
-                ],
+            Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _recordingTitle(start, block.seconds, showDay: false),
+                      style: _rowTitleStyle(synced: state == WalSyncDisplayState.synced),
+                    ),
+                    const SizedBox(height: 3),
+                    // Wraps in full: at the largest text size two lines cut off "Uploads waiting on the server".
+                    Text(label, style: _rowSubtitleStyle(color)),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            _blockTrailing(block, state),
+              const SizedBox(width: 10),
+              if (state != WalSyncDisplayState.outsideRecoveryWindow) _blockTrailing(block, state),
+            ]),
+            if (state == WalSyncDisplayState.outsideRecoveryWindow) ...[
+              const SizedBox(height: 8),
+              TooOldRecordingHelp(
+                onDownload: () => _shareRecording(context.read<SyncProvider>(), block.wals),
+                onDelete: () => _confirmDeleteWals(block.wals),
+              ),
+            ],
           ],
         ),
       ),
@@ -653,14 +809,14 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         onPressed: () => _confirmDeleteWals(block.wals),
       );
     }
-    return FaIcon(FontAwesomeIcons.chevronRight, color: Colors.grey.shade600, size: 12);
+    return FaIcon(FontAwesomeIcons.chevronRight, color: OmiColors.textTertiary, size: 12);
   }
 
   // One title, subtitle and divider for file rows and recording rows, so the two never drift.
-  static const _rowDivider = Divider(height: 1, color: Color(0xFF2C2C2E), indent: 16, endIndent: 16);
+  static Widget get _rowDivider => Divider(height: 1, color: OmiColors.surface2, indent: 16, endIndent: 16);
 
   static TextStyle _rowTitleStyle({required bool synced}) => TextStyle(
-        color: synced ? Colors.grey.shade500 : OmiColors.textPrimary,
+        color: synced ? OmiColors.textTertiary : OmiColors.textPrimary,
         fontSize: 15,
         fontWeight: FontWeight.w500,
       );
@@ -668,27 +824,34 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   static TextStyle _rowSubtitleStyle(Color color) => TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w400);
 
   /// The list sits under day labels, so its rows drop the day; the files sheet keeps it.
-  String _blockTitle(RecordingBlock block, {bool showDay = true}) {
-    final date = DateTime.fromMillisecondsSinceEpoch(block.startSeconds * 1000).toLocal();
+  String _recordingTitle(DateTime? date, int? seconds, {required bool showDay}) {
     final dates = OmiDateFormat.of(context);
-    final duration = OmiDuration.compact(block.seconds, context.l10n);
-    return showDay
-        ? '${dates.dayHeader(date)} \u00b7 ${dates.time(date)} \u00b7 $duration'
-        : '${dates.time(date)} \u00b7 $duration';
+    return [
+      if (date != null) ...[
+        if (showDay) dates.dayHeader(date),
+        dates.time(date),
+      ] else if (showDay || seconds == null)
+        context.l10n.onTheWayNoDate,
+      if (seconds != null) OmiDuration.compact(seconds, context.l10n),
+    ].join(' · ');
   }
 
   /// The files behind one recording, each with its own row, detail page and actions.
-  void _showBlockFiles(RecordingBlock block) {
+  void _showBlockFiles(RecordingBlock block, DateTime? start) {
     final ids = block.wals.map((w) => '${w.id}#${w.storage.name}').toSet();
     final sync = context.read<SyncProvider>();
+    final nowSeconds = clock.now().millisecondsSinceEpoch ~/ 1000;
     showOmiSheet<void>(
       context: context,
-      title: _blockTitle(block),
+      title: _recordingTitle(start, block.seconds, showDay: true),
       // The page's provider, not a lookup from the sheet's own route.
       builder: (sheetContext) => ListenableBuilder(
-        listenable: sync,
+        listenable: Listenable.merge([sync, _held]),
         builder: (_, __) {
           final wals = sync.displaySortedWals.where((w) => ids.contains('${w.id}#${w.storage.name}')).toList();
+          // Older history rows are not in the provider's list: keep the block's own while still loaded.
+          final history = sync.syncedHistory;
+          if (history != null) wals.addAll(block.wals.where(history.holds));
           if (wals.isEmpty) return const SizedBox.shrink();
           // Audio still on the device has nothing on the phone to share yet.
           final onPhone = wals.where((w) => w.storage != WalStorage.sdcard && sync.canPlayOrShareWal(w)).toList();
@@ -709,7 +872,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     shrinkWrap: true,
                     itemCount: wals.length,
                     separatorBuilder: (_, __) => _rowDivider,
-                    itemBuilder: (_, i) => _walRow(wals[i]),
+                    itemBuilder: (_, i) => _walRow(
+                      wals[i],
+                      recordingDisplayDate(wals[i].timerStart, nowSeconds: nowSeconds),
+                      showDay: true,
+                    ),
                   ),
                 ),
               ],
@@ -748,13 +915,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     return null;
   }
 
-  Widget _walRow(Wal wal, {bool showDay = true}) {
-    final date = DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toLocal();
-    final dates = OmiDateFormat.of(context);
-    final timeStr = dates.time(date);
-    final dateStr = dates.dayHeader(date);
-    final duration = wal.seconds > 0 ? OmiDuration.compact(wal.seconds, context.l10n) : null;
-
+  Widget _walRow(Wal wal, DateTime? start, {required bool showDay}) {
     final state = wal.syncDisplayState;
     final (color, label) = _rowLabel(wal);
     final isSynced = state == WalSyncDisplayState.synced;
@@ -771,45 +932,80 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${showDay ? '$dateStr \u00b7 ' : ''}$timeStr${duration != null ? ' \u00b7 $duration' : ''}',
-                    style: _rowTitleStyle(synced: isSynced),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _rowSubtitleStyle(color),
-                  ),
-                  if (_rowDownloadFraction(wal) != null) ...[
-                    const SizedBox(height: 8),
-                    DeviceDownloadMeter(
-                      fraction: _rowDownloadFraction(wal)!,
-                      showReadout: false,
-                      barHeight: 4,
+            Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _recordingTitle(start, wal.seconds > 0 ? wal.seconds : null, showDay: showDay),
+                      style: _rowTitleStyle(synced: isSynced),
                     ),
+                    const SizedBox(height: 3),
+                    // Wraps in full: at the largest text size two lines cut off "Uploads waiting on the server".
+                    Text(label, style: _rowSubtitleStyle(color)),
+                    if (_rowDownloadFraction(wal) != null) ...[
+                      const SizedBox(height: 8),
+                      DeviceDownloadMeter(
+                        fraction: _rowDownloadFraction(wal)!,
+                        showReadout: false,
+                        barHeight: 4,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            _rowTrailing(wal, state),
+              const SizedBox(width: 10),
+              if (state != WalSyncDisplayState.outsideRecoveryWindow) _rowTrailing(wal, state),
+            ]),
+            if (state == WalSyncDisplayState.outsideRecoveryWindow) ...[
+              const SizedBox(height: 8),
+              TooOldRecordingHelp(
+                onDownload: () => _shareRecording(context.read<SyncProvider>(), [wal]),
+                onDelete: () => _confirmDeleteWal(wal),
+              ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  (Color, String) _rowLabel(Wal wal) {
+  (Color, String) _rowLabel(Wal wal, {List<Wal>? block}) {
+    // Kept for the owner's own upload: no automatic retry runs, so it never reads as retrying.
+    final held = heldRowLabel(block ?? [wal], _held, context.l10n);
+    if (held != null) {
+      if (held.label != null) return (OmiColors.textTertiary, held.label!);
+      block = held.automatic;
+      wal = RecordingBlock(block).representative;
+    }
+    // Listed as synced, but the server produced no conversation from it.
+    if (wal.serverHeld) return (OmiColors.textTertiary, context.l10n.transcriptionUnavailable);
+    // Held for the monthly allowance, as the server last said: it waits in any month.
+    if (wal.status == WalStatus.uploaded && wal.allowanceHeldByServer) {
+      return (OmiColors.textSecondary, context.l10n.heldAudioWaitingStatus);
+    }
+    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
+      final label = walsAwaitServerConfirmation(block ?? [wal])
+          ? context.l10n.deviceUploadsWaitingOnServer
+          : context.l10n.syncSectionUploaded;
+      return (OmiColors.textSecondary, label);
+    }
+    if ((block ?? [wal]).every((w) => w.processing.isPhonePending)) {
+      return (OmiColors.textTertiary, context.l10n.storageOnThisPhone);
+    }
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);
+    final off = autoUploadOffShown(syncing: context.read<SyncProvider>().syncState.isSyncing);
+    if (state == WalSyncDisplayState.waiting) {
+      label = walWaitingLabel(block ?? [wal], context.l10n, off);
+    } else if (state == WalSyncDisplayState.retrying && off != null && (block ?? [wal]).any(walWaitsForManualSync)) {
+      // No retry starts by itself while automatic upload is off.
+      (color, label) = (OmiColors.textTertiary, context.l10n.syncStatusAutoUploadOff);
+    }
     // On-device WALs surface their transfer state instead of "Waiting to sync".
     final onDevice = wal.storage == WalStorage.sdcard || wal.storage == WalStorage.flashPage;
     if (state == WalSyncDisplayState.waiting && onDevice) {
@@ -823,7 +1019,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   Widget _rowTrailing(Wal wal, WalSyncDisplayState state) {
     if (state == WalSyncDisplayState.syncing) {
-      return const OmiSpinner(size: OmiSpinnerSize.small);
+      // A row leaving the device draws its download meter; no spinner beside it.
+      return _rowDownloadFraction(wal) != null ? const SizedBox.shrink() : const OmiSpinner(size: OmiSpinnerSize.small);
     }
     if (walRetryCanHelpOrRetrying(wal)) {
       return OmiButton.secondary(
@@ -842,7 +1039,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         onPressed: () => _confirmDeleteWal(wal),
       );
     }
-    return FaIcon(FontAwesomeIcons.chevronRight, color: Colors.grey.shade600, size: 12);
+    return FaIcon(FontAwesomeIcons.chevronRight, color: OmiColors.textTertiary, size: 12);
   }
 
   /// A member a deliberate Retry may still move: a retryable state (spent
@@ -862,7 +1059,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     return state == WalSyncDisplayState.corrupted ||
         state == WalSyncDisplayState.outsideRecoveryWindow ||
         state == WalSyncDisplayState.unsupportedAudio ||
-        (state == WalSyncDisplayState.uploadRejected && wal.uploadRejectionReason == WalUploadRejection.tooLarge);
+        (state == WalSyncDisplayState.uploadRejected);
   }
 
   Future<void> _confirmDeleteWals(List<Wal> wals) async {
@@ -874,51 +1071,61 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       confirmLabel: context.l10n.delete,
       destructive: true,
     );
-    if (!confirmed) return;
+    if (!confirmed || !mounted) return;
+    await _deleteWalsVerified(syncProvider, wals);
+  }
+
+  Future<void> _confirmDeleteWal(Wal wal) => _confirmDeleteWals([wal]);
+
+  Future<bool> _deleteWalsVerified(SyncProvider provider, List<Wal> wals) async {
+    final firmware = context.read<DeviceProvider>().currentFirmwareVersion;
+    var failed = false;
+    final l10n = context.l10n;
     for (final wal in wals) {
-      await syncProvider.deleteWal(wal);
+      try {
+        final serverCancel = await provider.deleteWal(wal);
+        if (mounted) showWalServerDeleteNotice(context, serverCancel, l10n);
+      } catch (e) {
+        failed = true;
+        Logger.debug('Offline Sync delete failed: $e');
+      }
     }
+    // A device-backed file must stay absent from a fresh listing too.
+    if (wals.any((w) => w.storage != WalStorage.disk && w.storage != WalStorage.mem)) {
+      await provider.discoverDeviceWals(firmwareVersion: firmware);
+    }
+    final remaining = wals.any((item) => provider.allWals.any((w) => w.id == item.id && w.storage == item.storage));
+    if ((failed || remaining) && mounted) OmiFeedback.error(context, context.l10n.failedToDeleteSomeItems);
+    return !failed && !remaining;
   }
 
-  Future<void> _confirmDeleteWal(Wal wal) async {
-    final syncProvider = context.read<SyncProvider>();
-    final confirmed = await showOmiConfirm(
-      context,
-      title: context.l10n.deleteRecording,
-      message: context.l10n.thisCannotBeUndone,
-      confirmLabel: context.l10n.delete,
-      destructive: true,
-    );
-    if (confirmed) await syncProvider.deleteWal(wal);
-  }
-
-  /// Row subtitle (color, icon, label). Colors stay restrained: grey for
-  /// neutral/active, amber for auto-retry, red for failed/corrupted. Purple
-  /// is reserved for actions and the spinner — not body text.
+  /// Row subtitle (color, icon, label). Colors stay restrained: neutral for
+  /// active, waiting and auto-retry (the audio is safe), red for failed or
+  /// corrupted.
   (Color, FaIconData, String) _rowVisual(WalSyncDisplayState state, {String? rejectionReason}) {
     switch (state) {
       case WalSyncDisplayState.synced:
-        return (Colors.grey.shade500, FontAwesomeIcons.cloudArrowUp, context.l10n.statusProcessed);
+        return (OmiColors.textTertiary, FontAwesomeIcons.cloudArrowUp, context.l10n.statusProcessed);
       case WalSyncDisplayState.syncing:
-        return (Colors.grey.shade300, FontAwesomeIcons.arrowsRotate, context.l10n.syncStatusBackingUp);
+        return (OmiColors.textSecondary, FontAwesomeIcons.arrowsRotate, context.l10n.syncStatusBackingUp);
       case WalSyncDisplayState.uploaded:
-        return (Colors.grey.shade400, FontAwesomeIcons.cloud, context.l10n.syncStatusUploaded);
+        return (OmiColors.textSecondary, FontAwesomeIcons.cloud, context.l10n.syncSectionUploaded);
       case WalSyncDisplayState.waiting:
-        return (Colors.grey.shade500, FontAwesomeIcons.cloudArrowUp, context.l10n.syncStatusWaiting);
+        return (OmiColors.textTertiary, FontAwesomeIcons.cloudArrowUp, context.l10n.syncStatusWaiting);
       case WalSyncDisplayState.retrying:
-        return (Colors.orangeAccent, FontAwesomeIcons.arrowsRotate, context.l10n.syncStatusRetrying);
+        return (OmiColors.textSecondary, FontAwesomeIcons.arrowsRotate, context.l10n.syncStatusRetrying);
       case WalSyncDisplayState.failed:
-        return (Colors.redAccent, FontAwesomeIcons.circleExclamation, context.l10n.syncStatusFailed);
+        return (OmiColors.danger, FontAwesomeIcons.circleExclamation, context.l10n.syncStatusFailed);
       case WalSyncDisplayState.corrupted:
-        return (Colors.redAccent, FontAwesomeIcons.triangleExclamation, context.l10n.syncStatusFileUnavailable);
+        return (OmiColors.danger, FontAwesomeIcons.triangleExclamation, context.l10n.syncStatusFileUnavailable);
       case WalSyncDisplayState.outsideRecoveryWindow:
-        return (Colors.redAccent, FontAwesomeIcons.clockRotateLeft, context.l10n.syncStatusTooOld);
+        return (OmiColors.danger, FontAwesomeIcons.clockRotateLeft, context.l10n.syncStatusTooOld);
       case WalSyncDisplayState.unsupportedAudio:
-        return (Colors.redAccent, FontAwesomeIcons.fileCircleExclamation, context.l10n.syncStatusUnsupportedAudio);
+        return (OmiColors.danger, FontAwesomeIcons.fileCircleExclamation, context.l10n.syncStatusUnsupportedAudio);
       case WalSyncDisplayState.uploadRejected:
         // Which refusal it was, in On the Way's words.
         return (
-          Colors.redAccent,
+          OmiColors.danger,
           FontAwesomeIcons.circleExclamation,
           walAttentionLabel(state, context.l10n, rejectionReason: rejectionReason)
         );
@@ -941,7 +1148,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(l.syncFlowIntro, style: TextStyle(color: Colors.grey.shade400, fontSize: 14, height: 1.45)),
+              Text(l.syncFlowIntro, style: TextStyle(color: OmiColors.textSecondary, fontSize: 14, height: 1.45)),
               const SizedBox(height: 22),
               _syncFlowStep(1, l.syncStepUpload, l.syncStepUploadDesc),
               const SizedBox(height: 16),
@@ -949,7 +1156,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               const SizedBox(height: 16),
               _syncFlowStep(3, l.syncStepBackedUp, l.syncStepBackedUpDesc),
               const SizedBox(height: 22),
-              Text(l.syncFailureFootnote, style: TextStyle(color: Colors.grey.shade500, fontSize: 13, height: 1.45)),
+              Text(l.syncFailureFootnote, style: TextStyle(color: OmiColors.textTertiary, fontSize: 13, height: 1.45)),
             ],
           ),
         );
@@ -978,7 +1185,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                 style: TextStyle(color: OmiColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w500),
               ),
               const SizedBox(height: 3),
-              Text(desc, style: TextStyle(color: Colors.grey.shade400, fontSize: 13, height: 1.45)),
+              Text(desc, style: TextStyle(color: OmiColors.textSecondary, fontSize: 13, height: 1.45)),
             ],
           ),
         ),
@@ -991,78 +1198,48 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // ─────────────────────────────────────────
 
   void _showManageStorageSheet(BuildContext context, SyncProvider provider) {
-    // Built before the sheet's async callbacks run, so the clear handlers do not
-    // reach through a BuildContext across an await — and so every action is
-    // paired with the storage re-read at a single construction site.
-    final clearActions = buildStorageClearActions(
-      clearSynced: provider.deleteAllSyncedWals,
-      clearPending: provider.deleteAllPendingWals,
-      clearAll: provider.deleteAllClearableWals,
-      refreshDeviceStorage: context.read<DeviceProvider>().refreshRingStorageStatus,
-    );
-    showOmiSheet<void>(
-      context: context,
-      title: context.l10n.manageStorage,
-      padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.xs, OmiSpacing.xl, OmiSpacing.xl),
-      builder: (sheetContext) => _ManageStorageSheet(
+    final amounts = provider.storageAmounts;
+    // Read before the sheet's async callbacks run, so no handler reaches
+    // through a BuildContext across an await.
+    final deviceProvider = context.read<DeviceProvider>();
+    Future<void> clear(BuildContext sheetContext, StorageClearScope scope) async {
+      // The flow confirms, then reports its own verified result.
+      Navigator.of(sheetContext).pop(); // omi-ux-allow: pop-before-await -- closes the chooser
+      await runStorageClear(
+        context: context,
         provider: provider,
-        onClearSynced: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deleteSyncedFiles,
-            message: context.l10n.deleteSyncedFilesMessage,
-            confirmLabel: context.l10n.clear,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await clearActions.synced();
-            if (context.mounted) {
-              OmiFeedback.confirm(context, context.l10n.syncedFilesDeleted);
-            }
-          }
-        },
-        onClearPending: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deletePendingFiles,
-            message: context.l10n.deletePendingFilesWarning,
-            confirmLabel: context.l10n.clear,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await clearActions.pending();
-            if (context.mounted) {
-              OmiFeedback.confirm(context, context.l10n.pendingFilesDeleted);
-            }
-          }
-        },
-        onClearAll: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deleteAllFiles,
-            message: context.l10n.deleteAllFilesWarning,
-            confirmLabel: context.l10n.clearAll,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await clearActions.all();
-            if (context.mounted) {
-              OmiFeedback.confirm(context, context.l10n.allFilesDeleted);
-            }
-          }
-        },
-        onToggleAutoRemove: (value) async {
-          SharedPreferencesUtil().autoRemoveSyncedCopies = value;
-          if (value) {
-            // Apply immediately: expired copies should not wait for the next
-            // sync pass or app restart.
-            await context.read<SyncProvider>().applySyncedCopyRetention();
-          }
-          if (context.mounted) setState(() {});
-        },
+        scope: scope,
+        amounts: amounts,
+        firmwareVersion: deviceProvider.currentFirmwareVersion,
+        // The storage card renders the ring status read when the page opened;
+        // re-read it after every clear (including a partial one).
+        afterClear: deviceProvider.refreshRingStorageStatus,
+      );
+    }
+
+    showOfflineSyncStorageSheet(
+      context: context,
+      builder: (sheetContext) => OfflineSyncStorageSheet(
+        amounts: amounts,
+        onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
+        onDeletePendingOnPhone: () => clear(sheetContext, StorageClearScope.notUploadedPhone),
+        onDeletePendingOnOmi: () => clear(sheetContext, StorageClearScope.notUploadedOmi),
+        onDeleteSavedBackups: () => clear(sheetContext, StorageClearScope.savedBackups),
+        onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
+        footer: SharedPreferencesUtil().localAudioRetention == SharedPreferencesUtil.localAudioRecent
+            ? null
+            : _AutoRemoveRow(
+                initialValue: SharedPreferencesUtil().autoRemoveSyncedCopies,
+                onChanged: (value) async {
+                  SharedPreferencesUtil().autoRemoveSyncedCopies = value;
+                  if (value) {
+                    // Apply immediately: expired copies should not wait for the next
+                    // sync pass or app restart.
+                    await provider.applySyncedCopyRetention();
+                  }
+                  if (mounted) setState(() {});
+                },
+              ),
       ),
     );
   }
@@ -1083,63 +1260,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     if (confirmed) {
       syncProvider.cancelSync();
     }
-  }
-}
-
-class _ManageStorageSheet extends StatelessWidget {
-  final SyncProvider provider;
-  final VoidCallback onClearSynced;
-  final VoidCallback onClearPending;
-  final VoidCallback onClearAll;
-  final ValueChanged<bool> onToggleAutoRemove;
-
-  const _ManageStorageSheet({
-    required this.provider,
-    required this.onClearSynced,
-    required this.onClearPending,
-    required this.onClearAll,
-    required this.onToggleAutoRemove,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final syncedCount = provider.syncedWals.length;
-    final pendingCount = provider.pendingDeletableWals.length;
-    final totalCount = provider.clearableWalsCount;
-    final autoRemoveOn = SharedPreferencesUtil().autoRemoveSyncedCopies;
-
-    return SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _StorageRow(
-            icon: FontAwesomeIcons.circleCheck,
-            iconColor: Colors.green,
-            title: context.l10n.synced,
-            subtitle: context.l10n.safelyBackedUp,
-            count: syncedCount,
-            onClear: syncedCount > 0 ? onClearSynced : null,
-            clearLabel: context.l10n.clear,
-          ),
-          const SizedBox(height: 12),
-          _StorageRow(
-            icon: FontAwesomeIcons.clockRotateLeft,
-            iconColor: Colors.orange,
-            title: context.l10n.pending,
-            subtitle: context.l10n.notYetSynced,
-            count: pendingCount,
-            onClear: pendingCount > 0 ? onClearPending : null,
-            clearLabel: context.l10n.clear,
-          ),
-          const SizedBox(height: 12),
-          _AutoRemoveRow(initialValue: autoRemoveOn, onChanged: onToggleAutoRemove),
-          if (totalCount > 0) ...[
-            const SizedBox(height: 20),
-            OmiButton.destructive(label: context.l10n.clearAll, expand: true, onPressed: onClearAll),
-          ],
-        ],
-      ),
-    );
   }
 }
 
@@ -1167,93 +1287,16 @@ class _AutoRemoveRowState extends State<_AutoRemoveRow> {
   @override
   Widget build(BuildContext context) {
     final days = SharedPreferencesUtil().autoRemoveSyncedCopiesDays;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.lgAll),
-      child: OmiSettingsRow.toggle(
-        leading: const Icon(Icons.auto_delete),
-        title: context.l10n.autoRemoveSyncedCopiesTitle,
-        subtitle: context.l10n.autoRemoveSyncedCopiesDays(days),
-        value: _value,
-        onChanged: (value) {
-          setState(() => _value = value);
-          widget.onChanged(value);
-        },
-      ),
-    );
-  }
-}
-
-class _StorageRow extends StatelessWidget {
-  final FaIconData icon;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final int count;
-  final VoidCallback? onClear;
-  final String clearLabel;
-
-  const _StorageRow({
-    required this.icon,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    required this.count,
-    required this.onClear,
-    required this.clearLabel,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.lgAll),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(color: iconColor.withValues(alpha: 0.15), borderRadius: OmiRadius.mdAll),
-            child: Center(child: FaIcon(icon, size: 16, color: iconColor)),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      title,
-                      style: OmiType.subhead.copyWith(color: OmiColors.textPrimary, fontWeight: FontWeight.w500),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(color: OmiColors.surface3, borderRadius: OmiRadius.smAll),
-                      child: Text('$count', style: OmiType.caption.copyWith(color: OmiColors.textTertiary)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(subtitle, style: OmiType.caption.copyWith(color: OmiColors.textSecondary)),
-              ],
-            ),
-          ),
-          if (onClear != null)
-            GestureDetector(
-              onTap: onClear,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(color: OmiColors.dangerSurface, borderRadius: OmiRadius.pillAll),
-                child: Text(
-                  clearLabel,
-                  style: OmiType.footnote.copyWith(color: OmiColors.danger, fontWeight: FontWeight.w500),
-                ),
-              ),
-            ),
-        ],
-      ),
+    // Drawn inside the uploaded-audio group, which owns the background.
+    return OmiSettingsRow.toggle(
+      leading: const Icon(Icons.auto_delete_outlined),
+      title: context.l10n.autoRemoveSyncedCopiesTitle,
+      subtitle: context.l10n.autoRemoveSyncedCopiesDays(days),
+      value: _value,
+      onChanged: (value) {
+        setState(() => _value = value);
+        widget.onChanged(value);
+      },
     );
   }
 }
@@ -1261,13 +1304,16 @@ class _StorageRow extends StatelessWidget {
 sealed class _DayItem {}
 
 class _DayLabel extends _DayItem {
-  _DayLabel(this.label);
-  final String label;
+  _DayLabel(this.day);
+
+  /// Null for recordings whose clock can't name a day.
+  final DateTime? day;
 }
 
 class _DayRow extends _DayItem {
-  _DayRow(this.block, {required this.isFirst, required this.isLast});
+  _DayRow(this.block, this.start, {required this.isFirst, required this.isLast});
   final RecordingBlock block;
+  final DateTime? start;
   final bool isFirst;
   final bool isLast;
 }

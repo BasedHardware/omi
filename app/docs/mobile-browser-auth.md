@@ -1,5 +1,27 @@
 # Mobile browser authorization
 
+## Account sign-in methods
+
+Settings → Account links an unused provider credential to the active Firebase
+user. Apple and Google use the configured sign-in flow to obtain a credential.
+Browser linking requests provider credentials without minting a Firebase sign-in
+token. It asks Google to show the account chooser explicitly. The user can
+cancel authorization until Firebase receives the link request. The owner fence
+is checked before OAuth and again when the credential returns. An
+established-account collision leaves the active account in place and explains
+which resources belong to each account. Anonymous-source migration uses its
+existing separate proof.
+The [support runbook](../../backend/docs/runbooks/support-operator-cli.md#apple-and-google-sign-ins-on-separate-accounts)
+documents how to recover access to separate accounts.
+
+- [ ] Deploy the authorization endpoint's optional Google account chooser.
+- [ ] On signed iOS and Android builds, verify provider choice, cancellation,
+      separate-account refusal and same-account linking with disposable users.
+- [ ] Verify the plan and a known conversation using the original sign-in in
+      the existing private support case.
+
+## Integration authorization
+
 `launchIntegrationOAuth` owns the browser handoff for Google Calendar/Gmail,
 Todoist, Asana, Google Tasks and ClickUp. It obtains the existing authenticated
 backend OAuth URL and launches it in the system browser. It uses the actual
@@ -128,3 +150,14 @@ Verification checklist:
 - [ ] For #21355 and complete incident resolution, verify real provider
       configuration and Google/Apple sign-in/referral return. The local MCP
       provider is synthetic, not proof of those settings or customer recovery.
+
+## Apple web fallback after a native refusal (iOS)
+
+When iOS refuses the native Apple sheet with `AuthorizationError` 1000, the
+sign-in button opens the same browser flow once. Cancel (1001) never does. The
+browser page reports no dismissal, so both sign-in buttons stay usable while it
+is open and a new tap abandons it. It is the same Apple team, so one Apple ID
+keeps one Firebase account. `Sign In Failure Detail` records
+`apple_web_fallback_started`, then `_succeeded` or `_failed`. An attempt a new
+tap replaced records neither; a closed page left idle records `_failed` and
+shows the usual error after the five-minute callback wait.

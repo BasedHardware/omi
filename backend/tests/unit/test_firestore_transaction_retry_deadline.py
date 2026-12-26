@@ -10,9 +10,13 @@ budget (1,380 s default minus a 120 s safety margin), batch projection's full
 """
 
 import logging
+from unittest.mock import Mock
 
 import pytest
 from google.api_core.exceptions import Aborted, InvalidArgument
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import firestore
+from google.cloud.firestore_v1 import types
 
 import database.firestore_transaction_retry as firestore_transaction_retry
 from database.firestore_transaction_retry import (
@@ -255,6 +259,27 @@ def test_expiry_recovery_within_budget_when_time_allows():
     assert clock.monotonic() - start <= SYNC_HANDLER_RETRY_BUDGET_SECONDS
 
 
+def test_deadline_scope_exited_in_a_different_context_never_raises():
+    # The batch projection follow-up enters its advisory claim (and this scope)
+    # in one run_blocking executor leaf and releases it in a later leaf; each
+    # leaf runs in its own contextvars.copy_context(), exactly like the two
+    # contexts below. The release must not raise "Token was created in a
+    # different Context" — the exit context never observed the set, so the
+    # scope has nothing to undo there.
+    import contextvars
+
+    enter_context = contextvars.copy_context()
+    exit_context = contextvars.copy_context()
+    scope = transaction_retry_deadline_scope(1000.0)
+    enter_context.run(scope.__enter__)
+    assert enter_context[firestore_transaction_retry._retry_deadline] == 1000.0
+    exit_context.run(scope.__exit__, None, None, None)
+    # The exit context stays untouched (it never carried the scoped deadline),
+    # and the caller's own context never saw either leaf's copy.
+    assert firestore_transaction_retry._retry_deadline.get() is None
+    assert firestore_transaction_retry._retry_deadline not in exit_context
+
+
 def test_ambient_deadline_scope_inherits_overrides_and_resets():
     clock = FakeClock()
     scoped = clock.monotonic() + 100.0
@@ -351,3 +376,41 @@ def test_existing_outcome_tokens_are_unchanged(caplog):
     messages = [record.getMessage() for record in caplog.records]
     assert any('outcome=retry delay_ms=' in message for message in messages)
     assert any('outcome=recovered' in message for message in messages)
+
+
+@pytest.mark.parametrize('failure_phase', ['begin', 'read', 'commit'])
+def test_sdk_cleanup_preserves_retryable_error_and_restarts_fresh(failure_phase):
+
+    client = firestore.Client(project='transaction-retry-test', credentials=AnonymousCredentials())
+    rpc = Mock()
+    client._firestore_api_internal = rpc
+    rpc.begin_transaction.side_effect = [
+        aborted() if failure_phase == 'begin' else types.BeginTransactionResponse(transaction=b'first'),
+        types.BeginTransactionResponse(transaction=b'second'),
+    ]
+    rpc.commit.side_effect = [expired(), types.CommitResponse()] if failure_phase == 'commit' else None
+    rpc.commit.return_value = types.CommitResponse()
+    rpc.rollback.side_effect = expired()
+
+    seen = []
+
+    @firestore.transactional
+    def body(transaction):
+        seen.append(transaction.id)
+        if failure_phase == 'read' and transaction.id == b'first':
+            raise aborted()
+        return transaction.id
+
+    assert (
+        run_with_transaction_contention_retry(
+            lambda: client.transaction(max_attempts=1),
+            body,
+            operation_name='sdk_cleanup_test',
+            max_attempts=2,
+            sleep=lambda _: None,
+        )
+        == b'second'
+    )
+    assert seen == ([b'second'] if failure_phase == 'begin' else [b'first', b'second'])
+    assert rpc.begin_transaction.call_count == 2
+    assert rpc.rollback.call_count == (0 if failure_phase == 'begin' else 1)

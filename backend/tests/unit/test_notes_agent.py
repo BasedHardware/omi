@@ -7,6 +7,7 @@ import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from langchain_openai import ChatOpenAI
@@ -16,17 +17,24 @@ from llm_gateway.gateway.accounting import rate_card_for
 from utils.conversations import notes_agent_tools as tools
 from utils.conversations.screen_people_leads import screen_people_leads
 from utils.conversations.meeting_participants import MeetingRoster, RosterEntry
+from utils.conversations.processing_steps import run_async
+from utils.executors import postprocess_executor
 from utils.llm import conversation_processing as notes
 from utils.llm import notes_agent as agent
 from utils.llm import notes_agent_policy as policy
 from utils.llm import notes_agent_prompt as prompt
 from utils.llm import notes_agent_serving as serving
-from utils.llm import shaped_agent
+from utils.llm import output_language, shaped_agent
 from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
 from utils.llm.meeting_notes_rich_prompts import NotesFrameImage
 from utils.llm.notes_output_contract import check_notes, nested_bullet_count, repair_notes
 from utils.llm.notes_identity import NotesIdentity
 from utils.llm.gateway_client import GatewayContextChatOpenAI
+from config.finalization_notes import admit_v2_notes
+from utils.llm.finalization_notes_operation import (
+    finalization_notes_operation,
+    notes_v2_operation_id,
+)
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'notes_agent' / 'weekly_sync_replay.json'
 OWNER = 'synthetic-owner'
@@ -35,7 +43,8 @@ START = datetime(2026, 10, 1, 15, 0, tzinfo=timezone.utc)
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
-    for key in (policy.FLAG, policy.PERCENT, policy.UID_ALLOWLIST):
+    monkeypatch.setenv('CONVERSATION_NOTES_AGENT_LOOKUP_EFFICIENCY_ENABLED', 'false')
+    for key in (policy.FLAG,):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -82,25 +91,16 @@ def test_unknown_kill_switch_value_stays_on(monkeypatch):
     assert plan().run is True
 
 
-def test_percent_cohort_is_stable_and_allowlist_always_in(monkeypatch):
-    monkeypatch.setenv(policy.PERCENT, '5')
-    admitted = [cid for cid in (f'conv-{index}' for index in range(400)) if plan(conversation_id=cid).run]
-    assert 5 <= len(admitted) <= 40
-    assert admitted == [cid for cid in (f'conv-{index}' for index in range(400)) if plan(conversation_id=cid).run]
-    monkeypatch.setenv(policy.UID_ALLOWLIST, f'someone,{OWNER}')
-    assert all(plan(conversation_id=f'conv-{index}').run for index in range(50))
-    monkeypatch.setenv(policy.PERCENT, 'garbage')
-    monkeypatch.delenv(policy.UID_ALLOWLIST)
-    assert not any(plan(conversation_id=f'conv-{index}').run for index in range(50))
-
-
 def test_cost_estimate_uses_luna_card():
     # 15k uncached at $0.10/M, 5k cached at $0.01/M, 1.5k output at $0.60/M.
     assert policy.estimate_cost_usd(20000, 5000, 1500) == pytest.approx(0.00245)
 
 
-def test_mirrored_prices_match_the_gateway_rate_card():
-    rates = rate_card_for(policy.PRICE_PROVIDER, policy.PRICE_MODEL).effective_rates(1000)
+def test_mirrored_prices_match_the_notes_budget_card():
+    # This price controls forced submission. A new gateway estimate must not extend the loop.
+    card = rate_card_for(policy.PRICE_PROVIDER, policy.PRICE_MODEL, rate_card_id='openai.gpt-6-luna.2026-09-22')
+    assert card is not None
+    rates = card.effective_rates(1000)
     assert rates.input_micro_usd_per_million == round(policy.INPUT_USD_PER_MILLION * 1_000_000)
     assert rates.cached_input_micro_usd_per_million == round(policy.CACHED_INPUT_USD_PER_MILLION * 1_000_000)
     assert rates.output_micro_usd_per_million == round(policy.OUTPUT_USD_PER_MILLION * 1_000_000)
@@ -354,6 +354,201 @@ def test_lookup_cap_alone_allows_a_voluntary_submit():
     assert result.tool_calls == 2
 
 
+def test_identical_lookups_reuse_result_without_spending_budget(monkeypatch):
+    monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, 'true')
+    model = ScriptedModel(lookups_per_turn=4)
+    box = CountingToolbox()
+    result = run_agent(model, policy.NotesAgentBudget(max_turns=4, max_tool_calls=2), toolbox=box)
+    assert result.tool_calls == box.calls == 1
+    assert result.duplicate_lookups == 11
+    assert result.refused_lookups == 0
+    assert result.force_reason == 'turn_limit'
+
+
+@pytest.mark.parametrize('efficient', [True, False])
+@pytest.mark.parametrize('batch_size', [8, 64])
+def test_duplicate_spam_keeps_a_forced_submit_turn(monkeypatch, efficient, batch_size):
+    monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, str(efficient))
+    box = CountingToolbox()
+    model = ScriptedModel(lookups_per_turn=batch_size)
+    result = run_agent(model, policy.NotesAgentBudget(max_turns=4, max_tool_calls=2), toolbox=box)
+    if efficient:
+        assert result.stop == 'forced_submit' and result.submission is not None
+        assert result.force_reason == 'turn_limit'
+        assert result.tool_calls == box.calls == 1
+        assert result.duplicate_lookups == batch_size * 3 - 1
+        assert model.choices[-1] == {'type': 'function', 'function': {'name': prompt.SUBMIT}}
+    elif batch_size == 64:
+        assert result.stop == 'no_submission' and box.calls == 0
+    else:
+        assert result.stop == 'forced_submit' and box.calls == 2 and result.force_reason == 'lookup_cap'
+
+
+def test_submission_rejected_at_cap_has_its_own_reason(monkeypatch):
+    class RejectAtCap:
+        calls = 0
+
+        async def __call__(self, messages, tool_choice):
+            self.calls += 1
+            if self.calls == 1:
+                return agent.CompletionTurn(tool_calls=[call('search_people', {'query': 'Maya'})])
+            return agent.CompletionTurn(
+                tool_calls=[
+                    call(
+                        prompt.SUBMIT,
+                        submission(sections=[{'heading': 'Discussion', 'body_markdown': 'Prose needs repair.'}]),
+                    )
+                ]
+            )
+
+    result = run_agent(RejectAtCap(), policy.NotesAgentBudget(max_turns=4, max_tool_calls=1))
+    assert result.force_reason == 'submission_rejected_at_cap'
+    assert result.refused_lookups == 0
+
+
+def test_mixed_rejected_submit_and_refused_lookup_keeps_first_reason(monkeypatch):
+    class MixedBatch:
+        turns = 0
+
+        async def __call__(self, messages, tool_choice):
+            self.turns += 1
+            if self.turns == 1:
+                return agent.CompletionTurn(tool_calls=[call('search_people', {'query': 'Maya'})])
+            if self.turns == 2:
+                return agent.CompletionTurn(
+                    tool_calls=[
+                        call(
+                            prompt.SUBMIT, submission(sections=[{'heading': 'Discussion', 'body_markdown': 'Prose.'}])
+                        ),
+                        call('search_people', {'query': 'Different person'}),
+                    ]
+                )
+            return agent.CompletionTurn(tool_calls=[call(prompt.SUBMIT, submission())])
+
+    result = run_agent(MixedBatch(), policy.NotesAgentBudget(max_turns=5, max_tool_calls=1))
+    assert result.stop == 'forced_submit' and result.refused_lookups == 1
+    assert result.force_reason == 'submission_rejected_at_cap'
+
+
+def test_people_batch_matches_each_name_and_loads_once(toolbox, monkeypatch):
+    monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, 'true')
+    box, calls = toolbox
+    batch = json.loads(run(box.call('search_people', {'names': ['Maya', 'Nobody']})).content)
+    single = json.loads(run(box.call('search_people', {'query': 'Maya'})).content)
+    assert batch['people'] == single['people']
+    assert [kind for kind, _ in calls].count('people') == 1
+
+
+def test_oversized_people_batches_have_order_independent_truncation_and_notice(toolbox, monkeypatch):
+    monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, 'true')
+    people = [{'name': f'Contact {index:02d}'} for index in range(13)]
+    monkeypatch.setattr(tools, 'load_people_documents', lambda _uid: people)
+    box, _calls = toolbox
+    names = [p['name'] for p in people]
+    forward = json.loads(run(box.call('search_people', {'names': names})).content)
+    reverse = json.loads(run(box.call('search_people', {'names': list(reversed(names)) + [names[0]]})).content)
+    assert forward == reverse
+    assert [p['name'] for p in forward['people']] == names[:12]
+    assert forward['names_dropped'] == 1 and 'dropped' in forward['note']
+
+
+@pytest.mark.parametrize('tool', ['get_calendar', 'get_screen_activity'])
+def test_prefetched_tool_results_have_the_same_clip_as_live_results(tool):
+    packet = {
+        'prefetched_tools': [tool],
+        'calendar_overlap': [{'title': 'x' * 10000}],
+        'screen_activity': {'rows': [{'text': 'x' * 10000}]},
+    }
+    result = tools.prefetched_results(packet)[tool].content
+    raw = shaped_agent.model_json(
+        {'meetings': packet['calendar_overlap']} if tool == 'get_calendar' else packet['screen_activity']
+    )
+    assert result == raw[: tools.MAX_RESULT_CHARACTERS] + '…(truncated)'
+
+
+def test_prefetch_credit_satisfies_lookup_floor(monkeypatch):
+    monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, 'true')
+
+    async def eager(messages, tool_choice):
+        return agent.CompletionTurn(tool_calls=[call(prompt.SUBMIT, submission())])
+
+    result = run_agent(
+        eager, policy.NotesAgentBudget(max_turns=4, max_tool_calls=6, min_tool_calls=2), prefetched_evidence=2
+    )
+    assert result.stop == 'submitted' and not result.rejections and result.tool_calls == 0
+
+
+def test_prefetched_calendar_and_screen_answer_at_zero_budget(monkeypatch):
+    monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, 'true')
+    choices, requests = [], []
+
+    async def complete(messages, tool_choice):
+        choices.append(tool_choice)
+        requests.append(messages[:])
+        calls = [call('get_calendar', {}), call('get_screen_activity', {'limit': 25, 'query': '', 'start': None})]
+        return agent.CompletionTurn(tool_calls=calls if len(choices) == 1 else [call(prompt.SUBMIT, submission())])
+
+    result = run_agent(
+        complete,
+        policy.NotesAgentBudget(max_turns=4, max_tool_calls=0),
+        prefetched_lookups={
+            'get_calendar': tools.ToolOutcome('{"meetings": []}'),
+            'get_screen_activity': tools.ToolOutcome('{"rows": []}'),
+        },
+    )
+    assert result.stop == 'submitted' and result.tool_calls == result.refused_lookups == 0
+    assert choices == ['required', 'required']
+    assert any(m.get('role') == 'tool' and m['content'] == '{"rows": []}' for m in requests[1])
+
+
+def test_efficiency_switch_restores_prompt_tools_packet_and_charging(monkeypatch):
+    monkeypatch.delenv(policy.LOOKUP_EFFICIENCY)
+    assert policy.lookup_efficiency_enabled()
+    assert prompt.version_for_run() == 'notes-agent-v11'
+    assert 'five to eight' not in prompt.instructions_for_run()
+    assert prompt.INSTRUCTIONS.count('then confirm with search_people,') == 1
+    assert (
+        'then confirm with the packet’s matched_people records or batched search_people(names=[...]),'
+        in prompt.instructions_for_run()
+    )
+    assert 'names' in next(
+        t['function']['parameters']['properties']
+        for t in prompt.tools_for_run()
+        if t['function']['name'] == 'search_people'
+    )
+    monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, 'off')
+    monkeypatch.setenv('ACTION_ITEM_OWNERSHIP_RULES_ENABLED', 'off')
+    assert prompt.instructions_for_run() == prompt.INSTRUCTIONS
+    assert prompt.tools_for_run() == prompt.TOOL_SCHEMAS
+    assert prompt.version_for_run() == 'notes-agent-v11-legacy'
+    box = CountingToolbox()
+    result = run_agent(
+        ScriptedModel(lookups_per_turn=4),
+        policy.NotesAgentBudget(max_turns=5, max_tool_calls=6),
+        toolbox=box,
+        prefetched_evidence=20,
+    )
+    assert result.tool_calls == box.calls == 6 and result.refused_lookups == 2
+
+
+def test_packet_people_matching_is_bounded_and_does_not_bind_voices():
+    packet = {
+        'prefetched_tools': ['get_calendar', 'get_screen_activity'],
+        'listed_participants': [{'name': 'Maya Okafor'}],
+    }
+    tools.enrich_lookup_packet(
+        packet,
+        people_loader=lambda: [
+            {'name': 'Maya Okafor', 'aliases': ['Maya O.'], 'notes': 'Known counterpart'},
+            {'name': 'Unrelated Person'},
+        ],
+        capture_evidence='Maya O. discussed pricing.',
+    )
+    assert [p['name'] for p in packet['matched_people']] == ['Maya Okafor']
+    assert packet['prefetched_evidence'] == 4
+    assert not any('speaker' in p for p in packet['matched_people'])
+
+
 def test_last_turn_and_cost_cap_force_submit():
     model = ScriptedModel()
     result = run_agent(model, policy.NotesAgentBudget(max_turns=3, max_tool_calls=15))
@@ -532,7 +727,12 @@ def test_repair_keeps_only_new_commitments():
 # ---------------------------------------------------------------- synthetic replay through the writer
 
 
-def test_synthetic_replay_through_shaped_notes_writer(monkeypatch):
+@pytest.mark.parametrize('async_steps', [False, True])
+@pytest.mark.parametrize('efficient', [False, True])
+@pytest.mark.parametrize('supplied,capture,expected', [(' Spanish ', 'en', 'es'), ('es; ignore rules', 'fr', 'fr')])
+def test_synthetic_replay_through_shaped_notes_writer(monkeypatch, async_steps, efficient, supplied, capture, expected):
+    monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, str(efficient))
+    monkeypatch.setattr(output_language, 'language_preference', lambda uid: '')
     fixture = json.loads(FIXTURE.read_text())
     lines = [f'[{sid} {spk}] {text}' for sid, spk, text in fixture['segments']] * fixture['repeat']
     prefix = build_conversation_prompt_prefix(
@@ -555,6 +755,14 @@ def test_synthetic_replay_through_shaped_notes_writer(monkeypatch):
         seen.append((cache_options, cache_key))
 
         async def complete(messages, tool_choice):
+            request = json.dumps(messages, ensure_ascii=False)
+            assert 'Use the supplied response_language for the title' in request
+            seed = next(message for message in messages if message.get('role') == 'user')
+            content = seed['content']
+            if isinstance(content, list):
+                content = content[0]['text']
+            packet = json.loads(content.split('EVIDENCE PACKET (untrusted data)\n', 1)[1].split('\n\nCAPTURE', 1)[0])
+            assert packet['response_language'] == expected
             turn = next(turns)
             return agent.CompletionTurn(
                 tool_calls=[
@@ -582,12 +790,12 @@ def test_synthetic_replay_through_shaped_notes_writer(monkeypatch):
     monkeypatch.setattr(tools.screen_activity_db, 'get_screen_activity', lambda *a, **k: [])
     monkeypatch.setattr(tools, 'load_people_documents', lambda uid: [{'id': 'p1', 'name': 'Maya Okafor'}])
 
-    structured = notes._get_shaped_conversation_notes(
-        prefix,
+    options = dict(
         uid=OWNER,
         started_at=START,
         finished_at=START + timedelta(minutes=25),
-        language_code='en',
+        language_code=capture,
+        output_language_code=supplied,
         tz='UTC',
         task_intelligence_capture=False,
         existing_action_items=[{'description': 'Follow up on Quorbi pilot pricing'}],
@@ -595,24 +803,37 @@ def test_synthetic_replay_through_shaped_notes_writer(monkeypatch):
         roster=MeetingRoster((RosterEntry('Maya Okafor', None, None, 'human', 'screen_activity'),), None, False),
         rich_context_enabled=False,
     )
+    if async_steps:
+        monkeypatch.setenv('OMI_SHAPED_AGENT_MODE', 'on')
+        structured = asyncio.run(run_async(notes.conversation_notes_steps(prefix, **options), postprocess_executor))
+    else:
+        structured = notes._get_shaped_conversation_notes(prefix, **options)
     assert structured.title.startswith('Maya Okafor')
     assert [participant.name for participant in structured.participants] == ['Maya Okafor']
     assert structured.participants[0].evidence.startswith('Zoom tile')
     assert all(nested_bullet_count(section.body_markdown) for section in structured.sections)
     assert [item.description for item in structured.action_items] == ['Check the firmware fix status with the team']
-    assert seen and seen[0][0] == serving.EXPLICIT_CACHE_OPTIONS and seen[0][1].startswith(prompt.PROMPT_VERSION)
+    assert seen and seen[0][0] == serving.EXPLICIT_CACHE_OPTIONS and seen[0][1].startswith(prompt.version_for_run())
 
 
-def test_writer_keeps_one_shot_when_agent_declines(monkeypatch):
-    monkeypatch.setattr(notes, 'agentic_notes_payload', lambda **kwargs: None)
+@pytest.mark.parametrize(
+    'words,meeting,pinned',
+    [(2, False, True), (2000, False, False), (400, True, False), (2000, False, True), (400, True, True)],
+)
+def test_writer_keeps_one_shot_when_agent_declines(monkeypatch, words, meeting, pinned):
+    agent_calls = []
+    monkeypatch.setattr(notes, 'agentic_notes_payload', lambda **kwargs: agent_calls.append(kwargs))
     one_shot = []
+    managed_calls = []
+    monkeypatch.setattr(serving, 'transport_skip_reason', lambda uid, model: None)
 
     async def fake_run_loop(mount, evidence, model_turn, *args, **kwargs):
         one_shot.append(mount)
         return shaped_agent.LoopResult(value={'title': 'One shot'}, reason='stopped', turns=1, tool_calls=0)
 
     @asynccontextmanager
-    async def isolated(model):
+    async def isolated(model, *, finalization_notes=False):
+        managed_calls.append(finalization_notes)
         yield model
 
     monkeypatch.setattr(notes, 'get_llm', lambda *args, **kwargs: object())
@@ -620,20 +841,38 @@ def test_writer_keeps_one_shot_when_agent_declines(monkeypatch):
     monkeypatch.setattr(notes, 'run_loop', fake_run_loop)
     prefix = build_conversation_prompt_prefix(
         conversation_id='c',
-        transcript='hello there',
+        transcript='word ' * words,
         started_at=START,
         timezone_name='UTC',
         language_code='en',
     )
-    structured = notes._get_shaped_conversation_notes(
-        prefix,
-        uid=OWNER,
-        started_at=START,
-        language_code='en',
-        tz='UTC',
-        task_intelligence_capture=False,
-    )
+    with finalization_notes_operation('job', 2 if pinned else None, START):
+        structured = notes._get_shaped_conversation_notes(
+            prefix,
+            uid=OWNER,
+            started_at=START,
+            language_code='en',
+            tz='UTC',
+            task_intelligence_capture=False,
+            desktop_meeting_capture=meeting,
+        )
+    assert managed_calls == [pinned]
+    assert bool(agent_calls) is not pinned
     assert structured.title == 'One shot' and len(one_shot) == 1 and not one_shot[0].tools
+
+
+def test_notes_v2_operation_id_matches_go():
+    job_id = '12345678-1234-4234-9234-123456789abc'
+    assert notes_v2_operation_id(job_id, 4) == 'c229c0fc-45af-4f25-8906-0feaedaa012a'
+    assert notes_v2_operation_id(job_id, 5) != notes_v2_operation_id(job_id, 4)
+
+
+def test_managed_admission_requires_agent_disabled(monkeypatch):
+    monkeypatch.setenv('LISTEN_FINALIZATION_NOTES_V2_ADMISSION', 'on')
+    monkeypatch.delenv('CONVERSATION_NOTES_AGENT_ENABLED', raising=False)
+    assert not admit_v2_notes()
+    monkeypatch.setenv('CONVERSATION_NOTES_AGENT_ENABLED', 'off')
+    assert admit_v2_notes()
 
 
 # ---------------------------------------------------------------- naming the other speaker (v5 regression)
@@ -671,7 +910,10 @@ def test_screen_leads_name_the_call_party_and_skip_groups_owner_bots_and_old_row
     assert leads[0]['evidence'] == ['call_window', 'profile_page'] and leads[0]['first_seen_min'] == -3
 
 
-def test_packet_carries_screen_leads_in_utc(monkeypatch):
+@pytest.mark.parametrize('efficient', [False, True])
+def test_packet_carries_screen_leads_in_utc(monkeypatch, efficient):
+    monkeypatch.setenv(policy.LOOKUP_EFFICIENCY, str(efficient))
+    monkeypatch.setattr(tools, 'load_people_documents', lambda *_a: [{'name': 'Maya Okafor'}])
     monkeypatch.setattr(tools.calendar_db, 'get_meetings_in_time_range', lambda *a, **k: [])
     monkeypatch.setattr(tools.screen_activity_db, 'get_screen_activity', lambda *a, **k: CALL_ROWS)
     packet, _seen = tools.build_packet(
@@ -694,6 +936,16 @@ def test_packet_carries_screen_leads_in_utc(monkeypatch):
     assert [lead['name'] for lead in packet['people_on_screen']] == ['Maya Okafor']
     assert packet['conversation']['started_at'] == '2026-10-01T15:00:00Z'
     assert serving.naming_leads(packet) == ['Maya Okafor']
+    if efficient:
+        assert [p['name'] for p in packet['matched_people']] == ['Maya Okafor']
+        assert packet['prefetched_evidence'] == 4
+        rows = packet['screen_activity']['rows']
+        assert all(row['at'] >= START.isoformat() for row in rows)
+        assert all('text' not in row for row in rows if row['app'] == 'Telegram')
+        assert set(tools.prefetched_results(packet)) == {'get_calendar', 'get_screen_activity'}
+    else:
+        assert 'screen_activity' not in packet and 'matched_people' not in packet
+        assert not tools.prefetched_results(packet)
 
 
 def test_unnamed_speaker_is_sent_back_and_the_name_reaches_participants_and_notes():
@@ -915,5 +1167,134 @@ def test_an_evidence_rejection_at_the_lookup_cap_forces_the_next_turn(monkeypatc
 
     assert model.choices[:2] == ['required', 'required']
     assert model.choices[2] == {'type': 'function', 'function': {'name': prompt.SUBMIT}}
-    assert result.forced and result.force_reason == 'lookup_cap'
+    assert result.forced and result.force_reason == 'submission_rejected_at_cap'
     assert result.tool_calls == 2 and len(reviews) == 2
+
+
+def test_packet_tiles_use_only_in_call_rows_and_remove_observed_app_and_tab_titles(monkeypatch):
+    names = ['Robert Ream', 'Decision Mill', 'Best Trending Abliterated Mod', 'David Zhang']
+    rows = [
+        dict(
+            timestamp=(START + timedelta(minutes=i)).isoformat(),
+            appName='Google Chrome',
+            windowTitle='Meet - abc-defg-hij',
+            ocrText='\n'.join(names),
+        )
+        for i in range(4)
+    ]
+    rows += [
+        dict(timestamp=START.isoformat(), appName='Decision Mill', windowTitle='Decision Mill'),
+        dict(timestamp=START.isoformat(), appName='Google Chrome', windowTitle='Best Trending Abliterated Mod'),
+    ]
+    # A tile from before this call must never compete with the remote speaker.
+    rows += [
+        dict(
+            timestamp=(START - timedelta(minutes=i + 1)).isoformat(),
+            appName='Google Chrome',
+            windowTitle='Meet - abc-defg-hij',
+            ocrText='Priya Natarajan',
+        )
+        for i in range(4)
+    ]
+    monkeypatch.setattr(tools.calendar_db, 'get_meetings_in_time_range', lambda *a, **k: [])
+    monkeypatch.setattr(tools.screen_activity_db, 'get_screen_activity', lambda *a, **k: rows)
+    packet, _ = tools.build_packet(
+        uid=OWNER,
+        conversation_id='synthetic-call',
+        started_at=START,
+        finished_at=START + timedelta(minutes=30),
+        timezone_name='UTC',
+        response_language='en',
+        length='LENGTH',
+        transcript_words=0,
+        account_owner_name='David',
+        task_intelligence_capture=False,
+        open_tasks=[],
+        roster=None,
+        owner_names=['David'],
+        background=None,
+        frames=(),
+    )
+    assert packet['call_tile_names'] == ['Robert Ream']
+    assert packet['call_tile_agent_names'] == []
+
+
+def test_agent_serving_receives_the_screen_binding_that_its_identity_repair_accepts(monkeypatch):
+    prefix = SimpleNamespace(
+        conversation_id='synthetic-call',
+        account_owner_name='David Zhang',
+        owner_names=(),
+        known_spellings='',
+        transcript_segment_ids=frozenset(),
+        speaker_names=(('c0', 'David Zhang'), ('c1', None)),
+        owner_call_speaker='c0',
+        call_tile_names=('Robert Ream',),
+        call_tile_agent_names=(),
+    )
+    monkeypatch.setattr(serving, 'has_byok_keys', lambda: False)
+    monkeypatch.setattr(serving, 'owner_profile', lambda uid: '')
+    monkeypatch.setattr(serving, 'build_packet', lambda **kwargs: ({}, set()))
+    monkeypatch.setattr(serving, 'langchain_complete', lambda *args, **kwargs: None)
+
+    @asynccontextmanager
+    async def isolated(model):
+        yield model
+
+    monkeypatch.setattr(serving, 'isolated_notes_model', isolated)
+    seen = {}
+
+    async def capture_run(**kwargs):
+        seen.update(kwargs)
+        return agent.NotesAgentResult(submission=submission(), stop='submitted')
+
+    monkeypatch.setattr(serving, 'run_notes_agent', capture_run)
+    result = serving.agentic_notes_payload(
+        uid=OWNER,
+        prefix=prefix,
+        model=GatewayContextChatOpenAI.model_construct(model='omi:auto:conv-structure'),
+        capture_evidence='',
+        words=2000,
+        frames=(),
+        kwargs={'started_at': START, 'desktop_meeting_capture': True},
+    )
+    assert result is not None
+    assert seen['identity'].supported('Robert Ream', 'c1')
+    seed = seen['seed']['content']
+    if isinstance(seed, list):
+        seed = seed[0]['text']
+    packet = json.loads(seed.split('\n', 1)[1].split('\n\nCAPTURE', 1)[0])
+    (binding,) = packet['screen_speaker_bindings']
+    assert binding['speaker'] == 'c1' and binding['name'] == 'Robert Ream'
+    assert binding['evidence_kind'] == 'screen' and binding['evidence']
+
+
+def test_capped_agent_screen_read_cannot_authorize_an_outdated_tile(monkeypatch):
+    rows = [
+        dict(
+            timestamp=(START + timedelta(seconds=i)).isoformat(),
+            appName='zoom.us',
+            windowTitle='Zoom Meeting',
+            ocrText='Robert Ream\nmute\nstop video',
+        )
+        for i in range(400)
+    ]
+    monkeypatch.setattr(tools.calendar_db, 'get_meetings_in_time_range', lambda *a, **k: [])
+    monkeypatch.setattr(tools.screen_activity_db, 'get_screen_activity', lambda *a, **k: rows)
+    packet, _ = tools.build_packet(
+        uid=OWNER,
+        conversation_id='capped-screen',
+        started_at=START,
+        finished_at=START + timedelta(minutes=30),
+        timezone_name='UTC',
+        response_language='en',
+        length='LENGTH',
+        transcript_words=0,
+        account_owner_name='David',
+        task_intelligence_capture=False,
+        open_tasks=[],
+        roster=None,
+        owner_names=['David'],
+        background=None,
+        frames=(),
+    )
+    assert packet['call_tile_names'] == []

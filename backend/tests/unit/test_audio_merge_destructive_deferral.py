@@ -49,7 +49,7 @@ def _common_patches(stack_build, mock_enqueue, mock_unavailable, mock_unavailabl
         patch.object(routers_sync.conversations_db, 'get_conversation', return_value=_conversation()),
         patch.object(routers_sync, 'get_playback_artifact_signed_url', return_value=None),
         patch.object(routers_sync, 'get_conversation_playback_signed_url', return_value=None),
-        patch.object(routers_sync, 'compute_audio_files_fingerprint', return_value='fp-1'),
+        patch.object(routers_sync.sync_playback, 'conversation_merge_fingerprint', return_value='fp-1'),
         patch.object(routers_sync.playback_build, 'get_conversation_playback_manifest', return_value=None),
         patch.object(routers_sync, 'enqueue_audio_merge_job_deferred', mock_enqueue),
         patch.object(routers_sync, 'mark_playback_unavailable', mock_unavailable),
@@ -195,3 +195,10 @@ def test_deferred_task_name_and_schedule(monkeypatch):
 
     assert calls[0][0][2] == 'amc-conv-1-fp-1-dd2' and calls[0][1]['schedule_at'] == 1240
     assert calls[1][0][2] == 'am-conv-1-f1-dd1' and calls[1][1]['schedule_at'] == 1060
+
+    cloud_tasks.enqueue_audio_merge_job_deferred({**V2, 'piece_readiness_deferrals': 1}, 60)
+    cloud_tasks.enqueue_audio_merge_job_deferred(
+        {**V2, 'piece_readiness_deferrals': 1, 'destructive_deferrals': 2}, 240
+    )
+    assert calls[2][0][2] == 'amc-conv-1-fp-1-pr1' and calls[2][1]['schedule_at'] == 1060
+    assert calls[3][0][2] == 'amc-conv-1-fp-1-dd2-pr1' and calls[3][1]['schedule_at'] == 1240

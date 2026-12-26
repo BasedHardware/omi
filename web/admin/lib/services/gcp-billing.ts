@@ -14,8 +14,10 @@ import { BigQuery } from "@google-cloud/bigquery";
 // Credentials: GCP_BILLING_SA_JSON (service-account JSON string) or ambient
 // ADC. The Firebase admin SA is NOT assumed to have BigQuery access.
 
-const DEFAULT_BILLING_TABLE =
-  "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287_9348DC_02D256";
+// The billing-export table is deployment configuration (GCP_BILLING_TABLE,
+// set from the prod GitHub environment variable of the same name in
+// .github/workflows/gcp_admin.yml). Without it the GCP spend series is
+// unavailable rather than read from a hard-coded table.
 
 // Services whose spend is LLM inference (split by the LLM usage mix rather
 // than the general activity mix downstream).
@@ -32,6 +34,10 @@ export interface GcpDailyCost {
    * Already inside netUsd/llmNetUsd; carried separately so the variable-margin
    * tile can exclude it (David 2026-10-23) without a second billing read. */
   vertexReservedUsd?: number;
+  /** Net USD on the development project (`DEV_PROJECT_ID`) for the day, all
+   * services. Excluded from the variable margin (David 2026-11-02); the
+   * all-in stack keeps counting it and names it on its own line. */
+  devNetUsd?: number;
 }
 
 export interface GcpServiceCost {
@@ -46,6 +52,12 @@ export interface GcpBillingSnapshot {
   windowStart: string;
   windowEnd: string; // inclusive; always D-2 or older
 }
+
+/** The development GCP project. Its spend is not production cost: the variable
+ * margin excludes it and shows it on its own line. Override with
+ * OMI_TV_DEV_PROJECT_ID; the default is the dev project in infrastructure/opentofu. */
+export const DEV_PROJECT_ID =
+  process.env.OMI_TV_DEV_PROJECT_ID || "based-hardware-dev";
 
 let client: BigQuery | null = null;
 
@@ -66,14 +78,14 @@ export function getGcpBillingClient(): BigQuery | null {
       client = new BigQuery(); // ADC (local dev / explicitly-granted runtime SA)
     }
     return client;
-  } catch (err) {
-    console.error("GCP billing client init failed:", err);
+  } catch {
+    console.error("GCP billing client init failed");
     return null;
   }
 }
 
 export function billingTable(): string {
-  return process.env.GCP_BILLING_TABLE || DEFAULT_BILLING_TABLE;
+  return (process.env.GCP_BILLING_TABLE || "").trim();
 }
 
 // Exported for tests.
@@ -84,6 +96,11 @@ export function isLlmService(service: string): boolean {
 export async function fetchGcpBilling(
   days: number
 ): Promise<GcpBillingSnapshot | null> {
+  const table = billingTable();
+  if (!table) {
+    console.error("GCP billing unavailable: GCP_BILLING_TABLE is not set");
+    return null;
+  }
   const bq = getGcpBillingClient();
   if (!bq) return null;
 
@@ -98,8 +115,10 @@ export async function fetchGcpBilling(
       ROUND(SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)), 2) AS net_usd,
       ROUND(SUM(cost), 2) AS gross_usd,
       ROUND(SUM(IF(sku.description LIKE 'Vertex AI: Provisioned Throughput%',
-                  cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0), 0)), 2) AS reserved_usd
-    FROM \`${billingTable()}\`
+                  cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0), 0)), 2) AS reserved_usd,
+      ROUND(SUM(IF(project.id = @devProject,
+                  cost + IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0), 0)), 2) AS dev_net_usd
+    FROM \`${table}\`
     WHERE _PARTITIONTIME >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @scanDays DAY)
       AND usage_start_time >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAY), INTERVAL @windowDays DAY)
       AND usage_start_time < TIMESTAMP_SUB(TIMESTAMP_TRUNC(CURRENT_TIMESTAMP(), DAY), INTERVAL 1 DAY)
@@ -108,7 +127,11 @@ export async function fetchGcpBilling(
   try {
     const [rows] = await bq.query({
       query,
-      params: { scanDays: days + 7, windowDays: days + 1 },
+      params: {
+        scanDays: days + 7,
+        windowDays: days + 1,
+        devProject: DEV_PROJECT_ID,
+      },
       location: "US",
     });
 
@@ -120,6 +143,7 @@ export async function fetchGcpBilling(
       net_usd: number;
       gross_usd: number;
       reserved_usd: number | null;
+      dev_net_usd: number | null;
     }[]) {
       const entry = dailyMap.get(row.day) ?? {
         date: row.day,
@@ -127,6 +151,7 @@ export async function fetchGcpBilling(
         grossUsd: 0,
         llmNetUsd: 0,
         vertexReservedUsd: 0,
+        devNetUsd: 0,
       };
       entry.netUsd += row.net_usd;
       entry.services = entry.services ?? {};
@@ -135,6 +160,7 @@ export async function fetchGcpBilling(
       entry.grossUsd += row.gross_usd;
       entry.vertexReservedUsd =
         (entry.vertexReservedUsd ?? 0) + (row.reserved_usd ?? 0);
+      entry.devNetUsd = (entry.devNetUsd ?? 0) + (row.dev_net_usd ?? 0);
       const llm = isLlmService(row.service);
       if (llm) entry.llmNetUsd += row.net_usd;
       dailyMap.set(row.day, entry);
@@ -157,6 +183,7 @@ export async function fetchGcpBilling(
       d.grossUsd = round(d.grossUsd);
       d.llmNetUsd = round(d.llmNetUsd);
       d.vertexReservedUsd = round(d.vertexReservedUsd ?? 0);
+      d.devNetUsd = round(d.devNetUsd ?? 0);
     }
     const services = Array.from(serviceMap.values())
       .map((s) => ({ ...s, netUsd: round(s.netUsd) }))

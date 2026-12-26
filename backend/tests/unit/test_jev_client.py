@@ -114,6 +114,61 @@ def test_a_timeout_is_retried_once_then_answers(gateway):
     assert [entry['outcome'] for entry in recorded] == ['success']
 
 
+def test_pilot_headers_survive_jev_retry_and_replay_but_not_ordinary_traffic(gateway):
+    from config.selfheal_pilot import PILOT_CONVERSATION_HEADER, PILOT_ID, PILOT_ID_HEADER
+    from utils.selfheal_pilot_accounting import cost_row_scope
+
+    requests, script, _ = gateway
+    script.extend(
+        [
+            _raise(httpx.ReadTimeout('retry')),
+            _respond(200, _ok_body()),
+            _respond(200, _ok_body()),
+            _respond(200, _ok_body()),
+        ]
+    )
+
+    # The first request retries after timeout; the second scope models replay of
+    # the same finalization row after worker redelivery.
+    with cost_row_scope(PILOT_ID, 'user-123', 'conversation-123'):
+        assert ask_jev('state', QUESTIONS, lane='conversation_relevance') is not None
+    with cost_row_scope(PILOT_ID, 'user-123', 'conversation-123'):
+        assert ask_jev('state', QUESTIONS, lane='conversation_relevance') is not None
+    assert ask_jev('state', QUESTIONS, lane='conversation_relevance') is not None
+
+    assert len(requests) == 4
+    for request in requests[:3]:
+        assert request.headers[PILOT_ID_HEADER.lower()] == PILOT_ID
+        assert request.headers[PILOT_CONVERSATION_HEADER.lower()] == 'conversation-123'
+        assert request.headers['x-omi-user-uid'] == 'user-123'
+    for header in (PILOT_ID_HEADER.lower(), PILOT_CONVERSATION_HEADER.lower()):
+        assert header not in requests[-1].headers
+    assert 'x-omi-user-uid' not in requests[-1].headers
+
+
+def test_direct_dispatch_attempts_are_measured_in_conversation_scope(gateway, monkeypatch):
+    from utils.sync import repeat_work_metrics as metrics
+
+    _, script, _ = gateway
+    script.extend([_raise(httpx.ReadTimeout('slow')), _respond(200, _ok_body())])
+    feature = 'jev_conversation_relevance'
+    before = {
+        outcome: metrics.PHASE_A_CALLS.labels(feature, outcome)._value.get() for outcome in ('completed', 'failed')
+    }
+    legacy = {outcome: metrics.CALLS.labels(outcome)._value.get() for outcome in before}
+    outer_scope = metrics._scope.get()
+
+    @metrics.conversation_scope
+    def dispatch(uid, conversation_id):
+        return ask_jev('state', QUESTIONS, lane='conversation_relevance')
+
+    assert dispatch('test-user', 'test-conversation') is not None
+    assert metrics._scope.get() is outer_scope
+    for outcome in before:
+        assert metrics.PHASE_A_CALLS.labels(feature, outcome)._value.get() == before[outcome] + 1
+        assert metrics.CALLS.labels(outcome)._value.get() == legacy[outcome]
+
+
 def test_two_timeouts_return_none(gateway):
     requests, script, recorded = gateway
     script.extend([_raise(httpx.ReadTimeout('slow')), _raise(httpx.ReadTimeout('slow'))])

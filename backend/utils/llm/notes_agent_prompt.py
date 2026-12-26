@@ -17,15 +17,24 @@ module unchanged against local snapshots.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from typing import Any, Mapping, Optional
 
 from models.conversation_enums import CategoryEnum
+from utils.llm.notes_agent_policy import lookup_efficiency_enabled
 from models.structured_extraction import SALIENCE_DESCRIPTION
-from utils.llm.conversation_notes_prompts import ACTION_ITEM_EXTRACTION_RULES
+from utils.llm.conversation_notes_prompts import (
+    ACTION_ITEM_EXTRACTION_RULES,
+    NOTE_OUTPUT_LANGUAGE_RULES,
+    action_item_extraction_rules,
+)
 from utils.llm.prompt_cache import EXPLICIT_CACHE_BREAKPOINT
 from utils.llm.shaped_agent import model_json
 
-PROMPT_VERSION = 'notes-agent-v7'
+from utils.summary_quality import NOTE_QUALITY_RULES
+
+PROMPT_VERSION = 'notes-agent-v11'
+LEGACY_PROMPT_VERSION = 'notes-agent-v11-legacy'
 SUBMIT = 'submit_notes'
 VIEW_SCREENSHOT = 'view_screenshot'
 OWNER_PROFILE_CHARACTERS = 1500
@@ -61,13 +70,18 @@ EVIDENCE
   name from general knowledge; omit an unclear incidental name instead of guessing.
 - Speaker keys are diarization clusters, not names: `spk k` entries and the `k` in `[segment-id k]` turn headers
   identify clusters (`?` = unresolved). Never write a cluster key, `spk`, `Speaker N` or `SPEAKER_00` in the notes.
-- A name identifies a speaker only with a resolved voice binding or the user's affirmative correction.
-  Calendar attendees and call tiles establish attendance/spelling, not which voice said a statement. A People
+- A name identifies a speaker only with a resolved voice binding, the user's affirmative correction, or a
+  server-provided `screen_speaker_bindings` entry. That entry is a notes-only attribution for a two-speaker
+  desktop call with a captured owner and exactly one credible remote call-tile name. Use its exact speaker
+  key and name, and cite its screen evidence in the participant's evidence field. Never construct a binding
+  yourself from call_tile_names, a screenshot, an invite or a People result.
+  Apart from those server-provided bindings, calendar attendees and call tiles establish spelling,
+  not which voice said a statement. A People
   record, personal lexicon, account profile, memory or past meeting never identifies an unresolved voice.
 - A name merely mentioned in the transcript may refer to a third party. Preserve names as heard with a hedge
   when useful, but never promote that mention to a verified speaker identity or expand it from People alone.
 - Record evidenced non-owner participants with their speaker key and evidence. Otherwise omit the participant
-  and attribute the statement as "someone said". Lead the title with the topic
+  and state the supported point neutrally without attributing an unknown voice. Lead the title with the topic
   whenever the counterpart's identity is unverified; do not put a guessed or hedged identity in the title.
 - A calendar invitee or screen listing alone is not proof of attendance; never infer an absence or no-show from it.
 - Keep proposals, decisions, intentions and completed work distinct, and keep tense and hedges. A suggestion is
@@ -109,6 +123,10 @@ ACTION ITEMS
   tasks; another process reconciles them.
 - Verb-led, at most 15 words, owner_name set. Leave due_at empty unless an explicit completion date was committed.
 """
+    + "\n\n"
+    + NOTE_OUTPUT_LANGUAGE_RULES
+    + "\n\n"
+    + NOTE_QUALITY_RULES
     + ACTION_ITEM_EXTRACTION_RULES
     + """
 
@@ -250,6 +268,43 @@ TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (*READ_TOOL_SCHEMAS, SUBMIT_SCHEMA)
 READ_TOOL_NAMES = frozenset(schema['function']['name'] for schema in READ_TOOL_SCHEMAS)
 
 
+def instructions_for_run() -> str:
+    instructions = INSTRUCTIONS.replace(ACTION_ITEM_EXTRACTION_RULES, action_item_extraction_rules())
+    if not lookup_efficiency_enabled():
+        return instructions
+    return instructions.replace(
+        'then confirm with search_people,',
+        'then confirm with the packet’s matched_people records or batched search_people(names=[...]),',
+    ).replace(
+        'Long meetings usually need five to eight lookups; independent lookups can go in one turn. Stay within the lookup\nbudget, then finish by calling submit_notes exactly once.',
+        'The packet already includes calendar_overlap, screen_activity and matched_people when available. '
+        'Use that evidence directly; do not fetch the same window or person again. Batch all unresolved names '
+        'in one search_people(names=[...]) call. Make only lookups that resolve a specific remaining uncertainty; '
+        'prefetched evidence counts toward investigation. Independent lookups can go in one turn. '
+        'Stay within the lookup budget, then finish by calling submit_notes exactly once.',
+    )
+
+
+def tools_for_run() -> tuple[dict[str, Any], ...]:
+    if not lookup_efficiency_enabled():
+        return TOOL_SCHEMAS
+    tools = deepcopy(TOOL_SCHEMAS)
+    people = next(tool['function'] for tool in tools if tool['function']['name'] == 'search_people')
+    people['description'] += ' Batch unresolved names in names; each name is matched independently. query still works.'
+    people['parameters']['properties']['names'] = {
+        'type': 'array',
+        'items': _STR,
+        'maxItems': 12,
+        'description': 'Names to resolve together (OR between names; all words within each name).',
+    }
+    people['parameters']['required'] = []
+    return tools
+
+
+def version_for_run() -> str:
+    return PROMPT_VERSION if lookup_efficiency_enabled() else LEGACY_PROMPT_VERSION
+
+
 def _with_breakpoint(text: str) -> list[dict[str, Any]]:
     return [{'type': 'text', 'text': text, 'prompt_cache_breakpoint': dict(EXPLICIT_CACHE_BREAKPOINT)}]
 
@@ -293,4 +348,6 @@ def screenshot_message(frame_id: str, offset_label: str, data_url: str) -> dict[
 
 def cache_key_material(owner: Mapping[str, Any]) -> str:
     """The stable bytes (instructions, tools, owner block) that name the per-user cache entry."""
-    return json.dumps([INSTRUCTIONS, list(TOOL_SCHEMAS), owner], ensure_ascii=False, sort_keys=True, default=str)
+    return json.dumps(
+        [instructions_for_run(), list(tools_for_run()), owner], ensure_ascii=False, sort_keys=True, default=str
+    )

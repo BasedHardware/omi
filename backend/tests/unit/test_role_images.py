@@ -62,7 +62,9 @@ def test_build_stamps_the_sha_and_overrides_only_the_python_base():
     api = role_images.build_command(entries['backend-api'], 'omi-role-backend-api:x', SHA, 'python:3.11-slim')
     assert api == [
         'docker',
+        'buildx',
         'build',
+        '--load',
         '--file',
         'backend/Dockerfile.roles',
         '--target',
@@ -85,9 +87,20 @@ def test_tags_are_registry_short_sha_or_local():
     assert role_images.image_tag('backend-api', SHA, None) == 'omi-role-backend-api:aaaaaaaaaaaa'
 
 
-def _build(tmp_path, *argv, run=None):
+def _build(tmp_path, *argv, run=None, sleep=None):
     args = role_images.parse_args(['build', '--sha', SHA, '--manifest', str(tmp_path / 'm.json'), *argv])
-    return role_images.build(args, run=run or FakeRunner())
+    return role_images.build(args, run=run or FakeRunner(), sleep=sleep or (lambda _seconds: None))
+
+
+def test_train_loads_images_and_only_imports_the_shared_python_cache(tmp_path):
+    runner = FakeRunner()
+    _build(tmp_path, '--registry', 'gcr.io/p/', '--images', 'backend-api,listen-edge', run=runner)
+    api, edge = runner.commands
+    for command in runner.commands:
+        assert command[:4] == ['docker', 'buildx', 'build', '--load']
+        assert '--cache-to' not in command and '--push' not in command
+    assert api[api.index('--cache-from') + 1] == 'type=registry,ref=gcr.io/p/backend:buildcache'
+    assert '--cache-from' not in edge
 
 
 def test_build_rejects_short_sha_unknown_images_and_failed_builds(tmp_path):
@@ -95,9 +108,61 @@ def test_build_rejects_short_sha_unknown_images_and_failed_builds(tmp_path):
         role_images.build(role_images.parse_args(['build', '--sha', 'abc', '--manifest', 'm']), run=FakeRunner())
     with pytest.raises(role_images.RoleImageError, match='unknown role images'):
         _build(tmp_path, '--images', 'backend-api,nope')
-    failing = FakeRunner([(lambda c: c[:2] == ['docker', 'build'], (1, '', ''))])
+    failing = FakeRunner([(lambda c: c[:3] == ['docker', 'buildx', 'build'], (1, '', ''))])
     with pytest.raises(role_images.RoleImageError, match='docker build failed'):
         _build(tmp_path, run=failing)
+
+
+MIRROR_LAYER_MISS = (
+    '#8 ERROR: failed to copy: httpReadSeeker: failed open: could not fetch content descriptor '
+    'sha256:e62075da7899cbe9e0a91f5d70e8a166fe17d4766f7813eb2788b126ab247f20 '
+    '(application/vnd.oci.image.layer.v1.tar+gzip) from remote: not found\n'
+)
+
+
+def test_build_retries_a_transient_mirror_layer_fetch_and_succeeds(tmp_path):
+    calls = []
+
+    def flaky(command, **kwargs):
+        calls.append(command)
+        if len(calls) == 1:
+            # _run merges stderr into stdout, so the BuildKit error arrives on stdout.
+            return subprocess.CompletedProcess(command, 1, MIRROR_LAYER_MISS, '')
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    sleeps = []
+    manifest = _build(tmp_path, '--images', 'listen-edge', run=flaky, sleep=sleeps.append)
+    assert [image['name'] for image in manifest['images']] == ['listen-edge']
+    assert len(calls) == 2
+    assert sleeps == [role_images.BUILD_RETRY_DELAYS_SECONDS[0]]
+
+
+def test_build_stops_after_bounded_transient_mirror_retries(tmp_path):
+    calls = []
+
+    def always_transient(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, '', MIRROR_LAYER_MISS)
+
+    sleeps = []
+    with pytest.raises(role_images.RoleImageError, match='docker build failed'):
+        _build(tmp_path, '--images', 'listen-edge', run=always_transient, sleep=sleeps.append)
+    assert len(calls) == role_images.BUILD_ATTEMPTS
+    assert sleeps == list(role_images.BUILD_RETRY_DELAYS_SECONDS)
+
+
+def test_build_does_not_retry_a_non_transient_failure(tmp_path):
+    calls = []
+
+    def broken(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, '', 'error[E0432]: unresolved import\n')
+
+    sleeps = []
+    with pytest.raises(role_images.RoleImageError, match='docker build failed'):
+        _build(tmp_path, '--images', 'listen-edge', run=broken, sleep=sleeps.append)
+    assert len(calls) == 1
+    assert sleeps == []
 
 
 def test_baseline_is_measured_but_never_tagged_for_the_registry(tmp_path):
@@ -323,7 +388,7 @@ def test_summary_prints_the_service_images_opt_in_line():
     line = role_images.service_images_line(manifest)
     assert line == (
         f'backend=gcr.io/p/backend-api@{DIGEST} backend-sync=gcr.io/p/backend-workers@{DIGEST} '
-        f'backend-sync-backfill=gcr.io/p/backend-workers@{DIGEST} backend-integration=gcr.io/p/backend-workers@{DIGEST}'
+        f'backend-integration=gcr.io/p/backend-workers@{DIGEST}'
     )
     assert line in text
 

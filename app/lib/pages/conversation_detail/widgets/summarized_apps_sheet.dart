@@ -1,3 +1,4 @@
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
@@ -188,10 +189,13 @@ class _AppsListState extends State<_AppsList> {
   @override
   Widget build(BuildContext context) {
     final currentAppId = _currentAppId;
-    final enabledApps = widget.provider.cachedEnabledConversationApps;
+    final enabledApps = [
+      widget.provider.findAppById(builtInSummaryTemplateAppId)!,
+      ...widget.provider.cachedEnabledConversationApps
+    ];
     final suggestedApps = widget.provider.cachedSuggestedApps;
 
-    final isLoading = !_loaded && enabledApps.isEmpty && suggestedApps.isEmpty;
+    final isLoading = !_loaded && widget.provider.cachedEnabledConversationApps.isEmpty && suggestedApps.isEmpty;
 
     if (isLoading) {
       return _buildShimmerLoading();
@@ -595,6 +599,9 @@ class _AppListItemState extends State<_AppListItem> {
   }
 
   Widget _buildLeadingIcon() {
+    if (widget.app.id == builtInSummaryTemplateAppId) {
+      return Icon(Icons.auto_awesome, color: OmiColors.textPrimary, size: 32);
+    }
     return CachedNetworkImage(
       imageUrl: widget.app.getImageUrl(),
       imageBuilder: (context, imageProvider) {
@@ -646,7 +653,8 @@ class _CreateTemplateListItem extends StatelessWidget {
 
 /// Closes the sheet and opens the catalog of summary templates. Everything read from the sheet's
 /// context is read before it closes.
-void openSummaryTemplateCatalog(BuildContext context) {
+Future<void> openSummaryTemplateCatalog(BuildContext context) async {
+  if (!await ValueMomentPaywall.proMoment(context, ProMoment.summaryTemplate) || !context.mounted) return;
   final conversationId = context.read<ConversationDetailProvider>().conversation.id;
   final memoriesApps = context.read<AppProvider>().apps.where((app) => app.worksWithMemories()).toList();
   final capability = AppCapability(title: context.l10n.summary, id: 'memories');
@@ -659,7 +667,8 @@ void openSummaryTemplateCatalog(BuildContext context) {
 }
 
 /// Closes the sheet and opens the quick template creator for the open conversation.
-void openCreateSummaryTemplate(BuildContext context) {
+Future<void> openCreateSummaryTemplate(BuildContext context) async {
+  if (!await ValueMomentPaywall.proMoment(context, ProMoment.summaryTemplate) || !context.mounted) return;
   final conversationId = context.read<ConversationDetailProvider>().conversation.id;
   PlatformManager.instance.analytics.summarizedAppCreateTemplateClicked(conversationId: conversationId);
   final navigator = Navigator.of(context);

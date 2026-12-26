@@ -1,3 +1,5 @@
+import 'package:omi/services/wals/storage_clear.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,14 +17,10 @@ import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/pages/conversations/widgets/empty_conversations.dart' show NoConversationsHero;
-import 'package:omi/pages/home/widgets/home_daily_recaps.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/providers/conversation_provider.dart';
-import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
-import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 
@@ -32,7 +30,7 @@ import '../support/typed_conversation_screen.dart';
 /// conversations stay visible in Today as one calm row, with the detail one
 /// tap away and the Offline Sync page one tap beyond that.
 
-class _FakeSync extends ChangeNotifier implements SyncProvider {
+class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   _FakeSync({this.wals = const [], this.syncing = false, this.fetching = false, this.fetchingWithUploadPhase = false});
 
   final List<Wal> wals;
@@ -87,7 +85,7 @@ class _FakeSync extends ChangeNotifier implements SyncProvider {
   @override
   bool get isLoadingWals => false;
   @override
-  int get clearableWalsCount => 0;
+  StorageAmounts get storageAmounts => StorageAmounts.of(const []);
   @override
   int get missingWalsInSeconds => wals.isEmpty ? 0 : wals.map((w) => w.seconds).reduce((a, b) => a + b);
   @override
@@ -106,13 +104,6 @@ class _FakeSync extends ChangeNotifier implements SyncProvider {
   // its "N conversations created" link out of the pushed page.
   @override
   bool get syncCompleted => false;
-  @override
-  ({int processed, int total}) get offlineServerProcessingCounts {
-    final total = uploadedWals.length;
-    final done = uploadedWals.where((w) => w.status == WalStatus.synced).length;
-    return (processed: done, total: total);
-  }
-
   @override
   ({int doneSeconds, int totalSeconds, bool tracked}) get offlineServerProcessingSeconds {
     // Models a tracked upload batch: everything uploaded stays in the total
@@ -138,6 +129,7 @@ Wal _wal(String id, int minutes, WalStatus status) => Wal(
       codec: BleAudioCodec.opus,
       seconds: minutes * 60,
       status: status,
+      uploadedAt: status == WalStatus.uploaded ? DateTime.now().millisecondsSinceEpoch ~/ 1000 : 0,
       storage: WalStorage.disk,
       device: 'pendant',
     );
@@ -159,9 +151,8 @@ Widget _app(SyncProvider sync, Widget child, {List<SingleChildWidget> extras = c
       ),
     );
 
+/// Pumps On the Way.
 Future<void> _pumpPage(WidgetTester tester, SyncProvider sync, {List<SingleChildWidget> extras = const []}) async {
-  // The fixtures sit at the pinned 2026 instant: Today there so their day opens by default.
-  OnTheWayPage.resetFolds();
   await tester.pumpWidget(
     _app(sync,
         OnTheWayPage(multiFileSync: true, clock: () => DateTime.fromMillisecondsSinceEpoch((_baseSeconds + 60) * 1000)),
@@ -171,24 +162,6 @@ Future<void> _pumpPage(WidgetTester tester, SyncProvider sync, {List<SingleChild
 }
 
 const _row = Key('home_pending_row');
-
-/// AutoSyncPage reads the paired device's capabilities; the card's route
-/// pushes it. `storageSupport` mirrors the v2 gate the device settings apply
-/// before they open Offline Sync.
-class _Device extends ChangeNotifier implements DeviceProvider {
-  _Device({this.storageSupport = true});
-
-  final bool storageSupport;
-
-  @override
-  bool get isDeviceStorageSupport => storageSupport;
-  @override
-  String get currentFirmwareVersion => 'Unknown';
-  @override
-  Future<void> refreshRingStorageStatus() async {}
-  @override
-  dynamic noSuchMethod(Invocation invocation) => null;
-}
 
 void main() {
   setUp(() async {
@@ -207,7 +180,6 @@ void main() {
     }
 
     Future<void> pumpWithServerWork(WidgetTester tester, SyncProvider sync, PendingWorkStore store) async {
-      OnTheWayPage.resetFolds();
       await tester.pumpWidget(_app(
         sync,
         OnTheWayPage(
@@ -234,8 +206,9 @@ void main() {
       await pumpWithServerWork(tester, _FakeSync(), store);
 
       expect(find.text('All recordings are synced'), findsNothing);
-      expect(find.text('Processing'), findsOneWidget, reason: 'the summarizing conversation, on its day');
-      expect(find.text('Transcribing…'), findsOneWidget, reason: 'the undated sync job');
+      expect(find.text('Processing'), findsOneWidget);
+      expect(find.text('Transcribing…'), findsOneWidget, reason: 'only the server sync job is transcribing');
+      expect(find.text('No date'), findsOneWidget, reason: 'the sync job has no start of its own');
     });
 
     testWidgets('a server sync job the phone is uploading itself is not listed twice', (tester) async {
@@ -244,7 +217,7 @@ void main() {
       ]);
       await pumpWithServerWork(tester, _FakeSync(wals: [_wal('phone', 4, WalStatus.uploaded)]), store);
 
-      expect(find.text('Transcribing…'), findsOneWidget, reason: 'the recording only, not the job again');
+      expect(find.text('Uploaded'), findsOneWidget, reason: 'the recording only, not the job again');
     });
 
     testWidgets('a refused recording does not hide a server sync job', (tester) async {
@@ -253,16 +226,17 @@ void main() {
       ]);
       await pumpWithServerWork(tester, _FakeSync(wals: [_wal('too-old', 3, WalStatus.outsideRecoveryWindow)]), store);
 
-      expect(find.text('1 recording need attention'), findsOneWidget);
-      expect(find.text('Transcribing…'), findsOneWidget, reason: 'nothing on the phone is uploading the job');
+      expect(find.text('All recordings are synced'), findsNothing);
+      expect(find.text('No date'), findsOneWidget, reason: 'nothing on the phone is uploading the job');
     });
 
-    testWidgets('shows how close each recording is to done', (tester) async {
+    testWidgets('a day still holding audio on the device reads as next, not as transcribing', (tester) async {
       final device = _wal('device', 2, WalStatus.miss)..storage = WalStorage.sdcard;
       await _pumpPage(tester, _FakeSync(wals: [_wal('processing', 4, WalStatus.uploaded), device]));
 
-      expect(find.text('Transcribing…'), findsOneWidget);
-      expect(find.text('On your device'), findsOneWidget);
+      expect(find.textContaining('2 recordings'), findsOneWidget);
+      expect(find.text('Next'), findsOneWidget);
+      expect(find.text('Transcribing…'), findsNothing);
     });
 
     testWidgets('a lagging device twin is not listed once its phone copy moved', (tester) async {
@@ -271,7 +245,7 @@ void main() {
       await _pumpPage(tester, _FakeSync(wals: [phone, deviceTwin]));
 
       expect(find.text('On your device'), findsNothing);
-      expect(find.text('Transcribing…'), findsOneWidget);
+      expect(find.text('Uploaded'), findsOneWidget);
     });
 
     testWidgets('a fully synced twin hides its lagging device source completely', (tester) async {
@@ -298,7 +272,8 @@ void main() {
         device: 'pendant',
       );
       await _pumpPage(tester, _FakeSync(wals: [b, a]));
-      expect(find.text('Waiting to sync'), findsOneWidget);
+      expect(find.text('1 recording · 2m'), findsOneWidget);
+      expect(find.text('Next'), findsOneWidget);
     });
 
     test('a device drain in progress lists the recording once, not its copied pieces too', () {
@@ -354,17 +329,19 @@ void main() {
             device: 'pendant',
           );
       await _pumpPage(tester, _FakeSync(wals: [rest, piece(_baseSeconds), piece(_baseSeconds + 150)]));
-      expect(find.text('1 recording · 10m on the way'), findsOneWidget);
+      expect(find.text('1 recording · 10m'), findsOneWidget);
     });
 
-    test('the catching-up check is answered once per WAL list, not per progress tick', () {
+    test('the catching-up check reuses its view until a WAL actually changes', () {
       final wals = [_wal('long', 40, WalStatus.miss)];
       final sync = _FakeSync(wals: wals);
       expect(SyncPendingWork.isLargeBacklog(sync), isTrue);
-      // Same list, same answer, even though nothing re-scans it.
+      final totals = sync.derivedWals.pendingSecondsByDay;
+      expect(identical(sync.derivedWals.pendingSecondsByDay, totals), isTrue);
+      // A real mutation invalidates the contribution even with stable membership.
       wals.first.seconds = 60;
-      expect(SyncPendingWork.isLargeBacklog(sync), isTrue);
-      // A new list, as SyncProvider publishes on any status change, is read afresh.
+      expect(SyncPendingWork.isLargeBacklog(sync), isFalse);
+      // A newly published inventory produces the same updated answer.
       expect(SyncPendingWork.isLargeBacklog(_FakeSync(wals: [...wals])), isFalse);
     });
 
@@ -389,49 +366,18 @@ void main() {
       expect(SyncPendingWork.isLargeBacklog(_FakeSync(wals: [source, copied])), isFalse);
     });
 
-    testWidgets('keeps refused recordings one tap away, on the Sync Details row', (tester) async {
+    testWidgets('a refused recording earns no attention line the user cannot act on', (tester) async {
       await _pumpPage(
         tester,
         _FakeSync(wals: [_wal('ready', 5, WalStatus.miss), _wal('too-old', 3, WalStatus.outsideRecoveryWindow)]),
       );
-      expect(find.text('1 recording need attention'), findsOneWidget);
-    });
-
-    testWidgets('Sync Details opens the Offline Sync page the device settings open', (tester) async {
-      await _pumpPage(
-        tester,
-        _FakeSync(wals: [_wal('processing', 4, WalStatus.uploaded)]),
-        extras: [
-          ChangeNotifierProvider<UserProvider>(create: (_) => UserProvider()),
-          ChangeNotifierProvider<DeviceProvider>(create: (_) => _Device()),
-        ],
-      );
-      await tester.tap(find.byKey(const Key('on_the_way_sync_details')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Offline Sync'), findsWidgets);
-    });
-
-    testWidgets('Sync Details shows the v2 alert when device-resident work has no storage support', (tester) async {
-      final device = _wal('device', 2, WalStatus.miss)..storage = WalStorage.sdcard;
-      await _pumpPage(
-        tester,
-        _FakeSync(wals: [device]),
-        extras: [
-          ChangeNotifierProvider<UserProvider>(create: (_) => UserProvider()),
-          ChangeNotifierProvider<DeviceProvider>(create: (_) => _Device(storageSupport: false)),
-        ],
-      );
-      await tester.tap(find.byKey(const Key('on_the_way_sync_details')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.text('Offline Sync unavailable'), findsOneWidget);
+      expect(find.byKey(const Key('on_the_way_days')), findsOneWidget);
+      expect(find.byKey(const Key('on_the_way_user_action')), findsNothing);
     });
 
     testWidgets('refused recordings alone are never reported as all synced', (tester) async {
       await _pumpPage(tester, _FakeSync(wals: [_wal('too-old', 3, WalStatus.outsideRecoveryWindow)]));
       expect(find.text('All recordings are synced'), findsNothing);
-      expect(find.text('1 recording need attention'), findsOneWidget);
     });
 
     testWidgets('a sync with no recording listed yet still reads as in progress', (tester) async {
@@ -460,8 +406,8 @@ void main() {
         _FakeSync(wals: [uploaded]),
         extras: [ChangeNotifierProvider<ConversationProvider>.value(value: conversations)],
       );
-      expect(find.text('Processing'), findsOneWidget);
-      expect(find.text('Transcribing…'), findsNothing);
+      expect(find.textContaining('1 recording'), findsOneWidget);
+      expect(find.text('Uploaded'), findsOneWidget);
     });
 
     testWidgets('a live capture still processing is not repeated as its not-yet-uploaded audio', (tester) async {
@@ -484,8 +430,30 @@ void main() {
         _FakeSync(wals: [safety]),
         extras: [ChangeNotifierProvider<ConversationProvider>.value(value: conversations)],
       );
-      expect(find.text('Processing'), findsOneWidget);
-      expect(find.text('Waiting to sync'), findsNothing);
+      // A backup copy of a conversation the server already has is not on its way to anything
+      // (ruling David 2026-11-29): the processing conversation is listed once, the copy not at all.
+      expect(find.text('Being checked'), findsNothing);
+      expect(find.text('Next'), findsNothing);
+      expect(find.textContaining('4m'), findsNothing, reason: 'the copy adds no audio to the page');
+    });
+
+    testWidgets('backup copies of saved conversations are not listed and never take Next', (tester) async {
+      Wal at(int offset, int minutes) => Wal(
+            timerStart: _baseSeconds + offset,
+            codec: BleAudioCodec.opus,
+            seconds: minutes * 60,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'pendant',
+          );
+      // Hours apart, so they are two recordings, not one block.
+      final waiting = at(0, 5);
+      final copy = at(3 * 3600, 30)..conversationId = 'conv-1';
+      await _pumpPage(tester, _FakeSync(wals: [waiting, copy]));
+      expect(find.byKey(const Key('on_the_way_checking_summary')), findsNothing);
+      expect(find.text('Next'), findsOneWidget, reason: 'the real waiting recording is still Next');
+      expect(find.textContaining('30m'), findsNothing, reason: 'the copy is not on its way to anything');
+      expect(find.textContaining('1 recording · 5m'), findsOneWidget);
     });
 
     testWidgets('one recording straddling an upload batch is listed once, by its least advanced part', (tester) async {
@@ -494,6 +462,7 @@ void main() {
         codec: BleAudioCodec.opus,
         seconds: 300,
         status: WalStatus.uploaded,
+        uploadedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
         device: 'pendant',
       );
       final next = Wal(
@@ -505,7 +474,8 @@ void main() {
       );
       await _pumpPage(tester, _FakeSync(wals: [next, done]));
       expect(find.text('Transcribing…'), findsNothing);
-      expect(find.text('Waiting to sync'), findsOneWidget);
+      expect(find.textContaining('1 recording'), findsOneWidget);
+      expect(find.text('Next'), findsOneWidget);
     });
 
     testWidgets('a transfer with no recording listed yet still reads as in progress', (tester) async {
@@ -519,8 +489,7 @@ void main() {
     });
   });
 
-  // Home's order holds from the first frame: Daily Recaps, then Today (the pending row first in it),
-  // then the rest. Before the list loads, the row opens Today exactly where the list's Today lands.
+  // Home's order holds from the first frame: Today (the pending row first in it), then the rest. Before the list loads, the row opens Today exactly where the list's Today lands.
   group('Home without a catch-up row', () {
     final now = DateTime.now();
     DateTime at(int daysAgo, int hour) => DateTime(now.year, now.month, now.day - daysAgo, hour);
@@ -531,20 +500,6 @@ void main() {
           finishedAt: when.add(const Duration(minutes: 5)),
           structured: Structured('Conversation $id', 'Overview', emoji: '🙂', category: 'work'),
           status: ConversationStatus.completed,
-        );
-    // Dated three days back so its card never reads "Today" or "Yesterday".
-    Future<({List<DailySummary> items, bool ok})> recaps() async => (
-          items: [
-            DailySummary(
-              id: 'r1',
-              date: at(3, 0).toIso8601String().substring(0, 10),
-              createdAt: at(2, 4),
-              headline: 'Dashboards and paperwork',
-              overview: 'A day of dashboards and forms.',
-              stats: DayStats(totalConversations: 6, actionItemsCount: 2),
-            ),
-          ],
-          ok: true,
         );
     SyncProvider pending() => _FakeSync(wals: [_wal('processing', 4, WalStatus.uploaded)]);
 
@@ -568,7 +523,7 @@ void main() {
             ..selectedEndDate = end
             ..groupConversationsByDate();
       final screen = await tester.runAsync(
-        () => buildTypedConversationScreen(provider, sync: sync, loadRecaps: recaps),
+        () => buildTypedConversationScreen(provider, sync: sync),
       );
       await tester.pumpWidget(screen!);
       await tester.pump();
@@ -592,7 +547,6 @@ void main() {
       }
     }
 
-    final recapsRow = find.byType(HomeDailyRecaps);
     final today = find.text('Today');
     final yesterday = find.text('Yesterday');
 
@@ -617,18 +571,18 @@ void main() {
           expect(find.text('Conversations on the way'), findsNothing);
           if (!loading) {
             expect(today, findsNothing);
-            expectTopToBottom(tester, [recapsRow, yesterday, find.text('Conversation y1')]);
+            expectTopToBottom(tester, [yesterday, find.text('Conversation y1')]);
           }
           await unmount(tester, provider);
         });
       }
     }
 
-    testWidgets('today starts with its conversation, below the recaps', (tester) async {
+    testWidgets('today starts with its conversation', (tester) async {
       final provider = await pumpHome(tester, pending(), items: [convo('t1', at(0, 0)), convo('y1', at(1, 18))]);
       expect(find.byKey(_row), findsNothing);
       expect(today, findsOneWidget);
-      expectTopToBottom(tester, [recapsRow, today, find.text('Conversation t1'), yesterday]);
+      expectTopToBottom(tester, [today, find.text('Conversation t1'), yesterday]);
       await unmount(tester, provider);
     });
 

@@ -63,11 +63,12 @@ def test_deterministic_builders_never_persist_the_brain(builder):
 
 
 def test_short_clip_quiet_minimum_never_persists_the_brain(monkeypatch):
-    from utils.llm import notes_packet as packet
     from utils.llm import notes_short_clip
 
-    monkeypatch.setenv(packet.FLAG, 'serve')
-    conversation = SimpleNamespace(transcript_segments=[SimpleNamespace(text='one word')], started_at=None, photos=[])
+    monkeypatch.delenv('NOTES_SHORT_CLIP_FLOOR', raising=False)
+    conversation = SimpleNamespace(
+        transcript_segments=[SimpleNamespace(text='one word')], started_at=None, photos=[], language='en'
+    )
     minimum = notes_short_clip.quiet_minimum('synthetic-account', conversation, tz='UTC')
     assert minimum is not None
     assert minimum.emoji == NEUTRAL_EMOJI

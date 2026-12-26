@@ -1,0 +1,3 @@
+# Clock canary allowlist (scripts/clock_canary.py): tests meant to follow the calendar.
+# One per line: <node id> <reason of at least 10 characters>. A listed node that no longer
+# flips under the shifted clock is reported as stale, so this list only shrinks.

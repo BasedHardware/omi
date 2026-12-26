@@ -32,6 +32,7 @@ from typing import Any, Callable, Iterable, Optional
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import db
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from database.auth import get_user_from_uid
 from database.conversations import conversations_collection
 from database.firestore_index_registry import (
@@ -40,6 +41,7 @@ from database.firestore_index_registry import (
     DAY3_REENGAGEMENT_SIGNUP_COHORT_QUERY,
 )
 from models.conversation_enums import ConversationStatus
+from utils import mass_sends
 from utils.email.lifecycle import (
     LifecycleEmailDeliveryUnknown,
     LifecycleEmailNotConfigured,
@@ -383,6 +385,8 @@ def collect_day3_candidates(
     candidates: list[CandidateFacts] = []
     for snapshot in query.stream():
         uid = snapshot.id
+        if account_deletion_blocks_user_work(uid):
+            continue
         data = snapshot.to_dict() or {}
         signup_at = data.get('signup_platform_at')
 
@@ -434,8 +438,18 @@ def run_day3_reengagement(
         logger.info('day3 re-engagement: closed by authority; no user work performed')
         return summary
 
+    skip = mass_sends.skips()
+    if skip is mass_sends.everyone:
+        # The next daily run no longer selects this cohort, so fail before any enrollment: the job is tried again.
+        raise RuntimeError('day3 re-engagement: the deletion-request marks could not be read')
     for facts in candidates:
+        if account_deletion_blocks_user_work(facts.uid):
+            continue
         summary.considered += 1
+        if skip(facts.uid):
+            # Before enrollment: the experiment never counts an account it will not write to.
+            summary.note_ineligible('mass_send_skipped')
+            continue
         decision = evaluate_candidate(facts, now=now)
         if not decision.eligible:
             summary.note_ineligible(decision.reason)

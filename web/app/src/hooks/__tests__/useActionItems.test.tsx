@@ -9,9 +9,16 @@ vi.mock('@/lib/api', () => ({
   updateActionItemDueDate: vi.fn(),
   updateActionItemDescription: vi.fn(),
   deleteActionItem: vi.fn(),
+  deleteActionItemsBatch: vi.fn(),
 }));
 
-const { getActionItems, deleteActionItem } = await import('@/lib/api');
+const {
+  getActionItems,
+  createActionItem,
+  toggleActionItemCompleted,
+  deleteActionItem,
+  deleteActionItemsBatch,
+} = await import('@/lib/api');
 const { useActionItems } = await import('@/hooks/useActionItems');
 
 function item(id: string) {
@@ -61,76 +68,59 @@ describe('useActionItems', () => {
     expect(result.current.loading).toBe(false);
   });
 
-  it('coalesces the reloads a bulk delete triggers instead of one per deleted task', async () => {
-    // The backend serves 12 list reads per minute per account
-    // (`action_items:list` in backend/utils/rate_limit_config.py) and 429s the rest.
-    const listReadsPerMinute = 12;
-    const ids = Array.from({ length: 15 }, (_, index) => `task-${index}`);
-    const serverIds = new Set(ids);
-    let listReads = 0;
-    vi.mocked(getActionItems).mockImplementation(async () => {
-      listReads += 1;
-      if (listReads > listReadsPerMinute) {
-        throw new Error('API error: 429 Too Many Requests');
-      }
-      return { items: Array.from(serverIds, item), hasMore: false } as never;
-    });
-    // Like lib/api.ts: a DELETE that succeeds invalidates the action-items cache.
-    vi.mocked(deleteActionItem).mockImplementation(async (id: string) => {
-      await Promise.resolve();
-      serverIds.delete(id);
+  it('batches unlocked tasks and refreshes only once for the selection', async () => {
+    const locked = { ...item('locked'), is_locked: true };
+    vi.mocked(getActionItems)
+      .mockResolvedValueOnce({ items: [item('a'), locked, item('b')], hasMore: false })
+      .mockResolvedValueOnce({ items: [locked], hasMore: false });
+    vi.mocked(deleteActionItemsBatch).mockImplementation(async () => {
       invalidateCache(invalidationPatterns.actionItems);
     });
-
     const { result } = renderHook(() => useActionItems());
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.items).toHaveLength(15);
 
-    await act(async () => {
-      await result.current.bulkDelete(ids);
-    });
+    await act(() => result.current.bulkDelete(['a', 'locked', 'b', 'a']));
 
-    // The initial load, the reload the first delete started, and one reload
-    // queued behind it for the other fourteen deletes.
-    await waitFor(() => expect(getActionItems).toHaveBeenCalledTimes(3));
-    await waitFor(() => expect(result.current.items).toEqual([]));
-    expect(result.current.error).toBeNull();
+    expect(deleteActionItemsBatch).toHaveBeenCalledTimes(1);
+    expect(deleteActionItemsBatch).toHaveBeenCalledWith(['a', 'b']);
+    expect(deleteActionItem).not.toHaveBeenCalled();
+    expect(getActionItems).toHaveBeenCalledTimes(2);
+    expect(result.current.items).toEqual([locked]);
+    expect(result.current.error).toMatch(/locked/i);
   });
 
-  it('only restores the tasks whose delete failed in a partly failed bulk delete', async () => {
-    // The initial load resolves; the reload a successful delete's cache
-    // invalidation triggers never resolves, so this isolates what bulkDelete
-    // itself puts back from whatever a subsequent reload would later correct.
-    let initialLoadServed = false;
-    vi.mocked(getActionItems).mockImplementation(() => {
-      if (!initialLoadServed) {
-        initialLoadServed = true;
-        return Promise.resolve({
-          items: [item('a'), item('b'), item('c')],
-          hasMore: false,
-        } as never);
-      }
-      return new Promise(() => undefined);
-    });
-    // Like lib/api.ts: a DELETE that succeeds invalidates the action-items cache.
-    vi.mocked(deleteActionItem).mockImplementation(async (id: string) => {
-      if (id === 'b') {
-        throw new Error('API error: 500 Internal Server Error');
-      }
-      invalidateCache(invalidationPatterns.actionItems);
-    });
-
+  it('leaves an all-locked selection in place without a request', async () => {
+    const locked = { ...item('locked'), is_locked: true };
+    vi.mocked(getActionItems).mockResolvedValue({ items: [locked], hasMore: false });
     const { result } = renderHook(() => useActionItems());
     await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() => result.current.bulkDelete(['locked']));
+    expect(deleteActionItemsBatch).not.toHaveBeenCalled();
+    expect(result.current.items).toEqual([locked]);
+    expect(result.current.error).toMatch(/locked/i);
+  });
 
-    await act(async () => {
-      await result.current.bulkDelete(['a', 'b', 'c']);
+  it('refreshes after an ambiguous failure without resurrecting committed deletes', async () => {
+    vi.mocked(getActionItems)
+      .mockResolvedValueOnce({ items: [item('a'), item('b'), item('c')], hasMore: false })
+      // Asked for when the delete has been answered, so it answers after it.
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve({ items: [item('b')], hasMore: false })),
+          ),
+      );
+    vi.mocked(deleteActionItemsBatch).mockImplementation(async () => {
+      invalidateCache(invalidationPatterns.actionItems);
+      throw new Error('Cleanup failed after commit');
     });
-
-    // 'a' and 'c' were actually deleted server-side and must stay gone;
-    // only 'b' (the failed delete) comes back.
-    expect(result.current.items.map((task) => task.id)).toEqual(['b']);
+    const { result } = renderHook(() => useActionItems());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(() => result.current.bulkDelete(['a', 'b', 'c']));
+    expect(getActionItems).toHaveBeenCalledTimes(2);
+    expect(result.current.items).toEqual([item('b')]);
     expect(result.current.error).not.toBeNull();
+    expect(deleteActionItem).not.toHaveBeenCalled();
   });
 
   it('does not bring back a task deleted while an earlier reload was in flight', async () => {
@@ -183,5 +173,143 @@ describe('useActionItems', () => {
     });
     expect(shownIds()).toEqual(['c']);
     expect(getActionItems).toHaveBeenCalledTimes(3);
+  });
+
+  describe('changes made while the list is being read', () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    }
+
+    it('keeps a task ticked when a read from before the tick answers after it', async () => {
+      const oldRead = deferred<never>();
+      vi.mocked(getActionItems)
+        .mockResolvedValueOnce({ items: [item('a'), item('b')], hasMore: false } as never)
+        .mockReturnValueOnce(oldRead.promise)
+        .mockResolvedValue({
+          items: [{ ...item('b'), completed: true }],
+          hasMore: false,
+        } as never);
+      vi.mocked(deleteActionItem).mockImplementation(async () => {
+        invalidateCache(invalidationPatterns.actionItems);
+      });
+      const { result } = renderHook(() => useActionItems());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      // Deleting `a` reloads the list; `b` is ticked before that answer arrives.
+      await act(() => result.current.removeItem('a'));
+      await act(() => result.current.toggleComplete('b', true));
+      await act(async () =>
+        oldRead.resolve({ items: [item('b')], hasMore: false } as never),
+      );
+
+      expect(result.current.items).toEqual([
+        expect.objectContaining({ id: 'b', completed: true }),
+      ]);
+    });
+
+    it.each(['one', 'several'])(
+      'keeps %s deleted when a read answers before the delete and the next read fails',
+      async (count) => {
+        const oldRead = deferred<never>();
+        const write = deferred<void>();
+        const old = { items: [item('a'), item('b')], hasMore: false } as never;
+        vi.mocked(getActionItems)
+          .mockResolvedValueOnce(old)
+          .mockReturnValueOnce(oldRead.promise)
+          .mockRejectedValue(new Error('offline'));
+        const request = async () => {
+          await write.promise;
+          invalidateCache(invalidationPatterns.actionItems);
+        };
+        vi.mocked(deleteActionItem).mockImplementation(request);
+        vi.mocked(deleteActionItemsBatch).mockImplementation(request);
+        const { result } = renderHook(() => useActionItems());
+        await waitFor(() => expect(result.current.loading).toBe(false));
+
+        let removal!: Promise<void>;
+        act(() => {
+          void result.current.refresh();
+          removal =
+            count === 'one'
+              ? result.current.removeItem('a')
+              : result.current.bulkDelete(['a']);
+        });
+        await act(async () => oldRead.resolve(old));
+        expect(result.current.items).toEqual([item('b')]);
+
+        await act(async () => {
+          write.resolve();
+          await removal;
+        });
+        await waitFor(() => expect(result.current.error).toBe('offline'));
+        expect(result.current.items).toEqual([item('b')]);
+      },
+    );
+
+    it('waits for a pending change before it reads again', async () => {
+      const read = deferred<never>();
+      const write = deferred<void>();
+      vi.mocked(getActionItems)
+        .mockResolvedValueOnce({ items: [item('a')], hasMore: false } as never)
+        .mockReturnValueOnce(read.promise)
+        .mockResolvedValue({
+          items: [{ ...item('a'), completed: true }, item('new')],
+          hasMore: false,
+        } as never);
+      vi.mocked(toggleActionItemCompleted).mockReturnValueOnce(write.promise as never);
+      const { result } = renderHook(() => useActionItems());
+      await waitFor(() => expect(result.current.loading).toBe(false));
+
+      let toggle!: Promise<void>;
+      act(() => {
+        void result.current.refresh();
+        toggle = result.current.toggleComplete('a', true);
+      });
+      await act(async () =>
+        read.resolve({ items: [item('a')], hasMore: false } as never),
+      );
+      expect(result.current.items[0].completed).toBe(true);
+      expect(getActionItems).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        write.resolve();
+        await toggle;
+      });
+      await waitFor(() => expect(result.current.items).toHaveLength(2));
+      expect(getActionItems).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it('clears the message of a failed change when the next change succeeds', async () => {
+    vi.mocked(getActionItems).mockResolvedValue({
+      items: [item('a')],
+      hasMore: false,
+    } as never);
+    vi.mocked(toggleActionItemCompleted).mockRejectedValueOnce(new Error('offline'));
+    const { result } = renderHook(() => useActionItems());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(() => result.current.toggleComplete('a', true));
+    expect(result.current.error).toBe('offline');
+
+    await act(() => result.current.toggleComplete('a', true));
+    expect(result.current.items[0].completed).toBe(true);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('keeps saying the list could not be loaded after a task is added to it', async () => {
+    vi.mocked(getActionItems).mockRejectedValue(new Error('Failed to load tasks'));
+    vi.mocked(createActionItem).mockResolvedValue(item('new') as never);
+    const { result } = renderHook(() => useActionItems());
+    await waitFor(() => expect(result.current.error).toBe('Failed to load tasks'));
+
+    await act(async () => {
+      await result.current.addItem({ description: 'new' });
+    });
+    expect(result.current.error).toBe('Failed to load tasks');
   });
 });

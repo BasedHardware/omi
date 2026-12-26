@@ -71,7 +71,7 @@ def test_surface_auth_retains_security_fences_without_registration_or_recovery(e
 
     _, users, _ = endpoint
     auth = users.auth
-    monkeypatch.setattr(auth, 'verify_token', lambda _: 'synthetic-owner')
+    monkeypatch.setattr(auth, 'verify_token', lambda _, **__: 'synthetic-owner')
     deletion, cutover, byok = Mock(), Mock(), Mock()
     monkeypatch.setattr(auth, 'enforce_account_deletion_http_access', deletion)
     monkeypatch.setattr(auth, '_enforce_cutover_http_if_request', cutover)

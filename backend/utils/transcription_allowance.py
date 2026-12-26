@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+# Unlimited managed answer during the one 7-day window after an account's first pendant pairing.
+FIRST_PAIRING_WINDOW_REASON = 'first_pairing_window'
+
 
 @dataclass(frozen=True)
 class TranscriptionAllowance:
@@ -11,10 +14,9 @@ class TranscriptionAllowance:
     ``mode`` is what the client should open: ``managed`` (Omi-billed socket),
     ``on_device`` (no managed minutes to spend — the plan's are used up, the
     subscription is not active, or the answer could not be resolved; the local
-    engine is free on every plan), or ``blocked`` (the desktop trial paywall;
-    nothing opens). ``remaining_seconds`` is ``None`` when the allowance is
-    unlimited (unlimited plans, BYOK, reviewers), else the managed seconds
-    left this month. ``reason`` is a low-cardinality label for logs and tests.
+    engine is free on every plan), or ``blocked`` (nothing opens).
+    ``remaining_seconds`` is ``None`` when the allowance is unlimited (unlimited plans, BYOK, reviewers), else the managed seconds
+    left under the current grant. ``reason`` is a low-cardinality label for logs and tests.
     """
 
     mode: str
@@ -22,10 +24,9 @@ class TranscriptionAllowance:
     reason: str
     # Total managed budget, distinct from remaining after usage. None is unlimited.
     limit_seconds: Optional[int] = 0
-
-    # Internal ladder estimate; intentionally absent from the released-client wire.
-    remaining_units: Optional[float] = None
-    budget_units: Optional[float] = None
+    # Seconds Go sessions transcribed this month that the usage ledger already counts, so
+    # remaining plus this is what the owner had before any Go work. None when it could not be read.
+    go_published_seconds: Optional[int] = 0
 
     @property
     def managed(self) -> bool:

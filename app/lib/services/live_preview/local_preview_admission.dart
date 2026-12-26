@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
+import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Extra listeners on a capture audio tap. The capture's single nullable slot
@@ -29,9 +30,13 @@ class AudioTapListeners {
 /// One pendant frame bound for the socket: its payload and, when the safety WAL
 /// positioned it, the evidence frame that carries the same bytes.
 class HeldPendantFrame {
-  const HeldPendantFrame(this.payload, [this.positioned, this.walAccepted = false, this.capturedAt]);
+  const HeldPendantFrame(this.payload, [this.positioned, this.walAccepted = false, this.capturedAt, this.packetIndex]);
 
   final List<int> payload;
+
+  /// The pendant's 16-bit transport index for this frame, when it came from one BLE packet. An End
+  /// checkpoint follows the frame that carries its closing index onto the socket.
+  final int? packetIndex;
   final WalFrame? positioned;
 
   /// When capture saw the frame (journal timestamps if it must be preserved).
@@ -151,6 +156,7 @@ class LocalPreviewAdmission {
 
   void _latchTimeout(void Function(HeldPendantFrame frame)? send) {
     _cancelDeadline();
+    leftOutByTour = false;
     _report(LocalPreviewVerdictOutcome.timeout);
     _verdictPendingSince = null;
     _refusedForSocket = true;
@@ -184,8 +190,70 @@ class LocalPreviewAdmission {
   final List<HeldPendantFrame> _held = [];
   int get heldFramesForTesting => _held.length;
 
+  /// Frames are waiting for this socket's first answer.
+  bool get holdsFrames => _held.isNotEmpty;
+
   LivePreviewController? preview;
   bool admitted = false;
+
+  /// One-way for this capture. Reconnects must not ask for another engine.
+  bool _engineUnavailableForCapture = false;
+  bool get engineUnavailableForCapture => _engineUnavailableForCapture;
+
+  // A reconnect can remove the offer, but cannot opt an older recording in.
+  bool liveWordsFallbackAllowed = false;
+  bool? _captureFallback;
+  bool _reportedFallback = false;
+
+  bool get fallbackActive => admitted && liveWordsFallbackAllowed && preview?.vendorFallbackActive == true;
+
+  void refuseEngineForCapture({
+    required void Function() sendControl,
+    required void Function(HeldPendantFrame frame) send,
+  }) {
+    if (engineUnavailableForCapture) return;
+    _engineUnavailableForCapture = true;
+    // Same socket: control must precede every flushed binary frame.
+    sendControl();
+    refuseForSocket(send: send);
+  }
+
+  /// A negotiated display stream never takes custody of the recording.
+  void handleUnavailableEngine({
+    required void Function(Map<String, String> payload) sendControl,
+    required void Function(HeldPendantFrame frame) send,
+    required void Function() revokeJournal,
+  }) {
+    final live = preview;
+    if (!admitted || live == null || live.phase != LivePreviewPhase.unavailable) return;
+    final payload = {
+      'type': 'local_preview_engine_unavailable',
+      'reason': live.selected!.reason.wireName,
+      if (liveWordsFallbackAllowed) 'fallback': 'live_words',
+    };
+    if (liveWordsFallbackAllowed) {
+      if (!_reportedFallback) {
+        _reportedFallback = true;
+        sendControl(payload);
+      }
+      live.enableVendorFallback();
+      onChanged();
+      return;
+    }
+    refuseEngineForCapture(sendControl: () => sendControl(payload), send: send);
+    revokeJournal();
+  }
+
+  /// Account cleanup must preserve suppressed, not-yet-durable frames for the old owner.
+  bool preserveForAccountChange(List<HeldPendantFrame> frames, MobileStandardBatch? lane, String? recordingSessionId,
+          {bool microphone = false}) =>
+      lane?.preserveForOwner(
+        [for (final frame in frames) (frame.payload, frame.capturedAt ?? now())],
+        codec: microphone ? BleAudioCodec.opus : pendantCodec,
+        microphone: microphone,
+        recordingSessionId: recordingSessionId,
+      ) ??
+      false;
 
   /// This socket is settled as refused (hold timed out or overflowed and its
   /// frames already streamed, or a client gate flipped mid-session): a later
@@ -193,6 +261,11 @@ class LocalPreviewAdmission {
   bool _refusedForSocket = false;
   bool get refusedForSocketForTesting => _refusedForSocket;
   DateTime? _verdictPendingSince;
+
+  /// This socket has no grant only because the device tour was running when it opened, or started
+  /// on it. It stays the capture's socket after the tour, and the server sends it no live words.
+  /// Kept while a replacement socket waits for its verdict, so the words on screen don't blink.
+  bool leftOutByTour = false;
 
   // Per-socket verdict measurement (telemetry only; never changes routing).
   DateTime? _socketDeclaredAt;
@@ -228,14 +301,12 @@ class LocalPreviewAdmission {
   BleAudioCodec pendantCodec = BleAudioCodec.opus;
 
   /// Wires [live] to both taps. Returns the matching teardown.
-  void Function() install(LivePreviewController live, AudioTapListeners device, AudioTapListeners phone) {
+  void Function() install(LivePreviewController live, AudioTapListeners device) {
     preview = live;
-    void onPendant(List<int> packet) => live.onPendantPacket(packet, pendantCodec);
+    void onPendant(List<int> packet) => live.onCaptureFrame(packet, pendantCodec);
     device.add(onPendant);
-    phone.add(live.onPhonePcm);
     return () {
       device.remove(onPendant);
-      phone.remove(live.onPhonePcm);
       if (identical(preview, live)) preview = null;
       live.dispose();
     };
@@ -244,6 +315,7 @@ class LocalPreviewAdmission {
   void _set(bool value) {
     final changed = admitted != value;
     admitted = value;
+    if (!value) liveWordsFallbackAllowed = false;
     if (changed) onChanged();
     final live = preview;
     if (live == null) return;
@@ -254,7 +326,12 @@ class LocalPreviewAdmission {
   /// Frames still held from an unresolved earlier socket carry over and are
   /// resolved against this socket's verdict; a socket that did not ask is a
   /// refusal, so they are [send] to it now, before any newer frame.
-  void socketPublished({required bool declared, required void Function(HeldPendantFrame frame) send}) {
+  void socketPublished({
+    required bool declared,
+    required void Function(HeldPendantFrame frame) send,
+    bool duringTour = false,
+  }) {
+    if (!declared) leftOutByTour = duringTour;
     if (admitted) _set(false);
     _report(LocalPreviewVerdictOutcome.socketClosed); // An unsettled predecessor.
     _cancelDeadline();
@@ -278,13 +355,20 @@ class LocalPreviewAdmission {
   /// refusal [send]s every held frame, in order, before this returns.
   bool verdict({
     required bool granted,
+    bool ready = false,
+    bool liveWordsFallback = false,
     required bool socketDeclared,
     required void Function(HeldPendantFrame frame) send,
   }) {
     // A verdict that arrives after the deadline is the timeout's refusal.
     if (_deadlinePassed()) _latchTimeout(null);
     _cancelDeadline();
-    final effective = granted && socketDeclared && preview != null && !_refusedForSocket;
+    final effective =
+        granted && socketDeclared && preview != null && !_refusedForSocket && !engineUnavailableForCapture;
+    if (ready && _verdictPendingSince != null) {
+      _captureFallback ??= effective && liveWordsFallback;
+      liveWordsFallbackAllowed = effective && liveWordsFallback && _captureFallback!;
+    }
     _report(effective ? LocalPreviewVerdictOutcome.granted : LocalPreviewVerdictOutcome.refused);
     _verdictPendingSince = null;
     if (effective) {
@@ -297,6 +381,11 @@ class LocalPreviewAdmission {
       _flush(send);
     }
     if (effective != admitted) _set(effective);
+    // An undeclared socket's `ready` is no answer to a request.
+    if (socketDeclared && leftOutByTour) {
+      leftOutByTour = false;
+      onChanged();
+    }
     return effective;
   }
 
@@ -304,7 +393,8 @@ class LocalPreviewAdmission {
   /// Transcribe Later, kept on the phone…): this socket now streams like any
   /// other, so the preview hides and no later grant on it re-admits. Returns
   /// whether an admission was dropped.
-  bool refuseForSocket({required void Function(HeldPendantFrame frame) send}) {
+  bool refuseForSocket({required void Function(HeldPendantFrame frame) send, bool duringTour = false}) {
+    leftOutByTour = duringTour;
     _cancelDeadline();
     _refusedForSocket = true;
     _verdictPendingSince = null;
@@ -339,6 +429,7 @@ class LocalPreviewAdmission {
   void end({
     void Function(HeldPendantFrame frame)? send,
     bool Function(List<HeldPendantFrame> frames)? preserveForAccountChange,
+    bool sameCapture = false,
   }) {
     _cancelDeadline();
     _socketSend = null;
@@ -354,9 +445,13 @@ class LocalPreviewAdmission {
       }
     }
     admitted = false;
+    _engineUnavailableForCapture = false;
+    liveWordsFallbackAllowed = false;
+    _captureFallback = null;
+    _reportedFallback = false;
     _verdictPendingSince = null;
     _held.clear();
-    preview?.endCapture();
+    sameCapture ? preview?.rollCapture() : preview?.endCapture();
   }
 
   /// Copies of WAL-accepted frames this router kept off the socket after a

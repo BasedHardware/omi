@@ -2,6 +2,7 @@
 Tools for accessing and managing user action items.
 """
 
+from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timedelta, timezone
 import re
 from typing import Any, Dict, List, Optional, Tuple, cast
@@ -15,6 +16,8 @@ from utils.messaging.projection import surface_runtime
 from utils.messaging.turn_context import phone_reminder_confirmation
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
 import database.action_items as action_items_db
+
+conversations_db: Any = None
 from utils.notifications import (
     send_action_item_completed_notification,
     send_action_item_created_notification,
@@ -24,7 +27,10 @@ from utils.notifications import (
 from utils.model_text import count_header, format_date, format_instant, truncation_note
 from utils.user_clock import clock_for_config
 from utils.retrieval.chat_scope import apply_chat_scope_dates, chat_scope_from_config
+from utils.retrieval.transcript_recall import register_sources
 from utils.retrieval.turn_refs import register_record_ref, resolve_edit_ref
+from utils.retrieval.tool_services.action_items import create_action_item
+from utils.task_intelligence.task_source_validation import TaskSourceValidationError
 import logging
 
 logger = logging.getLogger(__name__)
@@ -44,6 +50,15 @@ except ImportError:
 # character size and tell the model to summarize what it has and offer to narrow.
 MAX_ACTION_ITEMS_FOR_LLM = 200
 MAX_RESULT_CHARS = 60000
+
+
+def _read_back(uid: str, action_item_id: str) -> Optional[Dict[str, Any]]:
+    """The row after a write that already succeeded; a failed read must not turn that write into an error."""
+    try:
+        return action_items_db.get_action_item(uid, action_item_id)
+    except Exception as e:
+        logger.error('Action item saved but not read back: %s', type(e).__name__)
+        return None
 
 
 def _cap_action_items_for_llm(items: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], bool]:
@@ -369,6 +384,7 @@ def get_action_items_tool(
             results_truncated = True
             break
         register_record_ref(configurable, 'tasks', item.get('id'))
+        register_sources(configurable, item)
         shown += 1
         channel_items = configurable.get('channel_items')
         if item.get('id') and isinstance(channel_items, list):
@@ -451,6 +467,15 @@ def create_action_item_tool(
     # Validate description
     if not description or not description.strip():
         return "Error: Description is required to create an action item."
+
+    if conversation_id is not None:
+        conv_db = conversations_db
+        if conv_db is None:
+            import database.conversations as conv_db
+        conversation = read_product_conversation(conv_db.get_conversation, uid, conversation_id)
+        if not conversation or conv_db.is_soft_deleted(conversation):
+            return f"Error: Conversation with ID '{conversation_id}' not found."
+
     # Prepare action item data
     action_item_data: Dict[str, Any] = {
         'description': description.strip(),
@@ -503,16 +528,16 @@ def create_action_item_tool(
 
     # Create the action item
     try:
-        action_item_id = action_items_db.create_action_item(uid, action_item_data)
+        action_item_id = create_action_item(uid, action_item_data)
         if not action_item_id:
             return "Error: Failed to create action item."
 
         logger.info(f"✅ create_action_item_tool - successfully created action item {action_item_id}")
 
         # Get the created item for confirmation
-        created_item = action_items_db.get_action_item(uid, action_item_id)
+        created_item = _read_back(uid, action_item_id)
         if not created_item:
-            return "Action item created, but couldn't retrieve details."
+            return "Action item created, but couldn't retrieve details. It is saved: do not create it again."
 
         # Build concise confirmation message
         task_desc = created_item.get('description', 'Task')
@@ -557,6 +582,8 @@ def create_action_item_tool(
 
         return result
 
+    except TaskSourceValidationError as e:
+        return f'Error: {e} Ask the user to choose an available source; do not retry by dropping the source link.'
     except Exception as e:
         logger.error(f"❌ Error creating action item: {e}", exc_info=True)
         return "Error creating action item. Please try again."
@@ -606,7 +633,7 @@ def update_action_item_tool(
     """
     logger.info(
         f"🔧 update_action_item_tool called - action_item_id: {action_item_id}, "
-        f"completed: {completed}, description: {description}, due_at: {due_at}"
+        f"completed: {completed}, has_description: {description is not None}, due_at: {due_at}"
     )
 
     # Get config from parameter or context variable (like other tools do)
@@ -637,14 +664,14 @@ def update_action_item_tool(
         return "Error: User ID not found in configuration"
     clock = clock_for_config(cfg, uid)
 
-    # Check if action item exists
+    # Check if action item exists and is not soft-deleted
     resolved_id, ref_error = resolve_edit_ref(configurable, 'tasks', action_item_id, parameter='action_item_id')
     if ref_error:
         return ref_error
     assert resolved_id is not None
     action_item_id = resolved_id
     existing_item = action_items_db.get_action_item(uid, action_item_id)
-    if not existing_item:
+    if not existing_item or existing_item.get('deleted', False):
         return f"Error: Action item with ID '{action_item_id}' not found. Please use get_action_items_tool first to get the correct ID."
 
     # Prepare update data
@@ -710,7 +737,7 @@ def update_action_item_tool(
         logger.info(f"✅ update_action_item_tool - successfully updated action item {action_item_id}")
 
         # Get updated item for confirmation
-        updated_item = action_items_db.get_action_item(uid, action_item_id)
+        updated_item = _read_back(uid, action_item_id)
         if not updated_item:
             return f"Successfully updated action item '{action_item_id}', but couldn't retrieve details."
         result = f"Successfully updated action item: {updated_item.get('description', 'Unknown')}\n"
@@ -749,6 +776,15 @@ def update_action_item_tool(
 
         return result
 
+    except chat_edits.UnsupportedChatEditField as e:
+        # The fence refused a field the chat editor cannot write. Name it so the
+        # model can retry with a supported argument instead of the user's edit
+        # failing opaquely.
+        logger.warning(f"⚠️ update_action_item_tool - refused unsupported field(s): {', '.join(e.fields)}")
+        return (
+            f"Error: the chat editor cannot change {', '.join(e.fields)}. "
+            "Retry with completed, description, due_at, clear_due_date, or delete."
+        )
     except Exception as e:
         logger.error(f"❌ Error updating action item: {e}", exc_info=True)
         return "Error updating action item. Please try again."

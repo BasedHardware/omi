@@ -5,7 +5,22 @@ from uuid import NAMESPACE_URL, uuid5
 
 from utils.batch_pipeline.contracts import MAX_PROJECTION_PARTS, projection_speech_spans
 from utils.sync.vad_segments import merge_and_cap_vad_segments
-from diarizer.batch_pipeline import validate_words
+from utils.batch_pipeline.word_validation import validate_words
+
+
+def stamp_speaker(segment, item, payload, authoritative, batch_segment_id):
+    """Keep source timing alongside the provider partition through re-scoping."""
+    segment.speaker_id_scope = (
+        f'final:batch:{batch_segment_id or item.segment_id}' if authoritative else f'sync:{item.segment_id}'
+    )
+    segment.stt_provider = payload.get('words_provider')
+    if item.timing_store is not None:
+        segment.provider_speaker = {
+            'id': segment.speaker_id,
+            'scope': segment.speaker_id_scope,
+            'provider': segment.stt_provider,
+            'timing_store': item.timing_store,
+        }
 
 
 def bounded_projection_words(words, duration):
@@ -19,26 +34,60 @@ def bounded_projection_words(words, duration):
     return [{**word, 'timestamp': [min(value, duration) for value in word['timestamp']]} for word in words]
 
 
-def align_projection_words(words, payload, segment_id):
-    """Preserve provider grouping while keeping point words out of voice evidence."""
+def align_projection_words(words, payload, segment_id, *, go=False):
+    """Preserve provider grouping while keeping point words out of voice evidence.
+
+    ``go``: Go Batch wrote the lines (``assign_segments.go``), and every point word is a line of its own there.
+    """
     from utils.conversations.final_pass_assignment import assign_words
 
     aligned = words if payload.get('recovery_version') == 1 else assign_words(words, payload['diarization']['turns'])
+    if go:
+        return [
+            (
+                {**word, 'speaker': f'BATCH_UNASSIGNED_{segment_id}_point_{index}'}
+                if word['timestamp'][0] == word['timestamp'][1]
+                else word
+            )
+            for index, word in enumerate(aligned)
+        ]
     # Point words have text but no captured voice evidence. The legacy grouper
     # must not merge them with positive-duration neighbours in either producer.
-    return [
-        (
-            {**word, 'speaker': f'BATCH_UNASSIGNED_{segment_id}_point_{index}'}
-            if word['timestamp'][0] == word['timestamp'][1]
-            else word
-        )
-        for index, word in enumerate(aligned)
-    ]
+    grouped = []
+    point_at = None
+    point_words = set()
+    for word in aligned:
+        start, end = word['timestamp']
+        if start != end:
+            point_at = None
+            grouped.append(word)
+            continue
+        if start != point_at:
+            point_at = start
+            point_words.clear()
+        if word['word'] not in point_words:
+            point_words.add(word['word'])
+            grouped.append({**word, 'speaker': f'BATCH_UNASSIGNED_{segment_id}_point_{start}'})
+    return grouped
+
+
+def _recovery_part_id(item, index):
+    if item.capture_time_trust != 'untrusted':
+        return item.conversation_id
+    # Source + admitted PCM unit start + VAD part index, independent of bundle
+    # IDs and model word-edge jitter. Disconnected parts and separate units
+    # cannot replace each other's transcripts.
+    first = round(item.capture_at * 16000)
+    return 'receipt-part-' + uuid5(NAMESPACE_URL, f'{item.conversation_id}:{first}:{index}').hex
+
+
+def projection_part_id(segment_id, index):
+    return uuid5(NAMESPACE_URL, f'batch-part:{segment_id}:{index}').hex
 
 
 def split_result(item, payload):
     duration = float(payload['audio_seconds'])
-    if not 0 < duration <= 7200 or abs(duration - item.duration_seconds) > 0.1:
+    if not 0 < duration <= 7200 or abs(duration - item.duration_seconds) > 0.1 + 1 / 16000 + 1e-9:
         raise ValueError('result audio duration differs from admitted capture')
     words = bounded_projection_words(payload['words'], duration)
     if 'speech_spans' in payload or item.requires_compute_admission:
@@ -51,7 +100,7 @@ def split_result(item, payload):
     if not 1 <= len(groups) <= MAX_PROJECTION_PARTS:
         raise ValueError('bounded projection part count required')
     if len(groups) == 1 and 'speech_spans' not in payload:
-        return [(item, payload)]
+        return [(replace(item, conversation_id=_recovery_part_id(item, 0)), payload)]
     buckets: list[list[dict]] = [[] for _ in groups]
     index = 0
     for word in words:
@@ -65,14 +114,21 @@ def split_result(item, payload):
         end = max([group['end'], *(word['timestamp'][1] for word in selected)])
         part = replace(
             item,
-            segment_id=uuid5(NAMESPACE_URL, f'batch-part:{item.segment_id}:{index}').hex,
+            segment_id=projection_part_id(item.segment_id, index),
             capture_at=item.capture_at + start,
             duration_seconds=end - start,
+            conversation_id=_recovery_part_id(item, index),
         )
         turns = [
             {**turn, 'start': max(start, turn['start']) - start, 'end': min(end, turn['end']) - start}
             for turn in payload['diarization']['turns']
             if turn['start'] < end and turn['end'] > start
+        ]
+        # The part's words and speech proof must share the same local clock.
+        local_spans = [
+            {'start': max(start, span['start']) - start, 'end': min(end, span['end']) - start}
+            for span in spans
+            if span['start'] < end and span['end'] > start
         ]
         parts.append(
             (
@@ -80,7 +136,8 @@ def split_result(item, payload):
                 {
                     **payload,
                     'audio_seconds': end - start,
-                    'speech_seconds': sum(max(0, min(end, span['end']) - max(start, span['start'])) for span in spans),
+                    'speech_seconds': sum(span['end'] - span['start'] for span in local_spans),
+                    **({'speech_spans': local_spans} if 'speech_spans' in payload else {}),
                     'words': [
                         {**word, 'timestamp': [value - start for value in word['timestamp']]} for word in selected
                     ],

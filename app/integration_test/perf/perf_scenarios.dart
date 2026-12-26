@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nested/nested.dart';
 import 'package:provider/provider.dart';
+import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/env/env.dart';
@@ -12,7 +13,6 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/gen/episodes_wire.g.dart' as episode_wire;
 import 'package:omi/backend/schema/structured.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/backend/schema/action_item.dart' show ActionItemsResponse;
 import 'package:omi/pages/action_items/action_items_page.dart';
@@ -397,10 +397,14 @@ class PerfWorld {
 }
 
 /// Advance real fixture transport and then the fake-zone continuations. A single
-/// real delay cannot finish multi-step headers/body/SSE work in a fake clock.
+/// real delay cannot finish multi-step headers/body/SSE work in a fake clock,
+/// so the number of turns is the load-bearing part; loopback responses land in
+/// ~1-5 ms, so each turn only needs a short real wait. This runs inside every
+/// scroll fling iteration of the measured scenarios, so the per-turn delay was
+/// a large share of the gate's wall time at 20 ms x 5.
 Future<void> drainFixtureIo(WidgetTester tester, {int cycles = 5}) async {
   for (var i = 0; i < cycles; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 8)));
     await tester.pump();
   }
 }
@@ -460,7 +464,7 @@ List<SingleChildWidget> providersFor(String name, PerfWorld world) => switch (na
 
 /// A sync in progress: a device catch-up with WALs still missing, read by the device page
 /// through its production selectors.
-class _PerfSyncProvider extends ChangeNotifier implements SyncProvider {
+class _PerfSyncProvider extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
   @override
   SyncState get syncState => const SyncState(status: SyncStatus.syncing);
   @override
@@ -531,13 +535,10 @@ Future<void> runLiveScenario(WidgetTester tester, PerfWorld world, String name) 
     case 'home_live_scroll':
       // The shell's Scaffold supplies the Material the capture card's ink needs; the first
       // frames still show the card while the episodes capability is in flight.
-      globalNavigatorKey.currentState!.push(MaterialPageRoute<void>(
-          builder: (_) => Scaffold(
-              body: ConversationsPage(
-                  requestInitialLoad: false, loadRecaps: () async => (items: <DailySummary>[], ok: true)))));
+      globalNavigatorKey.currentState!.push(
+          MaterialPageRoute<void>(builder: (_) => const Scaffold(body: ConversationsPage(requestInitialLoad: false))));
       await settleLiveEpisode(tester, world);
-      expect(find.byKey(const ValueKey('home_live_episode_row')), findsOneWidget,
-          reason: 'Home must show the live episode row');
+      expect(find.byKey(const ValueKey('home_live')), findsOneWidget, reason: 'Home must show the live episode row');
       await liveScrollRoundTrip(tester, world, ConversationsPage);
       globalNavigatorKey.currentState!.pop();
       await drainFixtureIo(tester);
@@ -653,9 +654,8 @@ class _TabShellPageState extends State<_TabShellPage> {
   @override
   Widget build(BuildContext context) {
     final selected = context.select<HomeProvider, int>((home) => home.selectedIndex);
-    _pages[selected] ??= selected == HomeProvider.homeTab
-        ? ConversationsPage(requestInitialLoad: false, loadRecaps: () async => (items: <DailySummary>[], ok: true))
-        : const ActionItemsPage();
+    _pages[selected] ??=
+        selected == HomeProvider.homeTab ? const ConversationsPage(requestInitialLoad: false) : const ActionItemsPage();
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(
@@ -706,8 +706,7 @@ Future<void> runScenario(WidgetTester tester, PerfWorld world, String name) asyn
     return;
   }
   final Widget page = switch (name) {
-    'home_scroll' =>
-      ConversationsPage(requestInitialLoad: false, loadRecaps: () async => (items: <DailySummary>[], ok: true)),
+    'home_scroll' => const ConversationsPage(requestInitialLoad: false),
     'detail_scroll' => ConversationDetailPage(
         conversation: world.conversations.conversations.singleWhere((c) => c.id == 'perf-conv-0'),
         initialTab: ConversationTab.transcript),

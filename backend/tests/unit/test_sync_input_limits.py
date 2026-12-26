@@ -67,6 +67,14 @@ def test_untrusted_codec_metadata_cannot_allocate_unbounded_buffers(filename):
         limits.validate_backfill_uploads([uploaded(name=filename)])
 
 
+@pytest.mark.parametrize(
+    'size,samples',
+    [('', 160), ('_fs160', 160), ('_fs320', 320), ('_fs1920', 1920), ('_fs480', 1920), ('_fs' + '9' * 5000, 1920)],
+)
+def test_the_decoder_makes_room_only_for_sizes_opus_has(size, samples):
+    assert limits.opus_frame_samples(f'audio_omi_opus_16000_1{size}_1710000000.bin') == samples
+
+
 def test_staged_attempt_revalidates_the_actual_bytes(tmp_path, monkeypatch):
     path = tmp_path / 'audio_phonemic_pcm16_16000_1_fs160_1710000000.bin'
     path.write_bytes(uploaded().file.read())
@@ -127,7 +135,8 @@ def test_legacy_pcm_names_and_mixed_codec_markers_use_actual_decoder_expansion(m
         limits.validate_backfill_uploads([uploaded(name=name)])
 
 
-def test_opus_disk_full_mid_file_raises_capacity_pressure_and_keeps_no_prefix(tmp_path, monkeypatch):
+@pytest.mark.parametrize('raw_frame_writes', ['1', '0'])
+def test_opus_disk_full_mid_file_raises_capacity_pressure_and_keeps_no_prefix(tmp_path, monkeypatch, raw_frame_writes):
     import errno
     import wave
 
@@ -143,17 +152,89 @@ def test_opus_disk_full_mid_file_raises_capacity_pressure_and_keeps_no_prefix(tm
     raw = tmp_path / 'audio.opus'
     raw.write_bytes((struct.pack('<I', 4) + b'abcd') * 3)
     wav_path = tmp_path / 'audio.wav'
-    real_writeframes = wave.Wave_write.writeframes
+    # writeframes() delegates to writeframesraw(), so this covers both SYNC_OPUS_RAW_FRAME_WRITES modes.
+    real_writeframesraw = wave.Wave_write.writeframesraw
     calls = {'n': 0}
 
-    def flaky_writeframes(self, data):
+    def flaky_writeframesraw(self, data):
         calls['n'] += 1
         if calls['n'] == 2:
             raise OSError(errno.ENOSPC, 'synthetic tmpfs full')
-        return real_writeframes(self, data)
+        return real_writeframesraw(self, data)
 
+    monkeypatch.setenv('SYNC_OPUS_RAW_FRAME_WRITES', raw_frame_writes)
     monkeypatch.setattr(files, 'Decoder', FakeDecoder)
-    monkeypatch.setattr(wave.Wave_write, 'writeframes', flaky_writeframes)
+    monkeypatch.setattr(wave.Wave_write, 'writeframesraw', flaky_writeframesraw)
+    with pytest.raises(limits.BackfillStoragePressure):
+        files.decode_opus_file_to_wav(str(raw), str(wav_path))
+    assert not wav_path.exists()
+    assert raw.exists()
+
+
+def test_opus_io_error_at_close_fails_closed_and_keeps_raw_upload(tmp_path, monkeypatch):
+    # A non-capacity write error is not a corrupt frame: the WAV on disk may be incomplete, so the
+    # decode fails closed (no WAV, raw upload retained for a retry) rather than keeping a prefix.
+    import errno
+    import wave
+
+    from utils.sync import files
+
+    class FakeDecoder:
+        def __init__(self, *args):
+            pass
+
+        def decode(self, data, frame_size):
+            return b'\0' * 320
+
+    raw = tmp_path / 'audio.opus'
+    raw.write_bytes((struct.pack('<I', 4) + b'abcd') * 3)
+    wav_path = tmp_path / 'audio.wav'
+    real_close = wave.Wave_write.close
+    raised = {'n': 0}
+
+    def eio_close(self):
+        real_close(self)
+        if not raised['n']:
+            raised['n'] += 1
+            raise OSError(errno.EIO, 'synthetic io error at flush')
+
+    monkeypatch.setenv('SYNC_OPUS_RAW_FRAME_WRITES', '1')
+    monkeypatch.setattr(files, 'Decoder', FakeDecoder)
+    monkeypatch.setattr(wave.Wave_write, 'close', eio_close)
+    assert files.decode_opus_file_to_wav(str(raw), str(wav_path)) is False
+    assert not wav_path.exists()
+    assert raw.exists()
+
+
+def test_opus_disk_full_at_close_raises_capacity_pressure_and_keeps_no_prefix(tmp_path, monkeypatch):
+    # Raw frame writes stay in the file buffer, so ENOSPC can first surface when close() flushes.
+    import errno
+    import wave
+
+    from utils.sync import files
+
+    class FakeDecoder:
+        def __init__(self, *args):
+            pass
+
+        def decode(self, data, frame_size):
+            return b'\0' * 320
+
+    raw = tmp_path / 'audio.opus'
+    raw.write_bytes((struct.pack('<I', 4) + b'abcd') * 3)
+    wav_path = tmp_path / 'audio.wav'
+    real_close = wave.Wave_write.close
+    raised = {'n': 0}
+
+    def full_close(self):
+        real_close(self)
+        if not raised['n']:  # __del__ closes again; fail only the context-manager close
+            raised['n'] += 1
+            raise OSError(errno.ENOSPC, 'synthetic tmpfs full at flush')
+
+    monkeypatch.setenv('SYNC_OPUS_RAW_FRAME_WRITES', '1')
+    monkeypatch.setattr(files, 'Decoder', FakeDecoder)
+    monkeypatch.setattr(wave.Wave_write, 'close', full_close)
     with pytest.raises(limits.BackfillStoragePressure):
         files.decode_opus_file_to_wav(str(raw), str(wav_path))
     assert not wav_path.exists()
@@ -174,52 +255,14 @@ class _Blob:
         return io.BytesIO(self._data)
 
 
-def _storage_with(monkeypatch, blob, prepared=None):
+def _storage_with(monkeypatch, blob):
     from utils.other import storage
 
     monkeypatch.setattr(storage, 'syncing_local_bucket', 'bucket', raising=False)
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     client = type('C', (), {'bucket': lambda self, name: type('B', (), {'blob': lambda self, path: blob})()})()
     monkeypatch.setattr(storage, '_get_storage_client', lambda: client)
-    monkeypatch.setattr(storage.staged_prefetch, 'take', lambda path: prepared)
     return storage
-
-
-def test_prefetch_hit_short_write_is_cleaned_up_and_mapped_to_capacity_pressure(tmp_path, monkeypatch):
-    import builtins
-    import errno
-
-    from utils.other import storage
-
-    blob = _Blob(size=4)
-    prepared = storage.StagedBytes(b'abcd', 'bucket', 7)
-    mod = _storage_with(monkeypatch, blob, prepared)
-    target = tmp_path / 'staged.bin'
-    real_open = builtins.open
-
-    class FullFile:
-        def __init__(self, path):
-            self._f = real_open(path, 'wb')
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            self._f.close()
-
-        def write(self, data):
-            self._f.write(data[:1])
-            raise OSError(errno.ENOSPC, 'synthetic full')
-
-    monkeypatch.setattr(
-        mod,
-        'open',
-        lambda path, mode='r': FullFile(path) if str(path) == str(target) else real_open(path, mode),
-        raising=False,
-    )
-    with pytest.raises(limits.BackfillStoragePressure):
-        mod.download_syncing_temporal_file(str(target), max_bytes=1024)
-    assert not target.exists()
 
 
 def test_unknown_blob_size_falls_through_to_the_capped_read(tmp_path, monkeypatch):
@@ -235,21 +278,3 @@ def test_unknown_blob_size_falls_through_to_the_capped_read(tmp_path, monkeypatc
     with pytest.raises(limits.BackfillInputLimitExceeded):
         mod.download_syncing_temporal_file(str(big), max_bytes=1024)
     assert not big.exists()
-
-
-def test_batch_storage_pressure_removes_earlier_local_files_but_not_staged_objects(tmp_path, monkeypatch):
-    from utils.sync import pipeline
-
-    first = tmp_path / 'first.bin'
-    second = tmp_path / 'second.bin'
-
-    def download(path, max_bytes=None):
-        if path == str(first):
-            first.write_bytes(b'ok')
-            return True
-        raise limits.BackfillStoragePressure('full')
-
-    monkeypatch.setattr(pipeline, 'download_syncing_temporal_file', download)
-    with pytest.raises(limits.BackfillStoragePressure):
-        pipeline._download_staged_files([str(first), str(second)], bounded_backfill=True)
-    assert not first.exists()

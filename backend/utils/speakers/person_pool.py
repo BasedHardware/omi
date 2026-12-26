@@ -10,6 +10,7 @@ from config.refactor_modes import serving_for, shadow_or_serve
 from utils.owner_voice_evidence import pool_owner_vectors
 from utils.stt.voiceprints import usable_person_voiceprint
 from utils.speakers import policy
+from utils.speakers.auto_enroll import MODEL as SPEAKER_EMBEDDING_MODEL
 from utils.speakers.refinement import unit
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import PersonVoiceQualityReason, ReasonFamily, reason_label
@@ -29,6 +30,11 @@ def reject(reason: str) -> NoReturn:
     QUALITY.labels(outcome=reason_label(ReasonFamily.SPEAKER_EVIDENCE, reason, PersonVoiceQualityReason)).inc()
     logger.info('event=refactor_shadow lane=L2 check=person_sample_quality outcome=disagree')
     raise PersonVoiceQualityError(reason)
+
+
+def voiceprint_fields(embedding: Sequence[float]) -> dict[str, Any]:
+    """A stored voiceprint and the model that produced it."""
+    return {'speaker_embedding': embedding, 'speaker_embedding_model_version': SPEAKER_EMBEDDING_MODEL}
 
 
 def shadow_profile(uid, person, profile):
@@ -126,6 +132,10 @@ def pool_profile(person: Mapping, profile: Mapping) -> tuple[dict, list[str]]:
     )
     entries = entries[-MAX_CONTRIBUTIONS:]
     update = {**profile, **_materialize(base, entries)}
+    if existing is not None and person.get('speaker_embedding_model_version') != profile.get(
+        'speaker_embedding_model_version'
+    ):
+        update['speaker_embedding_model_version'] = None  # the pool mixes a vector whose model is not known to match
     QUALITY.labels(outcome='accepted').inc()
     removed = [path for path in person.get('speech_samples') or [] if path not in update['speech_samples']]
     return update, removed

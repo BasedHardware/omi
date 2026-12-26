@@ -6,6 +6,7 @@ import os
 import secrets
 from collections import defaultdict
 from datetime import datetime, timezone
+from functools import partial
 from typing import List, Tuple, Dict, Any, Optional, Set, cast
 
 import httpx
@@ -14,16 +15,20 @@ from pydantic import ValidationError
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
+    current_app_records,
+    active_creator_ids,
+    viewer_projections,
+    get_app_reviews_from_db,
+    resolve_marketplace_app,
+    username_owner_db,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     get_private_apps_db,
     get_public_unapproved_apps_db,
-    get_public_approved_apps_db,
+    get_public_approved_apps_cached_db,
+    invalidate_public_approved_apps_cache,
     get_app_by_id_db,
     get_app_usage_history_db,
     set_app_review_in_db,
-    get_app_usage_count_db,
-    get_app_memory_created_integration_usage_count_db,
-    get_app_memory_prompt_usage_count_db,
     add_tester_db,
     add_app_access_for_tester_db,
     remove_app_access_for_tester_db,
@@ -31,22 +36,30 @@ from database.apps import (
     is_tester_db,
     can_tester_access_app_db,
     get_apps_for_tester_db,
-    get_app_chat_message_sent_usage_count_db,
     update_app_in_db,
     get_audio_apps_count,
     get_persona_by_uid_db,
-    update_persona_in_db,
+    get_persona_by_username_db,
     get_omi_personas_by_uid_db,
     get_api_key_by_hash_db,
     get_popular_apps_db,
+    is_listable_popular_app,
 )
 from database.auth import get_user_name
+from database.persona_sources import save_persona_build
+from models.persona_sources import omi_writes_prompt, short_persona_description, short_persona_prompt
+from database.account_deletion_marker import account_deletion_blocks_user_work
+from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversations import get_conversations
 from database._client import db as firestore_db
 from utils.memory.memory_service import MemoryService
 from database.redis_db import (
+    get_app_cache_by_id,
+    POPULAR_APPS_CACHE_KEY,
     get_enabled_apps,
-    get_app_reviews,
+    get_app_reviews_or_none,
+    get_apps_reviews_or_none,
+    fill_app_reviews_cache,
     get_generic_cache,
     set_generic_cache,
     set_app_usage_history_cache,
@@ -54,37 +67,86 @@ from database.redis_db import (
     get_app_money_made_cache,
     set_app_money_made_cache,
     get_apps_installs_count,
-    get_apps_reviews,
-    get_app_cache_by_id,
-    set_app_cache_by_id,
     set_app_review_cache,
-    get_app_usage_count_cache,
-    set_app_money_made_amount_cache,
-    get_app_money_made_amount_cache,
-    set_app_usage_count_cache,
     set_user_paid_app,
     get_user_paid_app,
     delete_app_cache_by_id,
     is_username_taken,
+    refill_username_latch,
     get_user_app_subscription_customer_id,
     set_user_app_subscription_customer_id,
     can_update_persona,
+    clear_persona_update_timestamp,
     set_persona_update_timestamp,
 )
 from database.users import get_stripe_connect_account_id
-from models.app import App, UsageHistoryItem, UsageHistoryType
+from models.app import (
+    GENERATED_PROMPT_MARK,
+    App,
+    AppReview,
+    UsageHistoryItem,
+    UsageHistoryType,
+    redact_app_credentials,
+)
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.render import conversations_to_string
 from utils import stripe
 from utils.llm.persona import condense_conversations, condense_memories, generate_persona_description, condense_tweets
 from utils.llm.usage_tracker import track_usage, Features
 from utils.plugin_transport import plugin_transport
+from utils.http_client import UnsafeWebhookURLError, safe_request_targets
 from utils.executors import run_blocking, db_executor, llm_executor
 from utils.social import get_twitter_timeline
 from utils.marketplace_reviewers import parse_marketplace_reviewers, is_marketplace_reviewer
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def is_app_creator_deletion_blocked(
+    app: Optional[Dict[str, Any]], *, fail_closed: bool = True, fresh: bool = False
+) -> bool:
+    """Return True when the app or persona's creator is blocked by an account-deletion marker.
+
+    Preserved ``plugins_data`` records stay in Firestore after their creator's account is
+    deleted; this shared fence ensures they are neither visible nor usable in the product.
+    When ``fail_closed`` is True, an unavailable deletion authority hides the record.
+    """
+    if not isinstance(app, dict):
+        return False
+    creator_uid = app.get('uid')
+    if not isinstance(creator_uid, str) or not creator_uid.strip():
+        return False
+    try:
+        blocked = (
+            account_deletion_blocks_user_work(creator_uid, fresh=True)
+            if fresh
+            else account_deletion_blocks_user_work(creator_uid)
+        )
+        return bool(blocked)
+    except Exception as error:
+        if not fail_closed:
+            raise
+        logger.warning('app hidden because deletion authority is unavailable type=%s', type(error).__name__)
+        return True
+
+
+def active_app_creator_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Filter current parents against the creator deletion authority."""
+    owners = {uid for record in records if isinstance((uid := record.get('uid')), str)}
+    if not owners:
+        return records
+    try:
+        if len(owners) == 1:
+            owner = next(iter(owners))
+            allowed: set[str] = set() if account_deletion_blocks_user_work(owner, fresh=True) else owners
+        else:
+            allowed = active_creator_ids(owners)
+    except Exception as error:
+        logger.warning('marketplace deletion authority unavailable type=%s', type(error).__name__)
+        return []
+    return [record for record in records if not isinstance((uid := record.get('uid')), str) or uid in allowed]
+
 
 _reviewers_env: Optional[str] = os.getenv('MARKETPLACE_APP_REVIEWERS')
 MarketplaceAppReviewUIDs: List[str] = parse_marketplace_reviewers(_reviewers_env)
@@ -121,6 +183,39 @@ def _safe_build_app(app_dict: dict[str, Any]) -> Optional[App]:
             [err['loc'][0] for err in e.errors()],
         )
         return None
+
+
+def _pinned_request(
+    method: str,
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    timeout: float = 10.0,
+    follow_redirects: bool = False,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Send one request to a developer-controlled URL through the public-address guard.
+
+    Resolves once, raises UnsafeWebhookURLError if any address is non-public, then
+    tries each checked address in order with the original Host and TLS SNI. Redirects are never
+    followed (a redirect could leave the checked address); `follow_redirects` is
+    accepted for call-site clarity only.
+    """
+    last_error: Optional[Exception] = None
+    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        for pinned_url, pin in safe_request_targets(url):
+            try:
+                return client.request(
+                    method,
+                    pinned_url,
+                    headers={**(headers or {}), **pin['headers']},
+                    extensions=pin['extensions'],
+                    **kwargs,
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                last_error = e
+    assert last_error is not None  # safe_request_targets never returns an empty list
+    raise last_error
 
 
 def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: Dict[str, Any], app_id: str) -> None:
@@ -176,7 +271,7 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
             # Must match delivery, which pins the destination IP and so cannot follow
             # redirects. Checking with redirects followed passed endpoints that then
             # failed on the very first real webhook.
-            resp = httpx.request(method, url, json={}, timeout=10.0, follow_redirects=False)
+            resp = _pinned_request(method, url, json={}, timeout=10.0, follow_redirects=False)
             if 300 <= resp.status_code < 400:
                 raise HTTPException(
                     status_code=400,
@@ -197,6 +292,11 @@ def validate_app_endpoints_for_reenable(app_dict: Dict[str, Any], update_dict: D
         except httpx.ConnectError:
             raise HTTPException(
                 status_code=400, detail=f'Cannot connect to {label} endpoint. Fix it before re-enabling.'
+            )
+        except UnsafeWebhookURLError:
+            raise HTTPException(
+                status_code=400,
+                detail=f'{label.capitalize()} endpoint must be a public address. Fix it before re-enabling.',
             )
         except HTTPException:
             raise
@@ -300,7 +400,7 @@ def invalidate_popular_apps_cache() -> None:
     memory_cache = get_memory_cache()
     pubsub_manager = get_pubsub_manager()
 
-    cache_key = 'get_popular_apps_data'
+    cache_key = POPULAR_APPS_CACHE_KEY
 
     # Clear local memory cache
     memory_cache.delete(cache_key)
@@ -312,8 +412,26 @@ def invalidate_popular_apps_cache() -> None:
     pubsub_manager.publish_invalidation([cache_key])
 
 
+def current_public_apps(hits: list[App], uid: str | None = None) -> list[App]:
+    """Reuse order and aggregate metrics only. Rebuild the public response from live documents."""
+    by_id = {hit.id: hit for hit in hits}
+    records = current_app_records(list(by_id))
+    public = [app for app in records if app.get('approved') is True and is_listable_popular_app(app)]
+    active = active_app_creator_records(public)
+    views = viewer_projections(active, uid) if uid else [App.reduce_dict(app) for app in active]
+    result: list[App] = []
+    for view in views:
+        hit = by_id[view['id']]
+        view.update(
+            enabled=hit.enabled, installs=hit.installs, rating_avg=hit.rating_avg, rating_count=hit.rating_count
+        )
+        if (item := _safe_build_app(view)) is not None:
+            result.append(item)
+    return result
+
+
 def get_popular_apps() -> List[App]:
-    cache_key = 'get_popular_apps_data'
+    cache_key = POPULAR_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
     def fetch_and_process() -> List[App]:
@@ -322,7 +440,7 @@ def get_popular_apps() -> List[App]:
         popular_apps: List[Dict[str, Any]]
         if cached_apps := get_generic_cache(cache_key):
             logger.info('get_popular_apps from Redis cache')
-            popular_apps = cast(List[Dict[str, Any]], cached_apps)
+            popular_apps = [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached_apps)]
         else:
             # Database query
             logger.info('get_popular_apps from db')
@@ -332,7 +450,12 @@ def get_popular_apps() -> List[App]:
             set_generic_cache(cache_key, reduced_apps, 60 * 30)  # 30 minutes cached
             popular_apps = reduced_apps
 
-        usable_apps = _records_with_ids(popular_apps)
+        usable_apps = [
+            app
+            for app in _records_with_ids(popular_apps)
+            # Cached entries predate later visibility changes, so recheck them here.
+            if is_listable_popular_app(app) and app.get('approved')
+        ]
 
         # Process apps (add installs, reviews, ratings)
         app_ids = [app['id'] for app in usable_apps]
@@ -359,39 +482,29 @@ def get_popular_apps() -> List[App]:
         return apps
 
     # Singleflight: only ONE request fetches, others wait
-    return memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or []
+    return current_public_apps(memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or [])
 
 
-def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
-    cache_key = PUBLIC_APPROVED_APPS_CACHE_KEY
+def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only: bool = False) -> List[App]:
+    """Apps this user may see. ``enabled_only`` returns only the apps the user enabled.
+
+    With ``enabled_only`` the result equals ``[app for app in get_available_apps(uid) if app.enabled]``.
+    Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
+    deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
+    """
     memory_cache = get_memory_cache()
 
-    # Cache tester flag per user (30s TTL) to avoid Firestore lookup every 1s (#5439 sub-task 3)
-    tester = memory_cache.get_or_fetch(f"is_tester:{uid}", lambda: is_tester(uid), ttl=30)
+    tester = is_tester(uid)
 
-    def fetch_public_approved() -> List[Dict[str, Any]]:
-        """Fetch from Redis or DB (called only once with singleflight)."""
-        if cached := get_generic_cache(cache_key):
-            logger.info('get_public_approved_apps_data from Redis cache')
-            return cast(List[Dict[str, Any]], cached)
-        logger.info('get_public_approved_apps_data from db')
-        data = get_public_approved_apps_db()
-        # Reduce cache size by excluding large fields
-        reduced_data = [App.reduce_dict(app) for app in data]
-        set_generic_cache(cache_key, reduced_data, 60 * 10)  # 10 minutes cached
-        return reduced_data
-
-    # Singleflight: only ONE request fetches, others wait
-    public_approved_data: List[Dict[str, Any]] = (
-        cast(List[Dict[str, Any]], memory_cache.get_or_fetch(cache_key, fetch_public_approved, ttl=30)) or []
-    )
+    # Shared process copy of the catalog; records are copied below before any per-user field is set.
+    public_approved_data: List[Dict[str, Any]] = get_public_approved_apps_cached_db()
 
     # Cache per-user app slice (private + unapproved + tester apps) with 30s TTL (#5439 sub-task 3)
     def fetch_user_apps_slice() -> Dict[str, Any]:
         return {
-            'private_data': get_private_apps(uid),
-            'public_unapproved_data': get_public_unapproved_apps(uid),
-            'tester_apps': get_apps_for_tester_db(uid) if tester else [],
+            'private_data': [redact_app_credentials(app) for app in get_private_apps(uid)],
+            'public_unapproved_data': [redact_app_credentials(app) for app in get_public_unapproved_apps(uid)],
+            'tester_apps': ([redact_app_credentials(app) for app in get_apps_for_tester_db(uid)] if tester else []),
         }
 
     user_slice_raw = memory_cache.get_or_fetch(f"user_apps_slice:{uid}:{int(tester)}", fetch_user_apps_slice, ttl=30)
@@ -410,13 +523,17 @@ def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
         + public_unapproved_data
         + tester_apps
     )
-    seen_ids: Set[str] = set()
-    all_apps: List[Dict[str, Any]] = []
-    for record in _records_with_ids(combined_records):
-        app_id = record['id']
-        if app_id not in seen_ids:
-            seen_ids.add(app_id)
-            all_apps.append(record)
+    # Cached slices supply ordering hints only. Include every enabled ID even if
+    # discovery is stale, and never pass a cached parent to the viewer resolver.
+    ids = dict.fromkeys(record['id'] for record in _records_with_ids(combined_records))
+    for key in sorted(user_enabled):
+        ids.setdefault(key)
+    if enabled_only and creator_filter_first_enabled():
+        ids = {key: None for key in ids if key in user_enabled}
+    all_apps = current_app_records(list(ids))
+    all_apps = active_app_creator_records(all_apps)
+    if enabled_only:
+        all_apps = [record for record in all_apps if record['id'] in user_enabled]
     apps: List[App] = []
 
     app_ids = [app['id'] for app in all_apps]
@@ -426,8 +543,9 @@ def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
     for app in all_apps:
         if app.get('disabled'):
             continue
-        # Copy dict to avoid mutating cached objects
-        app_dict = dict(app)
+        app_dict = resolve_marketplace_app(app, tester or app.get('uid') == uid)
+        if not app_dict:
+            continue
         app_dict['enabled'] = app['id'] in user_enabled
         app_dict['rejected'] = app.get('approved') is False
         app_dict['installs'] = apps_install.get(app['id'], 0)
@@ -462,30 +580,26 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
     return _safe_build_app(dict(raw_app)) if raw_app else None
 
 
-def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | None:
-    cached_app = get_app_cache_by_id(app_id)
-    if cached_app:
-        logger.info('get_app_cache_by_id from cache')
-        if cached_app['private'] and cached_app.get('uid') != uid and not (uid and is_tester(uid)):
-            return None
-        return cached_app
+def marketplace_record_for_viewer(app: dict, uid: str | None) -> dict | None:
+    owner = app.get('uid')
+    if is_app_creator_deletion_blocked(app, fresh=True):
+        return None
+    restricted = app.get('private') or app.get('approved') is not True or app.get('has_draft')
+    preview = bool(uid and (owner == uid or (restricted and is_tester(uid))))
+    return resolve_marketplace_app(app, preview)
+
+
+def get_available_app_by_id(app_id: str, uid: str | None, *, fresh: bool = False) -> Dict[str, Any] | None:
+    # Keep the fresh keyword for existing callers. Every viewer lookup is authoritative.
     app = get_app_by_id_db(app_id)
-    if not app:
-        return None
-    if app['private'] and app.get('uid') != uid and not (uid and is_tester(uid)):
-        return None
-    set_app_cache_by_id(app_id, app)
-    return app
+    return marketplace_record_for_viewer(app, uid) if app else None
 
 
 def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[str, Any] | None:
-    app = get_app_by_id_db(app_id)
+    app = get_available_app_by_id(app_id, uid, fresh=True)
     if not app:
         return None
-    if app['private'] and app.get('uid') != uid and not (uid and is_tester(uid)):
-        return None
-    app['money_made'] = get_app_money_made_amount(app['id']) if not app['private'] else None
-    app['usage_count'] = get_app_usage_count(app['id']) if not app['private'] else None
+    app = redact_app_credentials(app)
     reviews = get_app_reviews(app['id'])
     sorted_reviews = reviews.values()
     rating_avg = (
@@ -506,6 +620,104 @@ def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[s
     return app
 
 
+def _pseudonymous_reviewer_id(app_id: str, reviewer_uid: str) -> str:
+    digest = hashlib.sha256(f'{app_id}:{reviewer_uid}'.encode('utf-8')).hexdigest()[:16]
+    return f'anon_{digest}'
+
+
+def _review_for_viewer(review: Any, *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]) -> Any:
+    """Keep real reviewer uid for the app owner or self; return a stable pseudonymous id otherwise."""
+    is_owner = viewer_uid is not None and viewer_uid == app_owner_uid
+    if isinstance(review, AppReview):
+        if is_owner or (viewer_uid is not None and review.uid == viewer_uid):
+            return review
+        anon_id = _pseudonymous_reviewer_id(app_id, review.uid) if review.uid else ''
+        return review.model_copy(update={'uid': anon_id})
+    if isinstance(review, dict):
+        raw_uid = review.get('uid')
+        if is_owner or (viewer_uid is not None and raw_uid == viewer_uid):
+            return dict(review)
+        projected = dict(review)
+        if isinstance(raw_uid, str) and raw_uid:
+            projected['uid'] = _pseudonymous_reviewer_id(app_id, raw_uid)
+        return projected
+    return review
+
+
+def reviews_for_viewer(
+    reviews: list[Any], *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
+) -> list[Any]:
+    return [
+        _review_for_viewer(review, app_id=app_id, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid)
+        for review in reviews
+    ]
+
+
+# No client reads these, so a response leaves them out for everyone. Buying an app takes only `payment_link`.
+_UNREAD_APP_FIELDS = (
+    'email',
+    'money_made',
+    'usage_count',
+    'payment_product_id',
+    'payment_price_id',
+    'payment_link_id',
+)
+
+
+def _without_server_details(app: App) -> App:
+    """An app as anyone but its author sees it: without the addresses of its servers or their last error."""
+    hidden: Dict[str, Any] = {'disabled_error': None}
+    if app.external_integration:
+        addresses: Dict[str, Any] = {'chat_tools_manifest_url': None, 'mcp_server_url': None}
+        if app.external_integration.webhook_url:
+            # Empty, not null: older phone builds cannot read an integration whose address is null.
+            addresses['webhook_url'] = ''
+        hidden['external_integration'] = app.external_integration.model_copy(update=addresses)
+    if app.chat_tools:
+        hidden['chat_tools'] = [tool.model_copy(update={'endpoint': ''}) for tool in app.chat_tools]
+    return app.model_copy(update=hidden)
+
+
+def app_list_item(app: App, viewer_uid: Optional[str]) -> Dict[str, Any]:
+    """One app in a list, as this person may see it. viewer_uid is None when nobody is signed in."""
+    if viewer_uid is None or app.uid != viewer_uid:
+        app = _without_server_details(app)
+    return normalize_app_numeric_fields(app.to_reduced_dict())
+
+
+def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
+    """The whole App one signed-in person may read, or None if there is none for them.
+
+    Every route that returns an App to someone who may not own it builds it here. Other people's apps must be
+    public and approved, and come without their owner's fields. Chat, prompts and summaries use the stored record.
+    A prompt its owner typed stays readable: the desktop client applies it when chatting with the app. One that Omi
+    wrote holds the owner's facts and conversations, so other people get a short one in its place.
+    """
+    if not record:
+        return None
+    app = _safe_build_app(record)
+    if not app:
+        return None
+    hidden: Dict[str, Any] = dict.fromkeys(_UNREAD_APP_FIELDS)
+    if app.uid != uid:
+        if app.private or not app.approved:
+            return None
+        app = _without_server_details(app)
+        hidden['memory_prompt'] = None
+        hidden['reviews'] = reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
+        if app.persona_prompt and omi_writes_prompt(record):
+            hidden['persona_prompt'] = short_persona_prompt(app.name)
+        if GENERATED_PROMPT_MARK in (app.chat_prompt or ''):
+            hidden['chat_prompt'] = None
+    return app.model_copy(update=hidden)
+
+
+def get_persona_for_viewer(username: str, uid: str) -> Optional[Dict[str, Any]]:
+    """The stored persona with this username, if this person may open it. Never return its prompt to them."""
+    app = app_for_viewer(persona := get_persona_by_username_db(username), uid)
+    return persona if app and get_available_app_by_id(app.id, uid, fresh=True) else None
+
+
 def get_public_unapproved_apps(uid: str) -> List[Dict[str, Any]]:
     return get_public_unapproved_apps_db(uid)
 
@@ -516,38 +728,21 @@ def get_private_apps(uid: str) -> List[Dict[str, Any]]:
 
 def invalidate_approved_apps_cache() -> None:
     """Invalidate the approved apps cache across all backend instances (local memory, Redis, and pub/sub)."""
-    memory_cache = get_memory_cache()
-    pubsub_manager = get_pubsub_manager()
-    cache_keys = [PUBLIC_APPROVED_APPS_CACHE_KEY, *(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={n}' for n in (0, 1))]
-    for key in cache_keys:
-        memory_cache.delete(key)
-    delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
-    pubsub_manager.publish_invalidation(cache_keys)
+    invalidate_public_approved_apps_cache()
 
 
 def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
     # Use separate cache keys for with/without reviews
     cache_key = f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={int(include_reviews)}'
-    redis_cache_key = PUBLIC_APPROVED_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
     def fetch_and_process() -> List[App]:
-        """Fetch from Redis/DB and process apps (called only once with singleflight)."""
-        # Check Redis cache
-        all_apps: List[Dict[str, Any]]
-        if cached_apps := get_generic_cache(redis_cache_key):
-            logger.info('get_public_approved_apps_data from Redis cache')
-            all_apps = cast(List[Dict[str, Any]], cached_apps)
-        else:
-            # Database query
-            logger.info('get_public_approved_apps_data from db')
-            all_apps = get_public_approved_apps_db()
-            # Reduce cache size by excluding large fields
-            reduced_apps = [App.reduce_dict(app) for app in all_apps]
-            set_generic_cache(redis_cache_key, reduced_apps, 60 * 10)  # 10 minutes cached
-            all_apps = reduced_apps
+        """Build the listing from the shared catalog (called only once with singleflight).
 
-        usable_apps = _records_with_ids(all_apps)
+        The catalog itself stays cached for minutes; this view keeps a 30s TTL so installs and
+        ratings stay as fresh as before.
+        """
+        usable_apps = _records_with_ids(get_public_approved_apps_cached_db())
 
         # Process apps (add installs, reviews, etc.)
         app_ids = [app['id'] for app in usable_apps]
@@ -558,7 +753,7 @@ def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
         for app in usable_apps:
             if app.get('disabled'):
                 continue
-            app_dict = app
+            app_dict = dict(app)  # the catalog records are shared; never annotate them in place
             app_dict['installs'] = apps_installs.get(app['id'], 0)
             if include_reviews:
                 reviews = apps_reviews.get(app['id'], {})
@@ -579,42 +774,42 @@ def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
         return apps
 
     # Singleflight: only ONE request fetches, others wait
-    return memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or []
+    return current_public_apps(memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or [])
 
 
 def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, str]:
     if 'score' in review:
         review['score'] = _clamp_review_score(review['score'])
     set_app_review_in_db(app_id, uid, review)
-    set_app_review_cache(app_id, uid, review)
+    if not set_app_review_cache(app_id, uid, review):
+        # No cached set to merge into: rebuild it from Firestore, which already holds this row.
+        # Another writer may fill it first; then merge into theirs.
+        if not fill_app_reviews_cache(app_id, get_app_reviews_from_db(app_id)):
+            set_app_review_cache(app_id, uid, review)
     return {'status': 'ok'}
 
 
-def get_app_usage_count(app_id: str) -> int:
-    cached_count = get_app_usage_count_cache(app_id)
-    if cached_count:
-        return cached_count
-    usage = get_app_usage_count_db(app_id)
-    set_app_usage_count_cache(app_id, usage)
-    return usage
+# Review reads. Redis holds a TTL'd copy of plugins_data/{app_id}/reviews; a missing key
+# is unknown, not empty, so it is rebuilt from Firestore. An app with no reviews is cached
+# as {} too, so catalog builds do not re-read every review-less app.
+def _load_app_reviews(app_id: str) -> Dict[str, Any]:
+    reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
+    fill_app_reviews_cache(app_id, reviews)
+    return reviews
 
 
-def get_app_money_made_amount(app_id: str) -> float:
-    cached_money = get_app_money_made_amount_cache(app_id)
-    if cached_money:
-        return cached_money
-    type1_usage = get_app_memory_created_integration_usage_count_db(app_id)
-    type2_usage = get_app_memory_prompt_usage_count_db(app_id)
-    type3_usage = get_app_chat_message_sent_usage_count_db(app_id)
+def get_app_reviews(app_id: str) -> Dict[str, Any]:
+    cached = get_app_reviews_or_none(app_id)
+    return cached if cached is not None else _load_app_reviews(app_id)
 
-    # tbd based on current prod stats
-    t1multiplier = 0.02
-    t2multiplier = 0.01
-    t3multiplier = 0.005
 
-    amount = round((type1_usage * t1multiplier) + (type2_usage * t2multiplier) + (type3_usage * t3multiplier), 2)
-    set_app_money_made_amount_cache(app_id, amount)
-    return amount
+def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
+    cached = get_apps_reviews_or_none(app_ids)
+    return {app_id: reviews if reviews is not None else _load_app_reviews(app_id) for app_id, reviews in cached.items()}
+
+
+def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
+    return get_app_reviews(app_id).get(uid, {})
 
 
 def _safe_usage_history_items(usage: List[Dict[str, Any]], app_id: str) -> List[UsageHistoryItem]:
@@ -700,7 +895,8 @@ def upsert_app_payment_link(
         logger.warning(f"App is not found, app_id: {app_id}")
         return None
 
-    app = _safe_build_app(app_data)
+    projection = resolve_marketplace_app(app_data, app_data.get('uid') == uid and not app_data.get('approved'))
+    app = _safe_build_app(projection) if projection else None
     if not app:
         logger.warning(f"Cannot upsert payment link for malformed app, app_id: {app_id}")
         return None
@@ -735,8 +931,15 @@ def upsert_app_payment_link(
         app.payment_link_id = payment_link.id
         app.payment_link = payment_link.url
 
-    # updates
-    update_app_in_db(app.model_dump())
+    update_app_in_db(
+        {
+            'id': app_id,
+            'payment_product_id': app.payment_product_id,
+            'payment_price_id': app.payment_price_id,
+            'payment_link_id': app.payment_link_id,
+            'payment_link': app.payment_link,
+        }
+    )
     return app
 
 
@@ -818,22 +1021,23 @@ def is_audio_bytes_app_enabled(uid: str):
 
 def get_persona_by_uid(uid: str):
     persona = get_persona_by_uid_db(uid)
-    if persona:
+    if persona and not is_app_creator_deletion_blocked(persona):
         return persona
     return None
 
 
-def get_omi_personas_by_uid(uid: str):
-    personas = get_omi_personas_by_uid_db(uid)
-    if personas:
-        return personas
-    return None
+_NOTHING_SHARED = 'None shared. Never guess or make any up.'
 
 
-async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
-    """Generate a persona prompt based on user memories and conversations."""
+async def _persona_sources(
+    uid: str, persona: Dict[str, Any], *, refresh: bool = False
+) -> Tuple[List[Dict[str, Any]], str]:
+    """The memories and condensed recent conversations this persona may be built from.
 
-    # Get latest memories and user info — exclude locked content
+    Use the stored source choice. When no choice or default is recorded, the daily refresh
+    selects public memories and all recent conversations.
+    """
+    choice = persona.get('private_sources')
     universal_memories = await run_blocking(
         db_executor,
         MemoryService(db_client=firestore_db).read,
@@ -841,28 +1045,48 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
         limit=250,
         offset=0,
     )
-    memories = [m.dict() for m in universal_memories if not m.is_locked]
-    user_name = await run_blocking(db_executor, get_user_name, uid)
+    if choice == 'public_only':
+        return [m.dict() for m in universal_memories if m.visibility == 'public' and not m.is_locked], _NOTHING_SHARED
+    unanswered_refresh = refresh and choice is None
+    if unanswered_refresh:
+        memories = [m.dict() for m in universal_memories if m.visibility == 'public']
+    else:
+        memories = [m.dict() for m in universal_memories if not m.is_locked]
 
-    # Get and condense recent conversations — exclude locked content
+    # Get and condense recent conversations
     all_conversations = await run_blocking(db_executor, get_conversations, uid, limit=10)
-    conversations = deserialize_conversations([c for c in all_conversations if not c.get('is_locked')])
+    conversations = deserialize_conversations(
+        [c for c in all_conversations if unanswered_refresh or not c.get('is_locked')]
+    )
     conversation_history = conversations_to_string(conversations)
     with track_usage(uid, Features.PERSONA):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
+    return memories, conversation_history
+
+
+async def _condensed_memories(uid: str, persona: Dict[str, Any], memories: List[Dict[str, Any]], user_name: str) -> str:
+    if persona.get('private_sources') == 'public_only' and not memories:
+        return _NOTHING_SHARED
+    with track_usage(uid, Features.PERSONA):
+        return await run_blocking(
+            llm_executor, condense_memories, [memory['content'] for memory in memories], user_name
+        )
+
+
+async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
+    """Generate a persona prompt from the sources the persona's owner allows."""
+
+    memories, conversation_history = await _persona_sources(uid, persona)
+    user_name = await run_blocking(db_executor, get_user_name, uid)
 
     tweets = None
-    if "twitter" in persona['connected_accounts']:
+    if "twitter" in (persona.get('connected_accounts') or []):
         logger.info("twitter is in connected accounts")
         # Get latest tweets
         timeline = await get_twitter_timeline(persona['twitter']['username'])
         tweets = [{'tweet': tweet.text, 'posted_at': tweet.created_at} for tweet in timeline.timeline]
 
-    # Condense memories
-    with track_usage(uid, Features.PERSONA):
-        memories_text = await run_blocking(
-            llm_executor, condense_memories, [memory['content'] for memory in memories], user_name or ""
-        )
+    memories_text = await _condensed_memories(uid, persona, memories, user_name or "")
 
     # Generate updated chat prompt
     persona_prompt = f"""
@@ -898,7 +1122,7 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
 
     # Add a guideline about tweets if they exist
     if tweets:
-        persona_prompt += "7. Utilize tweets to enhance authenticity, incorporating common expressions, opinions, and phrasing from {user_name}'s social media presence.\n"
+        persona_prompt += f"7. Utilize tweets to enhance authenticity, incorporating common expressions, opinions, and phrasing from {user_name}'s social media presence.\n"
 
     persona_prompt += f"""
     **Rules:**
@@ -910,7 +1134,7 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
 
     You have all the necessary condensed facts and contextual knowledge. Begin personifying {user_name} now.
 
-    Personal Facts and Context:
+    {GENERATED_PROMPT_MARK}
     {memories_text}
 
     Recent Conversations:
@@ -923,9 +1147,15 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
     return persona_prompt
 
 
-def generate_persona_desc(uid: str, persona_name: str):
-    """Generate a persona description based on user memories."""
+def generate_persona_desc(uid: str, persona_name: str, private_sources: Optional[str] = None):
+    """Generate a persona description from the memories the owner's answer allows."""
     universal_memories = MemoryService(db_client=firestore_db).read(uid, limit=250, offset=0)
+    if private_sources == 'public_only':
+        universal_memories = [m for m in universal_memories if m.visibility == 'public' and not m.is_locked]
+        if not universal_memories:
+            return short_persona_description(persona_name)
+    elif private_sources == 'allowed':
+        universal_memories = [m for m in universal_memories if not m.is_locked]
     memories = [m.dict() for m in universal_memories]
 
     with track_usage(uid, Features.PERSONA):
@@ -972,44 +1202,31 @@ def update_personas_async(uid: str):
         logger.info(f"[PERSONAS] No personas found for uid={uid}")
 
 
-async def update_persona_prompt(persona: Dict[str, Any]):
-    """Update a persona's chat prompt with latest memories and conversations."""
-    if generated_compute_configured() and not await run_blocking(
-        db_executor, generated_compute_allowed, persona['uid'], 'persona_clone', allow_byok=False
-    ):
-        return
+async def _refreshed_prompt(persona: Dict[str, Any]) -> Tuple[str, bool]:
+    """The persona's new prompt, and whether it was built without the posts it should have."""
     uid = persona['uid']
-    universal_memories = await run_blocking(
-        db_executor,
-        MemoryService(db_client=firestore_db).read,
-        uid,
-        limit=250,
-        offset=0,
-    )
-    memories = [memory.dict() for memory in universal_memories if memory.visibility == 'public']
+    memories, conversation_history = await _persona_sources(uid, persona, refresh=True)
     user_name = await run_blocking(db_executor, get_user_name, uid)
 
-    # Get and condense recent conversations
-    all_conversations = await run_blocking(db_executor, get_conversations, uid, limit=10)
-    conversations = deserialize_conversations(all_conversations)
-    conversation_history = conversations_to_string(conversations)
-    with track_usage(uid, Features.PERSONA):
-        conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
-
     condensed_tweets = None
+    posts_missing = False
     # Condense tweets
-    if "twitter" in persona['connected_accounts'] and 'twitter' in persona:
+    if "twitter" in (persona.get('connected_accounts') or []) and 'twitter' in persona:
         # Get latest tweets
-        timeline = await get_twitter_timeline(persona['twitter']['username'])
-        tweets = [tweet.text for tweet in timeline.timeline]
-        with track_usage(uid, Features.PERSONA):
-            condensed_tweets = await run_blocking(llm_executor, condense_tweets, tweets, persona['name'])
+        try:
+            timeline = await get_twitter_timeline(persona['twitter']['username'])
+        except Exception as e:
+            # A finished prompt keeps its posts. One still waiting is better off with public facts than none.
+            if 'persona_prompt' not in (persona.get('persona_rebuild') or []):
+                raise
+            logger.warning('Persona rebuilt without posts persona=%s type=%s', persona.get('id'), type(e).__name__)
+            posts_missing = True
+        else:
+            tweets = [tweet.text for tweet in timeline.timeline]
+            with track_usage(uid, Features.PERSONA):
+                condensed_tweets = await run_blocking(llm_executor, condense_tweets, tweets, persona['name'])
 
-    # Condense memories
-    with track_usage(uid, Features.PERSONA):
-        memories_text = await run_blocking(
-            llm_executor, condense_memories, [memory['content'] for memory in memories], user_name or ""
-        )
+    memories_text = await _condensed_memories(uid, persona, memories, user_name or "")
 
     # Generate updated chat prompt
     persona_prompt = f"""
@@ -1045,7 +1262,7 @@ You have:
 
     # Add a guideline about tweets if they exist
     if condensed_tweets:
-        persona_prompt += "7. Utilize condensed tweets to enhance authenticity, incorporating common expressions, opinions, and phrasing from {user_name}'s social media presence.\n"
+        persona_prompt += f"7. Utilize condensed tweets to enhance authenticity, incorporating common expressions, opinions, and phrasing from {user_name}'s social media presence.\n"
 
     persona_prompt += f"""
 **Rules:**
@@ -1057,7 +1274,7 @@ You have:
 
 You have all the necessary condensed facts and contextual knowledge. Begin personifying {user_name} now.
 
-Personal Facts and Context:
+{GENERATED_PROMPT_MARK}
 {memories_text}
 
 Recent Conversations:
@@ -1068,17 +1285,68 @@ Recent Tweets:
 
 Use these facts, conversations and tweets to shape your personality. Responses should help the conversation go deeper. You have strong opinions, slightly controversial."""
 
-    persona['persona_prompt'] = persona_prompt
-    persona['updated_at'] = datetime.now(timezone.utc)
+    return persona_prompt, posts_missing
 
-    await run_blocking(db_executor, update_persona_in_db, persona)
+
+async def update_persona_prompt(persona: Dict[str, Any]) -> bool:
+    """Rebuild a persona's prompt, and any generated field still waiting, from its allowed sources.
+
+    Returns whether it was saved: False without compute allowance, or when the owner's answer changed
+    meanwhile (the newer answer starts its own rebuild).
+    """
+    uid = persona['uid']
+    if generated_compute_configured() and not await run_blocking(
+        db_executor, generated_compute_allowed, uid, 'persona_clone', allow_byok=False
+    ):
+        return False
+    describe = 'description' in (persona.get('persona_rebuild') or [])
+    fields: Dict[str, Any] = {'updated_at': datetime.now(timezone.utc)}
+    posts_missing = False
+    # Only the description waits when the owner typed the prompt or it came from posts.
+    if omi_writes_prompt(persona) or not describe:
+        fields['persona_prompt'], posts_missing = await _refreshed_prompt(persona)
+    if describe:
+        fields['description'] = await run_blocking(
+            llm_executor, generate_persona_desc, uid, persona['name'], persona.get('private_sources')
+        )
+    if not await run_blocking(db_executor, partial(save_persona_build, persona, fields, retry_prompt=posts_missing)):
+        return False
     await run_blocking(db_executor, delete_app_cache_by_id, persona['id'])
+    if 'description' in fields:
+        await run_blocking(db_executor, invalidate_approved_apps_cache)
+    return True
+
+
+def rebuild_persona(persona: Dict[str, Any]) -> None:
+    """Rebuild right after the owner's answer changed what a persona may use. Runs in the background.
+
+    The answer is already stored and in force. If this fails or is lost, the persona keeps its short
+    stand-in text and the next refresh tries again: clearing the once-a-day mark first allows that today.
+    """
+    uid = persona['uid']
+    try:
+        clear_persona_update_timestamp(uid)
+        if asyncio.run(update_persona_prompt(persona)):
+            set_persona_update_timestamp(uid, _persona_gate_zone(uid))
+    except Exception as e:
+        logger.error('Persona rebuild failed persona=%s type=%s', persona.get('id'), type(e).__name__)
+
+
+def _username_taken(username: str) -> bool:
+    if is_username_taken(username):
+        return True
+    # A missing latch is unknown, not free: the persona docs are the record.
+    owner = username_owner_db(username)
+    if owner is None:
+        return False
+    refill_username_latch(username, owner)
+    return True
 
 
 def increment_username(username: str) -> str:
-    if is_username_taken(username):
+    if _username_taken(username):
         i = 1
-        while is_username_taken(f"{username}{i}"):
+        while _username_taken(f"{username}{i}"):
             i += 1
         return f"{username}{i}"
     else:
@@ -1097,7 +1365,22 @@ def verify_api_key(app_id: str, api_key: str) -> bool:
         api_key = api_key[3:]
     hashed_key = hashlib.sha256(api_key.encode()).hexdigest()
     stored_key = get_api_key_by_hash_db(app_id, hashed_key)
-    return stored_key is not None
+    if stored_key is None:
+        return False
+    try:
+        app = None
+        try:
+            app = get_app_cache_by_id(app_id)
+        except Exception:
+            app = None
+        if not isinstance(app, dict) or not app:
+            app = get_app_by_id_db(app_id)
+        if not app or is_app_creator_deletion_blocked(app, fail_closed=False):
+            return False
+    except Exception as error:
+        logger.warning('verify_api_key temporary check error type=%s', type(error).__name__)
+        raise HTTPException(status_code=503, detail='Temporarily unable to verify app status') from error
+    return True
 
 
 def app_has_action(app: Optional[Dict[str, Any]], action_name: str) -> bool:
@@ -1173,7 +1456,7 @@ def sort_apps_by_installs_only(apps: List[App]) -> List[App]:
 
 
 def sort_apps_by_installs(apps: List[App]) -> List[App]:
-    """Sort apps by computed score in descending order.
+    """Sort apps by computed score in descending order, breaking ties by install count.
 
     Score formula: ((rating_avg / 5) ** 2) * log(1 + rating_count) * sqrt(log(1 + installs))
     This balances review quality, review quantity, and popularity.
@@ -1182,7 +1465,7 @@ def sort_apps_by_installs(apps: List[App]) -> List[App]:
     for app in apps:
         app.score = compute_app_score(app)
 
-    return sorted(apps, key=lambda a: a.score or 0, reverse=True)
+    return sorted(apps, key=lambda a: (a.score or 0, max(0, a.installs or 0)), reverse=True)
 
 
 def paginate_apps(apps: List[App], offset: int, limit: int) -> List[App]:
@@ -1367,7 +1650,11 @@ def filter_apps_by_capability(apps: List[App], capability: str) -> List[App]:
 
 
 def build_capability_groups_response(
-    grouped_apps: Dict[str, List[App]], capabilities: List[Dict[str, Any]], offset: int, limit: int
+    grouped_apps: Dict[str, List[App]],
+    capabilities: List[Dict[str, Any]],
+    offset: int,
+    limit: int,
+    viewer_uid: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Build the groups response for v2/apps endpoint grouped by capability."""
     id_to_title: Dict[Any, Any] = {c['id']: c['title'] for c in capabilities}
@@ -1392,7 +1679,7 @@ def build_capability_groups_response(
                     'id': capability_id,
                     'title': id_to_title.get(capability_id, capability_id.title().replace('_', ' ')),
                 },
-                'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in page],
+                'data': [app_list_item(app, viewer_uid) for app in page],
                 'pagination': build_pagination_metadata(total, offset, limit, capability_id),
             }
         )
@@ -1486,7 +1773,7 @@ def group_capability_apps_by_category(apps: List[App], capability_id: str) -> Di
 
 
 def build_capability_category_groups_response(
-    grouped_apps: Dict[str, List[App]], capability_id: str
+    grouped_apps: Dict[str, List[App]], capability_id: str, viewer_uid: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """Build response for capability apps grouped by category."""
     master_categories = get_master_categories_list(capability_id)
@@ -1514,7 +1801,7 @@ def build_capability_category_groups_response(
                     'id': category_id,
                     'title': title,
                 },
-                'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in apps],
+                'data': [app_list_item(app, viewer_uid) for app in apps],
                 'count': len(apps),
             }
         )
@@ -1584,7 +1871,8 @@ def fetch_app_chat_tools_from_manifest(
     try:
         logger.info(f"📥 Fetching chat tools manifest from: {manifest_url}")
 
-        response = httpx.get(
+        response = _pinned_request(
+            'GET',
             manifest_url,
             timeout=float(timeout),
             headers={'Accept': 'application/json', 'User-Agent': 'Omi-App-Store/1.0'},
@@ -1652,6 +1940,9 @@ def fetch_app_chat_tools_from_manifest(
 
         return result
 
+    except UnsafeWebhookURLError as e:
+        logger.warning(f"⚠️ Manifest URL rejected (not a public address): {e}")
+        return None
     except httpx.TimeoutException:
         logger.warning(f"⚠️ Manifest fetch timed out: {manifest_url}")
         return None

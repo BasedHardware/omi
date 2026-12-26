@@ -30,6 +30,7 @@ import pytz  # noqa: F401  (real dependency used by the module under test)
 import pytest
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
+from utils.llm import output_language as output_language_module
 
 _BACKEND = Path(__file__).resolve().parents[2]
 
@@ -73,12 +74,14 @@ def ext():
     fakes = {
         "utils": _real_pkg("utils", "utils"),
         "utils.llm": _real_pkg("utils", "llm"),
+        "utils.llm.output_language": output_language_module,
         "utils.llms": _real_pkg("utils", "llms"),
         "utils.observability": _real_pkg("utils.observability", "utils", "observability"),
         "utils.conversations": _real_pkg("utils.conversations", "utils", "conversations"),
         "models": _real_pkg("models", "models"),
         "database": _real_pkg("database", "database"),
         "database.action_items": _leaf("database.action_items"),
+        "database.auth": _leaf("database.auth"),
         "database.screen_activity": _leaf("database.screen_activity"),
         "database.daily_summaries": _leaf("database.daily_summaries"),
         "database.goals": _leaf("database.goals"),
@@ -227,6 +230,7 @@ def test_daily_summary_populates_new_stats_and_prompt_context(ext):
         "watching_minutes_basis": "screen_observation_interval_union",
         "watching_coverage": "synced_observations_only; capture_completeness_unknown",
         "reported_device_watching_minutes": 6,
+        "watching_by_hour": [],
     }
     prompt = ext.get_llm.return_value.invoke.call_args.args[0]
     assert "Daily stats: 4 memories created, 2 action items created, 0 minutes watched, 7 proactive moments." in prompt

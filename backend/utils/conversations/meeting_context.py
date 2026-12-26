@@ -10,10 +10,20 @@ from typing import Any, Callable, Iterable, Optional
 import database.calendar_meetings as calendar_db
 import database.redis_db as redis_db
 from models.calendar_context import CalendarMeetingContext, MeetingParticipant, MeetingParticipantSources
+from utils.conversations import calendar_specificity
 from utils.conversations.meeting_participants import looks_like_ai_agent_name
-from models.conversation import CalendarEventLink, Conversation, CreateConversation
+from models.conversation import (
+    CalendarEventLink,
+    Conversation,
+    CreateConversation,
+    ExternalIntegrationCreateConversation,
+)
 
 logger = logging.getLogger(__name__)
+
+# Create models that carry a resolved meeting context as a field. A persisted
+# `Conversation` carries it in `external_data['calendar_meeting_context']`.
+_MEETING_CONTEXT_FIELD_MODELS = (CreateConversation, ExternalIntegrationCreateConversation)
 
 MAX_SCREEN_CONTEXT_ROWS = 80
 MAX_SCREEN_CONTEXT_CHARACTERS = 12_000
@@ -347,7 +357,7 @@ def _is_owner_name(name: str, owner_names: set[str], owner_locals: set[str]) -> 
     for owner in owner_names:
         owner_tokens = owner.split()
         if folded == owner or (
-            len(owner_tokens) >= 2 and tokens[0] == owner_tokens[0] and tokens[-1] == owner_tokens[-1]
+            owner_tokens and tokens[0] == owner_tokens[0] and (len(owner_tokens) == 1 or tokens[-1] == owner_tokens[-1])
         ):
             return True
     joined = ''.join(tokens)
@@ -392,14 +402,94 @@ def _row_text(row: dict[str, Any]) -> str:
     return f'{row.get("windowTitle") or ""}\n{row.get("ocrText") or ""}'
 
 
+def _call_content(row: dict[str, Any]) -> str:
+    """Exclude the browser tab strip before a visible Meet address, when present."""
+    text = str(row.get('ocrText') or '')
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if re.match(r'\s*(?:https?://)?meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}', line, re.IGNORECASE):
+            return '\n'.join(lines[index + 1 :])
+    return text
+
+
+def _screen_chrome_names(rows: list[dict[str, Any]]) -> set[str]:
+    # One observed app/window title is enough to disqualify it. The old majority
+    # check needed three non-call rows in the *same* browser and missed other apps.
+    excluded: set[str] = set()
+    for row in rows:
+        excluded.add(_title_part(str(row.get('appName') or '')))
+        if not _is_messaging_call_app(str(row.get('appName') or '')):
+            for part in _TITLE_SEPARATORS.split(str(row.get('windowTitle') or '')):
+                excluded.add(_title_part(part))
+    return excluded
+
+
+def _other_screen_participants(
+    participants: list[MeetingParticipant],
+    rows: list[dict[str, Any]],
+    owner_names: Iterable[str],
+    owner_emails: Iterable[str],
+) -> list[MeetingParticipant]:
+    owners = {_clean_line(name).casefold() for name in owner_names if name}
+    emails = {email.strip().casefold() for email in owner_emails if email}
+    locals_ = {email.split('@', 1)[0] for email in emails}
+    for row in rows:
+        for raw in str(row.get('ocrText') or '').splitlines():
+            if _OWNER_TILE_MARKER.search(_clean_line(raw)):
+                owners.add(_clean_line(_NAME_DECORATION.sub('', _clean_line(raw))).casefold())
+    chrome = _screen_chrome_names(rows)
+    return [
+        participant
+        for participant in participants
+        if (
+            not participant.name
+            or (participant.name.casefold() not in chrome and not _is_owner_name(participant.name, owners, locals_))
+        )
+        and (not participant.email or participant.email.casefold() not in emails)
+    ]
+
+
+def latest_call_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Latest call window, bounded to five minutes of sightings.
+
+    Production rows are chronological. Sort timestamped rows as callers may
+    supply a reversed page. Untimed fixtures retain their supplied order.
+    A different call title/app starts a new interval; old calls never vote.
+    """
+
+    def at(row):
+        value = row.get('timestamp')
+        try:
+            dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+        except (ValueError, TypeError):
+            return None
+
+    ordered = sorted(rows, key=lambda row: at(row) or datetime.min.replace(tzinfo=timezone.utc))
+    calls = [row for row in ordered if _is_call_window_row(row)]
+    if not calls:
+        return []
+    last = calls[-1]
+    identity = lambda row: (row.get('appName'), row.get('windowTitle'))
+    recent = []
+    end = at(last)
+    for row in reversed(calls):
+        time = at(row)
+        if identity(row) != identity(last) or (end and time and (end - time).total_seconds() > 300):
+            break
+        recent.append(row)
+    return list(reversed(recent))
+
+
 def call_tile_names(
     rows: list[dict[str, Any]],
     *,
     owner_names: Iterable[str] = (),
     owner_emails: Iterable[str] = (),
+    current_only: bool = False,
 ) -> list[str]:
     """Human names shown as call-tile labels (see _call_tile_labels)."""
-    return _call_tile_labels(rows, owner_names, owner_emails, agents=False)
+    return _call_tile_labels(rows, owner_names, owner_emails, agents=False, current_only=current_only)
 
 
 def call_tile_agent_names(
@@ -407,6 +497,7 @@ def call_tile_agent_names(
     *,
     owner_names: Iterable[str] = (),
     owner_emails: Iterable[str] = (),
+    current_only: bool = False,
 ) -> list[str]:
     """AI-agent tiles that pass the same persistence rule.
 
@@ -415,7 +506,7 @@ def call_tile_agent_names(
     bind a mixed remote channel to the one visible human. Only names the roster
     classifier also recognises as agents are returned, so none becomes a human.
     """
-    labels = _call_tile_labels(rows, owner_names, owner_emails, agents=True)
+    labels = _call_tile_labels(rows, owner_names, owner_emails, agents=True, current_only=current_only)
     return [name for name in labels if looks_like_ai_agent_name(name)]
 
 
@@ -425,6 +516,7 @@ def _call_tile_labels(
     owner_emails: Iterable[str],
     *,
     agents: bool,
+    current_only: bool = False,
 ) -> list[str]:
     """Names shown as call-tile labels, by persistence across the call's rows.
 
@@ -435,20 +527,19 @@ def _call_tile_labels(
     or email), not an AI agent, not part of a conferencing window title, and
     not chrome that recurs across the non-call rows as well.
     """
-    call_rows = [row for row in rows if _is_call_window_row(row)]
+    call_rows = latest_call_rows(rows) if current_only else [row for row in rows if _is_call_window_row(row)]
     if len(call_rows) < MIN_TILE_ROWS:
         return []
     owner_set = {_clean_line(name).casefold() for name in owner_names if name and name.strip()}
     owner_locals = {email.strip().casefold().split('@', 1)[0] for email in owner_emails if email and '@' in email}
-    title_parts: set[str] = set()
+    title_parts = _screen_chrome_names(rows)
     counts: dict[str, int] = {}
     spelling: dict[str, str] = {}
     order: list[str] = []
+    latest_seen: set[str] = set()
     for row in call_rows:
-        title = _clean_line(str(row.get('windowTitle') or ''))
-        title_parts.update(_title_part(part) for part in _TITLE_SEPARATORS.split(title) if part.strip())
         seen: set[str] = set()
-        for raw_line in str(row.get('ocrText') or '').splitlines():
+        for raw_line in _call_content(row).splitlines():
             line = _clean_line(raw_line)
             name = _tile_name(line)
             if name is None:
@@ -457,6 +548,9 @@ def _call_tile_labels(
             if _OWNER_TILE_MARKER.search(line):
                 owner_set.add(key)
             if key in seen:
+                if current_only:
+                    # Two tiles with the same label are two possible people.
+                    return []
                 continue
             seen.add(key)
             if key not in counts:
@@ -464,6 +558,7 @@ def _call_tile_labels(
                 spelling[key] = name
                 order.append(key)
             counts[key] += 1
+        latest_seen = seen
 
     # Browser chrome (tab strip, bookmarks) recurs in the same app's other windows.
     call_apps = {str(row.get('appName') or '').casefold() for row in call_rows}
@@ -472,9 +567,10 @@ def _call_tile_labels(
     ]
     minimum = max(MIN_TILE_ROWS, MIN_TILE_ROW_SHARE * len(call_rows))
     accepted: list[str] = []
+    chrome = set(title_parts)
     for key in order:
         name = spelling[key]
-        if counts[key] < minimum or key in title_parts:
+        if counts[key] < minimum or key in title_parts or (current_only and key not in latest_seen):
             continue
         if _is_owner_name(name, owner_set, owner_locals) or is_ai_agent_tile_name(name) != agents:
             continue
@@ -485,8 +581,23 @@ def _call_tile_labels(
                 if any(_tile_name(_clean_line(raw)) == name for raw in _row_text(row).splitlines())
             )
             if elsewhere > MAX_NON_CALL_ROW_SHARE * len(non_call_rows):
+                chrome.add(key)
                 continue
         accepted.append(name)
+    # A new/unqualified label or an agent in the latest frame can represent
+    # another remote person too. Never let the older, persistent name win alone.
+    if (
+        current_only
+        and not agents
+        and any(
+            key not in chrome
+            and not _is_owner_name(spelling[key], owner_set, owner_locals)
+            and spelling[key] not in accepted
+            and not (is_ai_agent_tile_name(spelling[key]) and counts[key] >= minimum)
+            for key in latest_seen
+        )
+    ):
+        return []
     accepted.sort(key=lambda name: (-counts[name.casefold()], order.index(name.casefold())))
     return accepted[:MAX_TILE_NAMES]
 
@@ -609,15 +720,23 @@ def context_from_screen_activity(
     persistence is judged over every row, not the character-budgeted selection:
     three full-desktop frames exhaust that budget.
     """
+    owner_names, owner_emails = tuple(owner_names), tuple(owner_emails)
     selected = _select_conferencing_rows(rows)
     if not selected:
         return None
 
     tiles = call_tile_names(rows, owner_names=owner_names, owner_emails=owner_emails)
     tiles += call_tile_agent_names(rows, owner_names=owner_names, owner_emails=owner_emails)
-    participants = participants_from_ocr((str(row.get('ocrText') or '') for row in selected), tile_names=tiles)
+    current_tiles = call_tile_names(rows, owner_names=owner_names, owner_emails=owner_emails, current_only=True)
+    current_tiles += call_tile_agent_names(rows, owner_names=owner_names, owner_emails=owner_emails, current_only=True)
+    # The ascending screen read may have omitted newer rows at its cap.
+    if len(rows) >= MAX_SCREEN_CONTEXT_ROWS:
+        current_tiles = []
+    participants = participants_from_ocr((_call_content(row) for row in selected), tile_names=tiles)
     if not participants:
         participants = _messaging_call_participants(rows)
+    # Apply to every extraction path, including email/roster corroboration.
+    participants = _other_screen_participants(participants, rows, owner_names, owner_emails)
     if not participants:
         return None
 
@@ -637,6 +756,10 @@ def context_from_screen_activity(
         start_time=started_at,
         duration_minutes=max(1, int(effective_seconds / 60)),
         calendar_source='screen_activity',
+        participant_sources=MeetingParticipantSources(
+            observed_screen_listing=participants,
+            observed_call_tiles=[MeetingParticipant(name=name) for name in current_tiles],
+        ),
     )
 
 
@@ -680,6 +803,7 @@ def merge_meeting_contexts(
     for source, left, right in (
         ('expected_calendar', primary_sources.expected_calendar, fallback_sources.expected_calendar),
         ('observed_screen_listing', primary_sources.observed_screen_listing, fallback_sources.observed_screen_listing),
+        ('observed_call_tiles', primary_sources.observed_call_tiles, fallback_sources.observed_call_tiles),
     ):
         if left is None and right is None:
             source_sets[source] = None
@@ -736,11 +860,62 @@ def stored_meeting_window(record: dict[str, Any]) -> Optional[tuple[datetime, da
     return start, end
 
 
+def _link_rejection(
+    record: dict[str, Any], conversation: Any, window: tuple[datetime, datetime], overlap_seconds: float
+) -> Optional[str]:
+    participants = [p for p in record.get('participants') or () if isinstance(p, dict)]
+    return calendar_specificity.rejection(
+        conversation,
+        overlap_seconds=overlap_seconds,
+        event_start=window[0],
+        event_end=window[1],
+        remote=bool(record.get('meeting_link') or record.get('platform'))
+        or calendar_specificity.is_remote_text(record.get('meeting_link')),
+        keywords=calendar_specificity.event_keywords(
+            record.get('title'), [p.get('name') or p.get('email') for p in participants]
+        ),
+    )
+
+
+def _refused_at_start(source: str, record: dict[str, Any], conversation: Any) -> bool:
+    """Whether overlap linking would refuse the meeting that was active when this recording started."""
+    window = stored_meeting_window(record)
+    started_at = _as_utc(getattr(conversation, 'started_at', None))
+    finished_at = _as_utc(getattr(conversation, 'finished_at', None))
+    if window is None or started_at is None or finished_at is None or not calendar_specificity.enabled():
+        return False
+    overlap = max(0.0, (min(window[1], finished_at) - max(window[0], started_at)).total_seconds())
+    reason = _link_rejection(record, conversation, window, overlap)
+    if reason is not None:
+        calendar_specificity.reject(source, reason, conversation)
+    return reason is not None
+
+
+def drop_refused_stamp(conversation: Any, records: Iterable[dict[str, Any]] = ()) -> None:
+    """Clear listen's meeting-at-start stamp when the finished conversation is not specific to that meeting.
+
+    Listen stamps identity before any speech, without participants or meeting link; ``records`` are stored
+    meetings already read, used for the full event. A context a client sent or a run resolved always carries
+    participants and is never touched. The key is set to None because the persist write merges maps.
+    """
+    external_data = getattr(conversation, 'external_data', None)
+    if not isinstance(external_data, dict):
+        return
+    stamp = external_data.get('calendar_meeting_context')
+    if not isinstance(stamp, dict) or not stamp or 'participants' in stamp:
+        return
+    identity = (stamp.get('calendar_event_id'), stamp.get('calendar_source'))
+    record = next((r for r in records if (r.get('calendar_event_id'), r.get('calendar_source')) == identity), stamp)
+    if _refused_at_start('stamp', record, conversation):
+        conversation.external_data = {**external_data, 'calendar_meeting_context': None}
+
+
 def select_overlapping_meeting(
     records: list[dict[str, Any]],
     *,
     started_at: datetime,
     finished_at: datetime,
+    conversation: Any = None,
 ) -> Optional[CalendarMeetingContext]:
     """Pick the stored meeting that best overlaps the conversation window.
 
@@ -749,7 +924,9 @@ def select_overlapping_meeting(
     meeting or the conversation, so a short recording cannot latch onto an
     all-day block. Calendar-backed records outrank screen-derived records, then
     ties break on longest overlap. Returns None when nothing qualifies — the
-    caller degrades to the next source.
+    caller degrades to the next source. Given the ``conversation`` being linked,
+    the specificity rules of ``calendar_specificity`` filter and rank instead of
+    the longest overlap.
     """
     conversation_start = _as_utc(started_at)
     conversation_end = _as_utc(finished_at)
@@ -759,6 +936,7 @@ def select_overlapping_meeting(
 
     best_record: Optional[dict[str, Any]] = None
     best_score: tuple[int, float] = (-1, 0.0)
+    specific = conversation is not None and calendar_specificity.enabled()
     for record in records:
         window = stored_meeting_window(record)
         if window is None:
@@ -777,6 +955,15 @@ def select_overlapping_meeting(
         # fallback stored in the same collection, not a peer calendar source.
         source_priority = 0 if record.get('calendar_source') == 'screen_activity' else 1
         score = (source_priority, overlap)
+        if specific:
+            reason = _link_rejection(record, conversation, window, overlap)
+            if reason is not None:
+                calendar_specificity.reject('stored', reason, conversation)
+                continue
+            score = (
+                source_priority,
+                calendar_specificity.specificity(overlap, meeting_duration, conversation_duration),
+            )
         if score > best_score:
             best_score = score
             best_record = record
@@ -791,6 +978,7 @@ def resolve_meeting_context(
     *,
     direct: Optional[CalendarMeetingContext],
     stored: Optional[Callable[[], Optional[CalendarMeetingContext]]] = None,
+    member_contexts: Optional[Callable[[], Optional[CalendarMeetingContext]]] = None,
     calendar: Optional[Callable[[], Optional[CalendarMeetingContext]]] = None,
     screen: Optional[Callable[[], Optional[CalendarMeetingContext]]] = None,
     on_error: Optional[Callable[[str, Exception], None]] = None,
@@ -800,8 +988,13 @@ def resolve_meeting_context(
     `direct` is the context already on the conversation (sent by the client on the
     create request). The suppliers are called in order and each is optional; a
     supplier that is None is a disabled layer, and a supplier that raises is
-    reported via `on_error` and skipped. A better source always wins the scalar
-    fields; weaker sources only contribute participants the better ones missed.
+    reported via `on_error` and skipped. `member_contexts` supplies the merged
+    context carried by this capture's confirmed same-event group members: it
+    ranks below the conversation's own stored/direct context (which describe
+    this capture) and above a fresh calendar-overlap read, because shared speech
+    proved the members observed the same event. A better source always wins the
+    scalar fields; weaker sources only contribute participants the better ones
+    missed.
 
     Returning None is a normal outcome, not a failure: summarization proceeds
     without a CALENDAR MEETING CONTEXT block.
@@ -817,14 +1010,20 @@ def resolve_meeting_context(
                 on_error(name, exc)
             return None
 
+    direct = direct.without_tile_provenance() if direct else None
     stored_context = _call('stored', stored)
+    stored_context = stored_context.without_tile_provenance() if stored_context else None
     stored_screen = stored_context if stored_context and stored_context.calendar_source == 'screen_activity' else None
     stored_calendar = None if stored_screen else stored_context
     direct_screen = direct if direct and direct.calendar_source == 'screen_activity' else None
     direct_calendar = None if direct_screen else direct
 
     context = merge_meeting_contexts(stored_calendar, direct_calendar)
-    context = merge_meeting_contexts(context, _call('calendar', calendar))
+    member_context = _call('member_contexts', member_contexts)
+    member_context = member_context.without_tile_provenance() if member_context else None
+    context = merge_meeting_contexts(context, member_context)
+    calendar_context = _call('calendar', calendar)
+    context = merge_meeting_contexts(context, calendar_context.without_tile_provenance() if calendar_context else None)
     context = merge_meeting_contexts(context, stored_screen)
     context = merge_meeting_contexts(context, direct_screen)
     return merge_meeting_contexts(context, _call('screen', screen))
@@ -847,8 +1046,22 @@ def stored_meeting_context(conversation: Any) -> Optional[CalendarMeetingContext
 
 
 def store_meeting_context(conversation: Any, context: CalendarMeetingContext) -> None:
-    if isinstance(conversation, CreateConversation):
+    """Attach a resolved meeting context to the conversation being processed.
+
+    Create models carry it as a field, the same way the client create path does;
+    a persisted ``Conversation`` carries it in
+    ``external_data['calendar_meeting_context']``. Never raises: a model that can
+    carry the context neither way is left untouched, because losing the context
+    is always better than failing the conversation that carries it.
+    """
+    if isinstance(conversation, _MEETING_CONTEXT_FIELD_MODELS):
         conversation.calendar_meeting_context = context
+        return
+    if not hasattr(conversation, 'external_data'):
+        logger.warning(
+            'Meeting context not stored: %s carries neither calendar_meeting_context nor external_data',
+            type(conversation).__name__,
+        )
         return
     external_data = dict(getattr(conversation, 'external_data', None) or {})
     external_data['calendar_meeting_context'] = context.model_dump(mode='json')
@@ -871,7 +1084,7 @@ def meeting_context_from_redis_mapping(uid: str, conversation: Any) -> Optional[
         if not meeting_id:
             return None
         meeting_data = calendar_db.get_meeting(uid, meeting_id)
-        if not meeting_data:
+        if not meeting_data or _refused_at_start('mapped', meeting_data, conversation):
             return None
         parsed = CalendarMeetingContext.from_records([meeting_data])
         return parsed[0] if parsed else None
@@ -881,19 +1094,23 @@ def meeting_context_from_redis_mapping(uid: str, conversation: Any) -> Optional[
 
 
 def meeting_context_from_time_overlap(
-    uid: str, started_at: Optional[datetime], finished_at: Optional[datetime]
+    uid: str, started_at: Optional[datetime], finished_at: Optional[datetime], conversation: Any = None
 ) -> Optional[CalendarMeetingContext]:
     """Time-overlap lookup against the user's stored meetings.
 
     Independent of the Redis mapping and of any OAuth grant: it reads the same
     `users/{uid}/meetings` collection that `POST /v1/calendar/meetings` writes.
+    The same records decide whether listen's meeting-at-start stamp stays.
     """
     if started_at is None or finished_at is None:
         return None
     try:
         tolerance = timedelta(minutes=MEETING_SEARCH_TOLERANCE_MINUTES)
         records = calendar_db.get_meetings_in_time_range(uid, started_at - tolerance, finished_at + tolerance)
-        return select_overlapping_meeting(records, started_at=started_at, finished_at=finished_at)
+        drop_refused_stamp(conversation, records)
+        return select_overlapping_meeting(
+            records, started_at=started_at, finished_at=finished_at, conversation=conversation
+        )
     except Exception as exc:
         logger.error('Error reading stored meetings by time range for uid %s: %s', uid, exc)
         return None

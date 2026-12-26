@@ -12,8 +12,10 @@ class SyncAssignmentConflictReason(StrEnum):
     REDIRECT_CHAIN_TOO_LONG = 'redirect_chain_too_long'
     DONOR_TOMBSTONE_NO_REDIRECT = 'donor_tombstone_no_redirect'
     ANCESTRY_FLATTEN_REJECTED = 'ancestry_flatten_rejected'
+    SIZE_CAP_ROLLOVER_UNAVAILABLE = 'size_cap_rollover_unavailable'
     CORRECTED_SPEECH_CHANGED = 'corrected_speech_changed'
     BRIDGE_SOURCE_NOT_TOMBSTONE = 'bridge_source_not_tombstone'
+    CONTAINED_DONOR_NOT_CONTAINED = 'contained_donor_not_contained'
     LIVE_TARGET_NOT_PERSISTED = 'live_target_not_persisted'
     LINEAGE_OWNERSHIP_AMBIGUOUS = 'lineage_ownership_ambiguous'
     RECORD_TARGET_MISSING = 'record_target_missing'
@@ -22,6 +24,15 @@ class SyncAssignmentConflictReason(StrEnum):
     RECORD_FINALIZE_PENDING = 'record_finalize_pending'
     RECORD_ROUTE_OWNER_CHANGED = 'record_route_owner_changed'
     RECORD_PRIVACY_CHANGED = 'record_privacy_changed'
+    V3_CUSTODY = 'v3_custody'  # Explicit redirect refused. Enrichment defers with a bounded budget.
+    # Missing-target placement refusals (utils/batch_pipeline/missing_target_placement_guard.py): the unit stays held.
+    PLACEMENT_DELETED_NEARBY = 'placement_deleted_nearby'
+    PLACEMENT_WINDOW_FULL = 'placement_window_full'
+    PLACEMENT_NEAR_EXISTING = 'placement_near_existing'
+    PLACEMENT_UNCLEAR = 'placement_unclear'
+    PLACEMENT_SCRAP = 'placement_scrap'
+    PLACEMENT_UNREADABLE = 'placement_unreadable'
+    PLACEMENT_WOULD_CHANGE_EXISTING = 'placement_would_change_existing'
 
 
 SYNC_ASSIGNMENT_CONFLICT_SUBTYPES = frozenset(reason.value for reason in SyncAssignmentConflictReason)
@@ -35,10 +46,20 @@ SYNC_ASSIGNMENT_CONFLICT_STRUCTURAL = frozenset(
         SyncAssignmentConflictReason.REDIRECT_CHAIN_TOO_LONG.value,
         SyncAssignmentConflictReason.DONOR_TOMBSTONE_NO_REDIRECT.value,
         SyncAssignmentConflictReason.ANCESTRY_FLATTEN_REJECTED.value,
+        SyncAssignmentConflictReason.SIZE_CAP_ROLLOVER_UNAVAILABLE.value,
         SyncAssignmentConflictReason.CORRECTED_SPEECH_CHANGED.value,
+        SyncAssignmentConflictReason.CONTAINED_DONOR_NOT_CONTAINED.value,
         SyncAssignmentConflictReason.RECORD_TARGET_RETIRED.value,
         SyncAssignmentConflictReason.RECORD_ROUTE_OWNER_CHANGED.value,
         SyncAssignmentConflictReason.RECORD_PRIVACY_CHANGED.value,
+        SyncAssignmentConflictReason.V3_CUSTODY.value,
+        SyncAssignmentConflictReason.PLACEMENT_DELETED_NEARBY.value,
+        SyncAssignmentConflictReason.PLACEMENT_WINDOW_FULL.value,
+        SyncAssignmentConflictReason.PLACEMENT_NEAR_EXISTING.value,
+        SyncAssignmentConflictReason.PLACEMENT_UNCLEAR.value,
+        SyncAssignmentConflictReason.PLACEMENT_SCRAP.value,
+        SyncAssignmentConflictReason.PLACEMENT_UNREADABLE.value,
+        SyncAssignmentConflictReason.PLACEMENT_WOULD_CHANGE_EXISTING.value,
     }
 )
 

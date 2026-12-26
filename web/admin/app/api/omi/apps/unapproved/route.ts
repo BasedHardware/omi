@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { staffAppRow } from "@/lib/app-rows";
 import { requireScope } from "@/lib/auth";
 // Assume a function exists to get unapproved apps from the Omi API
 // You might need to create this in lib/services/omi-api/apps.ts
@@ -14,7 +15,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const apps = await getUnapprovedApps(authResult.uid);
-    return authResult.json(apps);
+    return authResult.json(apps.map(staffAppRow));
   } catch (error) {
     console.error("[API Route] Error fetching Omi unapproved apps:", error);
     if (error instanceof OmiApiError) {

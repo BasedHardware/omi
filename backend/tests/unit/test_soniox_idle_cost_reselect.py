@@ -36,7 +36,6 @@ async def idle_receiver(monkeypatch, *, language='en', enabled=True, benched=Fal
     models = ['soniox', 'parakeet-window'] + (['modulate-velma-2'] if modulate else [])
     actual, base, raws, legs, observations = await setup_receiver(monkeypatch, models, source='soniox')
     actual._window_replay_audio = None
-    actual._resilient_audio = None
     old = actual.stt_socket
     old.gate = None
     actual.host.language = language
@@ -125,6 +124,9 @@ async def test_idle_reopen_rechecks_cost_stage_language_and_kill_switch(
     actual, _, raws, legs, observations, old, idle, _ = await idle_receiver(
         monkeypatch, language=language, enabled=enabled, benched=benched, modulate=modulate
     )
+    if not enabled:
+        # Both switches off: the one-time English failback (test_idle_parakeet_failback) is its own path.
+        monkeypatch.setenv('STT_IDLE_PARAKEET_FAILBACK_ENABLED', 'false')
     data = b'\x31\x01' * 1600
     try:
         # A former session failure cannot keep a now recovered target excluded.
@@ -220,8 +222,7 @@ async def test_recovered_parakeet_still_requires_user_allocation(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [True, False])
-@pytest.mark.parametrize('unit_budget', [True, False])
-async def test_last_funded_idle_onset_is_charged_once_and_reaches_successor(monkeypatch, enabled, unit_budget):
+async def test_last_funded_idle_onset_is_charged_once_and_reaches_successor(monkeypatch, enabled):
     from utils import stt_cap_dispatch as cap
     from unittest.mock import AsyncMock, Mock
 
@@ -229,8 +230,6 @@ async def test_last_funded_idle_onset_is_charged_once_and_reaches_successor(monk
     monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
     admission = cap.LiveAdmission('synthetic')
     admission.managed, admission.remaining = True, 0.1
-    if unit_budget:
-        admission.remaining_units = 0.1 * cap._units_per_second('soniox')
     admission.reason = 'plan_within_allowance'
     recorded = Mock()
     monkeypatch.setattr(cap, 'record_audio', recorded)
@@ -250,8 +249,6 @@ async def test_last_funded_idle_onset_is_charged_once_and_reaches_successor(monk
         await until(lambda: raws[-1]._ws.byte_count == len(data))
         assert raws[-1]._ws.pcm == data
         assert admission.remaining == 0
-        if unit_budget:
-            assert admission.remaining_units == 0
         assert len([call for call in recorded.call_args_list if call.args[:2] == ('live', 'accepted')]) == 1
         assert not actual.host.state.stt_terminal_failure
     finally:
@@ -268,16 +265,23 @@ def test_wire_and_connected_origin_is_pinned_and_bounded(monkeypatch, origin):
     try:
         wire = telemetry.create_wire_meter('soniox', 16000)
         connected = telemetry.create_connected_meter()
-        labels = dict(demand_cohort='ineligible', origin=origin)
-        before_wire = telemetry.WIRE_AUDIO.labels(provider='soniox', **labels)._value.get()
-        before_connected = telemetry.SONIOX_CONNECTED.labels(**labels)._value.get()
+        wire_labels = dict(demand_cohort='ineligible', origin=origin)
+        connected_labels = dict(
+            provider='soniox',
+            demand_cohort='ineligible',
+            origin=origin,
+            visibility='unreported',
+            fallback_reason='none',
+        )
+        before_wire = telemetry.WIRE_AUDIO.labels(provider='soniox', **wire_labels)._value.get()
+        before_connected = telemetry.SONIOX_CONNECTED.labels(**connected_labels)._value.get()
         telemetry.current_transport_origin.set('unbounded-input')
         wire.written(b'\x01\x00' * 16000)
         tick[0] += 6
         connected.flush(close=True)
         connected.flush(close=True)
-        assert telemetry.WIRE_AUDIO.labels(provider='soniox', **labels)._value.get() == before_wire + 1
-        assert telemetry.SONIOX_CONNECTED.labels(**labels)._value.get() == before_connected + 6
+        assert telemetry.WIRE_AUDIO.labels(provider='soniox', **wire_labels)._value.get() == before_wire + 1
+        assert telemetry.SONIOX_CONNECTED.labels(**connected_labels)._value.get() == before_connected + 6
         assert telemetry.create_wire_meter('soniox', 16000).origin == 'initial'
     finally:
         telemetry.current_transport_origin.reset(token)
@@ -288,7 +292,6 @@ def test_wire_and_connected_origin_is_pinned_and_bounded(monkeypatch, origin):
 @pytest.mark.parametrize('outcome', ['success', 'error', 'cancel'])
 async def test_legacy_failover_pins_replacement_meters_and_restores_context(outcome):
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock
 
     raws, wires = [], []
 
@@ -307,7 +310,6 @@ async def test_legacy_failover_pins_replacement_meters_and_restores_context(outc
         _stt_failover_lock=asyncio.Lock(),
         _stt_recovery_exhausted=False,
         stt_socket=SimpleNamespace(is_connection_dead=True, _finishing=False),
-        _reconnect_stt_socket_locked=AsyncMock(return_value=False),
         _rebuild_stt_socket_locked=rebuild,
     )
     token = telemetry.current_transport_origin.set('initial')

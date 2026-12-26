@@ -5,6 +5,7 @@ No recognizer text participates in the decision. Errors/uncertainty stay multili
 """
 
 from dataclasses import dataclass, replace
+import hashlib
 from io import BytesIO
 import math
 import os
@@ -17,13 +18,18 @@ from config.prerecorded_language import (
     MIN_AUDIO_LID_CONFIDENCE,
     audio_lid_confidence_floor,
     language_class,
+    language_gate_confident_skip,
     language_gate_shadow_enabled,
     language_guard_enabled,
     self_lid_confidence_floor,
 )
 from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, normalized_stt_language
+from utils.batch_pipeline import vendor_admission
+from utils.batch_pipeline.vendor_admission import AudioDispatch
+from utils.stt.prerecorded_deadline import probe_timeout
 from utils.stt import language_gate
 from utils.stt.prerecorded_health import CREDIT_AUTH, PROVIDER_ERROR, note_provider_failure
+from utils.stt import long_finish_metrics, server_text_send
 from utils.stt.vendor_guard import (
     ENDPOINT_LID,
     breaker_allows,
@@ -32,7 +38,9 @@ from utils.stt.vendor_guard import (
     record_breaker_quota_error,
     record_breaker_success,
     record_vendor_burn,
+    record_vendor_payload,
 )
+from config.batch_language_recovery import SPEECH_FLOOR_SECONDS as SPEECH_FLOOR_SECONDS  # one floor (re-export)
 
 MAX_PROBE_SECONDS = 30
 MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024
@@ -56,6 +64,13 @@ PROBE_SECONDS = Counter(
     'omi_batch_pipeline_language_probe_audio_seconds_total', 'Bounded paid audio LID samples', ['outcome']
 )
 PROBE_OUTCOMES = Counter('omi_batch_pipeline_language_probe_total', 'One outcome per LID probe call', ['outcome'])
+# Sticky per-conversation multilingual decisions at sync intake: `reused` per unit that skipped its probe,
+# `miss` and `read_error` per upload read, `recorded`, `fenced` and `write_error` per write attempt.
+DECISION_REUSE = Counter(
+    'omi_batch_pipeline_language_decision_reuse_total',
+    'Per-conversation multilingual LID decisions reused instead of probing',
+    ['outcome'],
+)
 
 
 @dataclass(frozen=True)
@@ -116,32 +131,68 @@ def _probe_failure_outcome(exc: BaseException) -> str:
     return 'error'
 
 
-def detect(audio: bytes, *, before_probe=None, **audio_options) -> LanguageDecision:
-    """One cheap classification request; no client retries or content logging."""
-    outcome, seconds, sent = 'error', 0.0, False
+# Probe outcomes that mean the vendor itself was unusable (breaker, credits, transport, 5xx,
+# 4xx such as 429, malformed answers), as opposed to our own refusal or missing configuration.
+VENDOR_OUTAGE_OUTCOMES = frozenset(
+    {'breaker_open', 'quota', 'timeout', 'transport', 'http_5xx', 'http_4xx', 'invalid_response', 'error'}
+)
+OUTAGE_FALLBACKS = Counter(
+    'omi_batch_pipeline_language_outage_fallback_total',
+    'Vendor LID unusable: self-LID verdict used, or none safe (stays und)',
+    ['outcome'],
+)
+
+
+def detect(audio: bytes, *, before_probe=None, outcome_sink: list | None = None, **audio_options) -> LanguageDecision:
+    """One cheap classification request; no client retries or content logging.
+
+    ``outcome_sink`` receives the closed probe outcome, so a caller can tell a vendor outage
+    from an uncertain answer without a second request.
+    """
+    decision, outcome = _detect(audio, before_probe=before_probe, **audio_options)
+    if outcome_sink is not None:
+        outcome_sink.append(outcome)
+    return decision
+
+
+def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[LanguageDecision, str]:
+    server_text_send.require('modulate')  # Raised to the caller: no other recognizer gets this audio either.
+    outcome, seconds, sent, guard = 'error', 0.0, False, AudioDispatch()
     decision = LanguageDecision('und', 0.0, 'unavailable')
     try:
         try:
             body, seconds = probe_wav(audio, **audio_options)
         except ValueError:
             outcome = 'unsupported_format'
-            return decision
+            return decision, outcome
         key = os.getenv('MODULATE_API_KEY', '')
         if not key:
             outcome = 'no_key'
-            return decision
+            return decision, outcome
         if before_probe is not None and not before_probe():
             outcome = 'skipped'
-            return decision
+            return decision, outcome
         if not breaker_allows(ENDPOINT_LID):
             outcome = 'breaker_open'
-            return decision
-        with httpx.Client(timeout=httpx.Timeout(8, connect=2)) as client:
+            return decision, outcome
+        with httpx.Client(timeout=probe_timeout(httpx.Timeout(8, connect=2))) as client:
+            # A probe is a separate paid request, even inside a reserved STT attempt.
+            try:
+                with vendor_admission.attempt(None):
+                    vendor_admission.before_post('modulate', seconds)
+            except vendor_admission.AdmissionRefused:
+                outcome = 'skipped'
+                return decision, outcome
             sent = True
+            record_vendor_payload('modulate', 'lid', len(body))
             response = client.post(
-                LID_URL, headers={'X-API-Key': key}, files={'upload_file': ('language.wav', body, 'audio/wav')}
+                LID_URL,
+                headers={'X-API-Key': key},
+                files={'upload_file': ('language.wav', body, 'audio/wav')},
+                **guard.options(),
             )
         response.raise_for_status()
+        long_finish_metrics.observe('modulate', seconds, 'billable')
         record_breaker_success(ENDPOINT_LID)
         outcome = 'accepted'
         data = response.json()
@@ -157,11 +208,17 @@ def detect(audio: bytes, *, before_probe=None, **audio_options) -> LanguageDecis
         ):
             outcome = 'invalid_response'
             note_provider_failure('modulate', PROVIDER_ERROR)
-            return decision
+            return decision, outcome
         decision = LanguageDecision(code.lower(), float(confidence), 'audio_lid', seconds)
-        return decision
+        return decision, outcome
     except Exception as e:
+        if sent and guard.refused(e):
+            # The caller's audio may not leave at all, so no other recognizer gets it either.
+            outcome, sent = 'skipped', False
+            raise
         outcome = _probe_failure_outcome(e)
+        if sent and (outcome in {'timeout', 'transport', 'http_5xx'} or isinstance(e, httpx.RequestError)):
+            long_finish_metrics.observe('modulate', seconds, 'unknown')
         if outcome == 'quota':
             record_breaker_quota_error(ENDPOINT_LID)
         elif sent:
@@ -169,7 +226,7 @@ def detect(audio: bytes, *, before_probe=None, **audio_options) -> LanguageDecis
         # Observability only; the routing decision above is unchanged. A failed
         # probe is the degradation the sync empty-success guard needs to see.
         note_provider_failure('modulate', CREDIT_AUTH if outcome == 'quota' else PROVIDER_ERROR)
-        return decision
+        return decision, outcome
     finally:
         try:
             PROBE_OUTCOMES.labels(outcome).inc()
@@ -183,15 +240,21 @@ def detect(audio: bytes, *, before_probe=None, **audio_options) -> LanguageDecis
             record_vendor_burn(ENDPOINT_LID, 'ok' if outcome == 'accepted' else 'error', seconds)
 
 
-def _self_gate(audio: bytes, surface: str, cohort_key, audio_options) -> tuple[bool, language_gate.SelfVerdict | None]:
-    """(enforced, verdict), using the shared percentage cohort on every intake surface."""
+def _self_gate(audio: bytes, surface: str, audio_options, *, before_probe=None) -> language_gate.SelfVerdict | None:
+    """The shadow self-gate verdict for this audio, or None when shadow is off or unavailable."""
+    if not language_gate_shadow_enabled():
+        return None
     try:
         probe, probe_seconds = probe_wav(audio, **audio_options)
     except Exception:
-        return False, None
-    enforced = language_gate.enforced_for(cohort_key, probe)
-    if not enforced and not language_gate_shadow_enabled():
-        return False, None
+        return None
+    return _self_verdict(probe, probe_seconds, surface, before_probe=before_probe)
+
+
+def _self_verdict(probe: bytes, probe_seconds: float, surface: str, *, before_probe=None):
+    """One self-hosted classification of already-bounded probe audio, or None."""
+    if before_probe is not None and not before_probe():
+        return None
     verdict = language_gate.self_detect(probe, surface=surface)
     if verdict is not None:
         reported_seconds = verdict.audio_seconds
@@ -201,7 +264,50 @@ def _self_gate(audio: bytes, surface: str, cohort_key, audio_options) -> tuple[b
             verdict = None
         else:
             verdict = replace(verdict, audio_seconds=probe_seconds)
-    return enforced, verdict
+    return verdict
+
+
+def self_language_class(audio: bytes, *, before_probe=None) -> str:
+    """The self gate's top-1 capability for one bounded window of speech, or 'unavailable'.
+
+    A continuity check on speech after a vendor-admitted sample, never admission by itself. On
+    prerecorded shadow (24 h, probes >= 10 s), the P(supported) floor refused 62% of probes the
+    vendor called Parakeet-safe; the top-1 named an unsupported language on 3.6% of those and on
+    ~85% of probes the vendor called an unsupported language.
+    """
+    try:
+        probe, seconds = probe_wav(audio)
+    except Exception:
+        return 'unavailable'
+    verdict = _self_verdict(probe, seconds, 'batch', before_probe=before_probe)
+    return 'unavailable' if verdict is None else language_class(verdict.language)
+
+
+def _outage_fallback(audio, surface, audio_options, verdict, *, before_probe=None) -> LanguageDecision | None:
+    """The vendor probe is down: use the self-hosted gate's verdict under its own confidence floor.
+
+    The smallest proven route (vroute-d, David 11-01: LID must survive a Modulate outage): the same
+    model, floor and evidence as the shadow self gate, consulted only when the vendor answer
+    is unusable. An unsafe or missing verdict keeps today's 'und' (held for recovery, never a guess).
+    ``BATCH_VENDOR_FAILOVER_ENABLED=false`` restores vendor-only LID.
+    """
+    from config.batch_pipeline_vendor_failover import failover_enabled
+
+    if not failover_enabled():
+        return None
+    if verdict is None:
+        try:
+            probe, probe_seconds = probe_wav(audio, **audio_options)
+            verdict = _self_verdict(probe, probe_seconds, surface, before_probe=before_probe)
+        except Exception:
+            verdict = None
+    decision = _self_decision(verdict) if verdict is not None else None
+    safe = decision is not None and decision.parakeet_safe
+    try:
+        OUTAGE_FALLBACKS.labels('self_lid' if safe else 'unresolved').inc()
+    except Exception:
+        pass
+    return decision if safe else None
 
 
 def _self_decision(verdict: language_gate.SelfVerdict) -> LanguageDecision:
@@ -230,22 +336,78 @@ def compare_shadow_pair(audio: bytes, *, before_call, surface='batch_shadow') ->
     return verdict is not None and vendor.evidence == 'audio_lid' and vendor.confidence >= 0.9
 
 
+# Share of skippable probes that still pay the vendor, so the shadow agreement series
+# (omi_stt_language_gate_shadow_total) keeps measuring what the skip decides.
+CONFIDENT_SKIP_AUDIT_PERCENT = 5
+
+
+def _confident_skip_audited(audio: bytes) -> bool:
+    digest = hashlib.sha256(audio).digest()
+    return int.from_bytes(digest[:8], 'big') % 100 < CONFIDENT_SKIP_AUDIT_PERCENT
+
+
+def _confident_skip_route(verdict: language_gate.SelfVerdict | None) -> str | None:
+    """The route a confident shadow verdict decides on its own, or None to ask the vendor.
+
+    Legacy sync segments only (resolve_file): the disagreement rate below was measured there, and
+    sampled batch admission requires vendor audio_lid evidence. A self-parakeet verdict clears the
+    self gate's confidence floor (prod shadow 24 h to 11-02 04:55Z: the vendor called 0.07% of them an
+    unsupported language at >= 0.9). An unsupported top-1 can only move speech to the multilingual
+    route. Anything in between keeps the vendor probe.
+    """
+    if verdict is None:
+        return None
+    mode = language_gate_confident_skip()
+    if mode == 'off':
+        return None
+    if verdict.parakeet:
+        return 'parakeet' if mode == 'both' else None
+    return 'multilingual' if language_class(verdict.language) == 'unsupported' else None
+
+
 def resolve_language(
-    language, audio: bytes, *, before_probe=None, surface='prerecorded', cohort_key=None, **audio_options
+    language,
+    audio: bytes,
+    *,
+    before_probe=None,
+    before_self_probe=None,
+    surface='prerecorded',
+    confident_skip=False,
+    **audio_options,
 ) -> LanguageDecision:
     code = normalized_stt_language(language.strip() if isinstance(language, str) else None)
-    if not language_guard_enabled() or language_class(language) != 'unknown':
+    if not would_probe(language):
         return LanguageDecision(code, 1.0, 'declared')
-    enforced, verdict = _self_gate(audio, surface, cohort_key, audio_options)
-    if enforced:
-        language_gate.record_enforced(surface, verdict)
-    if enforced and verdict is not None:
+    verdict = (
+        _self_gate(audio, surface, audio_options)
+        if before_self_probe is None
+        else _self_gate(audio, surface, audio_options, before_probe=before_self_probe)
+    )
+    skip = _confident_skip_route(verdict) if confident_skip and surface == 'prerecorded' else None
+    if skip is not None and _confident_skip_audited(audio):
+        language_gate.record_confident_skip(surface, 'audit')
+        skip = None
+    if skip is not None and verdict is not None:
+        language_gate.record_confident_skip(surface, skip)
         decision = _self_decision(verdict)
     else:
-        # Gate unavailable in an enforced cohort falls back to today's vendor path.
-        decision = detect(audio, before_probe=before_probe, **audio_options)
-        if not enforced:
-            language_gate.record_shadow(surface, verdict, decision)
+        outcomes: list[str] = []
+        decision = detect(audio, before_probe=before_probe, outcome_sink=outcomes, **audio_options)
+        language_gate.record_shadow(surface, verdict, decision)
+        if decision.evidence == 'unavailable' and bool(set(outcomes) & VENDOR_OUTAGE_OUTCOMES):
+            fallback = _outage_fallback(audio, surface, audio_options, verdict, before_probe=before_self_probe)
+            decision = fallback or decision
+    record_decision(decision)
+    return decision
+
+
+def would_probe(language) -> bool:
+    """Whether ``resolve_language`` classifies audio for this input language (else it is declared)."""
+    return language_guard_enabled() and language_class(language) == 'unknown'
+
+
+def record_decision(decision: LanguageDecision) -> None:
+    """Count one routing decision; a reused conversation decision is counted exactly like a fresh one."""
     bounded = decision.language if decision.language in MODULATE_SUPPORTED_LANGUAGES else 'other'
     if decision.language == 'und':
         bounded = 'und'
@@ -259,7 +421,6 @@ def resolve_language(
             )
     except Exception:
         pass
-    return decision
 
 
 def select_decision(language, decision, selector):
@@ -271,14 +432,14 @@ def select_decision(language, decision, selector):
     return selected
 
 
-def resolve_file(language, path, *, selector, before_probe=None, cohort_key=None):
+def resolve_file(language, path, *, selector, before_probe=None):
     """Return the final provider before a sync segment's dispatch/accounting."""
     if not language_guard_enabled() or language_class(language) != 'unknown':
         return selector(language)
     try:
         with wave.open(str(path), 'rb') as source:
             body, _ = probe_wav_from_reader(source)
-        decision = resolve_language(language, body, before_probe=before_probe, cohort_key=cohort_key)
+        decision = resolve_language(language, body, before_probe=before_probe, confident_skip=True)
     except Exception:
         decision = LanguageDecision('und', 0.0, 'unavailable')
     return select_decision(language, decision, selector)

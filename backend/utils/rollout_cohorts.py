@@ -26,9 +26,10 @@ from config.rollout_cohorts import (
     warm_rollout_cohorts as warm_rollout_cohorts,
 )
 from database.rollout_cohorts import read_memberships, read_cohort_members
-from utils import executors
+from utils import executors, reliability_flags
 from utils.observability.fallback import record_fallback
-from utils.rollout.runtime_percent import configure_runtime_percent
+from utils.rollout.runtime_percent import configure_runtime_percent, ramp_snapshot, warm_ramp
+from utils.stt import server_text
 from utils.stt_cap_cohort import runtime_cohort
 
 TTL_SECONDS = 60
@@ -141,10 +142,20 @@ def _in_rollout_cohort(
         if name == 'dream-agent':
             _dream_cohort_degraded('unavailable')
             raise policy.RolloutCohortUnavailable('dream cohort membership unavailable')
+        if name == policy.V3_HOLDOUT_COHORT:
+            # config.conversations_v3 admits (fails open) and records the fallback.
+            raise policy.RolloutCohortUnavailable('conversations v3 holdout membership unavailable')
+        if name == policy.V3_FULL_CARDS_COHORT:
+            raise policy.RolloutCohortUnavailable('v3 full cards membership unavailable')
+        if name == policy.NO_UPLOAD_AGE_LIMIT_COHORT:
+            raise policy.RolloutCohortUnavailable('upload age limit membership unavailable')
         return False
     try:
         members = members.get(rollout_environment(), {})
     except ValueError:
+        if name == policy.V3_HOLDOUT_COHORT:
+            # An invalid OMI_ENV_STAGE is unknown membership too: admit and count it, never a plain miss.
+            raise policy.RolloutCohortUnavailable('conversations v3 holdout rollout environment invalid')
         return False
     if name in members:
         return members[name] is True
@@ -154,6 +165,7 @@ def _in_rollout_cohort(
 def _load_rollout_cohorts(uid: str) -> None:
     """Preload in a synchronous request dependency (already on a worker thread)."""
     if valid_uid(uid):
+        ramp_snapshot()
         runtime_cohort.tokens()
         _cache.get(uid)
 
@@ -163,13 +175,13 @@ async def _warm_rollout_cohorts(uid: str) -> None:
     if not valid_uid(uid):
         return
     runtime_cohort.tokens()
+    # Admission snapshots both membership and percentage. Warm them together so a
+    # fresh deploy cannot use env fallback merely because the remote read is pending.
     future = _cache.request(uid, background=True)
-    if future.done():
-        return
     try:
-        await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(future)), timeout=1.25)
+        await asyncio.wait_for(asyncio.gather(warm_ramp(), asyncio.shield(asyncio.wrap_future(future))), timeout=1.25)
     except asyncio.TimeoutError:
-        pass  # The pending cache entry denies admission until its read completes.
+        pass  # Runtime percent stays at zero until the first read confirms config or fallback.
 
 
 _member_cache = _TTLReads(read_cohort_members, capacity=4 * len(COHORT_ENVS), discovery=True)
@@ -202,3 +214,6 @@ def configure_rollout_runtime() -> None:
     )
     # Runtime percents and legacy_sync (`rollout_cohorts/_ramp`, contract (f)) bind with the cohorts.
     configure_runtime_percent()
+    # The reliability experiments read their per-account rules from the Omi flag store.
+    reliability_flags.configure()
+    server_text.configure()

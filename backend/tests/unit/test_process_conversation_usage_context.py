@@ -32,6 +32,8 @@ from models.conversation import Conversation, CreateConversation
 from models.conversation_enums import ConversationSource, ConversationStatus
 from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
+from database import _client as firestore_client
+from tests.support.isolated_prometheus import isolated_prometheus
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
@@ -51,9 +53,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     because they are not exercised by the tracking-context logic under test. ``models.*`` and
     ``fastapi`` stay real (they are import-pure Pydantic schemas / the framework).
     """
-    import hashlib
-    import uuid
-
     fakes: dict[str, ModuleType] = {}
 
     def add(name: str, mod: ModuleType) -> ModuleType:
@@ -63,29 +62,13 @@ def _build_fakes() -> dict[str, ModuleType]:
     # --- database package + submodules -------------------------------------
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.count_left_alone = lambda *a, **k: None
+    refresh.drop_known = lambda *a, **k: None
     add('utils.conversations.action_item_refresh', refresh)
-
-    database_pkg = ModuleType("database")
-    database_pkg.__path__ = [str(BACKEND_DIR / "database")]  # type: ignore[attr-defined]
-    add("database", database_pkg)
-
-    client_mod = ModuleType("database._client")
-    client_mod.db = MagicMock(name="db")
-    client_mod.get_firestore_client = lambda: client_mod.db
-    client_mod.get_data_plane_firestore_client = lambda: client_mod.db
-
-    def _document_id_from_seed(seed: str) -> str:
-        seed_hash = hashlib.sha256(seed.encode("utf-8")).digest()
-        return str(uuid.UUID(bytes=seed_hash[:16], version=4))
-
-    client_mod.document_id_from_seed = _document_id_from_seed
-    client_mod.run_transactional = MagicMock()
-    add("database._client", client_mod)
 
     vector_db = add("database.vector_db", AutoMockModule("database.vector_db"))
     for attr in [
         "find_similar_memories",
-        "upsert_memory_vector",
         "delete_memory_vector",
         "upsert_vector2",
         "update_vector_metadata",
@@ -126,17 +109,14 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     memories = add("database.memories", AutoMockModule("database.memories"))
     memories.save_memories = MagicMock()
-    memories.delete_memories_for_conversation = MagicMock(return_value={"vector_delete_ids": []})
     memories.get_memories = MagicMock(return_value=[])
     memories.get_memory = MagicMock(return_value=None)
-    memories.invalidate_memory = MagicMock()
     memories.set_memory_kg_extracted = MagicMock()
 
     for name in [
         "database.redis_db",
         "database.conversations",
         "database.notifications",
-        "database.tasks",
         "database.trends",
         "database.action_items",
         "database.folders",
@@ -147,7 +127,8 @@ def _build_fakes() -> dict[str, ModuleType]:
         add(name, AutoMockModule(name))
 
     task_intelligence = ModuleType("utils.task_intelligence")
-    task_intelligence.__path__ = []  # type: ignore[attr-defined]
+    # Keep pure policy modules importable while persistence adapters stay stubbed.
+    task_intelligence.__path__ = [str(BACKEND_DIR / 'utils' / 'task_intelligence')]  # type: ignore[attr-defined]
     add("utils.task_intelligence", task_intelligence)
     conversation_capture = AutoMockModule("utils.task_intelligence.conversation_capture")
     conversation_capture.capture_enabled = MagicMock(return_value=False)
@@ -160,6 +141,13 @@ def _build_fakes() -> dict[str, ModuleType]:
     workstream_association = AutoMockModule("utils.task_intelligence.workstream_association")
     workstream_association.associate_canonical_evidence = MagicMock()
     add("utils.task_intelligence.workstream_association", workstream_association)
+
+    # Speaker providers/custody are outside this usage/persistence fixture.
+    # Stub the processing boundary, including its on_persist keyword, rather
+    # than importing diarization against the deliberately fake Firebase SDK.
+    speakers = AutoMockModule("utils.conversations.processing_speakers")
+    speakers.resolve_speakers_for_processing = MagicMock(return_value=False)
+    add("utils.conversations.processing_speakers", speakers)
 
     # --- firebase / pinecone / typesense / anthropic / stripe --------------
     firebase_admin = ModuleType("firebase_admin")
@@ -230,6 +218,7 @@ def _build_fakes() -> dict[str, ModuleType]:
         "should_discard_conversation",
         "assign_conversation_to_folder",
         "get_conversation_notes",
+        "conversation_notes_steps",
         "validate_structured_source_segment_ids",
     ]:
         setattr(conv_proc, attr, MagicMock())
@@ -270,7 +259,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     subjects.infer_subject_from_segments = lambda segments: (None, None)
 
     subscription = add("utils.subscription", AutoMockModule("utils.subscription"))
-    subscription.is_trial_paywalled = MagicMock(return_value=False)
     subscription.should_defer_desktop_processing = MagicMock(return_value=False)
     subscription.should_skip_omi_paid_postprocessing = MagicMock(return_value=False)
 
@@ -320,7 +308,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         "retrieve_metadata_from_text",
         "retrieve_metadata_from_message",
         "retrieve_metadata_fields_from_transcript",
-        "obtain_emotional_message",
     ]:
         setattr(llm_chat, attr, MagicMock())
 
@@ -328,15 +315,8 @@ def _build_fakes() -> dict[str, ModuleType]:
     llm_clients.generate_embedding = MagicMock()
 
     utils_notifications = add("utils.notifications", AutoMockModule("utils.notifications"))
-    for attr in ["send_notification", "send_important_conversation_message", "send_action_item_data_message"]:
+    for attr in ["send_notification", "send_action_item_data_message"]:
         setattr(utils_notifications, attr, MagicMock())
-
-    utils_hume = add("utils.other.hume", AutoMockModule("utils.other.hume"))
-    for attr in ["get_hume", "HumeJobCallbackModel", "HumeJobModelPredictionResponseModel"]:
-        setattr(utils_hume, attr, MagicMock())
-
-    utils_rag = add("utils.retrieval.rag", AutoMockModule("utils.retrieval.rag"))
-    utils_rag.retrieve_rag_conversation_context = MagicMock()
 
     utils_webhooks = add("utils.webhooks", AutoMockModule("utils.webhooks"))
     utils_webhooks.conversation_created_webhook = MagicMock()
@@ -382,7 +362,12 @@ def _load_modules(request):
     teardown, keeping the suite hermetic.
     """
     fakes = _build_fakes()
-    with stub_modules(fakes):
+    with pytest.MonkeyPatch.context() as patch, isolated_prometheus(), stub_modules(fakes):
+        client = MagicMock()
+        patch.setattr(firestore_client, '_firestore_client', client)
+        patch.setattr(firestore_client, '_customer_firestore_client', client)
+        patch.setattr(firestore_client, '_data_plane_firestore_client', client)
+        patch.setattr(firestore_client, 'run_transactional', MagicMock())
         ut = load_module_fresh(
             "utils.llm.usage_tracker",
             str(BACKEND_DIR / "utils" / "llm" / "usage_tracker.py"),
@@ -574,21 +559,27 @@ def test_created_webhook_is_sent_during_processing_without_an_observer(monkeypat
     assert delivered == [("uid", result)]
 
 
-def test_created_webhook_observer_holds_the_webhook_until_the_caller_sends_it(monkeypatch):
-    """A merge can still delete its target after processing: a transfer conflict rolls
-    it back. Its created webhook must wait for the caller instead of going out here."""
+def test_a_merge_holds_its_tasks_goals_and_webhook_until_the_record_is_permanent(monkeypatch):
+    """A merge can still delete its target after processing: a failed step or a transfer conflict
+    rolls it back. Nothing that outlives the record may start before the caller says it stays."""
     held: list = []
 
-    result, delivered = _run_merge_created_webhook_flow(monkeypatch, created_webhook_observer=held.append)
+    result, delivered = _run_merge_created_webhook_flow(monkeypatch, when_permanent=held.append)
 
+    save_tasks, count_goals = process_conversation._save_action_items, process_conversation.update_goal_progress
     assert delivered == []
-    assert len(held) == 1, "exactly one created-webhook send must be handed to the caller"
-    held[0]()
+    save_tasks.assert_not_called()
+    count_goals.assert_not_called()
+    for start in held:
+        start()
     assert delivered == [("uid", result)]
+    save_tasks.assert_called_once()
+    count_goals.assert_called_once()
 
 
 def _explicit_selection_flow_conversation():
     completed = MagicMock()
+    completed._pending_task_capture = None
     completed.id = "conversation-explicit-selection"
     completed.dict.return_value = {"id": "conversation-explicit-selection", "status": "completed"}
     completed.structured = None  # skip analytics counting
@@ -705,17 +696,25 @@ def test_fresh_creation_uses_the_explicit_completed_lifecycle_owner(monkeypatch)
     # a projection is display, so it must not reach a stored conversation payload.
     # A null modeled processing_state is omitted too (flip-review F-1): persist is
     # merge=True, so a dumped None is a real Firestore key.
+    # The server-only member context is explicitly null on create so reprocessing
+    # can clear it after a later group separation.
+    expected_payload = completed_conversation.dict()
+    expected_payload['capture_group_member_context'] = None
     created.assert_called_once_with(
         'uid',
-        omit_null_processing_state(strip_client_processing(completed_conversation.dict())),
+        omit_null_processing_state(strip_client_processing(expected_payload)),
         idempotent=True,
     )
     assert 'client_processing' not in created.call_args.args[1]
     assert 'processing_state' not in created.call_args.args[1]
+    assert created.call_args.args[1]['capture_group_member_context'] is None
     persisted.assert_not_called()
 
 
-def test_deferred_fresh_creation_uses_the_explicit_processing_lifecycle_owner(monkeypatch):
+@pytest.mark.parametrize('enabled', [True, False])
+def test_deferred_fresh_creation_uses_the_matching_lifecycle_owner(monkeypatch, enabled):
+    monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', str(enabled))
+    expected_status = ConversationStatus.completed if enabled else ConversationStatus.processing
     new_request = CreateConversation(
         started_at=datetime(2026, 7, 14, tzinfo=timezone.utc),
         finished_at=datetime(2026, 7, 14, 0, 1, tzinfo=timezone.utc),
@@ -724,19 +723,26 @@ def test_deferred_fresh_creation_uses_the_explicit_processing_lifecycle_owner(mo
     )
     deferred_conversation = MagicMock()
     deferred_conversation.id = 'deferred-conversation'
-    deferred_conversation.dict.return_value = {'id': 'deferred-conversation', 'status': 'processing'}
-    created = MagicMock(return_value=True)
+    deferred_conversation.record_lane_owner = None
+    deferred_conversation.recording = False
+    deferred_conversation.dict.return_value = {'id': 'deferred-conversation', 'status': expected_status}
+    completed = MagicMock(return_value=True)
+    processing = MagicMock(return_value=True)
     persisted = MagicMock()
-    monkeypatch.setattr(process_conversation, '_build_deferred_structured', lambda *args: MagicMock())
+    monkeypatch.setattr(process_conversation, 'build_deferred_structured', lambda *args: MagicMock())
     monkeypatch.setattr(process_conversation, '_get_conversation_obj', lambda *args, **kwargs: deferred_conversation)
-    monkeypatch.setattr(process_conversation.lifecycle_service, 'create_processing_conversation', created)
+    monkeypatch.setattr(process_conversation.lifecycle_service, 'create_completed_conversation', completed)
+    monkeypatch.setattr(process_conversation.lifecycle_service, 'create_processing_conversation', processing)
     monkeypatch.setattr(process_conversation.lifecycle_service, 'persist_processed_conversation', persisted)
 
     result = process_conversation._store_deferred_conversation('uid', new_request)
 
     assert result is deferred_conversation
     assert deferred_conversation.deferred is True
-    created.assert_called_once_with('uid', deferred_conversation.dict(), idempotent=True)
+    assert deferred_conversation.status is expected_status
+    used, unused = (completed, processing) if enabled else (processing, completed)
+    used.assert_called_once_with('uid', deferred_conversation.dict(), idempotent=True)
+    unused.assert_not_called()
     persisted.assert_not_called()
 
 
@@ -744,6 +750,7 @@ def test_deferred_desktop_filler_is_discarded_by_the_free_rules(monkeypatch):
     """Free-tier desktop never reaches the model, but the rules still run."""
     from models.transcript_segment import TranscriptSegment
 
+    monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', 'on')
     new_request = CreateConversation(
         started_at=datetime(2026, 7, 14, tzinfo=timezone.utc),
         finished_at=datetime(2026, 7, 14, 0, 1, tzinfo=timezone.utc),
@@ -752,12 +759,14 @@ def test_deferred_desktop_filler_is_discarded_by_the_free_rules(monkeypatch):
     )
     deferred_conversation = MagicMock()
     deferred_conversation.id = 'deferred-filler'
-    deferred_conversation.dict.return_value = {'id': 'deferred-filler', 'status': 'processing'}
+    deferred_conversation.record_lane_owner = None
+    deferred_conversation.recording = False
+    deferred_conversation.dict.return_value = {'id': 'deferred-filler', 'status': 'completed'}
     created = MagicMock(return_value=True)
-    monkeypatch.setattr(process_conversation, '_build_deferred_structured', lambda *args: MagicMock())
+    monkeypatch.setattr(process_conversation, 'build_deferred_structured', lambda *args: MagicMock())
     monkeypatch.setattr(process_conversation, '_get_conversation_obj', lambda *args, **kwargs: deferred_conversation)
-    monkeypatch.setattr(process_conversation, '_calendar_overlap_retains_conversation', lambda *args: False)
-    monkeypatch.setattr(process_conversation.lifecycle_service, 'create_processing_conversation', created)
+    monkeypatch.setattr(process_conversation, 'calendar_overlap_retains_conversation', lambda *args: False)
+    monkeypatch.setattr(process_conversation.lifecycle_service, 'create_completed_conversation', created)
 
     process_conversation._store_deferred_conversation('uid', new_request)
 
@@ -818,6 +827,40 @@ def test_wake_word_marker_reaches_discard_adjudication_without_bypassing_it(monk
     assert '<omi-wake-word-invocation/>' in captured['transcript']
     assert captured['trusted_wake_word_markers'] is True
     assert captured['duration_seconds'] == 5
+
+
+@pytest.mark.parametrize('param', ['conversation_cap', 'messages'])
+def test_summary_cap_settles_background_without_overwriting_notes(monkeypatch, param):
+    from utils.conversations import llm_input_dedupe
+
+    pc = process_conversation
+    conversation = _ledger_gate_conversation('summary')
+    conversation.structured = Structured(title='Prior notes')
+    original_status = conversation.status
+    rejection = openai.BadRequestError(
+        'denied',
+        response=httpx.Response(400, request=httpx.Request('POST', 'http://gateway/v1')),
+        body={'param': param},
+    )
+
+    def generate(*args, **kwargs):
+        raise rejection
+
+    def steps(uid, language, row):
+        yield
+        return llm_input_dedupe.notes(uid, row, None, generate, None)
+
+    monkeypatch.setattr(pc, '_process_conversation_steps', steps)
+    with pc.v3_service.models.notes_mode('uid'):
+        if param == 'messages':
+            with pytest.raises(openai.BadRequestError) as caught:
+                pc.process_conversation('uid', 'en', conversation)
+            assert caught.value is rejection
+        else:
+            result = pc.process_conversation('uid', 'en', conversation)
+            assert result.status == ConversationStatus.failed
+            assert result.structured.title == 'Prior notes'
+    assert conversation.status == original_status
 
 
 def test_track_usage_context_resets_after_call():
@@ -917,11 +960,15 @@ def test_conversation_action_items_never_fall_back_to_a_task_writer(monkeypatch)
     monkeypatch.setattr(
         process_conversation.conversation_capture, 'process_conversation_before_legacy', lambda *args: False
     )
-    for writer in ('create_action_item', 'create_action_items_batch'):
+    for store, writer in (
+        (process_conversation.action_items_db, 'create_action_item'),
+        (process_conversation.action_items_db, 'create_action_items_batch'),
+        (process_conversation.action_item_refresh_db, 'replace'),
+    ):
         # Bind `writer` per iteration; a late-bound closure would name the wrong
         # function in the failure message for the test that pins the invariant.
         monkeypatch.setattr(
-            process_conversation.action_items_db,
+            store,
             writer,
             lambda *args, _writer=writer, **kwargs: pytest.fail(f'{_writer} must never be called by extraction'),
         )
@@ -1157,6 +1204,31 @@ def test_trigger_apps_explicit_selection_execution_failure_is_fail_closed(monkey
     assert conv.apps_results == []
 
 
+def test_trigger_apps_preserves_explicit_selection_request_deadline(monkeypatch):
+    """An expired request budget must escape before app failure becomes a generic selection error."""
+    selected = _make_mock_app('selected-app', 'SelectedApp')
+    _setup_trigger_apps_mocks(preferred_app_id=None)
+    conv = _make_trigger_conversation()
+
+    app_result_mock, p2, p4, p5, p6 = _trigger_apps_context()
+    app_result_mock.side_effect = TimeoutError('provider request timed out')
+
+    def expired_budget():
+        raise process_conversation.RequestDeadlineExceeded('request budget spent during app execution')
+
+    monkeypatch.setattr(process_conversation, 'require_request_budget', expired_budget)
+    with p2, p4, p5, p6:
+        with pytest.raises(process_conversation.RequestDeadlineExceeded):
+            process_conversation.trigger_conversation_apps(
+                'user-explicit',
+                conv,
+                is_reprocess=True,
+                app_id=selected.id,
+                explicit_app=selected,
+                usage_attribution=process_conversation.AppUsageAttribution.EXPLICIT_SELECTION,
+            )
+
+
 def test_trigger_apps_explicit_selection_empty_content_is_fail_closed(monkeypatch):
     """SCA-359: empty model output is a failed selection, not a silent notes fallback."""
     selected = _make_mock_app('selected-app', 'SelectedApp')
@@ -1302,12 +1374,7 @@ def test_replace_mode_preferred_app_leads_and_keeps_other_results():
     ]
 
 
-@pytest.mark.parametrize('enabled', [False, True], ids=['flag-off', 'flag-on'])
-def test_user_reprocess_passes_the_result_contract_and_maps_app_failure(monkeypatch, enabled):
-    if enabled:
-        monkeypatch.setenv('CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED', 'true')
-    else:
-        monkeypatch.delenv('CONVERSATION_REPROCESS_RESULT_CONTRACT_ENABLED', raising=False)
+def test_user_reprocess_preserves_results_and_returns_generic_app_failure(monkeypatch):
     seen_kwargs: list = []
 
     def _failing_trigger_apps(uid, conversation, **kwargs):
@@ -1317,14 +1384,34 @@ def test_user_reprocess_passes_the_result_contract_and_maps_app_failure(monkeypa
     with pytest.raises(HTTPException) as exc_info:
         _run_explicit_selection_flow(monkeypatch, _failing_trigger_apps, [])
 
-    # Keep-until-replaced is the default for every user reprocess; the flag
-    # selects only the error code.
+    # Keep-until-replaced is the default for every user reprocess.
     assert seen_kwargs[0]['replace_selected_result'] is True
-    if enabled:
-        assert exc_info.value.status_code == 502
-        assert exc_info.value.detail['code'] == 'app_result_failed'
-    else:
-        assert exc_info.value.status_code == 500
+    assert exc_info.value.status_code == 500
+
+
+@pytest.mark.parametrize(
+    'preferred,answer,expected',
+    [
+        # No default template: an automatic refresh asked for nothing, so nothing is cleared.
+        (False, 'unused', [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, RuntimeError('synthetic outage'), [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, '  ', [('other-app', 'OTHER TEMPLATE'), ('selected-app', 'OLD SELECTED')]),
+        (True, 'NEW SELECTED', [('selected-app', 'NEW SELECTED'), ('other-app', 'OTHER TEMPLATE')]),
+    ],
+)
+def test_automatic_refresh_keeps_template_summaries_until_new_text_replaces_them(preferred, answer, expected):
+    selected = _make_mock_app('selected-app', 'SelectedApp')
+    _setup_trigger_apps_mocks(preferred_app_id=selected.id if preferred else None, available_apps=[selected])
+    conv = _make_trigger_conversation()
+    conv.apps_results = _prior_results()
+
+    app_result_mock, p2, p4, p5, p6 = _trigger_apps_context()
+    app_result_mock.side_effect = answer if isinstance(answer, Exception) else [answer]
+    p2 = patch.object(process_conversation, 'get_available_apps', return_value=[selected])
+    with p2, p4, p5, p6:
+        process_conversation.trigger_conversation_apps('user-automatic', conv, is_reprocess=True)
+
+    assert [(r.app_id, r.content) for r in conv.apps_results] == expected
 
 
 def test_first_party_only_never_runs_or_reads_the_preferred_app():
@@ -1421,8 +1508,8 @@ def test_changed_transcript_reprocess_rederives_and_records_the_transcript(monke
     assert {process_conversation.DERIVED_EFFECTS_TRANSCRIPT_FIELD: _unchanged_digest()} in update_calls
 
 
-def test_failed_selected_app_never_rewrites_tasks_or_goal_progress(monkeypatch):
-    """summary-v2 F4: the task delete/replace must not follow a failed template."""
+def test_failed_selected_app_never_runs_reprocess_derived_effects(monkeypatch):
+    """A failed template leaves derived effects to a successful retry."""
 
     def _failing_trigger_apps(uid, conversation, **kwargs):
         raise process_conversation.ExplicitAppSelectionFailedError('selected-app produced no summary content')
@@ -1431,6 +1518,7 @@ def test_failed_selected_app_never_rewrites_tasks_or_goal_progress(monkeypatch):
     with pytest.raises(HTTPException):
         _run_explicit_selection_flow(monkeypatch, _failing_trigger_apps, update_calls)
 
+    process_conversation._extract_memories.assert_not_called()
     process_conversation._save_action_items.assert_not_called()
     assert _goal_submissions() == []
     assert not any(process_conversation.DERIVED_EFFECTS_TRANSCRIPT_FIELD in call for call in update_calls)
@@ -1788,7 +1876,11 @@ def _ledger_gate_conversation(conversation_id: str) -> Conversation:
         transcript_segments=[
             TranscriptSegment(
                 id='seg-1',
-                text='hello there, this is a transcript segment',
+                text=(
+                    'hello there, this is a transcript segment with enough owner speech '
+                    'to clear the memory admission floor and reach the extraction boundary '
+                    'for the writer-mode admission tests that follow it here'
+                ),
                 speaker='SPEAKER_00',
                 speaker_id=0,
                 is_user=True,
@@ -1992,6 +2084,7 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     row = {'id': 'c', 'status': 'completed'}
     monkeypatch.setattr(lazy_enrichment, 'deserialize_conversation', lambda _: completed)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'get_conversation', lambda *a: row)
+    monkeypatch.setattr(lazy_enrichment, 'deleted_ids', lambda uid, ids: set())
     memory, tasks, vectors, notes = MagicMock(), MagicMock(), MagicMock(return_value=True), MagicMock()
     monkeypatch.setattr(process_conversation, 'extract_memories', memory)
     monkeypatch.setattr(process_conversation, '_save_action_items', tasks)
@@ -2004,7 +2097,141 @@ def test_lazy_worker_uses_settled_notes_without_regenerating_them(monkeypatch):
     )
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
     lazy_enrichment.enrich_settled('uid', 'c', 'en')
-    memory.assert_called_once_with('uid', completed)
+    memory.assert_called_once()
+    assert memory.call_args.args == ('uid', completed)
+    assert memory.call_args.kwargs['effect_source'] == process_conversation.UndeletedConversation(completed.id)
     tasks.assert_called_once()
     vectors.assert_called_once()
     notes.assert_not_called()
+
+
+@pytest.mark.parametrize('late_dispatch', [False, True])
+def test_held_budget_denial_never_reports_superseded_persistence(monkeypatch, late_dispatch):
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+    from utils.sync.processing_hold import ProcessingDeferred
+
+    completed = Conversation(
+        id='c',
+        status=ConversationStatus.completed,
+        source=ConversationSource.omi,
+        created_at=datetime(2026, 7, 14, tzinfo=timezone.utc),
+        started_at=datetime(2026, 7, 14, tzinfo=timezone.utc),
+        finished_at=datetime(2026, 7, 14, 0, 1, tzinfo=timezone.utc),
+        structured=Structured(title='Prior notes', overview='Previous revision'),
+        transcript_segments=[],
+    )
+    monkeypatch.setattr(process_conversation.funded_processing, 'enabled', lambda *_: True)
+    monkeypatch.setattr(process_conversation.funded_processing, 'processing_allowed', lambda *_: False)
+    observer = MagicMock()
+    token = PROCESS_CONTEXT.set({'sync_hold': True})
+    try:
+        with pytest.raises(ProcessingDeferred, match='processing_budget'):
+            if late_dispatch:
+
+                @process_conversation._preserve_capture_on_budget_denial
+                def dispatch(*a, **kw):
+                    raise HTTPException(402, detail={'error': 'cloud_admission_refused'})
+
+                dispatch('uid', 'en', completed, persistence_observer=observer)
+            else:
+                process_conversation.process_conversation('uid', 'en', completed, persistence_observer=observer)
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    observer.assert_not_called()
+    assert completed.structured.overview == 'Previous revision'
+
+
+def test_held_budget_denial_at_max_hold_is_terminal(monkeypatch):
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    completed = Conversation(
+        id='c',
+        status=ConversationStatus.completed,
+        source=ConversationSource.omi,
+        created_at=datetime(2026, 7, 14, tzinfo=timezone.utc),
+        started_at=datetime(2026, 7, 14, tzinfo=timezone.utc),
+        finished_at=datetime(2026, 7, 14, 0, 1, tzinfo=timezone.utc),
+        structured=Structured(title='Prior notes', overview='Previous revision'),
+        transcript_segments=[],
+    )
+    monkeypatch.setattr(process_conversation.funded_processing, 'enabled', lambda *_: True)
+    monkeypatch.setattr(process_conversation.funded_processing, 'processing_allowed', lambda *_: False)
+    observer = MagicMock()
+    context = {'sync_hold': True, 'hold_outcome': 'max_hold'}
+    token = PROCESS_CONTEXT.set(context)
+    try:
+        result = process_conversation.process_conversation('uid', 'en', completed, persistence_observer=observer)
+    finally:
+        PROCESS_CONTEXT.reset(token)
+
+    assert result is completed
+    assert context['hold_budget_denied_at_max']
+    observer.assert_called_once_with(False)
+    assert completed.structured.overview == 'Previous revision'
+
+
+@pytest.mark.parametrize('late_dispatch', [False, True])
+def test_held_raw_budget_denial_preserves_backlog_choice_authority(monkeypatch, late_dispatch):
+    from utils.conversations.summary_delivery import PROCESS_CONTEXT
+
+    raw = Conversation(
+        id='c',
+        status=ConversationStatus.processing,
+        source=ConversationSource.omi,
+        created_at=datetime(2026, 7, 14, tzinfo=timezone.utc),
+        started_at=datetime(2026, 7, 14, tzinfo=timezone.utc),
+        finished_at=datetime(2026, 7, 14, 0, 1, tzinfo=timezone.utc),
+        structured=Structured(),
+        transcript_segments=[],
+    )
+    stored = raw.model_copy(update={'processing_deferred': True})
+    store = MagicMock(return_value=(stored, True))
+    monkeypatch.setattr(process_conversation, '_store_budget_waiting', store)
+    monkeypatch.setattr(process_conversation.funded_processing, 'enabled', lambda *_: True)
+    monkeypatch.setattr(process_conversation.funded_processing, 'processing_allowed', lambda *_: False)
+    observer = MagicMock()
+    token = PROCESS_CONTEXT.set({'sync_hold': True})
+    try:
+        if late_dispatch:
+
+            @process_conversation._preserve_capture_on_budget_denial
+            def dispatch(*a, **kw):
+                raise HTTPException(402, detail={'error': 'cloud_admission_refused'})
+
+            result = dispatch('uid', 'en', raw, persistence_observer=observer)
+        else:
+            result = process_conversation.process_conversation('uid', 'en', raw, persistence_observer=observer)
+    finally:
+        PROCESS_CONTEXT.reset(token)
+    assert result.processing_deferred
+    store.assert_called_once()
+    observer.assert_called_once_with(True)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_relevance_policy(monkeypatch):
+    # This legacy model/input fixture has no episode or neighbor database.
+    monkeypatch.setenv('CONVERSATION_OCCASION_RELEVANCE_ENABLED', 'false')
+
+
+def test_builtin_preference_runs_on_new_conversation_without_install_then_clear_stops_it():
+    from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID
+
+    _setup_trigger_apps_mocks(preferred_app_id=DEFAULT_SUMMARY_APP_ID)
+    first = _make_trigger_conversation()
+    result, available, llm, usage, catalog = _trigger_apps_context()
+    with available, llm, usage as record_usage, catalog as lookup:
+        process_conversation.trigger_conversation_apps('user-builtin', first)
+        assert [(item.app_id, item.content) for item in first.apps_results] == [
+            (DEFAULT_SUMMARY_APP_ID, 'App result content')
+        ]
+        assert result.call_args.args[2].id == DEFAULT_SUMMARY_APP_ID
+        lookup.assert_not_called()
+        record_usage.assert_not_called()
+
+        # A later conversation sees the cleared preference and must not run the default again.
+        process_conversation.redis_db.get_user_preferred_app.return_value = None
+        second = _make_trigger_conversation()
+        process_conversation.trigger_conversation_apps('user-builtin', second)
+        assert second.apps_results == []
+        result.assert_called_once()

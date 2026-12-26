@@ -10,8 +10,7 @@ Covers the routing and prompt contracts:
    remote template omits ``{plugin_section}``) and the inline fallback used when
    the template getter raises.
 3. ``graph.execute_chat_stream`` routes a selected persona through
-   ``execute_agentic_chat_stream`` with the ordinary arguments; the legacy
-   ``execute_persona_chat_stream`` entrypoint is never called.
+   ``execute_agentic_chat_stream`` with the ordinary arguments.
 4. ``execute_agentic_chat_stream`` passes the assembled system prompt (with the
    app overlay) plus history, tools, and session/context to the live runner.
 """
@@ -225,11 +224,9 @@ async def test_selected_persona_routes_through_agentic_stream_with_ordinary_argu
         captured["messages"] = _messages
         yield None
 
-    persona_helper = MagicMock(side_effect=AssertionError("persona helper must not run"))
-
     with patch.object(graph, "_current_prompt_metadata", AsyncMock(return_value=("<dt/>", "UTC"))), patch.object(
         graph, "execute_agentic_chat_stream", agentic_stream
-    ), patch.object(graph, "execute_persona_chat_stream", persona_helper):
+    ):
         chunks = [
             chunk
             async for chunk in graph.execute_chat_stream(
@@ -253,7 +250,6 @@ async def test_selected_persona_routes_through_agentic_stream_with_ordinary_argu
     assert captured["current_datetime_block"] == "<dt/>"
     assert captured["tz"] == "UTC"
     assert captured["setup_deadline_at"] is not None
-    persona_helper.assert_not_called()
 
 
 @pytest.mark.parametrize(

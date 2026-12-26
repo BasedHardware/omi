@@ -44,7 +44,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -125,7 +125,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
           "expr": "sum by (component, outcome) (rate(omi_fallback_total[5m]))",
@@ -564,7 +564,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -598,7 +598,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
           "expr": "histogram_quantile(0.95, sum by (journey, le) (rate(omi_journey_latency_seconds_bucket[15m])))",
@@ -689,7 +689,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "max(listen_finalization_oldest_nonterminal_age_seconds)",
+          "expr": "max(last_over_time(listen_finalization_oldest_nonterminal_age_seconds[30m]) and on(pod) (last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))",
           "legendFormat": "oldest system-owned age (queued + leased)",
           "range": true,
           "refId": "C"
@@ -1062,7 +1062,7 @@
     {
       "datasource": {
         "type": "prometheus",
-        "uid": "prometheus"
+        "uid": "gmp-cloud-run"
       },
       "fieldConfig": {
         "defaults": {
@@ -1098,7 +1098,7 @@
         {
           "datasource": {
             "type": "prometheus",
-            "uid": "prometheus"
+            "uid": "gmp-cloud-run"
           },
           "editorMode": "code",
           "expr": "(sum(increase(omi_sync_intake_total{outcome=\"created\"}[$__rate_interval])) / clamp_min(sum(increase(omi_sync_intake_total[$__rate_interval])), 1)) and (sum(increase(omi_sync_intake_total[$__rate_interval])) > 0)",
@@ -1282,6 +1282,86 @@
       "title": "Live STT fleet-health writes by path, kind, and drop reason",
       "type": "timeseries",
       "description": "Attempts are counted when a write enters background scheduling; written counts advance only after Redis acknowledges a commit. Dropped labels use the bounded reason set."
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "oldest wait"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 128
+      },
+      "id": 21,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.1.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max(last_over_time(listen_finalization_archive_waits[30m]) and on(pod) (last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))",
+          "legendFormat": "waiting recordings",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "max(last_over_time(listen_finalization_oldest_archive_wait_age_seconds[30m]) and on(pod) (last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m]) == scalar(max(last_over_time(listen_finalization_summary_last_success_timestamp_seconds[30m])))))",
+          "legendFormat": "oldest wait",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Recordings waiting for missing audio",
+      "type": "timeseries",
+      "description": "Finished recordings whose audio archive is still open. omi-capture-oldest-nonterminal leaves them out while their recheck is on time. omi-finalization-archive-waits warns when one waits over 24 hours or more than 50 wait."
     }
   ],
   "preload": false,

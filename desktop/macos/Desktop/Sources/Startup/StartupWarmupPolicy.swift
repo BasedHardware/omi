@@ -45,7 +45,6 @@ enum StartupWarmupTaskID: Hashable {
   case dashboardNetworkRefresh
   case chatPromptContextWarmup
   case databaseRetry
-  case agentVMProvisioning
   case conversationWarmup
   case initialFileIndexing
   case proactiveAssistantsStart
@@ -79,6 +78,16 @@ struct DelayedFileIndexingBackfillState {
     isScheduled = false
     shouldMarkComplete = false
   }
+
+  /// A scan counts only when it ran to its end in its own session. Otherwise it
+  /// stays due, and the next sign-in or launch schedules it again.
+  mutating func recordScan(ranToItsEnd: Bool, sessionIsCurrent: Bool) {
+    if ranToItsEnd && sessionIsCurrent {
+      markScanCompleted()
+    } else {
+      releaseReservation()
+    }
+  }
 }
 
 enum TasksPageFirstUseLoadPolicy {
@@ -105,7 +114,6 @@ enum StartupWarmupPolicy {
   static let chatPromptContextWarmupDelay: TimeInterval = 10.0
   static let screenActivitySyncInitialDelay: TimeInterval = 10.0
   static let floatingBarPlanFetchDelay: TimeInterval = 0.0
-  static let agentVMProvisioningDelay: TimeInterval = 20.0
   static let proactiveAssistantsStartDelay: TimeInterval = 6.0
   static let conversationWarmupDelay: TimeInterval = 6.0
   static let transcriptionRetryRecoveryDelay: TimeInterval = 8.0

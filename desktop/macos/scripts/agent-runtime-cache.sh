@@ -374,17 +374,158 @@ arc_write_stamp() {
   mv -f "$temp" "$stamp"
 }
 
+# Lock ownership is an owner record (pid + process start stamp), not a bare pid.
+# A pid alone cannot say whether the process that created the directory is still
+# the one holding it, and destroying a directory on that guess is what let two
+# contenders overlap. Mirrors desktop/macos/scripts/run-sh-build-lock.sh.
+if [ -z "${ARC_LOCK_OWNER_FILE+x}" ]; then
+  readonly ARC_LOCK_OWNER_FILE="owner"
+fi
+if [ -z "${ARC_LOCK_EMPTY_GRACE_SECONDS+x}" ]; then
+  readonly ARC_LOCK_EMPTY_GRACE_SECONDS=5
+fi
+
+arc_process_start_stamp() {
+  local pid="$1"
+  # On Linux the kernel's starttime ticks (field 22 of /proc/<pid>/stat) are
+  # immutable for a process's lifetime. ps lstart is derived from wall-clock
+  # boot time, which can step under the runner's clock sync and falsely make a
+  # live lock holder look like a reused pid.
+  if [ -r "/proc/$pid/stat" ]; then
+    local stat rest
+    local -a fields
+    IFS= read -r stat < "/proc/$pid/stat" || return 1
+    rest="${stat##*) }"
+    IFS=' ' read -r -a fields <<< "$rest"
+    [ "${#fields[@]}" -ge 20 ] || return 1
+    printf 'linux-starttime:%s\n' "${fields[19]}"
+    return 0
+  fi
+  ps -o lstart= -p "$pid" 2>/dev/null | awk '{$1 = $1; print}'
+}
+
+arc_lock_owner_file() {
+  printf '%s/%s\n' "$1" "$ARC_LOCK_OWNER_FILE"
+}
+
+arc_lock_dir_mtime() {
+  local lock_dir="$1"
+  if [ "$(uname -s)" = "Darwin" ]; then
+    stat -f '%m' "$lock_dir"
+  else
+    stat -c '%Y' "$lock_dir"
+  fi
+}
+
+# Success only when no live process owns the lock. An ownerless directory gets a
+# small grace window so a contender cannot delete it between mkdir and the
+# owner-record publish. A record is stale only when its pid is gone or its
+# current start stamp differs from the recorded one; "cannot confirm" on a fresh
+# directory is never staleness. The legacy bare `pid` record is still read as a
+# fallback for one release so an in-flight older process is not misread.
+arc_lock_is_stale() {
+  local lock_dir="$1"
+  local owner_file owner_pid="" owner_start="" current_start lock_mtime now
+
+  owner_file="$(arc_lock_owner_file "$lock_dir")"
+  if [ ! -f "$owner_file" ]; then
+    if [ -f "$lock_dir/pid" ]; then
+      owner_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+      [ -n "$owner_pid" ] || return 0
+      kill -0 "$owner_pid" 2>/dev/null && return 1
+      return 0
+    fi
+    lock_mtime="$(arc_lock_dir_mtime "$lock_dir" 2>/dev/null || true)"
+    now="$(date +%s)"
+    [ -n "$lock_mtime" ] && [ $((now - lock_mtime)) -ge "$ARC_LOCK_EMPTY_GRACE_SECONDS" ]
+    return
+  fi
+
+  if ! IFS=$'\t' read -r owner_pid owner_start < "$owner_file" 2>/dev/null; then
+    # The record vanished between the existence check and read: the holder is
+    # releasing, so retry instead of treating the transient as staleness. A
+    # record that is still present but malformed is stale.
+    [ -f "$owner_file" ] || return 1
+  fi
+  [[ "$owner_pid" =~ ^[0-9]+$ ]] || return 0
+  if ! kill -0 "$owner_pid" 2>/dev/null; then
+    return 0
+  fi
+
+  # An unavailable start stamp is not proof that a live pid was reused.
+  [ -n "$owner_start" ] || return 1
+  current_start="$(arc_process_start_stamp "$owner_pid" || true)"
+  [ -n "$current_start" ] && [ "$current_start" != "$owner_start" ]
+}
+
+# Pin the directory before checking/removing its record. Another reclaimer may
+# remove this generation and a new owner may recreate the pathname while we
+# are paused; relative unlinks must still address the old generation.
+arc_recover_stale_lock() (
+  local lock_dir="$1"
+  case "$lock_dir" in
+    /*) ;;
+    *) lock_dir="$PWD/$lock_dir" ;;
+  esac
+
+  cd "$lock_dir" 2>/dev/null || return 1
+  arc_lock_is_stale . || return 1
+  rm -f "$ARC_LOCK_OWNER_FILE" pid 2>/dev/null || true
+  rmdir "$lock_dir" 2>/dev/null
+)
+
+# Create a directory atomically. Ubuntu 26.04's uutils mkdir can report success
+# to two concurrent mkdir calls on one path, which would let both lock
+# contenders inside the critical section. Use the mkdir syscall through
+# python3 so creation stays atomic.
+arc_mkdir_atomic() {
+  local dir="$1"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$dir" 2>/dev/null <<'PY'
+import os
+import sys
+
+try:
+    os.mkdir(sys.argv[1])
+except OSError:
+    raise SystemExit(1)
+PY
+    return
+  fi
+  mkdir "$dir" 2>/dev/null
+}
+
 arc_acquire_lock() {
   local lock_dir="$1"
   local timeout_seconds="${2:-600}"
-  local started now owner
+  local started now owner_start temp
+  case "$lock_dir" in
+    /*) ;;
+    *) lock_dir="$PWD/$lock_dir" ;;
+  esac
+  owner_start="$(arc_process_start_stamp "$$" || true)"
+  if [ -z "$owner_start" ]; then
+    echo "ERROR: cannot determine agent runtime lock owner start stamp" >&2
+    return 1
+  fi
   mkdir -p "$(dirname "$lock_dir")"
   started="$(date +%s)"
-  while ! mkdir "$lock_dir" 2>/dev/null; do
-    owner="$(cat "$lock_dir/pid" 2>/dev/null || true)"
-    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
-      rm -rf "$lock_dir"
-      continue
+  while :; do
+    if arc_mkdir_atomic "$lock_dir"; then
+      # Publish atomically: a contender must never read a half-written record.
+      # The temp file lives beside the lock directory, not inside it, so a
+      # crashed publish cannot leave the directory non-empty and defeat rmdir.
+      temp="$(dirname "$lock_dir")/.$(basename "$lock_dir").owner.$$"
+      printf '%s\t%s\n' "$$" "$owner_start" >"$temp"
+      # Pin this directory while publishing, too: a reclaimer's final rmdir
+      # may remove an empty generation, in which case publication must fail.
+      if (cd "$lock_dir" && mv -f "$temp" "./$ARC_LOCK_OWNER_FILE") 2>/dev/null; then
+        return 0
+      fi
+      rm -f "$temp" 2>/dev/null || true
+      # The directory vanished between mkdir and publish; retry.
+    elif arc_lock_is_stale "$lock_dir"; then
+      arc_recover_stale_lock "$lock_dir" && continue
     fi
     now="$(date +%s)"
     if [ $((now - started)) -ge "$timeout_seconds" ]; then
@@ -393,15 +534,24 @@ arc_acquire_lock() {
     fi
     sleep 0.1
   done
-  printf '%s\n' "$$" >"$lock_dir/pid"
 }
 
 arc_release_lock() {
   local lock_dir="$1"
   [ -d "$lock_dir" ] || return 0
-  local owner
-  owner="$(cat "$lock_dir/pid" 2>/dev/null || true)"
-  if [ -z "$owner" ] || [ "$owner" = "$$" ]; then
-    rm -rf "$lock_dir"
+  local owner_file owner_pid owner_start current_start
+  owner_file="$(arc_lock_owner_file "$lock_dir")"
+  if [ -f "$owner_file" ]; then
+    IFS=$'\t' read -r owner_pid owner_start < "$owner_file" || true
+    current_start="$(arc_process_start_stamp "$$")"
+    if [ "$owner_pid" != "$$" ] || [ -z "$owner_start" ] || [ "$owner_start" != "$current_start" ]; then
+      return 0
+    fi
+  else
+    # Legacy bare-pid record: release only when it names this process.
+    owner_pid="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+    [ "$owner_pid" = "$$" ] || return 0
   fi
+  rm -f "$owner_file" "$lock_dir/pid" 2>/dev/null || true
+  rmdir "$lock_dir" 2>/dev/null || true
 }

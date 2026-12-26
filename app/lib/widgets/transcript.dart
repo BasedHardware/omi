@@ -9,12 +9,15 @@ import 'package:flutter/rendering.dart'
         RenderAbstractViewport,
         RenderBox,
         RenderObject,
+        RenderParagraph,
+        RenderViewport,
+        ViewportOffset,
         RenderSliverMultiBoxAdaptor,
         ScrollDirection,
         SliverMultiBoxAdaptorParentData;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/gestures.dart' show kTouchSlop, PointerDownEvent, PointerMoveEvent;
+import 'package:flutter/gestures.dart' show HitTestResult, kTouchSlop, PointerDownEvent, PointerMoveEvent;
 
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -26,9 +29,11 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/utils/constants.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 
 part 'transcript_playback_scroll.dart';
+part 'transcript_rows_viewport.dart';
 
 // Use speaker colors from person.dart for bubble colors
 final List<Color> _speakerColors = speakerColors;
@@ -52,14 +57,32 @@ class TranscriptWidget extends StatefulWidget {
   final VoidCallback? onTapWhenSearchEmpty;
   final Function(TranscriptSegment)? onSegmentTap;
   final Function(int segmentIndex)? onEditSegmentText;
+
+  /// Keeps the newest line in view while the reader is at the end: new lines, and growth of
+  /// [trailingItem], scroll the list to its end. A reader who scrolls away is left where they are and
+  /// gets a jump-to-latest button; returning to the end (by hand or with the button) resumes the
+  /// follow. The Listening page passes it always; the conversation page ([isConversationDetail])
+  /// passes it only while its conversation is still in progress.
   final bool followLatest;
   final TranscriptScrollState? scrollState;
   final double jumpToLatestButtonBottom;
+
+  /// Must change whenever the segments' ids or text change without the list instance or its length
+  /// changing (an in-place edit). An update with the same list instance, length, version, leading
+  /// items and layout identity skips re-indexing segment keys, so a caller that edits [segments] in
+  /// place at constant length and keeps the default 0 leaves stale keys. Pass a fresh list instead.
   final int contentVersion;
   final String layoutIdentity;
   final List<Widget> leadingItems;
   final List<String> leadingItemIds;
+  final Widget? trailingItem;
   final TranscriptSegmentBuilder? segmentBuilder;
+
+  /// Counts render objects inspected by scroll geometry reporting in tests.
+  @visibleForTesting
+  final VoidCallback? onScrollGeometryProbe;
+  @visibleForTesting
+  final VoidCallback? onScrollRevealProbe;
 
   /// Playback sync: the line containing the playhead is highlighted, and while
   /// [followCurrentSegment] the list keeps [followTargetSegmentId] near the top
@@ -90,6 +113,11 @@ class TranscriptWidget extends StatefulWidget {
   final Set<String>? selectedSegmentIds;
   final ValueChanged<TranscriptSegment>? onToggleSegmentSelection;
 
+  /// A press held on a line, with where the finger is on screen. When set, holding a line no longer
+  /// selects its text: the caller opens its own menu there (experimental design).
+  /// [lineRect] is where the line is on screen.
+  final void Function(TranscriptSegment segment, Offset globalPosition, Rect lineRect)? onSegmentLongPress;
+
   /// When the conversation started. A saved conversation's lines show their clock time
   /// ("12:40 PM") from it; without it they show the offset into the recording.
   final DateTime? startedAt;
@@ -119,7 +147,10 @@ class TranscriptWidget extends StatefulWidget {
     this.layoutIdentity = 'transcript',
     this.leadingItems = const [],
     this.leadingItemIds = const [],
+    this.trailingItem,
     this.segmentBuilder,
+    this.onScrollGeometryProbe,
+    this.onScrollRevealProbe,
     this.onConfirmSpeakerLabel,
     this.onRejectSpeakerLabel,
     this.startedAt,
@@ -132,7 +163,45 @@ class TranscriptWidget extends StatefulWidget {
     this.onTopVisibleSegmentChanged,
     this.selectedSegmentIds,
     this.onToggleSegmentSelection,
+    this.onSegmentLongPress,
   }) : assert(leadingItems.length == leadingItemIds.length);
+
+  /// Read after layout on the first detail result. Only inspect mounted rows and count a
+  /// nonempty text paragraph hit on screen, excluding cached or overlay-obscured rows.
+  static String? visiblePassageEndId(GlobalKey key, double endSeconds) {
+    final state = key.currentState;
+    if (state is! _TranscriptWidgetState || !state._scrollController.hasClients) return null;
+    final viewId = View.of(state.context).viewId;
+    for (final entry in state._builtSegmentRows()) {
+      final segment = state.widget.segments[entry.index];
+      if (!segment.start.isFinite ||
+          !segment.end.isFinite ||
+          segment.end <= segment.start ||
+          segment.id.isEmpty ||
+          (segment.end - endSeconds).abs() > 0.05 ||
+          segment.text.trim().isEmpty) {
+        continue;
+      }
+      bool hitText(RenderObject node) {
+        if (node is RenderParagraph && node.hasSize && node.text.toPlainText().contains(segment.text.trim())) {
+          final hit = HitTestResult();
+          WidgetsBinding.instance.hitTestInView(hit, node.localToGlobal(node.size.center(Offset.zero)), viewId);
+          return hit.path.any((entry) => identical(entry.target, node));
+        }
+        var hit = false;
+        node.visitChildren((child) {
+          if (!hit) hit = hitText(child);
+        });
+        return hit;
+      }
+
+      if (hitText(entry.row)) return segment.id;
+    }
+    return null;
+  }
+
+  /// The clear space every transcript keeps under its last row, on top of [bottomMargin].
+  static const double footerHeight = 120;
 
   @override
   State<TranscriptWidget> createState() => _TranscriptWidgetState();
@@ -146,6 +215,7 @@ class TranscriptScrollState {
   int anchorSegmentIndex = 0;
   double anchorViewportOffset = 0;
   String? layoutIdentity;
+  String? liveBoundarySegmentId;
 
   void update({
     required double offset,
@@ -209,6 +279,10 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   bool _pendingAnchorRestore = false;
   bool _isAtBottom = true;
   bool _followAgain = false;
+  // The conversation page's list is not painted while it is being placed at its end (on opening,
+  // and when its lines first arrive), so the reader never sees it travel there.
+  bool _placingAtEnd = false;
+  bool _followingToEnd = false;
   Future<void>? _activeFollow;
   // Reader drag tracking: while a programmatic follow owns the scrollable,
   // the scrollable may ignore pointers or replace its recognizers, orphaning
@@ -221,12 +295,26 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
 
   // Search result tracking
   final Map<String, GlobalKey> _segmentKeys = {};
+  final Map<String, int> _segmentIndices = {};
   final GlobalKey _listKey = GlobalKey();
+  final List<RenderSliverMultiBoxAdaptor> _cachedListSlivers = [];
+  final _liveCenterKey = const ValueKey('transcript_live_center');
+  String? _liveBoundaryId;
+
+  bool get _endAnchored => widget.followLatest && !widget.isConversationDetail;
+
+  // Keep the origin before the initially newest segment. Older rows grow upward;
+  // appends grow downward without moving a reader's existing scroll coordinates.
+  int get _liveBoundary {
+    final index = _segmentIndices[_liveBoundaryId] ?? widget.segments.length;
+    return widget.leadingItems.length + index + 1;
+  }
+
   final List<GlobalKey> _matchKeys = [];
   int _previousSearchResultIndex = -1;
 
   Color _getSpeakerBubbleColor(bool isUser, int speakerId, Person? person) {
-    if (OmiColors.active == OmiPalette.light) {
+    if (OmiColors.isLight) {
       if (isUser) return OmiColors.surface2;
       // Keep anonymous speaker bubbles quiet on the light canvas. Known
       // speakers use a pale tint of their speaker colour so their bubbles remain
@@ -263,6 +351,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   @override
   void initState() {
     super.initState();
+    _liveBoundaryId = widget.scrollState?.liveBoundarySegmentId ?? widget.segments.lastOrNull?.id;
+    widget.scrollState?.liveBoundarySegmentId = _liveBoundaryId;
     final savedState = widget.scrollState;
     final shouldRestorePosition = savedState?.hasPosition == true && !savedState!.isAtBottom;
     final canUseRawOffset = savedState?.layoutIdentity == null || savedState?.layoutIdentity == widget.layoutIdentity;
@@ -282,7 +372,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     widget.onScrollControllerReady?.call(_scrollController);
 
     // A live transcript opens at its latest line; a saved conversation reads from the top.
-    if ((widget.segments.isNotEmpty || widget.leadingItems.isNotEmpty) && widget.followLatest) {
+    if ((widget.segments.isNotEmpty || widget.leadingItems.isNotEmpty || widget.trailingItem != null) &&
+        widget.followLatest) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (widget.followLatest && _userHasScrolled) {
@@ -291,10 +382,14 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
           } else {
             _restoreAnchor();
           }
+        } else if (widget.isConversationDetail) {
+          _placeAtEndUnseen();
         } else {
-          _scrollToBottomGently(animated: widget.isConversationDetail);
+          _scrollToBottomGently(animated: false);
         }
       });
+      // Opening is a placement, not a movement: the page appears at its latest line.
+      _placingAtEnd = widget.isConversationDetail && !_userHasScrolled;
     }
 
     if (widget.followCurrentSegment && widget.followTargetSegmentId != null) {
@@ -305,7 +400,10 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   }
 
   void _syncSegmentKeys() {
-    final currentIds = widget.segments.map((segment) => segment.id).toSet();
+    _segmentIndices
+      ..clear()
+      ..addEntries(widget.segments.indexed.map((entry) => MapEntry(entry.$2.id, entry.$1)));
+    final currentIds = _segmentIndices.keys.toSet();
     _segmentKeys.removeWhere((id, _) => !currentIds.contains(id));
     for (final segment in widget.segments) {
       _segmentKeys.putIfAbsent(segment.id, GlobalKey.new);
@@ -314,31 +412,90 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
 
   void _rebuildMatchKeys() {
     _matchKeys.clear();
-    if (widget.searchQuery.isEmpty) return;
-
-    final searchQuery = widget.searchQuery.toLowerCase();
-
-    for (var segment in widget.segments) {
-      final text = _getDecodedText(segment.text).toLowerCase();
-      final matches = RegExp(RegExp.escape(searchQuery), caseSensitive: false).allMatches(text);
-      for (final _ in matches) {
-        _matchKeys.add(GlobalKey());
-      }
+    if (widget.searchQuery.isEmpty) {
+      _matchOffsetKey = null;
+      _matchOffsetCache = const [0];
+      _matchedTexts = const [];
+      return;
     }
+    final offsets = _matchOffsets();
+    for (var i = 0; i < offsets.last; i++) {
+      _matchKeys.add(GlobalKey());
+    }
+  }
+
+  // The first search result index of each segment (plus the total), so a row
+  // finds its results without counting every line above it.
+  List<int> _matchOffsetCache = const [0];
+  ({List<TranscriptSegment> segments, int length, int version, int edits, String query})? _matchOffsetKey;
+
+  // A line edited in place (an optimistic text edit or its rollback) keeps the list, its length and
+  // the caller's version, so the offsets also key on this revision, bumped when [_matchedTexts] no
+  // longer match the lines. Stale offsets let two rows claim the same result index and GlobalKey.
+  int _segmentEditRevision = 0;
+  List<String> _matchedTexts = const [];
+
+  bool _segmentTextsEditedInPlace() {
+    final segments = widget.segments;
+    if (!identical(_matchOffsetKey?.segments, segments) || _matchedTexts.length != segments.length) return false;
+    for (var i = 0; i < segments.length; i++) {
+      final text = segments[i].text;
+      if (!identical(text, _matchedTexts[i]) && text != _matchedTexts[i]) return true;
+    }
+    return false;
+  }
+
+  List<int> _matchOffsets() {
+    final key = (
+      segments: widget.segments,
+      length: widget.segments.length,
+      version: widget.contentVersion,
+      edits: _segmentEditRevision,
+      query: widget.searchQuery,
+    );
+    final previous = _matchOffsetKey;
+    if (previous != null &&
+        identical(previous.segments, key.segments) &&
+        previous.length == key.length &&
+        previous.version == key.version &&
+        previous.edits == key.edits &&
+        previous.query == key.query) {
+      return _matchOffsetCache;
+    }
+    _matchOffsetKey = key;
+    _matchedTexts = [for (final segment in widget.segments) segment.text];
+    return _matchOffsetCache = transcriptMatchOffsets(
+      widget.segments.map((s) => _getDecodedText(s.text)),
+      widget.searchQuery,
+    );
   }
 
   @override
   void didUpdateWidget(TranscriptWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _liveBoundaryId ??= widget.segments.lastOrNull?.id;
+    widget.scrollState?.liveBoundarySegmentId = _liveBoundaryId;
 
     final contentChanged = widget.contentVersion != oldWidget.contentVersion ||
         widget.segments.length != oldWidget.segments.length ||
         widget.leadingItems.length != oldWidget.leadingItems.length ||
         widget.layoutIdentity != oldWidget.layoutIdentity;
-    final shouldFollow = !_userHasScrolled && !widget.isConversationDetail;
+    if (widget.followLatest && !oldWidget.followLatest && widget.isConversationDetail && _scrollController.hasClients) {
+      // The follow was off (a line was playing, lines were being chosen): take the reader's place as
+      // it is now, so the follow resumes only for a reader who is at the end.
+      final position = _scrollController.position;
+      _isAtBottom = position.maxScrollExtent - position.pixels <= 24;
+      _userHasScrolled = !_isAtBottom;
+      _userInterruptedAutoScroll = false;
+    }
+    // A saved conversation is read from where the reader is; one still in progress follows its end.
+    final shouldFollow = !_userHasScrolled && (widget.followLatest || !widget.isConversationDetail);
 
     if (contentChanged && !shouldFollow) _pendingAnchorRestore = true;
-    _syncSegmentKeys();
+    // The same list at the same length and version holds the ids already indexed. A live capture
+    // re-renders this widget on every capture notify; re-indexing every line each time is
+    // O(transcript) per notify.
+    if (contentChanged || !identical(widget.segments, oldWidget.segments)) _syncSegmentKeys();
 
     if (widget.followCurrentSegment &&
         (widget.followTargetSegmentId != oldWidget.followTargetSegmentId ||
@@ -346,6 +503,14 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _followPlaybackTarget();
       });
+    }
+
+    if (widget.searchQuery.isNotEmpty) {
+      if (_segmentTextsEditedInPlace()) _segmentEditRevision++;
+      if (widget.searchQuery == oldWidget.searchQuery) {
+        // New lines or an edited line move the results: one key per result, never one shared by two.
+        if (_matchOffsets().last != _matchKeys.length) _rebuildMatchKeys();
+      }
     }
 
     if (widget.searchQuery != oldWidget.searchQuery) {
@@ -360,9 +525,18 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     }
 
     if (contentChanged) {
+      // The lines of a conversation in progress arriving for the first time are an opening too.
+      final firstLines = shouldFollow &&
+          widget.followLatest &&
+          widget.isConversationDetail &&
+          oldWidget.segments.isEmpty &&
+          widget.segments.isNotEmpty;
+      if (firstLines) _placingAtEnd = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        if (shouldFollow) {
+        if (firstLines) {
+          _placeAtEndUnseen();
+        } else if (shouldFollow) {
           _scrollToBottomGently();
         } else {
           _restoreAnchor();
@@ -406,7 +580,19 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
         widget.scrollState?.update(offset: currentScroll, isAtBottom: true, layoutIdentity: widget.layoutIdentity);
       }
     }
-    _setIsAtBottom(isAtBottom);
+    // A follow in flight is on its way to the end: the jump button must not flash while it travels.
+    if (!_followingToEnd || isAtBottom) _setIsAtBottom(isAtBottom);
+  }
+
+  /// Places the list at its end with nothing painted until it is there. A long list measures its
+  /// rows as it reaches them, so the placement can take a few frames; the reader sees only the result.
+  Future<void> _placeAtEndUnseen() async {
+    if (!_placingAtEnd) setState(() => _placingAtEnd = true);
+    try {
+      await _scrollToBottomGently(animated: false);
+    } finally {
+      if (mounted) setState(() => _placingAtEnd = false);
+    }
   }
 
   /// Cancels any in-flight follow on behalf of a reader gesture.
@@ -484,8 +670,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     _readerDragTakenOverByNative = false;
     _readerDragRecovered = false;
     if (recovered && _isUserScrolling && !_isAutoScrolling && !_isRestoringAnchor) {
-      _captureCurrentPosition();
       _isUserScrolling = false;
+      _captureCurrentPosition();
       _userGestureEnded();
     }
   }
@@ -519,8 +705,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
         final anchorContext = _segmentKeys[anchorId]?.currentContext;
         final anchor = anchorContext?.findRenderObject();
         if (anchor is RenderBox) {
-          final viewport = RenderAbstractViewport.of(anchor);
-          final anchorViewportOffset = viewport.getOffsetToReveal(anchor, 0).offset - _scrollController.offset;
+          final anchorViewportOffset = _viewportTopOf(anchor);
           final correction = anchorViewportOffset - scrollState.anchorViewportOffset;
           if (correction.abs() <= 0.5) break;
           final target = (_scrollController.offset + correction).clamp(
@@ -535,7 +720,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
         final itemIndex = widget.leadingItems.length + anchorIndex + 1;
         final itemCount = widget.leadingItems.length + widget.segments.length + 2;
         final fraction = itemIndex / max(1, itemCount - 1);
-        _scrollController.jumpTo(_scrollController.position.maxScrollExtent * fraction);
+        _scrollController.jumpTo(_scrollController.position.minScrollExtent +
+            (_scrollController.position.maxScrollExtent - _scrollController.position.minScrollExtent) * fraction);
         await WidgetsBinding.instance.endOfFrame;
       }
     } finally {
@@ -569,7 +755,9 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   }
 
   Future<void> _runFollowToBottom({required bool animated}) async {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) animated = false;
     _isAutoScrolling = true;
+    _followingToEnd = true;
     _userInterruptedAutoScroll = false;
     var firstPass = true;
     try {
@@ -581,11 +769,21 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
         // updates settle.
         for (var attempt = 0; attempt < 20; attempt++) {
           final target = _scrollController.position.maxScrollExtent;
+          final distance = (target - _scrollController.offset).abs();
+          // On the conversation page an end that is far away (lines loaded in bulk, the app back from
+          // the background) is a placement; only text arriving under the reader's eyes travels.
+          if (widget.isConversationDetail && distance > _scrollController.position.viewportDimension * 1.5) {
+            // Placed for the rest of this follow: the few points left once the rows are measured
+            // are part of the same placement.
+            animated = false;
+          }
           if (animated) {
+            // A line or two of new words settles quickly; a longer stretch takes the full half second.
+            final near = distance <= 160;
             await _scrollController.animateTo(
               target,
-              duration: Duration(milliseconds: firstPass ? 500 : 100),
-              curve: Curves.easeInOut,
+              duration: Duration(milliseconds: firstPass ? (near ? 220 : 500) : 100),
+              curve: firstPass && near ? Curves.easeOutCubic : Curves.easeInOut,
             );
           } else {
             _scrollController.jumpTo(target);
@@ -617,6 +815,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
       }
     } finally {
       _isAutoScrolling = false;
+      _followingToEnd = false;
     }
   }
 
@@ -655,31 +854,38 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
       return;
     }
 
+    if (widget.followLatest) {
+      _interruptAutoScroll();
+      _userHasScrolled = true;
+    }
+
     final matchKey = _matchKeys[widget.currentResultIndex];
     final context = matchKey.currentContext;
 
     if (context != null) {
       _scrollToContext(context);
     } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final retryContext = matchKey.currentContext;
-        if (retryContext != null) {
-          _scrollToContext(retryContext);
-        } else {
-          _scrollToSearchResultFallback();
-        }
-      });
+      // A lazy match may be many viewports away. Start locating now: another
+      // post-frame callback alone does not schedule a frame on an idle list.
+      _scrollToSearchResultFallback();
     }
   }
 
   void _scrollToContext(BuildContext context) {
     _isAutoScrolling = true;
-    Scrollable.ensureVisible(
-      context,
-      duration: const Duration(milliseconds: 400),
-      curve: Curves.easeInOutCubic,
-      alignment: 0.35,
-    ).then((_) {
+    final renderObject = context.findRenderObject();
+    final Future<void> scroll;
+    if (_endAnchored && renderObject is RenderBox) {
+      final position = _scrollController.position;
+      final target = (position.pixels + _viewportTopOf(renderObject) - position.viewportDimension * 0.35)
+          .clamp(position.minScrollExtent, position.maxScrollExtent);
+      scroll = _scrollController.animateTo(target,
+          duration: const Duration(milliseconds: 400), curve: Curves.easeInOutCubic);
+    } else {
+      scroll = Scrollable.ensureVisible(context,
+          duration: const Duration(milliseconds: 400), curve: Curves.easeInOutCubic, alignment: 0.35);
+    }
+    scroll.then((_) {
       _isAutoScrolling = false;
     });
   }
@@ -743,12 +949,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     final lowerText = text.toLowerCase();
     final lowerQuery = searchQuery.toLowerCase();
 
-    int globalMatchIndex = 0;
-    for (int i = 0; i < segmentIndex; i++) {
-      final segmentText = _getDecodedText(widget.segments[i].text).toLowerCase();
-      final matches = RegExp(RegExp.escape(lowerQuery), caseSensitive: false).allMatches(segmentText);
-      globalMatchIndex += matches.length;
-    }
+    final offsets = _matchOffsets();
+    int globalMatchIndex = segmentIndex < offsets.length ? offsets[segmentIndex] : offsets.last;
 
     int start = 0;
     final matches = RegExp(RegExp.escape(lowerQuery), caseSensitive: false).allMatches(lowerText);
@@ -771,14 +973,14 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
           child: Container(
             key: matchKey,
             decoration: BoxDecoration(
-              color: isCurrentResult ? OmiColors.warning : OmiColors.textTertiary,
+              color: isCurrentResult ? OmiColors.highlight : OmiColors.surface3,
               borderRadius: const BorderRadius.all(Radius.circular(2)),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 1),
             child: Text(
               text.substring(matchStart, matchEnd),
               style: TextStyle(
-                color: isCurrentResult ? OmiColors.onAccent : OmiColors.textPrimary,
+                color: OmiColors.textPrimary,
                 fontWeight: FontWeight.bold,
               ),
             ),
@@ -809,9 +1011,52 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
       people: people,
       l10n: context.l10n,
       unresolved: widget.unresolvedSpeakers,
-      deferShortVoices: widget.followLatest,
+      // Live-capture naming belongs to the Listening page; the conversation page names stored lines.
+      deferShortVoices: _endAnchored,
     );
     final searchBarHeight = widget.searchQuery.isNotEmpty ? 100.0 : 0.0;
+    Widget buildRow(BuildContext context, int idx) {
+      if (idx == 0) {
+        return SizedBox(
+            key: const ValueKey('transcript_header'),
+            height: (widget.topMargin ? 32 : 0) + (_endAnchored ? searchBarHeight : 0));
+      }
+
+      final leadingIndex = idx - 1;
+      if (leadingIndex < widget.leadingItems.length) {
+        return KeyedSubtree(
+          key: ValueKey('transcript-leading-${widget.leadingItemIds[leadingIndex]}'),
+          child: widget.leadingItems[leadingIndex],
+        );
+      }
+
+      final segmentIndex = idx - widget.leadingItems.length - 1;
+      if (segmentIndex == widget.segments.length) {
+        const key = ValueKey('transcript_bottom_spacing');
+        final trailing = widget.trailingItem;
+        final height = widget.bottomMargin + TranscriptWidget.footerHeight;
+        if (trailing == null) return SizedBox(key: key, height: height);
+        return Column(
+          key: key,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [trailing, SizedBox(height: height)],
+        );
+      }
+
+      final segment = widget.segments[segmentIndex];
+      final customSegment = widget.segmentBuilder?.call(context, segment, segmentIndex);
+      Widget child = customSegment == null
+          ? _buildSegmentItem(segmentIndex, people, names, askSegmentIds)
+          : Container(key: _segmentKeys[segment.id], child: customSegment);
+      // Padding, not a Column: a Column centers by default and hands its child loose
+      // width, so a line narrower than the list (a short reply without a name row)
+      // rendered centered instead of at the start like every other line.
+      if (widget.separator && segmentIndex > 0) {
+        child = Padding(padding: const EdgeInsets.only(top: 4), child: child);
+      }
+      return KeyedSubtree(key: ValueKey('transcript-segment-${segment.id}'), child: child);
+    }
+
     final transcriptList = NotificationListener<ScrollMetricsNotification>(
       onNotification: _onScrollMetrics,
       child: NotificationListener<ScrollNotification>(
@@ -828,54 +1073,56 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
                 widget.onTapWhenSearchEmpty!();
               }
             },
-            child: ListView.builder(
-              key: _listKey,
-              controller: _scrollController,
-              padding: EdgeInsets.only(top: searchBarHeight),
-              itemCount: widget.leadingItems.length + widget.segments.length + 2,
-              findChildIndexCallback: _findChildIndex,
-              itemBuilder: (context, idx) {
-                if (idx == 0) {
-                  return SizedBox(key: const ValueKey('transcript_header'), height: widget.topMargin ? 32 : 0);
-                }
-
-                final leadingIndex = idx - 1;
-                if (leadingIndex < widget.leadingItems.length) {
-                  return KeyedSubtree(
-                    key: ValueKey('transcript-leading-${widget.leadingItemIds[leadingIndex]}'),
-                    child: widget.leadingItems[leadingIndex],
-                  );
-                }
-
-                final segmentIndex = idx - widget.leadingItems.length - 1;
-                if (segmentIndex == widget.segments.length) {
-                  return SizedBox(key: const ValueKey('transcript_bottom_spacing'), height: widget.bottomMargin + 120);
-                }
-
-                final segment = widget.segments[segmentIndex];
-                final customSegment = widget.segmentBuilder?.call(context, segment, segmentIndex);
-                Widget child = customSegment == null
-                    ? _buildSegmentItem(segmentIndex, people, names, askSegmentIds)
-                    : Container(key: _segmentKeys[segment.id], child: customSegment);
-                // Padding, not a Column: a Column centers by default and hands its child loose
-                // width, so a line narrower than the list (a short reply without a name row)
-                // rendered centered instead of at the start like every other line.
-                if (widget.separator && segmentIndex > 0) {
-                  child = Padding(padding: const EdgeInsets.only(top: 4), child: child);
-                }
-                return KeyedSubtree(key: ValueKey('transcript-segment-${segment.id}'), child: child);
-              },
-            ),
+            child: _endAnchored
+                ? _LiveTranscriptScrollView(
+                    key: _listKey,
+                    controller: _scrollController,
+                    startAtLatest: !_userHasScrolled,
+                    center: _liveCenterKey,
+                    slivers: [
+                      SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) => buildRow(context, _liveBoundary - 1 - index),
+                          childCount: _liveBoundary,
+                          findChildIndexCallback: (key) {
+                            final index = _findChildIndex(key);
+                            return index == null || index >= _liveBoundary ? null : _liveBoundary - 1 - index;
+                          },
+                        ),
+                      ),
+                      SliverList(
+                        key: _liveCenterKey,
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) => buildRow(context, _liveBoundary + index),
+                          childCount: widget.leadingItems.length + widget.segments.length + 2 - _liveBoundary,
+                          findChildIndexCallback: (key) {
+                            final index = _findChildIndex(key);
+                            return index == null || index < _liveBoundary ? null : index - _liveBoundary;
+                          },
+                        ),
+                      ),
+                    ],
+                  )
+                : ListView.builder(
+                    key: _listKey,
+                    controller: _scrollController,
+                    padding: EdgeInsets.only(top: searchBarHeight),
+                    itemCount: widget.leadingItems.length + widget.segments.length + 2,
+                    findChildIndexCallback: _findChildIndex,
+                    itemBuilder: buildRow,
+                  ),
           ),
         ),
       ),
     );
 
-    if (!widget.followLatest) return transcriptList;
+    final list = Opacity(opacity: _placingAtEnd ? 0 : 1, child: transcriptList);
+    // Experimental design: no jump-to-latest button over the transcript.
+    if (!widget.followLatest || ExperimentalDesign.of(context)) return list;
 
     return Stack(
       children: [
-        Positioned.fill(child: transcriptList),
+        Positioned.fill(child: list),
         PositionedDirectional(
           end: 16,
           bottom: widget.jumpToLatestButtonBottom,
@@ -885,7 +1132,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
               opacity: animation,
               child: ScaleTransition(scale: animation, child: child),
             ),
-            child: _isAtBottom
+            child: _isAtBottom || _placingAtEnd
                 ? const SizedBox.shrink(key: ValueKey('transcript_jump_to_latest_hidden'))
                 : Semantics(
                     button: true,
@@ -922,8 +1169,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     }
     if (key.value.startsWith(segmentPrefix)) {
       final id = key.value.substring(segmentPrefix.length);
-      final index = widget.segments.indexWhere((segment) => segment.id == id);
-      return index < 0 ? null : widget.leadingItems.length + index + 1;
+      final index = _segmentIndices[id];
+      return index == null ? null : widget.leadingItems.length + index + 1;
     }
     return null;
   }
@@ -956,6 +1203,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     final startsTurn = previous == null ||
         previous.isUser ||
         previous.speakerId != data.speakerId ||
+        previous.isUnplacedSpeech != data.isUnplacedSpeech ||
         previous.personId != data.personId ||
         previous.speakerLabelSource != data.speakerLabelSource;
     final confirm = widget.onConfirmSpeakerLabel;
@@ -1022,7 +1270,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
                               },
                             )
                           else ...[
-                            GestureDetector(
+                            Flexible(
+                                child: GestureDetector(
                               // The avatar carries the "Identify speaker" semantics; the name is a
                               // larger visual target for the same action.
                               excludeFromSemantics: true,
@@ -1041,7 +1290,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
-                            ),
+                            )),
                             if (startsTurn && person != null && !isTagging) ...[
                               const SizedBox(width: 4),
                               SpeakerLabelBadge(source: data.speakerLabelSource),
@@ -1109,7 +1358,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
                                             fontStyle: FontStyle.italic,
                                             height: 1.3,
                                           ),
-                                          textAlign: TextAlign.left,
+                                          textAlign: TextAlign.start,
                                         ),
                                       ),
                                     ),
@@ -1194,6 +1443,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     final startsTurn = previous == null ||
         previous.isUser != data.isUser ||
         previous.speakerId != data.speakerId ||
+        previous.isUnplacedSpeech != data.isUnplacedSpeech ||
         previous.personId != data.personId ||
         (data.speakerId == omiSpeakerId && !data.isUser);
     final selected = widget.selectedSegmentIds;
@@ -1286,7 +1536,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
               child: Text(
                 _getDecodedText(translation.text),
                 style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, fontStyle: FontStyle.italic),
-                textAlign: TextAlign.left,
+                textAlign: TextAlign.start,
               ),
             ),
           const SizedBox(height: 4),
@@ -1296,21 +1546,24 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     );
     // The tap lives inside the selection area too: its own tap recognizer would otherwise win a tap
     // on the words over the line's. A long press still selects.
+    final hold = selecting ? null : widget.onSegmentLongPress;
+    final Widget tappable = GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: seek == null ? null : play,
+      onDoubleTap: widget.onEditSegmentText == null
+          ? null
+          : () {
+              HapticFeedback.mediumImpact();
+              widget.onEditSegmentText!(segmentIdx);
+            },
+      child: text,
+    );
+    // With a hold menu the hold belongs to the line, so the words are not a text selection.
     final words = selecting
         ? text
-        : SelectionArea(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: seek == null ? null : play,
-              onDoubleTap: widget.onEditSegmentText == null
-                  ? null
-                  : () {
-                      HapticFeedback.mediumImpact();
-                      widget.onEditSegmentText!(segmentIdx);
-                    },
-              child: text,
-            ),
-          );
+        : hold != null
+            ? tappable
+            : SelectionArea(child: tappable);
 
     // 8 above and below, plus the list's 4 between segments: the design's 20 between lines.
     Widget line = Padding(
@@ -1345,7 +1598,7 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.only(top: 8, right: OmiSpacing.sm),
+                padding: const EdgeInsetsDirectional.only(top: 8, end: OmiSpacing.sm),
                 child: Icon(
                   isSelected ? Icons.check_circle : Icons.radio_button_unchecked,
                   size: 22,
@@ -1368,6 +1621,23 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
         ),
       );
     }
+    if (hold != null) {
+      line = GestureDetector(
+        key: ValueKey('transcript_hold_${data.id}'),
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: (details) {
+          HapticFeedback.mediumImpact();
+          final box = _segmentKeys[data.id]?.currentContext?.findRenderObject();
+          final rect = box is RenderBox && box.hasSize
+              ? box.localToGlobal(Offset.zero) & box.size
+              : Rect.fromCenter(center: details.globalPosition, width: 1, height: 1);
+          hold(data, details.globalPosition, rect);
+        },
+        child: line,
+      );
+    }
+    // Reserve the same inset on every line. Moving the playhead must not reflow the transcript.
+    line = Padding(padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm), child: line);
     if (isCurrent) {
       line = Semantics(
         selected: true,
@@ -1379,14 +1649,14 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     }
     return Container(
       key: _segmentKeys[data.id],
-      padding: EdgeInsets.symmetric(horizontal: widget.horizontalMargin ? 16 : 0),
+      padding: EdgeInsets.symmetric(horizontal: widget.horizontalMargin ? 16 - OmiSpacing.sm : 0),
       child: line,
     );
   }
 
   Widget _buildSegmentText(TranscriptSegment data, int segmentIdx, bool isUser, {TextStyle? style}) {
     final richText = RichText(
-      textAlign: TextAlign.left,
+      textAlign: TextAlign.start,
       text: TextSpan(
         style: style ?? OmiType.subhead.copyWith(letterSpacing: 0.0, height: 1.4),
         children: widget.searchQuery.isNotEmpty
@@ -1398,9 +1668,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   }
 
   Widget _buildSegmentFooter(TranscriptSegment data, bool isUser) {
-    final color = isUser
-        ? OmiColors.textSecondary
-        : (OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : OmiColors.textTertiary);
+    final color =
+        isUser ? OmiColors.textSecondary : (OmiColors.isLight ? OmiColors.textPrimary : OmiColors.textTertiary);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1477,87 +1746,6 @@ class LiteTranscriptWidget extends StatelessWidget {
   }
 }
 
-/// Rebuilds one transcript line only when that line gains or loses the playhead
-/// highlight. A reader fling moves the highlight often; rebuilding the list for
-/// each move lays out every visible line again.
-class _SegmentHighlight extends StatefulWidget {
-  const _SegmentHighlight({
-    required this.segmentId,
-    required this.highlighted,
-    required this.staticCurrent,
-    required this.builder,
-  });
-
-  final String segmentId;
-  final ValueListenable<String?>? highlighted;
-  final bool staticCurrent;
-  final Widget Function(BuildContext context, bool isCurrent) builder;
-
-  @override
-  State<_SegmentHighlight> createState() => _SegmentHighlightState();
-}
-
-class _SegmentHighlightState extends State<_SegmentHighlight> {
-  ValueListenable<String?>? _highlighted;
-  late bool _current;
-
-  @override
-  void initState() {
-    super.initState();
-    _current = _isCurrent;
-    _subscribe(widget.highlighted);
-  }
-
-  @override
-  void didUpdateWidget(_SegmentHighlight oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.highlighted != widget.highlighted || oldWidget.segmentId != widget.segmentId) {
-      _unsubscribe();
-      _current = _isCurrent;
-      _subscribe(widget.highlighted);
-    } else {
-      _current = _isCurrent;
-    }
-  }
-
-  @override
-  void dispose() {
-    _unsubscribe();
-    super.dispose();
-  }
-
-  bool get _isCurrent {
-    final highlighted = widget.highlighted;
-    if (highlighted != null) return highlighted.value == widget.segmentId;
-    return widget.staticCurrent;
-  }
-
-  void _subscribe(ValueListenable<String?>? highlighted) {
-    _highlighted = highlighted;
-    highlighted?.addListener(_onHighlight);
-  }
-
-  void _unsubscribe() {
-    _highlighted?.removeListener(_onHighlight);
-    _highlighted = null;
-  }
-
-  void _onHighlight() {
-    if (!mounted) return;
-    final next = _isCurrent;
-    if (next == _current) return;
-    _current = next;
-    // updateSegments() can sync the highlight from a parent build. That build
-    // already includes this line; setState here would assert.
-    final phase = SchedulerBinding.instance.schedulerPhase;
-    if (phase == SchedulerPhase.persistentCallbacks || phase == SchedulerPhase.midFrameMicrotasks) return;
-    setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.builder(context, _isCurrent);
-}
-
 String getLastTranscript(
   List<TranscriptSegment> transcriptSegments, {
   int? maxCount,
@@ -1577,6 +1765,25 @@ String getLastTranscript(
 
 // Cache for decoded text
 final Map<String, String> _decodedTextCache = {};
+
+/// Cumulative search-result offsets: entry `i` is the global index of segment
+/// `i`'s first match of [query] (case-insensitive); the last entry is the total.
+List<int> transcriptMatchOffsets(Iterable<String> texts, String query) {
+  final offsets = <int>[0];
+  if (query.isEmpty) {
+    for (final _ in texts) {
+      offsets.add(0);
+    }
+    return offsets;
+  }
+  final pattern = RegExp(RegExp.escape(query.toLowerCase()), caseSensitive: false);
+  var total = 0;
+  for (final text in texts) {
+    total += pattern.allMatches(text.toLowerCase()).length;
+    offsets.add(total);
+  }
+  return offsets;
+}
 
 String tryDecodingText(String text) {
   if (!_decodedTextCache.containsKey(text)) {

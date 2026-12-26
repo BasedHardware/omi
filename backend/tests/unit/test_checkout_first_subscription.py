@@ -15,7 +15,9 @@ import pytest
 import stripe
 
 from models.users import PlanType, Subscription, SubscriptionStatus
+from database import checkout_intents
 from routers import payment
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
 UID = 'checkout-owner'
 # The default checkout target is the new-buyer single plan (Omi Pro /
@@ -54,21 +56,42 @@ def checkout(monkeypatch):
     monkeypatch.setattr(payment, 'is_purchasable_price_id', lambda price: price in (PRICE, OTHER_PRICE))
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid, **kwargs: state.stored)
     monkeypatch.setattr(payment.users_db, 'get_stripe_customer_id', lambda uid: None)
+    # No Google Play history or pending Play purchase for these Stripe readers.
+    monkeypatch.setattr(payment.subscription_utils.play_subscriptions_db, 'get_user_fields', lambda uid: {})
+    monkeypatch.setattr(payment.play_subscriptions_db, 'is_play_customer', lambda uid: False)
     state.writes = MagicMock()
+    state.store = StrictFirestore({('users', UID): {}})
+    monkeypatch.setattr(checkout_intents, 'get_data_plane_firestore_client', lambda: state.store)
+    monkeypatch.setattr(checkout_intents, 'rollout', lambda _: 'qa')
+    state.expire = MagicMock(return_value={'status': 'expired'})
+    monkeypatch.setattr(stripe.checkout.Session, 'expire', state.expire)
+    state.search = MagicMock(return_value=SimpleNamespace(data=[]))
+    state.customer = MagicMock(return_value=SimpleNamespace(id='cus_pending'))
+    state.sessions = MagicMock(return_value=SimpleNamespace(data=[]))
+    monkeypatch.setattr(stripe.Subscription, 'search', state.search)
+    monkeypatch.setattr(stripe.Customer, 'create', state.customer)
+    monkeypatch.setattr(stripe.checkout.Session, 'list', state.sessions)
+    monkeypatch.setattr(
+        stripe.checkout.Session,
+        'retrieve',
+        MagicMock(return_value=stripe.checkout.Session.construct_from({'id': 'cs_test', 'status': 'expired'}, 'fake')),
+    )
     state.customer_writes = MagicMock()
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', state.writes)
     monkeypatch.setattr(payment.users_db, 'set_stripe_customer_id', state.customer_writes)
     monkeypatch.setattr(payment, 'set_credits_invalidation_signal', MagicMock())
-    monkeypatch.setattr(payment, 'clear_trial_paywall_cache', MagicMock())
     state.retrieve = MagicMock(
         side_effect=lambda subscription_id: stripe.Subscription.construct_from(state.payload, 'sk_test_not_real')
     )
-    state.modify = MagicMock()
+    state.modify = MagicMock(return_value={'status': 'active', 'cancel_at_period_end': False})
+    state.renewal_write = MagicMock(return_value=True)
+    monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', state.renewal_write)
     state.list_subscriptions = MagicMock(return_value=SimpleNamespace(data=[]))
     state.create = MagicMock(return_value=SimpleNamespace(id='cs_test', url='https://checkout.stripe.test/session'))
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', state.retrieve)
     monkeypatch.setattr(payment.stripe.Subscription, 'modify', state.modify)
     monkeypatch.setattr(payment.stripe.Subscription, 'list', state.list_subscriptions)
+    monkeypatch.setattr(payment.stripe.Price, 'retrieve', MagicMock(return_value=SimpleNamespace(currency='usd')))
     monkeypatch.setattr(payment.stripe.checkout.Session, 'create', state.create)
     monkeypatch.setattr(payment.stripe_utils, 'base_url', 'https://omi.test/')
     app = FastAPI()
@@ -124,6 +147,7 @@ def test_terminal_subscription_permits_a_new_checkout(checkout, status):
 def test_new_buyer_without_a_stored_subscription_id_keeps_checkout(checkout):
     checkout.stored = Subscription(plan=PlanType.basic, status=SubscriptionStatus.active)
     assert request_checkout(checkout).status_code == 200
+    assert checkout.create.call_args.kwargs['currency'] == 'usd'
     checkout.create.assert_called_once()
     checkout.retrieve.assert_not_called()
 
@@ -259,7 +283,7 @@ def test_failed_reactivation_never_starts_fresh_checkout(checkout, failure):
     elif failure == 'modify':
         checkout.modify.side_effect = stripe.APIConnectionError('Unavailable')
     else:
-        checkout.writes.side_effect = RuntimeError('Persistence unavailable')
+        checkout.renewal_write.side_effect = RuntimeError('Persistence unavailable')
     assert request_checkout(checkout).status_code == 503
     assert_no_new_billing(checkout)
 

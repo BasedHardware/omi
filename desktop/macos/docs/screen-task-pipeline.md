@@ -60,10 +60,13 @@ terminal. Rejection uploads no screenshot unless audited.
 
 A fresh admission read every 30 seconds grants a 55-second lease measured from
 request start and bound to the owner/session that fetched it. An account or
-same-UID session transition revokes the lease immediately. SDK cached reload
-notifications cannot renew that lease. The
-client reads the public flag-evaluation endpoint and authenticated
-`GET /v1/screen-task/admission`; a failed refresh leaves existing leases to expire.
+same-UID session transition revokes the lease immediately. The client reads
+authenticated `GET /v1/screen-task/admission`; a failed refresh leaves existing
+leases to expire. The same tick renews the flag lease from the PostHog SDK's
+cached `screen_task_jev_gate` value without a network call; the SDK reloads
+flags every 30 minutes, because every PostHog flag request is billed. An explicit
+`false` therefore reaches running clients within about 30 minutes; the fast stop
+is `SCREEN_TASK_STOP`.
 `SCREEN_TASK_STOP=true` is a backend ops stop read at each gate and flagged
 screenshot dispatch. The admission endpoint reports it; gate/proxy return typed
 409 `screen_task_stopped`, never an ordinary provider error. Identified macOS
@@ -136,8 +139,9 @@ not inner feature-off tool/model requests), and delivery counts `policy_rejected
 never completes can report zero; this is not a separate timeout-duration metric.
 Event properties contain no screen/task text, window/app titles, IDs or scores.
 Frame-terminal counts describe processing at that moment; deferred receipts do
-not rewrite a prior terminal event. Analytics association uses the capture owner, including revocation outcomes, so
-an account swap cannot attribute a prior owner’s delivery to the incoming user.
+not rewrite a prior terminal event. Analytics association uses the capture owner while that owner is signed in.
+After a sign-out, deletion or account swap the event goes to `screen-task-unowned`, so it reaches neither the
+incoming user nor the erased person.
 
 `desktop_health_event` / `event=fallback_triggered` retains the registered areas
 `screen_task_gate` and `screen_task_extraction`, with bounded reasons
@@ -166,7 +170,8 @@ Completion properties are `schema_version=1`, `extractor`, `gate_outcome`,
 `audit_sample`, `delivery_status` (pending/accepted/rejected/expired/unknown),
 `pending_delivered` (one only for a first pending receipt), and `delivery_path`
 (immediate/deferred). They contain no screen/task text, titles or identifiers.
-The SDK envelope associates the event with the receipt owner's `distinctId`.
+The SDK envelope associates the event with the receipt owner's `distinctId` while that
+owner is signed in, and with `screen-task-unowned` afterwards.
 Local transactional claiming prevents duplicate events on receipt replays and
 process restarts; SDK delivery is best effort, and a crash between the receipt
 commit and SDK enqueue can lose the event. This is not an exactly-once analytics

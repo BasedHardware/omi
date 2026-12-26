@@ -1,0 +1,4 @@
+{
+  "change": "Fixed repeated crashes when offline transcription retries problematic audio",
+  "platforms": ["android"]
+}

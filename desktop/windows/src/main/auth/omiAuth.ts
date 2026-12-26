@@ -5,7 +5,7 @@
 // Backend contract (backend/routers/auth.py, mirrored from the macOS app's
 // AuthService.swift buildAuthorizationURL / exchangeCodeForToken):
 //   GET  {api}/v1/auth/authorize?provider={google|apple}&redirect_uri=…&state=…
-//        &code_challenge=…&code_challenge_method=S256
+//        &code_challenge=…&code_challenge_method=S256[&select_account=true]
 //        → 302 to the selected provider; the provider returns to the BACKEND's
 //        own callback, which serves an HTML page that navigates the browser to
 //        {redirect_uri}?code=<omi auth code>&state=<our state>.
@@ -40,6 +40,8 @@ export function buildAuthorizeUrl(args: {
   u.searchParams.set('state', args.state)
   u.searchParams.set('code_challenge', args.codeChallenge)
   u.searchParams.set('code_challenge_method', 'S256')
+  // Signing out leaves the browser's Google session, which would pick the same account again.
+  if (args.provider === 'google') u.searchParams.set('select_account', 'true')
   return u.toString()
 }
 

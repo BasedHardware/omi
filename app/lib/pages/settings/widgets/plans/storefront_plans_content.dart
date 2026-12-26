@@ -4,6 +4,7 @@ import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/billing_price.dart';
 
 /// Pure presentation. Rank, recommendation, prices, copy, and eligibility arrive from the server.
 /// The host retains purchase and payment-management calls and the close shell.
@@ -16,6 +17,7 @@ class StorefrontPlansContent extends StatefulWidget {
     this.busy = false,
     this.livePlan,
     this.cancelScheduled = false,
+    this.prepaidCodeEntry,
     required this.onRetry,
     required this.onSelect,
     required this.onManage,
@@ -27,6 +29,7 @@ class StorefrontPlansContent extends StatefulWidget {
   final bool busy;
   final PlanType? livePlan;
   final bool cancelScheduled;
+  final Widget? prepaidCodeEntry;
   final Future<void> Function() onRetry;
   final Future<void> Function(StorefrontTier tier, StorefrontPrice price) onSelect;
   final Future<void> Function() onManage;
@@ -73,7 +76,7 @@ class _StorefrontPlansContentState extends State<StorefrontPlansContent> {
             if (data.current != null) ...[
               const SizedBox(height: OmiSpacing.xs),
               Text(
-                data.current!.line,
+                data.current!.displayLine,
                 key: const Key('storefront_current_plan'),
                 style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
               ),
@@ -84,6 +87,7 @@ class _StorefrontPlansContentState extends State<StorefrontPlansContent> {
             ],
             const SizedBox(height: OmiSpacing.sm),
           ],
+          if (widget.prepaidCodeEntry case final entry?) entry,
           if (widget.loading)
             const OmiLoadingState()
           else if (widget.failed)
@@ -197,20 +201,33 @@ class _StorefrontPlansContentState extends State<StorefrontPlansContent> {
         border: Border.all(color: highlight ? OmiColors.accent : OmiColors.border, width: highlight ? 2 : 1),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: Semantics(header: true, child: Text(tier.name, style: OmiType.title3))),
-          Wrap(spacing: OmiSpacing.xxs, runSpacing: OmiSpacing.xxs, alignment: WrapAlignment.end, children: [
-            if (tier.recommended && !cancelScheduled) _badge(context.l10n.paywallRecommended),
-            if (tier.isCurrent) _badge(context.l10n.paywallYourPlan),
-          ]),
-        ]),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: OmiSpacing.sm,
+          runSpacing: OmiSpacing.xs,
+          children: [
+            Semantics(header: true, child: Text(tier.name, style: OmiType.title3)),
+            if ((tier.recommended && !cancelScheduled) || tier.isCurrent)
+              Wrap(spacing: OmiSpacing.xxs, runSpacing: OmiSpacing.xxs, children: [
+                if (tier.recommended && !cancelScheduled) _badge(context.l10n.paywallRecommended),
+                if (tier.isCurrent) _badge(context.l10n.paywallYourPlan),
+              ]),
+          ],
+        ),
         if (price != null) ...[
           const SizedBox(height: OmiSpacing.xs),
-          Text(price.headline, key: Key('storefront_price_${tier.planId}'), style: OmiType.title3),
+          Text(
+              price.amountMinor == 0
+                  ? formatBillingPrice(0, price.currency)
+                  : context.l10n
+                      .billingRecurringPrice(formatBillingPrice(price.amountMinor, price.currency), price.interval),
+              key: Key('storefront_price_${tier.planId}'),
+              style: OmiType.title3),
           if (price.subline != null)
             Padding(
               padding: const EdgeInsets.only(top: OmiSpacing.xxs),
-              child: Text(price.subline!,
+              child: Text(context.l10n.annualBillingSummary(12, formatBillingPrice(price.amountMinor, price.currency)),
                   key: Key('storefront_subline_${tier.planId}'),
                   style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
             ),
@@ -241,7 +258,7 @@ class _StorefrontPlansContentState extends State<StorefrontPlansContent> {
             label: cta,
             expand: true,
             maxLines: 2,
-            isLoading: widget.busy,
+            // Only the tapped tier spins (its own pending onSelect); the others wait disabled.
             onPressed: widget.busy ? null : () => widget.onSelect(tier, price),
           ),
           if (price.renewalLine != null) ...[

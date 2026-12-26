@@ -8,6 +8,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 import urllib.request
 from unittest import mock
@@ -16,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import posthog_flag_sync as sync  # noqa: E402
+from config.refused_flag_rules import REFUSED_FLAG_RULES, RefusedFlagRuleError  # noqa: E402
 
 ENV = {
     "POSTHOG_PERSONAL_API_KEY": "token-1",
@@ -216,6 +218,24 @@ class DiffRowsTest(unittest.TestCase):
         self.assertEqual(diff.unarmed_or_unknown, ["gone-kill"])
         self.assertEqual(diff.malformed_kills, [])
 
+    def test_readout_row_that_can_serve_is_reported(self) -> None:
+        reg = registry(
+            [
+                flag(f"readout-{n}", role="readout", lifecycle="experiment", prereg="x.md")
+                for n in ("draft", "zero", "live", "missing")
+            ]
+        )
+        variants = {"multivariate": {"variants": [{"key": "control"}, {"key": "test"}]}}
+        rows = [
+            {"key": "readout-draft", "active": False, "filters": {"groups": [{"rollout_percentage": 100}]}},
+            {"key": "readout-zero", "active": True, "filters": {"groups": [{"rollout_percentage": 0}], **variants}},
+            {"key": "readout-live", "active": True, "filters": {"groups": [{"rollout_percentage": 100}], **variants}},
+        ]
+        diff = sync.diff_rows(reg, rows)
+        self.assertEqual(diff.readout_serving, ["readout-live"])
+        self.assertEqual(diff.expected_missing, ["readout-missing"])
+        self.assertIn("readout rows serving (must stay inactive or 0%; assignment lives elsewhere): readout-live", diff.report())
+
 
 class MissingKillsTest(unittest.TestCase):
     def test_only_expected_kill_rows_are_creatable(self) -> None:
@@ -232,6 +252,10 @@ class MissingKillsTest(unittest.TestCase):
 
 
 class ApplyTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory(prefix="omi-posthog-registry-")
+        self.addCleanup(self.temp.cleanup)
+
     def test_apply_prints_all_writes_before_any_post_and_posts_only_missing_kills(self) -> None:
         reg = registry(
             [
@@ -257,7 +281,7 @@ class ApplyTest(unittest.TestCase):
                 return {"key": body["key"]}
             return {"results": [armed_kill("already-kill")], "next": None}
 
-        argv = ["posthog_flag_sync.py", "--apply-missing-kills"]
+        argv = ["posthog_flag_sync.py", "--root", self.temp.name, "--apply-missing-kills"]
         with (
             mock.patch.object(sync, "_default_transport", side_effect=fake_transport),
             mock.patch.dict(os.environ, ENV, clear=False),
@@ -282,6 +306,41 @@ class ApplyTest(unittest.TestCase):
             )
         self.assertEqual({body["key"] for _, body in posts}, {"need-kill-a", "need-kill-b"})
 
+    def test_apply_leaves_out_refused_keys_by_name_and_creates_the_rest(self) -> None:
+        refused = sorted(REFUSED_FLAG_RULES)
+        for keys, created in ((["need-kill", *refused], ["need-kill"]), (refused, [])):
+            with self.subTest(keys=keys):
+                reg = registry([flag(key, role="kill", row="expected") for key in keys])
+                posts: list[str] = []
+
+                def fake_transport(request: urllib.request.Request) -> dict[str, object]:
+                    if request.data is None:
+                        return {"results": [], "next": None}
+                    posts.append(json.loads(request.data)["key"])
+                    return {}
+
+                argv = ["posthog_flag_sync.py", "--root", self.temp.name, "--apply-missing-kills"]
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with (
+                    mock.patch.object(sync, "_default_transport", side_effect=fake_transport),
+                    mock.patch.dict(os.environ, ENV, clear=False),
+                    mock.patch.object(sys, "argv", argv),
+                    mock.patch.object(sync, "_parse_yaml_subset", return_value=reg),
+                    contextlib.redirect_stdout(stdout),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    self.assertEqual(sync.main(), 0)
+                self.assertEqual(posts, created)
+                for key in refused:
+                    self.assertIn(f"left out {key}: refused, a rule for this key would let phones", stderr.getvalue())
+
+    def test_create_kill_row_refuses_a_refused_key_before_any_request(self) -> None:
+        transport = mock.Mock()
+        for key in REFUSED_FLAG_RULES:
+            with self.subTest(key=key), self.assertRaises(RefusedFlagRuleError):
+                sync.create_kill_row("https://us.posthog.com", "302298", "t", key, transport=transport)
+        transport.assert_not_called()
+
     def test_default_mode_is_read_only(self) -> None:
         reg = registry([flag("need-kill", role="kill", row="expected")])
 
@@ -293,7 +352,7 @@ class ApplyTest(unittest.TestCase):
         with (
             mock.patch.object(sync, "_default_transport", side_effect=fake_transport),
             mock.patch.dict(os.environ, ENV, clear=False),
-            mock.patch.object(sys, "argv", ["posthog_flag_sync.py"]),
+            mock.patch.object(sys, "argv", ["posthog_flag_sync.py", "--root", self.temp.name]),
             mock.patch.object(sync, "_parse_yaml_subset", return_value=reg),
             contextlib.redirect_stdout(stdout),
         ):

@@ -66,6 +66,8 @@ def _set_e2e_env():
     os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     os.environ["LOCAL_DEVELOPMENT"] = "true"
     os.environ["OMI_ENV_STAGE"] = "offline"
+    # The fake vector index exercises the legacy Pinecone paths.
+    os.environ.setdefault("OMI_PINECONE_ENABLED", "true")
     os.environ["ENCRYPTION_SECRET"] = "test-encryption-secret-for-e2e-testing-32chars!"
     os.environ["FIREBASE_PROJECT_ID"] = "test-e2e-project"
     os.environ["GOOGLE_CLOUD_PROJECT"] = "test-e2e-project"
@@ -365,6 +367,7 @@ def _install_hermetic_privacy_projection_fakes() -> None:
         embeddings = DeterministicEmbeddings()
         vector_db.embeddings = embeddings
         vector_db.index = FakeVectorIndex(embeddings)
+        vector_db._pinecone_index_name = "hermetic-e2e-index"
 
     real_vector_delete = vector_db.delete_canonical_memory_vectors
 
@@ -380,8 +383,18 @@ def _install_hermetic_privacy_projection_fakes() -> None:
         del db_client
         return bool(uid and memory_id)
 
+    def purge_user_atom_keyword_index(
+        uid: str, *, db_client=None, force: bool = False, raise_on_failure: bool = False
+    ) -> int:
+        # Account deletion force-purges the user's keyword documents with
+        # raise_on_failure=True. The hermetic stack runs no Typesense server,
+        # so there is no index to purge and absence is already confirmed.
+        del uid, db_client, force, raise_on_failure
+        return 0
+
     vector_db.delete_canonical_memory_vectors = delete_canonical_memory_vectors
     atom_keyword_index.delete_atom_keyword_doc = delete_atom_keyword_doc
+    atom_keyword_index.purge_user_atom_keyword_index = purge_user_atom_keyword_index
 
 
 def _create_backend_app(fake_firestore_instance, fake_redis_instance, fake_storage_instance):
@@ -527,6 +540,20 @@ DEV_UID = "123"
 DEV_AUTH_HEADERS = {"Authori" + "zation": "Bearer dev-token"}
 
 
+def _clear_hermetic_vector_state():
+    from fakes.firestore import clear_partition_routes
+    from fakes.vector_search import DeterministicEmbeddings, FakeVectorIndex
+
+    clear_partition_routes()
+    vector_db = sys.modules.get('database.vector_db')
+    if vector_db is not None and isinstance(vector_db.index, FakeVectorIndex):
+        # A fresh provider also resets request/indexed LSNs and embedding text caches.
+        embeddings = DeterministicEmbeddings()
+        vector_db.embeddings = embeddings
+        vector_db.index = FakeVectorIndex(embeddings)
+        vector_db._pinecone_index_name = 'hermetic-e2e-index'
+
+
 @pytest.fixture(autouse=True)
 def isolate_e2e_state(fake_firestore, fake_redis, fake_storage):
     """Clear mutable fake service state before and after each test."""
@@ -535,6 +562,7 @@ def isolate_e2e_state(fake_firestore, fake_redis, fake_storage):
 
     def clear_state():
         clear_user_data(DEV_UID)
+        _clear_hermetic_vector_state()
         fake_redis.flushall()
         clear_fake_storage()
         # Memory reads share a process-wide admission burst. Independent E2E

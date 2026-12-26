@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,16 @@ class _PerfHostBinding extends AutomatedTestWidgetsFlutterBinding {
 
 _PerfHostBinding? _hostBinding;
 
+/// Runs [body] from noon of one fixed day on, in virtual time. Home redraws at local midnight, so a
+/// run that began just before it counted a redraw that no change had caused.
+void _testAtFixedNoon(String name, Future<void> Function(WidgetTester tester) body) {
+  testWidgets(name, (tester) {
+    final virtual = clock;
+    final start = virtual.now();
+    return withClock(Clock(() => DateTime(2026, 12, 26, 12).add(virtual.now().difference(start))), () => body(tester));
+  }, semanticsEnabled: false);
+}
+
 void main() {
   final binding = _hostBinding ??= _PerfHostBinding();
   final testFailures = <String>[];
@@ -33,7 +44,7 @@ void main() {
   final results = <String, Object?>{};
   group('gate', () {
     for (final name in scenarioNames) {
-      testWidgets(name, (tester) async {
+      _testAtFixedNoon(name, (tester) async {
         final previousErrorBuilder = ErrorWidget.builder;
         final previousPlatform = debugDefaultTargetPlatformOverride;
         debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -46,15 +57,18 @@ void main() {
           });
           await world.boot(tester, extraProviders: providersFor(name, world));
           await pumpFrames(tester, 10);
+          // Real event-loop turns so boot-time loopback I/O lands outside the
+          // measured window; loopback responses arrive in ~1-5 ms, so short
+          // waits suffice and this pair ran 27x500 ms per CI gate run.
           await tester.runAsync(() async {
-            await Future<void>.delayed(const Duration(milliseconds: 250));
+            await Future<void>.delayed(const Duration(milliseconds: 80));
           });
           final collector = PerfInstrumentation()..start(binding);
           try {
             await runScenario(tester, world, name);
             collector.endWindow();
             await tester.runAsync(() async {
-              await Future<void>.delayed(const Duration(milliseconds: 250));
+              await Future<void>.delayed(const Duration(milliseconds: 80));
             });
           } finally {
             collector.stop(binding);
@@ -82,7 +96,7 @@ void main() {
             debugDefaultTargetPlatformOverride = previousPlatform;
           }
         }
-      }, semanticsEnabled: false);
+      });
     }
   });
   group('scorecard', () {

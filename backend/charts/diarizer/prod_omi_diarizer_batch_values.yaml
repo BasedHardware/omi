@@ -1,9 +1,12 @@
-# David-only floor 1; lift to 6 after cohort qualification (max 18).
+# Autoscaled burst only; keep the one-replica HPA floor and add no fixed warm pod.
+# C031's burst cap remains 5; rollout surge is allowed.
 # Separate release only: -f prod_omi_diarizer_values.yaml -f this file.
 # Lead-owned opt-in deployment; never install over prod-omi-diarizer.
 fullnameOverride: prod-omi-diarizer-batch
 command: [uvicorn, "batch_main:app", "--host", "0.0.0.0", "--port", "8080", "--loop", uvloop]
 replicaCount: 1
+# Batch requests may run 900 s (gateway timeout): 15 s preStop + 900 s + margin.
+terminationGracePeriodSeconds: 960
 # New batch release uses the shared Gateway; it has no legacy callers to retain.
 ingress:
   enabled: false
@@ -12,15 +15,54 @@ gateway:
   name: prod-omi-internal-gateway
   pathPrefix: /diarizer-batch
   timeoutSeconds: 900
+  connectionDrainingSeconds: 900
 # Replace the inherited embedding affinity entirely. Both label and taint
 # isolate batch capacity from existing embedding and other GPU workloads.
-affinity: null
-# No cloud.google.com/gke-nodepool pin: diarizer-batch-pool and its Spot
-# sibling share the service/env labels and omi.ai taints, so the autoscaler
-# can place replicas on Spot first while the on-demand pool stays the fallback.
+affinity:
+  nodeAffinity:
+    # Helm merges maps with prod values: remove the embedding-only requirement.
+    requiredDuringSchedulingIgnoredDuringExecution: null
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+            - key: cloud.google.com/gke-spot
+              operator: In
+              values: ["true"]
+# No cloud.google.com/gke-nodepool pin: every diarizer-batch pool carries the
+# service/env labels and omi.ai taint, so a pool can be replaced by label
+# (2026-11-01: n1-standard-8 diarizer-batch-pool -> n1-standard-4
+# diarizer-batch-pool-v2) and both pools serve while the old one drains.
 nodeSelector:
   service: diarizer-batch
   env: prod
+# Fit the smallest pool, n1-standard-4 + T4: measured allocatable 3.92 CPU /
+# 11.96Gi, of which DaemonSets request 0.51 CPU / 1.04Gi, leaving 3.41 / 10.9Gi.
+# The inherited 12Gi memory limit exceeds that; 10Gi keeps a runaway pod an
+# in-container OOM instead of node memory pressure. Worst pod over 7d: 1.96Gi.
+resources:
+  limits:
+    memory: 10Gi
+# Surge instead of the live diarizer's maxSurge 0: at the one-pod floor,
+# maxUnavailable 1 takes the batch route to zero pods for a GPU node scale-up
+# plus model load on every rollout or pool move. Surge costs one extra T4 node
+# for the length of the rollout.
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 0
+    maxSurge: 1
+warmFallback:
+  enabled: false
+  routeThroughService: false
+# Only the primary Deployment is selected by the existing ClusterIP and Gateway Service.
+podLabels:
+  omi.ai/diarizer-batch-route: prod
+service:
+  selectorLabels:
+    app.kubernetes.io/instance: prod-omi-diarizer-batch
+    app.kubernetes.io/name: diarizer
+    omi.ai/diarizer-batch-route: prod
 tolerations:
   - key: omi.ai/diarizer-batch
     operator: Equal
@@ -43,9 +85,28 @@ podMonitoring:
 autoscaling:
   enabled: true
   minReplicas: 1
-  maxReplicas: 18
+  # C031 measurement: T4 DCGM 1.0% over 24h to 2026-11-09 05:33Z,
+  # HPA pinned at min 1; peak hour ~0.52 GPU-h.
+  # Gate: omi_diarization_v2_queue_depth p95 < 2, oldest queued < 300 s,
+  # 0 rejected/429, DCGM T4 < 60%, first-summary p95 unchanged.
+  # Hold 24h, then watch 7 days; any gate miss rolls back to HPA max 18 /
+  # warmFallback.maxTotalReplicas 19.
+  maxReplicas: 5
   requestLatencyP99: null
-  queueDepthAverageValue: 1
+  # The live base sets a CPU target for the embedding service; the batch pass
+  # scales on queue depth only.
+  targetCPUUtilizationPercentage: null
+  # 2026-11-01 (marginfleet): raised 1 -> 2. Target 1 provisioned one T4 node
+  # per queued item while the 7d queue was p50=0, max=4, fleet avg 0.53 and the
+  # fleet idled at ~3 T4 nodes (n1-standard-8 + T4 ~= $0.65/h each) with most
+  # pods at zero GPU engine activity. Target 2 lets each pod absorb one queued
+  # item behind its serial inference before scale-out; burst latency cost is
+  # one inference (~minutes) on a batch-path service whose consumers
+  # (first-summary p95 121s) tolerate it.
+  # The external metric is the maximum queue depth across ready batch pods.
+  # Target 1.5 makes a busiest-pod depth of 2 trigger scale-up before the
+  # AdmissionQueue reaches its capacity of 3; no fixed warm pod is added.
+  queueDepthExternalValue: 1.5
   behavior:
     scaleUp:
       stabilizationWindowSeconds: 0
@@ -62,3 +123,7 @@ autoscaling:
 backendConfig:
   name: prod-omi-diarizer-batch-backend-config
   timeoutSeconds: 900
+# The batch release stacks on prod_omi_diarizer_values.yaml: it never takes the
+# live /v2/embedding switch, so its Service keeps selecting its own pods.
+liveEmbeddingL4:
+  percent: 0

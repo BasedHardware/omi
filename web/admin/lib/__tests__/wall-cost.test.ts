@@ -15,6 +15,9 @@ import {
 } from "../wall-finops";
 import {
   allInCost,
+  OPENROUTER_DAILY_USD,
+  PINECONE_AS_OF,
+  PINECONE_DAILY_USD,
   estimateStatus,
   INFRA_AS_OF,
   INFRA_MONTHLY_USD,
@@ -382,10 +385,10 @@ describe("all-in cost", () => {
   });
 
   it("floors a partial infra run rate at the dated fallback, still labelled partial (Luna r2 P1)", () => {
-    // The ledger starts 2026-07-04; the $12,000 Modal wire of 2026-01-08
-    // (≈$1,000/mo) predates it, so until the 400-day backfill a partial row
-    // sees only the ≈$114/mo Cloudflare + Hetzner slice (≈$3.75/day). That is
-    // a floor, never a replacement for the $1,114/mo constant carrying the
+    // The ledger starts 2026-07-04; an annual wire
+    // predates it, so until the 400-day backfill a partial row
+    // sees only the monthly bills ($3.75/day here). That is
+    // a floor, never a replacement for the constant carrying the
     // known wire: the day shows max(measured, constant) and stays partial.
     const { daily } = allInCost(
       days,
@@ -774,6 +777,60 @@ describe("FinOps book history: customer counts and fee coverage", () => {
   });
 });
 
+describe("FinOps book history: failed-run gaps", () => {
+  const book = (entries: [string, number][]) =>
+    parseFinopsHistory(
+      JSON.stringify({
+        mrr: entries.map(([day, mrr_usd]) => ({
+          day,
+          plan: "unlimited",
+          mrr_usd,
+          paying_subs: 10,
+          paying_customers: 10,
+          refreshed: `${day}T15:50:00Z`,
+        })),
+      })
+    );
+
+  it("repeats the earlier book across a missing run of up to 3 days, marked", () => {
+    // 12-16 and 12-17 runs failed (2026-12-16/17).
+    const h = book([
+      ["2026-12-15", 50_000],
+      ["2026-12-18", 50_950],
+    ]);
+    expect(h.mrr["2026-12-16"]).toEqual({ unlimited: 50_000 });
+    expect(h.mrr["2026-12-17"]).toEqual({ unlimited: 50_000 });
+    expect(h.carriedFrom).toEqual({
+      "2026-12-16": "2026-12-15",
+      "2026-12-17": "2026-12-15",
+    });
+    // Only the book is carried: the counts and the watermark stay real.
+    expect(h.payingCustomers["2026-12-16"]).toBeUndefined();
+    expect(h.refreshed["2026-12-16"]).toBeUndefined();
+  });
+
+  it("keeps a hole longer than 3 days, and never extends past the latest book", () => {
+    const h = book([
+      ["2026-10-06", 70_000],
+      ["2026-11-08", 70_500],
+      ["2026-11-09", 70_600],
+    ]);
+    expect(h.mrr["2026-10-07"]).toBeUndefined();
+    expect(h.mrr["2026-11-07"]).toBeUndefined();
+    expect(h.mrr["2026-11-10"]).toBeUndefined();
+    expect(h.carriedFrom).toEqual({});
+  });
+
+  it("keeps a short gap the book moved more than 3% across (a real move)", () => {
+    const h = book([
+      ["2026-12-04", 100_000],
+      ["2026-12-06", 103_500],
+    ]);
+    expect(h.mrr["2026-12-05"]).toBeUndefined();
+    expect(h.carriedFrom).toEqual({});
+  });
+});
+
 describe("STT vendor lines: Soniox balance deltas and Modulate modelled", () => {
   const bal = (
     over: Partial<Parameters<typeof sttLineFor>[1]["sonioxBalance"]> = {}
@@ -1094,6 +1151,7 @@ describe("variable margin (David 2026-10-23: MRR vs the real monthly cost)", () 
     (monthlyUsd / (365.25 / 12)) * MARGIN_DAYS_PER_MONTH;
   /** The margin scope per day: GCP ex reserved + OpenAI + Soniox console est.
    * + Modulate cash + Stripe-fee baseline est. */
+  // OpenRouter is counted at its configured $23/day (David 2026-11-02).
   const dayUsd =
     1_500 +
     100 -
@@ -1101,6 +1159,8 @@ describe("variable margin (David 2026-10-23: MRR vs the real monthly cost)", () 
     250 +
     STT_MONTHLY_USD / (365.25 / 12) +
     20 +
+    OPENROUTER_DAILY_USD +
+    PINECONE_DAILY_USD +
     STRIPE_FEES_MONTHLY_USD / (365.25 / 12);
   const run = (vendor = {}, coverage = {}, feesCash?: Record<string, number>) =>
     variableMarginSeries(
@@ -1117,13 +1177,16 @@ describe("variable margin (David 2026-10-23: MRR vs the real monthly cost)", () 
     // GCP keeps every net dollar except the prepaid reserved SKU…
     expect(last.gcpPerMonth).toBeCloseTo(monthly(1_505), 1);
     expect(last.vertexReservedPerMonth).toBeCloseTo(monthly(95), 1);
-    // …and the scope is exactly the five definition lines — Anthropic, SaaS,
-    // infra and Deepgram stay out (the all-in stack counts those).
+    // …and the scope is the five definition lines plus OpenRouter (counted
+    // 2026-11-02) — Anthropic, SaaS, infra and Deepgram stay out (the all-in
+    // stack counts those).
     expect(last.costPerMonth).toBeCloseTo(
       last.gcpPerMonth +
         monthly(250) +
         toMonth(STT_MONTHLY_USD) +
         monthly(20) +
+        monthly(OPENROUTER_DAILY_USD) +
+        monthly(PINECONE_DAILY_USD) +
         toMonth(STRIPE_FEES_MONTHLY_USD),
       0
     );
@@ -1141,6 +1204,16 @@ describe("variable margin (David 2026-10-23: MRR vs the real monthly cost)", () 
       4
     );
     expect(last.goalCost).toBeCloseTo(60_000 * (1 - VARIABLE_MARGIN_TARGET), 6);
+  });
+
+  it("counts Pinecone at its dated configured constant and names it as an estimate", () => {
+    const last = run({ sttCash: cash }).at(-1)!;
+    expect(last.pineconePerMonth).toBeCloseTo(monthly(PINECONE_DAILY_USD), 1);
+    const line = variableMarginLineStatus(last, {
+      now: new Date(`${d(21)}T12:00:00Z`),
+    }).find((l) => l.startsWith("Pinecone:"));
+    expect(line).toContain("est.");
+    expect(line).toContain(PINECONE_AS_OF);
   });
 
   it("never borrows a neighbour's book: a day without MRR keeps its cost point", () => {
@@ -1235,7 +1308,7 @@ describe("variable margin (David 2026-10-23: MRR vs the real monthly cost)", () 
       now: new Date("2026-10-23T00:00Z"),
     }).join(" · ");
     expect(lines).toContain("OpenAI: n/a (invoice leg off)");
-    expect(lines).toContain("Modulate: n/a (no modelled or Mercury-cash line)");
+    expect(lines).toContain("Modulate: n/a (no Mercury cash row)");
     expect(lines).toContain("Soniox: console est.");
     expect(lines).toContain(
       `Stripe fees: est. $${STRIPE_FEES_MONTHLY_USD.toLocaleString("en-US")}/mo`

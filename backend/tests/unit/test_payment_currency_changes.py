@@ -8,9 +8,11 @@ import stripe
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 from config.plan_catalog import get_plan_definition
 from models.users import PlanType, Subscription, SubscriptionStatus
 from routers import payment
+from tests.support.billing_stripe import stub_billing_stripe
 from utils import billing_currency
 from utils.subscription import is_purchasable_price_id
 
@@ -35,7 +37,8 @@ def price(pid, amount, interval, currency):
 
 
 @pytest.fixture
-def case(monkeypatch):
+def case(subscription_locks, monkeypatch):
+    stub_billing_stripe(monkeypatch)
     prices = {}
     for plan, month, year, amount in [
         ('PLUS', PLUS_MONTH, PLUS_YEAR, 1800),
@@ -69,6 +72,8 @@ def case(monkeypatch):
     monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: sub)
     write = Mock()
     monkeypatch.setattr(payment.users_db, 'update_user_subscription', write)
+    renewal = Mock(return_value=True)
+    monkeypatch.setattr(payment.users_db, 'set_stripe_renewal_state', renewal)
     monkeypatch.setattr(stripe.Subscription, 'retrieve', lambda sid: stripe.Subscription.construct_from(obj, 'fake'))
     monkeypatch.setattr(stripe.Price, 'retrieve', lambda pid: prices[pid])
     monkeypatch.setattr(stripe.SubscriptionSchedule, 'list', lambda **kw: type('Rows', (), {'data': []})())
@@ -83,7 +88,6 @@ def case(monkeypatch):
     monkeypatch.setattr(stripe.SubscriptionSchedule, 'modify', schedule_modify)
     for owner, name in [
         (payment, 'set_credits_invalidation_signal'),
-        (payment, 'clear_trial_paywall_cache'),
         (payment, 'clear_fair_use_on_upgrade'),
         (payment.conversations_db, 'unlock_all_conversations'),
         (payment.memories_db, 'unlock_all_memories'),
@@ -103,6 +107,7 @@ def case(monkeypatch):
         obj=obj,
         sub=sub,
         write=write,
+        renewal=renewal,
         release=release,
         modify=modify,
         schedule_create=schedule_create,
@@ -209,6 +214,7 @@ def test_exact_current_jpy_price_can_reactivate_without_new_checkout(case):
     assert response.status_code == 200, response.text
     assert response.json()['status'] == 'reactivated'
     case['modify'].assert_called_once_with('sub_jpy_fixture', cancel_at_period_end=False)
+    case['renewal'].assert_called_once_with('fixture', 'sub_jpy_fixture', cancel_at_period_end=False)
 
 
 def test_cancel_pending_jpy_plan_cannot_switch_to_another_tier(case):
@@ -256,3 +262,18 @@ def test_invalid_promotion_does_not_reactivate_current_jpy_subscription(case, mo
     case['modify'].assert_not_called()
     case['write'].assert_not_called()
     assert case['sub'].cancel_at_period_end is True
+
+
+@pytest.mark.parametrize('locale', ['en-US', 'en-CA', 'en-IN', 'de-DE'])
+def test_new_buyer_catalog_uses_original_usd_prices_in_every_locale(case, monkeypatch, locale):
+    monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda uid: None)
+    monkeypatch.setattr(payment.users_db, 'get_user_valid_subscription', lambda uid: None)
+    response = case['client'].get(
+        '/v1/payments/available-plans', headers={'X-App-Platform': 'android', 'Accept-Language': locale}
+    )
+    assert response.status_code == 200, response.text
+    rows = response.json()['plans']
+    assert {row['id'] for row in rows} == {'price_unlimited_v2_month_fixture', 'price_unlimited_v2_year_fixture'}
+    assert all(row['currency'] == 'usd' and row['billing_total'].startswith('US$') for row in rows)
+    assert all(row['price_string'].startswith('US$') for row in rows)
+    assert {row['unit_amount'] for row in rows} == {1999, 1999 * 9}

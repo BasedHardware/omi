@@ -16,6 +16,7 @@ import database.goals as goals_db
 import database.conversations as conversations_db
 import database.chat as chat_db
 from database._client import db as firestore_db
+from database.conversation_effect_fence import ConversationEffectFenced, ConversationEffectSource
 from database.vector_db import query_vectors as vector_search
 from models.goal import sanitize_suggestion_dict
 from utils.llm.clients import get_llm
@@ -160,14 +161,16 @@ def suggest_goal(uid: str) -> Dict[str, Any]:
 
         if not memories or not memory_texts:
             # Default suggestion when no unlocked memories are available
-            return sanitize_goal_suggestion({
-                'suggested_title': 'Learn something new every day',
-                'suggested_type': 'scale',
-                'suggested_target': 10.0,
-                'suggested_min': 0.0,
-                'suggested_max': 10.0,
-                'reasoning': 'Start tracking your daily learning progress!',
-            })
+            return sanitize_goal_suggestion(
+                {
+                    'suggested_title': 'Learn something new every day',
+                    'suggested_type': 'scale',
+                    'suggested_target': 10.0,
+                    'suggested_min': 0.0,
+                    'suggested_max': 10.0,
+                    'reasoning': 'Start tracking your daily learning progress!',
+                }
+            )
 
         memory_context = '\n'.join(memory_texts[:20])  # Limit context size
 
@@ -217,25 +220,29 @@ Make the goal specific, measurable, and relevant to their interests."""
                 pass
 
         # Fallback if parsing fails
-        return sanitize_goal_suggestion({
-            'suggested_title': 'Track your daily progress',
-            'suggested_type': 'scale',
-            'suggested_target': 10.0,
-            'suggested_min': 0.0,
-            'suggested_max': 10.0,
-            'reasoning': 'A simple goal to get you started!',
-        })
+        return sanitize_goal_suggestion(
+            {
+                'suggested_title': 'Track your daily progress',
+                'suggested_type': 'scale',
+                'suggested_target': 10.0,
+                'suggested_min': 0.0,
+                'suggested_max': 10.0,
+                'reasoning': 'A simple goal to get you started!',
+            }
+        )
 
     except Exception as e:
         logger.error(f"Error generating goal suggestion: {e}")
-        return sanitize_goal_suggestion({
-            'suggested_title': 'Make progress every day',
-            'suggested_type': 'scale',
-            'suggested_target': 10.0,
-            'suggested_min': 0.0,
-            'suggested_max': 10.0,
-            'reasoning': 'Start tracking your daily progress!',
-        })
+        return sanitize_goal_suggestion(
+            {
+                'suggested_title': 'Make progress every day',
+                'suggested_type': 'scale',
+                'suggested_target': 10.0,
+                'suggested_min': 0.0,
+                'suggested_max': 10.0,
+                'reasoning': 'Start tracking your daily progress!',
+            }
+        )
 
 
 def get_goal_advice(uid: str, goal_id: str) -> str:
@@ -289,7 +296,7 @@ USER FACTS:
 Give ONE specific action in 1-2 sentences. Be concise but complete. No generic advice."""
 
         logger.info(
-            f"[GOAL-ADVICE] Generating advice for '{goal_title}' with {len(context['conversation_context'])} chars conv, {len(context['chat_context'])} chars chat"
+            f"[GOAL-ADVICE] Generating advice for goal {goal_id} with {len(context['conversation_context'])} chars conv, {len(context['chat_context'])} chars chat"
         )
 
         # Use the better model for high-quality advice
@@ -313,6 +320,7 @@ def extract_and_update_goal_progress(
     *,
     idempotency_key_prefix: Optional[str] = None,
     account_generation: Optional[int] = None,
+    effect_source: ConversationEffectSource | None = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Extract goal progress from text and update if found.
@@ -395,7 +403,11 @@ Only include a goal if you're confident the message is about that SPECIFIC goal.
                 if not goal:
                     continue
                 # Double-guard: never write numeric progress to a purely qualitative goal
-                if goal.get('target_value') is None and goal.get('metric') is None and goal.get('current_value') is None:
+                if (
+                    goal.get('target_value') is None
+                    and goal.get('metric') is None
+                    and goal.get('current_value') is None
+                ):
                     continue
                 parsed_val = _safe_optional_float(result_dict.get('value'))
                 if parsed_val is None or parsed_val < 0:
@@ -403,20 +415,17 @@ Only include a goal if you're confident the message is about that SPECIFIC goal.
                 new_value = parsed_val
                 old_value = _safe_optional_float(goal.get('current_value'))
                 if old_value is None or new_value != old_value:
-                    if idempotency_key_prefix is None:
-                        goals_db.update_goal_progress(uid, goal_id, new_value)
-                    else:
-                        goals_db.update_goal_progress(
-                            uid,
-                            goal_id,
-                            new_value,
+                    progress_kwargs = {}
+                    if effect_source is not None:
+                        progress_kwargs['effect_source'] = effect_source
+                    if idempotency_key_prefix is not None:
+                        progress_kwargs.update(
                             idempotency_key=f'{idempotency_key_prefix}:{goal_id}',
                             account_generation=account_generation,
                         )
+                    goals_db.update_goal_progress(uid, goal_id, new_value, **progress_kwargs)
                     goal_title = goal.get('title', '')
-                    logger.info(
-                        f"[GOAL-AUTO] Updated '{goal_title}': {old_value} -> {new_value} (reasoning: {result_dict.get('reasoning', 'N/A')})"
-                    )
+                    logger.info(f"[GOAL-AUTO] Updated goal {goal_id}: {old_value} -> {new_value}")
                     updates.append(
                         {
                             "goal_id": goal_id,
@@ -432,6 +441,8 @@ Only include a goal if you're confident the message is about that SPECIFIC goal.
         if updates:
             return {"status": "updated", "updates": updates}
         return {"status": "no_update", "message": "No relevant progress mentioned or extracted."}
+    except ConversationEffectFenced:
+        raise
     except Exception as e:
         logger.error(f"Error in extract_and_update_goal_progress: {e}")
         return {"status": "error", "message": str(e)}

@@ -9,12 +9,22 @@ import 'package:omi/utils/notification_channel_strings.dart';
 
 @pragma('vm:entry-point')
 void _startForegroundCallback() {
-  FlutterForegroundTask.setTaskHandler(_ForegroundFirstTaskHandler());
+  FlutterForegroundTask.setTaskHandler(
+    _ForegroundFirstTaskHandler(location: !ForegroundUtil.lazyAndroidLocationEnabled),
+  );
+}
+
+@pragma('vm:entry-point')
+void _startMicrophoneForegroundCallback() {
+  FlutterForegroundTask.setTaskHandler(_ForegroundFirstTaskHandler(location: false));
 }
 
 class _ForegroundFirstTaskHandler extends TaskHandler {
+  _ForegroundFirstTaskHandler({required this.location})
+      : _locationCadence = BackgroundLocationCadence(locationEnabled: location);
+  final bool location;
   DateTime? _locationUpdatedAt;
-  final _locationCadence = BackgroundLocationCadence();
+  final BackgroundLocationCadence _locationCadence;
 
   static const Duration _lastKnownMaxAge = Duration(minutes: 5);
 
@@ -30,6 +40,7 @@ class _ForegroundFirstTaskHandler extends TaskHandler {
   }
 
   Future _locationInBackground() async {
+    if (!location) return;
     // Periodic refresh from FOREGROUND_SERVICE_LOCATION. while-in-use is
     // enough; do not request ACCESS_BACKGROUND_LOCATION (Play Store
     // prominent-disclosure). This isolate has no Activity, so it never prompts.
@@ -104,13 +115,22 @@ class _ForegroundFirstTaskHandler extends TaskHandler {
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
     Logger.debug("Destroying foreground task");
-    FlutterForegroundTask.stopService();
+    // The plugin owns native teardown. An old isolate must not issue a stop
+    // against a service that has since been started again.
   }
 }
 
 class ForegroundUtil {
-  static bool _isInitialized = false;
-  static bool _isStarting = false;
+  static const lazyAndroidLocationEnabled = bool.fromEnvironment('OMI_LAZY_ANDROID_LOCATION', defaultValue: true);
+
+  static Future<void> _operations = Future<void>.value();
+  static bool _ownsMicrophoneTask = false;
+
+  static Future<T> _serialize<T>(Future<T> Function() operation) {
+    final next = _operations.then((_) => operation());
+    _operations = next.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return next;
+  }
 
   static Future<void> requestPermissions() async {
     // Android 13+, you need to allow notification permission to display foreground service notification.
@@ -134,100 +154,78 @@ class ForegroundUtil {
 
   Future<bool> get isIgnoringBatteryOptimizations async => await FlutterForegroundTask.isIgnoringBatteryOptimizations;
 
-  static Future<void> initializeForegroundService() async {
-    if (_isInitialized) {
-      Logger.debug('ForegroundService already initialized, skipping');
-      return;
-    }
-
-    if (await FlutterForegroundTask.isRunningService) {
-      _isInitialized = true;
-      return;
-    }
-
-    Logger.debug('initializeForegroundService');
-
-    try {
-      await NotificationChannelStrings.loadAppLocale();
-      FlutterForegroundTask.init(
-        androidNotificationOptions: AndroidNotificationOptions(
-          channelId: 'foreground_service',
-          channelName: NotificationChannelStrings.foregroundServiceChannelName,
-          channelDescription: NotificationChannelStrings.foregroundServiceChannelDescription,
-          channelImportance: NotificationChannelImportance.LOW,
-          priority: NotificationPriority.HIGH,
-          // iconData: const NotificationIconData(
-          //   resType: ResourceType.mipmap,
-          //   resPrefix: ResourcePrefix.ic,
-          //   name: 'launcher',
-          // ),
-        ),
-        iosNotificationOptions: const IOSNotificationOptions(showNotification: false, playSound: false),
-        foregroundTaskOptions: ForegroundTaskOptions(
-          // Warn: 5m, for location tracking. If we want to support other services, we use the differenct interval,
-          // such as 1m + self-validation in each service.
-          eventAction: ForegroundTaskEventAction.repeat(60 * 1000 * 5),
-          autoRunOnBoot: false,
-          allowWakeLock: false,
-          allowWifiLock: false,
-        ),
-      );
-      _isInitialized = true;
-      Logger.debug('ForegroundService initialized successfully');
-    } catch (e) {
-      Logger.debug('ForegroundService initialization failed: $e');
-      _isInitialized = false;
-    }
+  static Future<void> _initializeForegroundService() async {
+    await NotificationChannelStrings.loadAppLocale();
+    FlutterForegroundTask.init(
+      androidNotificationOptions: AndroidNotificationOptions(
+        channelId: 'foreground_service',
+        channelName: NotificationChannelStrings.foregroundServiceChannelName,
+        channelDescription: NotificationChannelStrings.foregroundServiceChannelDescription,
+        channelImportance: NotificationChannelImportance.LOW,
+        priority: NotificationPriority.HIGH,
+      ),
+      iosNotificationOptions: const IOSNotificationOptions(showNotification: false, playSound: false),
+      foregroundTaskOptions: ForegroundTaskOptions(
+        // The active microphone task keeps the WAL sync wake without location.
+        eventAction: ForegroundTaskEventAction.repeat(60 * 1000 * 5),
+        autoRunOnBoot: false,
+        allowWakeLock: false,
+        allowWifiLock: false,
+      ),
+    );
   }
 
-  static Future<ServiceRequestResult> startForegroundTask() async {
-    if (_isStarting) {
-      Logger.debug('ForegroundTask already starting, skipping');
-      return const ServiceRequestSuccess();
-    }
-
-    _isStarting = true;
-    Logger.debug('startForegroundTask');
-
-    try {
-      // restartService() calls startForegroundService() again. A stop that
-      // lands before the new startForeground() crashes Android 14+ with
-      // ForegroundServiceDidNotStartInTimeException. An already-running
-      // service has already promoted; leave it alone.
-      if (await FlutterForegroundTask.isRunningService) {
-        Logger.debug('ForegroundTask already running');
-        return const ServiceRequestSuccess();
-      }
-      final ServiceRequestResult result = await FlutterForegroundTask.startService(
-        // Explicit location. The manifest also lists shortService as the
-        // timeout fallback; omitting serviceTypes makes the plugin pass
-        // FOREGROUND_SERVICE_TYPE_MANIFEST and adopt both, which imposes
-        // the 3-minute shortService limit on this task.
-        serviceTypes: const [ForegroundServiceTypes.location],
-        notificationTitle: 'Your Omi Device is connected.',
-        notificationText: 'Transcription service is running in the background.',
-        callback: _startForegroundCallback,
-      );
-      Logger.debug('ForegroundTask started successfully');
-      return result;
-    } catch (e) {
-      Logger.debug('ForegroundTask start failed: $e');
-      return ServiceRequestFailure(error: e.toString());
-    } finally {
-      _isStarting = false;
-    }
+  static Future<void> startMicrophoneTask() async {
+    if (!Platform.isAndroid) return;
+    final result = await startForegroundTask(microphone: true);
+    if (result is ServiceRequestFailure) throw StateError(result.error.toString());
   }
 
-  static Future<void> stopForegroundTask() async {
-    Logger.debug('stopForegroundTask');
+  static Future<ServiceRequestResult> startForegroundTask({bool microphone = false}) => _serialize(() async {
+        try {
+          final running = await FlutterForegroundTask.isRunningService;
+          if (!microphone && lazyAndroidLocationEnabled) {
+            // A legacy OS service can survive its original Flutter engine.
+            // Retire it without touching a microphone task owned by this engine.
+            if (running && !_ownsMicrophoneTask) await _stopRunningService();
+            return const ServiceRequestSuccess();
+          }
+          if (running) {
+            if (!microphone || _ownsMicrophoneTask) return const ServiceRequestSuccess();
+            await _stopRunningService();
+          }
+          _ownsMicrophoneTask = false;
+          await _initializeForegroundService();
+          final ServiceRequestResult result = await FlutterForegroundTask.startService(
+            // Explicit location. The manifest also lists shortService as the
+            // timeout fallback; omitting serviceTypes makes the plugin pass
+            // FOREGROUND_SERVICE_TYPE_MANIFEST and adopt both, which imposes
+            // the 3-minute shortService limit on this task.
+            serviceTypes: [microphone ? ForegroundServiceTypes.microphone : ForegroundServiceTypes.location],
+            notificationTitle: microphone ? 'Recording with your phone' : 'Your Omi Device is connected.',
+            notificationText: 'Transcription service is running in the background.',
+            callback: microphone ? _startMicrophoneForegroundCallback : _startForegroundCallback,
+          );
+          if (result is ServiceRequestSuccess) _ownsMicrophoneTask = microphone;
+          return result;
+        } catch (e) {
+          Logger.debug('ForegroundTask start failed: $e');
+          return ServiceRequestFailure(error: e.toString());
+        }
+      });
 
-    try {
-      if (await FlutterForegroundTask.isRunningService) {
-        await FlutterForegroundTask.stopService();
-        _isInitialized = false;
-      }
-    } catch (e) {
-      Logger.debug('ForegroundTask stop failed: $e');
-    }
+  static Future<void> stopForegroundTask() => _serialize(() async {
+        try {
+          if (await FlutterForegroundTask.isRunningService) await _stopRunningService();
+          _ownsMicrophoneTask = false;
+        } catch (e) {
+          Logger.debug('ForegroundTask stop failed: $e');
+        }
+      });
+
+  static Future<void> _stopRunningService() async {
+    final result = await FlutterForegroundTask.stopService();
+    if (result is ServiceRequestFailure) throw StateError(result.error.toString());
+    _ownsMicrophoneTask = false;
   }
 }

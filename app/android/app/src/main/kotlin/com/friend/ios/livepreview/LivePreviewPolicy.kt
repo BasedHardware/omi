@@ -1,5 +1,7 @@
 package com.friend.ios.livepreview
 
+import android.content.Intent
+import android.os.Parcel
 import java.util.Locale
 
 /**
@@ -53,11 +55,23 @@ object LivePreviewPolicy {
         error != android.speech.SpeechRecognizer.ERROR_NO_MATCH &&
             error != android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT
 
-    /**
-     * Starts a recognizer on a fresh pipe: [start] receives the read end. On
-     * success the read end is closed (the service holds its own duplicate) and
-     * the write end returned; if [start] throws, BOTH ends are closed and the
-     * error rethrown, so a failed (re)start never leaks descriptors.
+    /** Give the queued Intent its own parcelled extras. Binder can copy its
+     * descriptors even after the producer closes its original pipe or retries.
+     */
+    fun forDeferredStart(intent: Intent): Intent {
+        val parcel = Parcel.obtain()
+        try {
+            intent.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            return Intent.CREATOR.createFromParcel(parcel)
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    /** [start] must give the recognizer an independent parcel of the read end.
+     * Close the original after handoff, or both ends on failure. The caller
+     * owns the returned write end until replacement or session shutdown.
      */
     fun <T : java.io.Closeable> startOnPipe(read: T, write: T, start: (T) -> Unit): T {
         try {

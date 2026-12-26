@@ -12,14 +12,18 @@ from typing import Any
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from database import transcript_multipart
 from database._client import get_firestore_client
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from database.conversations import document_data_with_revision, is_visible_conversation, prepare_conversation_for_read
 from utils.conversation_page_cursor import BookmarkDict, decode_cursor, encode_cursor, query_scope
+from utils.conversations import media_disclosure
 from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_stream_iter
 
 logger = logging.getLogger(__name__)
-TRANSCRIPT_PAGE_SIZE = 50
+# The search contract allows 50 document reads, including one marker per row.
+TRANSCRIPT_PAGE_SIZE = 25
 
 
 class InvalidTranscriptCursor(ValueError):
@@ -39,6 +43,7 @@ class TranscriptScanPage:
     unreadable: int = 0
 
 
+@transcript_multipart.bounded_read_attempt
 def read_transcript_search_page(
     uid: str,
     query: str,
@@ -46,10 +51,15 @@ def read_transcript_search_page(
     cursor: str | None = None,
     start_date: datetime | None = None,
     end_date: datetime | None = None,
+    not_before: datetime | None = None,
     budget: ListReadBudget,
     firestore_client: Any = None,
+    owner_view: bool = False,
 ) -> TranscriptScanPage:
-    """Read at most fifty raw records; signing is independent of rollout levers."""
+    """Reserve half the read budget for visibility checks; signing is independent of rollout levers.
+
+    ``not_before`` narrows what the caller may read. It moves with the clock, so the cursor is not bound to it.
+    """
     scope = query_scope(dict(surface='transcript-search-v1', uid=uid, query=query, start=start_date, end=end_date))
     bookmark = None
     if cursor is not None:
@@ -60,6 +70,8 @@ def read_transcript_search_page(
         bookmark = BookmarkDict({'created_at': stamp, '__name__': doc_id})
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations')
+    if not_before is not None and (start_date is None or start_date < not_before):
+        start_date = not_before
     if start_date is not None:
         ref = ref.where(filter=FieldFilter('created_at', '>=', start_date))
     if end_date is not None:
@@ -71,25 +83,61 @@ def read_transcript_search_page(
         ref = ref.start_after(bookmark)
     rows: list[TranscriptScanRow] = []
     unreadable = 0
-    stream = budgeted_stream_iter(ref.limit(TRANSCRIPT_PAGE_SIZE), budget)
+    exhausted = False
     try:
-        for doc in stream:
-            raw = document_data_with_revision(doc) or {}
-            token = encode_cursor(raw['created_at'], doc.id, scope)
-            conversation = None
-            if is_visible_conversation(raw) and not raw.get('is_locked') and not raw.get('processing_deferred'):
-                try:
-                    conversation = prepare_conversation_for_read(
-                        {**raw, 'id': doc.id}, uid, firestore_client=client, read_budget=budget
-                    )
-                    budget.check()
-                except ListReadBudgetExhausted:
-                    raise
-                except Exception as error:
-                    unreadable += 1
-                    logger.warning('transcript search could not decode a record (%s)', type(error).__name__)
-            rows.append(TranscriptScanRow(conversation, token))
-    except ListReadBudgetExhausted:
+        while len(rows) < TRANSCRIPT_PAGE_SIZE:
+            size = TRANSCRIPT_PAGE_SIZE
+            if owner_view:
+                # Let the first card use the whole allowance, including any merged recordings.
+                size = min(4 if rows else 1, TRANSCRIPT_PAGE_SIZE - len(rows), budget.remaining_documents)
+                if not size:
+                    raise ListReadBudgetExhausted('documents')
+            batch: list[TranscriptScanRow] = []
+            stream = budgeted_stream_iter(ref.limit(size), budget)
+            try:
+                for doc in stream:
+                    raw = document_data_with_revision(doc) or {}
+                    token = encode_cursor(raw['created_at'], doc.id, scope)
+                    conversation = None
+                    if is_visible_conversation(raw) and not raw.get('is_locked') and not raw.get('processing_deferred'):
+                        try:
+                            conversation = prepare_conversation_for_read(
+                                {**raw, 'id': doc.id}, uid, firestore_client=client, read_budget=budget
+                            )
+                            budget.check()
+                        except ListReadBudgetExhausted:
+                            raise
+                        except Exception as error:
+                            unreadable += 1
+                            logger.warning('transcript search could not decode a record (%s)', type(error).__name__)
+                    entry = TranscriptScanRow(conversation, token)
+                    if owner_view:
+                        batch.append(entry)
+                        bookmark = BookmarkDict({'created_at': raw['created_at'], '__name__': doc.id})
+                    else:
+                        rows.append(entry)
+            finally:
+                close = getattr(stream, 'close', None)
+                if callable(close):
+                    close()
+            if not owner_view:
+                exhausted = len(rows) < size
+                break
+            # Only publish a cursor after the card, its sources and neighboring claims were checked.
+            candidates = [entry.conversation for entry in batch if entry.conversation]
+            visible = media_disclosure.visible_cards(uid, candidates, owner=True, budget=budget)
+            budget.check()
+            cards = {row['id']: row for row in visible}
+            rows.extend(
+                TranscriptScanRow(cards.get((entry.conversation or {}).get('id')), entry.cursor) for entry in batch
+            )
+            if len(batch) < size:
+                exhausted = True
+                break
+            ref = ref.start_after(bookmark)
+    except (ListReadBudgetExhausted, ConversationMarkersUnavailable) as exc:
+        if isinstance(exc, ConversationMarkersUnavailable) and not isinstance(exc.__cause__, ListReadBudgetExhausted):
+            raise
         record_fallback(
             component='firestore_read',
             from_mode='transcript_search',
@@ -98,9 +146,13 @@ def read_transcript_search_page(
             outcome='degraded',
             log=logger,
         )
-        return TranscriptScanPage(rows, exhausted=False, unreadable=unreadable)
-    finally:
-        close = getattr(stream, 'close', None)
-        if callable(close):
-            close()
-    return TranscriptScanPage(rows, exhausted=len(rows) < TRANSCRIPT_PAGE_SIZE, unreadable=unreadable)
+    if owner_view:
+        return TranscriptScanPage(rows, exhausted=exhausted, unreadable=unreadable)
+    # Keep the bookmark for every examined row, including a truncated prefix.
+    removed = deleted_ids(
+        uid, [entry.conversation['id'] for entry in rows if entry.conversation], client=client, budget=budget
+    )
+    for index, entry in enumerate(rows):
+        if entry.conversation and entry.conversation['id'] in removed:
+            rows[index] = TranscriptScanRow(None, entry.cursor)
+    return TranscriptScanPage(rows, exhausted=exhausted, unreadable=unreadable)

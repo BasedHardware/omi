@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import os
 import unittest.mock
+from hashlib import sha256
 from types import SimpleNamespace
 
 from tests.support.firestore_query_drivers import (
@@ -22,10 +23,12 @@ COVERED_BY: dict[str, CoveredByEntry] = {}
 SKIPS: dict[str, SkipEntry] = {}
 BODY_DIGEST = {
     'routers.fleet_telemetry.read_summary': '3152b3a9ec2e644280e6b176d02ed8174772586d713f314944dd5e305d0942d6',
+    'routers.speaker_learning_tasks._read_payload': 'c4a13d32770bee296676edb8c8266b8d540850d2451db80cfc1fa985acdefb98',
     'parakeet.stream_handler._NemoRNNTStreamingDecoder.decode_pcm': '37cecadaf2adcc0650d318d4ac7adb316dade33610927e6ac663f9d386c9edd6',
     'utils.llm.desktop_proxy_lifetime.read_body': '2c4a2dc281f1af068e6d0da229683697afbdb29d97fc250628fc03e1955be2b9',
     'utils.multipart._size_limited_stream': '9d743f14fb64633072a7b3e213236643e3bd74825c4bc73221f1fdbd867fc7b6',
     'utils.multipart.parse_multipart_form': 'bf33b0fe208c6ed0fceb935908a2396c47596bc730543543b4c0bb3c10435495',
+    'routers.pushd_app_integrations._read_bounded_body': '2a00b09179f9cb8041485c3bde5885872c5b69ddbc19ba435477c8f4fde548de',
     'utils.memory.canonical_graph._build_canonical_graph_items_query': '55a8b4ccfc9b7e98d6482495590fdf15f04a6f325485b2345043419846862bbd',
 }
 LIMIT = (25, 'bounds the read window, not filters or ordering')
@@ -65,6 +68,49 @@ def _driver(
     if function in DRIVERS:
         raise ValueError(function)
     DRIVERS[function] = entry
+
+
+_driver(
+    'llm_gateway.gateway.notes_result_sweep.sweep_expired_notes_results',
+    neutrals={'now': NOW},
+    patchers=(lambda _: unittest.mock.patch.dict(os.environ, {'LLM_GATEWAY_NOTES_RESULT_SWEEP_ENABLED': 'on'}),),
+    profile='maintenance-keyed-notes-payload-expiry',
+    serving=False,
+)
+
+
+_driver(
+    'utils.batch_pipeline.record_seal_nojob.discover',
+    domains={'after': [None, f'users/{UID}/conversations/record']},
+    neutrals={'limit': (128, 'bounds the operator discovery page only')},
+    profile='operational-record-seal-nojob-backfill',
+    serving=False,
+)
+
+_driver(
+    'utils.enrichment.unpark.discover',
+    domains={'after': [None, {'deferred_since': T0.timestamp(), 'path': f'sync_reprocess_outbox/{"a" * 64}'}]},
+    neutrals={'limit': (128, 'bounds the operator discovery page only')},
+    profile='operational-enrichment-age-gate-unpark',
+    serving=False,
+)
+
+
+_driver(
+    'utils.batch_pipeline.no_speech.discover',
+    domains={
+        'after': [
+            None,
+            {'created_at': T0.isoformat(), 'path': f'users/{UID}/conversations/record'},
+        ]
+    },
+    neutrals={
+        'limit': (128, 'bounds the operator discovery page only'),
+        'now': (T0, 'clock changes only the representative range operand'),
+    },
+    profile='operational-no-speech-terminal',
+    serving=False,
+)
 
 
 def _feedback_rows(client, combo, trial):
@@ -344,6 +390,7 @@ _driver(
     neutrals={
         'limit': LIMIT,
         'device_scope_request': (None, 'post-read visibility only'),
+        'include_own_sensitive': (False, 'post-read visibility only'),
         'now': NOW,
         'as_of': (None, 'internal scan-time override; does not select a history view'),
         'budget': BUDGET,
@@ -436,7 +483,10 @@ COVERED_BY['utils.other.list_budget.budgeted_stream_list'] = CoveredByEntry(
 _driver(
     'utils.other.list_budget.budgeted_stream_iter',
     base={'query': ref_collection(f'users/{UID}/memory_items'), 'budget': None},
-    neutrals={'retry': (None, 'optional retry override; forwarded to stream, no filter effect')},
+    neutrals={
+        'retry': (None, 'optional retry override; forwarded to stream, no filter effect'),
+        'transaction': (None, 'read snapshot only; forwarded to stream, no filter effect'),
+    },
     profile='request-budgeted-iterator',
 )
 
@@ -476,10 +526,12 @@ COVERED_BY['utils.memory.canonical_graph._build_canonical_graph_items_query'] = 
 )
 for key, reason in {
     'routers.fleet_telemetry.read_summary': 'AST false positive: Request.stream reads the incoming fleet HTTP body',
+    'routers.speaker_learning_tasks._read_payload': 'AST false positive: Request.stream reads the bounded Cloud Tasks HTTP body',
     'parakeet.stream_handler._NemoRNNTStreamingDecoder.decode_pcm': 'AST false positive: torch.where selects tensor elements, not a Firestore query',
     'utils.llm.desktop_proxy_lifetime.read_body': 'AST false positive: Request.stream reads the incoming HTTP body',
     'utils.multipart._size_limited_stream': 'AST false positive: Request.stream reads the incoming multipart HTTP body',
     'utils.multipart.parse_multipart_form': 'AST false positive: Request.stream reads the incoming multipart HTTP body',
+    'routers.pushd_app_integrations._read_bounded_body': 'AST false positive: Request.stream reads the bounded incoming HTTP body',
 }.items():
     SKIPS[key] = SkipEntry(key, reason, BODY_DIGEST[key])
 
@@ -489,8 +541,71 @@ def _completed_status_enabled(client):
 
 
 _driver(
-    'utils.sync.completed_status.get_completed_legacy_status',
-    base={'job_id': 'legacy-job', 'uid': UID, 'job': None},
+    'utils.sync.owner_cancel_legacy.find_legacy_content',
+    base={'uid': UID, 'job_id': 'legacy-job'},
     patchers=(_completed_status_enabled,),
-    profile='expired-legacy-handle',
+)
+
+
+def _enrichment_redrive_rows(client, combo, trial):
+    cid = 'redrive-conversation'
+    key = sha256(f'{UID}\0{cid}'.encode()).hexdigest()
+    client.documents[f'sync_reprocess_outbox/{key}'] = {
+        'uid': UID,
+        'conversation_id': cid,
+        'due_at': 700,
+        'lease_until': 0,
+        'dispatch': {
+            'queue': 'enrichment',
+            'handler': 'https://worker.invalid/v2/enrichment/run',
+            'audience': 'https://worker.invalid/v2/enrichment/run',
+            'invoker_sa': 'synthetic@example.invalid',
+        },
+    }
+    client.documents[f'users/{UID}/conversations/{cid}'] = {
+        'status': 'completed',
+        'sync_processing_hold': {'held': True, 'pending_since': 100},
+    }
+    # All three membership probes execute before the empty-job refusal; no
+    # paid work, privacy mutation or queue enqueue belongs to this shape driver.
+
+
+_driver(
+    'utils.enrichment.redrive.prepare',
+    base={'document_id': sha256(f'{UID}\0redrive-conversation'.encode()).hexdigest(), 'run_id': 'shape-redrive'},
+    domains={'apply': [False, True]},
+    neutrals={'now': (10000.0, 'hold-age/range operand only; same membership queries')},
+    setup=_enrichment_redrive_rows,
+    profile='operational-stalled-enrichment-redrive',
+    serving=False,
+)
+
+# Required account erasure includes abandoned lake upload intents; a single
+# collection field range uses Firestore's automatic ascending key index.
+_driver(
+    'utils.other.object_lake.delete_space_upload_candidates',
+    base={'space_id': UID},
+    profile='maintenance-lake-account-erasure',
+    serving=False,
+)
+_driver(
+    'utils.other.object_lake.assert_space_uploads_quiescent',
+    base={'space_id': UID},
+    profile='maintenance-lake-erasure-quiescence',
+    serving=False,
+)
+
+_driver(
+    'utils.other.object_lake.delete_entity_upload_candidates',
+    base={'space_id': UID, 'entity_id': 'conversation-1'},
+    profile='maintenance-lake-conversation-erasure',
+    serving=False,
+)
+
+_driver(
+    'utils.memory.recap_review._source_successor',
+    base={'uid': UID},
+    domains={'memory_id': ['retired-memory', 'another-retired-memory']},
+    neutrals={'deadline': (None, 'RPC wall-time bound only; no query-shape change')},
+    profile='recap-learning-source-successor',
 )

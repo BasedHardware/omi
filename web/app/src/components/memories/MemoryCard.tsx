@@ -168,6 +168,13 @@ export const MemoryCard = memo(function MemoryCard({
     }
   };
 
+  const ownerOnlyMark = (
+    <span className="flex items-center gap-1 whitespace-nowrap text-xs text-text-quaternary">
+      <Lock className="h-3 w-3 flex-shrink-0" aria-hidden />
+      Only you can see this
+    </span>
+  );
+
   return (
     <motion.div
       id={`memory-${memory.id}`}
@@ -278,6 +285,8 @@ export const MemoryCard = memo(function MemoryCard({
                   'break-words text-sm leading-relaxed text-text-primary [overflow-wrap:anywhere]',
                   'cursor-text select-none',
                   '-mx-1 rounded pl-1 pr-20 transition-colors hover:bg-bg-quaternary/30',
+                  // The buttons always show on a phone: keep the row below clear of them.
+                  'max-sm:min-h-8',
                   !isExpanded && 'line-clamp-2',
                 )}
               >
@@ -293,6 +302,9 @@ export const MemoryCard = memo(function MemoryCard({
               )}
             </div>
           )}
+
+          {/* While editing there is no metadata row to carry it. */}
+          {isEditing && memory.owner_only && ownerOnlyMark}
 
           {/* Metadata row */}
           {!isEditing && (
@@ -336,13 +348,15 @@ export const MemoryCard = memo(function MemoryCard({
 
               {/* Date and indicators on the right */}
               <div className="flex flex-shrink-0 items-center gap-2">
+                {memory.owner_only && ownerOnlyMark}
+
                 {/* Date */}
                 <span className="whitespace-nowrap text-xs text-text-quaternary">
                   {formatDate(memory.created_at)}
                 </span>
 
                 {/* Private indicator */}
-                {memory.visibility === 'private' && (
+                {memory.visibility === 'private' && !memory.owner_only && (
                   <button
                     onClick={handleToggleVisibility}
                     className={cn(

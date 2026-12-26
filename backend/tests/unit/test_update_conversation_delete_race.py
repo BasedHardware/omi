@@ -57,6 +57,7 @@ from google.api_core.exceptions import NotFound
 from starlette.websockets import WebSocketState
 
 import database.conversations as conversations_db
+from utils import pusher_audio_projection
 
 UID = 'uid'
 CONVERSATION_ID = 'conversation'
@@ -169,6 +170,26 @@ def test_update_live_document_still_writes_and_returns_true(monkeypatch):
     assert result is True
     assert store.documents[CONVERSATION_PATH]['language'] == 'fr'
     assert store.documents[CONVERSATION_PATH]['data_protection_level'] == 'standard'
+
+
+def test_identical_prepared_fields_skip_update_with_only_the_existing_read(monkeypatch):
+    _fake_store(monkeypatch, data_protection_level='standard', language='en', record_lane_owner='batch_sync_v1')
+    reads = []
+    read = _RaceDocumentRef.get
+
+    def counted_get(ref):
+        reads.append(ref._path)
+        return read(ref)
+
+    def unexpected_update(*_args, **_kwargs):
+        pytest.fail('identical stored fields should not be written again')
+
+    monkeypatch.setattr(_RaceDocumentRef, 'get', counted_get)
+    monkeypatch.setattr(_RaceDocumentRef, 'update', unexpected_update)
+    owners = {}
+    assert conversations_db.update_conversation(UID, CONVERSATION_ID, {'language': 'en'}, record_owner_out=owners)
+    assert reads == [CONVERSATION_PATH]
+    assert owners == {CONVERSATION_ID: 'batch_sync_v1'}
 
 
 def test_update_uses_the_snapshot_data_protection_level(monkeypatch):
@@ -291,6 +312,8 @@ class SequencedWebSocket:
 
 @pytest.fixture
 def raced_pusher_session(monkeypatch):
+    monkeypatch.setenv('PUSHER_AUDIO_FILE_INCREMENTAL_ENABLED', '0')
+    monkeypatch.setattr(pusher_audio_projection.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **kw: {})
     monkeypatch.setenv('AUDIO_DURABLE_OUTBOX_ENABLED', 'false')
     """Drive the pusher's private-cloud worker where update_conversation hits
     the read-then-delete race (False) on the first flush."""
@@ -330,9 +353,11 @@ def raced_pusher_session(monkeypatch):
 
         monkeypatch.setattr(pusher, 'upload_audio_chunks_batch', upload)
         monkeypatch.setattr(
-            pusher.conversations_db, 'create_audio_files_from_chunks', lambda uid, conversation_id: [_AudioFile()]
+            pusher_audio_projection.conversations_db,
+            'create_audio_files_from_chunks',
+            lambda uid, conversation_id: [_AudioFile()],
         )
-        monkeypatch.setattr(pusher.conversations_db, 'update_conversation', update_conversation)
+        monkeypatch.setattr(pusher_audio_projection.conversations_db, 'update_conversation', update_conversation)
         monkeypatch.setattr(pusher, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs))
         return SequencedWebSocket(first_flush_handled)
 
@@ -393,7 +418,7 @@ async def test_pusher_flush_still_errors_on_a_real_storage_failure(raced_pusher_
         raise RuntimeError('storage exploded')
 
     mp = pytest.MonkeyPatch()
-    mp.setattr(pusher_mod.conversations_db, 'create_audio_files_from_chunks', flaky_create)
+    mp.setattr(pusher_audio_projection.conversations_db, 'create_audio_files_from_chunks', flaky_create)
     try:
         with caplog.at_level(logging.ERROR, logger='routers.pusher'):
             await pusher_mod._websocket_util_trigger(websocket, UID, SAMPLE_RATE)
@@ -418,7 +443,7 @@ def test_sync_finalizer_raced_by_delete_is_not_an_error(monkeypatch, caplog):
     the persist a no-op (the conversation is gone, there is nothing to persist
     onto) and the ERROR signature disappears.
     """
-    from utils.sync import pipeline as sync_pipeline
+    from utils.sync import legacy_segment_core as sync_pipeline
 
     def update_conversation(uid, conversation_id, update_data):
         return False  # the race outcome after the fix
@@ -431,7 +456,7 @@ def test_sync_finalizer_raced_by_delete_is_not_an_error(monkeypatch, caplog):
     monkeypatch.setattr(sync_pipeline, 'is_audio_merge_dispatch_enabled', lambda: False)
 
     response = {'new_memories': {CONVERSATION_ID}, 'updated_memories': set()}
-    with caplog.at_level(logging.ERROR, logger='utils.sync.pipeline'):
+    with caplog.at_level(logging.ERROR, logger='utils.sync.legacy_segment_core'):
         sync_pipeline._finalize_sync_audio_files(UID, response)
 
     assert not [r for r in caplog.records if 'sync_audio_finalize' in r.getMessage()]
@@ -439,7 +464,7 @@ def test_sync_finalizer_raced_by_delete_is_not_an_error(monkeypatch, caplog):
 
 def test_sync_finalizer_still_errors_on_a_real_failure(monkeypatch, caplog):
     """Over-broad suppression guard: a genuine finalizer failure still logs."""
-    from utils.sync import pipeline as sync_pipeline
+    from utils.sync import legacy_segment_core as sync_pipeline
 
     def boom(uid, cid):
         raise RuntimeError('storage exploded')
@@ -449,7 +474,7 @@ def test_sync_finalizer_still_errors_on_a_real_failure(monkeypatch, caplog):
     monkeypatch.setattr(sync_pipeline, 'is_audio_merge_dispatch_enabled', lambda: False)
 
     response = {'new_memories': {CONVERSATION_ID}, 'updated_memories': set()}
-    with caplog.at_level(logging.ERROR, logger='utils.sync.pipeline'):
+    with caplog.at_level(logging.ERROR, logger='utils.sync.legacy_segment_core'):
         sync_pipeline._finalize_sync_audio_files(UID, response)
 
     assert [r for r in caplog.records if 'sync_audio_finalize' in r.getMessage()]

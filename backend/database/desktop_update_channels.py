@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import re
 from typing import Any, cast
 
+from google.api_core.exceptions import AlreadyExists
 from google.cloud.firestore import transactional
 
 from database._client import get_firestore_client
@@ -289,18 +290,20 @@ def register_release_manifest(data: dict[str, Any], *, firestore_client: Any = N
     manifest = normalize_release_manifest(data)
     ref = client.collection(MANIFESTS_COLLECTION).document(manifest["release_id"])
     snapshot = ref.get()
-    if getattr(snapshot, "exists", False):
-        existing_raw: object = snapshot.to_dict()
-        existing_data = cast(dict[str, Any], existing_raw) if isinstance(existing_raw, dict) else {}
-        existing = normalize_release_manifest(existing_data)
-        if existing != manifest:
-            raise ValueError("release_id already exists with different immutable metadata")
-        return existing
+    if not snapshot.exists:
+        try:
+            # Keep the canonical RFC3339 bytes intact for the immutable digest.
+            ref.create(manifest)
+            return manifest
+        except AlreadyExists:
+            snapshot = ref.get()
 
-    # ``created_at`` is part of the canonical manifest and its RFC3339 bytes
-    # participate in the immutable digest. Firestore must retain it unchanged.
-    ref.create(manifest)
-    return manifest
+    existing_raw: object = snapshot.to_dict()
+    existing_data = cast(dict[str, Any], existing_raw) if isinstance(existing_raw, dict) else {}
+    existing = normalize_release_manifest(existing_data)
+    if existing != manifest:
+        raise ValueError("release_id already exists with different immutable metadata")
+    return existing
 
 
 #: Pointer transitions differ only in which preconditions they enforce, so the
@@ -548,59 +551,6 @@ def admit_qualified_beta_manifest(
     return _admit_qualified_beta_transaction(
         client.transaction(), control_ref, pointer_ref, manifest_ref, manifest, control_generation
     )
-
-
-def get_channel_release(platform: str, channel: str, *, firestore_client: Any = None) -> dict[str, Any] | None:
-    """Resolve one explicit channel pointer to its immutable manifest."""
-    if platform != "macos" or channel not in VALID_CHANNELS:
-        raise ValueError("invalid platform or channel")
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    pointer_snapshot = client.collection(CHANNELS_COLLECTION).document(f"{platform}-{channel}").get()
-    if not getattr(pointer_snapshot, "exists", False):
-        return None
-    raw_pointer: object = pointer_snapshot.to_dict()
-    pointer = cast(dict[str, Any], raw_pointer) if isinstance(raw_pointer, dict) else {}
-    release_id = pointer.get("release_id")
-    if not isinstance(release_id, str) or not release_id:
-        raise ValueError("channel pointer is missing release_id")
-
-    manifest_snapshot = client.collection(MANIFESTS_COLLECTION).document(release_id).get()
-    if not getattr(manifest_snapshot, "exists", False):
-        raise ValueError("channel pointer references a missing manifest")
-    raw_manifest: object = manifest_snapshot.to_dict()
-    manifest_data = cast(dict[str, Any], raw_manifest) if isinstance(raw_manifest, dict) else {}
-    manifest = normalize_release_manifest(manifest_data)
-    if manifest["platform"] != platform:
-        raise ValueError("channel pointer references another platform")
-    pointer_view: dict[str, Any] = {
-        "platform": platform,
-        "channel": channel,
-        "release_id": release_id,
-        "version": pointer.get("version"),
-        "build_number": pointer.get("build_number"),
-        "generation": _generation(pointer.get("generation", 0)),
-        "updated_at": pointer.get("updated_at"),
-    }
-    if "serving_backends" in pointer:
-        pointer_view["serving_backends"] = pointer["serving_backends"]
-    return {
-        "pointer": pointer_view,
-        "manifest": manifest,
-    }
-
-
-def get_release_manifest(release_id: str, *, firestore_client: Any = None) -> dict[str, Any] | None:
-    """Read one retained immutable manifest without consulting release metadata."""
-    release_id = release_id.strip()
-    if not release_id:
-        raise ValueError("release_id is required")
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    snapshot = client.collection(MANIFESTS_COLLECTION).document(release_id).get()
-    if not getattr(snapshot, "exists", False):
-        return None
-    raw: object = snapshot.to_dict()
-    data = cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
-    return normalize_release_manifest(data)
 
 
 # Public reuse surface for the dedicated Beta break-glass transaction. Keeping

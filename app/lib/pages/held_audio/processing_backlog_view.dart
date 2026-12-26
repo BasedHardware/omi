@@ -1,192 +1,165 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-String processingEstimateNumber(BuildContext context, double value) => (NumberFormat.decimalPattern(
+NumberFormat _percentFormat(BuildContext context) => NumberFormat.decimalPattern(
       Localizations.localeOf(context).toLanguageTag(),
-    )..maximumFractionDigits = 1)
-        .format(value);
+    )..maximumFractionDigits = 0;
 
-/// Half-up whole percent. 12.5 is 13, matching the backend wire value.
-int processingWholePercent(double value) {
-  if (!value.isFinite || value <= 0) return 0;
-  return (value + 0.5).floor();
+/// "About 20 minutes, 5% of this month's time.", or only the time when the share is unknown (0).
+String _estimate(BuildContext context, ProcessingBacklog backlog) {
+  final l10n = context.l10n;
+  final minutes = backlog.estimatedHours * 60;
+  final tenths = (backlog.estimatedHours * 10).round() / 10;
+  final duration = minutes < 1
+      ? l10n.lessThanAMinute
+      : minutes.round() < 60
+          ? l10n.processingAboutMinutes(minutes.round())
+          : l10n.processingAboutHours(
+              tenths, NumberFormat.decimalPattern(Localizations.localeOf(context).toLanguageTag()).format(tenths));
+  final percent = backlog.estimatedPercent.round();
+  return percent > 0 ? l10n.processingEstimate(duration, _percentFormat(context).format(percent)) : duration;
 }
 
-String processingPercentNumber(BuildContext context, double value) => (NumberFormat.decimalPattern(
-      Localizations.localeOf(context).toLanguageTag(),
-    )
-          ..minimumFractionDigits = 0
-          ..maximumFractionDigits = 0)
-        .format(processingWholePercent(value));
+/// A paying reader with no allowance left this month. A free reader at the cap needs a plan instead.
+bool paidLimitUsed(UserSubscriptionResponse? subscription) =>
+    subscription != null &&
+    subscription.subscription.plan.isPaid &&
+    subscription.processingBacklog?.isLimitUsed == true;
 
-/// Shared by the held-recordings card, live banner and Settings. Only the
-/// server's waiting_choice state offers a funded-processing action.
-class ProcessingBacklogView extends StatefulWidget {
-  const ProcessingBacklogView({
-    super.key,
-    required this.backlog,
-    required this.surface,
-    required this.onUpgrade,
-    this.onProcess,
-    this.phoneAction,
-  });
-
-  final ProcessingBacklog backlog;
-  final String surface;
-  final VoidCallback onUpgrade;
-  final Future<bool> Function()? onProcess;
-  final Widget? phoneAction;
-
-  @override
-  State<ProcessingBacklogView> createState() => _ProcessingBacklogViewState();
+/// Says the month's limit is used up and offers the plans where this build sells them.
+Future<void> showProcessingLimitUsed(BuildContext context) async {
+  final l10n = context.l10n;
+  // The surface that asked may leave the screen with its choice, so the answer lives on the navigator.
+  final host = Navigator.of(context, rootNavigator: true).context;
+  if (context.read<UsageProvider?>()?.showSubscriptionUI != true) {
+    return showOmiAlert(host, title: l10n.processingLimitReached, message: l10n.processingStored);
+  }
+  final seePlans = await showOmiConfirm(
+    host,
+    title: l10n.processingLimitReached,
+    message: l10n.processingStored,
+    confirmLabel: l10n.paywallComparePlans,
+    cancelLabel: l10n.paywallNotNow,
+  );
+  if (seePlans && host.mounted) await openHeldAudioPlansAsync(host);
 }
 
-class _ProcessingBacklogViewState extends State<ProcessingBacklogView> {
-  bool _postponed = false;
-  bool _busy = false;
-
-  @override
-  void didUpdateWidget(ProcessingBacklogView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.backlog.state != widget.backlog.state) _postponed = false;
+/// The one confirmation for waiting recordings, opened from Activity and from Home.
+Future<void> confirmProcessingBacklog(BuildContext context) async {
+  if (!context.mounted) return;
+  final label = context.l10n.process;
+  try {
+    await _confirm(context);
+  } catch (error, stack) {
+    OmiButton.reportOnPressedError(error, stack, label: label);
   }
+}
 
-  void _cancelDecision() {
-    if (widget.onProcess == null) context.read<UsageProvider?>()?.cancelBacklogDecision();
-  }
-
-  void _postpone() {
-    _cancelDecision();
-    setState(() => _postponed = true);
-  }
-
-  Future<void> _process() async {
-    if (_busy) return;
-    var label = '';
-    try {
-      final backlog = widget.backlog;
-      final l10n = context.l10n;
-      label = l10n.processingAction;
-      final confirmed = await showOmiConfirm(
-        context,
-        title: l10n.processingAction,
-        message: [
-          l10n.processingEstimate(
-            processingEstimateNumber(context, backlog.estimatedHours),
-            processingPercentNumber(context, backlog.estimatedPercent),
-          ),
-          if (backlog.exceedsRemaining) l10n.processingNewestFirst,
-        ].join('\n\n'),
-        confirmLabel: l10n.processingAction,
-        cancelLabel: l10n.paywallNotNow,
+Future<void> _confirm(BuildContext context) async {
+  final usage = context.read<UsageProvider>();
+  final session = usage.accountSession;
+  bool isCurrent() =>
+      context.mounted && identical(context.read<UsageProvider?>(), usage) && usage.accountSession == session;
+  final l10n = context.l10n;
+  // Compared before processing starts: a changed estimate asks again.
+  (String title, String message) question(ProcessingBacklog backlog) => (
+        l10n.processingConfirmTitle(backlog.waitingCount),
+        [_estimate(context, backlog), if (backlog.exceedsRemaining) l10n.processingNewestFirst].join('\n\n'),
       );
-      if (!mounted) return;
-      if (!confirmed) {
-        _cancelDecision();
-        return;
-      }
-      // An entitlement refresh may have changed the choice while the dialog was open.
-      if (!widget.backlog.isWaitingChoice) return;
-      if (widget.backlog.toJson().toString() != backlog.toJson().toString()) {
-        // A changed estimate is a new decision: confirm it with a fresh identity.
-        _cancelDecision();
-        return _process();
-      }
-      setState(() => _busy = true);
-      try {
-        final success = await (widget.onProcess?.call() ?? context.read<UsageProvider>().processBacklog());
-        if (!mounted) return;
-        if (!success) OmiFeedback.error(context, l10n.somethingWentWrong);
-      } finally {
-        if (mounted) setState(() => _busy = false);
-      }
-    } catch (error, stack) {
-      // The tap handler stays synchronous so the confirm dialog does not spin the
-      // button. Failures still take OmiButton's reporter instead of the zone.
-      OmiButton.reportOnPressedError(error, stack, label: label);
+
+  while (!usage.isProcessingBacklog) {
+    if (paidLimitUsed(usage.subscription)) return showProcessingLimitUsed(context);
+    final backlog = usage.subscription?.processingBacklog;
+    if (backlog == null || !backlog.isWaitingChoice) return;
+    final asked = question(backlog);
+    final confirmed = await showOmiConfirm(
+      context,
+      title: asked.$1,
+      message: asked.$2,
+      confirmLabel: l10n.process,
+      cancelLabel: l10n.paywallNotNow,
+    );
+    if (!context.mounted || !isCurrent()) return;
+    if (!confirmed) {
+      usage.cancelBacklogDecision();
+      return;
     }
+    final latest = usage.subscription?.processingBacklog;
+    if (latest != null && latest.isWaitingChoice && !latest.isLimitUsed && question(latest) == asked) break;
   }
+  if (usage.isProcessingBacklog) return;
+  final success = await usage.processBacklog();
+  if (!context.mounted || !isCurrent()) return;
+  if (success && usage.subscription?.processingBacklog?.isProcessing == true) {
+    OmiFeedback.confirm(context, l10n.processingProgress);
+  } else if (paidLimitUsed(usage.subscription)) {
+    await showProcessingLimitUsed(context);
+  } else if (!success && usage.subscription?.processingBacklog?.isWaitingChoice == true) {
+    OmiFeedback.error(
+      context,
+      l10n.somethingWentWrong,
+      actionLabel: l10n.tryAgain,
+      onAction: () {
+        if (isCurrent()) unawaited(confirmProcessingBacklog(context));
+      },
+    );
+  }
+}
+
+/// Activity offers the choice only when the server reports room for waiting recordings.
+class ProcessingBacklogChoiceCard extends StatelessWidget {
+  const ProcessingBacklogChoiceCard({super.key});
+
+  static bool hasContent(UsageProvider? usage) => usage?.subscription?.processingBacklog?.isWaitingChoice == true;
 
   @override
   Widget build(BuildContext context) {
-    final backlog = widget.backlog;
-    if (!backlog.isVisible) return const SizedBox.shrink();
-    final l10n = context.l10n;
-    final duration = OmiDuration.compact(
-      backlog.waitingSeconds,
-      l10n,
+    final (backlog, submitting) = context.select<UsageProvider?, (ProcessingBacklog?, bool)>(
+      (usage) => (
+        usage?.subscription?.processingBacklog,
+        usage?.isProcessingBacklog ?? false,
+      ),
     );
-    final text = backlog.isCapped
-        ? (backlog.budgetExhausted ? l10n.processingPaused : l10n.processingDeferred)
-        : backlog.isProcessing
-            ? l10n.processingProgress
-            : l10n.processingWaiting(duration, processingPercentNumber(context, backlog.estimatedPercent));
+    if (backlog == null || !backlog.isWaitingChoice) {
+      return const SizedBox.shrink();
+    }
+    final l10n = context.l10n;
     return Padding(
-      padding: widget.surface == 'c'
-          ? EdgeInsets.zero
-          : const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, 0),
-      child: Container(
-        key: Key('processing_backlog_${widget.surface}'),
-        padding: const EdgeInsets.all(OmiSpacing.md),
+      padding: const EdgeInsets.symmetric(vertical: OmiSpacing.sm),
+      child: DecoratedBox(
         decoration: BoxDecoration(
           color: OmiColors.surface1,
-          borderRadius: OmiRadius.lgAll,
-          border: Border.all(color: OmiColors.border, width: 0.5),
+          borderRadius: OmiRadius.xlAll,
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(text, style: OmiType.headline),
-            const SizedBox(height: OmiSpacing.xs),
-            if (!backlog.isProcessing)
-              Text(l10n.processingStored, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
-            if (backlog.deferredConversations > 0) ...[
-              const SizedBox(height: OmiSpacing.xs),
-              Text(
-                l10n.processingCount(backlog.deferredConversations),
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-              ),
-            ],
-            if (backlog.isWaitingChoice && !_postponed) ...[
+        child: Padding(
+          padding: const EdgeInsets.all(OmiSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(l10n.homeLockedTitle(backlog.waitingCount), style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 3),
+              Text(_estimate(context, backlog), style: OmiType.subhead.copyWith(color: OmiColors.textTertiary)),
               const SizedBox(height: OmiSpacing.sm),
-              OmiButton(
-                maxLines: 2,
-                key: Key('processing_backlog_process_${widget.surface}'),
-                label: l10n.processingAction,
+              OmiButton.secondary(
+                key: const Key('processing_backlog_process'),
+                label: l10n.process,
                 expand: true,
-                isLoading: _busy,
-                // The button spins from [_busy] only after confirm. Returning
-                // this Future would spin the label for the whole dialog.
-                // [_process] reports failures through OmiButton.reportOnPressedError.
-                onPressed: _busy
-                    ? null
-                    : () {
-                        unawaited(_process());
-                      },
-              ),
-              OmiButton.tertiary(
-                key: Key('processing_backlog_not_now_${widget.surface}'),
-                label: l10n.paywallNotNow,
-                onPressed: _busy ? null : _postpone,
+                isLoading: submitting,
+                maxLines: null,
+                onPressed: submitting ? null : () => unawaited(confirmProcessingBacklog(context)),
               ),
             ],
-            const SizedBox(height: OmiSpacing.xs),
-            OmiButton.secondary(
-              key: Key('processing_backlog_upgrade_${widget.surface}'),
-              label: widget.surface == 'c' ? l10n.paywallComparePlans : l10n.upgrade,
-              expand: true,
-              onPressed: widget.onUpgrade,
-            ),
-            if (backlog.isCapped && widget.phoneAction != null) widget.phoneAction!,
-          ],
+          ),
         ),
       ),
     );

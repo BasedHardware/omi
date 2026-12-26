@@ -29,7 +29,6 @@ def test_every_inventory_surface_declares_a_real_funded_gate_or_explicit_non_gen
     inventory = yaml.safe_load((BACKEND / 'docs/llm/model_endpoint_inventory.yaml').read_text())
     exceptions = {
         'desktop_realtime_usage': 'no_compute_usage_debit',
-        'production_like_memory_ingestion': 'system_experiment_requires_explicit_uid_under_enforcement',
     }
     for row in inventory['surfaces']:
         gate = row.get('funded_budget_gate')

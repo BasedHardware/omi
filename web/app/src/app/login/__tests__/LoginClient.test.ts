@@ -5,11 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let query = '';
 let authUser: { uid: string } | null = null;
+const signInHarness = vi.hoisted(() => ({ google: vi.fn(), apple: vi.fn() }));
 const routerHarness = vi.hoisted(() => ({ push: vi.fn() }));
-const referralHarness = vi.hoisted(() => ({
-  claim: vi.fn(),
-  navigate: vi.fn(),
-}));
 
 vi.mock('@tschk/moonshine-next/navigation', () => ({
   useRouter: () => ({ push: routerHarness.push }),
@@ -30,28 +27,19 @@ vi.mock('@/components/auth/AuthProvider', () => ({
   useAuth: () => ({
     user: authUser,
     loading: false,
-    signInWithApple: vi.fn(),
-    signInWithGoogle: vi.fn(),
+    signInWithApple: signInHarness.apple,
+    signInWithGoogle: signInHarness.google,
+    clearRedirectSignInError: vi.fn(),
   }),
 }));
 
 vi.mock('@/lib/firebase', () => ({
-  isFirebaseAuthConfigured: false,
-}));
-
-vi.mock('@/lib/referrals', async () => ({
-  ...(await vi.importActual<typeof import('@/lib/referrals')>('@/lib/referrals')),
-  claimReferralTrial: referralHarness.claim,
-  navigateToDesktopDownload: referralHarness.navigate,
-  parseReferralEnvironment: (value: string | null) =>
-    value === 'dev' || value === 'prod' ? value : null,
+  isFirebaseAuthConfigured: true,
 }));
 
 vi.mock('@/lib/analytics/posthog', () => ({
   PostHogManager: { pageView: vi.fn(), track: vi.fn() },
 }));
-
-import { ReferralClaimError } from '@/lib/referrals';
 
 import { LoginClient } from '@/app/login/LoginClient';
 
@@ -59,8 +47,6 @@ describe('LoginClient geometry', () => {
   beforeEach(() => {
     query = '';
     authUser = null;
-    referralHarness.claim.mockReset();
-    referralHarness.navigate.mockReset();
   });
 
   afterEach(cleanup);
@@ -75,93 +61,6 @@ describe('LoginClient geometry', () => {
       'aria-hidden="true" class="mb-16 hidden h-16 w-16 sm:block"',
     );
     expect(markup).not.toContain('min-h-[52px]');
-  });
-
-  it('shows the promised free month before a referred user signs up', () => {
-    query = 'referral=ref1.test.code&environment=prod';
-
-    const markup = renderToStaticMarkup(createElement(LoginClient));
-
-    expect(markup).toContain('One free month of Omi Pro');
-    expect(markup).toContain('Create your account to claim it');
-    expect(markup).toContain('text-center font-display text-2xl');
-    expect(markup).toContain('Continue with Apple');
-    expect(markup).toContain('Continue with Google');
-  });
-
-  it('claims once and downloads after authentication succeeds', async () => {
-    query = 'referral=ref1.test.code&environment=prod';
-    authUser = { uid: 'new-user' };
-    referralHarness.claim.mockResolvedValue({ claimed: true, trial_days: 30 });
-
-    const view = render(createElement(LoginClient));
-    view.rerender(createElement(LoginClient));
-
-    await waitFor(() => expect(referralHarness.claim).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(referralHarness.navigate).toHaveBeenCalledTimes(1));
-  });
-
-  it('a failed claim exposes a working retry without an automatic retry loop', async () => {
-    query = 'referral=ref1.test.code&environment=prod';
-    authUser = { uid: 'synthetic-user' };
-    referralHarness.claim
-      .mockRejectedValueOnce(new Error('fixture transport failed'))
-      .mockResolvedValueOnce({ claimed: true, trial_days: 30 });
-    const view = render(createElement(LoginClient));
-    const retry = await view.findByRole('button', { name: 'Try again' });
-    expect(referralHarness.claim).toHaveBeenCalledTimes(1);
-    fireEvent.click(retry);
-    await waitFor(() => expect(referralHarness.navigate).toHaveBeenCalledTimes(1));
-    expect(referralHarness.claim).toHaveBeenCalledTimes(2);
-  });
-
-  it('a terminal claim rejection provides continuation without a misleading retry', async () => {
-    query = 'referral=ref1.test.code&environment=prod';
-    authUser = { uid: 'synthetic-user' };
-    referralHarness.claim.mockRejectedValue(new ReferralClaimError('Rejected', false));
-    const view = render(createElement(LoginClient));
-    await view.findByText(
-      'This referral could not be applied to your account. You can continue to Omi.',
-    );
-    expect(view.queryByRole('button', { name: 'Try again' })).toBeNull();
-    expect(referralHarness.claim).toHaveBeenCalledTimes(1);
-  });
-
-  it('a late claim for an old account cannot redirect the new signed-in account', async () => {
-    query = 'referral=ref1.test.code&environment=prod';
-    let finish!: (value: { claimed: boolean; trial_days: number }) => void;
-    authUser = { uid: 'synthetic-old-user' };
-    referralHarness.claim
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          }),
-      )
-      .mockResolvedValueOnce({ claimed: false, trial_days: 0 });
-    const view = render(createElement(LoginClient));
-    await waitFor(() => expect(referralHarness.claim).toHaveBeenCalledTimes(1));
-    authUser = { uid: 'synthetic-new-user' };
-    view.rerender(createElement(LoginClient));
-    await waitFor(() => expect(referralHarness.claim).toHaveBeenCalledTimes(2));
-    finish({ claimed: true, trial_days: 30 });
-    await Promise.resolve();
-    expect(referralHarness.navigate).not.toHaveBeenCalled();
-  });
-
-  it('does not download for an ineligible existing account', async () => {
-    query = 'referral=ref1.test.code&environment=prod';
-    authUser = { uid: 'existing-user' };
-    referralHarness.claim.mockResolvedValue({ claimed: false, trial_days: 30 });
-
-    const view = render(createElement(LoginClient));
-
-    await waitFor(() =>
-      expect(
-        view.getByText('This free month is only available to new accounts.'),
-      ).toBeTruthy(),
-    );
-    expect(referralHarness.navigate).not.toHaveBeenCalled();
   });
 });
 
@@ -196,4 +95,59 @@ describe('LoginClient return path', () => {
     render(createElement(LoginClient));
     await waitFor(() => expect(routerHarness.push).toHaveBeenCalledWith('/home'));
   });
+
+  it('treats a retired referral link as a plain sign-in', async () => {
+    query = 'referral=ref1.test.code&environment=prod';
+    const view = render(createElement(LoginClient));
+    await waitFor(() => expect(routerHarness.push).toHaveBeenCalledWith('/home'));
+    expect(view.container.innerHTML).toBe('');
+  });
+});
+
+describe('LoginClient sign-in navigation timing', () => {
+  beforeEach(() => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn(() => ({
+        matches: false,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+      })),
+    });
+    authUser = null;
+    query =
+      'next=%2Fitems%3Ftask%3D6zDh2tLd9O8JDbAVKezY%26task%3D3j79CowojdreNQv5k27J%26task%3D8fMv4K1jvc3eKsW4lVXF';
+    routerHarness.push.mockReset();
+    signInHarness.google.mockReset().mockResolvedValue(undefined);
+    signInHarness.apple.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(cleanup);
+
+  it.each(['Google', 'Apple'] as const)(
+    'waits for the auth subscriber after %s resolves',
+    async (provider) => {
+      const view = render(createElement(LoginClient));
+      fireEvent.click(view.getByRole('button', { name: `Sign in with ${provider}` }));
+      await waitFor(() =>
+        expect(
+          signInHarness[provider.toLowerCase() as 'google' | 'apple'],
+        ).toHaveBeenCalledTimes(1),
+      );
+      await waitFor(() =>
+        expect(
+          view.getByRole('button', { name: `Sign in with ${provider}` }),
+        ).not.toBeDisabled(),
+      );
+      expect(routerHarness.push).not.toHaveBeenCalled();
+
+      authUser = { uid: 'authenticated' };
+      view.rerender(createElement(LoginClient));
+      await waitFor(() =>
+        expect(routerHarness.push).toHaveBeenCalledWith(
+          '/items?task=6zDh2tLd9O8JDbAVKezY&task=3j79CowojdreNQv5k27J&task=8fMv4K1jvc3eKsW4lVXF',
+        ),
+      );
+      expect(routerHarness.push).toHaveBeenCalledTimes(1);
+    },
+  );
 });

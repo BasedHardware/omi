@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Require tracked screenshot references for added or modified UI source files."""
+"""Require tracked screenshot references for added or modified UI source files.
+
+UI source is rendered UI, not all client code: see UI_PATH_RE and is_ui_source.
+"""
 
 from __future__ import annotations
 
@@ -12,12 +15,52 @@ import sys
 from pathlib import Path, PurePosixPath
 
 EVIDENCE_ROOT = ".agent-artifacts/ui-evidence/"
-UI_PATTERNS = (
-    ("app/lib/", (".dart",)),
-    ("desktop/macos/Desktop/Sources/", (".swift",)),
-    ("desktop/windows/src/", (".ts", ".tsx")),
-    ("web/frontend/src/", None),
-    ("web/admin/app/", None),
+# Path rules shared with the UI author approval gate (.github/scripts/ui-author-approval.cjs).
+UI_PATHS = json.loads((Path(__file__).resolve().parent / "ui-paths.json").read_text(encoding="utf-8"))
+# Where rendered UI lives. These are the paths the UI author approval gate treats as UI
+# (.github/scripts/ui-author-approval.cjs), kept inside the client trees this check has always covered.
+# Client logic outside them (services, providers, API clients, models) changes no pixels and needs no screenshot.
+UI_ASSET_SUFFIXES = (".tsx", ".jsx", ".vue", ".css", ".scss", ".html", ".svg", ".png", ".jpg", ".webp")
+UI_PATH_RE = re.compile(
+    r"app/lib/(?:pages|widgets|ui|l10n)/.+\.dart"
+    r"|desktop/macos/Desktop/Sources/(?:.*/)?(?:Views|Components|Theme|UI)/.+\.swift"
+    r"|desktop/macos/Desktop/Sources/.*(?:View|ViewController|Window|Panel)\.swift"
+    r"|desktop/windows/src/renderer/.+\.(?:tsx|jsx|css|scss|html|svg|png|jpg|webp)"
+    r"|desktop/windows/src/.+\.tsx"
+)
+UI_ASSET_ROOTS = ("web/frontend/src/",)
+# Generated API clients, exempt in the approval gate too.
+GENERATED_API_FILES = frozenset(UI_PATHS["generated_api_files"])
+TEST_SOURCE_RE = re.compile(UI_PATHS["test_source"])
+# Internal tools (the admin.omi.me dashboard) are not customer UI.
+INTERNAL_UI_PREFIXES = tuple(UI_PATHS["internal_ui_prefixes"])
+# String tables: app_en.arb is the source; a fill of any other locale, made without touching it, needs no
+# screenshot, and neither does a table edit that only deletes lines.
+L10N_EN_SOURCE = UI_PATHS["l10n"]["english_source"]
+L10N_LOCALE_RE = re.compile(UI_PATHS["l10n"]["locale_file"])
+L10N_TABLE_RE = re.compile(UI_PATHS["l10n"]["table"])
+# Any other macOS Swift source is UI when it imports a UI framework or declares a view type. Read from the
+# pushed commit; a file that cannot be read counts as UI.
+# Any other Dart file under app/lib is UI when it declares a widget, a painter or a route, or opens a dialog or sheet
+# (app/lib/main.dart and a dozen files under startup/, utils/ and services/ do). Read from the pushed commit.
+DART_SOURCE_RE = re.compile(r"app/lib/.+\.dart")
+# Pure non-UI helpers under app/lib/pages/ (analytics, telemetry, mixins, services, controllers, helpers) need
+# no screenshot when their source imports and references no UI.
+DART_ANALYTICS_PATH_RE = re.compile(UI_PATHS["dart_non_ui_helper"]["path"])
+DART_ANALYTICS_UI_IMPORT_RE = re.compile(UI_PATHS["dart_non_ui_helper"]["ui_import"], re.M)
+DART_ANALYTICS_UI_SYMBOL_RE = re.compile(UI_PATHS["dart_non_ui_helper"]["ui_symbol"])
+DART_UI_RE = re.compile(
+    r"\bextends\s+(?:\w+\.)?(?:StatelessWidget|StatefulWidget|State<|HookWidget|ConsumerWidget|ConsumerStatefulWidget"
+    r"|InheritedWidget|RenderObjectWidget|CustomPainter|CustomClipper|PageRoute|ModalRoute|PopupRoute|\w*Widget\b)"
+    r"|\bWidget\s+\w+\s*\(|\bWidget\s+get\b|\bList<Widget>|\bWidgetBuilder\b|\bInlineSpan\b|\bTextSpan\s*\("
+    r"|\bshow(?:Dialog|ModalBottomSheet|CupertinoDialog|CupertinoModalPopup|GeneralDialog|BottomSheet|Menu)\b"
+    r"|\bScaffoldMessenger\b|\bSnackBar\s*\(|\brunApp\s*\(|\b(?:Material|Cupertino|Widgets)App\b"
+    r"|\bThemeData\b|\bTextStyle\s*\(|\bColor\s*\(|\bColors\.|\bBuildContext\b"
+)
+SWIFT_SOURCE_RE = re.compile(r"desktop/macos/Desktop/Sources/.+\.swift")
+SWIFT_UI_RE = re.compile(
+    r"\bimport\s+(?:SwiftUI|AppKit|Cocoa|UIKit)\b"
+    r"|:\s*(?:[\w.]+\s*,\s*)*(?:NSView|NSViewController|NSPanel|NSWindow|UIView|UIViewController)\b"
 )
 PLATFORMS = "mobile-android|mobile-ios|desktop-macos|desktop-windows|web"
 IMAGE_RE = re.compile(
@@ -37,7 +80,8 @@ BODY_IMAGE_RE = re.compile(
 )
 ESCAPE_RE = re.compile(r"UI-Evidence: none(?: -- \S[^\r\n]*)?")
 CONTRACT = """UI evidence contract:
-- Added/modified UI source requires at least one PR-body image reference that exists in git at HEAD.
+- Added/modified UI source (pages, widgets, views, styles; not client services or tests) requires at least
+  one PR-body image reference that exists in git at HEAD.
 - A reference is a repo-relative path or a commit-pinned URL to it. Only the URL renders on GitHub:
   https://raw.githubusercontent.com/<owner>/<repo>/<commit-sha>/.agent-artifacts/ui-evidence/...png
 - Store tracked screenshots in .agent-artifacts/ui-evidence/<pr-number-or-branch-slug>/.
@@ -49,6 +93,9 @@ CONTRACT = """UI evidence contract:
 - captured_by: agent|human; source: visual-audit|playwright-e2e|screencapture|manual.
 - Every added image must have a valid filename and be listed in its sibling evidence.json.
 - Image contents are not inspected.
+- Mobile Flutter renders: use `app/test/helpers/render_shells.dart` (`pumpHomeShell`, `pumpOnboardingShell`,
+  `pumpSheetOnShell`, `--dart-define=OMI_RENDER_OUTPUT=<dir>`) so Home, onboarding, and sheets render in
+  realistic app context instead of bare Scaffolds.
 Remediation:
 1. Save a screenshot with the filename above and add its entry to the sibling evidence.json.
 2. git add .agent-artifacts/ui-evidence/<pr-number-or-branch-slug>/ and commit the evidence.
@@ -74,11 +121,40 @@ def git(root: Path, *args: str) -> str:
     return result.stdout
 
 
-def is_ui_source(relative: str) -> bool:
-    return any(
-        relative.startswith(prefix) and (suffixes is None or relative.endswith(suffixes))
-        for prefix, suffixes in UI_PATTERNS
+def is_ui_source(relative: str, source: str | None = None) -> bool:
+    """Whether a changed path is rendered UI. ``source`` is a Swift or Dart file's text when the caller has it;
+    without it, a client file that no path rule places counts as UI."""
+    if relative in GENERATED_API_FILES or TEST_SOURCE_RE.search(relative) or relative.startswith(INTERNAL_UI_PREFIXES):
+        return False
+    if UI_PATH_RE.fullmatch(relative):
+        if DART_ANALYTICS_PATH_RE.fullmatch(relative):
+            return (
+                source is None
+                or DART_ANALYTICS_UI_IMPORT_RE.search(source) is not None
+                or DART_ANALYTICS_UI_SYMBOL_RE.search(source) is not None
+            )
+        return True
+    if relative.startswith(UI_ASSET_ROOTS) and relative.endswith(UI_ASSET_SUFFIXES):
+        return True
+    if SWIFT_SOURCE_RE.fullmatch(relative):
+        return source is None or SWIFT_UI_RE.search(source) is not None
+    if DART_SOURCE_RE.fullmatch(relative):
+        return source is None or DART_UI_RE.search(source) is not None
+    return False
+
+
+def content_source(root: Path, head: str, relative: str) -> str | None:
+    """The text of a Swift or Dart client file that content rules classify, or None (which counts as UI)."""
+    needs_content = DART_ANALYTICS_PATH_RE.fullmatch(relative) or (
+        not UI_PATH_RE.fullmatch(relative)
+        and (SWIFT_SOURCE_RE.fullmatch(relative) or DART_SOURCE_RE.fullmatch(relative))
     )
+    if not needs_content:
+        return None
+    try:
+        return git(root, "show", f"{head}:{relative}")
+    except (subprocess.CalledProcessError, UnicodeError):
+        return None
 
 
 def diff_paths(root: Path, base: str, head: str, statuses: str) -> set[str]:
@@ -135,11 +211,32 @@ def validate_added_image(root: Path, head: str, relative: str, tracked: set[str]
     return []
 
 
+def translation_fill(relative: str, changed: set[str]) -> bool:
+    """A non-English string table changed without app_en.arb, so no English text a reviewer sees changed."""
+    match = L10N_LOCALE_RE.fullmatch(relative)
+    locale = match.group(1) if match else None
+    return bool(locale) and locale != "en" and not locale.startswith("en_") and L10N_EN_SOURCE not in changed
+
+
+def l10n_deletion_only(root: Path, base: str, head: str, relative: str) -> bool:
+    """A per-locale string table edit that adds no line: keys and members are only removed.
+
+    Excludes app_localizations.dart (the supportedLocales registry) so deleting a locale stays gated.
+    """
+    if not L10N_LOCALE_RE.fullmatch(relative):
+        return False
+    fields = git(root, "diff", "--numstat", "--no-renames", f"{base}...{head}", "--", relative).split()
+    return len(fields) >= 3 and fields[0] == "0" and fields[1] not in ("0", "-")
+
+
 def evaluate(root: Path, base: str, head: str, changed: set[str], body_file: Path | None) -> list[str]:
-    if not any(is_ui_source(path) for path in changed):
-        return []
     active = diff_paths(root, base, head, "AM")
-    if not any(is_ui_source(path) for path in changed & active):
+    if not any(
+        is_ui_source(path, content_source(root, head, path))
+        and not translation_fill(path, changed)
+        and not l10n_deletion_only(root, base, head, path)
+        for path in changed & active
+    ):
         return []
     tracked = evidence_files(root, head)
     failures = []

@@ -46,6 +46,9 @@ def row(id, source, start=0, end=600, text=MEETING, **extra):
         'discarded': False,
         'started_at': T0 + timedelta(seconds=start),
         'finished_at': T0 + timedelta(seconds=end),
+        # The capture receipt proves the full recording, including silent tails.
+        'recorded_start': T0 + timedelta(seconds=start),
+        'recorded_end': T0 + timedelta(seconds=end),
         'created_at': T0,
         'structured': {},
         'transcript_segments': segments(text),
@@ -199,12 +202,12 @@ def test_captures_in_different_groups_are_not_bridged(store):
     assert store.rows == before and first != second
 
 
-@pytest.mark.parametrize('change', ['discarded', 'processing', 'deleted', 'missing', 'window'])
+@pytest.mark.parametrize('change', ['discarded', 'deferred', 'processing', 'deleted', 'missing', 'window'])
 def test_ineligible_or_changed_captures_are_fenced(store, change):
     store.rows.update({path('pendant'): row('pendant', 'omi'), path('desktop'): row('desktop', 'desktop', 100, 590)})
     target = store.rows[path('desktop')]
-    if change == 'discarded':
-        target['discarded'] = True
+    if change in {'discarded', 'deferred'}:
+        target[change] = True
     elif change == 'processing':
         target['status'] = 'processing'
     elif change == 'deleted':
@@ -263,8 +266,11 @@ def test_delete_conversation_leaves_its_group_first(monkeypatch):
     fake_ref = MagicMock()
     fake_ref.collections.return_value = []
     fake_db = MagicMock()
+    fake_db.document.return_value.get.return_value.exists = False
     overlay_ref = MagicMock()
     owner = fake_db.collection.return_value.document.return_value
+    owner.get.return_value.to_dict.return_value = {}
+    fake_ref.get.return_value.to_dict.return_value = {'id': 'desktop'}
     captures, overlays = MagicMock(), MagicMock()
     captures.document.return_value = fake_ref
     overlays.document.return_value = overlay_ref
@@ -273,9 +279,14 @@ def test_delete_conversation_leaves_its_group_first(monkeypatch):
     )
     monkeypatch.setattr(conversations_db, 'db', fake_db)
     monkeypatch.setattr(conversations_db, '_delete_conversation_search_index', lambda *a: None)
+    transaction = fake_db.transaction.return_value
+
+    def delete_after_group_exit(reference):
+        assert calls == [((UID, 'desktop'), {'sticky': False, 'close': True, 'firestore_client': fake_db})]
+
+    transaction.delete.side_effect = delete_after_group_exit
     conversations_db.delete_conversation(UID, 'desktop')
-    assert calls == [((UID, 'desktop'), {'sticky': False, 'close': True, 'firestore_client': fake_db})]
-    fake_ref.delete.assert_called_once()
+    transaction.delete.assert_called_once_with(fake_ref)
     overlay_ref.delete.assert_called_once()
 
 
@@ -303,6 +314,39 @@ def test_processing_writes_never_clobber_membership(monkeypatch):
     assert conversations_db.persist_processing_result_with_lifecycle(UID, stale)
     assert fake.rows[path('pendant')]['capture_group'] == group
     assert fake.rows[path('pendant')]['structured'] == {'title': 'x'}
+
+
+def test_notes_refresh_write_is_fenced_by_the_exact_group_revision(monkeypatch):
+    fake = StrictFirestore()
+    current_group = {
+        'id': 'g',
+        'primary_id': 'pendant',
+        'revision': 2,
+        'members': [],
+    }
+    fake.rows[path('pendant')] = {
+        **row('pendant', 'omi', status='processing'),
+        'capture_group': current_group,
+        'structured': {'title': 'before'},
+    }
+    monkeypatch.setattr(conversations_db, 'db', fake)
+    monkeypatch.setattr(conversations_db, '_sync_conversation_search_index', lambda *a: None)
+    monkeypatch.setattr(conversations_db, '_reapply_current_manual_assignments', lambda *a: None)
+    stale = {
+        'id': 'pendant',
+        'status': 'completed',
+        'data_protection_level': 'standard',
+        'capture_group': None,
+        'structured': {'title': 'stale revision notes'},
+    }
+
+    assert not conversations_db.persist_processing_result_with_lifecycle(
+        UID,
+        stale,
+        expected_capture_group=('g', 1),
+    )
+    assert fake.rows[path('pendant')]['capture_group'] == current_group
+    assert fake.rows[path('pendant')]['structured'] == {'title': 'before'}
 
 
 # --------------------------------------------------------------- finalization seam

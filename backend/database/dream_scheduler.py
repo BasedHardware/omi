@@ -3,9 +3,11 @@
 import logging
 import time
 from datetime import datetime, timezone, timedelta
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from database import firestore_transaction_retry
 from database._client import get_firestore_client
+from database.account_deletion_marker import account_deletion_blocks_user_work
 from config.dream_agent import allowlist_uids, eligibility, eligible, enabled, hunt_interval
 from utils.observability.fallback import record_fallback
 
@@ -32,10 +34,13 @@ def priority(row, now, *, weight=1):
 
 def due_time(state, now):
     last = state.get('last_attempt_at') or state.get('last_pass_at') or EPOCH
-    if not isinstance(last, datetime) or last.tzinfo is None:
-        last = EPOCH
+    if not isinstance(last, datetime) or last.tzinfo is None or last <= EPOCH:
+        # A never-attempted owner is due immediately. Backdating the epoch by
+        # score minutes created 1969 queue rows with permanent aging priority.
+        return now
     if state.get('score', 0) > 0:
-        return last - timedelta(minutes=min(500, state['score']))
+        due = last - timedelta(minutes=min(500, state['score']))
+        return due if due >= EPOCH else now
     return last + hunt_interval(state.get('size_bucket'))
 
 
@@ -118,7 +123,7 @@ def discover(database, now, *, pages=20, budget_seconds=DISCOVERY_BUDGET_SECONDS
             chunk = rows[start : start + DISCOVERY_TRANSACTION_ROWS]
             final_chunk = start + DISCOVERY_TRANSACTION_ROWS >= len(rows)
 
-            @firestore.transactional
+            @track_queue_transaction(firestore.transactional)
             def initialize(tx):
                 # Every row's dream_due state is consumed: for eligible rows it
                 # is the no-clobber guard against concurrent mark_dirty/finish
@@ -133,7 +138,14 @@ def discover(database, now, *, pages=20, budget_seconds=DISCOVERY_BUDGET_SECONDS
                     )
                     if snapshot.exists
                 }
-                eligible_owners = {row.id: eligible(row.id, row.to_dict() or {}) for row in chunk}
+                # The account-deletion marker is pinned to the customer data
+                # plane, which may differ from this queue's compute database.
+                # Read it through the shared authority outside this transaction;
+                # the worker repeats the check immediately before execution.
+                deletion_blocked = {row.id: account_deletion_blocks_user_work(row.id) for row in chunk}
+                eligible_owners = {
+                    row.id: eligible(row.id, row.to_dict() or {}) and not deletion_blocked[row.id] for row in chunk
+                }
                 # dream_users state only feeds due_time() for owners this chunk
                 # is about to enqueue; skip the bulk read when none qualify.
                 state_refs = [
@@ -154,8 +166,10 @@ def discover(database, now, *, pages=20, budget_seconds=DISCOVERY_BUDGET_SECONDS
                     if eligible_owners[row.id]:
                         if row.id not in queued:
                             tx.set(target, {'due_at': due_time(states.get(row.id, {}), now)})
+                            stage_queue_rows(tx, 'dream_due', 'in')
                     elif row.id in queued:
                         tx.delete(target)
+                        stage_queue_rows(tx, 'dream_due', 'done')
                 if listed is None and final_chunk:
                     tx.set(cursor, {'after': rows[-1].id})
 
@@ -163,6 +177,73 @@ def discover(database, now, *, pages=20, budget_seconds=DISCOVERY_BUDGET_SECONDS
                 database.transaction, initialize, operation_name='dream_discover'
             )
         after = rows[-1].id
+
+
+# Payoff ordering (lever B2). Owners overdue this long run first in due order, so
+# reordering can delay an owner by at most this much beyond today's queue.
+# Payoff first (David 2026-10-30). Only a month-overdue owner jumps the payoff order:
+# at 10-30 the oldest 200 due rows were all past a 7-day bound, so ranking was FIFO.
+PAYOFF_AGING = timedelta(days=30)
+# By 11-01 the saturated oldest head was mostly never-yielded heavy owners.
+# Recent yield predicts payoff; heavy size now predicts cost, not yield.
+PAYOFF_HEAVY_BONUS = 0
+PAYOFF_AGING_FLOOR = 300
+PAYOFF_RANKED = 1000
+
+
+def payoff_order(rows, now, *, firestore_client=None):
+    """Rank due (uid, due_at) rows: aged owners first, then recent yield and material.
+
+    Reads one dream_users doc per ranked owner (at most PAYOFF_RANKED, in
+    DISCOVERY_TRANSACTION_ROWS bulk gets). Keep the oldest PAYOFF_AGING_FLOOR
+    rows, then sample evenly through the rest, including the newest due row.
+    Unsampled owners keep due order after the ranked window, except that
+    the aging guard always precedes payoff-ranked owners across the whole queue.
+    """
+    database = firestore_client if firestore_client is not None else get_firestore_client()
+    if len(rows) <= PAYOFF_RANKED:
+        head, tail = rows, []
+    else:
+        slots = PAYOFF_RANKED - PAYOFF_AGING_FLOOR
+        remaining = len(rows) - PAYOFF_AGING_FLOOR
+        ranked_indices = set(range(PAYOFF_AGING_FLOOR))
+        ranked_indices.update(PAYOFF_AGING_FLOOR + index * (remaining - 1) // (slots - 1) for index in range(slots))
+        head = [row for index, row in enumerate(rows) if index in ranked_indices]
+        tail = [row for index, row in enumerate(rows) if index not in ranked_indices]
+    states = {}
+    for start in range(0, len(head), DISCOVERY_TRANSACTION_ROWS):
+        refs = [
+            database.collection('dream_users').document(uid)
+            for uid, _ in head[start : start + DISCOVERY_TRANSACTION_ROWS]
+        ]
+        for snapshot in database.get_all(refs, timeout=3):
+            states[snapshot.id] = snapshot.to_dict() or {}
+
+    def key(row):
+        uid, due_at = row
+        # Existing pre-epoch sentinels must not win the aging class or due ties.
+        due = due_at if isinstance(due_at, datetime) and due_at.tzinfo is not None and due_at >= EPOCH else now
+        if now - due >= PAYOFF_AGING:
+            return (0, 0.0, due)
+        state = states.get(uid, {})
+        payoff = (
+            min(10, max(0, int(state.get('score', 0) or 0)))
+            + 7 * min(10, max(0, int(state.get('last_yield', 0) or 0)))
+            + (PAYOFF_HEAVY_BONUS if state.get('size_bucket') == 'heavy' else 0)
+        )
+        return (1, -float(payoff), due)
+
+    ranked = [uid for uid, _ in sorted(head, key=key)] + [uid for uid, _ in tail]
+    # The old contiguous head + FIFO tail kept every aged owner ahead of
+    # younger owners. Sampling must retain that guard even for skipped rows;
+    # classifying their due timestamp needs no additional state reads.
+    aged = [
+        uid
+        for uid, due_at in rows
+        if isinstance(due_at, datetime) and due_at.tzinfo is not None and EPOCH <= due_at <= now - PAYOFF_AGING
+    ]
+    aged_set = set(aged)
+    return aged + [uid for uid in ranked if uid not in aged_set]
 
 
 def remove_due(uid, *, firestore_client=None):
@@ -174,7 +255,7 @@ def remove_due(uid, *, firestore_client=None):
     database.collection('dream_due').document(uid).delete()
 
 
-def candidates(*, limit=5000, now=None, firestore_client=None):
+def candidates(*, limit=5000, now=None, firestore_client=None, with_due=False):
     if limit <= 0 or not enabled():
         return []
     database = firestore_client if firestore_client is not None else get_firestore_client()
@@ -193,7 +274,19 @@ def candidates(*, limit=5000, now=None, firestore_client=None):
         .limit(min(limit, 5000))
         .stream(timeout=3)
     )
-    return [row.id for row in rows]
+    if with_due:
+        selected = [(row.id, (row.to_dict() or {}).get('due_at')) for row in rows]
+    else:
+        selected = [(row.id, None) for row in rows]
+    eligible_rows = []
+    for uid, due_at in selected:
+        if account_deletion_blocks_user_work(uid):
+            remove_due(uid, firestore_client=database)
+            continue
+        eligible_rows.append((uid, due_at))
+    if with_due:
+        return eligible_rows
+    return [uid for uid, _due_at in eligible_rows]
 
 
 def required_retry_page(*, limit=4990, firestore_client=None):
@@ -213,7 +306,7 @@ def required_retry_page(*, limit=4990, firestore_client=None):
         rows = candidate_page(after=after, limit=min(499, budget - len(owners)), firestore_client=database)
         if not rows:
             break
-        owners.extend(row.id for row in rows)
+        owners.extend(row.id for row in rows if not account_deletion_blocks_user_work(row.id))
         after = rows[-1].id
     return owners, before
 

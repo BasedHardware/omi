@@ -7,7 +7,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/models/transcription_allowance.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/services/capture/transcription_allowance_cache.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
@@ -32,10 +34,18 @@ class _LocalSyncs {
   _LocalSyncs(this.phone);
 
   final LocalWalSyncImpl phone;
+  int passes = 0;
+  bool get isStorageSyncing => false;
+  bool get isSdCardSyncing => false;
+
+  Future<void> refreshWalsFromDevice({String? firmwareVersion}) async {}
 
   Future<List<Wal>> getAllWals() => phone.getAllWals();
 
-  Future<dynamic> syncAll({IWalSyncProgressListener? progress}) => phone.syncAll(progress: progress);
+  Future<dynamic> syncAll({IWalSyncProgressListener? progress}) {
+    passes++;
+    return phone.syncAll(progress: progress);
+  }
 
   Future<dynamic> syncWal({required Wal wal, IWalSyncProgressListener? progress}) =>
       phone.syncWal(wal: wal, progress: progress);
@@ -72,6 +82,7 @@ void main() {
   Object? uploadFailure;
   late SyncUploadGate gate;
   late LocalWalSyncImpl localSync;
+  late _LocalSyncs stores;
   SyncProvider? provider;
 
   setUp(() async {
@@ -137,7 +148,7 @@ void main() {
   Future<SyncProvider> start(List<Wal> wals) async {
     localSync.testWals = wals;
     final syncProvider = SyncProvider(
-      walService: _WalService(_LocalSyncs(localSync)),
+      walService: _WalService(stores = _LocalSyncs(localSync)),
       uploadGate: gate,
       startBackgroundSync: false,
     );
@@ -145,6 +156,78 @@ void main() {
     await syncProvider.initialized;
     return syncProvider;
   }
+
+  test('Use this month’s minutes reaches the allowance ledger through the real provider', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final kept = (await diskWal('kept.bin', timerStart: now - 900))
+      ..onDeviceOnly = true
+      ..keptForAllowance = true;
+    final private = (await diskWal('private.bin', timerStart: now - 600))..onDeviceOnly = true;
+    final syncProvider = await start([kept, private]);
+    expect(await syncProvider.uploadPhoneKeptAudio(), 1);
+    expect(uploads, [
+      ['kept.bin']
+    ]);
+    expect(private.onDeviceOnly, isTrue);
+  });
+
+  test('linked recordings wait for an upgrade; this month’s minutes ignore how long unlinked ones are', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    // The server charges speech, not length, so a balance shorter than the recordings holds none back.
+    TranscriptionAllowanceCache.replace(
+        const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'plan_allowance', remainingSeconds: 60));
+    addTearDown(TranscriptionAllowanceCache.clear);
+    final [linked, ...unlinked] = [
+      for (final (name, age) in [('linked.bin', 90000), ('one.bin', 900), ('two.bin', 40000)])
+        (await diskWal(name, timerStart: now - age))
+          ..capturedOnDeviceOnly = false
+          ..onDeviceOnly = true
+          ..keptForAllowance = true
+    ];
+    linked.conversationId = 'conversation';
+    final syncProvider = await start([linked, ...unlinked]);
+    expect(syncProvider.derivedWals.phoneKeptSeconds, 120, reason: 'the card shows what its button sends');
+    expect(await syncProvider.uploadPhoneKeptAudio(), 2);
+    expect(linked.isLinkedAudioKept, isTrue);
+    uploads.clear();
+    await syncProvider.uploadLinkedAudioAfterUpgrade(null);
+    expect(uploads, [
+      ['linked.bin']
+    ]);
+  });
+
+  test('the provider skips a phone-only backlog and sends only the reviewed historical files', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    SharedPreferencesUtil().uid = 'owner';
+    TranscriptionAllowanceCache.replace(
+        const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'support_credit', remainingSeconds: 6000));
+    addTearDown(TranscriptionAllowanceCache.clear);
+    final private = (await diskWal('private.bin', timerStart: now - 3 * 86400))
+      ..capturedOnDeviceOnly = true
+      ..onDeviceOnly = true
+      ..ownerUid = 'owner'
+      ..totalFrames = 3000;
+    final copy = (await diskWal('copy.bin', timerStart: now - 600))
+      ..capturedOnDeviceOnly = true
+      ..onDeviceOnly = true
+      ..ownerUid = 'owner'
+      ..totalFrames = 3000
+      ..conversationId = 'live';
+    final syncProvider = await start([private, copy]);
+    await syncProvider.drainForTesting();
+    expect(uploads, isEmpty);
+    expect(stores.passes, 0, reason: 'no eligible files means no empty sync pass');
+    // The linked copy is a backup of a saved conversation, never audio waiting on the phone.
+    expect(syncProvider.phoneOnlyPendingSeconds, 60);
+    expect(syncProvider.derivedWals.phoneBackupSeconds, 60);
+    final review = syncProvider.reviewPhoneRecordings(syncProvider.phoneReviewCandidates)!;
+    expect(review.seconds, 60);
+    expect(await syncProvider.confirmPhoneRecordings(review), isTrue);
+    expect(uploads, [
+      ['private.bin']
+    ]);
+    expect(copy.onDeviceOnly, isTrue);
+  });
 
   test('the Needs Attention retry uploads a recording whose automatic budget is spent', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
@@ -186,7 +269,7 @@ void main() {
     expect(tooOld.status, WalStatus.outsideRecoveryWindow);
   });
 
-  test('an explicit retry recovers a persisted upload refusal without touching permanent audio verdicts', () async {
+  test('a manual retry leaves quiet persisted refusals and permanent audio verdicts retained', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final rejected = (await diskWal('audio_refused.bin', timerStart: now - 600))..markUploadRejected();
     final restored = Wal.fromJson(rejected.toJson());
@@ -199,13 +282,11 @@ void main() {
 
     await syncProvider.syncWals();
     expect(uploads, isEmpty, reason: 'automatic wakes must not re-arm historical refusals');
-    expect(syncProvider.retryableAttentionWals, [restored]);
+    expect(syncProvider.retryableAttentionWals, isEmpty);
     await syncProvider.retryNeedsAttentionWals();
 
-    expect(uploads, [
-      ['audio_refused.bin']
-    ]);
-    expect(restored.status, WalStatus.uploaded);
+    expect(uploads, isEmpty);
+    expect(restored.status, WalStatus.uploadRejected);
     expect(restored.timerStart, rejected.timerStart);
     expect(tooOld.status, WalStatus.outsideRecoveryWindow);
     expect(localOnly.status, WalStatus.uploadRejected);
@@ -213,23 +294,22 @@ void main() {
     expect(File('${tempDir.path}/audio_refused.bin').existsSync(), isTrue);
   });
 
-  test('the error card retry re-arms the upload refusal it reports', () async {
+  test('a refusal does not create an error card or an immediate manual retry', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final wal = await diskWal('audio_card_retry.bin', timerStart: now - 600);
     final syncProvider = await start([wal]);
     uploadFailure = const SyncUploadHttpException(400, 'request refused');
     await syncProvider.syncWals();
     expect(wal.status, WalStatus.uploadRejected);
-    expect(syncProvider.syncState.hasError, isTrue);
+    expect(syncProvider.syncState.hasError, isFalse);
 
     uploadFailure = null;
     await syncProvider.retrySync();
 
     expect(uploads, [
-      ['audio_card_retry.bin'],
       ['audio_card_retry.bin']
     ]);
-    expect(wal.status, WalStatus.uploaded);
+    expect(wal.status, WalStatus.uploadRejected);
     expect(File('${tempDir.path}/audio_card_retry.bin').existsSync(), isTrue);
   });
 
@@ -244,8 +324,8 @@ void main() {
     await syncProvider.syncWal(wal);
     expect(wal.status, WalStatus.uploadRejected);
     expect(wal.uploadRejectionReason, WalUploadRejection.tooLarge);
-    expect(syncProvider.syncState.hasError, isTrue, reason: 'fixture: this row is the reported failed sync');
-    expect(syncProvider.failedWal?.id, wal.id);
+    expect(syncProvider.syncState.hasError, isFalse);
+    expect(syncProvider.failedWal, isNull);
 
     uploadFailure = null;
     await syncProvider.retrySync();
@@ -254,9 +334,10 @@ void main() {
     expect(wal.status, WalStatus.uploadRejected);
   });
 
-  test('a too-large refusal needs attention but is never re-offered by the retry-all', () async {
+  test('deterministic refusals aggregate without requesting user attention', () async {
     // 413 is deterministic: the same bytes are the same size, so the card's
     // retry-all must skip it and leave it to the row's Delete.
+    // Invalid dates can recover on the persisted daily/weekly schedule, never an immediate attention retry.
     final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final tooLarge = (await diskWal('audio_too_large.bin', timerStart: now - 600))
       ..markUploadRejected(reasonCode: WalUploadRejection.tooLarge);
@@ -264,14 +345,63 @@ void main() {
       ..markUploadRejected(reasonCode: WalUploadRejection.invalidCaptureTime);
     final syncProvider = await start([tooLarge, invalidDate]);
 
-    expect(syncProvider.needsAttentionWalsCount, 2);
-    expect(syncProvider.retryableAttentionWals, [invalidDate]);
+    expect(syncProvider.needsAttentionWalsCount, 0);
+    expect(syncProvider.corruptedWals, isEmpty);
+    expect(syncProvider.corruptedStatusCount, 0);
+    expect(syncProvider.storageAmounts.allCount, 2,
+        reason: 'an explicit storage clear still includes retained refusals');
+    expect(syncProvider.refusalSummary.count, 2);
+    expect(syncProvider.retryableAttentionWals, isEmpty);
 
+    expect(invalidDate.refusalRetryDue(now), isFalse);
+    await syncProvider.drainForTesting();
     await syncProvider.retryNeedsAttentionWals();
 
-    expect(uploads, [
-      ['audio_bad_date.bin']
-    ]);
+    expect(uploads, isEmpty);
+    expect(invalidDate.status, WalStatus.uploadRejected);
     expect(tooLarge.status, WalStatus.uploadRejected, reason: 'a retry cannot change the bytes');
+  });
+  test('daily eligible refusal is picked up by the provider drain with no other work', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final refused = (await diskWal('daily.bin', timerStart: now - 600))..markUploadRejected(nowSeconds: now - 86401);
+    final syncProvider = await start([refused]);
+    await syncProvider.drainForTesting();
+    expect(uploads, [
+      ['daily.bin']
+    ]);
+    expect(refused.status, WalStatus.uploaded);
+  });
+
+  test('a cold start re-arms recordings whose transient retry budget was spent', () async {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final spent = (await diskWal('audio_cold_start.bin', timerStart: now - 600))
+      ..retryCount = walMaxAutoRetries
+      ..lastRetryAt = now - 60;
+    // A durable HTTP refusal keeps its clock across restarts; only the
+    // transient miss class is re-armed.
+    final refused = (await diskWal('audio_refused_restart.bin', timerStart: now - 700))
+      ..markUploadRejected(nowSeconds: now - 60);
+
+    localSync.start();
+    await localSync.walReady;
+    localSync.testWals = [spent, refused];
+    addTearDown(() async => localSync.stop());
+    // Keep the coordinator from draining anything in the background: this test
+    // measures the startup re-arm itself, not a racing upload.
+    SharedPreferencesUtil().autoSyncOfflineRecordings = false;
+    final syncProvider = SyncProvider(
+      walService: _WalService(stores = _LocalSyncs(localSync)),
+      uploadGate: gate,
+      startBackgroundSync: true,
+      startRecovery: () async {},
+    );
+    provider = syncProvider;
+    await syncProvider.initialized;
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(spent.retryCount, 0, reason: 'startup grants the same fresh budget a connectivity restore does');
+    expect(spent.lastRetryAt, 0);
+    expect(spent.syncDisplayState, WalSyncDisplayState.waiting);
+    expect(refused.status, WalStatus.uploadRejected, reason: 'refused rows keep their persisted refusal clock');
   });
 }

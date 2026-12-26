@@ -136,12 +136,11 @@ def _boom(*args, **kwargs):
             lambda: advice_routes.create_advice(advice_routes.CreateAdviceRequest(content='hi'), uid=UID),
             'Failed to create advice',
         ),
-        (lambda: advice_routes.get_advice(uid=UID), 'Failed to load advice'),
         (lambda: advice_routes.mark_all_advice_read(uid=UID), 'Failed to mark advice as read'),
     ],
 )
 def test_database_faults_become_a_fixed_500_and_log_the_detail(monkeypatch, caplog, route_call, expected_detail):
-    for name in ('delete_advice', 'update_advice', 'create_advice', 'get_advice', 'mark_all_advice_read'):
+    for name in ('delete_advice', 'update_advice', 'create_advice', 'mark_all_advice_read'):
         monkeypatch.setattr(advice_routes.advice_db, name, _boom)
 
     with caplog.at_level(logging.ERROR):

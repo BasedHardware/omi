@@ -77,6 +77,11 @@ def oauth_scopes(provider: Dict[str, Any]) -> Tuple[str, ...]:
     )
 
 
+def scope_consent_pending(provider_key: str, scope: str) -> bool:
+    """Whether `scope` is withheld from the consent request, so no new grant can carry it."""
+    return scope in INTEGRATION_PROVIDERS[provider_key].get('consent_pending_scopes', ())
+
+
 def oauth_authorization_query(provider: Dict[str, Any]) -> Dict[str, str]:
     """Build provider OAuth query parameters with the derived scope bundle."""
     query = dict(provider['oauth']['query'])

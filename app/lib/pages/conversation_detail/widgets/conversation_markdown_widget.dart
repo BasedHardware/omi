@@ -538,7 +538,7 @@ class _SearchHighlightBuilder extends MarkdownElementBuilder {
       text: TextSpan(
         text: element.textContent,
         style: (preferredStyle ?? const TextStyle()).copyWith(
-          backgroundColor: isCurrent ? OmiColors.warning : OmiColors.textTertiary,
+          backgroundColor: isCurrent ? OmiColors.highlight : OmiColors.surface3,
           color: OmiColors.textPrimary,
         ),
       ),

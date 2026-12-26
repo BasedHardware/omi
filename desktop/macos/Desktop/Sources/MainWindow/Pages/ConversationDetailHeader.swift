@@ -165,8 +165,10 @@ struct ConversationDetailHeader<BannerInset: View, Recordings: View, Trailing: V
     let category = conversation.structured.category
     return HStack(spacing: OmiSpacing.xs) {
       metaText(ConversationDetailMeta.when(start: start, end: conversation.finishedAt))
-      dot
-      metaText(conversation.formattedDuration)
+      if let duration = conversation.knownDuration {
+        dot
+        metaText(duration)
+      }
       // A grouped event names its devices in the stack at the end; naming one here would single
       // out whichever recording happens to be open.
       if !isGroupedEvent, let source = conversation.source, source != .unknown {

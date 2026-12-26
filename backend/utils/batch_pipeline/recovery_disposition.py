@@ -1,6 +1,8 @@
 """Content-free recovery failures and strict, in-memory silence evidence."""
 
+import math
 import io
+import logging
 import wave
 from collections.abc import Callable
 from typing import Any
@@ -17,6 +19,22 @@ from utils.observability.reasons import (
 
 STAGES = reason_values(RecoveryFailureStage)
 REASONS = reason_values(RecoveryFailureReason)
+AUDIO_DURATION_TOLERANCE_SECONDS = 0.1
+logger = logging.getLogger(__name__)
+
+
+def log_result_held(route, stage, *, exception_type='none', reason='exception'):
+    """Content-free diagnostics; logging must not chain a private exception."""
+    try:
+        logger.warning(
+            'event=batch_recovery_result_held route=%s stage=%s reason=%s exception_type=%s',
+            route,
+            stage,
+            reason,
+            exception_type,
+        )
+    except Exception:
+        pass
 
 
 class RecoveryFailure(ValueError):
@@ -28,6 +46,21 @@ class RecoveryFailure(ValueError):
         super().__init__(self.reason)
 
 
+def stage_failure(stage: str, reason: str, error: Exception) -> RecoveryFailure:
+    """Build the same bounded failure even when diagnostic logging fails."""
+    failure = RecoveryFailure(stage, reason)
+    try:
+        logger.warning(
+            'event=batch_recovery_stage_failure stage=%s reason=%s exception_type=%s',
+            failure.stage,
+            failure.reason,
+            type(error).__name__,
+        )
+    except Exception:
+        pass
+    return failure
+
+
 def at_stage(stage: str, reason: str, operation: Callable[[], Any]):
     from database.batch_pipeline_privacy import BatchPrivacyBlocked
 
@@ -35,8 +68,8 @@ def at_stage(stage: str, reason: str, operation: Callable[[], Any]):
         return operation()
     except (RecoveryFailure, BatchPrivacyBlocked):
         raise
-    except Exception:
-        raise RecoveryFailure(stage, reason) from None
+    except Exception as error:
+        raise stage_failure(stage, reason, error) from None
 
 
 def inspect_audio(item, audio, *, vad=None):
@@ -47,11 +80,15 @@ def inspect_audio(item, audio, *, vad=None):
             if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, 16000):
                 raise ValueError('shape')
             duration = wav.getnframes() / 16000
-            if not 0 < duration <= 7200 or abs(duration - item.duration_seconds) > 0.1:
+            if not 0 < duration <= 7200 or abs(duration - item.duration_seconds) > AUDIO_DURATION_TOLERANCE_SECONDS:
                 raise ValueError('duration')
             pcm = wav.readframes(wav.getnframes())
             if len(pcm) != wav.getnframes() * 2:
                 raise ValueError('truncated')
+            if getattr(item, 'live_receipt_overlap_samples', ()):
+                from utils.batch_pipeline.audio import mask_pcm
+
+                pcm = mask_pcm(pcm, item.live_receipt_overlap_samples)
             return pcm, duration
 
     pcm, duration = at_stage('audio_validation', 'invalid_audio', decode)
@@ -107,16 +144,43 @@ def result_outcome(payload):
     elif outcome == 'no_recoverable_speech':
         from utils.batch_pipeline.contracts import projection_speech_spans
 
-        if (
-            payload.get('words') != []
-            or payload.get('words_provider') != 'exhausted_recognizers'
-            or payload.get('recognition_evidence')
-            not in (EMPTY_EVIDENCE, TWO_PROVIDER_EMPTY_EVIDENCE, LANGUAGE_GUARD_EMPTY_EVIDENCE)
+        floor = payload.get('words_provider') == SPEECH_FLOOR_PROVIDER
+        if floor and not valid_speech_floor(payload):
+            raise RecoveryFailure('payload_validation', 'invalid_payload')
+        if payload.get('words') != [] or (
+            not floor
+            and (
+                payload.get('words_provider') != 'exhausted_recognizers'
+                or payload.get('recognition_evidence')
+                not in (
+                    EMPTY_EVIDENCE,
+                    TWO_PROVIDER_EMPTY_EVIDENCE,
+                    LANGUAGE_GUARD_EMPTY_EVIDENCE,
+                    SECOND_CHANCE_EMPTY_EVIDENCE,
+                )
+                or (
+                    payload.get('recognition_evidence') == SECOND_CHANCE_EMPTY_EVIDENCE
+                    and payload.get('recognizer_receipts')
+                    != {
+                        provider: {
+                            'provider': provider,
+                            'outcome': 'empty',
+                            'word_count': 0,
+                            'vad_speech_seconds': payload.get('speech_seconds'),
+                        }
+                        for provider in ('modulate', 'soniox')
+                    }
+                )
+            )
         ):
             raise RecoveryFailure('payload_validation', 'invalid_payload')
-        at_stage(
-            'payload_validation', 'invalid_payload', lambda: projection_speech_spans(payload, payload['audio_seconds'])
-        )
+        # A floor close only the worker's GPU VAD heard has no strict spans (valid_speech_floor checks its measure).
+        if not (floor and payload.get('speech_spans') == []):
+            at_stage(
+                'payload_validation',
+                'invalid_payload',
+                lambda: projection_speech_spans(payload, payload['audio_seconds']),
+            )
     elif outcome != 'success':
         raise RecoveryFailure('payload_validation', 'invalid_payload')
     return outcome
@@ -146,7 +210,70 @@ def result_vad_evidence(payload):
     outcome = result_outcome(payload)
     if outcome == 'silence':
         return payload.get('measured_vad_speech_seconds', 0.0)
+    if payload.get('words_provider') == SPEECH_FLOOR_PROVIDER:
+        return speech_floor_seconds(payload)
     return payload.get('speech_seconds')
+
+
+SPEECH_FLOOR_PROVIDER = 'strict_vad_speech_floor'
+
+
+def speech_floor_evidence():
+    """The floor the close was made under is stored with it, so tuning the floor later never invalidates a closed unit."""
+    from config.batch_language_recovery import SPEECH_FLOOR_SECONDS
+
+    return {'strict_vad_speech': 'below_floor', 'floor_seconds': SPEECH_FLOOR_SECONDS}
+
+
+def speech_floor_payload(duration, spans, worker_seconds=None):
+    """A unit with less speech than the floor closes without a vendor call (speech_first_lid).
+
+    ``spans`` are the strict CPU VAD spans (possibly none); ``worker_seconds`` is the bound GPU VAD receipt's
+    measure when there is one. It projects as silence does; the evidence and provider name the floor."""
+    payload = {
+        'audio_seconds': duration,
+        'speech_seconds': sum(s['end'] - s['start'] for s in spans),
+        'speech_spans': spans,
+        'words': [],
+        'diarization': {'turns': [], 'outcome': 'no_recoverable_speech'},
+        'words_provider': SPEECH_FLOOR_PROVIDER,
+        'recovery_version': 1,
+        'outcome': 'no_recoverable_speech',
+        'recognition_evidence': speech_floor_evidence(),
+        **({'worker_vad_speech_seconds': worker_seconds} if worker_seconds is not None else {}),
+    }
+    result_outcome(payload)
+    return payload
+
+
+def speech_floor_seconds(payload):
+    """The most speech any VAD measured for a floor close (strict CPU spans or the worker receipt)."""
+    return max(payload['speech_seconds'], payload.get('worker_vad_speech_seconds') or 0.0)
+
+
+def speech_floor_limit_seconds(payload):
+    """The threshold stored with a validated floor result, independent of the live rule value."""
+    if result_outcome(payload) != 'no_recoverable_speech' or payload.get('words_provider') != SPEECH_FLOOR_PROVIDER:
+        return None
+    return payload['recognition_evidence']['floor_seconds']
+
+
+def valid_speech_floor(payload):
+    evidence = payload.get('recognition_evidence')
+    if not isinstance(evidence, dict) or set(evidence) != {'strict_vad_speech', 'floor_seconds'}:
+        return False
+    floor, worker = evidence['floor_seconds'], payload.get('worker_vad_speech_seconds')
+    measures = [payload.get('speech_seconds')] + ([worker] if 'worker_vad_speech_seconds' in payload else [])
+    if payload.get('speech_spans') == [] and not (
+        payload.get('speech_seconds') == 0 and type(worker) in (int, float) and worker > 0
+    ):
+        return False  # no strict spans: only a positive worker measure may stand for the speech
+    return (
+        evidence['strict_vad_speech'] == 'below_floor'
+        and type(floor) in (int, float)
+        and 0 < floor <= 10
+        and all(type(value) in (int, float) and math.isfinite(value) and 0 <= value < floor for value in measures)
+    )
 
 
 def independent_silence_payload(duration, spans):
@@ -173,6 +300,12 @@ TWO_PROVIDER_EMPTY_EVIDENCE = {
     'multilingual_recovery': 'empty',
     'second_multilingual_recovery': 'empty',
 }
+# No fabricated GPU retry evidence for validation/short/oversize holds. Both
+# valid-empty recognizer receipts accompany this shape in the result artifact.
+SECOND_CHANCE_EMPTY_EVIDENCE = {
+    'multilingual_recovery': 'empty',
+    'second_multilingual_recovery': 'empty',
+}
 LANGUAGE_GUARD_EMPTY_EVIDENCE = {
     'gpu_language_guard': 'unsupported_language',
     'multilingual_recovery': 'empty',
@@ -188,6 +321,14 @@ class MultilingualEmpty(RecoveryFailure):
         self.duration, self.spans = duration, spans
         # Bound worker VAD seconds the independent recognizer may cite (see words_payload).
         self.worker_speech = worker_speech
+
+
+class RecoveryProviderFailed(RecoveryFailure):
+    """Provider failure with validated audio/VAD context for guarded failover."""
+
+    def __init__(self, duration, spans, worker_speech=None):
+        super().__init__('provider', 'provider_failed')
+        self.duration, self.spans, self.worker_speech = duration, spans, worker_speech
 
 
 class WordsWithoutVad(RecoveryFailure):
@@ -213,8 +354,10 @@ def padded_long_speech(job):
     return job.get('worker_empty_evidence') == {'padded_retry': 'skipped_long_speech', 'version': 1}
 
 
-def terminal_empty_payload(duration, spans, evidence=EMPTY_EVIDENCE):
-    if not terminal_empty_allowed(spans):
+def terminal_empty_payload(
+    duration, spans, evidence=EMPTY_EVIDENCE, *, recognizer_receipts=None, language_guarded=False
+):
+    if not terminal_empty_allowed(spans, recognizer_receipts=recognizer_receipts, language_guarded=language_guarded):
         raise MultilingualEmpty(duration, spans)
     payload = {
         'audio_seconds': duration,
@@ -226,6 +369,7 @@ def terminal_empty_payload(duration, spans, evidence=EMPTY_EVIDENCE):
         'recovery_version': 1,
         'outcome': 'no_recoverable_speech',
         'recognition_evidence': dict(evidence),
+        **({'recognizer_receipts': recognizer_receipts} if recognizer_receipts is not None else {}),
     }
     result_outcome(payload)
     return payload

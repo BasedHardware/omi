@@ -40,6 +40,7 @@ from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, package_submodule_stubs, stub_modules
+from tests.unit.memory_import_isolation import make_database_client_stub
 
 import utils.managed_compute as managed_compute
 
@@ -59,23 +60,22 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.count_left_alone = lambda *a, **k: None
+    refresh.drop_known = lambda *a, **k: None
     add('utils.conversations.action_item_refresh', refresh)
 
     database_pkg = ModuleType('database')
     database_pkg.__path__ = [str(_BACKEND / 'database')]  # type: ignore[attr-defined]
     add('database', database_pkg)
 
-    client_mod = ModuleType('database._client')
-    client_mod.db = MagicMock(name='db')
-    client_mod.get_firestore_client = lambda: client_mod.db
-    client_mod.get_data_plane_firestore_client = lambda: client_mod.db
+    client_mod = make_database_client_stub()
     client_mod.document_id_from_seed = lambda seed: 'seed-id'
     client_mod.run_transactional = MagicMock()
+    client_mod.is_retryable_firestore_transaction_error = lambda _exc: False
     add('database._client', client_mod)
     vector_db = add('database.vector_db', AutoMockModule('database.vector_db'))
     for attr in (
         'find_similar_memories',
-        'upsert_memory_vector',
         'delete_memory_vector',
         'upsert_vector2',
         'update_vector_metadata',
@@ -104,14 +104,12 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     memories = add('database.memories', AutoMockModule('database.memories'))
     memories.save_memories = MagicMock()
-    memories.delete_memories_for_conversation = MagicMock(return_value={'vector_delete_ids': []})
     memories.get_memories = MagicMock(return_value=[])
 
     for name in (
         'database.redis_db',
         'database.conversations',
         'database.notifications',
-        'database.tasks',
         'database.trends',
         'database.action_items',
         'database.folders',
@@ -140,6 +138,7 @@ def _build_fakes() -> dict[str, ModuleType]:
         'get_app_result',
         'should_discard_conversation',
         'get_conversation_notes',
+        'conversation_notes_steps',
         'validate_structured_source_segment_ids',
     ):
         setattr(conv_proc, attr, MagicMock())
@@ -165,7 +164,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     )
 
     subscription = add('utils.subscription', AutoMockModule('utils.subscription'))
-    subscription.is_trial_paywalled = MagicMock(return_value=False)
     subscription.should_defer_desktop_processing = MagicMock(return_value=False)
     subscription.request_has_llm_byok_key = MagicMock(return_value=False)
     subscription.should_skip_omi_paid_postprocessing = MagicMock(return_value=False)
@@ -189,8 +187,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     add('utils.llm.chat', AutoMockModule('utils.llm.chat'))
     add('utils.llm.clients', AutoMockModule('utils.llm.clients'))
     add('utils.notifications', AutoMockModule('utils.notifications'))
-    add('utils.other.hume', AutoMockModule('utils.other.hume'))
-    add('utils.retrieval.rag', AutoMockModule('utils.retrieval.rag'))
     add('utils.webhooks', AutoMockModule('utils.webhooks'))
     add('utils.task_sync', AutoMockModule('utils.task_sync'))
     add('utils.other.storage', AutoMockModule('utils.other.storage'))
@@ -223,7 +219,8 @@ def _build_fakes() -> dict[str, ModuleType]:
     add('utils.memory.rejected_memory_feedback', AutoMockModule('utils.memory.rejected_memory_feedback'))
 
     task_intelligence = ModuleType('utils.task_intelligence')
-    task_intelligence.__path__ = []  # type: ignore[attr-defined]
+    # Keep pure policy modules importable while persistence adapters stay stubbed.
+    task_intelligence.__path__ = [str(_BACKEND / 'utils' / 'task_intelligence')]  # type: ignore[attr-defined]
     add('utils.task_intelligence', task_intelligence)
     capture = AutoMockModule('utils.task_intelligence.conversation_capture')
     capture.capture_enabled = MagicMock(return_value=False)
@@ -239,6 +236,13 @@ def _build_fakes() -> dict[str, ModuleType]:
     # The finalizer's smart-merge step is off by default; its own tests drive it.
     smart_merge = add('utils.conversations.smart_merge', AutoMockModule('utils.conversations.smart_merge'))
     smart_merge.smart_merge_step = AsyncMock(return_value=False)
+    # The finalizer classifies a donor-resume failure with the real exception
+    # class and closed code set (isinstance must never see a mock).
+    from utils.conversations.smart_merge import _INCOMPLETE_CODES, SmartMergeIncomplete, _incomplete_cause
+
+    smart_merge.SmartMergeIncomplete = SmartMergeIncomplete
+    smart_merge._INCOMPLETE_CODES = _INCOMPLETE_CODES
+    smart_merge._incomplete_cause = _incomplete_cause
     add('utils.log_sanitizer', AutoMockModule('utils.log_sanitizer'))
     add('utils.retrieval.frame_request_authority', AutoMockModule('utils.retrieval.frame_request_authority'))
     services_pkg = ModuleType('services')
@@ -309,12 +313,12 @@ def _spy_managed_effects(monkeypatch, pc) -> dict[str, MagicMock]:
     monkeypatch.setattr(pc, 'should_defer_desktop_processing', spies['should_defer'])
     monkeypatch.setattr(pc, '_enrich_meeting_context', lambda *args, **kwargs: None)
     monkeypatch.setattr(pc, 'resolve_speakers_for_processing', lambda *args, **kwargs: False)
-    monkeypatch.setattr(pc, 'is_trial_paywalled', lambda *args, **kwargs: False)
     return spies
 
 
 def _stub_completed_for_normal_path(monkeypatch, pc, conv_id: str = 'paid-conv') -> MagicMock:
     completed = MagicMock()
+    completed._pending_task_capture = None
     completed.id = conv_id
     completed.source = ConversationSource.desktop
     completed.dict.return_value = {'id': conv_id, 'status': 'completed'}
@@ -729,6 +733,7 @@ def test_flag_off_fresh_create_persists_no_processing_state_key(monkeypatch, pc)
 
 
 def test_flag_off_legacy_deferred_store_persists_no_processing_state_key(monkeypatch, pc) -> None:
+    monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', 'off')
     spies = _spy_managed_effects(monkeypatch, pc)  # should_defer returns True
     payloads = _capture_all_persists(monkeypatch, pc)
 
@@ -813,6 +818,7 @@ def test_paid_reprocess_clears_a_dead_letter_summary_retryable_marker(monkeypatc
 
 @pytest.mark.parametrize('persisted, expected_event', [(True, 'stored'), (False, 'fenced')])
 def test_legacy_deferral_records_lazy_store_lifecycle(monkeypatch, pc, persisted: bool, expected_event: str) -> None:
+    monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', 'off')
     spies = _spy_managed_effects(monkeypatch, pc)
     recorded: list[str] = []
     monkeypatch.setattr(pc, 'record_lazy_desktop_deferral', lambda *, event: recorded.append(event))
@@ -836,6 +842,7 @@ def test_legacy_deferral_records_lazy_store_lifecycle(monkeypatch, pc, persisted
         'funded_processing',
         'completed_replay',
         'terminal_replay',
+        'historical_replay',
         'budget_waiting_replay',
         'discarded_replay',
         'deleted_replay',
@@ -856,7 +863,12 @@ async def test_finalizer_summary_vector_requires_winning_claim(monkeypatch, pc, 
     if mode == 'funded_processing':
         conversation.status = ConversationStatus.processing
     row = {'id': conversation.id, 'status': conversation.status.value, 'source': 'omi'}
-    if mode == 'terminal_replay':
+    if mode == 'historical_replay':
+        monkeypatch.setattr(finalizer, 'register_recording', MagicMock(return_value=True))
+        row.update(processing_tier='historical', record_lane_owner='batch_live_v1')
+        conversation.processing_tier = 'historical'
+        conversation.structured.title_provenance = 'historical_minimum'
+    if mode in {'terminal_replay', 'historical_replay'}:
         row[pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
     if mode == 'discarded_replay':
         conversation.discarded = True
@@ -868,13 +880,20 @@ async def test_finalizer_summary_vector_requires_winning_claim(monkeypatch, pc, 
         conversation.processing_deferred = True
         row['processing_deferred'] = True
         row[pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] = True
-    vector_eligible = mode not in {'discarded_replay', 'deleted_replay', 'unstructured_replay', 'budget_waiting_replay'}
+    vector_eligible = mode not in {
+        'historical_replay',
+        'discarded_replay',
+        'deleted_replay',
+        'unstructured_replay',
+        'budget_waiting_replay',
+    }
     events = []
 
     async def inline(_executor, func, *args, **kwargs):
         return func(*args, **kwargs)
 
-    def claim(*args):
+    def claim(*args, expected_discarded=False):
+        assert expected_discarded is (mode == 'discarded_replay')
         events.append('claim')
         return {'status': claim_status, 'fanout_key': 'key'}
 
@@ -940,7 +959,7 @@ async def test_finalizer_summary_vector_requires_winning_claim(monkeypatch, pc, 
         apps.assert_not_called()
         folders.assert_not_called()
     assert all(call.args[1] is not pc.save_structured_vector for call in submit.call_args_list)
-    if mode in {'terminal_replay', 'budget_waiting_replay'}:
+    if mode in {'terminal_replay', 'budget_waiting_replay', 'historical_replay'}:
         finalizer.extract_memories.assert_not_called()
         finalizer.trigger_external_integrations.assert_not_called()
 
@@ -995,6 +1014,97 @@ def test_successful_explicit_enrichment_clears_retired_terminal_marker_without_o
     assert store.rows[path]['client_processing'] == projection
 
 
+def test_first_week_forced_summary_clears_budget_hold_without_derived_effects(monkeypatch, pc):
+    from contextlib import nullcontext
+    from google.cloud.firestore_v1.transforms import Increment
+
+    from database import processing_backlog
+
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda uid, lane=None: True)
+    monkeypatch.setattr(pc.funded_processing, 'allowance', lambda _uid: SimpleNamespace(managed=True))
+    monkeypatch.setattr(pc.funded_processing, 'processing_usage_scope', lambda _uid: nullcontext())
+    spies = _spy_managed_effects(monkeypatch, pc)
+    spies['get_structured'].return_value = (Structured(title='Forced summary', overview='Summary body'), False)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    conversation = _existing_desktop('forced-budget-row')
+    conversation.processing_deferred = True
+
+    with pc.funded_processing.backlog_consent('paid-uid', pc.funded_processing.period_id()):
+        result = pc.process_conversation(
+            'paid-uid',
+            'en',
+            conversation,
+            trigger=pc.ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
+            first_party_only=True,
+            defer_derived_effects=True,
+        )
+
+    assert result.processing_deferred is False
+    assert payloads[-1]['processing_deferred'] is False
+    assert payloads[-1][pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is None
+    spies['extract_memories'].assert_not_called()
+    spies['extract_memories_inner'].assert_not_called()
+    assert spies['get_structured'].call_args.kwargs['summary_app_selected'] is True
+    spies['trigger_apps'].assert_not_called()
+
+    class Ref:
+        def __init__(self, client, path):
+            self.client, self.path = client, path
+
+        def collection(self, name):
+            return Collection(self.client, f'{self.path}/{name}')
+
+        def get(self, transaction=None):
+            row = self.client.rows.get(self.path)
+            return SimpleNamespace(to_dict=lambda: dict(row or {}))
+
+    class Collection:
+        def __init__(self, client, path):
+            self.client, self.path = client, path
+
+        def document(self, doc_id):
+            return Ref(self.client, f'{self.path}/{doc_id}')
+
+    class Client:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def collection(self, name):
+            return Collection(self, name)
+
+    class Transaction:
+        def __init__(self, client):
+            self.client = client
+
+        def set(self, ref, updates, merge=False):
+            row = dict(self.client.rows.get(ref.path, {})) if merge else {}
+            for key, value in updates.items():
+                row[key] = row.get(key, 0) + value.value if isinstance(value, Increment) else value
+            self.client.rows[ref.path] = row
+
+        def delete(self, ref):
+            self.client.rows.pop(ref.path, None)
+
+    item_path = f'users/paid-uid/processing_backlog_items/{conversation.id}'
+    summary_path = 'users/paid-uid/processing_backlog/current'
+    backlog_client = Client(
+        {
+            item_path: {'seconds': 60, 'units': 12},
+            summary_path: {'count': 1, 'seconds': 60, 'units': 12},
+        }
+    )
+    assert processing_backlog.stage_transition(
+        Transaction(backlog_client),
+        'paid-uid',
+        conversation.id,
+        {'processing_deferred': True},
+        payloads[-1],
+        firestore_client=backlog_client,
+    )
+    assert item_path not in backlog_client.rows
+    assert backlog_client.rows[summary_path] == {'count': 0, 'seconds': 0, 'units': 0}
+
+
 @pytest.mark.parametrize('defer', [False, True])
 def test_silent_backfill_persists_summary_and_never_schedules_derived_work(monkeypatch, pc, defer):
     monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
@@ -1019,6 +1129,36 @@ def test_silent_backfill_persists_summary_and_never_schedules_derived_work(monke
     )
     assert payloads and payloads[-1][pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is True
     assert not bundle
+    assert disposition[-1] is pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+    for key in ['extract_memories', 'extract_memories_inner', 'trigger_apps', 'assign_folder']:
+        spies[key].assert_not_called()
+    submitted.assert_not_called()
+
+
+def test_v3_backfilled_window_takes_the_live_notes_trigger_but_no_derived_effects(monkeypatch, pc):
+    """A v3 backfill window is processed like live capture (same trigger into notes) yet stays silent."""
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
+    spies = _spy_managed_effects(monkeypatch, pc)
+    spies['get_structured'].return_value = (Structured(title='Derived', overview='Synthetic complete summary'), False)
+    _stub_completed_for_normal_path(monkeypatch, pc)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    disposition = []
+    submitted = MagicMock(side_effect=AssertionError('historical work must stay silent'))
+    monkeypatch.setattr(pc, 'submit_with_context', submitted)
+    # As inside service._process: the v3 summary writer fence is held by the drain.
+    monkeypatch.setattr(pc.v3_service.fence, 'current', lambda: True)
+    window = _existing_desktop().model_copy(
+        update={'source': ConversationSource.omi, 'v3_derived': True, 'backfilled': True}
+    )
+    pc.process_conversation(
+        'uid',
+        'en',
+        window,
+        trigger=pc.ProcessingTrigger.CAPTURE_END,
+        derived_effects_disposition_observer=disposition.append,
+    )
+    assert spies['get_structured'].call_args.kwargs['trigger'] is pc.ProcessingTrigger.CAPTURE_END
+    assert payloads and payloads[-1][pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is True
     assert disposition[-1] is pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
     for key in ['extract_memories', 'extract_memories_inner', 'trigger_apps', 'assign_folder']:
         spies[key].assert_not_called()
@@ -1067,7 +1207,6 @@ async def test_silent_job_retry_and_completed_replay_never_fan_out(
     complete = MagicMock(return_value=True)
     monkeypatch.setattr(finalizer.lifecycle_service, 'complete_finalization_fanout', complete)
     for name in [
-        '_maybe_start_shadow',
         'link_duplicate_captures',
         'extract_memories',
         'record_finalized_meeting_receipt',
@@ -1078,8 +1217,6 @@ async def test_silent_job_retry_and_completed_replay_never_fan_out(
         'smart_merge_step',
         'await_meeting_evidence',
         'trigger_external_integrations',
-        '_episode_after_finalization',
-        '_episode_after_absorb',
         'resolve_frame_request_authority',
     ]:
         monkeypatch.setattr(finalizer, name, AsyncMock(side_effect=AssertionError('silent trigger escaped')))
@@ -1104,3 +1241,67 @@ def test_silent_backfill_budget_denial_cannot_persist_a_title_only_success(monke
         pc.process_conversation('uid', 'en', _existing_desktop(), trigger=pc.ProcessingTrigger.SILENT_BACKFILL)
     assert payloads == []
     spies['get_structured'].assert_not_called()
+
+
+def test_custom_stt_exhausted_budget_persists_completed_transcript_row(monkeypatch, pc):
+    """An admitted `processing` row must be stored completed, with no model work or derived effects."""
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
+    spies = _spy_managed_effects(monkeypatch, pc)
+    spies['should_defer'].return_value = False
+    monkeypatch.setattr(pc, 'should_skip_omi_paid_postprocessing', lambda *a, **kw: True)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    persisted, disposition = [], []
+    conversation = _desktop_custom_stt().model_copy(
+        update={'status': ConversationStatus.processing, 'structured': Structured()}
+    )
+    result = pc.process_conversation(
+        'uid',
+        'en',
+        conversation,
+        persistence_observer=persisted.append,
+        derived_effects_disposition_observer=disposition.append,
+    )
+    assert result.status == ConversationStatus.completed
+    assert persisted == [True]
+    assert disposition == [pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS]
+    (payload,) = payloads
+    assert payload['status'] == ConversationStatus.completed
+    assert payload['structured']['title'] == 'Hello from the desktop capture'
+    assert payload['transcript_segments'][0]['text'] == 'Hello from the desktop capture'
+    assert payload[pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is True
+    for spy in spies.values():
+        if spy is not spies['should_defer']:
+            spy.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_preview_registration_denial_precedes_result_write(monkeypatch, pc, anyio_backend):
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    finalizer = _load_finalizer()
+    conversation = _existing_desktop()
+    conversation.source = ConversationSource.omi
+    conversation.status = ConversationStatus.processing
+    conversation.structured = Structured()
+    row = {'id': conversation.id, 'status': 'processing', 'record_lane_owner': 'batch_live_v1'}
+
+    async def inline(_executor, func, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    monkeypatch.setattr(finalizer, 'run_blocking', inline)
+    monkeypatch.setattr(finalizer, '_load_admitted_conversation', AsyncMock(return_value=(None, row, conversation)))
+    monkeypatch.setattr(finalizer, 'get_cached_user_geolocation', lambda uid: None)
+    monkeypatch.setattr(finalizer, 'await_meeting_evidence', AsyncMock(return_value='not_applicable'))
+    monkeypatch.setattr(pc, '_get_structured', lambda *a, **k: (Structured(title='Preview'), False))
+    monkeypatch.setattr(pc, '_get_conversation_obj', lambda *a, **k: conversation)
+    monkeypatch.setattr(pc, 'resolve_speakers_for_processing', lambda *a, **k: False)
+    persist = MagicMock(return_value=True)
+    monkeypatch.setattr(pc.lifecycle_service, 'persist_processed_conversation', persist)
+    register = MagicMock(side_effect=BatchPrivacyBlocked('recording_privacy_changed'))
+    monkeypatch.setattr(finalizer, 'register_recording', register)
+    with pytest.raises(BatchPrivacyBlocked):
+        await finalizer.finalize_persisted_conversation(
+            'uid', conversation.id, finalization_job_id='job', dispatch_generation=1, lease_epoch=1
+        )
+    register.assert_called_once()
+    persist.assert_not_called()

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-kotlin-plugin-resolution-central-throttled",
+  "family": "ci-merge-integrity",
+  "violated_contract": "Android Gradle plugin resolution must not depend on Maven Central runner egress that returns HTTP 429 for Kotlin marker and implementation artifacts.",
+  "canonical_prevention": "Route only org.jetbrains.kotlin plugin marker and module groups through a Maven Central mirror in pluginManagement before mavenCentral(), keeping Central as fallback and pinning the filter/order in a contract test.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/test_kotlin_plugin_mirror.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/android/settings.gradle",
+    ".github/scripts/test_kotlin_plugin_mirror.py"
+  ],
+  "status": "open"
+}

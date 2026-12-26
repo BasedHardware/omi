@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Mapping, Sequence
@@ -10,19 +11,23 @@ from typing import Any, Mapping, Sequence
 from config.refactor_modes import serving_for, shadow_or_serve
 from models.boundary_evidence import BoundarySignal
 from models.conversation_enums import ContentKind
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.speaker_evidence import OWNER, SpeakerEvidence
 from utils.capture.media import media_playback_signals, screen_time
-from utils.conversations.relevance_rules import EXPLICIT_REMINDER_RE, transcript_word_count
+from utils.conversations.relevance_rules import has_explicit_keep_instruction, transcript_word_count
 from utils.conversations.relevance_media_metrics import observe
+from utils.conversations.admission import blocks_personal_extraction
+from utils.conversations.user_authority import OWNER_FLOOR_SECONDS
+from utils.conversations.user_authority import protected_from_stored_media as _protected_from_stored_media
 
 MEDIA_NOISE_MODE_ENV = 'MEDIA_NOISE_MODE'
 FLAG = MEDIA_NOISE_MODE_ENV
 # Declare derived cohort names for registry tooling, read only through refactor_modes.
 MEDIA_SERVE_PERCENT_ENV = 'MEDIA_NOISE_MODE_SERVE_PERCENT'
 MEDIA_SERVE_DIGESTS_ENV = 'MEDIA_NOISE_MODE_SERVE_UID_SHA256S'
-OWNER_FLOOR_SECONDS = 2.0
 WORD_FLOOR = 12
 BYSTANDER_MIN_SECONDS = 10 * 60
+logger = logging.getLogger(__name__)
 
 
 def value(row: Any, name: str, default: Any = None) -> Any:
@@ -121,7 +126,7 @@ def classify_content(
     words = sum(transcript_word_count(t) for t in texts)
     owner_seconds = owner_speech_seconds(evidence, segments)
     start, end = screen_time(started_at), screen_time(finished_at)
-    if protected or any(EXPLICIT_REMINDER_RE.search(t) for t in texts):
+    if protected or any(has_explicit_keep_instruction(t) for t in texts):
         return ContentDecision('conversation', 'protected', owner_seconds, words)
     if start is None or end is None or end <= start:
         return ContentDecision('conversation', 'unknown_window', owner_seconds, words)
@@ -142,11 +147,28 @@ def classify_content(
 
 
 def exclude_from_derived(uid: str, conversation: Any, *, consumer: str) -> bool:
-    """One check per consumer; both shadow and rollback preserve legacy behavior."""
+    """One check per consumer; both shadow and rollback preserve legacy behavior. Every consumer but notes also
+    asks the R-20261026-02 life-graph gate and, for memories and action items, the zero-owner guard
+    (``utils.conversations.admission``), independent of this mode."""
+    if is_pre_pairing_quarantined(conversation):
+        return True
+    gated = consumer != 'notes' and blocks_personal_extraction(conversation, consumer)
+    return _media_noise_excluded(uid, conversation, consumer=consumer) or gated
+
+
+def _media_noise_excluded(uid: str, conversation: Any, *, consumer: str) -> bool:
     if not shadow_or_serve(FLAG):
         return False
-    excluded = value(conversation, 'content_kind') in ('media', 'noise')
+    media = value(conversation, 'content_kind') in ('media', 'noise')
+    protected = media and _protected_from_stored_media(conversation)
+    excluded = media and not protected
     observe(consumer, 'disagree' if excluded else 'agree')
+    logger.info(
+        'event=media_derived_admission consumer=%s reason=%s serving=%s',
+        consumer if consumer in ('memories', 'daily_summary', 'recap', 'action_items', 'notes') else 'unknown',
+        'protected' if protected else value(conversation, 'content_kind') if excluded else 'eligible',
+        str(serving_for(FLAG, uid)).lower(),
+    )
     return excluded and serving_for(FLAG, uid)
 
 

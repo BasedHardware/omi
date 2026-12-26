@@ -92,6 +92,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a live report labels each edit by its own outcome', (tester) async {
+    final run = _runJson('mixed');
+    Map<String, dynamic> edit(String label, String outcome) => {
+          'kind': 'spelling',
+          'target_label': label,
+          'before': 'a',
+          'after': 'b',
+          'reason': 'Synthetic',
+          'evidence_count': 1,
+          'outcome': outcome,
+        };
+    run['edits'] = [edit('Applied one', 'applied'), edit('Held back', 'suggest_only')];
+    final live = DreamReport.fromJson({
+      'mode': 'on',
+      'passes_today': 1,
+      'passes_limit': 4,
+      'manual_runs_today': 0,
+      'manual_runs_limit': 3,
+      'queued_changes': 0,
+      'runs': [run],
+    });
+    await tester.pumpWidget(_app(DreamReportPage(loadReport: () async => ApiSuccess(live))));
+    await tester.pumpAndSettle();
+    expect(find.text('FIXED'), findsOneWidget);
+    expect(find.text('WOULD FIX'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('explains what Dream does and what a pass is, before and after the first pass', (tester) async {
+    for (final runs in [
+      <Map<String, dynamic>>[],
+      [_runJson('r1')]
+    ]) {
+      await tester.pumpWidget(_app(DreamReportPage(
+        key: ValueKey(runs.length),
+        loadReport: () async => ApiSuccess(_report(runs: runs)),
+      )));
+      await tester.pumpAndSettle();
+      final explainer = find.byKey(const Key('dream_report_explainer'));
+      expect(explainer, findsOneWidget);
+      expect(find.descendant(of: explainer, matching: find.textContaining('in the background')), findsOneWidget);
+      expect(find.descendant(of: explainer, matching: find.textContaining('Each run is a pass')), findsOneWidget);
+      // It sits above Run Now, so it reads first.
+      expect(tester.getTopLeft(explainer).dy, lessThan(tester.getTopLeft(find.byKey(const Key('dream_run_now'))).dy));
+      if (runs.isEmpty) {
+        expect(find.text('No passes yet'), findsOneWidget);
+        expect(find.textContaining('or whenever you tap Run Now'), findsOneWidget);
+        expect(find.textContaining('about once an hour'), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   group('wire parsing', () {
     test('keeps well-formed runs and drops a run without an id or timestamp', () {
       final report = _report(runs: [

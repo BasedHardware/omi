@@ -49,7 +49,7 @@ def protocol_value(value):
 
 
 @pytest.fixture
-def query_protocol(monkeypatch):
+def query_protocol():
     """Real SDK + loopback gRPC, isolated from all actual customer databases."""
     documents, requests = {}, []
 
@@ -105,9 +105,11 @@ def query_protocol(monkeypatch):
     )
     port = server.add_insecure_port('127.0.0.1:0')
     assert port
-    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', f'127.0.0.1:{port}')
     server.start()
     client = firestore.Client(project='demo-processing-backlog-review', credentials=AnonymousCredentials())
+    # Not FIRESTORE_EMULATOR_HOST: a background refresh could build the shared client from it, and that
+    # client would outlive this server and stall later tests in the process for 300 s per read.
+    client._emulator_host = f'127.0.0.1:{port}'
     try:
         yield client, documents, requests
     finally:
@@ -298,6 +300,65 @@ async def test_worker_merges_multiple_equal_timestamp_pages_without_drops_or_dou
     assert isinstance(harness.job['cursor_audio']['at'], datetime if audio_timestamp else float)
     assert isinstance(harness.job['cursor_text']['at'], float)
     assert harness.scheduled == []  # Repeated durable sweeps drive the pages.
+
+
+async def test_worker_observes_the_oldest_held_audio_it_examined(monkeypatch, job_harness):
+    """The scheduler's paid-only age comes from the rows the worker already read."""
+
+    def page(uid, kind, cursor):
+        if kind == 'audio':
+            return [
+                ('audio', snapshot('newest', listed_at=900, state='held', seconds=10)),
+                ('audio', snapshot('oldest', listed_at=100, state='held', seconds=10)),
+            ]
+        return [('text', snapshot('text', started_at=1, state='processing', units=1))]
+
+    monkeypatch.setattr(worker, '_page', page)
+    seen = []
+    await worker.run('synthetic', observe=lambda at, waiting: seen.append(at))
+    # Text rows carry a started_at, not a hold clock, so they never set the paid age.
+    assert seen == [100.0]
+
+
+@pytest.mark.parametrize('naive', [False, True])
+async def test_paid_age_reads_firestore_timestamp_holds_without_deferring_the_turn(monkeypatch, job_harness, naive):
+    """Legacy manifests store listed_at as a timestamp; Firestore sorts those ahead of numbers."""
+    legacy = datetime(2026, 11, 1, tzinfo=None if naive else timezone.utc)
+
+    def page(uid, kind, cursor):
+        if kind == 'audio':
+            return [
+                ('audio', snapshot('legacy', listed_at=legacy, state='held', seconds=10)),
+                (
+                    'audio',
+                    snapshot(
+                        'numeric',
+                        listed_at=legacy.replace(tzinfo=timezone.utc).timestamp() + 60,
+                        state='held',
+                        seconds=10,
+                    ),
+                ),
+            ]
+        return []
+
+    monkeypatch.setattr(worker, '_page', page)
+    seen = []
+    await worker.run('synthetic', observe=lambda at, waiting: seen.append(at))
+    assert seen == [legacy.replace(tzinfo=timezone.utc).timestamp()]
+
+
+async def test_a_failing_paid_age_observer_never_costs_the_owner_their_turn(monkeypatch, job_harness):
+    def page(uid, kind, cursor):
+        if kind == 'audio':
+            return [('audio', snapshot('held', listed_at=100, state='held', seconds=10))]
+        return []
+
+    def observe(_age, _waiting):
+        raise RuntimeError('synthetic gauge failure')
+
+    monkeypatch.setattr(worker, '_page', page)
+    await worker.run('synthetic', observe=observe)
+    assert [item['id'] for item in job_harness.processed] == ['held']
 
 
 async def test_flags_off_worker_does_not_read_or_schedule(monkeypatch):
@@ -816,6 +877,143 @@ async def test_worker_selects_original_encrypted_audio_lane(monkeypatch, origin,
     assert await worker._selected('owner', {'kind': 'audio', 'id': 'held'}) is selected
 
 
+def test_cursor_problem_accepts_only_shapes_start_after_can_seed():
+    usable = [
+        None,
+        {'at': 1, 'id': 'hold'},
+        {'at': 1000.5, 'id': 'hold'},
+        {'at': DatetimeWithNanoseconds(2026, 10, 1, nanosecond=123456000, tzinfo=timezone.utc), 'id': 'hold'},
+        {'at': datetime(2026, 10, 1, tzinfo=timezone.utc), 'id': 'hold'},
+    ]
+    for cursor in usable:
+        assert worker._cursor_problem(cursor) is None, cursor
+    # A null at orders below every number (the queue looks drained forever), a
+    # bool at hides all dated rows, NaN/inf never match, and an empty id makes
+    # the SDK build a document name with a trailing slash that the server
+    # rejects with InvalidArgument on every visit.
+    rejected = {
+        'empty map': ({}, 'at_type'),
+        'empty list': ([], 'not_a_map'),
+        'empty string': ('', 'not_a_map'),
+        'zero': (0, 'not_a_map'),
+        'null at': ({'at': None, 'id': 'hold'}, 'at_type'),
+        'bool at': ({'at': True, 'id': 'hold'}, 'at_type'),
+        'nan at': ({'at': float('nan'), 'id': 'hold'}, 'at_type'),
+        'inf at': ({'at': float('inf'), 'id': 'hold'}, 'at_type'),
+        'string at': ({'at': '1000', 'id': 'hold'}, 'at_type'),
+        'missing at': ({'id': 'hold'}, 'at_type'),
+        'map at': ({'at': {'seconds': 1000}, 'id': 'hold'}, 'at_type'),
+        'empty id': ({'at': 1, 'id': ''}, 'id_shape'),
+        'missing id': ({'at': 1}, 'id_shape'),
+        'slash id': ({'at': 1, 'id': 'users/x/stt_cap_holds/hold'}, 'id_shape'),
+        'numeric id': ({'at': 1, 'id': 5}, 'id_shape'),
+        'not a map': ([1, 'hold'], 'not_a_map'),
+    }
+    for label, (cursor, reason) in rejected.items():
+        assert worker._cursor_problem(cursor) == reason, label
+
+
+@pytest.mark.parametrize(
+    'poisoned,reason',
+    [
+        ({}, 'at_type'),
+        ([], 'not_a_map'),
+        ('', 'not_a_map'),
+        (0, 'not_a_map'),
+        ({'at': None, 'id': ''}, 'at_type'),
+        ({'at': 1, 'id': ''}, 'id_shape'),
+        ('legacy-cursor', 'not_a_map'),
+    ],
+)
+def test_poisoned_stored_cursor_rewinds_instead_of_rebuilding_a_rejected_query(
+    monkeypatch, query_protocol, caplog, poisoned, reason
+):
+    client, documents, requests = query_protocol
+    collection = client.collection('users').document('synthetic').collection('audio')
+    monkeypatch.setattr(worker.cap_hold, 'holds', lambda uid: collection)
+    for index in range(worker.PAGE + 2):
+        documents[collection.document(f'hold-{index:02d}')._document_path] = {
+            'listed_at': 1000 - index,
+            'state': 'held',
+        }
+
+    rows = worker._page('synthetic', 'audio', dict(poisoned) if isinstance(poisoned, dict) else poisoned)
+    assert [snap.id for _, snap in rows] == [f'hold-{index:02d}' for index in range(worker.PAGE)]
+    assert f'outcome=cursor_invalid uid=synthetic kind=audio reason={reason}' in caplog.text
+    # The repaired page is the cursorless shape: nothing reaches RunQuery that
+    # the server would reject again on the next visit.
+    assert not requests[-1].structured_query.start_at.values
+
+
+def test_absent_cursor_does_not_emit_cursor_invalid(monkeypatch, query_protocol, caplog):
+    client, documents, requests = query_protocol
+    collection = client.collection('users').document('synthetic').collection('audio')
+    monkeypatch.setattr(worker.cap_hold, 'holds', lambda uid: collection)
+    documents[collection.document('first-hold')._document_path] = {'listed_at': 1000, 'state': 'held'}
+
+    rows = worker._page('synthetic', 'audio', None)
+
+    assert [snap.id for _, snap in rows] == ['first-hold']
+    assert 'outcome=cursor_invalid' not in caplog.text
+    assert not requests[-1].structured_query.start_at.values
+
+
+async def test_owner_with_poisoned_cursors_still_drains_and_self_heals(
+    monkeypatch, query_protocol, job_harness, caplog
+):
+    client, documents, requests = query_protocol
+    harness = job_harness
+    harness.job['remaining'] = 10000
+    harness.job['cursor_audio'] = {'at': None, 'id': ''}
+    harness.job['cursor_text'] = 'legacy-cursor'
+    collections = {
+        kind: client.collection('users').document('synthetic').collection(kind) for kind in ('audio', 'text')
+    }
+    monkeypatch.setattr(worker.cap_hold, 'holds', lambda uid: collections['audio'])
+    monkeypatch.setattr(worker.store, 'items', lambda uid: collections['text'])
+    monkeypatch.setattr(worker, '_page', harness.real_page)
+    # Candidate order is (listed_at/started_at desc, id desc): newest capture
+    # first, and for equal timestamps the text sibling outranks the audio one.
+    expected = []
+    for index in range(3):
+        for kind in ('text', 'audio'):
+            identity = f'capture-{index:02d}-{kind}'
+            field = 'listed_at' if kind == 'audio' else 'started_at'
+            documents[collections[kind].document(identity)._document_path] = {
+                field: 1000 - index,
+                'state': 'held',
+                'created_at': 50,
+                'queued_at': 50,
+                'units': 1,
+                'seconds': 1,
+            }
+            expected.append((kind, identity))
+    for _ in range(10):
+        await worker.run('synthetic', continuation=True)
+        if harness.job['state'] == 'waiting_choice':
+            break
+    else:
+        pytest.fail('Poisoned cursors stalled the owner instead of draining')
+    assert [(item['kind'], item['id']) for item in harness.processed] == expected
+    assert harness.job['reserved'] == {} and harness.job['remaining'] == pytest.approx(
+        10000 - sum(item['units'] for item in harness.processed)
+    )
+    # The rewound run leaves valid cursors behind: later pages stop rewinding.
+    assert worker._cursor_problem(harness.job['cursor_audio']) is None
+    assert worker._cursor_problem(harness.job['cursor_text']) is None
+    assert 'outcome=cursor_invalid uid=synthetic kind=audio reason=at_type' in caplog.text
+    assert 'outcome=cursor_invalid uid=synthetic kind=text reason=not_a_map' in caplog.text
+
+
+async def test_deferral_logs_traceback_and_owner_so_the_next_one_is_typable(monkeypatch, job_harness, caplog):
+    harness = job_harness
+    monkeypatch.setattr(worker, '_page', Mock(side_effect=RuntimeError('Synthetic query rejection')))
+    await worker.run('synthetic')
+    assert 'outcome=deferred uid=synthetic exception_type=RuntimeError' in caplog.text
+    assert any(record.exc_info and record.exc_info[0] is RuntimeError for record in caplog.records)
+    assert harness.job['state'] == 'waiting_choice'
+
+
 async def test_post_cutoff_excluded_lane_does_not_stall_chosen_work(job_harness, monkeypatch):
     job = job_harness.job
     row = snapshot('later-sync', listed_at=200, created_at=200, state='held', seconds=30)
@@ -838,3 +1036,16 @@ async def test_unreadable_provenance_stays_paused_without_spend(monkeypatch, fai
     if failure == 'lookup':
         ref.document.return_value.get.side_effect = OSError('synthetic manifest read failure')
     assert not await worker._selected('owner', {'kind': 'audio', 'id': 'held'})
+
+
+def test_foreign_backlog_row_defers_without_claiming_item(monkeypatch):
+    monkeypatch.setattr(
+        worker.conversations_db,
+        'get_conversation',
+        lambda *_: {'processing_deferred': True, 'finalization_engine': 'go', 'finalization_owner_epoch': 1},
+    )
+    claim = Mock()
+    monkeypatch.setattr(worker.store, 'claim_item', claim)
+
+    assert worker._process_text('u', 'c') is worker.AttemptOutcome.DEFERRED
+    claim.assert_not_called()

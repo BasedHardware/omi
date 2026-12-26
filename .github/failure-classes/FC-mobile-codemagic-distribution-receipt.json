@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-mobile-codemagic-distribution-receipt",
+  "family": "vendor-platform-behavior",
+  "violated_contract": "A scheduled internal build must compare main with the actual checkout of the latest verified distribution for its platform. Codemagic can report a newer clone, finish the store task separately or bundle the Play receipt.",
+  "canonical_prevention": "Replay provider-shaped builds with successful and failed store tasks, bundled receipts and differing clone and checkout revisions through the dispatcher. Keep ambiguous evidence pending.",
+  "canonical_prevention_artifact": [
+    ".github/scripts/test_dispatch_mobile_internal_builds.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/scripts/mobile_distribution.py",
+    ".github/scripts/dispatch_mobile_internal_builds.py"
+  ],
+  "status": "open"
+}

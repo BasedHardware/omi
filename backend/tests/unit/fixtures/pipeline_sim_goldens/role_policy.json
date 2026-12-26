@@ -8,7 +8,11 @@
    "duration_seconds": 552.98,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-1",
     "duration_seconds": 552.98,
     "failure": "worker_failed",
@@ -66,9 +70,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -76,7 +79,15 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -103,10 +114,11 @@
    },
    "final_result": {
     "conversation_id": "conv-1",
+    "fresh_capture": true,
     "late_capture": true,
     "log_sequence": 3,
     "owner_id": "owner-1",
-    "previous_segment_id": "seg-2",
+    "previous_segment_id": "seg-3",
     "privacy_generation": 0,
     "projection": {
      "speech_seconds": 552.98,
@@ -121,9 +133,6 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<5s leased",
-    "<5s retry",
-    "<30s ready",
     "<30s leased",
     "<30s retry",
     "<30s ready",
@@ -132,6 +141,9 @@
     "<1m ready",
     "<1m leased",
     "<1m retry",
+    "<5m ready",
+    "<5m leased",
+    "<5m retry",
     "<5m ready",
     "<5m leased",
     "<5m quarantined recovery:held",
@@ -164,7 +176,11 @@
    "duration_seconds": 447.66,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-2",
     "duration_seconds": 447.66,
     "failure": "worker_failed",
@@ -212,9 +228,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -222,7 +237,15 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -249,10 +272,11 @@
    },
    "final_result": {
     "conversation_id": "conv-2",
-    "late_capture": true,
-    "log_sequence": 2,
+    "fresh_capture": true,
+    "late_capture": false,
+    "log_sequence": 1,
     "owner_id": "owner-1",
-    "previous_segment_id": "seg-3",
+    "previous_segment_id": null,
     "privacy_generation": 0,
     "projection": {
      "speech_seconds": 447.66,
@@ -267,9 +291,6 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<5s leased",
-    "<5s retry",
-    "<30s ready",
     "<30s leased",
     "<30s retry",
     "<30s ready",
@@ -278,6 +299,9 @@
     "<1m ready",
     "<1m leased",
     "<1m retry",
+    "<5m ready",
+    "<5m leased",
+    "<5m retry",
     "<5m ready",
     "<5m leased",
     "<5m quarantined recovery:held",
@@ -310,7 +334,11 @@
    "duration_seconds": 525.29,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-3",
     "duration_seconds": 525.29,
     "failure": "worker_failed",
@@ -358,9 +386,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -368,7 +395,15 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -395,10 +430,11 @@
    },
    "final_result": {
     "conversation_id": "conv-3",
+    "fresh_capture": true,
     "late_capture": false,
-    "log_sequence": 1,
+    "log_sequence": 2,
     "owner_id": "owner-1",
-    "previous_segment_id": null,
+    "previous_segment_id": "seg-2",
     "privacy_generation": 0,
     "projection": {
      "speech_seconds": 525.29,
@@ -413,9 +449,6 @@
    },
    "job_transitions": [
     "<1s ready",
-    "<5s leased",
-    "<5s retry",
-    "<30s ready",
     "<30s leased",
     "<30s retry",
     "<30s ready",
@@ -424,6 +457,9 @@
     "<1m ready",
     "<1m leased",
     "<1m retry",
+    "<5m ready",
+    "<5m leased",
+    "<5m retry",
     "<5m ready",
     "<5m leased",
     "<5m quarantined recovery:held",
@@ -456,7 +492,11 @@
    "duration_seconds": 176.93,
    "final_job": {
     "attempt": 5,
+    "capture_clock_reset": false,
     "client_status": "completed",
+    "compute_decision": {
+     "outcome": "unattempted"
+    },
     "conversation_id": "conv-4",
     "duration_seconds": 176.93,
     "failure": "worker_failed",
@@ -514,9 +554,8 @@
      "scheduler": {
       "head_priority": false,
       "max_attempts": 5,
-      "policy_id": "642c900d2fef05b74fa23660fabc64c793aeaa6bba93a053e75f71b00e9b0b56",
+      "policy_id": "ed0380fdab7dcc091391109fb5c9d24b72ce38c367256e103874dde2e65754a7",
       "schema_version": 1,
-      "shared_live": false,
       "source_role": "scheduler"
      }
     },
@@ -524,7 +563,15 @@
     "priority": 1,
     "privacy_generation": 0,
     "protocol_version": 1,
+    "quarantine_diagnostic": {
+     "artifact_kind": "unknown",
+     "exception_class": "unknown",
+     "provider_error": "unknown",
+     "stage": "unknown",
+     "worker_reason": "unknown"
+    },
     "quarantine_reason": "worker_failed",
+    "record_origin": false,
     "recovery": {
      "epoch": 1,
      "privacy_generation": 0,
@@ -551,6 +598,7 @@
    },
    "final_result": {
     "conversation_id": "conv-4",
+    "fresh_capture": true,
     "late_capture": true,
     "log_sequence": 4,
     "owner_id": "owner-1",

@@ -82,7 +82,7 @@ def test_translation_caller_returns_result_after_failed_cache_fill(monkeypatch, 
     store = RedisTranslationStore(lambda: client)
     cache = TranslationCache(store, NoopTranslationMetrics())
     profile = TranslationProfile(
-        providers=(TranslationProvider.google,),
+        providers=(TranslationProvider.luna,),
         nllb_url='',
         nllb_timeout_seconds=1,
         cache_ttl_seconds=60,
@@ -90,7 +90,7 @@ def test_translation_caller_returns_result_after_failed_cache_fill(monkeypatch, 
     )
     providers = Mock()
     providers.translate.return_value = ProviderBatch(
-        provider=TranslationProvider.google,
+        provider=TranslationProvider.luna,
         translations=(ProviderTranslation('Hello my friend.', 'es'),),
     )
     engine = TranslationEngine(cache, providers, lambda: profile)
@@ -116,6 +116,19 @@ def test_cache_success_preserves_payload_and_ttl(monkeypatch, recorded):
     assert redis_db.get_speech_profile_duration('uid') == 12.5
     assert client.ttl('users:uid:speech_profile_duration') == -1
     assert recorded == []
+
+
+def test_delete_speech_profile_duration_erases_only_requested_owner(monkeypatch):
+    client = fakeredis.FakeRedis()
+    monkeypatch.setattr(redis_db, 'r', client)
+    redis_db.set_speech_profile_duration('uid', 12.5)
+    redis_db.set_speech_profile_duration('other', 8.0)
+
+    redis_db.delete_speech_profile_duration('uid')
+    redis_db.delete_speech_profile_duration('uid')
+
+    assert client.get('users:uid:speech_profile_duration') is None
+    assert redis_db.get_speech_profile_duration('other') == 8.0
 
 
 def test_unrelated_response_errors_still_raise(monkeypatch):

@@ -108,8 +108,10 @@ def test_lost_artifact_reply_reconciles_without_paid_retry_even_flag_off(setup, 
     assert recovery.recover('bad', binding.owner_id) == 'result_held'
     assert row(client)['recovery_state'] == 'running'
     assert recovery.recover('bad', binding.owner_id) == 'held'
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/reconciled'
-    artifacts.load_result.return_value = terminal_empty_payload(5, [{'start': 1, 'end': 2}])
+    artifacts.recover_result.return_value = (
+        'gs://synthetic/reconciled',
+        terminal_empty_payload(5, [{'start': 1, 'end': 2}]),
+    )
     monkeypatch.delenv('BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED')
     assert recovery.recover('bad', binding.owner_id) == 'reconciled'
     assert row(client)['result']['outcome'] == 'no_recoverable_speech'
@@ -286,7 +288,10 @@ def test_operator_fences_reject_without_provider(setup, monkeypatch, legacy_depe
     alternate.assert_not_called()
 
 
-def test_terminal_empty_releases_real_sibling_transcript_and_client_completion(setup, monkeypatch, legacy_dependencies):
+@pytest.mark.parametrize('measured, verdict', [(None, None), (1.999, None), (2.0, True)])
+def test_terminal_empty_releases_real_sibling_transcript_and_client_completion(
+    setup, monkeypatch, legacy_dependencies, measured, verdict
+):
     client, store, binding, artifacts, _, _, _ = terminal_setup(setup, monkeypatch, legacy_dependencies)
     historical(client)
     module = load_operator()
@@ -303,6 +308,7 @@ def test_terminal_empty_releases_real_sibling_transcript_and_client_completion(s
         None,
         server_flags=SERVING_ENV,
     )
+    row(client)['measured_held_vad_speech_seconds'] = measured
     monkeypatch.setattr('database.batch_pipeline_store.first_pending', lambda *args, **kwargs: deepcopy(row(client)))
     entry = OrderedMerge(store).commit_next(binding.owner_id, 101)
     assert entry['recovery_version'] == 1 and entry['result']['outcome'] == 'no_recoverable_speech'
@@ -313,11 +319,14 @@ def test_terminal_empty_releases_real_sibling_transcript_and_client_completion(s
     monkeypatch.setattr(hourly_usage_updates, 'prepare_hourly_usage_updates', lambda *args, **kwargs: {})
     monkeypatch.setattr(fair_use, 'record_speech_ms', Mock())
     monkeypatch.setattr('utils.batch_pipeline.retention.expire_completed_segment', lambda *args: True)
+    monkeypatch.setenv('BATCH_VENDOR_MIN_SPEECH_SECONDS', '3')
     publish = Mock()
     payload = terminal_empty_payload(5, [{'start': 1, 'end': 2}])
     projector = Projector(store, lambda *args: payload, publish=publish, clock=lambda: 102)
     result = projector.project('bad')
     assert result['no_recoverable_speech_segments'] == 1 and result['outcome'] == 'success'
+    assert result.get('speech_detected_no_text') is verdict
+    assert row(client, sid='good')['client_result'].get('speech_detected_no_text') is verdict
     assert row(client, 'results', 'good')['projection_state'] == 'completed'
     assert row(client, sid='good')['client_status'] == row(client)['client_status'] == 'completed'
     assert result['failed_segments'] == 0
@@ -398,8 +407,10 @@ def test_operator_storage_loss_reconciles_and_counts_terminal_once(setup, monkey
             server_flags=SERVING_ENV,
         )
     assert row(client)['terminal_disposition']['state'] == 'prepared'
-    artifacts.find_recovery_result.return_value = 'gs://synthetic/reconciled'
-    artifacts.load_result.return_value = terminal_empty_payload(5, [{'start': 1, 'end': 2}])
+    artifacts.recover_result.return_value = (
+        'gs://synthetic/reconciled',
+        terminal_empty_payload(5, [{'start': 1, 'end': 2}]),
+    )
     for _ in range(2):
         assert module.apply_one(
             store,

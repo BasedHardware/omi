@@ -85,7 +85,9 @@ jobs:
           set -euo pipefail
           STAGE=dev
           if [[ "$ENVIRONMENT" == prod ]]; then STAGE=prod; else DRY_RUN=true; fi
+          CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
           helm upgrade --install "$STAGE-omi-incluster-guards" backend/charts/incluster-guards \
+            --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
             --namespace "$STAGE-omi-backend" \
             -f "backend/charts/incluster-guards/${STAGE}_omi_incluster_guards_values.yaml" \
             --set "dryRun=$DRY_RUN" --set "enabled=$ENABLED" \

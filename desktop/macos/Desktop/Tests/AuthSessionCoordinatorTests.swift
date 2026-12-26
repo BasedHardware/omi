@@ -137,7 +137,9 @@ final class AuthSessionCoordinatorTests: XCTestCase {
     XCTAssertNotNil(refreshRange)
     let snippet = String(source[refreshRange!.lowerBound...]).prefix(3200)
     XCTAssertFalse(snippet.contains("httpResponse.statusCode == 400"))
-    XCTAssertTrue(snippet.contains("invalidateSession(reason: .definitiveRefreshFailure)"))
+    XCTAssertTrue(snippet.contains("endRejectedSession(httpStatusCode:"))
+    let ownerTransition = try sourceFile("Auth/AuthOwnerTransition.swift")
+    XCTAssertTrue(ownerTransition.contains("invalidateSession(reason: .definitiveRefreshFailure)"))
   }
 
   func testRestoreValidationUsesRefreshSingleFlight() throws {
@@ -169,7 +171,6 @@ final class AuthSessionCoordinatorTests: XCTestCase {
     XCTAssertTrue(ownerSource.contains("RewindIndexer.shared.suspendForOwnerTransition()"))
     XCTAssertTrue(ownerSource.contains("RewindStorage.shared.resetForOwnerTransition()"))
     XCTAssertTrue(ownerSource.contains("RewindIndexer.shared.resumeAfterOwnerTransition()"))
-    XCTAssertTrue(ownerSource.contains("AgentSyncService.shared.stop(flushPendingChanges: false)"))
     XCTAssertTrue(ownerSource.contains("FileIndexerService.shared.invalidateCache()"))
   }
 

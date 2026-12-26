@@ -5,6 +5,7 @@ result write latency as sleeps; GPU stages are sleeps on the calling thread.
 Run this file directly to print realistic-latency wall times per flight.
 """
 
+from dataclasses import replace
 import random
 import sys
 import threading
@@ -127,11 +128,14 @@ def timed_flight(io_concurrency, *, scale=1.0, items=None):
 
 
 def test_overlap_cuts_flight_wall_time_and_keeps_results_identical():
-    serial, serial_results, serial_model = timed_flight(1, scale=0.25)
-    overlapped, results, model = timed_flight(3, scale=0.25)
+    cohort = [replace(item, language_receipt_enabled=True) for item in flight()]
+    serial, serial_results, serial_model = timed_flight(1, scale=0.25, items=cohort)
+    overlapped, results, model = timed_flight(3, scale=0.25, items=cohort)
     assert results == serial_results
     assert [r.segment_id for r in results] == [f's{i}' for i in range(7)]
     assert all(isinstance(r, WorkResult) and r.outcome == 'success' for r in results)
+    assert all(r.language_receipt['route'] == 'parakeet' for r in results)
+    assert all(r.language_receipt['letters'] == 5 for r in results)
     assert model.saved == serial_model.saved
     # Serial model floor: sum(fetch)+sum(persist)+GPU. Overlap hides most IO.
     io_hidden = serial - overlapped
@@ -252,7 +256,7 @@ def test_fatal_diarization_error_waits_for_inflight_writes():
 
 @pytest.mark.parametrize(
     'raw,expected',
-    [(None, 3), ('1', 1), ('4', 4), ('8', 8), ('0', 3), ('9', 3), ('x', 3), ('-2', 3)],
+    [(None, 5), ('1', 1), ('4', 4), ('8', 8), ('0', 5), ('9', 5), ('x', 5), ('-2', 5)],
 )
 def test_io_concurrency_knob(monkeypatch, raw, expected):
     if raw is None:
@@ -261,6 +265,40 @@ def test_io_concurrency_knob(monkeypatch, raw, expected):
         monkeypatch.setenv('BATCH_PIPELINE_WORKER_IO_CONCURRENCY', raw)
     assert worker_io_concurrency() == expected
     assert Model().worker(None).io_concurrency == expected
+
+
+def test_ready_other_owner_reaches_vad_before_blocked_fetch_but_sibling_waits():
+    model = Model(scale=0)
+    items = flight(count=3, seconds=2)
+    items[1] = replace(items[1], owner_id=items[0].owner_id)
+    other_vad = threading.Event()
+    order = []
+
+    def decode(item):
+        if item is items[0]:
+            assert other_vad.wait(3), 'ready owner blocked behind unrelated fetch'
+        samples = Samples(item.duration_seconds)
+        samples.segment_id = item.segment_id
+        return samples
+
+    def vad(samples):
+        order.append(samples.segment_id)
+        if samples.segment_id == 's2':
+            other_vad.set()
+        return [(0, 2)]
+
+    worker = model.worker(3, decode=decode, vad=vad)
+    prepared = worker.prepare_first(items)
+    try:
+        # Both later units are ready. Only s2 is an owner head.
+        for handle in prepared.handles[1:]:
+            handle.future.result(timeout=2)
+        results = worker.process_batch_deferred(items, prepared=prepared).settle()
+    finally:
+        prepared.close()
+    assert order == ['s2', 's0', 's1']
+    assert [r.segment_id for r in results] == ['s0', 's1', 's2']
+    assert worker._decode_budget.seconds == 0
 
 
 def _report():
