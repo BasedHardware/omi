@@ -1,10 +1,13 @@
 """POST /v1/conversations/from-segments stores the transcript and leaves the notes to the finalization job."""
 
+import asyncio
+from types import SimpleNamespace
 import copy
 import threading
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
+import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
@@ -353,3 +356,241 @@ def test_inline_notes_run_outside_the_shared_postprocess_pool(store, client, byo
 
     assert client.post(PATH, json=_body()).status_code == 200
     assert [name.startswith('from-segments') for name in threads] == [True]
+
+
+def _parked(store, client, **fields):
+    """An upload whose row now waits for its first open, with no worker left to finish it."""
+    client.post(PATH, json=_body())
+    [(conversation_id, row)] = store.rows.items()
+    row.pop("finalization_job_id", None)
+    row.update(deferred=True, updated_at=datetime.now(timezone.utc), **fields)
+    return conversation_id
+
+
+@pytest.mark.parametrize('status', [ConversationStatus.processing, ConversationStatus.in_progress])
+def test_an_upload_parked_until_its_first_open_is_answered_as_saved(store, client, status, claims):
+    conversation_id = _parked(store, client, status=status)
+
+    response = client.post(PATH, json=_body())
+
+    assert response.status_code == 200
+    assert response.json()['id'] == conversation_id
+    assert store.jobs == [conversation_id]
+    assert not store.rows[conversation_id]['deferred']
+    assert store.rows[conversation_id]['status'] == ConversationStatus.completed
+    developer.process_conversation.assert_not_called()
+
+
+def test_a_parked_upload_that_brings_more_words_is_not_answered_as_saved(store, client):
+    _parked(store, client)
+    longer = [
+        {'text': 'hello world', 'start': 0.0, 'end': 1.5},
+        {'text': 'and one more thing', 'start': 2.0, 'end': 3.0},
+    ]
+
+    assert client.post(PATH, json=_body(transcript_segments=longer)).status_code == 503
+
+
+@pytest.mark.parametrize('identity', ['row', 'session'])
+def test_a_parked_upload_someone_deleted_stays_deleted(store, client, identity):
+    conversation_id = _parked(store, client)
+    store.tombstones.add(conversation_id if identity == 'row' else 'session-1')
+
+    assert client.post(PATH, json=_body()).json()['status'] == 'deleted'
+
+
+class _Provider:
+    """Counts the calls a person's key would be charged for."""
+
+    def __init__(self, error):
+        self.error = error
+        self.calls = 0
+
+    def __call__(self, _uid, _language, conversation, **_kwargs):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+
+@pytest.fixture
+def claims(store, monkeypatch):
+    def claim(_uid, conversation_id, expected, target, extra_updates=None, **_kwargs):
+        row = store.rows[conversation_id]
+        if 'expected_updated_at' in _kwargs and row.get('updated_at') != _kwargs['expected_updated_at']:
+            return False
+        if not conversations_db._conversation_claim_matches(row, expected, _kwargs.get('expected_fields')):
+            return False
+        row['status'] = target
+        for path, value in (extra_updates or {}).items():
+            field, _, key = path.partition('.')
+            if key:
+                row[field][key] = value
+            else:
+                row[field] = value
+        return True
+
+    monkeypatch.setattr(conversations_db, 'claim_conversation_status', claim)
+
+
+def _provider_down():
+    request = httpx.Request('POST', 'https://provider.invalid')
+    return httpx.HTTPStatusError('down', request=request, response=httpx.Response(503, request=request))
+
+
+@pytest.mark.parametrize(
+    ('error', 'charged_calls'),
+    [
+        (lambda: httpx.ReadTimeout('slow'), 1),
+        (_provider_down, developer.lifecycle_service.OWN_KEY_AUTOMATIC_NOTES_TRIES),
+    ],
+    ids=['timeout', 'provider-down'],
+)
+def test_a_client_that_repeats_for_ever_stops_charging_the_persons_own_key(
+    store, client, byok, claims, error, charged_calls
+):
+    provider = developer.process_conversation.side_effect = _Provider(error())
+
+    answers = [client.post(PATH, json=_body()).status_code for _ in range(charged_calls + 3)]
+
+    assert provider.calls == charged_calls
+    assert answers == [503] * charged_calls + [200] * 3
+    [row] = store.rows.values()
+    assert row['status'] == ConversationStatus.completed
+    assert not row.get('deferred')
+    assert row['transcript_segments'][0]['text'] == 'hello world'
+
+
+def test_a_failure_that_passes_still_gets_its_notes_on_the_persons_own_key(store, client, byok, claims):
+    provider = developer.process_conversation.side_effect = _Provider(_provider_down())
+    assert client.post(PATH, json=_body()).status_code == 503
+
+    provider.error = None
+
+    assert client.post(PATH, json=_body()).status_code == 200
+    assert provider.calls == 2
+    assert len(store.persisted) == 1
+
+
+def test_a_timeout_on_omis_own_provider_keeps_the_row_retryable(store, client, claims, monkeypatch):
+    monkeypatch.setenv('LISTEN_FINALIZATION_DISPATCH_MODE', 'inline')
+    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 5.0)
+    provider = developer.process_conversation.side_effect = _Provider(httpx.ReadTimeout('slow'))
+
+    assert [client.post(PATH, json=_body()).status_code for _ in range(3)] == [503] * 3
+    assert provider.calls == 3
+
+
+def test_own_key_upload_cancels_the_notes_call_before_http_timeout(store, client, byok, claims, monkeypatch):
+    from utils.llm import conversation_processing as notes
+    from utils.llm.conversation_prompt_context import ConversationPromptPrefix
+
+    monkeypatch.setenv('OMI_SHAPED_AGENT_MODE', 'on')
+    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 1.0)
+    cancelled = threading.Event()
+    calls = []
+
+    from utils.llm import clients, shaped_notes_transport
+
+    store.byok_keys = {'anthropic': 'synthetic'}
+    monkeypatch.setattr(clients, 'should_route_features_through_gateway', lambda: True)
+    monkeypatch.setattr(clients, '_anthropic_chat_cache', {})
+
+    async def pending(request):
+        assert request.headers['x-api-key'] == 'synthetic'
+        calls.append(1)
+        try:
+            await asyncio.sleep(35)
+        finally:
+            cancelled.set()
+
+    def transport():
+        return httpx.AsyncClient(transport=httpx.MockTransport(pending))
+
+    monkeypatch.setattr(shaped_notes_transport, 'httpx', SimpleNamespace(AsyncClient=transport))
+    monkeypatch.setattr(notes, 'agentic_notes_payload', MagicMock(side_effect=AssertionError('extra attempt')))
+    monkeypatch.setattr(
+        notes, 'invoke_notes_model_with_route_fallback', MagicMock(side_effect=AssertionError('reroute'))
+    )
+    prefix = ConversationPromptPrefix(
+        conversation_id='c', context='unused', shaped_context=' '.join(['word'] * 6000), has_usable_content=True
+    )
+
+    def process(*args, **kwargs):
+        return notes.get_conversation_notes(
+            prefix,
+            started_at=datetime.now(timezone.utc),
+            language_code='en',
+            output_language_code='en',
+            tz='UTC',
+            task_intelligence_capture=False,
+        )
+
+    developer.process_conversation.side_effect = process
+    assert client.post(PATH, json=_body()).status_code == 503
+    assert cancelled.is_set()
+    assert client.post(PATH, json=_body()).status_code == 200
+    assert calls == [1]
+    assert not store.jobs and not store.persisted
+
+
+def test_late_timeout_does_not_settle_a_newer_admission(store, client, byok, claims):
+    def late(*args, **kwargs):
+        [row] = store.rows.values()
+        row['processing_admitted_at'] = datetime.now(timezone.utc)
+        raise httpx.ReadTimeout('slow')
+
+    developer.process_conversation.side_effect = late
+    assert client.post(PATH, json=_body()).status_code == 503
+    [row] = store.rows.values()
+    assert row['status'] == ConversationStatus.processing
+    assert 'own_key_notes_failures' not in row['external_data']
+
+
+@pytest.mark.parametrize('change', ['locked', 'words', 'newer', 'job', 'other-session'])
+def test_deferred_replay_refuses_unverified_or_changed_rows(store, client, claims, monkeypatch, change):
+    row = store.rows[_parked(store, client)]
+    if change == 'locked':
+        row['is_locked'] = True
+    elif change == 'words':
+        row['transcript_segments'][0]['text'] = 'different hello world'
+    elif change == 'job':
+        row['finalization_job_id'] = 'active'
+        monkeypatch.setattr(developer.lifecycle_service.jobs_db, 'get_finalization_job', lambda _: {'status': 'leased'})
+    elif change == 'other-session':
+        row['external_data']['from_segments_client_session_id'] = 'other'
+    else:
+        original = conversations_db.claim_conversation_status
+
+        def raced(*args, **kwargs):
+            row['updated_at'] = datetime.now(timezone.utc)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(conversations_db, 'claim_conversation_status', raced)
+    assert client.post(PATH, json=_body()).status_code == 503
+    assert row['deferred']
+    developer.process_conversation.assert_not_called()
+
+
+def test_rejected_own_key_stops_on_the_next_upload(store, client, byok, claims):
+    provider = developer.process_conversation.side_effect = _Provider(
+        developer.HTTPException(status_code=429, detail={'code': 'byok_quota'})
+    )
+    assert [client.post(PATH, json=_body()).status_code for _ in range(3)] == [429, 200, 200]
+    assert provider.calls == 1
+    assert not store.jobs
+
+
+def test_completed_fenced_job_cannot_keep_a_deferred_upload_retrying(store, client, claims, monkeypatch):
+    conversation_id = _parked(store, client, finalization_job_id='done', finalization_status='leased')
+    job = {'status': 'completed', 'uid': 'uid1', 'conversation_id': conversation_id, 'finalization_outcome': 'fenced'}
+    monkeypatch.setattr(developer.lifecycle_service.jobs_db, 'get_finalization_job', lambda _: job)
+    assert client.post(PATH, json=_body()).status_code == 200
+    assert client.post(PATH, json=_body()).status_code == 200
+    assert store.rows[conversation_id]['finalization_status'] == 'completed'
+    assert not store.rows[conversation_id]['deferred']
+    changed = _body()
+    changed['transcript_segments'][0]['text'] += ' more'
+    assert client.post(PATH, json=changed).status_code == 503
+    developer.process_conversation.assert_not_called()

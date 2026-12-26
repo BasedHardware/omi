@@ -544,3 +544,32 @@ def test_flag_off_with_masked_writes_uses_existing_row_update(store, monkeypatch
     store.rows[PATH]['status'] = 'in_progress'
     assert persist({'status': 'processing', 'title': 'masked'})
     assert store.rows[PATH]['title'] == 'masked' and store.rows[PATH]['status'] == 'processing'
+
+
+@pytest.mark.parametrize('existing_title', ['', 'Keep this title'])
+def test_timed_out_upload_keeps_text_and_a_title_in_one_write(store, existing_title):
+    from utils.byok import set_byok_keys
+
+    segments = [{'text': 'Synthetic recording about a garden.'}]
+    store.rows[PATH].update(
+        processing_admitted_at=NOW,
+        transcript_segments=segments,
+        structured={'title': existing_title, 'overview': ''},
+        external_data={'from_segments_client_session_id': 'local'},
+    )
+    set_byok_keys({'anthropic': 'synthetic'})
+    try:
+        assert lifecycle.settle_own_key_upload_failure(
+            'synthetic', 'capture', TimeoutError(), admitted_at=NOW, prior_failures=0
+        )
+    finally:
+        set_byok_keys({})
+    assert len(store.transactions[-1].updates) == 1
+    saved = store.rows[PATH]
+    assert saved['status'] == 'completed'
+    assert saved['transcript_segments'] == segments
+    assert saved['structured']['title']
+    if existing_title:
+        assert saved['structured']['title'] == existing_title
+    assert saved['external_data']['from_segments_transcript_only']
+    assert saved['external_data']['from_segments_client_session_id'] == 'local'

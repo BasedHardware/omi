@@ -78,6 +78,8 @@ from utils.llm.notes_output_contract import finish_notes_contract
 from utils.other.request_deadline import (
     RequestDeadlineExceeded,
     capped_deadline_seconds,
+    await_within_request_deadline,
+    own_key_upload_active,
     request_deadline_absolute,
     request_deadline_exceeded,
 )
@@ -464,6 +466,12 @@ Do not infer attendance, absence, or a no-show from either listing.
     )
 
 
+def _notes_call_limits() -> dict[str, Any]:
+    if own_key_upload_active():
+        return {'request_timeout': capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS), 'max_retries': 0}
+    return {'request_timeout': CONVERSATION_STRUCTURE_TIMEOUT_SECONDS}
+
+
 def _bounded_notes_mount(mount: Mount) -> Mount:
     """Re-derive the notes budget from the one absolute request deadline.
 
@@ -667,17 +675,13 @@ def _shaped_conversation_notes_steps(
     # response_format and prompt_cache_breakpoint. The shaped notes mount never
     # carries a cache breakpoint; parser-based extraction needs no provider
     # cache hint to work on any lane.
-    model = (
-        v3_models.notes_client()
-        if v3_models.active()
-        else get_llm('conv_structure', request_timeout=CONVERSATION_STRUCTURE_TIMEOUT_SECONDS)
-    )
+    model = v3_models.notes_client() if v3_models.active() else get_llm('conv_structure', **_notes_call_limits())
     # Long or meeting-like conversations get the agentic writer; it returns None
     # (one-shot below, unchanged) when ineligible, disabled, or on any failure.
     agent_payload = None
     managed_one_shot = notes_operation_active() and not v3_models.active()
     # A pinned job keeps its one-shot lane even if the agent is re-enabled.
-    if not v3_models.active() and not managed_one_shot and not held_summary:
+    if not v3_models.active() and not managed_one_shot and not held_summary and not own_key_upload_active():
         agent_inputs = dict(
             uid=uid, prefix=prefix, model=model, capture_evidence=context, words=words, frames=frames, kwargs=kwargs
         )
@@ -730,7 +734,7 @@ def _shaped_conversation_notes_steps(
                     # A provider that excludes every endpoint of this route by
                     # account data policy reroutes once instead of failing the
                     # notes step (SCA-5512); every other failure is unchanged.
-                    if held_summary:
+                    if held_summary or own_key_upload_active():
                         response = await call_model.ainvoke(messages)
                     else:
                         response = await invoke_notes_model_with_route_fallback(call_model, messages)
@@ -742,6 +746,8 @@ def _shaped_conversation_notes_steps(
             return await run_loop(_bounded_notes_mount(mount), evidence, model_turn)
 
     async def invoke_with_admission():
+        if own_key_upload_active():
+            return await await_within_request_deadline(lambda: v3_models.within_notes_admission(invoke))
         return await v3_models.within_notes_admission(invoke)
 
     result = yield AsyncStep(
@@ -753,7 +759,7 @@ def _shaped_conversation_notes_steps(
     output_schema = _notes_output_schema(uid)
     validated_output = output_schema.model_validate(result.value)
     # A pinned job and a charged held attempt each own exactly one provider call.
-    if not managed_one_shot and not held_summary:
+    if not managed_one_shot and not held_summary and not own_key_upload_active():
         validated_output = yield from repaired_notes_steps(
             validated_output,
             language=legacy_packet['response_language'],

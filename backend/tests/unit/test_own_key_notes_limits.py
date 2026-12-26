@@ -1,0 +1,63 @@
+"""Only an inline upload should switch to one bounded attempt."""
+
+from utils.other.request_deadline import own_key_upload_budget
+
+import httpx
+import pytest
+
+from utils.byok import has_own_llm_key, set_byok_keys
+from utils.conversations import lifecycle as lifecycle_service
+from utils.llm import conversation_processing as notes
+from utils.llm.gateway_error_contract import is_own_key_timeout
+
+
+@pytest.fixture(autouse=True)
+def no_keys_left_behind():
+    set_byok_keys({})
+    yield
+    set_byok_keys({})
+
+
+@pytest.mark.parametrize('provider', ['anthropic', 'openai', 'gemini', 'openrouter'])
+def test_an_own_key_gets_one_attempt_that_ends_inside_the_notes_budget(provider):
+    set_byok_keys({provider: 'synthetic'})
+
+    assert has_own_llm_key()
+    assert notes._notes_call_limits() == {'request_timeout': notes.CONVERSATION_STRUCTURE_TIMEOUT_SECONDS}
+    with own_key_upload_budget(20):
+        limits = notes._notes_call_limits()
+        assert limits['max_retries'] == 0
+        assert 0 < limits['request_timeout'] <= 19
+    assert notes._notes_call_limits() == {'request_timeout': notes.CONVERSATION_STRUCTURE_TIMEOUT_SECONDS}
+
+
+@pytest.mark.parametrize('keys', [{}, {'deepgram': 'synthetic'}], ids=['no-key', 'speech-key-only'])
+def test_calls_on_omis_provider_keep_their_limits(keys):
+    set_byok_keys(keys)
+
+    assert notes._notes_call_limits() == {'request_timeout': notes.CONVERSATION_STRUCTURE_TIMEOUT_SECONDS}
+
+
+@pytest.mark.parametrize(
+    ('keys', 'error', 'expected'),
+    [
+        ({'anthropic': 'synthetic'}, httpx.ReadTimeout('slow'), True),
+        ({'anthropic': 'synthetic'}, RuntimeError('other'), False),
+        ({'anthropic': 'synthetic'}, None, False),
+        ({'deepgram': 'synthetic'}, httpx.ReadTimeout('slow'), False),
+        ({}, httpx.ReadTimeout('slow'), False),
+    ],
+    ids=['own-key-timeout', 'own-key-other-failure', 'no-error', 'speech-key-only', 'no-key'],
+)
+def test_only_a_timed_out_call_on_the_persons_key_stops_the_first_open_retry(monkeypatch, keys, error, expected):
+    set_byok_keys(keys)
+    sent = {}
+    monkeypatch.setattr(
+        lifecycle_service.jobs_db,
+        'recover_deferred_processing_failure',
+        lambda *_args, **kwargs: sent.update(kwargs) or True,
+    )
+
+    assert is_own_key_timeout(error) is expected
+    assert lifecycle_service.recover_deferred_processing_failure('uid', 'conversation', error=error)
+    assert sent.get('rearm', True) is not expected

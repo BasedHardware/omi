@@ -171,6 +171,15 @@ def _title_update(
     return {'structured': fields} if fields != structured else {}
 
 
+def title_transcript_only_upload(uid: str, row: Mapping[str, Any], ref: Any, updates: dict) -> dict:
+    """Keep the lifecycle decision and supply a model-free title for a saved upload."""
+    with transaction_body():
+        texts, _ = transcript_texts(uid, row)
+    return fit_document_limit(
+        row, ref, updates, _title_update(uid, row, texts, None), terminal_path='lifecycle_terminal'
+    )
+
+
 def kept_row_terminal_update(
     uid: str,
     conversation: Mapping[str, Any],
@@ -474,8 +483,9 @@ def recover_deferred_processing_failure_txn(
     conversation_ref: Any,
     expected_admitted_at: datetime | None = None,
     expected_idle_open_at: datetime | None = None,
+    rearm: bool = True,
 ) -> bool:
-    """Atomically publish a retryable terminal after deferred enrichment fails."""
+    """Atomically publish a terminal after deferred enrichment fails; ``rearm`` lets the next open retry it."""
     snapshot = conversation_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
         return False
@@ -500,7 +510,7 @@ def recover_deferred_processing_failure_txn(
         and marker.get('opened_at') == expected_idle_open_at
     ):
         return False
-    terminal = {**data, 'status': 'completed', 'deferred': True}
+    terminal = {**data, 'status': 'completed', 'deferred': rearm}
     stamp_terminal_decision(terminal, path='deferred_retry')
     uid = uid_from_conversation_path(str(getattr(conversation_ref, 'path', '') or '')) or ''
     updates = terminal_settled.stamp(

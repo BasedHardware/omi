@@ -3600,6 +3600,7 @@ def recover_deferred_processing_failure(
     *,
     expected_admitted_at: datetime | None = None,
     expected_idle_open_at: datetime | None = None,
+    rearm: bool = True,
     firestore_client: Any = None,
 ) -> bool:
     """Atomically re-arm deferred enrichment without exposing a stuck processing row."""
@@ -3607,7 +3608,11 @@ def recover_deferred_processing_failure(
     transaction = client.transaction()
     transactional = firestore.transactional(recover_deferred_processing_failure_txn)
     completed = transactional(
-        transaction, _conversation_ref(client, uid, conversation_id), expected_admitted_at, expected_idle_open_at
+        transaction,
+        _conversation_ref(client, uid, conversation_id),
+        expected_admitted_at,
+        expected_idle_open_at,
+        rearm=rearm,
     )
     if completed:
         stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)

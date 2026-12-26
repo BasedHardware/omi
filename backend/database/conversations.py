@@ -5003,6 +5003,8 @@ def claim_conversation_status(
     extra_updates: Optional[Dict[str, Any]] = None,
     *,
     expected_fields: Optional[Dict[str, Any]] = None,
+    expected_updated_at: datetime | None = None,
+    prepare_terminal: Callable[[str, dict, Any, dict], dict] | None = None,
     allow_discarded: bool = False,
 ) -> bool:
     """CAS the status and optional privacy/job-generation guards.
@@ -5018,6 +5020,8 @@ def claim_conversation_status(
         snapshot = conversation_ref.get(transaction=transaction)
         if not snapshot.exists:
             raise NotFound(f'Conversation {conversation_id} not found')
+        if expected_updated_at is not None and firestore_revision_datetime(snapshot.update_time) != expected_updated_at:
+            return False
         current = snapshot.to_dict() or {}
         if not _conversation_claim_matches(
             current, expected_status.value, expected_fields, allow_discarded=allow_discarded
@@ -5059,6 +5063,10 @@ def claim_conversation_status(
             # Preserve the existing relevance metric outside the pure core.
             result = {**current, 'status': claimed_status.value, **(bound_updates or {})}
             stamp_terminal_decision(result, path='lifecycle_terminal')
+            if prepare_terminal is not None:
+                updates = prepare_terminal(uid, current, conversation_ref, updates | end_repair)
+                if updates.get('status') != 'completed':
+                    return False
         transaction.update(conversation_ref, updates | end_repair)
         return True
 

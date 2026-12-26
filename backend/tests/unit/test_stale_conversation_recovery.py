@@ -9,7 +9,7 @@ import pytest
 
 from database import stale_conversation_recovery as recovery
 from routers.listen import conversations as live
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from utils.observability.stale_recovery import STALE_RECOVERY_OUTCOME_TOTAL, record_stale_recovery_outcome
 
 NOW = datetime(2026, 10, 22, 4, tzinfo=timezone.utc)
@@ -161,3 +161,57 @@ def test_explicitly_restored_account_can_claim_recovery(status):
     marker = db.collection('account_deletions').document('u')
     marker.create({'wipe_status': status})
     assert recovery._claim_page_txn(db.transaction(), ref, 0, None, NOW, deletion_ref=marker)
+
+
+@pytest.mark.parametrize(
+    ('external_data', 'recovered'),
+    [
+        ({'from_segments_client_session_id': 's', 'from_segments_claimed_at': NOW - timedelta(hours=1)}, False),
+        ({'from_segments_client_session_id': 's', 'from_segments_claimed_at': NOW - timedelta(days=2)}, True),
+        ({'conversation_role': 'ambient'}, True),
+        (None, True),
+    ],
+    ids=['upload-still-sent', 'upload-given-up', 'live-recording', 'no-metadata'],
+)
+def test_live_recovery_leaves_uploads_to_the_client_that_still_sends_them(monkeypatch, external_data, recovered):
+    row = {'status': 'in_progress', 'finished_at': NOW - timedelta(days=3), **flat(external_data)}
+
+    class Query:
+        fields = ()
+
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, _count):
+            return self
+
+        def select(self, fields):
+            self.fields = fields
+            return self
+
+        def stream(self):
+            stored = StrictFirestoreSnapshot(nested({key: row[key] for key in self.fields if key in row}))
+            stored.id = 'c'
+            return [stored]
+
+    monkeypatch.setattr(recovery, 'STALE_RECOVERY_PAGE_QUERY', SimpleNamespace(build=lambda *_args, **_kwargs: Query()))
+    monkeypatch.setattr(recovery.firestore, 'transactional', lambda fn: fn)
+
+    page = recovery.get_stale_recovery_page('u', cutoff=NOW, now=NOW, firestore_client=StrictFirestore())
+
+    assert page == ([{'id': 'c'}] if recovered else [])
+
+
+def flat(external_data):
+    return {f'external_data.{key}': value for key, value in (external_data or {}).items()}
+
+
+def nested(fields):
+    row = {}
+    for path, value in fields.items():
+        head, _, key = path.partition('.')
+        if key:
+            row.setdefault(head, {})[key] = value
+        else:
+            row[head] = value
+    return row

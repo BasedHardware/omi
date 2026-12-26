@@ -101,6 +101,8 @@ from utils.other.endpoints import with_rate_limit, get_current_user_uid
 from utils.other.from_segments_503 import FromSegments503Route
 from utils.other.raise_site import serialized_detail_bytes
 from utils.llm.gateway_error_contract import (
+    is_byok_account_state_http_exception,
+    is_own_key_timeout,
     is_retryable_processing_http_exception,
     retryable_processing_response,
     retryable_provider_failure_http_exception,
@@ -129,7 +131,8 @@ from utils.mcp_server.handlers.conversations import conversation_cards_page_core
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.helpers import conversation_participants
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
-from utils.byok import has_byok_keys
+from utils.byok import has_byok_keys, has_own_llm_key
+from utils.other.request_deadline import own_key_upload_active, own_key_upload_budget, require_request_budget
 from utils.cloud_tasks import is_listen_finalization_dispatch_configured, is_listen_finalization_dispatch_enabled
 from utils.conversations.process_conversation import process_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -1915,6 +1918,23 @@ def _is_stale_from_segments_claim(conversation: dict, client_session_id: str, no
     return now - claimed_at > FROM_SEGMENTS_CLAIM_STALE_AFTER
 
 
+def _check_saved_upload(row: dict, request: CreateConversationFromTranscriptRequest) -> None:
+    """A 200 allows released clients to replace their transcript with this row."""
+
+    def words(segments) -> list[str]:
+        texts = (segment.get('text') if isinstance(segment, dict) else segment.text for segment in segments)
+        return ' '.join(text or '' for text in texts).split()
+
+    sent = words(request.transcript_segments)
+    if (
+        not sent
+        or (row.get('external_data') or {}).get('from_segments_client_session_id') != request.client_session_id
+        or any(row.get(field) for field in ('deleted', 'is_locked', 'discarded', 'sync_merged_into', 'recording'))
+        or words(row.get('transcript_segments') or [])[: len(sent)] != sent
+    ):
+        raise retryable_processing_response('from_segments_processing_in_flight')
+
+
 def _conversation_response_from_data(conversation: dict) -> ConversationResponse:
     status = conversation.get('status') or 'completed'
     if hasattr(status, 'value'):
@@ -2281,6 +2301,19 @@ def _ingest_conversation_from_segments(
         )
         if existing_conversation:
             metadata = existing_conversation.get('external_data') or {}
+            if resumable and existing_conversation.get('deferred'):
+                _check_saved_upload(existing_conversation, request)
+                if existing_conversation.get('status') not in (
+                    'in_progress',
+                    'processing',
+                    'completed',
+                ) or not lifecycle_service.finish_deferred_upload(uid, conversation_id, existing_conversation):
+                    raise retryable_processing_response('from_segments_processing_in_flight')
+                return _conversation_response_from_data(
+                    {**existing_conversation, 'status': 'completed', 'deferred': False}
+                )
+            if resumable and (metadata.get('own_key_notes_failures') or has_own_llm_key()):
+                _check_saved_upload(existing_conversation, request)
             # A durable job owns its row however old the claim is; only an abandoned
             # in-request claim is taken over.
             if not existing_conversation.get('finalization_job_id') and _is_stale_from_segments_claim(
@@ -2428,6 +2461,13 @@ def _ingest_conversation_from_segments(
 def _replay_from_segments(
     uid: str, existing_conversation: dict, request: CreateConversationFromTranscriptRequest
 ) -> ConversationResponse:
+    metadata = existing_conversation.get('external_data') or {}
+    if metadata.get('own_key_notes_failures') or metadata.get('from_segments_transcript_only'):
+        _check_saved_upload(existing_conversation, request)
+        if existing_conversation.get('status') != ConversationStatus.completed or existing_conversation.get('deferred'):
+            raise retryable_processing_response('from_segments_processing_in_flight')
+        if metadata.get('from_segments_transcript_only'):
+            return _conversation_response_from_data(existing_conversation)
     existing_conversation = _bind_late_client_projection(uid, existing_conversation, request)
     if existing_conversation.get('status') == ConversationStatus.processing:
         # Clients can acknowledge uploads by HTTP status alone. Keep them retrying
@@ -2452,11 +2492,35 @@ def _process_from_segments_inline(
     language_code, resumable_processing = upload.language_code, upload.resumable
     if create_conversation_obj is None:
         raise retryable_processing_response('from_segments_processing_in_flight')
+    require_request_budget()
+    admitted_at = datetime.now(timezone.utc)
+    prior_failures = 0
     if conversation_id:
+        if own_key_upload_active():
+            prior_failures = int((create_conversation_obj.external_data or {}).get('own_key_notes_failures') or 0)
+            if create_payload is not None:
+                create_payload['processing_admitted_at'] = admitted_at
         if create_payload is None:
-            claim_updates = {'external_data.from_segments_claimed_at': datetime.now(timezone.utc)}
+            claim_updates = {'external_data.from_segments_claimed_at': admitted_at}
+            if own_key_upload_active():
+                claim_updates['processing_admitted_at'] = admitted_at
             if stale_claim is None:
-                admitted = lifecycle_service.admit_processing(uid, conversation_id, extra_updates=claim_updates)
+                if own_key_upload_active():
+                    admitted = lifecycle_service.transition(
+                        uid,
+                        conversation_id,
+                        ConversationStatus.processing,
+                        expected=ConversationStatus.in_progress,
+                        expected_fields={
+                            'external_data': create_conversation_obj.external_data,
+                            'is_locked': False,
+                            'deleted': False,
+                            'deferred': False,
+                        },
+                        extra_updates=claim_updates,
+                    )
+                else:
+                    admitted = lifecycle_service.admit_processing(uid, conversation_id, extra_updates=claim_updates)
             else:
                 admitted = lifecycle_service.reclaim_stale_processing(
                     uid, conversation_id, expected_fields=stale_claim, extra_updates=claim_updates
@@ -2497,7 +2561,9 @@ def _process_from_segments_inline(
             with lifecycle_service.processing_admission_guard(
                 uid, conversation_id, rollback_on_failure=False, log_errors=not resumable_processing
             ):
+                require_request_budget()
                 conversation = process_conversation(uid, language_code, create_conversation_obj, **process_kwargs)
+                require_request_budget()
         else:
             conversation = process_conversation(uid, language_code, create_conversation_obj, **process_kwargs)
     except Exception as error:
@@ -2508,9 +2574,21 @@ def _process_from_segments_inline(
         elif resumable_processing and not isinstance(error, HTTPException):
             provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
         if conversation_id:
-            if provider_error is not None or (resumable_processing and is_retryable_processing_http_exception(error)):
+            if (
+                provider_error is not None
+                or (resumable_processing and is_retryable_processing_http_exception(error))
+                or (
+                    own_key_upload_active()
+                    and (is_byok_account_state_http_exception(error) or is_own_key_timeout(error))
+                )
+            ):
                 try:
-                    lifecycle_service.rollback_processing_admission(uid, conversation_id)
+                    if own_key_upload_active() and not isinstance(error, ConversationMarkersUnavailable):
+                        lifecycle_service.settle_own_key_upload_failure(
+                            uid, conversation_id, error, admitted_at=admitted_at, prior_failures=prior_failures
+                        )
+                    else:
+                        lifecycle_service.rollback_processing_admission(uid, conversation_id)
                 except Exception:
                     logger.warning('from_segments_claim_rollback_failed')
             else:
@@ -2701,13 +2779,14 @@ async def create_conversation_from_segments_user(
             partial(_hand_off_from_segments, uid, upload, client_kind=client_kind, app_build=app_build),
         )
     elif upload.conversation is not None:
-        worker = start_background_task(
-            run_blocking(
-                from_segments_executor,
-                partial(_process_from_segments_inline, uid, upload, client_kind=client_kind, app_build=app_build),
-            ),
-            name='from_segments_processing',
-        )
+        process = partial(_process_from_segments_inline, uid, upload, client_kind=client_kind, app_build=app_build)
+        if has_own_llm_key():
+            with own_key_upload_budget(wait_seconds):
+                try:
+                    return await asyncio.wait_for(run_blocking(from_segments_executor, process), timeout=wait_seconds)
+                except asyncio.TimeoutError as error:
+                    raise retryable_processing_response('from_segments_processing_in_flight') from error
+        worker = start_background_task(run_blocking(from_segments_executor, process), name='from_segments_processing')
         done, _ = await asyncio.wait({worker}, timeout=wait_seconds)
         if not done:
             raise retryable_processing_response('from_segments_processing_in_flight')

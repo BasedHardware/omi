@@ -558,9 +558,19 @@ Uploads carrying BYOK keys, deployments without Cloud Tasks and the developer AP
 run the notes in the API process, because a job cannot hold request keys and the
 developer API answers with the finished conversation.
 
+A repeat can settle a deferred upload when no worker remains and the stored words
+cover the submission in order. The write checks the observed revision and disables
+first-open notes. Reconnect recovery skips uploads claimed in the last day.
+
+Inline uploads on a personal model key share a single deadline with the HTTP wait.
+A repeatable upload allows 19 seconds of work and reserves one second for settlement.
+A timeout, a typed key refusal or five transient failures end automatic notes attempts.
+The next matching upload gets the saved transcript. The user can request notes with Reprocess.
+
 A delete during processing wins: the job finds the row gone, or the recording's
-session id tombstoned, and writes nothing. See the
-[change note](changes/2026-12-22-from-segments-durable-handoff.md).
+session id tombstoned, and writes nothing. See the change notes for
+[the handoff](changes/2026-12-22-from-segments-durable-handoff.md) and
+[repeated uploads](changes/2026-12-26-repeated-uploads-end.md).
 
 ### Historical sync queue retirement
 

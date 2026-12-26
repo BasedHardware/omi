@@ -558,6 +558,11 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Writes only {'calendar_event': None} (conversations.py:1838). 'status' is in the response.",
     ),
+    'backend/routers/developer.py::_ingest_conversation_from_segments': _writer(
+        BUMP,
+        'Completes a deferred segment upload through finish_deferred_upload and the status CAS. The status dict is the response.',
+        'backend/database/conversations.py::claim_conversation_status',
+    ),
     'backend/routers/developer.py::delete_conversation_endpoint': _writer(
         BUMP,
         'Deletes the row through delete_conversation_and_frame_evidence (developer.py:2739 -> database/conversations.py:3689). There is no in_progress fence. record_deletion (:2730) writes only the tombstone.',

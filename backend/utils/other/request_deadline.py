@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import time
+from contextlib import contextmanager
 from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
 from typing import Any, Callable, Coroutine, TypeVar
 
@@ -160,3 +161,22 @@ def call_within_request_deadline(fn: Callable[..., T], *args: object, **kwargs: 
             raise
         future.cancel()
         raise RequestDeadlineExceeded('request budget spent while the call was in flight') from error
+
+
+_own_key_upload = contextvars.ContextVar('own_key_upload', default=False)
+
+
+def own_key_upload_active() -> bool:
+    return _own_key_upload.get()
+
+
+@contextmanager
+def own_key_upload_budget(wait_seconds: float):
+    """Reserve time for settling the upload before the HTTP waiter gives up."""
+    marker = _own_key_upload.set(True)
+    deadline = set_request_deadline(wait_seconds - min(1.0, wait_seconds / 10))
+    try:
+        yield
+    finally:
+        reset_request_deadline(deadline)
+        _own_key_upload.reset(marker)
