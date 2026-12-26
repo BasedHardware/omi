@@ -889,6 +889,7 @@ def prepare_conversation_for_read(
             if current_portability_read() is not None:
                 raise
             data['transcript_segments'] = []
+    data.pop('action_item_refresh', None)  # Internal task identities and deletion fingerprints.
     data.pop('live_transcript_replay_receipt', None)
     _reveal_user_corrections_for_read(data, uid)
     if is_completed_rule_discard(data):

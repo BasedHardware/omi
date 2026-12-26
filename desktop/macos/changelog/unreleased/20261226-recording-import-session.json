@@ -1,0 +1,3 @@
+{
+  "change": "Improved recording recovery when switching to on-device transcription and cleared import progress on sign-out"
+}

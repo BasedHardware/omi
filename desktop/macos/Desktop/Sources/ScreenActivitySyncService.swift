@@ -247,12 +247,15 @@ actor ScreenActivitySyncService {
   /// captured after the meeting ended stay pending and may later ship one more winner for that
   /// bucket; that bounded extra document is the price of notes that see the end of the call.
   /// Legacy (cursor) sync is left alone. Best effort: every failure leaves the periodic path to it.
-  func flushMeetingWindow(_ interval: DateInterval, deadline: Date) async {
-    let losslessEnabled = await MainActor.run { ScreenActivityLosslessSyncFeature.isEnabled }
-    guard losslessEnabled else { return }
-    // Owner-bound (auth-session invariant): bind before touching this owner's database, recheck
-    // after every read, and send every batch under that owner's session only.
-    guard let authorization = MeetingEvidenceAuthorization.captureCurrentOwner(),
+  func flushMeetingWindow(
+    _ interval: DateInterval, deadline: Date,
+    isEnabled: @MainActor @Sendable () -> Bool = { ScreenActivityLosslessSyncFeature.isEnabled }
+  ) async {
+    guard await isEnabled() else { return }
+    // Owner-bound (auth-session invariant): work for the recovery's own account, never for whoever
+    // is signed in by now; recheck after every read, and send every batch under that session only.
+    guard RecordingOwnerScope.authorization != nil,
+      let authorization = MeetingEvidenceAuthorization.captureCurrentOwner(),
       let dbPool = await getDBPool()
     else { return }
     await Self.flushMeetingWindow(
