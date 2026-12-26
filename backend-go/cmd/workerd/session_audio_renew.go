@@ -207,11 +207,10 @@ func (r *audioRenewal) renew(ctx context.Context, p sessionstore.WaitingPiece) (
 	defer cancel()
 	var due, copied bool
 	capture := []sessionprivacy.Capture{{Target: p.Conversation, ChunkKey: string(p.Key)}}
-	err := r.queue.Tenant(ctx, p.UID, func(scope *queue.Scope) error {
-		a := scope.Admitting()
-		return r.admit(ctx, p.UID, func() ([]sessionprivacy.Capture, error) { return capture, nil }, session.CaptureGap.Seconds(), func() error {
-			var err error
-			due, err = r.store.RenewWaiting(ctx, a, p.Key, r.clock.Now(), func(old session.ObjectRef) (fresh session.ObjectRef, err error) {
+	prepare := func() ([]sessionprivacy.Capture, error) { return capture, nil }
+	err := r.admit(ctx, p.UID, prepare, session.CaptureGap.Seconds(), func() error {
+		return r.queue.Tenant(ctx, p.UID, func(scope *queue.Scope) (err error) {
+			due, err = r.store.RenewWaiting(ctx, scope.Admitting(), p.Key, r.clock.Now(), func(a queue.Admitting, old session.ObjectRef) (fresh session.ObjectRef, err error) {
 				fresh, copied, err = r.objects.Renew(ctx, a, p.Key, old)
 				return fresh, err
 			})

@@ -99,7 +99,7 @@ func (s *Store) AudioWaits(ctx context.Context, now time.Time) (w AudioWaits, er
 // A crash between the copy and the record leaves a row that names the copy before. The object says which one it
 // replaced, so readers still find it and the next pass records it.
 func (s *Store) RenewWaiting(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, now time.Time,
-	renew func(session.ObjectRef) (session.ObjectRef, error),
+	renew func(queue.Admitting, session.ObjectRef) (session.ObjectRef, error),
 ) (bool, error) {
 	if err := a.Err(); err != nil {
 		return false, err
@@ -116,22 +116,23 @@ func (s *Store) RenewWaiting(ctx context.Context, a queue.Admitting, key session
 	if err != nil {
 		return false, err
 	}
-	fresh, err := renew(old)
+	fresh, err := renew(a, old)
 	if err != nil {
 		return false, err
 	}
 	ctx, cancel := pg.Cleanup(ctx, 5*time.Second) // The bucket has changed already.
 	defer cancel()
+	uid := a.Tenant()
 	return true, pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		// The session before its piece, like every other writer.
 		if _, err := tx.Exec(ctx, `UPDATE sessions SET audio_renewed_on=today,
 				audio_renewed=1+CASE WHEN audio_renewed_on=today THEN COALESCE(audio_renewed,0) ELSE 0 END
 			FROM (SELECT ($3::timestamptz AT TIME ZONE 'UTC')::date AS today) d WHERE uid=$1 AND session_id=$2`,
-			a.Tenant(), id, now); err != nil {
+			uid, id, now); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE session_chunks SET object_generation=$4
-			WHERE uid=$1 AND chunk_key=$2 AND object_generation=$3`, a.Tenant(), key, old.Generation, fresh.Generation)
+			WHERE uid=$1 AND chunk_key=$2 AND object_generation=$3`, uid, key, old.Generation, fresh.Generation)
 		return err
 	})
 }
