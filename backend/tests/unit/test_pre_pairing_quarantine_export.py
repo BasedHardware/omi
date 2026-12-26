@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import zipfile
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -240,9 +242,9 @@ def test_export_restricts_source_intervals(export_env, monkeypatch, path, case):
     read = dict(
         app=data_export.iter_user_data_export,
         stream=data_export.iter_user_data_export_streaming,
-        dsar=dsar_export._export_chunks,
+        dsar=lambda uid: dsar_export._export_chunks(uid, audio=data_export.ExportAudio()),
     )[path]
-    if case == 'timeout' and path != 'stream':
+    if case == 'timeout' and path == 'app':
         with pytest.raises(data_export.ExportReadUnavailable):
             ''.join(read('owner-synth'))
         return
@@ -251,6 +253,9 @@ def test_export_restricts_source_intervals(export_env, monkeypatch, path, case):
     assert result['conversations'][0]['transcript_segments'] == ordinary['transcript_segments']
     assert result.get('export_complete', True) == (case in ('clean', 'partial', 'full'))
     if case == 'timeout':
+        if path == 'dsar':
+            assert 'export_error' not in result and 'export_issues' not in result
+            return
         assert result['export_error'] == 'temporary_read_failure'
         assert result['retry_after_seconds'] == 5
         assert 'erased' not in body and len(result['conversations']) == 1
@@ -284,20 +289,111 @@ def test_export_explains_unverified_conversations_once_without_naming_them(expor
     read = dict(
         app=data_export.iter_user_data_export,
         stream=data_export.iter_user_data_export_streaming,
-        dsar=dsar_export._export_chunks,
+        dsar=lambda uid: dsar_export._export_chunks(uid, audio=data_export.ExportAudio()),
     )[path]
     body = ''.join(read('owner-synth'))
     result = json.loads(body)
     assert result['export_complete'] is False
     assert 'export_error' not in result
     assert [entry['id'] for entry in result['conversations']] == ['live']
+    assert all(entry['id'] not in body for entry in bad)
+    if path == 'dsar':
+        assert not {'export_issues', 'export_omissions'} & result.keys()
+        return
     assert result['export_issues'] == {
         'A source recording could not be found.': 2,
         'A recording link was invalid.': 1,
         'The link between the conversation and its recording could not be verified.': 1,
     }
     assert sum(result['export_omissions'].values()) == 1
-    assert all(entry['id'] not in body for entry in bad)
+
+
+@pytest.mark.parametrize('cause', ['locked', 'unreadable', 'timeout'])
+def test_private_archive_format_and_incomplete_gate_are_unchanged(export_env, monkeypatch, tmp_path, cause):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('card', started_at=start, quarantined=False)
+    source = dict(row, id='source', recording=True, is_locked=True)
+    if cause == 'timeout':
+
+        def timeout(*args):
+            raise DeadlineExceeded('private-path')
+
+        monkeypatch.setattr(conversation_tombstones, 'is_deleted', timeout)
+        row.update(recording=True, claims=[{'conversation_id': 'active'}])
+    else:
+        row['v3_recording_ids'] = ['source' if cause == 'locked' else 'missing']
+    export_env(start, {'source': source}, [row])
+    monkeypatch.setattr(dsar_export, '_account_metadata', lambda *_: {})
+    from tests.unit.test_support_dsar_export import _data_plane_clients
+
+    path = tmp_path / 'private.zip'
+    result = dsar_export._build_zip(
+        'owner-synth', str(path), include_audio=False, client=None, firestore_client=_data_plane_clients()['data_plane']
+    )
+    assert result['_audio_scope'].complete is False
+    with zipfile.ZipFile(path) as archive:
+        body = json.loads(archive.read('export.json'))
+        assert body['export_complete'] is False
+        assert not body['conversations']
+        for field in ('export_omissions', 'export_issues', 'export_error', 'retry_after_seconds'):
+            assert field not in body and field not in result['sections']
+            assert field.encode() not in archive.read('README.txt')
+    with pytest.raises(dsar_export.DsarExportError, match='incomplete'):
+        dsar_export._spool_export('owner-synth', io.BytesIO(), streaming=True)
+
+
+@pytest.mark.parametrize('streaming', [True, False])
+def test_invisible_retained_tombstones_do_not_change_the_export(export_env, streaming):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('visible', started_at=start, quarantined=False)
+    hidden = [
+        dict(row, id='retained', deleted=True),
+        dict(row, id='suppressed', suppressed=True),
+        dict(row, id='retained-hidden', deleted=True, hidden=True),
+        dict(row, id='promoted', promotion={'hidden': True}),
+        _doc('quarantine', started_at=start),
+    ]
+    read = data_export.iter_user_data_export_streaming if streaming else data_export.iter_user_data_export
+    export_env(start, {}, [row])
+    ordinary = ''.join(read('owner-synth'))
+    export_env(start, {}, [row, *hidden])
+    assert ''.join(read('owner-synth')) == ordinary
+
+
+@pytest.mark.parametrize('restriction', ['deleted', 'is_locked'])
+@pytest.mark.parametrize('reciprocal', [True, False])
+def test_only_a_verified_merge_can_explain_a_withheld_target(export_env, restriction, reciprocal):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    card = dict(_doc('card', started_at=start, quarantined=False), v3_recording_ids=['old'])
+    old = dict(card, id='old', recording=True, deleted=True, sync_merged_into='target')
+    target = dict(card, id='target', recording=True, sync_merged_from=['old' if reciprocal else 'unknown'])
+    target[restriction] = True
+    export_env(start, {'old': old, 'target': target}, [card])
+    result = json.loads(''.join(data_export.iter_user_data_export_streaming('owner-synth')))
+    assert result['conversations'] == []
+    assert result['export_complete'] is reciprocal
+    assert ('export_omissions' in result) is reciprocal
+    assert ('export_issues' in result) is not reciprocal
+
+
+@pytest.mark.parametrize('bad_offset', [True, False])
+def test_partial_card_keeps_verified_lines_and_explains_an_unknown_gap(export_env, bad_offset):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    card = dict(_doc('card', started_at=start, quarantined=False), v3_recording_ids=['source'])
+    card['transcript_segments'] = [
+        dict(start=0, end=1, text='verified line'),
+        dict(start=None if bad_offset else 61, end=65, text='unverified line'),
+    ]
+    right = card['finished_at'] if bad_offset else start + timedelta(seconds=60)
+    source = dict(card, id='source', recording=True, claims=[dict(conversation_id='card', start=start, end=right)])
+    export_env(start, {'source': source}, [card])
+    body = ''.join(data_export.iter_user_data_export_streaming('owner-synth'))
+    result = json.loads(body)
+    assert result['export_complete'] is False
+    assert result['export_issues'] == {'Only part of the conversation could be verified.': 1}
+    assert result['recording_redactions']['applied']
+    assert 'unverified line' not in body
+    assert [segment['text'] for segment in result['conversations'][0]['transcript_segments']] == ['verified line']
 
 
 @pytest.mark.parametrize('kind', ['anchor', 'claim'])
@@ -351,7 +447,7 @@ def test_pairing_check_keeps_separate_anchors_for_devices_on_the_same_phone(expo
     monkeypatch.setattr(data_export, 'resolve_pairing_anchor', anchor)
     payload = json.loads(''.join(data_export.iter_user_data_export_streaming('owner-synth')))
     assert [item['id'] for item in payload['conversations']] == ['first']
-    assert payload['export_omissions'] == {data_export._HIDDEN: 1}
+    assert 'export_omissions' not in payload
     assert payload['export_complete'] is True
 
 
@@ -375,11 +471,7 @@ def test_omissions_count_each_conversation_once_and_never_count_recordings(expor
     result = json.loads(body)
     assert [item['id'] for item in result['conversations']] == ['live']
     assert result.get('export_complete', True) is True
-    assert result['export_omissions'] == {
-        'The conversation was deleted.': 1,
-        data_export._EXCLUDED: 1,
-        data_export._HIDDEN: 3,
-    }
+    assert result['export_omissions'] == {data_export._EXCLUDED: 1}
     assert all(item['id'] not in body for item in rows[1:])
 
 
@@ -568,7 +660,7 @@ def test_deleted_words_appear_nowhere_in_the_export(export_env, monkeypatch, pat
     read = dict(
         app=data_export.iter_user_data_export,
         stream=data_export.iter_user_data_export_streaming,
-        dsar=dsar_export._export_chunks,
+        dsar=lambda uid: dsar_export._export_chunks(uid, audio=data_export.ExportAudio()),
     )[path]
     body = ''.join(read('owner-synth'))
     result = json.loads(body)
@@ -815,7 +907,7 @@ def test_export_does_not_name_a_conversation_whose_erasure_waits(export_env, mon
     read = dict(
         app=data_export.iter_user_data_export,
         stream=data_export.iter_user_data_export_streaming,
-        dsar=dsar_export._export_chunks,
+        dsar=lambda uid: dsar_export._export_chunks(uid, audio=data_export.ExportAudio()),
     )[path]
     body = ''.join(read('owner-synth'))
     assert [exported['id'] for exported in json.loads(body)['conversations']] == ['source']

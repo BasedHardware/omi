@@ -606,6 +606,73 @@ def _get_export(stream: str, *, complete: bool = True) -> tuple[Dict[str, Any], 
     return payload, response.text
 
 
+@pytest.mark.parametrize('streaming', [True, False])
+@pytest.mark.parametrize('section', ['conversations', 'photos', 'frame_requests'])
+def test_invalid_parent_is_permanent_and_never_requests_another_download(fake_db, monkeypatch, streaming, section):
+    if section == 'photos':
+        fake_db.photos = [_photo_doc(UID, 'private-parent', 'p', {'id': 'p'})]
+    elif section == 'frame_requests':
+        fake_db.collections[section] = [{'id': 'f', 'state': 'completed', 'conversation_id': 'private-parent'}]
+    else:
+        fake_db.collections[section] = [{'id': 'private-parent', 'created_at': NOW}]
+
+    def check(uid, ids):
+        if ids:
+            raise data_export.InvalidConversationReference('private-parent')
+        return set()
+
+    monkeypatch.setattr(conversations_db, 'export_deleted_ids', check)
+    body = _export_body(streaming)
+    payload = json.loads(body)
+    assert 'private-parent' not in body
+    assert payload['export_complete'] is False
+    assert payload['export_issues'] == {'A conversation link was invalid.': 1}
+    assert not {'export_error', 'retry_after_seconds'} & payload.keys()
+
+
+def test_export_read_budget_limits_sdk_calls_and_restores_the_client(monkeypatch):
+    from types import SimpleNamespace
+
+    api = SimpleNamespace(get_document=MagicMock(side_effect=[TimeoutError(), TimeoutError(), None]))
+    monkeypatch.setattr(database_client, '_firestore_client', SimpleNamespace(_firestore_api=api))
+
+    def profile(uid):
+        client = database_client.get_firestore_client()
+        return client._firestore_api.get_document(retry='sdk-default', timeout=60)
+
+    monkeypatch.setattr(data_export, 'get_user_profile', profile)
+    raw = api.get_document
+    payload = json.loads(_export_body(True))
+    assert payload['export_complete'] is False
+    assert raw.call_count == 2
+    for call in raw.call_args_list:
+        assert call.kwargs['retry'] is None
+        assert 0 < call.kwargs['timeout'] <= 5
+    api.get_document(timeout=60)
+    assert raw.call_args.kwargs == {'timeout': 60}
+
+
+def test_card_batch_get_has_no_sdk_retry_and_one_shared_deadline(fake_db, monkeypatch):
+    fake_db.collections['conversations'] = [
+        {'id': 'card', 'created_at': NOW, 'v3_recording_ids': ['source'], 'transcript_segments': SEGMENTS}
+    ]
+    original = fake_db.get_all
+    calls = []
+
+    def batch(refs, field_paths, **options):
+        if 'recording' in field_paths:
+            calls.append(options)
+            raise TimeoutError
+        return original(refs, field_paths, **options)
+
+    monkeypatch.setattr(fake_db, 'get_all', batch)
+    payload = json.loads(_export_body(True))
+    assert payload['export_error'] == 'temporary_read_failure'
+    assert payload['export_complete'] is False
+    assert len(calls) == 2
+    assert all(call['retry'] is None and 0 < call['timeout'] <= 5 for call in calls)
+
+
 @pytest.mark.parametrize('stream', ['true', 'false'])
 @pytest.mark.parametrize('section', ['conversation_photo_manifest', 'frame_requests'])
 @pytest.mark.parametrize('after_row', [True, False])

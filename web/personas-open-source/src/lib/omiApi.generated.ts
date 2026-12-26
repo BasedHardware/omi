@@ -12817,6 +12817,7 @@ export interface OmiApiPaths {
         "200": UserDataExportResponse;
         "401": void;
         "422": HTTPValidationError;
+        "503": void;
       };
     };
   };

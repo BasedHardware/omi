@@ -114,7 +114,7 @@ from models.users import (
     WebhookType,
     webhook_url_from_setting,
     UserSubscriptionResponse,
-    UserDataExportResponse,
+    USER_DATA_EXPORT_RESPONSES,
     Subscription,
     SubscriptionPlan,
     SubscriptionStatus,
@@ -2571,7 +2571,7 @@ class LlmUsageRecordResponse(BaseModel):
 
 # response_model omitted: this streams a chunked JSON document via StreamingResponse (not a single JSON object);
 # the responses= override documents the streamed shape in OpenAPI without enforcing response_model validation.
-@router.get('/v1/users/export', tags=['v1'], responses={200: {'model': UserDataExportResponse}})
+@router.get('/v1/users/export', tags=['v1'], responses=USER_DATA_EXPORT_RESPONSES)
 def export_all_user_data(
     stream: Annotated[
         bool,

@@ -24,9 +24,10 @@ from typing import (
 
 from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
-from database.conversation_markers import ConversationMarkersUnavailable
-from utils.conversations.media_disclosure import CardUnreadable, READ_ERRORS, pairing_allows, read_card
+from database.conversation_markers import ConversationMarkersUnavailable, InvalidConversationReference
+from utils.conversations.media_disclosure import CardUnreadable, READ_ERRORS, pairing_allows, project_card, read_card
 from database import conversations as conversations_db
+from database import rpc_deadline
 from database.action_items import iter_all_action_items
 from database.plugin_user_state import export_plugin_user_state
 from database.recording_cuts import SEND_BLOCKED
@@ -83,7 +84,8 @@ _OMISSION_REASONS = {
     'invalid': 'A recording link was invalid.',
 }
 _EXCLUDED = 'The recording was deleted, hidden or restricted by recording permissions.'
-_HIDDEN = 'The conversation is hidden or was recorded before the device was paired.'
+_INVALID_REFERENCE = 'A conversation link was invalid.'
+_READ_SECONDS = 5.0
 
 
 _T = TypeVar('_T')
@@ -91,19 +93,23 @@ _T = TypeVar('_T')
 
 def _retry_read(read: Callable[[], _T]) -> _T:
     """Retry one visibility read before committing its output. Never replay an emitted row."""
-    check_portability_read()
-    try:
-        return read()
-    except (CardUnreadable, *READ_ERRORS):
+    deadline = rpc_deadline.now() + 2 * _READ_SECONDS
+    for attempt in range(2):
         check_portability_read()
         try:
-            return read()
+            # Bound the underlying SDK calls too, including lookups inside pairing and disclosure.
+            with rpc_deadline.rpc_deadline(min(deadline, rpc_deadline.now() + _READ_SECONDS)):
+                if (rpc_deadline.remaining() or 0) <= 0:
+                    raise TimeoutError
+                return read()
         except (CardUnreadable, *READ_ERRORS) as exc:
-            raise ExportReadUnavailable from exc
+            if attempt:
+                raise ExportReadUnavailable from exc
+    raise AssertionError('unreachable')
 
 
 def _export_card(uid: str, conv: JsonRecord, audio: ExportAudio | None) -> tuple[Disclosure, str | None, bool]:
-    visible = disclose(uid, conv, strict=True)
+    visible = disclose(uid, conv, strict=audio is None)
     restricted = visible.row is not conv
     reason = None
     if visible.incomplete:
@@ -117,9 +123,16 @@ def _export_card(uid: str, conv: JsonRecord, audio: ExportAudio | None) -> tuple
     if restricted:
         candidate = dict(candidate, v3_recording_ids=conv['v3_recording_ids'])
     redirects: dict[str, str] = {}
-    card = read_card(uid, cid, candidate, firestore_client=conversations_db.db, resolved_merges=redirects)
-    if audio is not None and card.view is conv:
-        audio.resolve_merges(cid, redirects)
+    if audio is not None:
+        # The private archive still requires every projected card, even for a known exclusion.
+        view = project_card(uid, cid, candidate, firestore_client=conversations_db.db, resolved_merges=redirects)
+        if view is conv:
+            audio.resolve_merges(cid, redirects)
+        return Disclosure(view, visible.incomplete or view is None), None, restricted
+    card = read_card(uid, cid, candidate, firestore_client=conversations_db.db)
+    if card.view is not None and card.omission is not None:
+        reason = _OMISSION_REASONS[card.omission]
+        restricted = True
     # A local gap still counts even if the source is intentionally withheld.
     if card.view is None and card.omission != 'withheld':
         reason = _OMISSION_REASONS.get(card.omission or 'invalid', _OMISSION_REASONS['invalid'])
@@ -392,13 +405,16 @@ def _export_manifest(found: set[str]) -> JsonRecord:
 def _iter_user_data_export_from_spool(
     uid: str, memories_spool: IO[str] | None, audio: ExportAudio | None = None, *, recheck: bool = False
 ) -> Iterator[str]:
-    def temporary_failure(error: Exception) -> str:
+    def read(operation: Callable[[], _T]) -> _T:
+        return operation() if audio is not None else _retry_read(operation)
+
+    def failure_tail(error: Exception) -> str:
         if audio is not None:
             # The private archive worker needs the underlying failure to stop audio preparation.
             audio.complete = False
-            if isinstance(error, ExportReadUnavailable) and error.__cause__ is not None:
-                raise error.__cause__
             raise error
+        if isinstance(error, InvalidConversationReference):
+            return '  "export_issues": ' + _dumps({_INVALID_REFERENCE: 1}) + ',\n  "export_complete": false\n}\n'
         if memories_spool is not None or recheck:
             raise ExportReadUnavailable from error
         # Headers have been sent. Stop at a record boundary before writing any derived sections.
@@ -411,9 +427,9 @@ def _iter_user_data_export_from_spool(
     yield "{\n"
 
     try:
-        profile = cast(JsonRecord | None, _retry_read(lambda: get_user_profile(uid)))
+        profile = cast(JsonRecord | None, read(lambda: get_user_profile(uid)))
     except ExportReadUnavailable as error:
-        yield temporary_failure(error)
+        yield failure_tail(error)
         return
     if audio is not None:
         audio.account(profile or {})
@@ -422,8 +438,8 @@ def _iter_user_data_export_from_spool(
     yield '  "conversations": [\n'
     first = True
     issues: Counter[str] = Counter()
-    # A source and its derived conversation may both be deleted. Only count the conversation.
-    omitted: dict[str, str] = {}
+    incomplete = False
+    omitted: set[str] = set()
     restricted = False
     quarantined_conv_ids: set[str] = set()
     sources = ExportSources()
@@ -431,11 +447,7 @@ def _iter_user_data_export_from_spool(
     def observe_export(row: Mapping[str, Any]) -> None:
         sources.observe(row)
         cid = row.get('id')
-        if isinstance(cid, str) and cid and not row.get('recording') and not row.get('sync_merged_into'):
-            if row.get('deleted') or row.get('v3_audio_erased'):
-                omitted[cid] = 'The conversation was deleted.'
-            elif _is_hidden_export_record(row):
-                omitted[cid] = _HIDDEN
+        # Never count raw documents here. Retention can keep an otherwise invisible tombstone alive.
         if isinstance(cid, str) and (row.get('deleted') or row.get('v3_audio_erased') or _is_hidden_export_record(row)):
             quarantined_conv_ids.add(cid)
         if audio is not None:
@@ -462,8 +474,10 @@ def _iter_user_data_export_from_spool(
             for value in (device_key, row.get('device_key'), row.get('capture_device_key'))
         )
         if keys not in anchor_by_device:
-            anchor_by_device[keys] = _retry_read(
-                lambda: resolve_pairing_anchor(uid, recordings=[row], device_key=device_key or None, strict=True)
+            anchor_by_device[keys] = read(
+                lambda: resolve_pairing_anchor(
+                    uid, recordings=[row], device_key=device_key or None, strict=audio is None
+                )
             )
         return anchor_by_device[keys]
 
@@ -494,7 +508,7 @@ def _iter_user_data_export_from_spool(
                         has_active = False
                         for claim_cid in claims:
                             if claim_cid not in claim_status_cache:
-                                claim_status_cache[claim_cid] = _retry_read(
+                                claim_status_cache[claim_cid] = read(
                                     partial(conversations_db.get_conversation_quarantine_status, uid, claim_cid)
                                 )
                             status = claim_status_cache[claim_cid]
@@ -518,24 +532,32 @@ def _iter_user_data_export_from_spool(
                         continue
             elif conv.get('capture_time_trust') == 'untrusted' and _untrusted_conv_predates_anchor(conv):
                 if isinstance(conv_id, str) and conv_id:
-                    omitted.setdefault(conv_id, _HIDDEN)
                     quarantined_conv_ids.add(conv_id)
                     if audio is not None:
                         audio.block(conv_id, 'before_pairing')
                 continue
             elif isinstance(conv_id, str) and conv_id:
                 claim_status_cache[conv_id] = 'active'
-            visible, reason, reduced = _retry_read(lambda: _export_card(uid, conv, audio))
+            visible, reason, reduced = read(lambda: _export_card(uid, conv, audio))
+            incomplete |= visible.incomplete
             restricted |= reduced
-            if reason is not None:
+            if audio is None and reason is not None:
                 if visible.row is not None:
                     reason = 'Only part of the conversation could be verified.'
                 issues[reason] += 1
-            elif visible.row is None and not conv.get('recording') and isinstance(conv_id, str) and conv_id:
-                omitted.setdefault(conv_id, _EXCLUDED)
+            elif (
+                audio is None
+                and visible.row is None
+                and not conv.get('recording')
+                and not conv.get('deleted')
+                and not conv.get('v3_audio_erased')
+                and isinstance(conv_id, str)
+                and conv_id
+            ):
+                omitted.add(conv_id)
             if audio is not None:
                 # The app's pairing and owner checks, also when the pairing date is unknown. A failed read stops the export.
-                if isinstance(conv_id, str) and not _retry_read(partial(pairing_allows, uid, conv, strict=True)):
+                if isinstance(conv_id, str) and not pairing_allows(uid, conv, strict=True):
                     audio.block(conv_id, 'before_pairing')
                 elif isinstance(conv_id, str) and conv.get('owner_uid') not in (None, '', uid):
                     audio.block(conv_id, 'unrecognized')
@@ -564,7 +586,7 @@ def _iter_user_data_export_from_spool(
                 markers = (str(row['id']) for row in _iter_user_subcollection(uid, 'deleted_conversations'))
                 sources.settle(markers, hidden=quarantined_conv_ids, whole=whole)
 
-            _retry_read(settle_sources)
+            read(settle_sources)
     except (
         ExportReadUnavailable,
         ConversationMarkersUnavailable,
@@ -573,7 +595,7 @@ def _iter_user_data_export_from_spool(
         *READ_ERRORS,
     ) as exc:
         # Marker batches and expired multipart rows already retry inside their readers.
-        yield '\n  ],\n' + temporary_failure(exc)
+        yield '\n  ],\n' + failure_tail(exc)
         return
     finally:
         raw_conversations.close()
@@ -581,7 +603,7 @@ def _iter_user_data_export_from_spool(
 
     if recheck:
         if audio is not None:
-            audio.complete = not issues
+            audio.complete = not incomplete
         return
 
     # Durable JIT receipts are user data too. They contain no pixels, but the
@@ -670,7 +692,7 @@ def _iter_user_data_export_from_spool(
                 opened = True
                 yield from _yield_json_array(chain((first_row,), rows))
         except (ConversationMarkersUnavailable, *READ_ERRORS) as error:
-            yield ('\n  ]' if opened else '') + ',\n' + temporary_failure(error)
+            yield ('\n  ]' if opened else '') + ',\n' + failure_tail(error)
             return False
         return True
 
@@ -722,7 +744,7 @@ def _iter_user_data_export_from_spool(
                     yield chunk
                 yield "\n  ]"
         except (ConversationMarkersUnavailable, *READ_ERRORS) as error:
-            yield temporary_failure(error)
+            yield ',\n' + failure_tail(error)
             return
         finally:
             photo_source.close()
@@ -789,9 +811,10 @@ def _iter_user_data_export_from_spool(
     if restricted:
         yield ',\n  "recording_redactions": {"applied": true}'
     if omitted:
-        yield ',\n  "export_omissions": ' + _dumps(Counter(omitted.values()))
+        yield ',\n  "export_omissions": ' + _dumps({_EXCLUDED: len(omitted)})
     if issues:
         yield ',\n  "export_issues": ' + _dumps(issues)
+    if incomplete:
         if audio is not None:
             audio.complete = False
         yield ',\n  "export_complete": false\n}\n'

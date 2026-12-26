@@ -7,10 +7,16 @@ from typing import Any, Literal, TypeGuard
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
 
-from database import conversation_tombstones
+from database import conversation_tombstones, rpc_deadline
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
-from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
+from database.conversation_disclosure import (
+    Disclosure,
+    disclose,
+    project_intervals,
+    recorded_no_speech,
+    transcript_fits_card,
+)
 from database.conversation_markers import BATCH_READ_SECONDS, ConversationMarkersUnavailable, deleted_ids
 from database.conversation_revisions import firestore_revision_datetime
 from database.conversations_v3_fence import ProcessingPersistenceFenced
@@ -146,7 +152,8 @@ class CardRead:
     holds_deleted: bool = False
     # A delete is still releasing its claims. Until then it also seems to reach lines that stay.
     releasing: bool = False
-    # Explanation only. Never use it to decide visibility. Invalid input wins, then missing
+    # Explanation only. A nonempty view may also have lost unverified lines.
+    # Never use it to decide visibility. Invalid input wins, then missing
     # sources, then unverified claims. Only a proven exclusion can outrank unknown timing.
     omission: CardOmission | None = None
 
@@ -326,12 +333,12 @@ def _project(
     withheld: bool,
     reach: list[_Window],
     elsewhere: list[dict[str, Any]],
-) -> dict[str, Any] | None:
+) -> Disclosure:
     if not allowed:
-        return None
+        return Disclosure(None)
     start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
     if start is None or end is None or start >= end:
-        return None
+        return Disclosure(None)
 
     def spans(windows: list[_Window]) -> list[dict[str, Any]]:
         return [dict(start=a, end=b) for a, b in windows]
@@ -349,7 +356,7 @@ def _project(
         else:
             intervals.append((left, right))
     if not intervals:
-        return None
+        return Disclosure(None)
     segments = row.get('transcript_segments')
     if (
         intervals[0][0] == start
@@ -365,13 +372,13 @@ def _project(
             and _claimed(segments, start, intervals)
         )
     ):
-        return row
+        return Disclosure(row)
     result = project_intervals(row, spans(cuts), claims=spans([w for w in intervals if w[0] < w[1]]))
     if not result.row:
-        return None
+        return Disclosure(None)
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
     view.update({k: row[k] for k in ('visibility', 'source', 'discarded', *STATE_FIELDS) if k in row})
-    return view
+    return Disclosure(view, result.incomplete)
 
 
 def _revision(doc: Any) -> datetime | None:
@@ -389,11 +396,20 @@ def _stamp(view: dict[str, Any], row: dict[str, Any], reads: list[datetime | Non
         view['updated_at'] = max([own, *(at for at in reads if at)])
 
 
+def _read_limits() -> dict[str, Any]:
+    left = rpc_deadline.remaining()
+    if left is None:
+        return {}
+    if left <= 0:
+        raise rpc_deadline.RpcDeadlineExceeded('Card read deadline expired')
+    return dict(retry=None, timeout=left)
+
+
 def _load(client: Any, user: Any, ids: list[str], **limits: Any) -> dict[str, _Source]:
     docs, markers = user.collection('conversations'), user.collection('deleted_conversations')
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
-    snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **limits)
+    snapshots = client.get_all(refs, field_paths=_SOURCE_FIELDS, **(limits or _read_limits()))
     rows: dict[str, dict[str, Any] | None] = {
         doc.reference.path: {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
         for doc in snapshots
@@ -457,6 +473,10 @@ def _confirmed_exclusion(uid: str, rid: str, entry: _Source) -> bool:
     )
 
 
+class _WithheldMerge(ValueError):
+    """An unavailable target with proven lineage. Access stays denied."""
+
+
 def _resolve_source(
     uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]
 ) -> tuple[dict[str, Any] | None, bool, bool]:
@@ -479,9 +499,9 @@ def _resolve_source(
         blocked = marker or _withdrawn(uid, source, client)
         target = source.get('sync_merged_into')
         if target or seen:
-            if blocked:
-                raise ValueError
             if target:
+                if blocked:
+                    raise ValueError
                 if (
                     not _valid_id(target)
                     or not source.get('deleted')
@@ -493,12 +513,11 @@ def _resolve_source(
                 rid = target
                 continue
             lineage = source.get('sync_merged_from')
-            if (
-                source.get('deleted')
-                or not isinstance(lineage, list)
-                or not all(_valid_id(x) for x in lineage)
-                or not seen.issubset(lineage)
-            ):
+            if not isinstance(lineage, list) or not all(_valid_id(x) for x in lineage) or not seen.issubset(lineage):
+                raise ValueError
+            if blocked or source.get('deleted'):
+                if _confirmed_exclusion(uid, rid, sources[rid]):
+                    raise _WithheldMerge
                 raise ValueError
         if source.get('recording') is not True:
             raise ValueError
@@ -596,7 +615,11 @@ def read_card(
         withheld = uncertain = missing = withdrawn = False
         unconfirmed_removal = False
         for rid in dict.fromkeys(ids):
-            source, blocked, gone = _resolve_source(uid, rid, client, user, sources)
+            try:
+                source, blocked, gone = _resolve_source(uid, rid, client, user, sources)
+            except _WithheldMerge:
+                all_excluded = all(other == rid or _confirmed_exclusion(uid, other, sources[other]) for other in ids)
+                raise
             if source is None:
                 uncertain = missing = True
                 continue
@@ -623,7 +646,7 @@ def read_card(
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
-            found = [] if page else list(client.get_all(refs, field_paths=['id']))
+            found = [] if page else list(client.get_all(refs, field_paths=['id'], **_read_limits()))
             intents = page[1] if page else {doc.reference.path: doc.exists for doc in found}
             marked = [at for doc in found if doc.exists and (at := _revision(doc))]
             releasing = any(datetime.now(timezone.utc) - at < _RELEASE_TIME for at in marked)
@@ -645,16 +668,19 @@ def read_card(
                 return CardRead(row)
         cuts, _ = _reaching(row, [*deleted, *unavailable])
         _, holds_deleted = _reaching(row, deleted)
+        omission: CardOmission | None = None
         if uncertain:
             # A deletion elsewhere in the same recording says nothing about this card.
             view = _owner_text(row) if owner and not withheld and not cuts else None
         else:
-            view = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+            projection = _project(row, [*allowed, *shared], cuts, withheld, reach, elsewhere)
+            view = projection.row
+            if projection.incomplete:
+                omission = 'intervals'
         if cuts and view is not None and not page:  # a page does not read when each marker was written
             _stamp(view, row, reads)
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
-        omission: CardOmission | None = None
         if view is None:
             if missing:
                 omission = 'missing'

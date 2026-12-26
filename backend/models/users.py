@@ -30,6 +30,15 @@ class UserDataExportResponse(BaseModel):
     retry_after_seconds: Optional[int] = None
 
 
+USER_DATA_EXPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {'model': UserDataExportResponse},
+    503: {
+        'description': 'Conversation access could not be verified before the download started.',
+        'headers': {'Retry-After': {'description': 'Seconds to wait before retrying.', 'schema': {'type': 'integer'}}},
+    },
+}
+
+
 class WebhookType(str, Enum):
     audio_bytes = 'audio_bytes'
     audio_bytes_websocket = 'audio_bytes_websocket'
