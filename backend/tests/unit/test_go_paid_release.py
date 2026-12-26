@@ -364,6 +364,24 @@ def test_a_walk_that_fails_goes_on_from_the_last_page(workerd, monkeypatch):
     assert asked == ['', 'a', 'a', 'b'] and [call[0] for call in workerd.calls] == ['a', 'b']
 
 
+def test_a_page_that_times_out_is_asked_again_for_fewer_owners(workerd, monkeypatch):
+    monkeypatch.setattr(go_paid_release, 'REVIEW_LIST_OWNERS', 4)
+    workerd.due, listing, asked = list('abcdefg'), go_session.cover_due, []
+
+    def slow(after, limit):
+        asked.append((after, limit))
+        if after < 'b' and limit > 1:
+            raise GoAdmissionUnavailable('timeout')
+        return listing(after, limit)
+
+    monkeypatch.setattr(go_session, 'cover_due', slow)
+    for _ in range(5):
+        go_paid_release.reconcile()
+    # Fewer owners after each failure, more again after each page that answers.
+    assert asked == [('', 4), ('', 2), ('', 1), ('a', 2), ('a', 1), ('b', 2), ('d', 4)]
+    assert [call[0] for call in workerd.calls] == workerd.due
+
+
 def test_saves_and_the_review_share_one_daily_bound_and_the_review_leaves_saves_their_part(workerd, monkeypatch):
     monkeypatch.setattr(go_paid_release, 'REVIEW_DAILY_SECONDS', 200)
     monkeypatch.setattr(go_paid_release, 'DAILY_SECONDS', 300)
@@ -764,3 +782,57 @@ def test_lost_go_answer_is_counted_in_full_once_on_retry(workerd):
     assert workerd.redis[BOOKED] == go_paid_release.CALL_SECONDS
     assert len(workerd.calls) == 2
     assert workerd.settled[-2:] == [('again', 'buyer', 7200)] * 2
+
+
+def test_review_failed_progress_save_resumes_each_owner_once(workerd, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=go_paid_release.__name__)
+    monkeypatch.setattr(go_paid_release, 'REVIEW_PAGE', 2)
+    workerd.due = ['c', 'a', 'b']
+    workerd.reply['c'] = {'state': 'processing', 'chunks': 2, 'seconds': 120, 'over_limit': 1}
+    original = workerd.redis.set
+    failed = False
+
+    def fail_after_release(name, *args, **kwargs):
+        nonlocal failed
+        if name == go_paid_release.REVIEW_STATE and workerd.calls and not failed:
+            failed = True
+            raise ConnectionError
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(workerd.redis, 'set', fail_after_release)
+    go_paid_release.reconcile()
+    assert failed and workerd.redis[BOOKED] == 240
+    workerd.reply['c'] = workerd.reply['a'] = {'state': 'processing', 'chunks': 0, 'seconds': 0}
+    monkeypatch.setattr(go_paid_release.time, 'time', lambda: NOW + 60)
+    go_paid_release.reconcile()
+    assert workerd.redis[BOOKED] == 240
+    state = json.loads(workerd.redis[go_paid_release.REVIEW_STATE])
+    assert state['owners'] == ['b'] and state['started'] == NOW and state['partial']
+    assert state['totals']['chunks'] == 5 and state['totals']['seconds'] == 240
+    go_paid_release.reconcile()
+    assert [call[0] for call in workerd.calls] == ['c', 'a', 'b']
+    assert workerd.redis[BOOKED] == 360
+    assert json.loads(workerd.redis[go_paid_release.REVIEW_STATE]) == {'next_at': NOW + 60 + 7200}
+    assert '"owners": 3' in caplog.text and '"seconds": 360' in caplog.text
+
+
+def test_review_failed_completion_at_cap_only_reports_after_save(workerd, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=go_paid_release.__name__)
+    monkeypatch.setattr(go_paid_release, 'REVIEW_DAILY_SECONDS', 120)
+    workerd.due = ['a']
+    original = workerd.redis.set
+
+    def fail_completion(name, value, **kwargs):
+        if name == go_paid_release.REVIEW_STATE and 'next_at' in json.loads(value):
+            raise ConnectionError
+        return original(name, value, **kwargs)
+
+    monkeypatch.setattr(workerd.redis, 'set', fail_completion)
+    go_paid_release.reconcile()
+    assert 'outcome=complete' not in caplog.text
+    assert workerd.redis[BOOKED] == 120
+    monkeypatch.setattr(workerd.redis, 'set', original)
+    workerd.allowance['a'] = allowance(900, 'plan_within_allowance', FREE_LIMIT)
+    go_paid_release.reconcile()
+    assert len(workerd.calls) == 1 and workerd.redis[BOOKED] == 120
+    assert caplog.text.count('outcome=complete mode=release') == 1 and '"seconds": 120' in caplog.text

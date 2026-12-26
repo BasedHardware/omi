@@ -360,6 +360,10 @@ absorbed by a merge leave no tombstone and are not listed (the merged result
 is a new conversation); reconcile ids you hold with `get_conversations_by_ids`,
 whose `not_found` lists ids that no longer exist.
 
+If the user deleted only part of a recording, the conversation keeps its `id` and is not in this feed. Its
+transcript then holds the remaining words, its `title` and `overview` are empty, and its `revision` differs, so
+replace your copy.
+
 ## Action Item Tools
 
 | Tool | Required parameters | Optional parameters | Description |
@@ -388,7 +392,7 @@ one of:
 | `paid_plan_required` | Locked content (paid plan required) |
 | `authorization_denied` | The OAuth grant is missing the tool's required scope, or policy denied the operation |
 | `rate_limited` | Per-user rate limit hit. Retry after the current window. |
-| `unavailable` | Temporarily unavailable (e.g. a search index still building) |
+| `unavailable` | Temporarily unavailable (e.g. a search index still building, or deletions cannot be checked right now). Retry shortly. |
 | `internal` | Unexpected server-side failure |
 
 **Protocol failures** stay JSON-RPC errors: unknown method/tool (`-32601`),

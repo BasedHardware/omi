@@ -70749,7 +70749,7 @@
     },
     "/v1/knowledge-graph/extract": {
       "post": {
-        "description": "Return-only KG extraction through the managed knowledge_graph feature (OpenRouter Luna).\n\nDoes not write Firestore. Desktop onboarding/file-index should call this instead of\ninventing nodes/edges via chat_agent, then persist locally via save_knowledge_graph.\n\n``strict_parse`` is on at this HTTP boundary so a malformed model response fails\nclosed (502) instead of returning 200 with an empty graph, which a client cannot\ntell apart from a genuine \"no entities\" answer.",
+        "description": "Return-only KG extraction through the managed knowledge_graph feature (OpenRouter Luna).\n\nDoes not write Firestore. Desktop onboarding/file-index should call this instead of\ninventing nodes/edges via chat_agent, then persist locally via save_knowledge_graph.\n\nThe endpoint still accepts ``include_existing`` for compatibility. Even when true,\nit no longer adds stored node labels or aliases to the model prompt.\n\n``strict_parse`` is on at this HTTP boundary so a malformed model response fails\nclosed (502) instead of returning 200 with an empty graph, which a client cannot\ntell apart from a genuine \"no entities\" answer.",
         "operationId": "extract_knowledge_graph_v1_knowledge_graph_extract_post",
         "parameters": [
           {
@@ -71745,7 +71745,7 @@
     },
     "/v1/mcp/conversations": {
       "get": {
-        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor for the next position; an empty truncated page means the caller should retry the same position.",
+        "description": "Newest-first conversation cards. A page cut by the request read budget returns 200 with X-Omi-List-Truncated: true and X-Next-Cursor. Retry the same position on an empty truncated page. A failed visibility check returns 503 with Retry-After and a JSON detail message.",
         "operationId": "get_conversations_v1_mcp_conversations_get",
         "parameters": [
           {
@@ -97465,6 +97465,18 @@
                 }
               ],
               "title": "As Of"
+            }
+          },
+          {
+            "description": "When true, also list the signed-in owner's own sensitive memories. Every such row carries owner_only: true. Ignored for any other caller.",
+            "in": "query",
+            "name": "include_own_sensitive",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "When true, also list the signed-in owner's own sensitive memories. Every such row carries owner_only: true. Ignored for any other caller.",
+              "title": "Include Own Sensitive",
+              "type": "boolean"
             }
           },
           {

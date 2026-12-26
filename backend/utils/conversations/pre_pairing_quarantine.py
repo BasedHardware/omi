@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from database._client import get_firestore_client
+from utils.other.list_budget import ListReadBudget, budgeted_document_get
 from models.pre_pairing_quarantine import (
     DEVICE_KEY_HASH_LENGTH,
     QUARANTINE_EXPIRES_FIELD,
@@ -125,6 +126,7 @@ def resolve_pairing_anchor(
     device_key: str | None = None,
     firestore_client: Any = None,
     strict: bool = False,
+    budget: ListReadBudget | None = None,
 ) -> datetime | None:
     """Resolve the owner's earliest safe capture anchor when untrusted recordings exist.
 
@@ -138,7 +140,7 @@ def resolve_pairing_anchor(
         return None
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
-    snapshot = client.collection('users').document(uid).get()
+    snapshot = budgeted_document_get(client.collection('users').document(uid), budget)
     user_data = snapshot.to_dict() if getattr(snapshot, 'exists', False) else None
     if isinstance(user_data, Mapping):
         candidates = _candidate_device_keys(recordings, device_key)

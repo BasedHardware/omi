@@ -38,7 +38,8 @@ class AppLocalizationsHe extends AppLocalizations {
       'העותקים בענן יימחקו מהחשבון שלך ומכל המכשירים המסונכרנים. בתום הזמן לביטול הפעולה, המחיקה תהיה סופית.';
 
   @override
-  String get deleteConversationMessage => 'פעולה זו תמחק גם זיכרונות משויכים, משימות וקבצי אודיו.';
+  String get deleteConversationMessage =>
+      'גם המשימות, ההקלטות והזיכרונות הקשורים יימחקו. זיכרונות שכתבת או ערכת יישמרו.';
 
   @override
   String get confirm => 'אישור';
@@ -9950,7 +9951,8 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'פעולה זו תמחק גם את הזיכרונות, המשימות וקבצי האודיו שלהן.';
+  String get deleteConversationsMessage =>
+      'גם המשימות, ההקלטות והזיכרונות הקשורים יימחקו. זיכרונות שכתבת או ערכת יישמרו.';
 
   @override
   String conversationsDeletedCount(int count) {

@@ -13,6 +13,7 @@ import os
 from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgument, ResourceExhausted, ServiceUnavailable
 from google.cloud import firestore
 
+from config.firestore_size_limit import firestore_size_limit
 from database.people_generation import bump_people_generation
 from database.document_ids import document_id_from_seed
 from database.firestore_transaction_retry import (
@@ -494,13 +495,10 @@ def is_expired_transaction_error(error: BaseException) -> bool:
     return isinstance(error, (InvalidArgument, Aborted)) and _EXPIRED_TRANSACTION_MARKER in str(error).lower()
 
 
-_DOCUMENT_SIZE_LIMIT_MARKER = "exceeds the maximum allowed size"
-
 # Google RPC codes whose rejections do not change when the same write is
 # retried: the row's size, its ACL, or the database's policy refuses the
 # operation itself, not this attempt at it.
 _PERMANENT_WRITE_CODE_MARKERS = (
-    _DOCUMENT_SIZE_LIMIT_MARKER,
     "the request must be modified",  # failed_precondition envelope
     "permission denied",  # permission_denied on the row or database
     "caller does not have permission",
@@ -515,7 +513,7 @@ def is_document_size_limit_error(error: BaseException) -> bool:
     same growing write can never succeed, so callers must take a different path
     rather than loop.
     """
-    return isinstance(error, InvalidArgument) and _DOCUMENT_SIZE_LIMIT_MARKER in str(error).lower()
+    return isinstance(error, InvalidArgument) and firestore_size_limit(error) == 'document'
 
 
 def is_permanent_firestore_write_rejection(error: BaseException) -> bool:
@@ -531,7 +529,7 @@ def is_permanent_firestore_write_rejection(error: BaseException) -> bool:
     if is_document_size_limit_error(error):
         return True
     message = str(error).lower()
-    return any(marker in message for marker in _PERMANENT_WRITE_CODE_MARKERS[1:])
+    return any(marker in message for marker in _PERMANENT_WRITE_CODE_MARKERS)
 
 
 # The SDK's ``_Transactional`` raises a bare ValueError once its own attempts are spent.

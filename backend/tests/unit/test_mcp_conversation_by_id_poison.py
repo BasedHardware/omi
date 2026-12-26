@@ -29,6 +29,8 @@ from fastapi.testclient import TestClient
 
 from routers import mcp as rest
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 NOW = datetime(2026, 6, 11, tzinfo=timezone.utc)
 UID = "user-1"
 

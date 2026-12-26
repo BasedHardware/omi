@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, Iterator, List, Optional, TypeVar, Union, cast
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import redis
 from database import marketplace_installs as installs
@@ -27,6 +28,7 @@ from database.redis_connection import (
     create_bounded_redis_client as create_bounded_redis_client,
     create_shared_redis_client,
 )
+from database.redis_claims import claim_key, claim_member
 from utils.other.request_deadline import request_deadline_remaining_seconds
 
 r: Any = create_shared_redis_client(**_redis_connection_kwargs())
@@ -1214,14 +1216,8 @@ def claim_payment_recovery_notification(uid: str, invoice_id: str) -> bool:
     same invoice. Redis errors deliberately propagate so the webhook remains
     retryable and cannot send without a confirmed claim.
     """
-    return bool(
-        r.set(
-            f'users:{uid}:payment_recovery_notification:{invoice_id}',
-            '1',
-            nx=True,
-            ex=PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS,
-        )
-    )
+    key = f'users:{uid}:payment_recovery_notification:{invoice_id}'
+    return claim_key(r, key, PAYMENT_RECOVERY_NOTIFICATION_TTL_SECONDS)
 
 
 def payment_recovery_notification_claimed(uid: str, invoice_id: str) -> bool:
@@ -1239,14 +1235,8 @@ def claim_trial_ending_notification(uid: str, subscription_id: str, trial_end: i
     extended trial (new `trial_end`) earns its own reminder. Redis errors propagate so the
     webhook stays retryable and never sends without a confirmed claim.
     """
-    return bool(
-        r.set(
-            f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}',
-            '1',
-            nx=True,
-            ex=TRIAL_ENDING_NOTIFICATION_TTL_SECONDS,
-        )
-    )
+    key = f'users:{uid}:trial_ending_notification:{subscription_id}:{trial_end}'
+    return claim_key(r, key, TRIAL_ENDING_NOTIFICATION_TTL_SECONDS)
 
 
 # ******************************************************
@@ -1629,11 +1619,7 @@ def get_task_share(token: str) -> Optional[Dict[str, Any]]:
 @try_catch_decorator
 def try_accept_task_share(token: str, uid: str) -> bool:
     """Atomically mark a task share as accepted. Returns True on first acceptance, False if already accepted."""
-    key = f'task_share:{token}:accepted'
-    if r.sadd(key, uid) == 1:
-        r.expire(key, TASK_SHARE_TTL)
-        return True
-    return False
+    return claim_member(r, f'task_share:{token}:accepted', uid, TASK_SHARE_TTL)
 
 
 def undo_accept_task_share(token: str, uid: str) -> None:
@@ -1663,14 +1649,12 @@ def get_chat_share(token: str) -> Optional[Dict[str, Any]]:
 
 def try_acquire_daily_summary_lock(uid: str, date: str, ttl: int = 60 * 60 * 2) -> bool:
     """Atomically acquire lock BEFORE expensive LLM work. Returns True if acquired, False if another job instance already holds it."""
-    result = r.set(f'users:{uid}:daily_summary_lock:{date}', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'users:{uid}:daily_summary_lock:{date}', ttl)
 
 
 def try_acquire_ai_profile_refresh_lock(uid: str, ttl: int = 10 * 60) -> bool:
     """Exclusive in-progress AI-profile refresh for one owner; released when the run ends."""
-    result = r.set(f'users:{uid}:ai_profile_refresh_lock', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'users:{uid}:ai_profile_refresh_lock', ttl)
 
 
 # The cooldown value also records independent demand while a conversation
@@ -1841,8 +1825,7 @@ def try_acquire_goal_extraction_lock(uid: str, ttl: int = 300) -> bool:
 
 def try_acquire_conversation_goal_lock(uid: str, conversation_id: str, ttl: int = 3600) -> bool:
     """Idempotency lock: one goal extraction per conversation. Returns True if acquired."""
-    result = r.set(f'users:{uid}:conv_goal_lock:{conversation_id}', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'users:{uid}:conv_goal_lock:{conversation_id}', ttl)
 
 
 def release_conversation_goal_lock(uid: str, conversation_id: str) -> None:
@@ -1864,8 +1847,7 @@ def try_consume_screen_frame_jti(jti: str, ttl: int = APPROVAL_JTI_CONSUME_TTL_S
     defense (contract §5: "atomically consume jti (Redis SETNX with TTL)
     before writing") — it must run before any bytes are written to GCS.
     """
-    result = r.set(f'screen_frame:jti:{jti}', '1', ex=ttl, nx=True)
-    return result is not None
+    return claim_key(r, f'screen_frame:jti:{jti}', ttl)
 
 
 def reserve_screen_frame_adjudication_attempt(
@@ -1882,9 +1864,8 @@ def reserve_screen_frame_adjudication_attempt(
     fingerprint — 409).
     """
     key = f'screen_frame:adjudication:{uid}:{purpose}:{attempt_id}'
-    payload = _serialize_cache_value({'fingerprint': fingerprint, 'response': None})
-    claimed = r.set(key, payload, ex=ttl, nx=True)
-    if claimed:
+    payload = _serialize_cache_value({'fingerprint': fingerprint, 'response': None, 'claim': uuid4().hex})
+    if claim_key(r, key, ttl, value=payload):
         return None
     existing = _deserialize_cache_value(r.get(key))
     if not isinstance(existing, dict):

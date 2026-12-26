@@ -62,6 +62,7 @@ from routers.listen.lane_meter import LiveLaneMeter
 from utils.observability.demand_cohort import host_cohort, telemetry_call
 from utils.observability.demand_cohort import current_transport_origin
 from utils.audio_timeline import CaptureTimeline, ProviderEpochTranslator
+from utils.stt import server_text
 from utils.stt.replay_capture_accounting import record_replay_sends
 from utils.capture_evidence import SourcePositionMap, parse_live_frame
 from utils.stt.committed_words import CAPTURE_WORD_RANGES_KEY
@@ -276,6 +277,9 @@ class _RecordingSTTSocket:
             self._epoch.note_accepted(start_sample, len(data) // 2)
         return accepted
 
+    def note_dropped(self, start_sample: int, samples: int, *, resent: bool = False) -> None:
+        self._epoch.note_dropped(start_sample, samples)
+
 
 def _get_opuslib() -> Any:
     if opuslib is None:
@@ -304,8 +308,9 @@ class ListenReceiver(ReplayFilterMixin):
         self.soniox_idle_budget = SonioxIdleBudget()
         self.host = host
         self.cap_admission: LiveAdmission | None = None
-        if stt_cap_dispatch_configured() and not host.use_custom_stt:
-            if stt_cap_dispatch_enabled(host.request.uid, 'live'):
+        if (stt_cap_dispatch_configured() or server_text.bound()) and not host.use_custom_stt:
+            uid = host.request.uid
+            if (stt_cap_dispatch_configured() and stt_cap_dispatch_enabled(uid, 'live')) or server_text.refused(uid):
                 self.cap_admission = LiveAdmission(host.request.uid, host.request.source)
         self.live_hold = LiveHeldAudio(host) if self.cap_admission is not None else None
         self._cap_init_lock = asyncio.Lock()
@@ -1678,6 +1683,8 @@ class ListenReceiver(ReplayFilterMixin):
             source=dead_provider,
             birth=self._live_birth,
             retire_interval=(lambda end: ring.finalize_through(end) if ring is not None else 0),
+            shed_interval=(lambda start, end: self._note_shed(ring, start, end)),
+            write_wait_seconds=limits.queue_wait_seconds,
         )
         self._replay_delivery = delivery
         replay_remaining = self.recovery.remaining()
@@ -2255,6 +2262,7 @@ class ListenReceiver(ReplayFilterMixin):
                         source=self._serving_provider(),
                         birth=self._live_birth,
                         retire_interval=(lambda end: ring.finalize_through(end) if ring is not None else 0),
+                        shed_interval=(lambda start, end: self._note_shed(ring, start, end)),
                         write_wait_seconds=socket_replay_limits(socket).queue_wait_seconds,
                     )
                     self.stt_socket.start_tail(draining=self.client_closing)
@@ -2289,6 +2297,13 @@ class ListenReceiver(ReplayFilterMixin):
                 return
             if background_stt is not None and background_stt.handle_paused_flush(buffer):
                 return
+
+    def _note_shed(self, ring: Any, start: int, end: int) -> None:
+        """Audio the live tail dropped before any provider got it: nothing to replay, not metered."""
+        if ring is not None:
+            ring.discard(start, end)
+        if self.host.state.fair_use_track_dg_usage and not self._replay_ingesting:
+            self.host.state.dg_usage_ms_pending -= (end - start) * 1000 // self.host.request.sample_rate
 
     async def _recover_ingested_audio(self) -> None:
         admission = getattr(self, 'cap_admission', None)

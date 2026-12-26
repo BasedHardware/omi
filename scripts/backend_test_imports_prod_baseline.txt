@@ -68,7 +68,6 @@ test_chat_generate_reply_stateless.py
 test_chat_quota_counting_router.py
 test_chat_quota_offload.py
 test_chat_send_malformed_file_guard.py
-test_chat_stream_error_fallback.py
 test_chat_stream_persist_offload.py
 test_check_cloud_run_env_drift.py
 test_check_firestore_model_read_boundary.py

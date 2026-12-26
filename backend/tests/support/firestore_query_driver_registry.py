@@ -219,7 +219,7 @@ BODY_DIGEST = {
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
     'database.conversations_v3._pending_started_between': 'af14329acd9cc36912cc6202c2e3a3db8d90acd3cf1aa4633a03df6c5c292a77',
     'database.conversations_v3.record_blocked': '6b2b866396550223961f9d200e4a6381dc35816bc95115c43887ba431a2f0c26',
-    'database.conversations_v3.commit_projection': '939a2d53c9afe8b90fc4b2dc76291650504d8b376d1e58ac056d840b66a8fc99',
+    'database.conversations_v3.commit_projection': 'e5f85987bdbac02f3c58a40a3d22418acf2b1bdcbd019c86b9d65bac584dd74c',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': 'dd9e9c02dcb51e2ec4f2d29ef0bc5193ec2b9b23e02a27250894773035fd62e2',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -457,6 +457,7 @@ def _add(entry: DriverEntry | CoveredByEntry | SkipEntry) -> None:
     if isinstance(entry, DriverEntry) and entry.function in set(_PORT_MOVED) | {
         'database.action_items.unlock_all_action_items',
         'database.action_item_refresh.reconcile',
+        'database.action_item_refresh.replace',
     }:
         entry = replace(entry, patchers=entry.patchers + (_task_ticket_redis,))
     old_key = entry.function
@@ -1611,7 +1612,12 @@ _add(
     DriverEntry(
         'database.transcript_search.read_transcript_search_page',
         base={'uid': UID, 'query': 'invoice'},
-        domains={'start_date': [None, T0], 'end_date': [None, T1], 'not_before': [None, T0]},
+        domains={
+            'start_date': [None, T0],
+            'end_date': [None, T1],
+            'not_before': [None, T0],
+            'owner_view': [False, True],
+        },
         neutrals={
             'cursor': _CURSOR,
             'budget': (
@@ -4436,6 +4442,7 @@ for entry in (
         'Readback compares the staged patch against the same by-ID reread. No new query. '
         'Re-reviewed 2026-12-16: source receipt recordings whose untrusted claims all target quarantined rows '
         'mirror pre_pairing_quarantined, home_hidden_reason, and pre_pairing_quarantine_expires_at from the already-loaded plan; no new query. '
+        'Re-reviewed 2026-12-25: a failed write is sorted by the shared size-limit text check; no new query. '
         'Re-reviewed 2026-12-26: a commit reads the tombstones of the recordings that join a conversation, by ID in one '
         'more BatchGet of its transaction; at most one per loaded recording, none if nothing joins, no new query.',
         expect_observed=False,
@@ -4486,6 +4493,21 @@ def _refresh_seed(client, combo, trial):
 
 _add(
     DriverEntry(
+        'database.action_item_refresh.replace',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'items': [{'description': 'Buy paint', 'completed': False}]},
+        setup=_refresh_seed,
+        patchers=(_redis_noop('database.action_items.bump_action_items_list_version'),),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.action_item_refresh.stage_rewrite',
+        covered_by=('database.action_item_refresh.replace',),
+        reason='transaction body shared with the first capture; needs an open store transaction',
+    )
+)
+_add(
+    DriverEntry(
         'database.action_item_refresh.reconcile',
         base={'uid': UID, 'conversation_id': 'conv-1', 'items': [], 'expected_revision': None},
         domains={'donor_id': [None, 'donor-1'], 'merged': [False, True]},
@@ -4529,19 +4551,12 @@ _add(
     )
 )
 _add(
-    DriverEntry(
-        'database.action_item_refresh.replaceable',
-        base={'uid': UID, 'conversation_id': 'conv-1'},
-    )
-)
-_add(
     CoveredByEntry(
         'database.action_item_refresh._membership',
         (
             'database.action_item_refresh.keeps_tasks',
             'database.action_item_refresh.has_unmatched',
             'database.action_item_refresh.are_new',
-            'database.action_item_refresh.replaceable',
         ),
         'One transactional snapshot of the conversation and its task rows; all callers run it.',
         expect_observed=False,
@@ -5184,10 +5199,13 @@ _add(
             'name': [
                 'prod:batch-pipeline-recovery',
                 'prod:dream-agent',
+                'prod:no-server-text',
                 'dev:batch-pipeline-recovery',
                 'dev:dream-agent',
+                'dev:no-server-text',
             ]
         },
+        neutrals={'timeout': (10.0, 'per-RPC budget; does not change the query shape')},
     )
 )
 
@@ -5753,6 +5771,10 @@ for _entry in (
     ),
     DriverEntry(
         'utils.batch_pipeline.archive_followup.due',
+        base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
+    ),
+    DriverEntry(
+        'utils.batch_pipeline.archive_followup.waiting_report',
         base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
     ),
     DriverEntry(
