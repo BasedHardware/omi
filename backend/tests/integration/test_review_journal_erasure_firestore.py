@@ -1,6 +1,7 @@
 """Edit-journal entries go with their conversation, on the real delete route and a real Firestore. Invented data only."""
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from google.cloud import firestore
 import pytest
@@ -9,6 +10,7 @@ from database import batch_pipeline_purge, conversations, legal_holds, review_ch
 from database import review_transcript_changes, user_data_deletion
 from database import users as users_db
 from database.review_overlay_merge import transfer
+from models.dream_edit import Term
 from models.review import ReviewChange
 from tests.integration.test_card_delete_atomic_firestore import _delete, _hold
 from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: F401
@@ -16,6 +18,8 @@ from tests.integration.test_conversation_batch_purge_emulator import (  # noqa: 
     plane,
     route,
 )
+from utils.agent_capabilities import change_view, tools
+from utils.conversations import merge_conversations, merge_conversations_job
 
 pytestmark = pytest.mark.integration
 
@@ -50,13 +54,17 @@ def _edit(owner, cid, text='Changed line.'):
     assert review_transcript_changes.edit_user_segment(owner.uid, cid, 'line-' + cid, text) == 'ok'
 
 
-def _merge(owner):
+def _merged_row(owner):
     lines = [
         {'id': 'line-' + cid, 'start': start, 'end': start + 4, 'text': 'Invented line of ' + cid}
         for cid, start in (('gone', 0), ('kept', 60))
     ]
     _conversation(owner, 'merged', lines)
     assert transfer(owner.uid, ['gone', 'kept'], 'merged', firestore_client=owner.client)
+
+
+def _merge(owner):
+    _merged_row(owner)
     for cid in ('gone', 'kept'):
         conversations.delete_conversation(owner.uid, cid, merged_into='merged')
 
@@ -67,14 +75,45 @@ def _without_ids(owner):
         snapshot.reference.update({'conversation_ids': firestore.DELETE_FIELD})
 
 
-def _retitle(owner, cid):
+def _retitle(owner, cid, *, cited=()):
     change = ReviewChange(
         change_id='title-' + cid, kind='title_conversation', title='Title', created_at=datetime.now(timezone.utc)
     )
+    change._evidence_conversation_ids = frozenset(cited)
     edit = review_changes.AgentEdit(
         collection='conversations', document_id=cid, patch={'structured.title': 'Invented title'}
     )
     review_changes.record_agent_change(owner.uid, change, [edit], edit_key='agent:title:' + cid)
+
+
+def _learn(owner, *cited):
+    """A word that Omi learned from conversations. The entry quotes the first one."""
+    records = {'conversations/' + cid: conversations.get_conversation(owner.uid, cid) for cid in cited}
+    term = Term(kind='jargon', spelling='Zorblat', evidence=[f'conversations/{cid}#line-{cid}' for cid in cited])
+    assert tools.apply_vocabulary(owner.uid, [term], verified=True, records=records) == 'applied'
+
+
+def _words(owner):
+    rows = [row.to_dict() for row in _user(owner).collection('dream_vocabulary').stream()]
+    return [term['spelling'] for row in rows for term in review_store.require_doc(owner.uid, row).get('source', [])]
+
+
+def _entries(owner):
+    return [row.to_dict() for row in _user(owner).collection('review_changes').stream()]
+
+
+def _fail_once(monkeypatch, *, call):
+    """The n-th removal finds the database unavailable. The next ones work."""
+    module = conversations.review_journal_erasure
+    release, calls = module.release_conversation, []
+
+    def unavailable(*args, **kwargs):
+        calls.append(args[1])
+        if len(calls) == call:
+            raise RuntimeError('store unavailable')
+        return release(*args, **kwargs)
+
+    monkeypatch.setattr(module, 'release_conversation', unavailable)
 
 
 def _journal(owner):
@@ -162,21 +201,173 @@ def test_a_merge_moves_the_entries_and_undo_still_works(owner):
     assert _journal(owner) == ({}, set())
 
 
-def test_a_failed_removal_is_finished_by_the_next_attempt(owner, monkeypatch):
+@pytest.mark.parametrize('cascade', [True, False])
+@pytest.mark.parametrize('call', [1, 2])
+def test_a_failed_removal_is_finished_by_the_next_attempt(owner, route, monkeypatch, cascade, call):
     _edit(owner, 'gone')
-    release = conversations.review_journal_erasure.release_conversation
+    _retitle(owner, 'gone')
+    _fail_once(monkeypatch, call=call)  # The first removal runs before the conversation row goes, the second after.
+    assert _delete(route, cascade=cascade).status_code == 500
+    assert _delete(route, cascade=cascade).status_code == 204
+    assert _entries(owner) == []
+    assert not _user(owner).collection('transcript_corrections').document('gone').get().exists
+    assert not _user(owner).collection('conversations').document('gone').get().exists
 
-    def unavailable(*_args, **_kwargs):
-        raise RuntimeError('store unavailable')
 
-    monkeypatch.setattr(conversations.review_journal_erasure, 'release_conversation', unavailable)
+def test_a_failed_removal_at_a_joined_recording_stops_the_delete(owner, route, monkeypatch):
+    _retitle(owner, 'gone')
+    rows = _user(owner).collection('conversations')
+    rows.document('gone').update({'deleted': True, 'sync_merged_into': 'kept'})
+    rows.document('kept').update({'sync_merged_from': ['gone']})
+    _fail_once(monkeypatch, call=1)
+    assert _delete(route, 'kept').status_code == 500
+    assert _delete(route, 'kept').status_code == 204
+    assert _entries(owner) == []
+
+
+def test_an_interrupted_merge_clean_up_moves_the_entries_when_it_resumes(owner, monkeypatch):
+    _edit(owner, 'gone')
+    _retitle(owner, 'gone')
+    _learn(owner, 'gone')
+    _merged_row(owner)
+    for cid in ('gone', 'kept'):
+        _user(owner).collection('conversations').document(cid).update({'merge_job_id': 'job'})
+    monkeypatch.setattr(merge_conversations_job, 'checkpoint', lambda *_args: None)
+    monkeypatch.setattr('utils.notification_dispatch.dispatch_merge_completed', lambda *_args: None)
+    monkeypatch.setattr(
+        merge_conversations,
+        'delete_merged_source',
+        lambda uid, cid, target, merge_claim=None: conversations.delete_conversation(uid, cid, merged_into=target),
+    )
+    job = {
+        'uid': owner.uid,
+        'merge_target_id': 'merged',
+        'job_id': 'job',
+        'lease_epoch': 1,
+        'conversation_ids': ['gone', 'kept'],
+    }
+    _fail_once(monkeypatch, call=1)
     with pytest.raises(RuntimeError, match='store unavailable'):
-        conversations.delete_conversation(owner.uid, 'gone')
-    assert set(_journal(owner)[0]) == {'gone'}
+        merge_conversations_job.resume_source_cleanup(job)
+    assert merge_conversations_job.resume_source_cleanup(job)
+    assert {tuple(row['conversation_ids']) for row in _entries(owner)} == {('merged',)}
 
-    monkeypatch.setattr(conversations.review_journal_erasure, 'release_conversation', release)
-    conversations.delete_conversation(owner.uid, 'gone')
-    assert _journal(owner) == ({}, set())
+    conversations.delete_conversation(owner.uid, 'merged')
+    (entry,) = _entries(owner)
+    assert 'conversation_ids' not in entry or entry['conversation_ids'] == []
+    assert 'Invented' not in str(review_store.require_doc(owner.uid, entry))
+
+
+@pytest.mark.parametrize('edit', [_retitle, _edit])
+def test_deleting_a_limitless_import_takes_the_entries(owner, edit):
+    _user(owner).collection('conversations').document('gone').update({'imported': True, 'source': 'limitless'})
+    edit(owner, 'gone')
+    _learn(owner, 'gone')
+    edit(owner, 'kept')
+    conversations.delete_imported_limitless_conversations(owner.uid, firestore_client=owner.client)
+    assert sorted(tuple(row['conversation_ids']) for row in _entries(owner)) == [(), ('kept',)]
+    assert 'Invented line of gone' not in str([review_store.require_doc(owner.uid, row) for row in _entries(owner)])
+
+
+def test_an_entry_that_quotes_the_conversation_loses_the_quote_and_keeps_its_undo(owner, route, monkeypatch):
+    monkeypatch.setattr(review_changes, 'eligible', lambda *_args: True)
+    _learn(owner, 'gone')
+    (shown,) = review_changes.list_changes(owner.uid).changes
+    assert shown.context and shown.context.segments[0].text == 'Invented line of gone' and shown.refs
+
+    assert _delete(route).status_code == 204
+    (entry,) = _entries(owner)
+    assert 'gone' not in str(review_store.require_doc(owner.uid, {**entry, 'edits': []}))
+    (shown,) = review_changes.list_changes(owner.uid).changes
+    assert shown.after == 'Zorblat' and shown.context is None and shown.refs == []
+    assert _words(owner) == ['Zorblat']
+    review_changes.set_undone(owner.uid, shown.change_id, True)
+    assert _words(owner) == []
+
+
+@pytest.mark.parametrize('edited, quoted', [('gone', 'kept'), ('kept', 'gone')])
+def test_an_edit_that_quotes_the_other_source_of_a_merge_goes_with_the_merged_conversation(owner, edited, quoted):
+    _retitle(owner, edited, cited=[quoted])
+    _merge(owner)
+    (entry,) = _entries(owner)
+    assert entry['conversation_ids'] == ['merged'] and 'quoted_conversation_ids' not in entry
+    conversations.delete_conversation(owner.uid, 'merged')
+    assert _entries(owner) == []
+
+
+@pytest.mark.parametrize('deleted', ['gone', 'kept'])
+def test_any_of_the_cited_conversations_takes_the_quote_away(owner, route, deleted):
+    _learn(owner, 'gone', 'kept')
+    assert _delete(route, deleted).status_code == 204
+    (entry,) = _entries(owner)
+    left = {'gone', 'kept'} - {deleted}
+    assert set(entry['conversation_ids']) == set(entry['quoted_conversation_ids']) == left
+    assert 'Invented' not in str(review_store.require_doc(owner.uid, entry))
+
+
+def test_a_same_conversation_mark_loses_the_other_title_and_goes_with_its_own_conversation(owner, route):
+    records = {'conversations/' + cid: conversations.get_conversation(owner.uid, cid) for cid in ('gone', 'kept')}
+    for cid in ('gone', 'kept'):
+        records['conversations/' + cid]['structured'] = {'title': 'Invented title of ' + cid}
+    edit = SimpleNamespace(
+        kind='merge_conversations',
+        target='conversations/kept',
+        other='conversations/gone',
+        before='',
+        after='',
+        reason='Invented reason',
+        evidence=['conversations/kept', 'conversations/gone'],
+    )
+    patch = {'dream_duplicate': True, 'dream_duplicate_of': 'gone'}
+    review_changes.record_agent_change(
+        owner.uid,
+        change_view.edit_change(owner.uid, edit, records, 'same'),
+        [review_changes.AgentEdit(collection='conversations', document_id='kept', patch=patch)],
+        edit_key='agent:merge_conversations:same',
+    )
+    assert 'Invented title of gone' in str(review_store.require_doc(owner.uid, _entries(owner)[0]))
+    assert _delete(route, 'gone').status_code == 204
+    (entry,) = _entries(owner)
+    change = review_store.require_doc(owner.uid, entry)['change']
+    assert change['before'] == 'Invented title of kept'
+    assert 'of gone' not in str(change) and 'reason' not in str(change['reason'])
+    assert _delete(route, 'kept').status_code == 204
+    assert _entries(owner) == []
+
+
+def test_an_entry_that_moved_to_a_living_conversation_stays(owner, monkeypatch):
+    _edit(owner, 'gone')
+    _without_ids(owner)
+    _merged_row(owner)
+    moved = _user(owner).collection('review_changes')
+    (snapshot,) = moved.stream()
+    for ids in (['gone'], firestore.DELETE_FIELD):  # Left by a merge on a server that does not know the id.
+        snapshot.reference.update({'conversation_ids': ids})
+        conversations.delete_conversation(owner.uid, 'gone')
+        review_changes.set_undone(owner.uid, _journal(owner)[0]['merged'], True)
+        assert _line(owner, 'merged') == 'Invented line of gone'
+        review_changes.set_undone(owner.uid, _journal(owner)[0]['merged'], False)
+    conversations.delete_conversation(owner.uid, 'merged')
+    assert _entries(owner) == []
+
+
+def test_one_unreadable_entry_does_not_keep_the_others(owner, route):
+    for text in ('First.', 'Second.', 'Third.'):
+        _edit(owner, 'gone', text)
+    _without_ids(owner)
+    names = sorted(row.id for row in _user(owner).collection('review_changes').stream())
+    unreadable = _user(owner).collection('review_changes').document(names[0])
+    unreadable.update({'transcript_overlay': {'review_encrypted_v1': 'unreadable'}})
+    assert _delete(route).status_code == 204
+    assert [row.id for row in _user(owner).collection('review_changes').stream()] == [names[0]]
+
+
+def test_an_unreadable_entry_with_a_quote_goes(owner, route):
+    _learn(owner, 'gone')
+    (snapshot,) = _user(owner).collection('review_changes').stream()
+    snapshot.reference.update({'change': {'review_encrypted_v1': 'unreadable'}})
+    assert _delete(route).status_code == 204
+    assert _entries(owner) == [] and _words(owner) == ['Zorblat']
 
 
 def test_unreadable_corrections_do_not_stop_the_deletion(owner, route):

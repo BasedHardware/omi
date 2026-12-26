@@ -51,7 +51,7 @@ class _FakeQuery:
         return _FakeQuery(self._collection, count)
 
     def select(self, field_paths) -> "_FakeQuery":
-        assert field_paths == []
+        assert field_paths == ['conversation_ids', 'quoted_conversation_ids', 'overlay_merged_from']
         return self
 
     def stream(self, transaction=None):
@@ -156,7 +156,7 @@ class _FakeCollectionReference:
         # by their emulator proofs, including matching-item purges.
         name, operator = {
             'proactivity_items': ('source_id', '=='),
-            'review_changes': ('conversation_ids', 'array_contains'),
+            'review_changes': ('conversation_ids', 'array_contains_any'),
         }[self.id]
         assert filter.field_path == name and filter.op_string == operator
         assert not self.documents

@@ -169,7 +169,7 @@ def reconcile(job_id: str, *, owner_epoch: int | None = None, firestore_client: 
 
 def resume_source_cleanup(job: dict) -> bool:
     """Replay only sealed source cleanup: no transcription or paid notes call."""
-    from database import conversations, conversations_v3
+    from database import conversations, conversations_v3, review_journal_erasure
     from utils.conversations import merge_conversations
     from utils.notification_dispatch import dispatch_merge_completed
 
@@ -191,6 +191,8 @@ def resume_source_cleanup(job: dict) -> bool:
         checkpoint(job['job_id'], job['lease_epoch'])
         source = conversations.get_conversation_raw_snapshot(owner, cid)
         if source is None:
+            # The lost worker may have stopped right after the row went.
+            review_journal_erasure.release_conversation(owner, cid, merged_into=target, client=conversations.db)
             continue
         if source.get('merge_job_id') != job['job_id'] or source.get('transcript_corrections_moved_to') != target:
             raise MergeLeaseLost('merge source binding changed; retain it')

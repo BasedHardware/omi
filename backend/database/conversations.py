@@ -4402,6 +4402,9 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
         if merge_claim is not None and sub.id == transcript_multipart.COLLECTION:
             continue  # The parent delete can still be refused. It takes the parts with it.
         delete_collection_recursive(sub, client=db)
+    if not merged_into:
+        # Before the row goes: once it is gone, a repeated delete can stop at once and never come back here.
+        review_journal_erasure.release_conversation(uid, conversation_id, merged_into=None, client=db)
     from database.go_conversation_purge import delete_document
 
     with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.USER_DELETE):
@@ -4413,9 +4416,12 @@ def delete_conversation(uid, conversation_id, *, merged_into=None, erase_later=F
 
     if any_execution_admission_enabled(uid):
         processing_backlog.remove(uid, conversation_id)
-    review_journal_erasure.release_conversation(uid, conversation_id, merged_into=merged_into, client=db)
-    # Corrections and the automatic summary retry marker are sibling owner documents, not children.
-    user_ref.collection('transcript_corrections').document(conversation_id).delete()
+    try:
+        # Also after the row is gone: an edit can have been saved in between.
+        review_journal_erasure.release_conversation(uid, conversation_id, merged_into=merged_into, client=db)
+    finally:
+        # Corrections and the automatic summary retry marker are sibling owner documents, not children.
+        user_ref.collection('transcript_corrections').document(conversation_id).delete()
     user_ref.collection('summary_auto_retry').document(conversation_id).delete()
     # The in-flight ledger is also a sibling; the fence stops new writes but
     # does not remove the row that already exists.
@@ -4501,6 +4507,7 @@ def delete_imported_limitless_conversations(
         delete_conversation(uid, cid)
 
     if batch_delete_refs:
+        review_journal_erasure.release_conversations(uid, batch_delete_ids, client=client)
         batch = client.batch()
         pending = 0
         for ref in batch_delete_refs:
@@ -4512,6 +4519,7 @@ def delete_imported_limitless_conversations(
                 pending = 0
         if pending > 0:
             batch.commit()
+        review_journal_erasure.release_conversations(uid, batch_delete_ids, client=client)
 
     deleted_ids = [*full_delete_ids, *batch_delete_ids]
     if deleted_ids:

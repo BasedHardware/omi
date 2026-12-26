@@ -7,6 +7,7 @@ from google.cloud import firestore
 
 from database import review_store as store
 from database.read_boundary import parse_payload_strict
+from database.review_journal_erasure import stored_ids
 from models.product_memory import LedgerWriteReason, MemoryKind, MemoryItem
 from models.review import ReviewChange
 from utils.memory.canonical_memory_adapter import read_canonical_memory_item
@@ -55,6 +56,7 @@ def record_merge(uid, change, edit, edit_key, *, expected_records=None):
             'memory_merge': True,
             'before': [s.model_dump(mode='python') for s in valid_sources],
             'phase': 'applying',
+            **stored_ids(change),
         }
         tx.set(ref, store.encode_doc(uid, data))
         return data
@@ -169,7 +171,6 @@ def set_undone(uid, change_id, undone, data):
         active = [first, second]
     else:
         active = [_merge(uid, latest['source'], latest['memory_edit']['content'], action)]
-    change = dict(latest['change'], undone=undone)
 
     @firestore.transactional
     def finish(tx):
@@ -178,6 +179,7 @@ def set_undone(uid, change_id, undone, data):
             raise store.ReviewConflict('Merge reversal changed during apply')
         if current['phase'] == 'applied':
             return current['change']
+        change = dict(current['change'], undone=undone)
         tx.update(ref, store.encode_doc(uid, {'change': change, 'phase': 'applied', 'active_memory_ids': active}))
         return change
 

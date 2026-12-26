@@ -57,7 +57,7 @@ def edit_change(uid, edit, records, key):
         # Summary-only typos may already be spelled correctly in the speech.
         # Show that actual sentence instead of fabricating a transcript quote.
         context = build_context(SimpleNamespace(kind='spelling', source_ref=source_ref, quote=edit.after), source)
-    return ReviewChange(
+    change = ReviewChange(
         change_id=change_id_for_key(uid, key),
         kind='other',
         title=edit.kind.replace('_', ' ').capitalize(),
@@ -69,3 +69,9 @@ def edit_change(uid, edit, records, key):
         refs=refs,
         created_at=datetime.now(timezone.utc),
     )
+    change._evidence_conversation_ids = frozenset(
+        base_ref(ref).partition('/')[2]
+        for ref in (edit.target, edit.other, *edit.evidence)
+        if ref.startswith('conversations/')
+    )
+    return change

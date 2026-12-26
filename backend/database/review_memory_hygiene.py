@@ -15,6 +15,7 @@ from google.cloud import firestore
 from database import memory_apply_store, memory_review_apply, review_store as store
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.read_boundary import parse_payload_strict
+from database.review_journal_erasure import stored_ids
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from models.agent_refs import base_ref
 from models.memory_apply import memory_content_hash, WriterAdmissionError
@@ -322,6 +323,7 @@ def record_change(uid, change, edit, edit_key, *, expected_records=None):
                 'source_generation': generation,
             },
             'revision': 0,
+            **stored_ids(change),
         }
         data['memory_hygiene']['after_graphs'] = {
             key: (None if key in {target_id, new_id} or (merging and key == other_id) else graph)
