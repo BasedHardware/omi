@@ -177,8 +177,8 @@ async def test_low_minutes_never_reach_a_client_that_stops_recording_on_the_even
     async def call(function, *args, **kwargs):
         if function is listen_runtime.check_credits_invalidation:
             return False
-        if function is listen_runtime.get_remaining_transcription_seconds:
-            return remaining
+        if function is listen_runtime.resolve_transcription_allowance:
+            return SimpleNamespace(remaining_seconds=remaining, reason='available')
         if function is listen_runtime.user_db.get_user_valid_subscription:
             return SimpleNamespace(plan=PlanType.plus)
         raise AssertionError(f'unexpected persistence call: {function}')
@@ -245,6 +245,8 @@ async def test_the_event_goes_out_once_when_live_minutes_run_out(monkeypatch, pl
             return False
         if function is listen_runtime.user_db.get_user_valid_subscription:
             return SimpleNamespace(plan=PlanType.plus)
+        if function is listen_runtime.resolve_transcription_allowance:
+            return SimpleNamespace(remaining_seconds=left, reason=reason)
         return 0
 
     async def flush_usage(*, final):
