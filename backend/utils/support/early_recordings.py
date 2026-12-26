@@ -9,8 +9,8 @@ before. When Support has checked that certain recordings are the owner's own, ``
 - A card made from recordings opens with them only when every one of its recordings is open.
 - They are shown as they are stored: nothing is summarized or sent.
 
-``undo`` puts the mark back on everything that is open on the account. Neither command erases anything, and a
-recording that was opened once has no expiry date again.
+``undo`` puts the mark back on everything that is open on the account. Neither command erases anything
+or sets an expiry date; a card that is rebuilt while it is closed gets the usual one.
 """
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ def _open(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _close(row: dict[str, Any]) -> dict[str, Any]:
-    # Without an expiry date: closing a recording again must never be a step towards erasing it.
+    # Without an expiry date: this command must never be a step towards erasing a recording.
     patch = {
         QUARANTINE_FIELD: True,
         'home_hidden': True,

@@ -299,5 +299,6 @@ python scripts/support/ops.py --ticket T --actor A --reason R early-recordings u
 - The dry run prints the checksum of the list. `--apply` needs the same one, so an approval holds for one list only.
 - One entry that is deleted, on hold, a card, or not closed as early refuses the whole list.
 - Opened recordings appear as they are stored: nothing is summarized, sent or indexed for search.
-- `undo` closes everything that is open on the account. Neither command erases anything or prints an id.
+- `undo` closes everything that is open on the account. Neither command erases
+  anything, sets an expiry date or prints an id. A card that is rebuilt while it is closed gets the usual expiry date.
 - A stopped `open` or `undo` can be run again; it goes on with what is left.
