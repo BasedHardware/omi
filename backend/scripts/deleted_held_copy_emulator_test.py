@@ -1349,9 +1349,9 @@ def last_card_of_a_recording(owner):
         owner.sweep(slow_pass_arrived=True)
         if not original:
             owner.assert_kept(path)
-            for table, rows in (('jobs', (f'{job}-0', f'{job}-1')), ('intakes', (job,))):
-                for row in rows:
-                    assert owner.client.collection(f'{NS}_{table}').document(row).get().exists, (table, row)
+            for part in (f'{job}-0', f'{job}-1'):
+                assert owner.client.collection(f'{NS}_jobs').document(part).get().exists, part
+            assert owner.client.collection(f'{NS}_intakes').document(job).get().exists
             owner.transcribed(f'{job}-0', **DROPPED)
             owner.transcribed(f'{job}-1')
             owner.complete(job, [name, 'live'])
