@@ -97,6 +97,8 @@ def test_the_exclusion_list_touches_nobody_else(monkeypatch):
         f'count:2,{OTHER_TAG},{TAG_U[:7]}',  # cut inside a tag
         f'count:1,{OTHER_TAG},{TAG_U}',
         f'count:2,{OTHER_TAG},',
+        f'count:2,{OTHER_TAG},{OTHER_TAG}',  # one tag twice hides a missing one
+        f'count:1,{OTHER_TAG},{OTHER_TAG}',
         'count:1,someone-else',  # a raw id is not a tag
         'count:-1',
         'count:x',

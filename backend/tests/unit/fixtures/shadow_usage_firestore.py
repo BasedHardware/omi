@@ -5,8 +5,6 @@ from google.api_core.exceptions import AlreadyExists
 from google.cloud.firestore_v1 import _helpers
 from google.cloud.firestore_v1.transforms import Increment, ArrayUnion
 
-from tests.unit.fixtures.strict_firestore_transaction import _field_mask
-
 
 def merge(target, patch):
     for key, value in patch.items():
@@ -52,7 +50,7 @@ class Doc:
         self.store.reads += 1
         data = self.store.docs.get(self.path)
         if data is not None and field_paths:
-            data = _field_mask(data, field_paths)
+            data = {k: v for k, v in data.items() if k in field_paths}
         return Snapshot(self.path, data)
 
     def create(self, data):
@@ -112,7 +110,7 @@ class Collection:
                 if f.op_string == '<' and (value is None or value >= operand):
                     matched = False
             if matched:
-                result.append(Snapshot(path, _field_mask(data, self.fields) if self.fields else data))
+                result.append(Snapshot(path, {k: v for k, v in data.items() if not self.fields or k in self.fields}))
         result = result[: self.cap] if self.cap else result
         self.store.reads += len(result)
         return iter(result)

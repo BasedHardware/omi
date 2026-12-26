@@ -43,11 +43,11 @@ COHORTS = (*ADMISSIONS, OTHER)
 def _excluded_tags(raw: str) -> frozenset[str] | None:
     """The exclusion list, or None when it cannot be trusted as complete.
 
-    ``count:<N>`` followed by exactly N owner tags, so a truncated or partly pasted
-    value is refused instead of silently admitting whoever fell off its end.
+    ``count:<N>`` followed by exactly N different owner tags, so a truncated, partly pasted
+    or doubled value is refused instead of silently admitting whoever is missing from it.
     """
     head, *tags = (entry.strip().lower() for entry in raw.split(','))
-    if head != f'count:{len(tags)}' or not all(_OWNER_TAG.fullmatch(tag) for tag in tags):
+    if head != f'count:{len(set(tags))}' or len(set(tags)) != len(tags) or not all(map(_OWNER_TAG.fullmatch, tags)):
         return None
     return frozenset(tags)
 

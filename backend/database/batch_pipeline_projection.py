@@ -946,7 +946,6 @@ class ProjectionStore:
             'updates': by_hour.get(hour_key, {}),
             'hour': hour_key,
             'billing_hours': by_hour,
-            'charged_hours': {hour.strftime('%Y-%m-%d-%H'): delta for hour, (delta, _) in deltas.items()},
             'billing_delta': billing_delta,
             'idle_billed': idle_billed,
             'idle_seconds': idle_seconds,

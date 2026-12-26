@@ -31,6 +31,7 @@ from config.sync_bridge_containment import (
 )
 from config.sync_finalize import custody_keep_admission, sync_finalize_target_recovery_enabled
 from models.finalization_owner import python_owns_finalization
+from google.api_core.exceptions import ServiceUnavailable
 from prometheus_client import Counter
 from utils.conversations.recorded_time import segment_span, segment_span_is_exact
 from utils.conversations.smart_merge_policy import user_managed as _policy_user_managed
@@ -229,23 +230,23 @@ def _shadow_contained_donor(uid: str, source: dict, target_id: str) -> None:
     logger.info('event=sync_bridge_contained_donor_shadow outcome=%s', outcome.value)
 
 
-# One attempt: an unreadable hold keeps today's refusal, and the follow-up retries anyway.
+# One attempt: a failed read is raised, so the caller retries it as an outage.
 HOLD_READ_SECONDS = 3
 
 
 def _custody_keep_admission(uid: str) -> str | None:
-    """The admitting entry, after a live legal-hold read. An active or unreadable hold keeps the refusal."""
+    """The admitting entry, after a live legal-hold read. An active hold keeps the refusal.
+
+    A failed read is raised as an outage, which every caller waits out. As a refusal, a notes job would give up
+    for good after the third one; as any other error, projection would park the unit.
+    """
     admission = custody_keep_admission(uid)
     if admission is None:
         return None
     try:
         hold = read_legal_hold(uid, timeout=HOLD_READ_SECONDS)
     except Exception as error:
-        logger.warning(
-            'event=sync_bridge outcome=keep_declined reason=authority_unavailable exception_type=%s',
-            bounded_exception_type(error),
-        )
-        return None
+        raise ServiceUnavailable('legal hold unreadable') from error
     return admission if hold is None or hold.get('active') is False else None
 
 

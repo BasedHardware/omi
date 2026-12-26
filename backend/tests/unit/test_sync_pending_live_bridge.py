@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import ServiceUnavailable
 
 from config.sync_bridge_containment import (
     CONTAINMENT_TOLERANCE_SECONDS,
@@ -986,13 +987,28 @@ def test_an_excluded_owner_keeps_the_refusal(monkeypatch, pending):
     assert store.rows == before
 
 
-@pytest.mark.parametrize(
-    'hold',
-    [{'active': True}, bridge.LegalHoldAuthorityUnavailable('fixture'), TimeoutError('fixture'), {'schema': 'unknown'}],
-)
-def test_an_active_or_unreadable_legal_hold_keeps_the_refusal(monkeypatch, caplog, pending, hold):
+@pytest.mark.parametrize('error', [bridge.LegalHoldAuthorityUnavailable('fixture'), TimeoutError('fixture')])
+def test_an_unreadable_legal_hold_is_an_outage_for_every_caller(monkeypatch, pending, error):
+    from utils.batch_pipeline.projection import head_holds_without_retry
+    from utils.enrichment.consumer import transient_dependency
+
     _admit(monkeypatch, '*')
-    read = MagicMock(side_effect=hold) if isinstance(hold, Exception) else MagicMock(return_value=hold)
+    monkeypatch.setattr(bridge, 'read_legal_hold', MagicMock(side_effect=error))
+    store, _, _, _ = pending
+    _hold_custody_on_both_sides(store)
+    before, kept, counted = deepcopy(store.rows), MagicMock(), _kept_all()
+    with pytest.raises(ServiceUnavailable) as raised:
+        _finish(kept)
+    assert transient_dependency(raised.value)  # A notes job retries and spends none of its refusals.
+    assert not head_holds_without_retry(raised.value, None)  # Projection waits and does not park the unit.
+    kept.assert_not_called()
+    assert store.rows == before and _kept_all() == counted
+
+
+@pytest.mark.parametrize('hold', [{'active': True}, {'schema': 'unknown'}])
+def test_an_active_or_unknown_legal_hold_keeps_the_refusal(monkeypatch, caplog, pending, hold):
+    _admit(monkeypatch, '*')
+    read = MagicMock(return_value=hold)
     monkeypatch.setattr(bridge, 'read_legal_hold', read)
     store, _, _, _ = pending
     _hold_custody_on_both_sides(store)
