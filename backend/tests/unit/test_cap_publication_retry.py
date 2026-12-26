@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import time
 from contextlib import nullcontext
 from concurrent.futures import Future
+from contextvars import Context
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 from threading import Barrier, Event, Lock, RLock, Thread
 from types import SimpleNamespace
 
 import pytest
 import requests.exceptions
 import urllib3.exceptions
+from google.auth.credentials import AnonymousCredentials
 from google.auth.exceptions import TransportError
 from google.api_core.exceptions import RetryError
 from google.api_core.exceptions import (
@@ -31,9 +34,11 @@ from google.api_core.exceptions import (
     ResourceExhausted,
     ServiceUnavailable,
 )
+from google.cloud import firestore, storage
 from google.cloud.firestore_v1 import ReadAfterWriteError
 from google.cloud.firestore_v1.transforms import Increment
 
+from database import legal_holds
 from database._client import (
     firestore_failure_reason,
     is_retryable_firestore_transaction_error,
@@ -42,6 +47,7 @@ from database._client import (
 from database.firestore_transaction_retry import FirestoreContentionExhausted, equal_jitter_delay
 from routers.listen.contracts import ListenSessionState
 from routers.listen.receiver import ListenReceiver, mark_listen_internal_error
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.observability import held_content as held_metrics
 from utils.sync import cap_hold, cap_hold_redrive, live_cap_manifest, live_cap_staging, live_cap_upload, live_cap_hold
 from utils.sync.live_cap_publication import Publication
@@ -370,6 +376,13 @@ class _Blob:
             raise NotFound(self.name)
         self.generation = stored.generation
         self.size = len(stored.payload)
+
+    def exists(self, timeout=10, retry=None) -> bool:
+        try:
+            self.reload()
+        except NotFound:
+            return False
+        return True
 
     def delete(self, if_generation_match=None, timeout=10, retry=None) -> None:
         stored = self.bucket.objects.get(self.name)
@@ -1246,11 +1259,11 @@ def test_retry_that_lost_a_fragment_composes_only_its_claimed_set(store, monkeyp
     drops: list[tuple[str, int]] = []
     original_drop = live_cap_staging._drop_unpublished_targets
 
-    def tracked_drop(bucket, uid, identity, part_ids, claimed_ids):
+    def tracked_drop(bucket, uid, identity, *args):
         # The stale-wider-composite deletion runs outside the seal transaction;
         # by the time it starts, this row's own commit is already applied.
         drops.append((store.docs[identity]['state'], store.applied))
-        return original_drop(bucket, uid, identity, part_ids, claimed_ids)
+        return original_drop(bucket, uid, identity, *args)
 
     monkeypatch.setattr(live_cap_staging, '_drop_unpublished_targets', tracked_drop)
     # Freeze commits; every seal commit then retires its transaction id after
@@ -1606,3 +1619,253 @@ async def test_cancelled_waiter_does_not_retry_an_upload_with_unknown_outcome():
     previous.set_result({'audio_generation': 7, 'audio_size': 36})
     await live_cap_upload.prepare(source, upload)
     assert source.fields['audio_generation'] == 7 and len(source.upload_attempts) == 1
+
+
+@pytest.mark.parametrize('lost', [False, True])
+@pytest.mark.parametrize('condition', ['active', 'unavailable', 'late', 'busy', 'temporary', 'clear'])
+def test_seal_commits_and_sweep_retries_protected_fragments(store, monkeypatch, lost, condition):
+    client = StrictFirestore(require_begun=True)
+    monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda **kwargs: client)
+    monkeypatch.setattr(live_cap_staging, 'uses_real_gcs_bucket', lambda _: True)
+    monkeypatch.setattr(_Bucket, 'name', 'synthetic', raising=False)
+    monkeypatch.setattr(_Blob, 'metageneration', 2, raising=False)
+    monkeypatch.setattr(_Blob, 'temporary_hold', condition == 'temporary', raising=False)
+    original, reload = _Blob.delete, _Blob.reload
+
+    def live_write():
+        with legal_holds.external_write_fence(UID, firestore_client=client):
+            pass
+
+    def pinned(blob, *, if_metageneration_match, **kwargs):
+        assert if_metageneration_match == 2 and kwargs['timeout'] == legal_holds.ERASE_RPC_SECONDS
+        Context().run(live_write)  # Another worker stores the same person's live audio.
+        with pytest.raises(legal_holds.DestructiveOperationInProgress):
+            legal_holds.place_legal_hold(UID, issuer='admin')
+        return original(blob, **kwargs)
+
+    monkeypatch.setattr(_Blob, 'delete', pinned)
+    identity, fragment = Publication(UID).identity, Publication(UID).identity
+    source = _plant_fragment_row(store, identity, fragment)
+    target = live_cap_staging._compose_target(store.bucket, UID, identity, [fragment]).name
+    if lost:
+        store.docs[f'users/{UID}/stt_cap_fragment_claims/{fragment}'] = {'hold_id': 'other'}
+        store.bucket.put(target, FRAGMENT_PAYLOAD, generation=3)
+    removable, protected = (target, source) if lost else (source, target)
+    kept = {'unavailable': 'other', 'busy': 'busy'}.get(condition, 'hold')
+    counter = held_metrics.STAGING_CLEANUP_DEFERRED.labels(reason=kept)._value
+    before = counter.get()
+    with monkeypatch.context() as scoped:
+        if condition == 'active':
+            legal_holds.place_legal_hold(UID, issuer='admin')
+        if condition == 'unavailable':
+            scoped.setattr(client, 'transaction', Mock(side_effect=RuntimeError('unavailable')))
+        if condition == 'busy':
+            legal_holds._hold_background_erase_gate(UID, 'go', client, renew=False)
+        if condition == 'late':
+
+            def late(blob, **kwargs):
+                reload(blob, **kwargs)
+                client.rows[('legal_holds', UID)] = {
+                    'schema_version': 'legal_hold.v1',
+                    'issuer': 'admin',
+                    'active': True,
+                }
+
+            scoped.setattr(_Blob, 'reload', late)
+        assert live_cap_staging.seal(UID, identity) is True
+        assert store.docs[identity]['state'] == ('superseded' if lost else 'held')
+        assert store.docs[identity]['staging_cleanup'] is (condition != 'clear')
+        assert counter.get() == before + (condition != 'clear')
+        if condition != 'clear':
+            assert store.deletes == []
+        # Only a hold on the account lets the sweep skip its other rows.
+        assert live_cap_staging.cleanup(UID, _Doc(store, identity)) is (condition in {'active', 'late'})
+    client.rows.pop(('legal_holds', UID), None)
+    client.rows.pop(('go_session_erase_gates', UID), None)
+    monkeypatch.setattr(_Blob, 'temporary_hold', False)
+    live_cap_staging.cleanup(UID, _Doc(store, identity))
+    assert store.deletes == [removable]
+    assert store.bucket.objects[protected].alive
+    assert store.docs[identity]['staging_cleanup'] is False
+
+
+async def test_one_slow_cleanup_row_ends_on_time_and_the_rest_are_reached(store, monkeypatch):
+    """Four lost fragments mean 15 names. Storage answers this row in 9 seconds each time, just under its limit."""
+    now = [1000.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time)
+    monkeypatch.setattr(live_cap_staging, 'time', clock)
+    slow, *quick = [Publication(UID).identity for _ in range(5)]
+    fragments = [Publication(UID).identity for _ in range(4)]
+    _plant_group_row(store, slow, fragments)
+    store.docs[slow] |= {'state': 'superseded', 'claimed_fragment_ids': [], 'staging_cleanup': True}
+    composed = [live_cap_staging._compose_target(store.bucket, UID, slow, [name]).name for name in fragments]
+    for name in composed:
+        store.bucket.put(name, FRAGMENT_PAYLOAD, generation=3)
+    sources = []
+    for identity in quick:
+        fragment = Publication(UID).identity
+        sources.append(_plant_fragment_row(store, identity, fragment))
+        store.docs[identity] |= {'state': 'held', 'claimed_fragment_ids': [fragment], 'staging_cleanup': True}
+        store.docs[f'users/{UID}/stt_cap_fragment_claims/{fragment}'] = {'hold_id': identity}
+    reload = _Blob.reload
+
+    def answer(blob, **kwargs):
+        now[0] += 9 if f'/{slow}.' in blob.name else 0
+        reload(blob, **kwargs)
+
+    monkeypatch.setattr(_Blob, 'reload', answer)
+
+    def discover(kind, **_kwargs):
+        found = []
+        for identity in [slow, *quick] if kind == 'cleanup' else []:
+            reference = _Doc(store, identity)
+            reference.path = f'users/{UID}/stt_cap_holds/{identity}'
+            found.append(SimpleNamespace(id=identity, reference=reference))
+        return found
+
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', discover)
+    monkeypatch.setattr(cap_hold_redrive, 'account_deletion_blocks_user_work', lambda _uid: False)
+    monkeypatch.setattr(cap_hold_redrive, '_schedule_fleet_snapshot', lambda: None)
+    monkeypatch.setattr(cap_hold_redrive, '_paid_choices', AsyncMock(return_value=[]))
+    await cap_hold_redrive.sweep()
+    assert now[0] - 1000 <= live_cap_staging.CLEANUP_SECONDS + 10
+    assert store.docs[slow]['staging_cleanup'] is True
+    assert [store.docs[identity]['staging_cleanup'] for identity in quick] == [False] * 4
+    assert not any(store.bucket.objects[name].alive for name in [*sources, *composed])
+
+    monkeypatch.setattr(_Blob, 'reload', reload)
+    await cap_hold_redrive.sweep()  # Storage recovered: the row finishes from where it is.
+    assert store.docs[slow]['staging_cleanup'] is False
+    assert all(store.bucket.objects[f'chunks/{UID}/cap-held/{name}.opus.enc'].alive for name in fragments)
+
+
+def _guarded(monkeypatch):
+    """The real bucket's branch, with a strict store behind the hold check."""
+    client = StrictFirestore(require_begun=True)
+    monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda **kwargs: client)
+    monkeypatch.setattr(live_cap_staging, 'uses_real_gcs_bucket', lambda _: True)
+    monkeypatch.setattr(_Blob, 'metageneration', 2, raising=False)
+    monkeypatch.setattr(_Blob, 'temporary_hold', False, raising=False)
+    return client
+
+
+@pytest.mark.parametrize('condition', ['malformed', 'not_found', 'claim'])
+def test_a_check_that_cannot_answer_keeps_the_audio_and_the_flag(store, monkeypatch, condition):
+    client = _guarded(monkeypatch)
+    identity, fragment = Publication(UID).identity, Publication(UID).identity
+    source = _plant_fragment_row(store, identity, fragment)
+    if condition == 'malformed':
+        client.rows[('legal_holds', UID)] = {'active': 'yes'}
+    if condition == 'not_found':
+        monkeypatch.setattr(client, 'transaction', Mock(side_effect=NotFound('database')))
+    if condition == 'claim':
+        store.docs[identity] |= {'state': 'held', 'claimed_fragment_ids': [fragment], 'staging_cleanup': True}
+        monkeypatch.setattr(live_cap_staging, '_fragment_claim_ref', Mock(side_effect=RuntimeError('unavailable')))
+        counter = held_metrics.STAGING_CLEANUP_DEFERRED.labels(reason='other')._value
+        before = counter.get()
+        assert live_cap_staging.cleanup(UID, _Doc(store, identity)) is False
+        assert counter.get() == before + 1
+    else:
+        assert live_cap_staging.seal(UID, identity) is True
+    assert store.deletes == [] and store.bucket.objects[source].alive
+    assert store.docs[identity]['staging_cleanup'] is True
+
+
+@pytest.mark.parametrize('already_sealed', [False, True])
+@pytest.mark.parametrize('expired_only', [False, True])
+def test_a_live_seal_leaves_slow_cleanup_to_the_sweep(store, monkeypatch, expired_only, already_sealed):
+    now, limits = [1000.0], []
+    monkeypatch.setattr(live_cap_staging, 'time', SimpleNamespace(monotonic=lambda: now[0], time=time.time))
+    bounded = live_cap_staging.rpc_deadline.rpc_deadline
+
+    def limit(at):
+        limits.append(at - now[0])
+        return bounded(time.monotonic() + 60)
+
+    monkeypatch.setattr(live_cap_staging.rpc_deadline, 'rpc_deadline', limit)
+    identity, fragment = Publication(UID).identity, Publication(UID).identity
+    _plant_fragment_row(store, identity, fragment)
+    if expired_only:
+        store.docs[identity]['writer_until'] = 0
+    if already_sealed:  # The sweep sealed a paused recording, and its cleanup is still due when the sound resumes.
+        store.docs[identity] |= {'state': 'held', 'claimed_fragment_ids': [fragment], 'staging_cleanup': True}
+    assert live_cap_staging.seal(UID, identity, expired_only=expired_only) is not already_sealed
+    assert limits == [60 if expired_only else 8]
+
+
+def test_cleanup_limits_every_request_of_the_real_clients(monkeypatch):
+    database = firestore.Client(project='synthetic', credentials=AnonymousCredentials())
+    files = storage.Client(project='synthetic', credentials=AnonymousCredentials())
+    read = Mock(side_effect=RuntimeError('no network'))
+    monkeypatch.setattr(database._firestore_api, 'batch_get_documents', read)
+    send = Mock(side_effect=RuntimeError('no network'))
+    monkeypatch.setattr(files._http, 'request', send)
+    monkeypatch.setattr(live_cap_staging, 'get_firestore_client', lambda: database)
+    monkeypatch.setattr(live_cap_staging.cap_hold, 'get_private_cloud_sync_bucket', lambda: files.bucket('synthetic'))
+    assert live_cap_staging.cleanup(UID, database.document('users/a'), 5) is False
+    assert 0 < read.call_args.kwargs['timeout'] <= 5 and read.call_args.kwargs['retry'] is None
+    with live_cap_staging.rpc_deadline.rpc_deadline(time.monotonic() + 5), pytest.raises(RuntimeError):
+        files.bucket('synthetic').blob('a').reload(timeout=10, retry=None)
+    assert send.call_args.kwargs['timeout'] <= 5
+
+
+async def test_rows_on_hold_or_slow_do_not_starve_the_others(store, monkeypatch):
+    asked, now, resumed = [], [1000.0], []
+    monkeypatch.setattr(cap_hold_redrive, 'time', SimpleNamespace(monotonic=lambda: now[0], time=time.time))
+    monkeypatch.setattr(cap_hold_redrive.store, 'resume_after', lambda *where: resumed.append(where))
+    rows = [('held', n) for n in range(40)] + [('free', n) for n in range(3)]
+    limits = {}
+
+    def discover(kind, limit=None):
+        limits[kind] = limit
+        found = []
+        for uid, n in rows if kind == 'cleanup' else []:
+            path = f'users/{uid}/stt_cap_holds/{n}'
+            found.append(SimpleNamespace(id=str(n), reference=SimpleNamespace(path=path)))
+        return found
+
+    def cleanup(uid, _ref):
+        asked.append(uid)
+        now[0] += 200 if uid == 'slow' else 0
+        return uid == 'held'
+
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', discover)
+    monkeypatch.setattr(cap_hold_redrive.live_cap_staging, 'cleanup', cleanup)
+    monkeypatch.setattr(cap_hold_redrive, 'account_deletion_blocks_user_work', lambda _uid: False)
+    monkeypatch.setattr(cap_hold_redrive, '_schedule_fleet_snapshot', lambda: None)
+    monkeypatch.setattr(cap_hold_redrive, '_paid_choices', AsyncMock(return_value=[]))
+    await cap_hold_redrive.sweep()
+    assert asked == ['held', 'free', 'free', 'free'] and limits['cleanup'] == 50
+    assert resumed == []
+    asked.clear()
+    rows[:] = [('slow', n) for n in range(5)]  # Out of time after two rows, so the next sweep starts at the third.
+    await cap_hold_redrive.sweep()
+    assert asked == ['slow', 'slow'] and resumed == [('cleanup', 'users/slow/stt_cap_holds/1')]
+    limits.clear()
+    monkeypatch.setattr(cap_hold_redrive.store, 'resume_after', Mock(side_effect=RuntimeError('unavailable')))
+    await cap_hold_redrive.sweep()
+    assert 'handoff' in limits  # Losing the place in the queue does not stop the rest of the sweep.
+
+
+def test_discovery_continues_after_the_row_a_sweep_stopped_at(monkeypatch):
+    saved, starts = {}, []
+
+    def document(name):
+        return SimpleNamespace(
+            get=lambda timeout: SimpleNamespace(to_dict=lambda: saved.get(name)),
+            set=lambda fields, timeout: saved.update({name: fields}),
+        )
+
+    def page(kind, *, after=None, firestore_client=None, limit=None):
+        starts.append(after)
+        return [SimpleNamespace(reference=SimpleNamespace(path=f'users/a/stt_cap_holds/{n}')) for n in range(limit)]
+
+    client = SimpleNamespace(collection=lambda name: SimpleNamespace(document=lambda kind: document((name, kind))))
+    monkeypatch.setattr(cap_hold_redrive.store, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(cap_hold_redrive.store, 'page', page)
+    cap_hold_redrive.store.discover('cleanup', limit=3)
+    cap_hold_redrive.store.resume_after('cleanup', 'users/a/stt_cap_holds/0')
+    cap_hold_redrive.store.discover('cleanup', limit=3)
+    assert starts == [None, 'users/a/stt_cap_holds/0']

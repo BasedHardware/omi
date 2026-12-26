@@ -24,6 +24,8 @@ KINDS = {
 }
 # Hand-offs arrive at held-recovery volume (~6.6k/day measured 11-01); 5 per 2-minute sweep is 3.6k/day.
 HANDOFF_PAGE = 50
+# Rows of an account on hold stay in this queue until the hold is released, so a small page would starve the others.
+CLEANUP_PAGE = 50
 
 
 def _snapshot_timeout(timeout: float | None) -> float:
@@ -59,6 +61,11 @@ def discover(kind: str, *, limit: int | None = None):
     # next rotation; it cannot pin discovery forever on a poison first page.
     cursor.set({'after': rows[-1].reference.path if len(rows) == size else None}, timeout=10)
     return rows
+
+
+def resume_after(kind: str, path: str) -> None:
+    """A sweep that ran out of time continues after the last row it visited."""
+    get_firestore_client().collection('cap_hold_redrive').document(kind).set({'after': path}, timeout=10)
 
 
 def choices_cursor(firestore_client=None) -> str | None:

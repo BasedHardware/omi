@@ -15,14 +15,16 @@ from typing import Any
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound, PreconditionFailed
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from database import rpc_deadline
 from database._client import (
     get_data_plane_firestore_client as get_firestore_client,
     is_retryable_firestore_transaction_error,
 )
-from database.legal_holds import external_write_fence
+from database.legal_holds import LegalHoldActive, external_write_fence
 from utils.encryption import encrypt
-from utils.observability.held_content import record_publication_retry
-from utils.other.storage import owner_storage_write_gate
+from utils.observability.held_content import record_publication_retry, record_staging_cleanup_deferred
+from utils.other.storage import owner_storage_write_gate, uses_real_gcs_bucket
+from utils.other.temporary_files import erase_version, kept_reason
 from utils.sync import cap_hold, live_cap_journal
 from utils.sync.live_cap_publication import UNRECOVERED, Publication, commit_publication
 
@@ -32,6 +34,10 @@ FRAGMENT_SECONDS = 15
 MAX_FRAGMENTS = 4
 MAX_FRAGMENT_BYTES = 32 * 1024
 WRITER_SECONDS = 120
+# One row may need up to 2**MAX_FRAGMENTS - 1 names. Slow storage must not hold up the rows after it.
+CLEANUP_SECONDS = 60
+# A live seal cleans up while the recording waits. What is left goes to the sweep.
+LIVE_CLEANUP_SECONDS = 8
 # A lost precondition is retried against a fresh read. The separate row is
 # only for a group that has already left staging.
 _STAGING_APPEND_ATTEMPTS = 3
@@ -370,8 +376,29 @@ def _counted_seconds(row: dict, parts: list[dict], claimed: list[dict]) -> float
     return sum(float(part.get('frames') or 0) / rate for part in claimed)
 
 
+def _erase_staged(uid: str, blob: Any, deadline: float, generation: int | None = None) -> None:
+    """Erase one version, or raise so the row keeps its cleanup flag for the sweep."""
+    if time.monotonic() > deadline:
+        raise TimeoutError('staging cleanup ran out of time')
+    try:
+        blob.reload(timeout=10, retry=None)
+    except NotFound:
+        return
+    if generation is not None and int(blob.generation) != generation:
+        return
+    try:
+        if uses_real_gcs_bucket(blob.bucket):
+            erase_version(uid, blob)
+        else:
+            blob.delete(if_generation_match=blob.generation, timeout=10, retry=None)
+    except NotFound:
+        # The hold check can raise this too. Only a version that is really gone is done.
+        if blob.exists(timeout=10, retry=None):
+            raise
+
+
 def _drop_unpublished_targets(
-    bucket: Any, uid: str, identity: str, part_ids: list[str], claimed_ids: list[str]
+    bucket: Any, uid: str, identity: str, part_ids: list[str], claimed_ids: list[str], deadline: float
 ) -> None:
     """Remove composes this row published before losing fragments to another row.
 
@@ -385,20 +412,29 @@ def _drop_unpublished_targets(
     for size in range(1, len(lost) + 1):
         for extra in itertools.combinations(lost, size):
             target = _compose_target(bucket, uid, identity, [*claimed, *extra])
-            try:
-                target.reload(timeout=10, retry=None)
-            except NotFound:
-                continue
-            try:
-                target.delete(if_generation_match=target.generation, timeout=10, retry=None)
-            except (NotFound, PreconditionFailed):
-                pass
+            _erase_staged(uid, target, deadline)
 
 
-def cleanup(uid: str, ref: Any) -> None:
-    row = ref.get(timeout=10).to_dict() or {}
-    if not row.get('staging_cleanup') or row.get('state') in {'staging', 'sealing'}:
-        return
+def cleanup(uid: str, ref: Any, seconds: float = CLEANUP_SECONDS) -> bool:
+    """Erase what a sealed row no longer needs. Returns whether the account is on hold, which refuses all its rows."""
+    bucket = cap_hold.get_private_cloud_sync_bucket()
+    rpc_deadline.bind_firestore_client(get_firestore_client())
+    rpc_deadline.bind_storage_client(getattr(bucket, 'client', None))
+    deadline = time.monotonic() + seconds
+    try:
+        with rpc_deadline.rpc_deadline(deadline):
+            row = ref.get(timeout=10).to_dict() or {}
+            if row.get('staging_cleanup') and row.get('state') not in {'staging', 'sealing'}:
+                _cleanup(uid, ref, row, bucket, deadline)
+        return False
+    except Exception as error:
+        # Publication already committed. Leave staging_cleanup set for the rotating sweep.
+        record_staging_cleanup_deferred(kept_reason(error))
+        logger.warning('event=stt_cap_live_held outcome=cleanup_deferred exception_type=%s', type(error).__name__)
+        return isinstance(error, LegalHoldActive)
+
+
+def _cleanup(uid: str, ref: Any, row: dict, bucket: Any, deadline: float) -> None:
     identity = _hold_identity(ref)
     # Rows sealed before claims existed have no list. Those deletes are the
     # previous behavior. A present list, even empty, deletes nothing this row
@@ -406,9 +442,15 @@ def cleanup(uid: str, ref: Any) -> None:
     claimed_ids = row.get('claimed_fragment_ids')
     legacy = claimed_ids is None
     claimed = set(claimed_ids or [])
-    bucket = cap_hold.get_private_cloud_sync_bucket()
+    parts = row.get('stage_parts') or []
+    if not legacy:
+        if len(parts) > MAX_FRAGMENTS:
+            raise ValueError('invalid live staging part count')
+        part_ids = [part['id'] for part in parts if part.get('id')]
+        if set(part_ids) - claimed:
+            _drop_unpublished_targets(bucket, uid, identity, part_ids, claimed_ids, deadline)
     unresolved = False
-    for part in row.get('stage_parts') or []:
+    for part in parts:
         if not legacy and part.get('id') not in claimed:
             continue
         if not legacy:
@@ -425,13 +467,10 @@ def cleanup(uid: str, ref: Any) -> None:
                 continue
         if not part['audio_path'].startswith(f'chunks/{uid}/cap-held/'):
             raise ValueError('live staging cleanup owner mismatch')
-        try:
-            bucket.blob(part['audio_path']).delete(if_generation_match=part['audio_generation'], timeout=10, retry=None)
-        except (NotFound, PreconditionFailed):
-            pass
+        _erase_staged(uid, bucket.blob(part['audio_path']), deadline, int(part['audio_generation']))
     if unresolved:
         # Leave the flag set so the cleanup sweep can try this row again.
-        return
+        raise RuntimeError('fragment claim unreadable')
     # A purged tombstone may have replaced the row while cleanup ran. Never
     # resurrect it or erase newer authority fields with a full document set.
     try:
@@ -444,6 +483,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
     client = get_firestore_client()
     ref = cap_hold.holds(uid).document(identity)
     bucket = cap_hold.get_private_cloud_sync_bucket()
+    cleanup_seconds = CLEANUP_SECONDS if expired_only else LIVE_CLEANUP_SECONDS
 
     @firestore.transactional
     def freeze(tx: Any):
@@ -460,7 +500,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
 
     try:
         if not commit_publication(client, freeze):
-            cleanup(uid, ref)
+            cleanup(uid, ref, cleanup_seconds)
             return False
     except live_cap_journal.PendingFragment as pending:
         live_cap_journal.restore(uid, identity, pending.row, append)
@@ -470,19 +510,11 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
         # would close the live socket with 1011 even though the audio is durable.
         return _leave_for_redrive(error, ref)
 
-    # Composites an earlier attempt of this row composed over fragments a later
-    # attempt lost are unpublished garbage. Deleting them is up to
-    # 2**MAX_FRAGMENTS - 1 sequential GCS calls with 10s timeouts, so they run
-    # after the commit, never inside the transaction callback.
-    unpublished: tuple[list[str], list[str]] | None = None
-
     @track_queue_transaction(firestore.transactional)
     def commit(tx: Any):
-        nonlocal unpublished
         with external_write_fence(uid, firestore_client=client, transaction=tx):
             row = ref.get(transaction=tx).to_dict() or {}
             if row.get('state') != 'sealing':
-                unpublished = None
                 return False
             parts = row['stage_parts']
             if not 0 < len(parts) <= MAX_FRAGMENTS:
@@ -509,14 +541,12 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
                 if not holder:
                     tx.create(_fragment_claim_ref(uid, fragment_id), _fragment_claim(identity, fragment_id))
                 claimed.append(part)
-            part_ids = list(by_id)
             claimed_ids = [part['id'] for part in claimed]
             if not claimed:
                 # This attempt may already have composed, then lost the claim
                 # commit and retried. Those destinations are dropped after the
                 # superseded row commits. The fragment sources belong to the
                 # rows that won the claims.
-                unpublished = (part_ids, [])
                 tx.set(
                     ref,
                     {
@@ -524,7 +554,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
                         'seconds': 0,
                         'stage_parts': parts,
                         'claimed_fragment_ids': [],
-                        'staging_cleanup': False,
+                        'staging_cleanup': True,
                         'live_custody_version': 4,
                         'created_at': row.get('created_at', time.time()),
                         'started_at': row.get('started_at'),
@@ -532,12 +562,6 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
                     },
                 )
                 return True
-            if len(claimed) < len(by_id):
-                # An earlier attempt may have composed the wider set this row
-                # could still claim then. That object is unpublished garbage.
-                unpublished = (part_ids, claimed_ids)
-            else:
-                unpublished = None
             # Composition copies authenticated encryption frames verbatim. The
             # reader decodes each independent Opus clock before joining PCM.
             target = _compose_target(bucket, uid, identity, claimed_ids)
@@ -597,13 +621,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
         result = commit_publication(client, commit)
     except Exception as error:
         return _leave_for_redrive(error, ref)
-    if unpublished is not None:
-        # Post-commit cleanup, owned by the row that committed. Every candidate
-        # is this hold's own compose destination — never a fragment source,
-        # never another hold's object — and the committed set itself is never a
-        # candidate, so a failure here can only leave garbage behind.
-        _drop_unpublished_targets(bucket, uid, identity, unpublished[0], unpublished[1])
-    cleanup(uid, ref)
+    cleanup(uid, ref, cleanup_seconds)
     return result
 
 

@@ -127,7 +127,9 @@ created after cutoff remains excluded. Waiting-choice users are never processed.
 
 Each of three independent discovery streams (choices, staging/sealing, cleanup)
 reads a bounded page per sweep, ordered by full document name with a durable
-keyset cursor. Staging/sealing and cleanup stay at five rows; the choices page is
+keyset cursor. Staging/sealing stays at five rows and cleanup reads 50.
+Cleanup stops after 300 seconds and moves its cursor back to the last row it
+visited, so the next sweep continues there. The choices page is
 `CAP_HOLD_REDRIVE_CHOICES_PAGE` (default and ceiling 8) while
 `CAP_HOLD_REDRIVE_PARALLEL_DRAIN_ENABLED` is on (default), and five when it is
 off — the legacy drain shape. The eight-owner bound uses half of the shared
@@ -323,7 +325,8 @@ Cleanup never recreates a source. Purged receipts prevent late publication.
 
 Reserve 64 retained-source slots plus **one overlap slot** per writer block. Each
 slot is 128 KiB + 128 bytes; the extra covers four fragments coexisting with their
-composed source. A writer cannot advance until that group's cleanup succeeds.
+composed source. A writer advances once the group is sealed. Cleanup that stops early
+(a hold, slow storage) is left to the sweep, so an account on hold keeps both.
 Slots are consumed after durable stage/publication receipt, never before upload.
 Retries keep the same fragment and acquisition identities. An unresolved reply
 prevents refund. Clean close and block rollover refund every reserved byte beyond

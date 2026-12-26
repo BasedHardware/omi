@@ -29,6 +29,8 @@ LEGACY_SWEEP_SECONDS = 900
 # Slots refill, so a sweep with one big backlog always lasts this long. It stays short because
 # the sealing, hand-off, journal and fleet-gauge steps run once per sweep (gauge alert at 900 s).
 SWEEP_SECONDS = 300
+# The cleanup step of one sweep, without what the sealing step does. One row may still finish after it.
+CLEANUP_SWEEP_SECONDS = 300
 # Keep the refresh cadence below the held-content acceptance gate's 300-second
 # maximum age, leaving 180 seconds for aggregation completion and scheduler delay.
 FLEET_SNAPSHOT_MAX_AGE_SECONDS = 300.0
@@ -274,15 +276,30 @@ async def sweep() -> dict:
                 counts['sealed'] += 1
         except Exception as error:
             logger.warning('event=cap_hold_redrive outcome=seal_deferred exception_type=%s', type(error).__name__)
-    cleanup = await run_blocking(db_executor, store.discover, 'cleanup')
+    cleanup = await run_blocking(db_executor, store.discover, 'cleanup', limit=store.CLEANUP_PAGE)
+    cleanup_ends = time.monotonic() + CLEANUP_SWEEP_SECONDS
+    on_hold: set[str] = set()
+    last_path: str | None = None
     for snap in cleanup:
+        if time.monotonic() > cleanup_ends:
+            # Discovery moved past the whole page. Go on from here next time, or the same first rows would block the rest.
+            try:
+                if last_path:
+                    await run_blocking(db_executor, store.resume_after, 'cleanup', last_path)
+            except Exception as error:
+                logger.warning(
+                    'event=cap_hold_redrive outcome=cleanup_resume_deferred exception_type=%s', type(error).__name__
+                )
+            break
+        last_path = snap.reference.path
         uid = owner(snap, 'stt_cap_holds')
-        if uid is None:
+        if uid is None or uid in on_hold:
             continue
         try:
             if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
                 continue
-            await run_blocking(storage_executor, live_cap_staging.cleanup, uid, snap.reference)
+            if await run_blocking(storage_executor, live_cap_staging.cleanup, uid, snap.reference):
+                on_hold.add(uid)
         except Exception as error:
             logger.warning('event=cap_hold_redrive outcome=cleanup_deferred exception_type=%s', type(error).__name__)
     handoffs = await run_blocking(db_executor, store.discover, 'handoff', limit=store.HANDOFF_PAGE)
