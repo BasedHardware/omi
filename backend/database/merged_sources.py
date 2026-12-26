@@ -129,11 +129,7 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
     """
     if isinstance(source_ids, (str, bytes, Mapping)):
         raise tombstones.ConversationDeleteTargetChanged(conversation_id)
-    listed = [
-        cid
-        for cid in dict.fromkeys(tombstones.source_list(list(source_ids)))
-        if isinstance(cid, str) and cid and '/' not in cid and cid != conversation_id
-    ]
+    listed = [cid for cid in dict.fromkeys(tombstones.source_list(list(source_ids))) if cid != conversation_id]
     if not listed:
         return []
     client = _client.db
