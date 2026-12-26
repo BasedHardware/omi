@@ -883,7 +883,7 @@ def _copy_audio_chunks_for_merge(
                 identity = _copied_source_identity(chunk)
                 _copy_bridge_chunk(uid, target, source_blob, new_path, identity, existing_in(name).get(new_path))
 
-    # After the files: writing one compares it with raw audio already stored for its time.
+    # Audio the listing left out. No playback reader finds these copies.
     if checked:
         from utils.conversations.merge_carried_audio import carry_audio
 

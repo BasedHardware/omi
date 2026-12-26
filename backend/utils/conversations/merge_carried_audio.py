@@ -2,28 +2,25 @@
 
 A recording often stores the same second twice: raw, and in the file that plays. A listing leaves out raw audio
 wherever other audio has the same time. That is right for playback, but two connections can overlap in time with
-different sound, and a merge then deletes its sources. So the merged recording gets this audio too. There, the same
-copied files still cover its time, so nothing new is played.
+different sound, and a merge then deletes its sources. So the merged recording keeps this audio too.
+
+It is kept apart from the raw audio that playback looks at. The copied files already cover its time, so no reader needs
+it there, and one pack that a strict reader can't open makes it refuse the whole recording.
 """
 
-import hashlib
 from concurrent.futures import wait
 from typing import Any
 
-from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.api_core.exceptions import PreconditionFailed
 
-from utils import encryption
 from utils.conversations.merge_skipped_audio import MergeAudioOutcome, count_audio, stored_seconds
 from utils.executors import storage_executor
 from utils.other import storage
-from utils.other.audio_frame_table import FRAME_SCHEMA, committed_frames, gapped_frames
-from utils.other.audio_outbox import commit_capture
 from utils.other.raw_live_source import receipt_bucket
 
-# The pool is shared, so one merge takes only a few of its workers. A pack holds about a minute of sound.
+# The pool is shared, so one merge takes only a few of its workers.
 PARALLEL_COPIES = 8
-# Audio no listing could read before the merge. One such pack makes a strict reader refuse the whole recording, so
-# the merged recording keeps it apart, where only deletion, an export and the next merge find it.
+# Under the recording's ``audio-outbox/``, where only deletion, an export and the next merge find it.
 SET_ASIDE = 'set-aside'
 
 
@@ -32,7 +29,7 @@ def carry_audio(uid: str, target_id: str, items: list[dict[str, Any]], source_id
     items = items + _set_aside_before(uid, source_ids, private)
     for at in range(0, len(items), PARALLEL_COPIES):
         batch = items[at : at + PARALLEL_COPIES]
-        copies = [storage_executor.submit(_carry, uid, target_id, item.get('run', item)) for item in batch]
+        copies = [storage_executor.submit(_carry, uid, target_id, item.get('run', item), private) for item in batch]
         wait(copies)  # None may still be writing once a failed merge is rolled back.
         for item, copy in zip(batch, copies):
             if copy.exception() is not None:
@@ -50,59 +47,34 @@ def _set_aside_before(uid: str, source_ids: list[str], private: Any) -> list[dic
     ]
 
 
-def _carry(uid: str, target_id: str, stored: dict[str, Any]) -> None:
-    private = storage.get_private_cloud_sync_bucket()
+def _carry(uid: str, target_id: str, stored: dict[str, Any], private: Any) -> None:
     path, generation = stored['path'], int(stored['generation'])
-    prefix, owner, source_id, rest = path.split('/', 3)
+    prefix, owner, name = path.split('/', 2)
     if owner != uid or prefix not in ('raw-live', 'chunks', 'audio-outbox'):
         raise ValueError('merge source audio is outside its owner')
-    if prefix == 'audio-outbox':
-        _copy(uid, private, private.blob(path), generation, private, f'{prefix}/{uid}/{target_id}/{rest}')
+    into = f'audio-outbox/{uid}/{target_id}'
+    if prefix == 'audio-outbox':  # Set aside by an earlier merge.
+        _copy(uid, private, path, generation, private, f"{into}/{name.split('/', 1)[1]}")
         return
-    aside = f'audio-outbox/{uid}/{target_id}/{SET_ASIDE}/{prefix}/{source_id}/{rest}'
     if prefix == 'chunks':
         bucket = storage.chunk_source_bucket(stored.get('bucket'))
-        _copy(uid, bucket, bucket.blob(path), generation, private, aside)
-        return
-    bucket = receipt_bucket(private, stored.get('bucket') or private.name)
-    blob = bucket.blob(path, generation=generation)
-    blob.reload(if_generation_match=generation, timeout=10, retry=None)
-    metadata = blob.metadata or {}
-    if stored.get('reason') not in (None, 'disabled'):
-        _copy(uid, bucket, blob, generation, private, aside)
-    elif metadata.get('frame_schema') != FRAME_SCHEMA and metadata.get('gap_count') == '0':
-        # The private bucket is always listed. A regional pack without a committed route is not.
-        _copy(uid, bucket, blob, generation, private, f'{prefix}/{uid}/{target_id}/{rest}')
-    elif not _commit_with_frames(uid, target_id, rest, bucket, blob, generation):
-        _copy(uid, bucket, blob, generation, private, aside)
+    else:
+        bucket = receipt_bucket(private, stored.get('bucket') or private.name)
+    # The bucket and the source recording stay in the name, so no two objects meet.
+    aside = f'{into}/{SET_ASIDE}/{bucket.name}'
+    if prefix == 'raw-live':
+        # The pack's manifest has its gaps and frame times. Its folder has the same name as the pack's.
+        folder = f"audio-outbox/{uid}/{name.rsplit('/', 1)[0]}/"
+        for manifest in bucket.list_blobs(prefix=folder, timeout=30, retry=None):
+            held = manifest.name.split('/', 2)[2]
+            if '/' not in manifest.name.removeprefix(folder):
+                _copy(uid, bucket, manifest.name, int(manifest.generation), private, f'{aside}/audio-outbox/{held}')
+    _copy(uid, bucket, path, generation, private, f'{aside}/{prefix}/{name}')
 
 
-def _commit_with_frames(uid, target_id, rest, bucket, blob, generation) -> bool:
-    """Only a pack's manifest knows its gaps, and it names the pack's own recording. So the copy gets a new one."""
-    metadata = blob.metadata or {}
-    framed = metadata.get('frame_schema') == FRAME_SCHEMA
-    try:
-        frames, _ = (committed_frames if framed else gapped_frames)(bucket, blob, uid)
-        raw = blob.download_as_bytes(if_generation_match=generation, timeout=30, retry=None)
-        encrypted = metadata.get('encrypted') == 'true'
-        raw = encryption.decrypt_audio_file(raw, uid) if encrypted else raw
-        if hashlib.sha256(raw).hexdigest() != metadata['sha256']:
-            return False
-    except (NotFound, ValueError, KeyError, TypeError):
-        return False  # Damaged before the merge.
-    commit_capture(
-        uid,
-        raw,
-        f"{target_id}/{rest.rsplit('/', 1)[0]}",
-        {**metadata, 'conversation_id': target_id},
-        frames,
-        data_protection_level='enhanced' if encrypted else 'standard',
-    )
-    return True
-
-
-def _copy(uid, bucket, blob, generation, target, name) -> None:
+def _copy(uid: str, bucket: Any, path: str, generation: int, target: Any, name: str) -> None:
     """A server-side copy of exactly the listed version. It never replaces what is already there."""
+    blob = bucket.blob(path)
     try:
         with storage.owner_storage_write_gate(uid, target):
             bucket.copy_blob(

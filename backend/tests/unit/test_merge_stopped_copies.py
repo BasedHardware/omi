@@ -49,7 +49,7 @@ class Recordings:
             patch.setattr(merge.conversations_db, 'create_audio_files_from_chunks', MagicMock(side_effect=OSError))
             assert self.merge(self.job) is False
         self.copies = self.stored(self.target)
-        assert {name.split('/')[0] for name in self.copies} == {'chunks', 'raw-live', 'audio-outbox'}
+        assert {name.split('/')[0] for name in self.copies} == {'chunks', 'audio-outbox'}
         return self
 
     def admit(self):

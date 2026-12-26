@@ -4,15 +4,16 @@ Playback lists a raw pack only where no file has the same time. Two connections 
 and hold different sound, so the file can cover a pack that it doesn't contain. A merge copied what was listed and
 deleted the rest.
 
-A merge now moves every such pack into the merged recording before it deletes the sources
+A merge now copies every such pack into the merged recording before it deletes the sources
 (`utils/conversations/merge_carried_audio.py`). It never compares the sound: a second copy is better than a missing
-one. The pack stays unlisted there, because the copied files cover the same time. If a move fails, the merge stops
-and every source stays.
+one. If a copy fails, the merge stops and every source stays.
 
-- **Packs with a frame table or a gap** are committed again under the merged recording with a manifest of their own.
-  Other packs are copied inside storage.
-- **Audio no reader could open before the merge** goes to `audio-outbox/{uid}/{conversation}/set-aside/`. One such
-  pack makes a strict reader refuse a whole recording. Deletion, an export and the next merge find it there.
+- **Where it goes:** `audio-outbox/{uid}/{conversation}/set-aside/`, under its old name, with its manifest. The copy is
+  exact and made inside storage. Audio no reader could open before the merge goes there too.
+- **Why not in `raw-live/`:** the copied files already cover its time, so no reader needs it there. A strict reader
+  refuses a whole recording over one pack it can't open, or two manifests in one folder.
+- **Who finds it:** deletion, an export and the next merge. Playback, transcription and repair never read it, so the
+  sound is kept but not played. The manifest still names the recording and the version it was written for.
 - **A merge still stops** when stored audio has no valid time, has an estimated clock without an exact copy, or has
   a time that no file covers.
 
