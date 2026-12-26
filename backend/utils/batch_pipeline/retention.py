@@ -470,7 +470,8 @@ def stage_completion_expiry(
     expires = completed_at + RECEIPT_RETENTION
     job_patch['expires_at'] = result_patch['expires_at'] = expires
     touched.extend([('jobs', segment_id), ('results', segment_id)])
-    if intake_ref is not None and intake is not None and intake.exists:
+    # An owner's delete that has the phone keep a sibling's file (``owner_cancel_shared``) sets its own expiry.
+    if intake is not None and intake.exists and not (intake.to_dict() or {}).get('owner_cancel_shared'):
         transaction.update(intake_ref, {'expires_at': expires})
         touched.append(('intakes', str(intake_id)))
     touched.extend(('artifacts', artifact.id) for artifact in artifacts)

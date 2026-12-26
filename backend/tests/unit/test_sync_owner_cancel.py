@@ -30,6 +30,17 @@ class FakeEraser:
         self.fail_archives = fail_archives
         self.deleted_uris = []
         self.archive_calls = []
+        self.kept_archives = []
+        self.settled = []
+
+    def settle_siblings(self, uid, stopped, published):
+        for segment_id in stopped:
+            if ('jobs', segment_id) not in self.store.rows:
+                self.store.rows.setdefault(
+                    ('results', segment_id),
+                    {'segment_id': segment_id, 'owner_key': owner_key(uid), 'projection_state': 'erased'},
+                )
+        self.settled.append((stopped, published))
 
     def erase_unit(self, uid, segment_id):
         job = self.store.rows.get(('jobs', segment_id))
@@ -41,14 +52,17 @@ class FakeEraser:
             self.fail_units -= 1
             raise RuntimeError('storage unavailable')
         self.deleted_uris.append(job['audio_uri'])
-        for table in ('jobs', 'results'):
-            self.store.rows.pop((table, segment_id), None)
+        self.store.rows.pop(('jobs', segment_id))
+        entry = self.store.rows.pop(('results', segment_id), None)
+        if entry is not None:  # A unit in the owner's order leaves an empty marker behind.
+            self.store.rows['results', segment_id] = {'segment_id': segment_id, 'projection_state': 'erased'}
 
-    def erase_archives(self, uid, job_id, paths=()):
+    def erase_archives(self, uid, job_id, paths=(), keep=()):
         if self.fail_archives:
             self.fail_archives -= 1
             raise RuntimeError('archive listing unavailable')
         self.archive_calls.append((uid, job_id))
+        self.kept_archives.append(keep)
 
 
 def admit(store, segments, *, owner=OWNER, job_id=JOB, content=CONTENT, capture=10, ledger=None):
@@ -242,15 +256,43 @@ def test_detached_held_states_are_cancellable(state, extra):
         ('dead', {'speech_redrive': {'state': 'running'}}),
     ],
 )
-def test_in_flight_or_finishing_work_is_never_fenced(state, extra):
+def test_in_flight_work_is_left_alone_but_the_request_is_recorded(state, extra):
     store = MemoryStore()
     admit(store, ['a', 'b'])
     store.rows['jobs', 'b'].update(state=state, **extra)
-    before = deepcopy(store.rows)
+    running = deepcopy(store.rows['jobs', 'b'])
     eraser = FakeEraser(store)
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
-    assert store.rows == before
-    assert eraser.deleted_uris == [] and eraser.archive_calls == []
+    assert_request_recorded(store)
+    assert store.rows['jobs', 'b'] == running
+    # The queued sibling is stopped and erased now; the shared originals wait for the running unit.
+    assert eraser.deleted_uris == ['gs://synthetic/a'] and eraser.archive_calls == []
+
+
+def assert_request_recorded(store, *, at=100.0):
+    """The upload can never publish more text, yet its running unit still owns the receipt and can finish."""
+    assert store.rows['intakes', JOB]['owner_cancelled_at'] == at
+    ledger = store.rows['content', f'{OWNER}/{CONTENT}']
+    assert ledger['owner_cancel_requested_at'] == at
+    assert ledger['status'] != owner_cancel.LEDGER_STATUS
+
+
+def publish(store, segment, conversation_id, *, disposition=None, state='completed', reuse_key=None):
+    """Leave one unit the way the projector does once its text is in a conversation."""
+    job = store.rows['jobs', segment]
+    job.update(state='committed', merge_pending=False, token='last-worker', next='')  # as the merge leaves it
+    if reuse_key:
+        job['source_reuse_key'] = reuse_key
+    store.rows['results', segment] = {
+        'segment_id': segment,
+        'owner_key': owner_key(job['owner_id']),
+        'capture_at': job['capture_at'],
+        'projection_state': state,
+        'projection': {'conversation_id': conversation_id, **({'disposition': disposition} if disposition else {})},
+    }
+    queue = queue_of(store, job['owner_id'])
+    ready = [k for (t, k), v in store.rows.items() if t == 'jobs' and v['state'] == 'ready']
+    queue.update(head=ready[0] if ready else '', tail=ready[-1] if ready else '')
 
 
 def park(store, segment, **extra):
@@ -314,19 +356,19 @@ def test_upload_with_a_ready_and_a_parked_unit_is_cancelled_and_keeps_later_work
     assert [lease.item.segment_id for lease in Scheduler(store).pull(1, 10)] == ['later']
 
 
-def test_parked_unit_blocks_nothing_when_a_sibling_is_in_flight():
-    """All-or-nothing: a leased sibling keeps the whole upload, parked unit included, untouched."""
+def test_parked_unit_is_erased_while_a_sibling_is_in_flight():
+    """A leased sibling delays the answer, not the erasure of what nothing is working on."""
     store = MemoryStore()
     admit(store, ['a', 'b'])
     park(store, 'a')
     store.rows['jobs', 'b'].update(state='leased', token='worker', lease_until=220.0)
-    before = deepcopy(store.rows)
     eraser = FakeEraser(store)
 
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
 
-    assert store.rows == before
-    assert eraser.deleted_uris == [] and eraser.archive_calls == []
+    assert_request_recorded(store)
+    assert eraser.deleted_uris == ['gs://synthetic/a'] and eraser.archive_calls == []
+    assert store.rows['jobs', 'b']['state'] == 'leased'
 
 
 def park_requeueable(store):
@@ -364,12 +406,13 @@ def test_parked_unit_with_a_results_row_is_never_erased():
     park(store, 'a')
     store.rows['results', 'a'] = {'segments': [{'text': 'kept'}]}
     queue_of(store).update(head='', tail='')
-    before = deepcopy(store.rows)
+    before = deepcopy(store.rows['jobs', 'a'])
     eraser = FakeEraser(store)
 
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
 
-    assert store.rows == before
+    assert_request_recorded(store)
+    assert store.rows['jobs', 'a'] == before
     assert eraser.deleted_uris == [] and eraser.archive_calls == []
 
 
@@ -378,12 +421,13 @@ def test_parked_unit_with_an_unsettled_recovery_intent_is_never_erased():
     admit(store, ['a'])
     park(store, 'a', recovery={'prepared_at': 90.0})
     queue_of(store).update(head='', tail='')
-    before = deepcopy(store.rows)
+    before = deepcopy(store.rows['jobs', 'a'])
     eraser = FakeEraser(store)
 
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
 
-    assert store.rows == before
+    assert_request_recorded(store)
+    assert store.rows['jobs', 'a'] == before
     assert eraser.deleted_uris == [] and eraser.archive_calls == []
 
 
@@ -406,12 +450,13 @@ def test_parked_unit_with_a_non_dict_recovery_fails_closed_to_in_progress(recove
     admit(store, ['a'])
     park(store, 'a', recovery=recovery)
     queue_of(store).update(head='', tail='')
-    before = deepcopy(store.rows)
+    before = deepcopy(store.rows['jobs', 'a'])
     eraser = FakeEraser(store)
 
     assert cancel(store, eraser).outcome is Outcome.IN_PROGRESS
 
-    assert store.rows == before
+    assert_request_recorded(store)
+    assert store.rows['jobs', 'a'] == before
     assert eraser.deleted_uris == [] and eraser.archive_calls == []
 
 
@@ -443,13 +488,16 @@ def test_another_owners_handle_cannot_cancel_a_parked_unit():
     assert eraser.deleted_uris == []
 
 
-def test_source_alias_units_are_not_cancellable():
+def test_a_waiting_source_alias_answers_retry_until_it_knows_its_conversation():
+    """Its text is that of an identical earlier file, so the phone must learn which conversation has it."""
     store = MemoryStore()
     admit(store, ['a'])
-    store.rows['jobs', 'a']['source_alias'] = {'segment_id': 'canonical'}
-    before = deepcopy(store.rows)
-    assert cancel(store).outcome is Outcome.NOT_CANCELLABLE
-    assert store.rows == before
+    store.rows['jobs', 'a'].update(state='result_ready', source_alias={'segment_id': 'canonical'})
+    assert cancel(store).outcome is Outcome.IN_PROGRESS
+    assert_request_recorded(store)
+    publish(store, 'a', 'conv-1', disposition='source_alias')
+    result = cancel(store)
+    assert result.outcome is Outcome.ALREADY_PROCESSED and result.conversation_ids == ('conv-1',)
 
 
 def test_coalesced_and_record_handoff_uploads_are_not_cancellable():
@@ -459,6 +507,13 @@ def test_coalesced_and_record_handoff_uploads_are_not_cancellable():
     assert cancel(store).outcome is Outcome.NOT_CANCELLABLE
     assert cancel(store, job_id='bp_wh_live').outcome is Outcome.NOT_CANCELLABLE
     assert ('jobs', 'a') in store.rows
+
+
+def test_a_go_handle_is_not_cancellable_instead_of_unknown():
+    """``not_found`` would settle the phone's request without a word to the owner."""
+    store = MemoryStore()
+    assert cancel(store, job_id='bp_go_' + 'a' * 64).outcome is Outcome.NOT_CANCELLABLE
+    assert store.rows == {}
 
 
 @pytest.mark.parametrize(
@@ -471,19 +526,6 @@ def test_coalesced_and_record_handoff_uploads_are_not_cancellable():
                 'new_memories': ['conv-1'],
                 'updated_memories': ['conv-2'],
                 'failed_segments': 0,
-                'total_segments': 2,
-                'errors': [],
-            },
-        },
-        {
-            'status': 'partial',
-            'job_id': JOB,
-            'result': {
-                'outcome': 'partial',
-                'new_memories': ['conv-1'],
-                'updated_memories': ['conv-2'],
-                'failed_segments': 1,
-                'held_segments': 1,
                 'total_segments': 2,
                 'errors': [],
             },
@@ -507,8 +549,7 @@ def test_a_job_that_wins_the_lease_race_is_reported_in_progress_then_processed()
     # The worker's pull transaction commits first.
     leases = Scheduler(store).pull(1, 1)
     assert [lease.item.segment_id for lease in leases] == ['a']
-    assert cancel(store).outcome is Outcome.IN_PROGRESS
-    # Projection finishes: the owner deletes the conversation, never the job.
+    # Nothing is recorded here: the unit reached its conversation before the owner asked.
     store.rows['content', f'{OWNER}/{CONTENT}'] = {
         'status': 'completed',
         'job_id': JOB,
@@ -676,7 +717,7 @@ def test_production_eraser_erases_objects_then_rows_under_a_refencing_transactio
     assert deleted == [(OWNER, 'gs://bucket/audio-a')]
     assert calls == [
         ('artifact', OWNER, 'batch_pipeline_prod', 'gs://bucket/audio-a'),
-        ('job', 'batch_pipeline_prod', 'a', False),
+        ('job', 'batch_pipeline_prod', 'a', True),
         ('archives', OWNER, 'upload-1'),
     ]
     eraser.erase_unit(OWNER, 'missing')  # absent rows are already erased

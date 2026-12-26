@@ -3600,13 +3600,14 @@ FIELD_SITES = {
         (
             '_fence',
             'status',
-            "LEDGER_STATUS; literal aliases=[('LEDGER_STATUS', ('owner_cancelled',))]",
+            # LEDGER_STATUS, or the ledger's own status kept while a unit runs or has text in a conversation.
+            'status',
             ('status', 'updated_at'),
         ),
         (
             'cancelled_status',
             'status',
-            "'failed'",
+            "'processing' if held else 'failed'",
             (
                 'errors',
                 'failed_segments',
@@ -3621,6 +3622,15 @@ FIELD_SITES = {
                 'total_files',
                 'total_segments',
             ),
+        ),
+    ],
+    # A stopped unit with no row left gets the same empty marker a privacy purge leaves behind.
+    'utils/batch_pipeline/owner_cancel_erase.py': [
+        (
+            'FirestoreEraser._mark_stopped.mark',
+            'projection_state',
+            "'erased'",
+            ('expires_at', 'owner_key', 'projection_state', 'segment_id'),
         ),
     ],
     'utils/batch_pipeline/provider_stt.py': [

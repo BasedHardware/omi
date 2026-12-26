@@ -6,11 +6,20 @@ row the fence did not write is never touched. Objects go before metadata, so a
 partial failure leaves the rows reachable for the next call.
 """
 
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
+from google.cloud import firestore
+
 from database._client import get_data_plane_firestore_client
+from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_projection_finish import PROJECTION_FINISH_STATES, projection_finish_state_fields
+from database.batch_pipeline_projection_outbox import arm
 from database.batch_pipeline_purge import delete_job, erase_artifact, row_references
+from database.batch_pipeline_shadow_hook import mirror_refresh
+from database.batch_pipeline_source_reuse import TABLE as SOURCE_REUSE_TABLE, receipt_id
 from database.batch_pipeline_staging import artifact_id
+from database.sync_ledger import LEDGER_RETENTION_DAYS
 from utils.batch_pipeline.owner_cancel import JOB_PREFIX, is_owner_cancelled
 from utils.batch_pipeline.retention import delete_batch_object
 from utils.other.storage import delete_unlinked_upload_archives
@@ -27,7 +36,7 @@ class FirestoreEraser:
         *,
         client: Any = None,
         delete_uri: Callable[[str, str], object] = delete_batch_object,
-        delete_archives: Callable[[str, str, tuple[str, ...]], int] = delete_unlinked_upload_archives,
+        delete_archives: Callable[..., int] = delete_unlinked_upload_archives,
     ):
         self.namespace = namespace
         self._client = client
@@ -65,14 +74,82 @@ class FirestoreEraser:
                 if data.get('owner_id') not in (None, uid):
                     raise UnitNotFenced('artifact owner mismatch')
                 erase_artifact(uid, self.namespace, artifact, data, self.delete_uri, fence=fence, client=self.client)
-        delete_job(self.client, self.namespace, snapshot, retain_ordering=False, fence=fence)
+        self._release_source(segment_id, job.get('source_reuse_key'), fence)
+        # A committed unit has a place in the owner's order; its empty marker keeps later recordings moving.
+        delete_job(self.client, self.namespace, snapshot, retain_ordering=True, fence=fence)
+
+    def _release_source(self, segment_id: str, key: str | None, fence: Callable[[Any], None]) -> None:
+        """Forget that an erased unit owned its source file, or the same file sent again would wait for it."""
+        if not key:
+            return
+        reference = self._collection(SOURCE_REUSE_TABLE).document(receipt_id(key))
+
+        @firestore.transactional
+        def release(transaction: Any) -> None:
+            fence(transaction)
+            row = reference.get(transaction=transaction).to_dict() or {}
+            if row.get('segment_id') == segment_id:
+                transaction.delete(reference)
+
+        release(self.client.transaction())
+
+    def settle_siblings(self, uid: str, stopped: tuple[str, ...], published: tuple[str, ...]) -> None:
+        now = datetime.now(timezone.utc)
+        touched = []
+        for segment_id in stopped:
+            # Completion of the upload counts an ``erased`` unit as settled without text.
+            if self._mark_stopped(uid, segment_id, now):
+                touched.append(('results', segment_id))
+        for segment_id in published:
+            if self._due(uid, segment_id, now.timestamp()):
+                touched.append(('results', segment_id))
+                break  # One published unit closes the whole upload.
+        mirror_refresh(self.namespace, touched)
+
+    def _mark_stopped(self, uid: str, segment_id: str, now: datetime) -> bool:
+        job_ref = self._collection('jobs').document(segment_id)
+        result_ref = self._collection('results').document(segment_id)
+
+        @firestore.transactional
+        def mark(transaction: Any) -> bool:
+            if job_ref.get(transaction=transaction).exists or result_ref.get(transaction=transaction).exists:
+                return False
+            transaction.set(
+                result_ref,
+                {
+                    'segment_id': segment_id,
+                    'owner_key': privacy_owner_key(uid),
+                    'projection_state': 'erased',
+                    'expires_at': now + timedelta(days=LEDGER_RETENTION_DAYS),
+                },
+            )
+            return True
+
+        return mark(self.client.transaction())
+
+    def _due(self, uid: str, segment_id: str, now: float) -> bool:
+        reference = self._collection('results').document(segment_id)
+        job = self._collection('jobs').document(segment_id).get().to_dict() or {}
+        policy = (job.get('policy_parts') or {}).get('projection') or {}
+
+        @firestore.transactional
+        def due(transaction: Any) -> bool:
+            row = reference.get(transaction=transaction).to_dict() or {}
+            state = row.get('projection_state')
+            if row.get('owner_key') != privacy_owner_key(uid) or state not in PROJECTION_FINISH_STATES:
+                return False
+            fields = projection_finish_state_fields(state, now, async_projection=policy.get('async_projection') is True)
+            transaction.update(reference, {**fields, **arm(row, now)})
+            return True
+
+        return due(self.client.transaction())
 
     def erase_hold(self, uid: str, hold_id: str) -> None:
         from utils.sync.owner_cancel_legacy import FirestoreLegacyEraser
 
         FirestoreLegacyEraser().erase_hold(uid, hold_id)
 
-    def erase_archives(self, uid: str, job_id: str, paths: tuple[str, ...] = ()) -> None:
+    def erase_archives(self, uid: str, job_id: str, paths: tuple[str, ...] = (), keep: tuple[str, ...] = ()) -> None:
         # Older receipts only have the router's job id. New receipts also record
         # the exact objects returned by create-only archive writes, including reused ones.
-        self.delete_archives(uid, job_id.removeprefix(JOB_PREFIX), paths)
+        self.delete_archives(uid, job_id.removeprefix(JOB_PREFIX), paths, **({'keep': keep} if keep else {}))

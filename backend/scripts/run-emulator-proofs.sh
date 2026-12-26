@@ -309,6 +309,9 @@ run_proof "projection ghost-hold release gaps and ready-hint repair follow-up" \
   "$PYTHON" -m pytest -q -rxX -p no:cacheprovider \
   tests/integration/test_batch_projection_ghost_holds_firestore.py
 
+run_proof "owner delete of a partly published upload (request recorded, waiting audio erased, no late text)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_owner_cancel_partial_upload_firestore.py
+
 run_proof "record replay (capture, admission, titling and scoped receipts)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_replay_harness_firestore.py \
   tests/integration/test_replay_harness_titling_firestore.py

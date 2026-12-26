@@ -34,6 +34,8 @@ from typing import Any, Mapping, Optional
 from fastapi.responses import JSONResponse
 from prometheus_client import Counter, Gauge
 
+from config.sync_owner_cancel import owner_cancelled
+
 logger = logging.getLogger(__name__)
 
 # The four live legacy queues (h, Grounding). ``sync-backfill-fresh`` is the
@@ -270,7 +272,7 @@ def classify_ledger_row(
     now = now or datetime.now(timezone.utc)
     protocol = row.get('dispatch_protocol')
     status = row.get('status')
-    if status == 'owner_cancelled':
+    if owner_cancelled(row):
         return LegacyOwnership.OWNER_CANCELLED
     if protocol == 'batch_v1':
         return LegacyOwnership.BATCH

@@ -1155,6 +1155,8 @@ def _load_sync_router_for_fast_path():
         sys.modules[mod_name] = MagicMock()
 
     sys.modules['database.legal_holds'].DestructiveOperationInProgress = actual_destructive_operation_in_progress
+    # A first upload: its content has no ledger row (a bare mock would hold every field a reader asks for).
+    sys.modules['database.sync_ledger'].sync_content_ledger_ref.return_value.get.return_value.exists = False
     sys.modules['utils.sync.capture_manifest'].RECOVERY_HEADER = 'X-Omi-Wal-Coverage-Recovery'
 
     # utils.conversations is a namespace package on disk (no __init__.py), so the

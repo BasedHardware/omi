@@ -2936,7 +2936,9 @@ class ArchiveReceiptIncomplete(RuntimeError):
     """The receipt cannot prove all of its original audio was erased."""
 
 
-def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: tuple[str, ...] = ()) -> int:
+def delete_unlinked_upload_archives(
+    uid: str, sync_job_id: str, archive_paths: tuple[str, ...] = (), keep: tuple[str, ...] = ()
+) -> int:
     """Erase the private-cloud originals archived for one owner-cancelled upload.
 
     Delete unlinked generations named by the durable receipt or tagged with this
@@ -2945,6 +2947,7 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
     references stays with it and is erased when that conversation is deleted.
     Without exact archive paths, an unlinked object tagged to another attempt
     could belong to this upload. Preserve it and keep erasure pending.
+    ``keep`` names originals of this upload whose text is already in a conversation.
     The caller holds the account destructive-operation gate.
     """
     if not sync_job_id or '/' in sync_job_id:
@@ -2962,7 +2965,7 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
             for blob in bucket.list_blobs(prefix=prefix, versions=True):
                 metadata = blob.metadata or {}
                 linked = _archive_linked(metadata)
-                if linked is True:
+                if linked is True or blob.name in keep:
                     continue
                 belongs_to_upload = blob.name in paths or metadata.get('sync_job_id') == sync_job_id
                 if linked is False and belongs_to_upload:

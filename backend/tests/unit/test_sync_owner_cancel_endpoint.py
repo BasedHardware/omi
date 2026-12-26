@@ -102,8 +102,11 @@ def test_not_cancellable_upload_is_a_terminal_conflict(api):
     client, store, _, _, _ = api
     admit(store, ['a'])
     store.rows['intakes', JOB]['coalesce_group'] = 'group'
-    response = client.delete(f'/v2/sync-local-files/{JOB}')
-    assert response.status_code == 409 and response.json()['code'] == 'sync_job_not_cancellable'
+    for job_id in (JOB, 'bp_go_' + 'a' * 64):
+        response = client.delete(f'/v2/sync-local-files/{job_id}')
+        assert response.status_code == 409
+        # The phone reads ``detail``: it tells the owner that the recording will still be processed.
+        assert response.json()['code'] == response.json()['detail'] == 'sync_job_not_cancellable'
 
 
 def test_kill_switch_off_pauses_without_touching_the_gate_or_store(api, monkeypatch):

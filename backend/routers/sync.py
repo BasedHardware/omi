@@ -31,6 +31,7 @@ from functools import partial
 from typing import Annotated, Any, Dict, List, Optional
 
 from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
+from config.sync_owner_cancel import owner_cancelled
 from config.request_clock import context_fields, parse_upload_age_ms, silence_fields, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
@@ -1476,7 +1477,7 @@ async def sync_local_files_v2(
         if session_pin is not None and (byok_held_on_python(uid, byok_enabled) or not session_log_configured()):
             return sync_unavailable_response('go_router_ineligible')
         ledger = None if session_pin else await run_blocking(db_executor, legacy_dark.read_ledger_row, uid, content_id)
-        if ledger and ledger.get('status') == 'owner_cancelled':
+        if ledger and owner_cancelled(ledger):
             return owner_cancelled_response(ledger.get('job_id'), total_files=len(files), lane=lane_decision.lane.value)
 
         archive_paths = None

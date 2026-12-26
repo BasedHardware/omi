@@ -1010,6 +1010,7 @@ PROJECTION_STATE_MODULES = (
     'database/batch_pipeline_projection_session.py',
     'database/batch_pipeline_purge.py',
     'utils/batch_pipeline/merge.py',
+    'utils/batch_pipeline/owner_cancel_erase.py',
 )
 
 
