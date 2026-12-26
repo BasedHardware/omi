@@ -5,6 +5,8 @@ estimates. They are not vendor invoices. Never sum estimated savings across
 model/routing changes without checking that cost did not move to another vendor.
 Dream's prepaid Vertex PT is outside this optimization scope.
 
+The spoken task dates alert adds 0.0005 USD per unpriced Omi-paid attempt to the priced 24-hour total. Check pricing coverage before treating the result as spend.
+
 ## Per-lane daily table
 
 `llm_gateway_accounted_attempts_total`, `llm_gateway_accounted_tokens_total`
