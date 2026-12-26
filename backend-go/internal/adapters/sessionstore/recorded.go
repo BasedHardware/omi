@@ -427,9 +427,10 @@ func lastPossibleAudioEnd(f map[string]any, end float64) float64 {
 	return end
 }
 
-// audio_file_projection.py measures duration from the first chunk, already
-// including gaps. Encoded bytes can underestimate the final chunk, so
-// allow at least one whole pusher window after its timestamp.
+// audio_file_projection.py estimates the last chunk from its size as
+// 16 kHz PCM. Legacy sync also stored whole Opus segments. Allow at least
+// the old phone writers' 30-minute rotation interval from the last start.
+// This extends uncertainty only. It cannot prove a repeat.
 func legacyAudioEnd(file map[string]any) float64 {
 	first, last := math.Inf(1), 0.0
 	if at, ok := epoch(file["started_at"]); ok {
@@ -443,9 +444,10 @@ func legacyAudioEnd(file map[string]any) float64 {
 	if math.IsInf(first, 1) {
 		return 0
 	}
+	const legacyFileSeconds = 30 * 60
 	duration, _ := epoch(file["duration"])
 	if first+duration <= last {
-		return last + max(duration, 60)
+		return last + max(duration, legacyFileSeconds)
 	}
-	return max(first+duration, last+60)
+	return max(first+duration, last+legacyFileSeconds)
 }

@@ -230,6 +230,30 @@ func TestDueScanDefersUnprovenOfflineAudio(t *testing.T) {
 	}
 }
 
+func TestDueScanLegacySyncTail(t *testing.T) {
+	for _, lane := range []string{"", "batch_sync_v1", "legacy_final_pass_v1"} {
+		t.Run("whole segment/"+lane, func(t *testing.T) {
+			card := savedUploadCard(1000, 1300)
+			delete(card, "sync_batch_session_id")
+			card["recording"] = true
+			card["audio_files"] = []any{map[string]any{"chunk_timestamps": []any{1000}, "duration": 56}}
+			if lane != "" {
+				card["record_lane_owner"] = lane
+			}
+			f := newCoverFixture(t)
+			f.Plans.Clock = clock.System{}
+			f.conversation("previous", card)
+			dueAt(t, f, 1400)
+			dueAt(t, f, 2750)
+			dueAt(t, f, 2801)
+			f.exec(age24)
+			if s := publishMinutes(t, f, 3); s != 30 || f.one(dueCount) != 2 || f.one(monthlyReserved) != 90 {
+				t.Fatalf("published %v due %v reserved %v", s, f.one(dueCount), f.one(monthlyReserved))
+			}
+		})
+	}
+}
+
 func TestDueScanDefersOpenOrOverlappingFailures(t *testing.T) {
 	earlier := endedWithGap(with(recording(100, span{100, 200}), "finished_at", moment(200)), true)
 	for name, card := range map[string]map[string]any{
