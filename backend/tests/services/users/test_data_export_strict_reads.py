@@ -607,6 +607,42 @@ def _get_export(stream: str, *, complete: bool = True) -> tuple[Dict[str, Any], 
 
 
 @pytest.mark.parametrize('stream', ['true', 'false'])
+@pytest.mark.parametrize('section', ['conversation_photo_manifest', 'frame_requests'])
+@pytest.mark.parametrize('after_row', [True, False])
+def test_attachment_marker_failure_always_ends_at_a_record_boundary(fake_db, monkeypatch, stream, section, after_row):
+    parents = ['verified', 'unverified'] if after_row else ['unverified']
+    if section == 'frame_requests':
+        fake_db.collections[section] = [
+            {'id': f'frame-{parent}', 'state': 'completed', 'conversation_id': parent} for parent in parents
+        ]
+    else:
+        fake_db.photos = [_photo_doc(UID, parent, parent, {'id': parent}) for parent in parents]
+
+    def check(uid, ids):
+        if 'unverified' in ids:
+            raise data_export.ConversationMarkersUnavailable('private-read-path')
+        return set()
+
+    monkeypatch.setattr(conversations_db, 'export_deleted_ids', check)
+    app = FastAPI()
+    app.include_router(users_router.router)
+    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: UID
+    response = TestClient(app).get(f'/v1/users/export?stream={stream}')
+    assert 'private-read-path' not in response.text and 'unverified' not in response.text
+    if stream == 'true':
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload['export_error'] == 'temporary_read_failure'
+        assert payload['retry_after_seconds'] == 5
+        assert payload['export_complete'] is False
+        assert [item['conversation_id'] for item in payload.get(section, [])] == (['verified'] if after_row else [])
+    else:
+        assert response.status_code == 503
+        assert response.headers['Retry-After'] == '5'
+        assert 'content-disposition' not in response.headers
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
 @pytest.mark.parametrize('recovers', [True, False])
 def test_export_visibility_read_retries_once_before_a_retryable_response(fake_db, monkeypatch, stream, recovers):
     row = {

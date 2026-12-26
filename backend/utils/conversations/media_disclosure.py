@@ -434,6 +434,29 @@ def _only_locked(uid: str, source: dict[str, Any], marker: Any, client: Any) -> 
     )
 
 
+def _confirmed_exclusion(uid: str, rid: str, entry: _Source) -> bool:
+    """Explain an already withheld card even when an erased recording lost its timestamps."""
+    source, marker = entry
+    if source is None:
+        return marker is True
+    if (
+        source.get('owner_uid', uid) != uid
+        or source.get('id', rid) != rid
+        or source.get('recording') is not True
+        or source.get('sync_merged_into')
+        or source.get('v3_claims_transferred_to')
+        or isinstance(marker, str)
+    ):
+        return False
+    return (
+        marker is True
+        or source.get('deleted') is True
+        or source.get('v3_audio_erased') is True
+        or source.get('is_locked') is True
+        or pairing.is_pre_pairing_quarantined(source)
+    )
+
+
 def _resolve_source(
     uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]
 ) -> tuple[dict[str, Any] | None, bool, bool]:
@@ -554,15 +577,13 @@ def read_card(
         return CardRead(row)
     if not isinstance(ids, list) or not all(_valid_id(rid) and rid != cid for rid in ids):
         return CardRead(None, holds_deleted=True, omission='invalid')
-    releasing = False
+    releasing = all_excluded = False
     try:
         client = firestore_client if firestore_client is not None else get_firestore_client()
         user = client.collection('users').document(uid)
         markers = user.collection('deleted_conversations')
         sources = page[0] if page else _load(client, user, ids)
-        if not page and all(sources[rid] == (None, True) for rid in ids):
-            # A deletion marker can outlive every recording linked to the card.
-            return CardRead(None, holds_deleted=True, omission='withheld')
+        all_excluded = page is None and all(_confirmed_exclusion(uid, rid, sources[rid]) for rid in ids)
         others: dict[str, list[dict[str, Any]]] = {}
         allowed: list[_Window] = []
         deleted: list[_Window] = []
@@ -573,14 +594,16 @@ def read_card(
         redirects: dict[str, str] = {}
         reads: list[datetime | None] = []
         withheld = uncertain = missing = withdrawn = False
-        all_excluded = True
+        unconfirmed_removal = False
         for rid in dict.fromkeys(ids):
             source, blocked, gone = _resolve_source(uid, rid, client, user, sources)
             if source is None:
                 uncertain = missing = True
                 continue
             if blocked:
-                all_excluded &= gone or source.get('is_locked') is True
+                # Pending erasure protects the same words as deletion but cannot certify a complete file.
+                if gone and not _confirmed_exclusion(uid, rid, sources[rid]):
+                    unconfirmed_removal = True
                 # An unavailable source can only be isolated with authoritative bounds.
                 bounds = _interval(dict(start=source.get('started_at'), end=source.get('finished_at')))
                 (deleted if gone else unavailable).append(bounds)
@@ -592,7 +615,6 @@ def read_card(
                 else:
                     withdrawn = True
             else:
-                all_excluded = False
                 if not _windows(source, cid, others, allowed, deleted, reach):
                     uncertain = True
                 elif _valid_id(target := source.get('id')) and target != rid:
@@ -638,7 +660,7 @@ def read_card(
                 omission = 'missing'
             elif uncertain:
                 omission = 'claims'
-            elif all_excluded or (not releasing and _all_lines_deleted(row, deleted)):
+            elif all_excluded or (not unconfirmed_removal and not releasing and _all_lines_deleted(row, deleted)):
                 omission = 'withheld'
             else:
                 omission = 'intervals'
@@ -646,7 +668,9 @@ def read_card(
     except (*READ_ERRORS, KeyError) as error:
         raise CardUnreadable from error
     except (ValueError, OverflowError):
-        return CardRead(None, holds_deleted=True, releasing=releasing, omission='invalid')
+        return CardRead(
+            None, holds_deleted=True, releasing=releasing, omission='withheld' if all_excluded else 'invalid'
+        )
 
 
 def refuse_deleted_text(uid: str, cid: str, row: dict[str, Any]) -> Callable[[Any], None]:

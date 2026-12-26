@@ -300,7 +300,121 @@ def test_export_explains_unverified_conversations_once_without_naming_them(expor
     assert all(entry['id'] not in body for entry in bad)
 
 
-@pytest.mark.parametrize('flag', ['deleted', 'is_locked', 'all_cut'])
+@pytest.mark.parametrize('kind', ['anchor', 'claim'])
+@pytest.mark.parametrize('recovers', [True, False])
+def test_pairing_checks_retry_before_writing_the_record(export_env, monkeypatch, kind, recovers):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('unverified', started_at=start, quarantined=False, recording=kind == 'claim')
+    row.update(capture_time_trust='untrusted', v3_derived=False)
+    calls = 0
+
+    def read(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if kind == 'anchor':
+            assert kwargs['strict'] is True
+        if calls == 1 or not recovers:
+            raise DeadlineExceeded('private-read-path')
+        return 'active' if kind == 'claim' else start - timedelta(days=1)
+
+    if kind == 'claim':
+        row['claims'] = [{'conversation_id': 'claimed', 'start': start, 'end': row['finished_at']}]
+        monkeypatch.setattr(conversations_db, 'get_conversation_quarantine_status', read)
+        monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+    else:
+        monkeypatch.setattr(data_export, 'resolve_pairing_anchor', read)
+    export_env(start - timedelta(days=1), {}, [row])
+    body = ''.join(data_export.iter_user_data_export_streaming('owner-synth'))
+    result = json.loads(body)
+    assert calls == 2
+    assert 'private-read-path' not in body
+    assert result['export_complete'] is recovers
+    if recovers:
+        assert [item['id'] for item in result['conversations']] == ['unverified']
+    else:
+        assert result['conversations'] == []
+        assert result['export_error'] == 'temporary_read_failure'
+        assert result['retry_after_seconds'] == 5
+
+
+def test_pairing_check_keeps_separate_anchors_for_devices_on_the_same_phone(export_env, monkeypatch):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('first', started_at=start, quarantined=False)
+    row.update(v3_derived=False, capture_time_trust='untrusted', client_device_id='phone', capture_device_key='one')
+    second = dict(row, id='second', capture_device_key='two')
+    export_env(start - timedelta(days=1), {}, [row, second])
+
+    def anchor(uid, *, recordings, device_key, strict):
+        assert device_key == 'phone' and strict
+        return start + timedelta(days=1 if recordings[0]['capture_device_key'] == 'two' else -1)
+
+    monkeypatch.setattr(data_export, 'resolve_pairing_anchor', anchor)
+    payload = json.loads(''.join(data_export.iter_user_data_export_streaming('owner-synth')))
+    assert [item['id'] for item in payload['conversations']] == ['first']
+    assert payload['export_omissions'] == {data_export._HIDDEN: 1}
+    assert payload['export_complete'] is True
+
+
+@pytest.mark.parametrize('streaming', [True, False])
+def test_omissions_count_each_conversation_once_and_never_count_recordings(export_env, streaming):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('live', started_at=start, quarantined=False)
+    source = dict(row, id='deleted-source', recording=True, deleted=True)
+    rows = [
+        row,
+        source,
+        dict(row, id='deleted-card', v3_recording_ids=['deleted-source'], deleted=True),
+        dict(row, id='excluded-card', v3_recording_ids=['deleted-source']),
+        dict(row, id='suppressed-card', suppressed=True),
+        _doc('quarantined-card', started_at=start),
+        dict(row, id='before-pairing', capture_time_trust='untrusted', v3_derived=False),
+    ]
+    export_env(start + timedelta(days=1), {'deleted-source': source}, rows)
+    read = data_export.iter_user_data_export_streaming if streaming else data_export.iter_user_data_export
+    body = ''.join(read('owner-synth'))
+    result = json.loads(body)
+    assert [item['id'] for item in result['conversations']] == ['live']
+    assert result.get('export_complete', True) is True
+    assert result['export_omissions'] == {
+        'The conversation was deleted.': 1,
+        data_export._EXCLUDED: 1,
+        data_export._HIDDEN: 3,
+    }
+    assert all(item['id'] not in body for item in rows[1:])
+
+
+@pytest.mark.parametrize('fields', [dict(v3_audio_purge_pending=True), dict(owner_uid='other', deleted=True)])
+def test_unconfirmed_exclusion_still_marks_the_file_incomplete(export_env, fields):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    card = dict(_doc('card', started_at=start, quarantined=False), v3_recording_ids=['source'])
+    source = dict(_doc('source', started_at=start, recording=True, quarantined=False), **fields)
+    source['capture_time_trust'] = 'trusted'
+    export_env(start - timedelta(days=1), {'source': source}, [card])
+    result = json.loads(''.join(data_export.iter_user_data_export_streaming('owner-synth')))
+    assert result['conversations'] == []
+    assert result['export_complete'] is False
+    assert 'export_omissions' not in result
+    assert sum(result['export_issues'].values()) == 1
+
+
+@pytest.mark.parametrize('streaming', [True, False])
+def test_unavailable_photo_marker_stops_private_audio(export_env, monkeypatch, streaming):
+    from services.users.export_audio import ExportAudio
+
+    export_env(datetime(2026, 12, 18, tzinfo=timezone.utc), {}, [])
+
+    def photos(uid):
+        yield 'visible', {'id': 'verified-photo'}
+        raise data_export.ConversationMarkersUnavailable()
+
+    monkeypatch.setattr(conversations_db, 'iter_all_conversation_photos', photos)
+    audio = ExportAudio()
+    with pytest.raises(data_export.ConversationMarkersUnavailable):
+        list(dsar_export._export_chunks('owner-synth', audio=audio, streaming=streaming))
+    assert audio.complete is False
+
+
+@pytest.mark.parametrize('flag', ['deleted', 'is_locked', 'all_cut', 'quarantined', 'deleted_no_bounds'])
 def test_confirmed_recording_exclusion_keeps_the_completion_suffix(export_env, flag):
     start = datetime(2026, 12, 18, tzinfo=timezone.utc)
     row = _doc('live', started_at=start, quarantined=False)
@@ -309,6 +423,11 @@ def test_confirmed_recording_exclusion_keeps_the_completion_suffix(export_env, f
     if flag == 'all_cut':
         span = dict(start=start, end=row['finished_at'])
         source.update(claims=[dict(conversation_id='blocked-card', **span)], deleted_spans=[span])
+    elif flag == 'quarantined':
+        source[QUARANTINE_FIELD] = True
+    elif flag == 'deleted_no_bounds':
+        source['deleted'] = True
+        del source['started_at'], source['finished_at']
     else:
         source[flag] = True
     export_env(start - timedelta(days=1), {'blocked-source': source}, [row, excluded])
