@@ -135,6 +135,18 @@
         "NDK feature probe, CPU ID register reads guarded by HWCAP_CPUID"
       ],
       "lse_feature_byte": "0xed9f0"
+    },
+    {
+      "sha256": "9ad433e58825b3bf276e1ce044821f431f18731cc9909f3c28d0c9fc2e3ee741",
+      "sites": 5,
+      "sites_sha256": "a3ed3e544394f2e48f071006f982ea4e20c2b47e5c76bfa042595e5a558542a0",
+      "dispatch": [
+        "GitHub Android build, getauxval(AT_HWCAP) at 0x723fc, bit 8 selects LSE at 0x727d0, 0x72800 and 0x72830 or exclusive loads and stores",
+        "NDK CPU ID read at 0x72684 guarded by HWCAP_CPUID at 0x72680",
+        "libunwind tagged frame store at 0x73ba8 guarded by the frame tag flag at 0x73b94",
+        "Local recognition and relaunch verified on Galaxy A05s without HWCAP_ATOMICS"
+      ],
+      "lse_feature_byte": "0xed9f0"
     }
   ]
 }
