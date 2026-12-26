@@ -6,7 +6,6 @@ from time import monotonic
 
 from prometheus_client import Counter
 
-from config import demand_processing
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.llm import background_flex
 from utils.other.request_deadline import request_deadline_absolute
@@ -40,15 +39,7 @@ def notes_scope(uid, closed_at, trigger, *, outbox: bool, waited: bool, single_d
     """Start at the notes seam, after speaker resolution and other pre-model work."""
     capture = trigger is ProcessingTrigger.CAPTURE_END and _background_close.get()
     sync = trigger is ProcessingTrigger.SYNC_UPDATE and outbox
-    # The demand scheduler consumes its promotion record before processing.
-    # Keep those owners realtime, including open/chat wakes.
-    if (
-        not (capture or sync)
-        or single_dispatch
-        or waited
-        or request_deadline_absolute() is not None
-        or demand_processing.enabled(uid)
-    ):
+    if not (capture or sync) or single_dispatch or waited or request_deadline_absolute() is not None:
         yield
         return
     token = _source.set('close' if capture else 'sync')

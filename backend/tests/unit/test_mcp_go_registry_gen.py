@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 
 # Imported directly so the changed-file selector runs this test when any of them, or what they import, changes.
-from config import demand_processing, mcp_scopes  # noqa: F401
+from config import mcp_scopes  # noqa: F401
 from utils import mcp_context  # noqa: F401
 from utils.mcp_server import registry, transport
 
@@ -34,12 +34,9 @@ def test_generated_go_files_match_python_sources(monkeypatch, generator):
 
 def test_gated_tools_are_the_ones_transport_hides_by_default(generator):
     every_scope = list(mcp_scopes.MCP_SUPPORTED_SCOPES)
-    with patch.object(demand_processing, "tool_enabled", return_value=False):
-        hidden = {spec.name for spec in registry.TOOL_SPECS} - {
-            tool["name"] for tool in transport._tools_for_scopes(every_scope)
-        }
-    with patch.object(demand_processing, "tool_enabled", return_value=True):
-        assert len(transport._tools_for_scopes(every_scope)) == len(registry.TOOL_SPECS)
+    hidden = {spec.name for spec in registry.TOOL_SPECS} - {
+        tool["name"] for tool in transport._tools_for_scopes(every_scope)
+    }
     assert hidden == set(generator.GATED)
 
 

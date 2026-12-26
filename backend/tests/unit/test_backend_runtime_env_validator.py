@@ -755,7 +755,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         flags=re.DOTALL,
     )
     # These fixtures exercise unrelated gateway/secret failures. Carry explicit
-    # Dream and demand defaults from the manifest, including empty allowlists.
+    # Dream defaults from the manifest, including empty allowlists.
     manifest = _repo_manifest()
     services = manifest['environments']['dev']['cloud_run']['services']
     for service in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
@@ -776,11 +776,6 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
                 'BATCH_PROJECTION_OUTBOX',
                 'DREAM_AGENT_ELIGIBILITY',
                 'DREAM_ON_DEMAND_ENABLED',
-                'DEMAND_PROCESSING_ENABLED',
-                'DEMAND_PROCESSING_LAZY_ENABLED',
-                'DEMAND_PROCESSING_TOOL_ENABLED',
-                'DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED',
-                'DEMAND_PROCESSING_PERCENT',
                 'CONVERSATION_RELEVANCE_JEV_PERCENT',
             )
         )

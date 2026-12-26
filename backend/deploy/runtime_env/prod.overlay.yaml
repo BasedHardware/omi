@@ -1278,21 +1278,6 @@ overlay:
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
-          DEMAND_PROCESSING_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_LAZY_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_PERCENT:
-            value: '0'
-            category: rollout
-          DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_TOOL_ENABLED:
-            value: 'false'
-            category: rollout
           SYNC_TASKS_OIDC_AUDIENCE:
             env_var: SYNC_TASKS_HANDLER_URL
             default: https://backend-sync-hhibjajaja-uc.a.run.app/v2/sync-jobs/run
@@ -1843,21 +1828,6 @@ overlay:
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
-          DEMAND_PROCESSING_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_LAZY_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_PERCENT:
-            value: '0'
-            category: rollout
-          DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_TOOL_ENABLED:
-            value: 'false'
-            category: rollout
           FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED:
             value: 'true'
             category: rollout
@@ -2354,21 +2324,6 @@ overlay:
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
-          DEMAND_PROCESSING_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_LAZY_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_PERCENT:
-            value: '0'
-            category: rollout
-          DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_TOOL_ENABLED:
-            value: 'false'
-            category: rollout
           FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED:
             value: 'true'
             category: rollout
@@ -2915,21 +2870,6 @@ overlay:
           BATCH_PIPELINE_WORKER_ENABLED:
             value: 'false'
             category: ops_kill
-          DEMAND_PROCESSING_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_LAZY_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_PERCENT:
-            value: '0'
-            category: rollout
-          DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED:
-            value: 'false'
-            category: rollout
-          DEMAND_PROCESSING_TOOL_ENABLED:
-            value: 'false'
-            category: rollout
           FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED:
             value: 'true'
             category: rollout

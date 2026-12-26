@@ -27,10 +27,8 @@ def test_surface_lease_uses_authenticated_owner_and_rejects_uid_payload(endpoint
     payload = {'session_id': 'synthetic-phone', 'foreground': True, 'surface_open': True, 'transcript_visible': False}
     response = client.post('/v1/users/client-state', json=payload)
     assert response.status_code == 200 and response.json() == {'status': 'ok'}
-    assert report.call_args.args[:2] == ('synthetic-owner', 'synthetic-phone')
-    assert report.call_args.args[2]['surface_open'] is True
     assert client.post('/v1/users/client-state', json={**payload, 'uid': 'other'}).status_code == 422
-    assert report.call_count == 1
+    report.assert_not_called()
 
 
 def test_surface_lease_requires_authentication(endpoint):
@@ -97,48 +95,14 @@ def listen_receiver_module():
     return receiver
 
 
-@pytest.mark.parametrize('enabled', [False, True])
-@pytest.mark.asyncio
-async def test_websocket_surface_signal_uses_the_executor_only_when_enabled(
-    endpoint, listen_receiver_module, monkeypatch, enabled
-):
-    import json
-    from types import SimpleNamespace
-
-    module = listen_receiver_module
-    _, _, report = endpoint
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true' if enabled else 'false')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
-    monkeypatch.setenv('DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED', 'true')
-    monkeypatch.setattr(module, 'resolve_ondemand_config', lambda: SimpleNamespace(gate_enabled=False))
-    receiver = module.ListenReceiver.__new__(module.ListenReceiver)
-    receiver.host = SimpleNamespace(
-        state=SimpleNamespace(realtime_demand=Mock(observe=Mock(return_value=True))), session_id='synthetic-socket'
-    )
-    if enabled:
-        receiver.host.request = SimpleNamespace(uid='synthetic-owner')
-    payload = {'type': 'client_state', 'surface_open': True, 'foreground': True, 'transcript_visible': False}
-    await receiver._handle_text(json.dumps(payload))
-    if enabled:
-        report.assert_called_once_with('synthetic-owner', 'synthetic-socket', payload)
-    else:
-        report.assert_not_called()
-    receiver.host.state.realtime_demand.observe.assert_called_once_with(payload)
-
-
 @pytest.mark.parametrize('platform', ['ios', 'android', 'mobile', 'macos'])
 @pytest.mark.asyncio
-async def test_released_listen_state_remains_telemetry_with_all_server_flags_on(
-    endpoint, listen_receiver_module, monkeypatch, platform
-):
+async def test_released_listen_state_remains_telemetry(endpoint, listen_receiver_module, monkeypatch, platform):
     import json
     from types import SimpleNamespace
 
     module = listen_receiver_module
     _, _, report = endpoint
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
-    monkeypatch.setenv('DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED', 'true')
     monkeypatch.setattr(module, 'resolve_ondemand_config', lambda: SimpleNamespace(gate_enabled=False))
     receiver = module.ListenReceiver.__new__(module.ListenReceiver)
     receiver.host = SimpleNamespace(

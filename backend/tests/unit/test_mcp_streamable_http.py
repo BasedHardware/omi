@@ -303,8 +303,7 @@ class TestVersionNegotiation:
 
 
 class TestStateless2026:
-    def test_tools_list_2026_via_header(self, monkeypatch):
-        monkeypatch.setenv("DEMAND_PROCESSING_ENABLED", "false")
+    def test_tools_list_2026_via_header(self):
         auth = _full_auth()
         request = mcp_transport.McpRequestContext(auth_context=auth, header_version=PROTOCOL_VERSION_2026)
         response = mcp_transport.handle_mcp_message(auth, _msg("tools/list"), request)
@@ -315,13 +314,6 @@ class TestStateless2026:
         assert "process_recent_conversations" not in {tool["name"] for tool in result["tools"]}
         assert result["ttlMs"] == TOOLS_LIST_TTL_MS == 3_600_000
         assert result["cacheScope"] == TOOLS_LIST_CACHE_SCOPE == "private"
-
-    def test_demand_tool_is_advertised_only_with_its_opt_in(self, monkeypatch):
-        monkeypatch.setenv("DEMAND_PROCESSING_ENABLED", "true")
-        monkeypatch.setenv("DEMAND_PROCESSING_TOOL_ENABLED", "true")
-        auth = _full_auth()
-        result = mcp_transport.handle_mcp_message(auth, _msg("tools/list"))["result"]
-        assert [tool["name"] for tool in result["tools"]] == EXPECTED_TOOL_ORDER
 
     def test_stateless_2026_via_meta_wins(self):
         auth = _full_auth()

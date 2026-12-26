@@ -534,35 +534,20 @@ class FirestoreEnrichmentOutbox:
     def claim_key(self, row_id: str, wake_token: str, lease_seconds: float, *, now: float) -> Claim | Outcome:
         if not _DOCUMENT_ID.fullmatch(row_id or '') or not _TOKEN.fullmatch(wake_token or ''):
             return Outcome.STALE  # No row can hold this binding (invariant 2: unknown rows are stale).
-        from utils.conversations.demand_processing import admit
         from utils.observability import enrichment_route
-        from config.demand_processing import enabled
-
         from utils.enrichment import age_gate
         from utils.enrichment import held_backlog as held_credits
         from utils.enrichment import late_words
 
         outbox = _outbox()
-        demand_enabled = enabled()
-        # Demand admission makes its own scheduling decisions before the claim.
         # The direct path can authorize and claim the same row revision together.
-        direct_claim = (
-            not demand_enabled
-            and self._privacy_blocked is None
-            and (self._bound_client is not None or outbox.owns_runtime())
-        )
+        direct_claim = self._privacy_blocked is None and (self._bound_client is not None or outbox.owns_runtime())
         if not direct_claim:
             blocked = self._blocked(row_id, wake_token=wake_token)
             if blocked is None:
                 return Outcome.STALE
             if blocked:
                 return Outcome.DISCARDED
-        if demand_enabled:
-            if age_gate.park_if_expired(row_id, wake_token, now=now, client=self._bound_client, allow_pilot=False):
-                return Outcome.STALE
-            if not admit(row_id, now=now, token=wake_token):
-                enrichment_route.demand_parked()
-                return Outcome.DEFERRED  # Demand processing owns this row's next wake.
         owner = uuid.uuid4().hex
         cache: dict[str, Any] = {}
         stamps: list[tuple[str, str]] = []
@@ -592,25 +577,23 @@ class FirestoreEnrichmentOutbox:
                 return old, (Outcome.STALE, None)
             if old.get('lease_until', 0) > now or outbox.batch_notes_reserved(old):
                 return old, (Outcome.BUSY, None)
-            park = None
-            if not demand_enabled or old.get(held_backlog.FIELD) is True:
-                # Preflight can nominate a candidate. Only this transaction may
-                # exchange a historical park for a budgeted, privacy-fenced lease.
-                park = age_gate.expiration_patch(
-                    old, self._bound_client, now=now, load_created_at=load_created_at, allow_pilot=False
-                )
-                if park and (
-                    transaction is None
-                    or old.get(held_backlog.FIELD) is not True
-                    or age_gate.parked(old)
-                    or late_words.extra(old)
-                ):
-                    return park, (Outcome.STALE, old)
+            # Preflight can nominate a candidate. Only this transaction may
+            # exchange a historical park for a budgeted, privacy-fenced lease.
+            park = age_gate.expiration_patch(
+                old, self._bound_client, now=now, load_created_at=load_created_at, allow_pilot=False
+            )
+            if park and (
+                transaction is None
+                or old.get(held_backlog.FIELD) is not True
+                or age_gate.parked(old)
+                or late_words.extra(old)
+            ):
+                return park, (Outcome.STALE, old)
             row = dict(old)
             outbox.stamp_claim_policy(row, cache, stamps)
             if row.get('sync_hold') and not outbox.processing_hold.enabled_for(row):
                 row['due_at'] = now
-            if row['due_at'] > now and (not outbox.effects_may_run_early(row) or not enabled(row['uid'])):
+            if row['due_at'] > now:
                 early = True
                 row.update(task_token=uuid.uuid4().hex, task_due_at=row['due_at'])
                 return row, (Outcome.DEFERRED, row)
@@ -1004,7 +987,6 @@ class FirestoreEnrichmentOutbox:
 
     def settle_parked_hold(self, snapshot: DocumentSnapshot, source_hint: dict[str, Any], now: float) -> str | None:
         """Settle a finished Go obligation while the sweep checks live privacy."""
-        from config.demand_processing import enabled
         from utils.conversations.summary_delivery import present
         from utils.enrichment import age_gate
         from utils.enrichment.custody import mutate_with_privacy_fence
@@ -1013,7 +995,6 @@ class FirestoreEnrichmentOutbox:
         candidate = snapshot.to_dict() or {}
         if (
             self._privacy_blocked is not None
-            or enabled()
             or not _ordinary_go_hold(candidate)
             or not candidate.get('task_token')
             or not (

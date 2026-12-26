@@ -136,17 +136,15 @@ def test_route_metrics_pass_the_serving_scrape():
     assert not any(re.fullmatch(pattern, 'omi_enrichment_route_payload_total') for pattern in patterns)
 
 
-def test_demand_park_and_metric_failure_do_not_change_the_response(monkeypatch):
+def test_metric_failure_does_not_change_the_response(monkeypatch):
     def fail(*args):
         raise RuntimeError('unavailable')
 
     result = Result(Outcome.DEFERRED, ConsumerReason.NOT_DUE)
     monkeypatch.setattr(meter._CALLS, 'labels', fail)
     monkeypatch.setattr(meter._CPU, 'labels', fail)
-    with meter.attempt() as state:
-        meter.demand_parked()
+    with meter.attempt():
         assert meter.run_consumer(lambda: result) is result
-        assert state.path == 'demand_parked'
 
 
 def test_final_pass_records_worker_cpu_without_parsing_the_payload(monkeypatch):

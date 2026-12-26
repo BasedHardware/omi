@@ -590,11 +590,6 @@ def test_lazy_effects_near_deadline_wait_for_late_hold_receipt(state, monkeypatc
     checkpoint = Mock()
     monkeypatch.setattr(processor, 'apply_settled_enrichment', apply)
     monkeypatch.setattr(lazy_enrichment.conversations_db, 'record_demand_enrichment_checkpoint', checkpoint)
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_PERCENT', '100')
-    from utils.conversations import demand_processing
-
-    monkeypatch.setattr(demand_processing, 'admit', lambda *_a, **_k: True)
     clock = [3540]
     monkeypatch.setattr(lazy_enrichment.time, 'time', lambda: clock[0])
     outbox.mark('user-1', 'c', 'en', now=2940, effects_only=True)
@@ -720,22 +715,6 @@ def test_non_cohort_hold_keeps_the_python_completion_receipt(monkeypatch):
         PROCESS_CONTEXT.reset(token)
     process.assert_called_once()
     assert world.raw('parent') == expected
-
-
-def test_deferred_effects_wake_respects_settlement_deadline_on_demand(state, monkeypatch):
-    from utils.conversations import demand_processing
-    from tests.unit.test_sync_reprocess_coalesce import _ENQUEUE
-
-    rows, tasks = state
-    outbox.mark('u', 'c', 'en', now=100, effects_only=True)
-    current = dict(tasks[-1], deferred_reason='not_due', due_at=950, task_due_at=950)
-    schedule = Mock(return_value=True)
-    monkeypatch.setattr(demand_processing, 'schedule', schedule)
-    _ENQUEUE(current)
-    assert not schedule.call_args.kwargs['effects_only']
-    assert schedule.call_args.kwargs['not_before'] == 950
-    assert not outbox.effects_may_run_early(current)
-    assert outbox.effects_may_run_early(dict(current, deferred_reason=None))
 
 
 def test_explicit_rollback_only_settles_existing_hold_metadata(monkeypatch):

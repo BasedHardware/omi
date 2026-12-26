@@ -60,11 +60,6 @@ def consumer_pending():
         state.path = 'consumer_pending'
 
 
-def demand_parked():
-    if state := _current.get():
-        state.preclaim = 'demand_parked'
-
-
 def early_wake(row):
     if state := _current.get():
         state.preclaim = 'early_wake'

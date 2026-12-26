@@ -548,7 +548,6 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
     from database import conversation_finalization_jobs as jobs
     from fastapi import FastAPI
     from routers import conversation_finalization as worker
-    from utils.conversations import demand_processing
     from utils.conversations.finalizer import ConversationFinalizationDisposition
     from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
     from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, _hashed_uid
@@ -611,7 +610,6 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
         return ConversationFinalizationDisposition.deferred
 
     monkeypatch.setattr(jobs, '_client', lambda client=None: client or db)
-    monkeypatch.setattr(demand_processing, 'admit', lambda *args, **kwargs: True)
     monkeypatch.setattr(worker, 'try_acquire_job_run_lock', lambda *_: 'local-test-lock')
     monkeypatch.setattr(worker, 'release_job_run_lock', lambda *_: None)
     monkeypatch.setattr(worker, 'should_skip_background_account_mutation', lambda *_: False)

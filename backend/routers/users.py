@@ -3005,9 +3005,6 @@ async def report_surface_state(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'users:surface_state', fail_closed=True)),
 ):
     """Explicit expiring human-surface intent; no user-document lookup."""
-    from utils.conversations.demand_processing import observe_surface
-
-    await run_blocking(db_executor, observe_surface, uid, body.session_id, body.model_dump())
     return {'status': 'ok'}
 
 

@@ -412,7 +412,6 @@ def test_cli_apply_uses_approved_plan_and_persisted_binding(source, monkeypatch,
     monkeypatch.delenv('ENRICHMENT_AGE_GATE_UNPARK_ENABLED', raising=False)
     monkeypatch.setenv('SYNC_TASKS_PROJECT', 'based-hardware-dev')
     monkeypatch.delenv('SYNC_TASKS_LOCATION', raising=False)
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'true')
     document_id = KEY
     dispatch = BINDING
     if effects_only:

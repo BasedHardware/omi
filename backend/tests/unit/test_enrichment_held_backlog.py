@@ -229,19 +229,6 @@ def test_preflight_makes_no_credit_or_plan_read(rows, on):  # noqa: F811
     client.collection.assert_not_called()
 
 
-def test_demand_parks_expired_marker_before_it_can_schedule_another_wake(rows, held, monkeypatch):  # noqa: F811
-    admit = Mock(return_value=False)
-    # Imports the module, which must bind the real ``enabled``: under the next patch it would keep the stub for good.
-    monkeypatch.setattr('utils.conversations.demand_processing.admit', admit)
-    monkeypatch.setattr('config.demand_processing.enabled', lambda *args: True)
-    reserve = Mock(side_effect=AssertionError('demand must not charge'))
-    monkeypatch.setattr(held_backlog, 'reserve', reserve)
-    row = _old_marked(rows, NOW, due_at=NOW + 60, **{policy.FIELD: True})
-    assert ENRICHMENT_OUTBOX.claim_key(KEY, row['task_token'], 120, now=NOW) == Outcome.STALE
-    assert age_gate.parked(rows[0][KEY])
-    admit.assert_not_called()
-
-
 def test_alternate_route_cannot_issue_a_held_lease(rows, held, monkeypatch):  # noqa: F811
     monkeypatch.setattr(outbox, 'owns_runtime', lambda: False)
     monkeypatch.setattr(held_backlog, 'reserve', Mock(side_effect=AssertionError('no transaction, no charge')))

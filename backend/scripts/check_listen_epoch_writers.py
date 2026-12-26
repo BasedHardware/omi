@@ -595,10 +595,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Writes repair cursors and prunes custody receipts. 'deleted' is a progress-dict key (:1158). Discovery filters status=='completed' (:300).",
     ),
-    'backend/utils/conversations/demand_processing.py::process_recent': _writer(
-        NOT_LIVE,
-        'A Redis rate key (demand_processing.py:324) and response dicts.',
-    ),
     'backend/utils/conversations/historical_batch.py::stamp_batch': _writer(
         NOT_LIVE,
         'A pure in-memory row mutator with no I/O, applied to batch projection rows. It sets only historical-tier enrichment fields (processing_tier, terminal_no_derived_effects, summary_*, idle_backlog, deferred, structured title), never status, deleted, closed or the producer token',

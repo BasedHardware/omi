@@ -47,7 +47,6 @@ SUMMARY = SimpleNamespace(structured={'overview': 'Synthetic committed summary'}
 
 @pytest.fixture
 def rows(state, monkeypatch):  # noqa: F811
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
     monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     from database import conversations as conversations_db
@@ -550,7 +549,6 @@ def test_legacy_direct_redirect_queues_undecodable_transcript(
     monkeypatch.setenv('SYNC_OPERATION_SNAPSHOT_ENABLED', reuse_snapshot)
     monkeypatch.setattr(pipeline.processing_hold, 'scheduling_enabled', lambda: False)
     monkeypatch.setenv('SYNC_REPROCESS_COALESCE_ENABLED', 'false')
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     process = Mock()
     monkeypatch.setattr(pipeline, 'process_conversation', process)
 
@@ -929,7 +927,6 @@ def test_new_rows_bind_to_the_enrichment_queue_only_when_routed(rows, monkeypatc
 
 @pytest.fixture
 def split_binding(state, monkeypatch):  # noqa: F811
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     monkeypatch.setenv('ENRICHMENT_ROUTE', 'enrichment_queue')
     monkeypatch.setenv('ENRICHMENT_TASKS_QUEUE', 'enrichment')
     monkeypatch.setenv('ENRICHMENT_TASKS_HANDLER_URL', 'https://workers.invalid/v2/enrichment/run')
@@ -1239,13 +1236,11 @@ def test_priority_sweep_preserves_custody_and_background_work(split_binding, swe
 
 def test_backfill_route_reaches_named_task_creation(split_binding, monkeypatch):
     from utils import cloud_tasks
-    from utils.conversations import demand_processing
     from tests.unit.test_sync_reprocess_coalesce import _ENQUEUE
 
     reprocess.mark('u', 'c', 'en', now=0)
     create = Mock()
     monkeypatch.setattr(cloud_tasks, 'enqueue_named_task', create)
-    monkeypatch.setattr(demand_processing, 'schedule', lambda *_args, **_kwargs: False)
     _ENQUEUE(split_binding[0][KEY])
     assert create.call_args.args[:2] == ('enrichment', 'https://workers.invalid/v2/enrichment/run')
     assert create.call_args.kwargs['audience'] == 'https://workers.invalid/v2/enrichment/run'
@@ -1310,7 +1305,6 @@ def test_unbound_backfill_effects_keep_lane_for_repair_on_a_fresh_host(split_bin
 
 
 def test_not_due_wake_rearms_and_answers_200_not_due(state, monkeypatch):  # noqa: F811
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     reprocess.mark('u', 'c', 'en', now=time.time())  # settles 600s from now
     state_rows, tasks = state

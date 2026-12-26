@@ -16,7 +16,7 @@ from config import server_batch
 from database import conversation_finalization_jobs as jobs
 from database import finalization_queue_age
 from routers import conversation_finalization as worker_router
-from utils.conversations import demand_processing, finalizer
+from utils.conversations import finalizer
 from utils.conversations import lifecycle
 from utils.conversations.processing_trigger import ProcessingTrigger
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -214,7 +214,6 @@ def _route(monkeypatch, attempt_count=4):
     monkeypatch.setattr(worker_router, 'release_job_run_lock', lambda key, token: None)
     monkeypatch.setattr(worker_router, 'account_deletion_blocks_user_work', lambda uid: False)
     monkeypatch.setattr(worker_router, 'should_skip_background_account_mutation', lambda uid: False)
-    monkeypatch.setattr(demand_processing, 'admit', lambda *args, **kwargs: True)
     assert finalizer.LIVE_ARCHIVE_COMMIT_WAIT_SECONDS <= 5
     monkeypatch.setattr(finalizer, 'LIVE_ARCHIVE_COMMIT_WAIT_SECONDS', 0)
 

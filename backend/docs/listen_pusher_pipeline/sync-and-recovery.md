@@ -392,21 +392,11 @@ removed rather than re-fetching the document, because a separate fetch races the
 When a mid-session delete removes a conversation between the private-cloud flush's existence read and its `audio_files` commit,
 `update_conversation` returns `False` instead of raising, and the flush takes the same stop-syncing path as any other deleted owner.
 
-## Demand-processing intent and sync settlement
+## Sync settlement
 
-Demand processing (default off) accepts only an explicit boolean `surface_open`
-from opted-in clients. Legacy listen `foreground` / `transcript_visible` frames
-remain telemetry when server flags turn on. Phone foreground and Mac main-window
-visibility also report independently of listen sockets. In-flight reports retain
-close/occlusion changes; failed closes retry on the next 30-second heartbeat.
-
-Tier priority does not bypass sync append settlement: the existing
 `SYNC_REPROCESS_SETTLE_SECONDS` (production 600 seconds) extends one durable
-reprocess obligation, with a 59-minute demand ceiling for continuous appends.
-Redis scheduling, open-time priority promotion, Redis-loss fallback and worker
-claims all retain this content boundary. Invisible effects remain independently
-coalesced and may run immediately on explicit demand. See the
-[demand-processing runbook](../runbooks/demand-driven-processing.md).
+reprocess obligation for each sync append. Invisible effects remain independently
+coalesced.
 
 ### Offline upload status ownership
 

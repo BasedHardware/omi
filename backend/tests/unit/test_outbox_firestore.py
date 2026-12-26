@@ -23,7 +23,6 @@ PAYLOAD = {'conversation_id': 'c', 'language': 'en'}
 
 @pytest.fixture
 def rows(state, monkeypatch):  # noqa: F811
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
     monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     return state

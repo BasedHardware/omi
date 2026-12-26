@@ -1572,10 +1572,9 @@ async def execute_agentic_chat_stream(
             # Copy the fixed core tool list so request-specific filtering cannot
             # mutate the shared prompt-cache prefix.
             core_tools = list(CORE_TOOLS)
-            from config.demand_processing import tool_enabled
             from config.chat_daily_recaps import tool_enabled as recaps_tool_enabled
 
-            withheld = {'process_recent_conversations'} if not tool_enabled() else set()
+            withheld = {'process_recent_conversations'}
             withheld |= set() if recaps_tool_enabled() else {'get_daily_recaps_tool'}
             core_tools = [tool for tool in core_tools if tool.name not in withheld]
 

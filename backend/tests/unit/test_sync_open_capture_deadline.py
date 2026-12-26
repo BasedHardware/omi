@@ -95,7 +95,6 @@ def test_an_open_row_that_nothing_can_close_is_parked_after_one_window(world, st
     monkeypatch.setattr(pipeline.conversations_db, 'get_conversation', lambda *_, **__: deepcopy(row))
     monkeypatch.setattr(pipeline, 'repair_fenced', lambda *_: False)
     monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     reprocess.mark('u', 'c', 'en', now=0)
     key = reprocess.key('u', 'c')
     process = pipeline._reprocess_conversation_after_update
@@ -143,7 +142,6 @@ def test_a_failed_wake_never_fails_the_completion(monkeypatch):
 def test_speech_that_lands_during_an_unclosable_callback_keeps_the_row_armed(state, pipeline, monkeypatch):
     rows, tasks = state
     monkeypatch.setenv('FIRST_SUMMARY_PRESERVE_ADMITTED_ENABLED', 'true')
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     reprocess.mark('u', 'c', 'en', now=0)
     key = reprocess.key('u', 'c')
 

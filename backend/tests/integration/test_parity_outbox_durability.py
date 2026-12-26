@@ -130,7 +130,6 @@ def test_pl896_fenced_survivor_refresh_replays_under_a_new_wake(outbox_backend, 
     ob = outbox_backend
     owner = ob.store_harness.seed_user('o')
     monkeypatch.setattr(merge_fixture, 'UID', owner)
-    monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     monkeypatch.setattr(smart_merge, 'time', SimpleNamespace(time=lambda: T0))
     survivor_id = 'survivor'
     world.add(

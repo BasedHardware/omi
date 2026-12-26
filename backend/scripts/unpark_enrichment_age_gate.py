@@ -141,7 +141,6 @@ def main(argv=None):
     if args.apply:
         os.environ['SYNC_TASKS_PROJECT'] = PROJECT
         os.environ['SYNC_TASKS_LOCATION'] = TASKS_LOCATION
-        os.environ['DEMAND_PROCESSING_ENABLED'] = 'false'
         report['outcomes'] = apply_unpark(client, plan, args.approve_plan_sha256, pace_seconds=args.pace_seconds)
     print(json.dumps(report, sort_keys=True))
 

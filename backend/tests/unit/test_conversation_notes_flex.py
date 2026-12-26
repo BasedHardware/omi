@@ -38,7 +38,6 @@ def clock(monkeypatch):
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_OUTLINE_FLEX', 'on')
     monkeypatch.setenv('LLM_GATEWAY_BACKGROUND_SUMMARY_FLEX', 'on')
     monkeypatch.setenv('LLM_GATEWAY_FLEX_FIRST_LANES', 'omi:auto:memory-l1,omi:auto:conv-structure')
-    monkeypatch.setattr(structure_flex.demand_processing, 'enabled', lambda uid: False)
     return now
 
 
@@ -71,8 +70,6 @@ def test_promotion_waiter_and_publication_deadline(clock, monkeypatch):
         assert not budget(now)
     finally:
         request_deadline.reset_request_deadline(token)
-    monkeypatch.setattr(structure_flex.demand_processing, 'enabled', lambda uid: True)
-    assert not budget(now)
 
 
 @pytest.mark.asyncio

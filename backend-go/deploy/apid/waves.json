@@ -39,7 +39,7 @@
     "mcp-read-post": {
       "why": "Both exact POST routes use native protocol and read dispatch. Python owns admission and execution for entire fallback requests.",
       "routes": ["POST /v1/mcp", "POST /v1/mcp/sse"],
-      "backendEnv": {"secretRefs": ["MEMORY_V3_CURSOR_SECRET"], "sameAsApid": ["OMI_PINECONE_ENABLED"], "off": ["DEMAND_PROCESSING_TOOL_ENABLED"], "modeOff": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"], "unset": ["LADDER_V1_MCP_DAILY_CAPS_ENABLED", "RATE_LIMIT_BOOST", "RATE_LIMIT_BOOST_EXEMPT", "RATE_LIMIT_SHADOW_MODE"]},
+      "backendEnv": {"secretRefs": ["MEMORY_V3_CURSOR_SECRET"], "sameAsApid": ["OMI_PINECONE_ENABLED"], "modeOff": ["ACCOUNT_CUTOVER_ENFORCEMENT", "DIRECTORY_ROUTING_MODE"], "unset": ["LADDER_V1_MCP_DAILY_CAPS_ENABLED", "RATE_LIMIT_BOOST", "RATE_LIMIT_BOOST_EXEMPT", "RATE_LIMIT_SHADOW_MODE"]},
       "byHand": ["Confirm equal audiences, rate boost, memory visibility settings, Typesense and encryption secret references. Confirm matching memory cursor keys, TTLs and index-window settings. Supply the observed apid backend timeout of at least 130 seconds. Verify direct backend-integration ingress still accepts caller credentials and compare fallback counters before increasing weight."]
     },
     "sync-upload": {
