@@ -137,7 +137,7 @@ def handle_llm_error(
     # bounded outcome after classifying it. Keep the notification here.
     if feature == 'conv_app_result':
         if source == 'byok' and uid and provider and reason:
-            _send_byok_llm_error_notification(uid, provider, reason, redact_logs=True)
+            _send_byok_llm_error_notification(uid, provider, reason)
         return
 
     # The topic helper owns the warning for failures it surfaces to the route.
@@ -164,23 +164,21 @@ def handle_llm_error(
         # — so severity>=ERROR keeps counting only Omi-side faults.
         logger.warning(
             'byok provider failure is user account state, not a server fault: byok=true failure_class=%s '
-            'provider=%s route=llm/%s operation=%s uid=%s',
+            'provider=%s route=llm/%s operation=%s',
             failure_class,
             provider or 'unknown',
             feature or 'unknown',
             operation,
-            uid or 'unknown',
         )
     else:
         logger.error(
-            'LLM error source=%s provider=%s feature=%s model=%s operation=%s uid=%s status_code=%s reason=%s '
+            'LLM error source=%s provider=%s feature=%s model=%s operation=%s status_code=%s reason=%s '
             'error_type=%s',
             source,
             provider or 'unknown',
             feature or 'unknown',
             model or 'unknown',
             operation,
-            uid or 'unknown',
             status_code or 'unknown',
             reason or 'unknown',
             type(error).__name__,
@@ -217,26 +215,22 @@ def _get_status_code(error: Exception) -> Optional[int]:
     return None
 
 
-def _release_byok_llm_error_lock(uid: str, provider: str, reason: str, log_uid: str) -> None:
+def _release_byok_llm_error_lock(uid: str, provider: str, reason: str) -> None:
     """Best-effort release of the dedupe lock; never raise from the error path."""
     try:
         release_byok_llm_error_notification_lock(uid, provider, reason)
     except Exception as e:
         logger.error(
-            'BYOK LLM notification lock release failed uid=%s provider=%s reason=%s: %s',
-            log_uid,
+            'BYOK LLM notification lock release failed provider=%s reason=%s: %s',
             provider,
             reason,
             type(e).__name__,
         )
 
 
-def _send_byok_llm_error_notification(uid: str, provider: str, reason: str, *, redact_logs: bool = False) -> None:
-    log_uid = 'redacted' if redact_logs else uid
+def _send_byok_llm_error_notification(uid: str, provider: str, reason: str) -> None:
     if notification_db is None or messaging is None:
-        logger.error(
-            'BYOK LLM notification dependencies unavailable uid=%s provider=%s reason=%s', log_uid, provider, reason
-        )
+        logger.error('BYOK LLM notification dependencies unavailable provider=%s reason=%s', provider, reason)
         return
 
     provider_name = provider.capitalize()
@@ -251,8 +245,7 @@ def _send_byok_llm_error_notification(uid: str, provider: str, reason: str, *, r
         tokens = notification_db.get_all_tokens(uid)
     except Exception as e:
         logger.error(
-            'BYOK LLM notification token lookup failed uid=%s provider=%s reason=%s: %s',
-            log_uid,
+            'BYOK LLM notification token lookup failed provider=%s reason=%s: %s',
             provider,
             reason,
             type(e).__name__,
@@ -260,15 +253,14 @@ def _send_byok_llm_error_notification(uid: str, provider: str, reason: str, *, r
         return
 
     if not tokens:
-        logger.info('No tokens found for BYOK LLM notification uid=%s provider=%s reason=%s', log_uid, provider, reason)
+        logger.info('No tokens found for BYOK LLM notification provider=%s reason=%s', provider, reason)
         return
 
     try:
         acquired = try_acquire_byok_llm_error_notification_lock(uid, provider, reason)
     except Exception as e:
         logger.error(
-            'BYOK LLM notification lock failed uid=%s provider=%s reason=%s: %s',
-            log_uid,
+            'BYOK LLM notification lock failed provider=%s reason=%s: %s',
             provider,
             reason,
             type(e).__name__,
@@ -276,9 +268,7 @@ def _send_byok_llm_error_notification(uid: str, provider: str, reason: str, *, r
         return
 
     if not acquired:
-        logger.info(
-            'BYOK LLM notification already sent recently uid=%s provider=%s reason=%s', log_uid, provider, reason
-        )
+        logger.info('BYOK LLM notification already sent recently provider=%s reason=%s', provider, reason)
         return
 
     notification = messaging.Notification(title='omi', body=body)
@@ -295,8 +285,7 @@ def _send_byok_llm_error_notification(uid: str, provider: str, reason: str, *, r
             response = messaging.send_each(batch_messages)
         except Exception as e:
             logger.error(
-                'BYOK LLM notification send failed uid=%s provider=%s reason=%s: %s',
-                log_uid,
+                'BYOK LLM notification send failed provider=%s reason=%s: %s',
                 provider,
                 reason,
                 type(e).__name__,
@@ -311,8 +300,7 @@ def _send_byok_llm_error_notification(uid: str, provider: str, reason: str, *, r
                     invalid_tokens[batch_tokens[idx]] = error_code
                 else:
                     logger.error(
-                        'BYOK LLM notification FCM send failed uid=%s error=%s',
-                        log_uid,
+                        'BYOK LLM notification FCM send failed error=%s',
                         type(result.exception).__name__,
                     )
 
@@ -320,16 +308,15 @@ def _send_byok_llm_error_notification(uid: str, provider: str, reason: str, *, r
         try:
             notification_db.remove_bulk_tokens(invalid_tokens)
         except Exception as e:
-            logger.error('BYOK LLM notification invalid token cleanup failed uid=%s: %s', log_uid, type(e).__name__)
+            logger.error('BYOK LLM notification invalid token cleanup failed: %s', type(e).__name__)
 
     if success_count == 0:
         # No device actually received the notification — release the dedupe lock so
         # the next occurrence retries rather than being suppressed for 24h.
-        _release_byok_llm_error_lock(uid, provider, reason, log_uid)
+        _release_byok_llm_error_lock(uid, provider, reason)
 
     logger.info(
-        'BYOK LLM notification sent uid=%s provider=%s reason=%s success=%s total=%s',
-        log_uid,
+        'BYOK LLM notification sent provider=%s reason=%s success=%s total=%s',
         provider,
         reason,
         success_count,

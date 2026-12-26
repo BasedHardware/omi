@@ -262,8 +262,8 @@ Respond with ONLY the JSON output, no other text."""
         return result
 
     except json.JSONDecodeError as e:
-        logger.error(f'fair_use: classifier JSON parse error for {uid}: {error_type(e)}')
+        logger.error(f'fair_use: classifier JSON parse error: {error_type(e)}')
         return default_result
     except Exception as e:
-        logger.error(f'fair_use: classifier error for {uid}: {error_type(e)}')
+        logger.error(f'fair_use: classifier error: {error_type(e)}')
         return default_result

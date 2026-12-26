@@ -3620,7 +3620,7 @@ def _process_conversation_steps(
                             f"AI assigned conversation {conversation.id} to folder {folder_id} (confidence: {confidence:.2f})"
                         )
             except Exception as e:
-                logger.error(f"Error during folder assignment for conversation {conversation.id}: {type(e).__name__}")
+                logger.error(f"Error during folder assignment: {type(e).__name__}")
 
         yield
         if not discarded:

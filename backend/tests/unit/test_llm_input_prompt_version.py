@@ -153,7 +153,7 @@ PINNED: dict[str, dict[str, str]] = {
         # l1-3 adds the unlabelled-owner prompt (MEMORY_L1_OWNER_INFERENCE_ENABLED, default on); the labelled prompt
         # is byte-identical, so l1-2 and l1-1 checkpoints remain reusable.
         # Re-pinned in place: error log lines in memories.py name the error type. Prompt and output are unchanged.
-        'l1-3': '5f5f7d23e6028f2dbeb55de74c1f94450b0b72cb44e6904b19613333dc38703d',
+        'l1-3': '1fd4e7bf21d459c2af076e2fe686f5acb3d28a8e52b050fb365990f6eb3a305e',
     },
 }
 

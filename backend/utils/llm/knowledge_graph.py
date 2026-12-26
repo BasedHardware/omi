@@ -158,12 +158,12 @@ def extract_kg_from_text(
         try:
             return parser.parse(cast(str, cast(Any, response).content))
         except Exception as e:
-            logger.error(f"KG extraction parse failed for memory {usage_memory_id}: {type(e).__name__}")
+            logger.error(f"KG extraction parse failed: {type(e).__name__}")
             if strict_parse:
                 return None
             return KnowledgeGraphExtraction(nodes=[], edges=[])
     except Exception as e:
-        logger.error(f"Error extracting knowledge graph from memory_id: {usage_memory_id}: {error_type(e)}")
+        logger.error(f"Error extracting knowledge graph: {error_type(e)}")
         return None
 
 
@@ -356,14 +356,14 @@ def rebuild_knowledge_graph(
             try:
                 extraction: KnowledgeGraphExtraction = parser.parse(cast(str, cast(Any, response).content))
             except Exception as e:
-                logger.error(f"KG extraction parse failed for memory {memory_id}: {type(e).__name__}")
+                logger.error(f"KG extraction parse failed: {type(e).__name__}")
                 extraction = KnowledgeGraphExtraction(nodes=[], edges=[])
 
             with node_lock:
                 staged.apply(extraction, memory_id)
 
         except Exception as e:
-            logger.error(f"Error extracting knowledge graph from memory_id: {memory_id}: {error_type(e)}")
+            logger.error(f"Error extracting knowledge graph: {error_type(e)}")
 
     futures: List[Any] = []
     for m in memories:

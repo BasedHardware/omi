@@ -394,7 +394,7 @@ def extract_memory_log_from_text(
         profile = (parsed.profile or "").strip()
         return MemoryLogExtraction(memories=memories, profile=profile)
     except Exception as e:
-        logger.error("Error extracting memory log for uid=%s: %s", uid, error_type(e))
+        logger.error("Error extracting memory log: %s", error_type(e))
         return None
 
 
@@ -444,7 +444,7 @@ def extract_memories_from_text(
         prompt_value = extract_memories_text_content_prompt.invoke(prompt_input)
         model = llm if llm is not None else get_llm('memories', request_timeout=_flex_deadline())
     except Exception as e:
-        logger.error("Error preparing the extraction of facts from text for uid=%s: %s", uid, error_type(e))
+        logger.error("Error preparing the extraction of facts from text: %s", error_type(e))
         from utils.memory.promotion_flex import PromotionFlexDeferred
 
         if isinstance(e, PromotionFlexDeferred):
@@ -468,7 +468,7 @@ def extract_memories_from_text(
                 memory.category = LEGACY_TO_NEW_CATEGORY[memory.category]
         return memories
     except Exception as e:
-        logger.error("Error extracting facts from text for uid=%s: %s", uid, error_type(e))
+        logger.error("Error extracting facts from text: %s", error_type(e))
         from utils.memory.promotion_flex import PromotionFlexDeferred
 
         if isinstance(e, PromotionFlexDeferred):

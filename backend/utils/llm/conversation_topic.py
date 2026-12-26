@@ -125,7 +125,7 @@ def generate_conversation_topic(
             if failure.failure_class == BYOK_QUOTA_FAILURE_CLASS:
                 raise ConversationTopicByokQuotaError() from None
             raise ConversationTopicByokInvalidKeyError() from None
-        logger.error("Error generating conversation topic for uid=%s: %s", uid, error_type(error))
+        logger.error("Error generating conversation topic: %s", error_type(error))
         return None
 
     emoji = parsed.emoji.strip()

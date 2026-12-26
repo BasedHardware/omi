@@ -140,7 +140,7 @@ def synthesize_connector_items(
     except Exception as e:
         if is_byok_quota_error(e) or is_byok_rate_limit_gateway_error(e):
             raise
-        logger.error("Error synthesizing connector items for uid=%s source=%s: %s", uid, source, error_type(e))
+        logger.error("Error synthesizing connector items source=%s: %s", source, error_type(e))
         return None
 
     seen = {m.lower() for m in existing}

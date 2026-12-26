@@ -296,10 +296,10 @@ def synthesize_ai_user_profile(
     except ProfileSynthesisInsufficientCredits:
         raise
     except Exception as e:
-        logger.error("Error synthesizing AI user profile stage 1 for uid=%s: %s", uid, error_type(e))
+        logger.error("Error synthesizing AI user profile stage 1: %s", error_type(e))
         return None
     if not profile_text:
-        logger.error("AI user profile stage 1 returned empty content for uid=%s", uid)
+        logger.error("AI user profile stage 1 returned empty content")
         return None
     # Bound the text the stage-2 merge receives; the stored profile is capped the
     # same way, so this only trims a wild stage-1 overshoot.
@@ -330,13 +330,13 @@ def synthesize_ai_user_profile(
             # refresh boundary record the failure and preserve the stored profile.
             raise
         except Exception as e:
-            logger.error("Error synthesizing AI user profile stage 2 for uid=%s: %s", uid, error_type(e))
+            logger.error("Error synthesizing AI user profile stage 2: %s", error_type(e))
             return None
         else:
             if consolidated:
                 profile_text = consolidated
             else:
-                logger.warning("event=ai_profile_synthesis outcome=stage2_empty_preserving_past_profiles uid=%s", uid)
+                logger.warning("event=ai_profile_synthesis outcome=stage2_empty_preserving_past_profiles")
                 return None
 
     return ProfileSynthesis(
