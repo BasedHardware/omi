@@ -15,9 +15,22 @@ func lastMonth() string {
 	return now.AddDate(0, 0, -now.Day()).Format("2006-01")
 }
 
+// awayFromTheEdge keeps the month before and the one after out of the answer.
+func awayFromTheEdge(now time.Time) time.Time {
+	now = now.UTC()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if first := start.Add(waitingLate); now.Before(first) {
+		return first
+	}
+	if last := start.AddDate(0, 1, 0).Add(-waitingKept - time.Second); now.After(last) {
+		return last
+	}
+	return now
+}
+
 func waitingFor(t *testing.T, s *Store, uid string, want map[string]float64) {
 	t.Helper()
-	got, err := s.OwnerWaiting(t.Context(), uid, time.Now())
+	got, err := s.OwnerWaiting(t.Context(), uid, awayFromTheEdge(time.Now()))
 	if err != nil || !maps.Equal(got, want) {
 		t.Fatalf("%s waits for %v, want %v: %v", uid, got, want, err)
 	}
@@ -102,22 +115,25 @@ func TestAHeldFileWaitsInEveryMonthItCanBeReleasedIn(t *testing.T) {
 		age  time.Duration
 		want map[string]float64
 	}{
-		{claimTTL + 30*time.Second, both}, // a release may be about to commit
-		{claimTTL + 2*time.Minute, map[string]float64{month: 100}},
+		{waitingLate - time.Minute, both}, // a release may be about to commit
+		{waitingLate + 2*time.Hour, map[string]float64{month: 100}},
 	} {
 		if _, err := s.pool.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=$1 WHERE uid='held' AND request_key ~ '^claimat:'`, float64(time.Now().Add(-c.age).Unix())); err != nil {
 			t.Fatal(err)
 		}
 		waitingFor(t, s, "held", c.want)
 	}
-	// Ten minutes into a month, Python's last answer may still be for the one before. Its own
-	// month stays: a funded release names none.
+	if _, err := s.pool.Exec(t.Context(), `UPDATE session_audio_reservations SET seconds=0 WHERE uid='held' AND request_key ~ '^claimat:'`); err != nil {
+		t.Fatal(err)
+	}
+	// Early in a month, Python's last answer may still be for the one before. Its own month stays:
+	// a funded release names none.
 	start := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
 	for now, want := range map[time.Time]map[string]float64{
 		start.Add(-10 * time.Minute): {month: 100, "2027-02": 100},
 		start.Add(-2 * time.Minute):  {month: 100, "2027-02": 100, "2027-03": 100}, // the caller may still use it in March
-		start.Add(10 * time.Minute):  {month: 100, "2027-02": 100, "2027-03": 100},
-		start.Add(20 * time.Minute):  {month: 100, "2027-03": 100},
+		start.Add(50 * time.Minute):  {month: 100, "2027-02": 100, "2027-03": 100},
+		start.Add(70 * time.Minute):  {month: 100, "2027-03": 100},
 	} {
 		got, err := s.OwnerWaiting(t.Context(), "held", now)
 		if err != nil || !maps.Equal(got, want) {
@@ -174,7 +190,7 @@ func follow(t *testing.T, s *Store, uid string) (look, done func()) {
 	var sums []float64
 	look = func() {
 		t.Helper()
-		waiting, err := s.OwnerWaiting(t.Context(), uid, time.Now())
+		waiting, err := s.OwnerWaiting(t.Context(), uid, awayFromTheEdge(time.Now()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -353,5 +369,31 @@ func TestAFileWhoseHoldRanOutWaitsUntilItCannotBeReopened(t *testing.T) {
 	done()
 	if cost := speechOf(t, f.Store, "owner"); cost != 30 {
 		t.Fatalf("this month cost %v, want 30", cost)
+	}
+}
+
+// Python charges these itself, a while after they are transcribed, and OwnerSpeech never has them.
+func TestAFilePythonChargesWaitsForAWhileAfterItsTranscript(t *testing.T) {
+	for metadata, month := range map[string]string{
+		`{"journal_content":"c"}`:                                  thisMonth(),
+		`{"hold_content":"c","hold_period":"` + lastMonth() + `"}`: lastMonth(),
+	} {
+		s := claimStore(t, map[string]map[string]any{"o": {}})
+		s.Plans.Clock = clock.System{}
+		admitWithMetadata(t, s, "o", 1000, 100, metadata, funded)
+		settleNext(t, s, "o", session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":30}`)})
+		for _, c := range []struct {
+			age  time.Duration
+			want float64
+		}{{0, 30}, {waitingLate - time.Minute, 30}, {waitingLate + time.Hour, 0}} {
+			if _, err := s.pool.Exec(t.Context(), `UPDATE session_chunks SET settled_at=$1`, awayFromTheEdge(time.Now()).Add(-c.age)); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]float64{}
+			if c.want > 0 {
+				want[month] = c.want
+			}
+			waitingFor(t, s, "o", want)
+		}
 	}
 }
