@@ -346,9 +346,9 @@ final class APIKeyService: ObservableObject {
 
   /// Stores the outcome of a check for the session whose keys were checked.
   nonisolated static func persistEnrolledFingerprints(
-    _ fingerprints: [String: String], in session: RuntimeOwnerAuthorizationSnapshot?
+    _ fingerprints: [String: String], in session: RuntimeOwnerAuthorizationSnapshot
   ) {
-    guard let session, RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return }
+    guard RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return }
     persistEnrolledFingerprints(fingerprints)
   }
 

@@ -93,11 +93,6 @@ class ChatLabViewModel: ObservableObject {
     self.userApiKey = UserDefaults.standard.string(forKey: "chatlab_anthropic_api_key") ?? ""
     loadDefaultQuestions()
     loadCurrentPrompt()
-    // Load history in background — don't block the UI
-    Task.detached(priority: .background) { [weak self] in
-      guard let self else { return }
-      await self.loadPromptHistory()
-    }
   }
 
   func loadDefaultQuestions() {
@@ -587,6 +582,7 @@ struct ChatLabView: View {
     // No ground of its own: the glass window owns it. `glassContent()` also pins the panel's light
     // appearance, without which `Ink`'s ladder resolves up on a Dark Mac and the page goes blank.
     .glassContent()
+    .task(priority: .background) { await vm.loadPromptHistory() }
   }
 
   // MARK: - Production Prompt History

@@ -210,7 +210,7 @@ extension SettingsContentView {
     devDeepgramKey = ""
     byokKeyStatuses = [:]
     byokActivationError = nil
-    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    guard let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
     // Clearing the fields is an explicit "take me off the free plan", so say so
     // now rather than leaving it to the debounced reconcile. Cleared within the
     // debounce window the reconcile sees an untouched-looking form and — quite
@@ -230,7 +230,7 @@ extension SettingsContentView {
 
   @MainActor
   func refreshBYOKActivation() async {
-    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    guard let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return }
     guard !selectedBYOKLLMKey.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       byokKeyStatuses = [:]
       byokActivationError = nil
