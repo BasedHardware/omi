@@ -169,7 +169,7 @@ const overdueOwnersSQL = `SELECT DISTINCT uid FROM session_chunks
 
 // ResolveOverdueSpeech checks idle owners without waiting for a usage publication.
 // Replicas share the recording read receipt and decideSpeech consumes speech_due
-// in the same transaction as the charge or refund.
+// in the same transaction as the charge or refund. One caller per Store: its tick.
 func (s *Store) ResolveOverdueSpeech(ctx context.Context) error {
 	owners, err := s.overdueOwners(ctx)
 	if err != nil {
@@ -185,8 +185,6 @@ func (s *Store) ResolveOverdueSpeech(ctx context.Context) error {
 }
 
 func (s *Store) overdueOwners(ctx context.Context) ([]string, error) {
-	s.speechMu.Lock()
-	defer s.speechMu.Unlock()
 	rows, err := s.pool.Query(ctx, overdueOwnersSQL, s.speechAfter)
 	if err != nil {
 		return nil, err
