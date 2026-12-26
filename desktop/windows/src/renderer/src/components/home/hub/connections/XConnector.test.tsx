@@ -60,7 +60,12 @@ describe('XConnector', () => {
     omi.xSync.mockResolvedValueOnce({ success: false, newPosts: 0, error: 'no_public_posts' })
     await findAccount('ada')
     fireEvent.click(await screen.findByText('Import public posts'))
-    await screen.findByText(/no public posts Omi can read/)
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith('Nothing imported from @ada', {
+        tone: 'error',
+        body: expect.stringContaining('no public posts Omi can read')
+      })
+    )
 
     omi.xSync.mockResolvedValueOnce({ success: true, newPosts: 0, memoriesCreated: 0 })
     fireEvent.click(screen.getByText('Import public posts'))
@@ -73,7 +78,12 @@ describe('XConnector', () => {
     omi.xSync.mockResolvedValue({ success: false, newPosts: 0, error: 'fetch_failed' })
     render(<XConnector />)
     fireEvent.click(await screen.findByText('Sync now'))
-    await screen.findByText(/couldn't read that account's posts/)
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        'Nothing imported from @ada',
+        expect.objectContaining({ tone: 'error' })
+      )
+    )
     expect(omi.xSync).toHaveBeenCalledWith(expect.anything(), undefined)
   })
 })

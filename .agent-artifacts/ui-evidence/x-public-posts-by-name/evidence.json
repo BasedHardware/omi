@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-x-import-before-start-dark.png",
+      "platform": "desktop-windows",
+      "description": "Before: the X row offers a sign-in for tweets and bookmarks. Real Connections panel component in Chromium with an invented account. OS set to dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-windows-x-import-before-start-light.png",
+      "platform": "desktop-windows",
+      "description": "Before: the X row offers a sign-in for tweets and bookmarks. Real Connections panel component in Chromium with an invented account. OS set to light mode. The app has one dark theme, so it matches the dark image.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-desktop-windows-x-import-after-start-dark.png",
+      "platform": "desktop-windows",
+      "description": "After: the X row asks for a name and says it imports public posts. Real Connections panel component in Chromium with an invented account. OS set to dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-desktop-windows-x-import-after-start-light.png",
+      "platform": "desktop-windows",
+      "description": "After: the X row asks for a name and says it imports public posts. Real Connections panel component in Chromium with an invented account. OS set to light mode. The app has one dark theme, so it matches the dark image.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-desktop-windows-x-import-after-found-dark.png",
+      "platform": "desktop-windows",
+      "description": "After: the account that was found, before anything is imported. Real Connections panel component in Chromium with an invented account. OS set to dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-desktop-windows-x-import-after-found-light.png",
+      "platform": "desktop-windows",
+      "description": "After: the account that was found, before anything is imported. Real Connections panel component in Chromium with an invented account. OS set to light mode. The app has one dark theme, so it matches the dark image.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-desktop-windows-x-import-before-waiting-dark.png",
+      "platform": "desktop-windows",
+      "description": "Before: the row waits for the browser sign-in. Real Connections panel component in Chromium with an invented account. OS set to dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-desktop-windows-x-import-before-waiting-light.png",
+      "platform": "desktop-windows",
+      "description": "Before: the row waits for the browser sign-in. Real Connections panel component in Chromium with an invented account. OS set to light mode. The app has one dark theme, so it matches the dark image.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-desktop-windows-x-import-after-imported-dark.png",
+      "platform": "desktop-windows",
+      "description": "After: public posts were imported. Real Connections panel component in Chromium with an invented account. OS set to dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-desktop-windows-x-import-after-imported-light.png",
+      "platform": "desktop-windows",
+      "description": "After: public posts were imported. Real Connections panel component in Chromium with an invented account. OS set to light mode. The app has one dark theme, so it matches the dark image.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-desktop-windows-x-import-after-nothing-came-in-dark.png",
+      "platform": "desktop-windows",
+      "description": "After: the account has no public posts, so nothing is reported as imported. Real Connections panel component in Chromium with an invented account. OS set to dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-desktop-windows-x-import-after-nothing-came-in-light.png",
+      "platform": "desktop-windows",
+      "description": "After: the account has no public posts, so nothing is reported as imported. Real Connections panel component in Chromium with an invented account. OS set to light mode. The app has one dark theme, so it matches the dark image.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-desktop-windows-x-import-before-connected-nothing-new-dark.png",
+      "platform": "desktop-windows",
+      "description": "Before: a sync that brought nothing in shows a green success. Real Connections panel component in Chromium with an invented account. OS set to dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-desktop-windows-x-import-before-connected-nothing-new-light.png",
+      "platform": "desktop-windows",
+      "description": "Before: a sync that brought nothing in shows a green success. Real Connections panel component in Chromium with an invented account. OS set to light mode. The app has one dark theme, so it matches the dark image.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-desktop-windows-x-import-after-connected-nothing-new-dark.png",
+      "platform": "desktop-windows",
+      "description": "After: a sync that brought nothing in says so, without a success mark. Real Connections panel component in Chromium with an invented account. OS set to dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-desktop-windows-x-import-after-connected-nothing-new-light.png",
+      "platform": "desktop-windows",
+      "description": "After: a sync that brought nothing in says so, without a success mark. Real Connections panel component in Chromium with an invented account. OS set to light mode. The app has one dark theme, so it matches the dark image.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-web-x-import-before-external-services-dark.png",
+      "platform": "web",
+      "description": "Before: External services lists an X row that the server always refuses. Real ConnectedServices component in Chromium with invented answers. OS set to dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-web-x-import-before-external-services-light.png",
+      "platform": "web",
+      "description": "Before: External services lists an X row that the server always refuses. Real ConnectedServices component in Chromium with invented answers. OS set to light mode. The app has one dark theme, so it matches the dark image.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "019-web-x-import-after-external-services-dark.png",
+      "platform": "web",
+      "description": "After: External services without the X row. Real ConnectedServices component in Chromium with invented answers. OS set to dark mode.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "020-web-x-import-after-external-services-light.png",
+      "platform": "web",
+      "description": "After: External services without the X row. Real ConnectedServices component in Chromium with invented answers. OS set to light mode. The app has one dark theme, so it matches the dark image.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

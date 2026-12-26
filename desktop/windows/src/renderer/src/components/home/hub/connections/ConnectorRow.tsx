@@ -90,7 +90,12 @@ export function PillButton({
 } & React.ButtonHTMLAttributes<HTMLButtonElement>): React.JSX.Element {
   const variant = tone === 'primary' ? 'primary' : tone === 'neutral' ? 'secondary' : 'ghost'
   return (
-    <Button variant={variant} size="sm" className="rounded-full px-4" {...rest}>
+    <Button
+      variant={variant}
+      size="sm"
+      className="shrink-0 whitespace-nowrap rounded-full px-4"
+      {...rest}
+    >
       {children}
     </Button>
   )

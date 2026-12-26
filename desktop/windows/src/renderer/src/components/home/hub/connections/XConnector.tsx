@@ -62,14 +62,12 @@ export function XConnector(): React.JSX.Element {
 
   const importPosts = async (handle?: string): Promise<void> => {
     setBusy('importing')
-    setProblem('')
     const from = `@${handle ?? status.handle}`
     try {
       const session = await getXSession()
-      if (!session) return setProblem('Sign in to Omi first.')
+      if (!session) return void toast('Sign in to Omi first', { tone: 'warn' })
       const r: XSyncResult = await window.omi.xSync(session, handle)
       if (!r.success) {
-        setProblem(reasonFor(r.error))
         toast(`Nothing imported from ${from}`, { tone: 'error', body: reasonFor(r.error) })
         return
       }
@@ -82,7 +80,6 @@ export function XConnector(): React.JSX.Element {
       setStatus(await readStatus())
       if (r.memoriesCreated > 0) await refresh()
     } catch {
-      setProblem(reasonFor())
       toast(`Couldn't import from ${from}`, { tone: 'error', body: reasonFor() })
     } finally {
       setBusy(null)
@@ -125,9 +122,9 @@ export function XConnector(): React.JSX.Element {
         )
       }
     >
-      {(!status.connected || problem) && (
+      {!status.connected && (
         <div className="space-y-2">
-          {status.connected ? null : account ? (
+          {account ? (
             <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1 text-[13px]">
                 <div className="truncate font-semibold text-home-ink">
