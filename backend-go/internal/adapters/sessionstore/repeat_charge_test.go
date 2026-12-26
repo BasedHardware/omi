@@ -163,6 +163,23 @@ func TestDroppedSpeechReleasesHeldAudioInSameRead(t *testing.T) {
 	}
 }
 
+func TestLastOverdueRepeatReleasesHeldAudioWithoutAnotherSettlement(t *testing.T) {
+	f := newCoverFixture(t)
+	f.conversation("live", recording(900, span{900, 1100}))
+	settlePhone(t, f, iPhoneClip)
+	f.exec(twoHours)
+	admitWithMetadata(t, f.Store, "owner", 2000, 30, iPhoneClip, &session.AllowanceClaim{Period: thisMonth(), Seconds: 30})
+	if chunkSeconds(t, f.Store, "owner", true) != 30 {
+		t.Fatal("expected hold")
+	}
+	if err := f.ResolveOverdueSpeech(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if f.one(dueCount) != 0 || f.one(othersFreed) != 1 || f.one(monthlyReserved) != 30 {
+		t.Fatal("last repeat did not fund the held file in the same pass")
+	}
+}
+
 func TestSettlementsShareRecordingReadAcrossStores(t *testing.T) {
 	f := heldRepeat(t)
 	f.docs.Mark(t, "owner", map[string]any{})

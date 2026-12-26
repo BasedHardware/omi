@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -174,21 +175,17 @@ func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile
 			other = append(other, d.coveredChunk)
 		}
 	}
-	if len(old) == 0 || turn%2 == 0 {
-		held, err := s.coveredChunks(ctx, a.Tenant())
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range held {
-			if !c.expired {
-				other = append(other, c)
-			}
-		}
-		if len(other) > 0 {
-			return s.comparePending(ctx, a, other, turn/2)
-		}
+	held, err := s.coveredChunks(ctx, a.Tenant())
+	if err != nil {
+		return nil, err
 	}
-	return s.comparePending(ctx, a, old, (turn-1)/2)
+	held = slices.DeleteFunc(held, func(c coveredChunk) bool { return c.expired })
+	if len(old) == 0 || (turn%2 == 0 && len(other)+len(held) > 0) {
+		return s.comparePending(ctx, a, append(other, held...), nil, turn/2)
+	}
+	// A refund can remove the owner's last overdue file. There may be no
+	// later pass to spend the returned minutes on a waiting upload.
+	return s.comparePending(ctx, a, old, held, (turn-1)/2)
 }
 
 // While due, edge allowance minus Go reservations is exactly as for a file
