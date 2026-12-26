@@ -176,21 +176,22 @@ entire conversation. Raw and projection discovery read the committed frame
 table, never treating a media-only orphan as custody. Percent 0 restores the
 per-pause writer for new Pusher windows. Readers and merges still honor existing framed receipts.
 
-**Rollback and merges.** Even with `AUDIO_CUSTODY_FRAMED_PERCENT=0`, `backend-sync` calls
-`commit_capture` for an existing framed projection. It writes the original media and a new
-manifest under the merged ID, then publishes the playback file with its new receipt.
-With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` and `BUCKET_AUDIO_CANONICAL_REGIONAL`
-bound, it transactionally reserves `users/{uid}/raw_live_routes/{route_id}` and publishes
-the pins there after both regional objects commit. Private reservations stay unpublished.
-Setting `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT=0` sends new assignments to private storage.
-Retries honor prior reservations. Keep both buckets, discovery and permissions available
-through [regional rollback](sync-ingest-archive.md#raw-live-custody).
+**Rollback and merges.** Even with `AUDIO_CUSTODY_FRAMED_PERCENT=0`, `backend-sync` copies
+existing framed audio under the merged ID before deleting sources. It writes new `raw-live/`
+media and `audio-outbox/` manifests to private cloud sync storage at every regional percentage,
+then publishes the playback file with its receipt. It never reserves or publishes a destination
+route for this copy. Live capture routing is unchanged.
 
-Before rollout, verify the serving `backend-sync` identity can list, read, create and delete
-objects under `raw-live/` and `audio-outbox/` in both buckets and can read, query, create,
-update and delete route documents in the serving Firestore database, including transactions.
-Check the effective policies and any conditions read-only. Deployment settings alone do not
-prove access. A failed recommit or projection write must leave the sources intact.
+With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` and `BUCKET_AUDIO_CANONICAL_REGIONAL`
+bound, the merge reads `users/{uid}/raw_live_routes/{route_id}` for a previous attempt.
+It verifies and reuses a published regional receipt without rewriting either object. A pending
+regional reservation, failed lookup, invalid receipt or failed copy stops source deletion.
+Keep both buckets and discovery enabled through [regional rollback](sync-ingest-archive.md#raw-live-custody).
+
+Before rollout, verify effective `backend-sync` access read-only. The merge still needs private
+object creation, source listing, reads and cleanup in both buckets, and Firestore route reads,
+queries and source deletion. Regional object creation and route creation or updates are no
+longer prerequisites for copying a framed projection. Deployment settings alone cannot prove access.
 
 For consented capture, listen retains original packs through capacity pressure,
 upload errors and cancellation. Four commits can run at once; the fifth waits
