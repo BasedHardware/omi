@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import subprocess
 import sys
@@ -26,21 +27,76 @@ def _git(root: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
 
 
+@contextlib.contextmanager
+def _in_repo(root: Path):
+    previous = Path.cwd()
+    try:
+        os.chdir(root)
+        yield
+    finally:
+        os.chdir(previous)
+
+
 class RetentionTests(unittest.TestCase):
-    def test_within_cap_prunes_nothing(self) -> None:
-        notes = [f"2026-11-{day:02d}-a.md" for day in range(1, 11)]
-        self.assertEqual(retention.notes_to_prune(notes, cap=10, prune_to=5), [])
+    def test_count_thresholds_are_independent_of_dates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _git(root, "init", "-q")
+            (root / retention.CHANGES_DIR).mkdir(parents=True)
+            with _in_repo(root), mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}):
+                for count in (200, 201, 500, 501):
+                    notes = [f"2000-01-01-note-{index}.md" for index in range(count - 1)] + ["2026-12-25-new.md"]
+                    output = io.StringIO()
+                    with (
+                        self.subTest(count=count),
+                        mock.patch.object(retention, "added_notes", return_value=notes[-1:]),
+                        mock.patch.object(retention, "list_notes", return_value=notes),
+                        contextlib.redirect_stdout(output),
+                        contextlib.redirect_stderr(io.StringIO()),
+                    ):
+                        self.assertEqual(retention.main(["--base", "HEAD"]), int(count > 500))
+                        self.assertEqual("::warning " in output.getvalue(), 200 < count <= 500)
 
-    def test_over_cap_prunes_oldest_down_to_target(self) -> None:
-        notes = [f"2026-11-{day:02d}-a.md" for day in range(11, 0, -1)]
-        self.assertEqual(
-            retention.notes_to_prune(notes, cap=10, prune_to=7),
-            ["2026-11-01-a.md", "2026-11-02-a.md", "2026-11-03-a.md", "2026-11-04-a.md"],
-        )
-
-    def test_prune_command_lists_full_paths(self) -> None:
-        command = retention.prune_command(["2026-11-01-a.md"])
-        self.assertIn(f"git rm \\\n  {retention.CHANGES_DIR}/2026-11-01-a.md", command)
+    def test_weekly_retirement_dry_run_and_apply(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _git(root, "init", "-q")
+            changes = root / retention.CHANGES_DIR
+            changes.mkdir(parents=True)
+            bodies = {
+                "2026-12-31-newest.md": "See 2026-12-01-parent.",
+                "2026-12-17-boundary.md": "",
+                "2026-12-16-expired.md": "",
+                "2026-12-01-parent.md": "[child](2026-12-02-child.md)",
+                "2026-12-02-child.md": "2026-12-01-parent",
+                "2026-12-03-code.md": "",
+                "2026-12-04-doc.md": "",
+                "2026-12-05-runbook.md": "",
+                "2026-12-06-route.md": "## Operator steps",
+                "2026-12-07-alert.md": "Operator: check metrics",
+                "2026-12-08-cycle.md": "2026-12-09-cycle",
+                "2026-12-09-cycle.md": "2026-12-08-cycle.md",
+                "2000-12-12-protected-step0-operator.md": "",
+                "2000-12-12-long-finish-usage-coverage.md": "```promql\nup == 0\n```",
+            }
+            for name, body in bodies.items():
+                (changes / name).write_text(body)
+            (root / "code.py").write_text("# 2026-12-03-code.md")
+            (root / "README.md").write_text("See `2026-12-04-doc`")
+            (root / "runbook.md").write_text("changes/2026-12-05-runbook.")
+            _git(root, "add", "-A")
+            expected = ["2026-12-08-cycle.md", "2026-12-09-cycle.md", "2026-12-16-expired.md"]
+            evidence = root / "body.md"
+            for apply in (False, True):
+                args = ["--prune-expired", "--days", "14"]
+                if apply:
+                    args.extend(["--apply", "--evidence-file", str(evidence)])
+                with _in_repo(root), contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(retention.main(args), 0)
+                self.assertEqual(json.loads(output.getvalue()), {"retired": expected})
+                self.assertEqual(set(bodies) - set(retention.list_notes(root)), set(expected) if apply else set())
+            for trailer in ("## Product invariants affected: none", "UI-Evidence: none", "Failure-Class: none"):
+                self.assertIn(trailer, evidence.read_text().splitlines())
 
     def test_references_outside_changes_dir_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -81,18 +137,14 @@ class RetentionTests(unittest.TestCase):
 
             def run(base: str = "HEAD~1", event: str = "pull_request") -> tuple[int, str]:
                 stderr = io.StringIO()
-                cwd = os.getcwd()
-                os.chdir(root)
-                try:
-                    with (
-                        contextlib.redirect_stdout(io.StringIO()),
-                        contextlib.redirect_stderr(stderr),
-                        mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}),
-                    ):
-                        code = retention.main(["--base", base])
-                finally:
-                    os.chdir(cwd)
-                return code, stderr.getvalue()
+                with (
+                    _in_repo(root),
+                    contextlib.redirect_stdout(io.StringIO()) as stdout,
+                    contextlib.redirect_stderr(stderr),
+                    mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": event}),
+                ):
+                    code = retention.main(["--base", base])
+                return code, stderr.getvalue() or ("warning" if "::warning " in stdout.getvalue() else "")
 
             (root / "code.py").write_text("x = 2\n", encoding="utf-8")
             _git(root, "commit", "-q", "-am", "no note")
@@ -109,11 +161,10 @@ class RetentionTests(unittest.TestCase):
             _git(root, "commit", "-q", "-m", "unreferenced note")
             code, stderr = run()
             self.assertEqual(code, 1)
-            self.assertIn(f"git rm \\\n  {retention.CHANGES_DIR}/2026-10-01-old-000.md", stderr)
-            self.assertNotIn("2026-12-02-new.md", stderr)
+            self.assertIn("cap 500", stderr)
             # Main can reach the cap after the pull request passed. That must not eject a queue entry or turn main red.
             for event in ("merge_group", "push"):
-                self.assertEqual(run(event=event), (0, stderr))
+                self.assertEqual(run(event=event), (0, "warning"))
 
     def test_missing_changes_dir_in_sparse_checkout_lists_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -47,6 +47,11 @@ def stored_end(cut=END, first=0.648, last=13.215):
     return {'at': cut, 'lines': live_words(first, last), 'recording': ATTRIBUTES}
 
 
+def end_alone(cut=END):
+    """An End without live words."""
+    return {'at': cut, 'lines': [], 'recording': ATTRIBUTES}
+
+
 def segment(sid, start, end, words=6):
     # Each line has words of its own: a retained row drops a landing that repeats a stored line's words.
     text = ' '.join(f'{sid}{index}' for index in range(words))
@@ -126,7 +131,7 @@ class Account:
 
     def _ends(self, uid, since, **kw):
         self.end_reads += 1
-        return [end for end in self.ends if end['at'] >= since]
+        return [end for end in self.ends if end['at'] >= since and end['lines']]
 
     def _load(self, uid, **kw):
         pending = {rid: dict(row) for rid, row in self.recordings.items() if row.get('v3_pending')}
@@ -602,3 +607,89 @@ async def test_missing_middle_chunk_keeps_the_final_summary_owed(on, monkeypatch
     account.summarised()
     await account.builds(25)
     assert not account.home()[0]['v3_process_pending']
+
+
+# --- a phrase that is still going on when End is pressed --------------------------------------------------
+
+LONG = segment('long', 15.0, 25.0)  # END is at 18.6 s
+
+
+def told(account):
+    """The phrases of every conversation, by conversation in time order; one listed twice is doubled speech."""
+    rows = sorted(account.rows.values(), key=lambda row: row['started_at'])
+    return [[s['id'] for s in row['transcript_segments']] for row in rows if not row.get('deleted')]
+
+
+@pytest.mark.asyncio
+async def test_a_phrase_that_runs_past_the_end_leaves_its_conversation_the_end_instant(on, monkeypatch):
+    account = Account(monkeypatch, ends=[end_alone()])
+    account.lands(phone_file(A, LONG))
+    await account.builds(10)
+    (row,) = account.home()
+    assert row['manual_end'] is True and row['finished_at'] == at(25)
+    assert row[planner.CUT_FIELD] == END
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('second', [21.0, 40.0], ids=['pressed twice in one phrase', 'a later End'])
+async def test_of_two_ends_the_conversation_carries_the_one_that_closed_it(on, monkeypatch, second):
+    account = Account(monkeypatch, ends=[end_alone(), end_alone(at(second))])
+    account.lands(phone_file(A, LONG))
+    await account.builds(30)
+    (row,) = account.home()
+    assert row[planner.CUT_FIELD] == END
+
+
+@pytest.mark.asyncio
+async def test_a_phrase_begun_after_the_end_carries_only_its_own_end(on, monkeypatch):
+    account = Account(monkeypatch, ends=[end_alone()])
+    account.lands(phone_file(A, LONG, segment('next', 27.0, 45.0)))
+    await account.builds(30)
+    first, second = account.home()
+    assert first[planner.CUT_FIELD] == END
+    assert planner.CUT_FIELD not in second and planner.is_unlocked(second)
+
+    account.ends.append(end_alone(at(40)))
+    account.lands(phone_file(A, LONG, segment('next', 27.0, 45.0)))
+    await account.builds(35)
+    first, second = account.home()
+    assert (first[planner.CUT_FIELD], second[planner.CUT_FIELD]) == (END, at(40))
+    assert told(account) == [['a', 'long'], ['next']]
+
+
+@pytest.mark.asyncio
+async def test_without_an_end_the_conversation_stays_open_and_carries_none(on, monkeypatch):
+    account = Account(monkeypatch)
+    account.lands(phone_file(A, LONG))
+    await account.builds(10)
+    (row,) = account.home()
+    assert planner.is_unlocked(row) and not row.get('manual_end') and planner.CUT_FIELD not in row
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('together', [False, True], ids=['one after the other', 'in one pass'])
+async def test_late_speech_joins_the_side_of_the_end_it_began_on_and_is_never_doubled(on, monkeypatch, together):
+    """A phrase ran past the End; more speech from both sides of that End lands later, in another file."""
+    account = Account(monkeypatch, ends=[end_alone()])
+    account.lands(phone_file(A, LONG))
+    await account.builds(10)
+    account.summarised()
+    (ended,) = account.home()
+
+    before, after = segment('before', 5.0, 9.0), segment('after', 26.0, 32.0)
+    if not together:
+        account.lands(phone_file(before, rid='late'))
+        await account.builds(20)
+        account.summarised()
+    account.lands(phone_file(before, after, rid='late'))
+    await account.builds(30)
+    assert told(account) == [['a', 'before', 'long'], ['after']]
+    first, second = account.home()
+    assert first['id'] == ended['id'] and first[planner.CUT_FIELD] == END and planner.CUT_FIELD not in second
+
+    # The same files read once more, and the crossing phrase heard again by the other file: nothing is added.
+    account.summarised()
+    account.lands(phone_file(A, LONG))
+    account.lands(phone_file(before, {**LONG, 'id': 'again'}, after, rid='late'))
+    await account.builds(40)
+    assert told(account) == [['a', 'before', 'long'], ['after']]

@@ -560,6 +560,8 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     _chatAtCap = null;
     _chatQuotaExceeded = false;
     _readAloud.revoke();
+    forgetSelectedSession();
+    _failedReplies.clear();
     messages = [];
     chatApps = [];
     selectedFiles = [];
@@ -1215,6 +1217,12 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
       }
     } catch (_) {}
     return false;
+  }
+
+  /// Greets in a chat that has no messages. A history that could not be read is not an empty one:
+  /// the server would add the greeting to a conversation that is already there.
+  Future<void> greetIfEmpty(App? app) async {
+    if (messages.isEmpty && historyProblem == null) await sendInitialAppMessage(app);
   }
 
   Future sendInitialAppMessage(App? app) async {

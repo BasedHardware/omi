@@ -49,10 +49,10 @@ func scalars() []string {
 	return []string{"notion_crm_api_key", "notion_database_id", "zapier_user_status", "zapier_connection_id", "multion_user_id"}
 }
 
-// Clear removes all seven keys before Firestore to prevent re-adoption.
+// Clear removes the credential and delivery-record keys before Firestore to prevent re-adoption.
 func (r Redis) Clear(ctx context.Context, uid, token string) error {
-	args := []string{"EVAL", "if redis.call('get',KEYS[1])~=ARGV[1] then return 0 end redis.call('del',unpack(KEYS,2)) return 1", "8", lock(uid)}
-	for _, k := range append(scalars(), "zapier_subscribes", "plugin_credential_rev") {
+	args := []string{"EVAL", "if redis.call('get',KEYS[1])~=ARGV[1] then return 0 end redis.call('del',unpack(KEYS,2)) return 1", "12", lock(uid)}
+	for _, k := range append(scalars(), "zapier_subscribes", "plugin_credential_rev", "notion_crm_refused", "notion_crm_skipped", "notion_crm_deliveries", "zapier_delivered") {
 		args = append(args, k+":"+uid)
 	}
 	v, err := r.Client.Do(ctx, append(args, token)...)

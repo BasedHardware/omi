@@ -8,6 +8,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/auth_service.dart';
+import 'package:omi/services/experiments/paused_pendant_reminder.dart';
 import 'package:omi/services/notifications.dart';
 
 import '../support/crashlytics_recorder.dart';
@@ -105,6 +108,48 @@ void main() {
     expect(calls.last, 'createNewNotification');
     expect(messaging.subscriptions, 1);
     expect(messaging.initialMessages, 1);
+  });
+
+  testWidgets('a notification asks its owner last, waits for the phone, and a session change ends the pause reminder',
+      (tester) async {
+    await SharedPreferencesUtil.init();
+    final calls = <MethodCall>[];
+    var permission = Completer<bool>()..complete(true);
+    final taken = Completer<bool>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method.endsWith('TimeZoneIdentifier')) return 'UTC';
+      if (call.method == 'getBadgeCount') return 0;
+      if (call.method == 'isNotificationAllowed') return permission.future;
+      if (call.method == 'createNewNotification') return taken.future;
+      return true;
+    });
+    Iterable<MethodCall> named(String method) => calls.where((call) => call.method == method);
+    final service = NotificationService.instance;
+    addTearDown(() => WidgetsBinding.instance.removeObserver(service as WidgetsBindingObserver));
+    await service.initialize();
+
+    permission = Completer<bool>();
+    var current = true;
+    final refused = service.createNotification(title: 'test', canPost: () => current);
+    await tester.pump();
+    current = false;
+    permission.complete(true);
+    expect(await refused, isFalse);
+    expect(named('createNewNotification'), isEmpty);
+
+    bool? posted;
+    unawaited(service.createNotification(title: 'test').then((value) => posted = value));
+    await tester.pump();
+    expect(named('createNewNotification'), hasLength(1));
+    expect(posted, isNull);
+    taken.complete(true);
+    await tester.pump();
+    expect(posted, isTrue);
+
+    AuthService.instance.handleAuthUserChanged('someone');
+    await tester.pump();
+    expect(named('cancelNotification').map((call) => call.arguments), contains(PausedPendantReminder.notificationId));
   });
 
   testWidgets('unrelated initialization errors still reach startup diagnostics', (tester) async {

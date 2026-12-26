@@ -12,7 +12,7 @@ from models.conversation_tasks import (
     TaskConversationPageResponse,
 )
 from routers.conversations import search_task_conversation_candidates
-from utils.conversations import paid_lock_recovery, transcribing_hold
+from utils.conversations import history_gate, paid_lock_recovery, transcribing_hold
 from utils.conversations.render import redact_conversations_for_list
 from utils.conversations.task_filter import TaskFilterCursorError, TaskFilterUnavailable, task_conversation_page
 from utils.executors import db_executor, run_blocking
@@ -51,12 +51,18 @@ async def conversations_with_tasks(
     budget = list_read_budget_for_request(request, route='conversations-with-tasks')
 
     recovery = paid_lock_recovery.PaidLockRecovery(uid)
+    history = history_gate.HistoryGate(uid)
+
+    def readable_page(after, scope):
+        rows, more = conversation_task_links.browse_candidate_page(uid, data, after=after, scope=scope, budget=budget)
+        for index, (_, row) in enumerate(rows):
+            if history.hides(row):
+                # Newest first: every later row is older, so the readable list ends here.
+                return rows[:index], False
+        return rows, more
 
     async def browse(after, scope):
-        return await run_blocking(
-            db_executor,
-            lambda: conversation_task_links.browse_candidate_page(uid, data, after=after, scope=scope, budget=budget),
-        )
+        return await run_blocking(db_executor, readable_page, after, scope)
 
     async def search(page):
         return await search_task_conversation_candidates(

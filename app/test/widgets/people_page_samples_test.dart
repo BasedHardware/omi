@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/person.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/settings/person_detail_page.dart';
+import 'package:omi/pages/settings/person_name_dialog.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
@@ -30,7 +31,7 @@ class _People extends PeopleProvider {
   _People(List<Person> seeded) : super(loadPeople: () async => PeopleListResponse(people: seeded));
 
   final List<(int, int)> played = [];
-  final List<(int, int)> deletedSamples = [];
+  final List<(String, String)> deletedSamples = [];
 
   @override
   Future<void> initialize() {
@@ -42,7 +43,7 @@ class _People extends PeopleProvider {
   Future<void> playPause(int personIndex, int fileIndex, String path) async => played.add((personIndex, fileIndex));
 
   @override
-  Future<void> deletePersonSample(int personIdx, int sampleIdx) async => deletedSamples.add((personIdx, sampleIdx));
+  Future<void> deletePersonSample(String personId, String sampleUrl) async => deletedSamples.add((personId, sampleUrl));
 }
 
 /// Starts "playback" without a real player; the end of a sample comes from [samplePlayerStates].
@@ -150,7 +151,53 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
-    expect(people.deletedSamples, [(0, 0)]);
+    expect(people.deletedSamples, [('p1', 'https://example.invalid/sample-0.wav')]);
+  });
+
+  testWidgets('two samples deleted in quick succession are the two that were chosen', (tester) async {
+    // Signed URLs are reissued on every load; only their path names the sample.
+    final stored = ['a', 'b', 'c'];
+    var loads = 0;
+    final gates = <Completer<void>>[];
+    Person alex() => Person(
+          id: 'p1',
+          name: 'Alex',
+          createdAt: DateTime.utc(2026, 9, 1),
+          updatedAt: DateTime.utc(2026, 9, 1),
+          speechSamples: [for (final name in stored) 'https://example.invalid/$name.wav?signature=$loads'],
+        );
+    final people = PeopleProvider(
+      loadPeople: () async {
+        loads++;
+        return PeopleListResponse(people: [alex()]);
+      },
+      // The server deletes whatever is at that position when the request arrives.
+      deleteSample: (_, index, __) async {
+        final gate = Completer<void>();
+        gates.add(gate);
+        await gate.future;
+        stored.removeAt(index);
+        return true;
+      },
+    );
+    addTearDown(people.dispose);
+    await people.setPeople();
+    await tester.pumpWidget(_page(people));
+    await tester.pumpAndSettle();
+
+    for (final row in [0, 1]) {
+      await tester.tap(find.byTooltip('Delete sample').at(row));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+    }
+    for (var i = 0; i < gates.length; i++) {
+      gates[i].complete();
+      await tester.pumpAndSettle();
+    }
+
+    expect(stored, ['c'], reason: 'the sample nobody deleted must survive');
+    expect(people.people.single.speechSamples, hasLength(1));
   });
 
   testWidgets('a voice sample that plays to the end shows Play again', (tester) async {
@@ -171,5 +218,47 @@ void main() {
     expect(people.isPlaying, isFalse);
     expect(find.byTooltip('Pause'), findsNothing, reason: 'the row must not keep a pause icon for a finished sample');
     expect(find.byTooltip('Play'), findsOneWidget);
+  });
+
+  testWidgets('a name that was not saved stays in the open dialog', (tester) async {
+    final people = PeopleProvider(
+      loadPeople: () async => PeopleListResponse(people: [_alex()]),
+      renamePerson: (_, __) async => false,
+    );
+    addTearDown(people.dispose);
+    await people.setPeople();
+    await tester.pumpWidget(_page(people));
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(PersonDetailPage));
+    unawaited(showPersonNameDialog(context, people, person: people.people.single));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Alexandra');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alexandra'), findsOneWidget);
+    expect(find.text('Failed to save. Please check your connection.'), findsOneWidget);
+  });
+
+  testWidgets('a voice sample that cannot load gives up the previous pause icon and says so', (tester) async {
+    final people = PeopleProvider(
+      loadPeople: () async => PeopleListResponse(people: [_alex()]),
+      loadSample: (_) async => throw PlayerException(404, 'expired', null),
+    );
+    addTearDown(people.dispose);
+    await people.setPeople();
+    people
+      ..currentPlayingPersonIndex = 0
+      ..currentPlayingIndex = 5
+      ..isPlaying = true;
+
+    await tester.pumpWidget(_page(people));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sample 1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(people.isPlaying, isFalse);
+    expect(people.currentPlayingIndex, isNull);
+    expect(find.text('Error loading audio'), findsOneWidget);
   });
 }

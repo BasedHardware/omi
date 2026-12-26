@@ -14,7 +14,6 @@ import 'package:omi/env/environment_profile.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/chunk_diagnostics_gate.dart';
-import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
 import 'package:omi/services/telemetry/foreground_poll.dart';
 import 'package:omi/services/telemetry/phone_resource_observations.dart';
@@ -269,7 +268,7 @@ class ChunkDiagnostics with WidgetsBindingObserver {
               AnalyticsManager.settledIdentity.value == uid &&
               enabledSince(uid) == enabled &&
               AnalyticsManager().isBooleanFeatureEnabledCached(ChunkDiagnosticsGate.enabledFlag),
-          pendingRanges: () => PendantJournal.instance.pendingRanges(uid),
+          pendingRanges: () => null,
           pendingWals: () => phone.pendingPendantWals(intervals),
           save: (data) => _prefs.saveString(storageKey, data),
         );

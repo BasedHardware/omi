@@ -3,6 +3,8 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
+
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/services/custom_stt_log_service.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
@@ -40,9 +42,10 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
   bool _secondaryDegraded = false;
   Timer? _secondaryRetryTimer;
+  DateTime? _secondaryRetryAt;
   late Duration _nextSecondaryRetryDelay;
   int _secondaryRetryAttempts = 0;
-  bool _secondaryRetryInFlight = false;
+  Future<void>? _secondaryRetry;
 
   /// Suggested transcript messages held while Omi reconnects when the user
   /// opted out of sending raw audio to Omi.
@@ -62,6 +65,24 @@ class CompositeTranscriptionSocket implements IPureSocket {
   /// [keepPrimaryWhenSecondaryFails]).
   bool get secondaryDegraded => _secondaryDegraded;
 
+  /// How long [stop] waits, in all, for the primary's last transcript before closing the Omi socket.
+  final Duration stopDrainLimit;
+  bool _drainingPrimary = false;
+
+  /// Text is all Omi gets, so Stop reconnects for the words it did not take: the audio may not be
+  /// sent instead. What is left when Stop ends is lost.
+  bool get _keepsUnsentText => keepPrimaryWhenSecondaryFails && !forwardRawAudioToSecondary;
+
+  /// Waiting text that was sent over a connection only just made. Omi reads nothing before its own
+  /// set-up is done, so this counts as taken once it answers with a transcript, or once the
+  /// connection has lasted [_settle].
+  final List<String> _unconfirmed = [];
+  Timer? _settled;
+
+  /// Wakes [stop] when waiting text was taken, put back, or could not be sent.
+  Completer<void>? _stopWake;
+  static const _settle = Duration(seconds: 10);
+
   CompositeTranscriptionSocket({
     required this.primarySocket,
     required this.secondarySocket,
@@ -71,6 +92,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
     this.keepPrimaryWhenSecondaryFails = false,
     this.secondaryRetryInitialDelay = const Duration(seconds: 5),
     this.secondaryRetryMaxDelay = const Duration(seconds: 60),
+    this.stopDrainLimit = const Duration(seconds: 10),
   }) {
     _nextSecondaryRetryDelay = secondaryRetryInitialDelay;
     _primaryListener = _PrimarySocketListener(this);
@@ -96,7 +118,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
     CustomSttLogService.instance.info('Composite', 'Connecting both sockets...');
     _status = PureSocketStatus.connecting;
-    _clearPendingSuggestedTranscripts();
+    _dropUnsentTranscripts();
     // A reused composite must not carry degraded state (or a stale retry
     // timer) from a previous session.
     _clearDegraded();
@@ -168,13 +190,19 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
   /// Disconnect both sockets without triggering composite callbacks
   Future<void> _disconnectBothQuietly() async {
-    _clearPendingSuggestedTranscripts();
+    _dropUnsentTranscripts();
     await Future.wait([primarySocket.disconnect(), secondarySocket.disconnect()]);
   }
 
-  void _clearPendingSuggestedTranscripts() {
+  void _dropUnsentTranscripts() {
+    final lost = _unconfirmed.length + _pendingSuggestedTranscripts.length;
+    _confirm();
     _pendingSuggestedTranscripts.clear();
     _pendingSuggestedTranscriptCharacters = 0;
+    if (lost > 0) {
+      CustomSttLogService.instance
+          .warning('Composite', 'Session ended with $lost transcript message(s) Omi did not take');
+    }
   }
 
   void _continueWithPrimary(String reason) {
@@ -212,14 +240,44 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
     // Same ordering requirement as disconnect().
     _status = PureSocketStatus.disconnected;
+
+    // Stopping the primary transcribes what it still buffers. Those are the last words the user
+    // said, so the Omi socket stays open for them, but never holds Stop up for a stalled provider.
+    _drainingPrimary = _keepsUnsentText || secondarySocket.status == PureSocketStatus.connected;
+    if (!_keepsUnsentText) _clearDegraded();
+    final deadline = Completer<void>();
+    final deadlineAt = clock.now().add(stopDrainLimit);
+    final limit = Timer(stopDrainLimit, deadline.complete);
+    if (_secondaryDegraded) unawaited(_retrySecondary());
+    try {
+      await Future.any([primarySocket.stop(), deadline.future]);
+    } catch (e) {
+      CustomSttLogService.instance.warning('Composite', 'Primary did not stop cleanly: $e');
+    }
+    // One more try for the words that are left, within the same limit. A connection that is lost
+    // again puts its words back, so look again after each wake, for as long as a try can still come.
+    if (_secondaryDegraded && _pendingSuggestedTranscripts.isNotEmpty) unawaited(_retrySecondary());
+    while (!deadline.isCompleted && (_unconfirmed.isNotEmpty || _pendingSuggestedTranscripts.isNotEmpty)) {
+      final nextTryIsTooLate = _secondaryDegraded && _secondaryRetry == null && _secondaryRetryAt!.isAfter(deadlineAt);
+      if (nextTryIsTooLate) break;
+      final wake = _stopWake = Completer<void>();
+      await Future.any([wake.future, deadline.future]);
+    }
+    limit.cancel();
+    _drainingPrimary = false;
     _clearDegraded();
-    _clearPendingSuggestedTranscripts();
-    await Future.wait([primarySocket.stop(), secondarySocket.stop()]);
+    _dropUnsentTranscripts();
+    await secondarySocket.stop();
   }
 
   void _enterDegraded(String reason) {
     if (_secondaryDegraded) return;
     _secondaryDegraded = true;
+    for (final message in _unconfirmed.reversed) {
+      _pendingSuggestedTranscripts.addFirst(message);
+      _pendingSuggestedTranscriptCharacters += message.length;
+    }
+    _confirm();
     _secondaryRetryAttempts = 0;
     _nextSecondaryRetryDelay = secondaryRetryInitialDelay;
     CustomSttLogService.instance.warning(
@@ -232,7 +290,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
 
   void _clearDegraded() {
     _degradedEpoch++;
-    _secondaryRetryInFlight = false;
+    _secondaryRetry = null;
     _secondaryRetryTimer?.cancel();
     _secondaryRetryTimer = null;
     _secondaryDegraded = false;
@@ -245,21 +303,27 @@ class CompositeTranscriptionSocket implements IPureSocket {
     final delay = _nextSecondaryRetryDelay;
     final doubled = delay * 2;
     _nextSecondaryRetryDelay = doubled > secondaryRetryMaxDelay ? secondaryRetryMaxDelay : doubled;
+    _secondaryRetryAt = clock.now().add(delay);
     _secondaryRetryTimer = Timer(delay, () => unawaited(_retrySecondary()));
   }
 
-  Future<void> _retrySecondary() async {
-    if (_status != PureSocketStatus.connected || !_secondaryDegraded || _secondaryRetryInFlight) return;
-    final epoch = _degradedEpoch;
-    _secondaryRetryInFlight = true;
+  bool get _forwards => _status == PureSocketStatus.connected || _drainingPrimary;
+
+  /// Joins the attempt that is under way.
+  Future<void> _retrySecondary() {
+    if (!_forwards || !_secondaryDegraded) return Future.value();
+    return _secondaryRetry ??= _connectSecondary(_degradedEpoch);
+  }
+
+  Future<void> _connectSecondary(int epoch) async {
     _secondaryRetryAttempts++;
     bool ok = false;
     try {
-      ok = await secondarySocket.connect();
+      ok = await Future.sync(secondarySocket.connect);
     } catch (e) {
       CustomSttLogService.instance.warning('Composite', 'Omi socket retry error: $e');
     } finally {
-      if (epoch == _degradedEpoch) _secondaryRetryInFlight = false;
+      if (epoch == _degradedEpoch) _secondaryRetry = null;
     }
 
     if (epoch != _degradedEpoch) {
@@ -281,11 +345,18 @@ class CompositeTranscriptionSocket implements IPureSocket {
       return;
     }
     _scheduleSecondaryRetry();
+    _wakeStop();
+  }
+
+  void _wakeStop() {
+    _stopWake?.complete();
+    _stopWake = null;
   }
 
   /// Called when either socket closes unexpectedly
   void _onSocketClosed(String name, int? closeCode) {
     if (_status != PureSocketStatus.connected) {
+      if (name == 'Secondary') _onSecondaryLostWhileStopping('closed:${closeCode ?? -1}');
       return; // Already handling disconnection
     }
 
@@ -306,9 +377,15 @@ class CompositeTranscriptionSocket implements IPureSocket {
     onClosed(closeCode);
   }
 
+  /// The words that are still coming are kept too.
+  void _onSecondaryLostWhileStopping(String reason) {
+    if (_drainingPrimary && _keepsUnsentText) _enterDegraded(reason);
+  }
+
   /// Called when either socket errors
   void _onSocketError(String name, Object err, StackTrace trace) {
     if (_status != PureSocketStatus.connected) {
+      if (name == 'Secondary') _onSecondaryLostWhileStopping('error');
       return;
     }
 
@@ -365,7 +442,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
   }
 
   void _forwardAsSuggestedTranscript(dynamic message) {
-    if (_status != PureSocketStatus.connected || (_secondaryDegraded && forwardRawAudioToSecondary)) {
+    if (!_forwards || (_secondaryDegraded && forwardRawAudioToSecondary)) {
       return;
     }
 
@@ -400,6 +477,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
         _queueSuggestedTranscript(encoded);
       } else {
         secondarySocket.send(encoded);
+        if (_unconfirmed.isNotEmpty) _awaitConfirmation(encoded);
       }
     } catch (e) {
       CustomSttLogService.instance.error('Composite', 'Error forwarding transcript: $e');
@@ -428,7 +506,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
   }
 
   void _flushPendingSuggestedTranscripts() {
-    while (_status == PureSocketStatus.connected &&
+    while (_forwards &&
         !_secondaryDegraded &&
         secondarySocket.status == PureSocketStatus.connected &&
         _pendingSuggestedTranscripts.isNotEmpty) {
@@ -441,10 +519,24 @@ class CompositeTranscriptionSocket implements IPureSocket {
       }
       _pendingSuggestedTranscripts.removeFirst();
       _pendingSuggestedTranscriptCharacters -= message.length;
+      _awaitConfirmation(message);
     }
   }
 
+  void _awaitConfirmation(String message) {
+    _unconfirmed.add(message);
+    _settled ??= Timer(_settle, _confirm);
+  }
+
+  void _confirm() {
+    _unconfirmed.clear();
+    _settled?.cancel();
+    _settled = null;
+    _wakeStop();
+  }
+
   void _onSecondaryMessage(dynamic message) {
+    if (message is String && message.startsWith('[')) _confirm();
     onMessage(message);
   }
 

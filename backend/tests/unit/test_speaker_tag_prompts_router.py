@@ -5,6 +5,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from models.speaker_tag_prompts import SpeakerTagPromptQualityOutcome, SpeakerTagPromptsResponse
 from routers import speaker_tag_prompts as router_module
@@ -36,6 +37,71 @@ def _answer_body(**extra):
     }
     body.update(extra)
     return body
+
+
+@pytest.fixture(autouse=True)
+def existing(monkeypatch):
+    """Ids of conversations that no longer exist; empty unless a test adds one."""
+    gone = set()
+    monkeypatch.setattr(router_module, 'deleted_ids', lambda uid, ids: gone & set(ids), raising=False)
+    return gone
+
+
+def test_clip_is_served_only_while_the_conversation_exists(monkeypatch, existing):
+    started = datetime(2026, 9, 26, tzinfo=timezone.utc)
+    row = {
+        'id': 'c1',
+        'started_at': started,
+        'audio_files': [{'chunk_timestamps': [started.timestamp()], 'duration': 10.0}],
+        'transcript_segments': [{'start': 0, 'end': 5, 'speaker_id': 0, 'text': 'one two three four five'}],
+    }
+    reads = []
+    monkeypatch.setattr(router_module.conversations_db, 'get_conversation', lambda uid, cid: row)
+    monkeypatch.setattr(router_module, 'conversation_clip_pcm', lambda *a: reads.append(1) or b'\x00\x00' * (5 * 16000))
+    monkeypatch.setattr(router_module.service, 'verified_clip_pcm', lambda uid, row, start, end, text, pcm: pcm)
+    client = _client(monkeypatch)
+    params = {'conversation_id': 'c1', 'start': 0, 'end': 5}
+    assert client.get('/v1/speaker-tag-prompts/clip', params=params).status_code == 200
+    assert reads == [1]
+
+    existing.add('c1')
+    response = client.get('/v1/speaker-tag-prompts/clip', params=params)
+    assert (response.status_code, response.json()) == (404, {'detail': 'Conversation not found'})
+
+    def unavailable(uid, ids):
+        raise ConversationMarkersUnavailable('Conversation visibility unavailable')
+
+    monkeypatch.setattr(router_module, 'deleted_ids', unavailable, raising=False)
+    assert client.get('/v1/speaker-tag-prompts/clip', params=params).status_code == 503
+    assert reads == [1]
+
+
+@pytest.mark.parametrize(
+    'change', [{'id': 'older'}, {'discarded': True}, {'relevance_decision': {'verdict': 'discard'}}]
+)
+def test_clip_of_a_deleted_or_discarded_conversation_is_never_cut(monkeypatch, existing, change):
+    row = {'id': 'c1', 'transcript_segments': [], **change}
+    existing.add('older')
+    monkeypatch.setattr(router_module.conversations_db, 'get_conversation', lambda uid, cid: row)
+    monkeypatch.setattr(router_module, 'prompt_window_covered', lambda *a: pytest.fail('went on'))
+    response = _client(monkeypatch).get(
+        '/v1/speaker-tag-prompts/clip', params={'conversation_id': 'c1', 'start': 0, 'end': 5}
+    )
+    assert (response.status_code, response.json()) == (404, {'detail': 'Conversation not found'})
+
+
+def test_clip_is_dropped_when_the_conversation_goes_away_while_it_is_cut(monkeypatch, existing):
+    binding = {'clip_start': 0, 'clip_end': 5}
+    monkeypatch.setattr(router_module.conversations_db, 'get_conversation', lambda uid, cid: {'id': 'c1'})
+    monkeypatch.setattr(router_module, 'validate_binding', lambda *a: binding)
+    monkeypatch.setattr(router_module, 'prompt_window_covered', lambda *a: True)
+    monkeypatch.setattr(router_module, 'conversation_clip_pcm', lambda *a: b'\x00\x00' * 16000)
+    monkeypatch.setattr(router_module.service, 'clip_expected_text', lambda *a: '')
+    monkeypatch.setattr(router_module.service, 'verified_clip_pcm', lambda *a: existing.add('c1') or a[-1])
+    monkeypatch.setattr(router_module.owner_confirmation_db, 'record', lambda *a, **k: pytest.fail('recorded'))
+    params = {'conversation_id': 'c1', 'start': 0, 'end': 5, 'prompt_id': 'p', 'evidence_id': 'e'}
+    response = _client(monkeypatch).get('/v1/speaker-tag-prompts/clip', params=params)
+    assert (response.status_code, response.json()) == (404, {'detail': 'Conversation not found'})
 
 
 def test_list_returns_service_payload(monkeypatch):
