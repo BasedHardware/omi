@@ -7,12 +7,13 @@ stale work. Any error aborts; callers must not fall through to destructive repla
 
 A rewrite replaces only tasks that nobody touched. Firestore itself is the evidence:
 it stamps ``update_time`` on every later write, whoever made it (a person, an export,
-the Reminders sync), so a row still at its ``create_time`` is as the notes wrote it.
+the Reminders sync), so only the original or a stamped notes write is untouched.
 """
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -188,6 +189,8 @@ def reconcile(
             tasks.stage_write('update', task_id, patch)
         after = {**all_rows, **creates}
         after.update({task_id: {**after[task_id], **patch} for task_id, patch in updates.items() if task_id in after})
+        if donor_id is not None and donor_receipt and donor_receipt.get('removed'):
+            transaction.update(user.collection('conversations').document(donor_id), {RECEIPT: firestore.DELETE_FIELD})
         transaction.update(conversation_ref, {RECEIPT: receipt})
         if (notes := _followed_notes(conversation, receipt['keys'], after)) is not None:
             transaction.update(
@@ -264,13 +267,32 @@ def pending_rows(uid: str, conversation_id: str, task_ids: list[str], *, firesto
 
 
 def _nobody_touched(snapshot: Any, row: dict) -> bool:
-    """The notes wrote this task, and nothing was written to it since.
+    """The first write or a rewording by the notes is still the last Firestore write.
 
     Its own ``created_at`` and ``updated_at`` cannot tell: the notes stamp the first before the writer stamps the
     second. An export writes to it too, so an exported one counts as touched.
     """
     from_notes = row.get('source') == 'conversation' and not row.get('candidate_id')
-    return from_notes and snapshot.create_time == snapshot.update_time
+    if not from_notes or snapshot.update_time == snapshot.create_time:
+        return from_notes
+    # A later edit stamps updated_at. Transfers and delivery may only mark the row.
+    return bool(
+        row.get('notes_written_at')
+        and row['notes_written_at'] == row.get('updated_at')
+        and not any(
+            row.get(k)
+            for k in (
+                'deleted',
+                'completed',
+                'exported',
+                'apple_reminder_id',
+                'sync_requested',
+                'refresh_duplicate_of',
+                'refresh_delivery',
+            )
+        )
+        and row.get('status') in (None, 'active')
+    )
 
 
 def undo_merge(
@@ -373,6 +395,11 @@ def stage_rewrite(
             policy.enroll(ledger, created)
             receipt = policy.remember(prior, generation, ledger)
             tasks.create_batch([ActionItemDraft(data=item) for item in creates], document_ids=list(created))
+            for task_id, changes in stay.items():
+                if changes:
+                    changes.update(dict.fromkeys(('updated_at', 'notes_written_at'), datetime.now(timezone.utc)))
+                    tasks.stage_write('update', task_id, changes)
+                    rows[task_id].update(changes)
             tasks.delete_documents(removed)
             after = {**{i: row for i, row in rows.items() if i not in removed}, **created}
             if (notes := _followed_notes(conversation, ledger, after)) is not None:

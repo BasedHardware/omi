@@ -530,10 +530,14 @@ Automatic `SMART_MERGE` and `SYNC_UPDATE` refreshes with prior tasks use `utils/
 extraction omits them. Exact duplicates and conservative near-duplicates are skipped, including matches against completed or deleted rows
 and earlier additions in the same refresh. Token-set Jaccard similarity must be at least 0.8 after filler removal and a small verb synonym
 map; substitutions are refused and extra content is limited to final/latest/updated/revised modifiers. Numbers, codes, negation and
-directional/time qualifiers stay distinct. No model or embedding call is added, and matching is scoped to one conversation. A bounded
+directional/time qualifiers stay distinct in that rule. For tasks heard on the same transcript lines, both writers also
+pair similar wordings one to one, after exact matches. A shared line alone never suffices. A bounded
 conversation receipt (`action_item_refresh`, generation + hashed keys and task ids) retains aliases after edits and suppresses recreation
 after hard deletion; soft-deleted rows also suppress it. **The commit that creates tasks writes the first receipt; for older
-tasks, hard deletions and original titles edited before it are unknowable.**
+tasks, hard deletions and original titles edited before it are unknowable.** With preservation enabled, single and bulk
+task deletes store the wording hash, transcript line ids and a 32-byte fingerprint keyed with the server's secret
+in the same commit as removal. At most the newest 100 fingerprints survive, with at most 2,000 comparisons per
+task list. The receipt is omitted from conversation reads and data exports. It goes with the conversation on erasure.
 
 Before smart-merge or sync-bridge donor cleanup, an atomic transaction transfers donor task ids to the survivor without delivery. Exact
 matches are annotated with `refresh_duplicate_of`; ordinary unedited generated duplicates are soft-hidden, keeping the survivor ID.
@@ -573,11 +577,12 @@ task rows, and commits the new tasks, the removals, the receipt and the notes' o
 leaves either the old tasks or the new ones, and of two workers the second sees what the first wrote.
 
 - **Only a task nobody touched is replaced:** extracted from the conversation, open, of the current account generation, and
-  with Firestore's `update_time` still equal to its `create_time`. Any later write counts as touched: a completion, a
+  with Firestore's `update_time` still equal to its `create_time`, or its `updated_at` still bearing a notes rewrite's
+  stamp (`notes_written_at`) without delivery or retirement markers. A person's changes always count as touched: a completion, a
   cancellation, an edit, a soft delete, an export marker, an Apple link or a pending push. A suggestion the person
   accepted is theirs too. Unsure means the task stays. The rollback of a manual merge uses the same rule.
 - **No new item repeats a task that stays or that the receipt knows is gone or reworded**, by exact identity or the
-  conservative near-duplicate rule. An untouched task with the same identity and due time is not written at all.
+  matching rules above. A rewording at the same due time keeps its id. Identical tasks need no write.
 - **Tasks linked to an outside app always stay.** That app may hold changes Omi has not read yet. New items are delivered.
 - **The receipt is joined, never replaced.** When it would pass 200 identities or 400 ids, or a conversation with tasks passes
   200 rows, it is marked `full`: later notes, refreshes included, then leave that conversation's tasks alone.

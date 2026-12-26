@@ -20,7 +20,9 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.batch import WriteBatch
 from google.cloud.firestore_v1.transaction import Transaction
 
-from database import _client, action_items, space_store
+from config.action_item_similarity import sketch
+from database import _client, action_items, conversations, go_conversation_purge, space_store
+from models.transcript_segment import TranscriptSegment
 from models.structured import ActionItem, Structured
 from models.conversation import Conversation
 from utils.conversations import process_conversation as writer
@@ -41,6 +43,7 @@ class Person:
     """One synthetic account with one conversation, 'c'."""
 
     def __init__(self, client):
+        self.client = client
         self.uid = f'task-rewrite-{uuid4().hex}'
         self.user = client.collection('users').document(self.uid)
         self.ref = self.user.collection('conversations').document('c')
@@ -53,12 +56,22 @@ class Person:
 
     def save(self, *tasks, trigger=REPROCESS):
         items = [
-            ActionItem(description=t) if isinstance(t, str) else ActionItem(description=t[0], due_at=t[1])
+            (
+                t
+                if isinstance(t, ActionItem)
+                else ActionItem(description=t) if isinstance(t, str) else ActionItem(description=t[0], due_at=t[1])
+            )
             for t in tasks
         ]
         structured = Structured(title='Paint', overview='', action_items=items)
         conversation = Conversation(
-            id='c', created_at=NOW, started_at=NOW, finished_at=NOW, structured=structured, sync_content_revision=1
+            id='c',
+            created_at=NOW,
+            started_at=NOW,
+            finished_at=NOW,
+            structured=structured,
+            sync_content_revision=1,
+            transcript_segments=[TranscriptSegment(id='s1', text='A turn', is_user=True, start=0, end=1)],
         )
         saved = {'id': 'c', 'sync_content_revision': 1, 'structured': structured.model_dump()}
         job = None
@@ -401,3 +414,100 @@ def test_requests_for_one_rewrite(person, monkeypatch):
     write_tasks()
     # One new task, one replaced one and the conversation's receipt.
     assert commits == {'commits': 1, 'writes': 3}
+
+
+def cited(text):
+    return ActionItem(description=text, source_segment_ids=['s1'])
+
+
+@pytest.mark.parametrize('trigger', REWRITES)
+@pytest.mark.parametrize('many', [False, True])
+def test_the_record_of_a_removal_holds_no_words(person, trigger, many):
+    person.notes(cited('Call the plumber'))
+    task = person.task('Call the plumber')
+    person.ref.update({'action_item_refresh': firestore.DELETE_FIELD})  # From before enrollment.
+    if many:
+        action_items.delete_action_items_batch(person.uid, [task, 'missing'])
+    else:
+        person.delete('Call the plumber')
+    record = person.ref.get().to_dict()['action_item_refresh']
+    entry = record['removed'][task]
+    assert entry['lines'] == ['s1'] and entry['sketch'] == sketch('Call the plumber', task)
+    assert list(record['keys'].values()) == [[task]] and 'plumber' not in str(record)
+    for _ in range(2):
+        person.notes(cited('Call-the-plumber'), cited('Pay rent'), trigger=trigger)
+        assert person.said() == ['Pay rent']
+        assert person.listed() == [('Pay rent', False)]
+    person.tasks.document('lone').set({'conversation_id': 'nowhere', 'description': 'Call mom'})
+    assert action_items.delete_action_item(person.uid, 'lone')
+    assert not person.user.collection('conversations').document('nowhere').get().exists
+
+
+@pytest.mark.parametrize('many', [False, True])
+def test_an_interrupted_delete_writes_neither_half(person, monkeypatch, many):
+    person.notes(cited('Call the plumber'))
+    task = person.task('Call the plumber')
+    before = person.ref.get().to_dict()
+
+    def stop(tx):
+        assert len(tx._write_pbs) == 2
+        raise Stopped()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Transaction, '_commit', stop)
+        with pytest.raises(Stopped):
+            if many:
+                action_items.delete_action_items_batch(person.uid, [task])
+            else:
+                person.delete('Call the plumber')
+    assert person.ref.get().to_dict() == before and person.task('Call the plumber') == task
+
+
+@pytest.mark.parametrize('ending', ['conversation deleted', 'merged into another', 'account deleted'])
+def test_the_record_of_a_removal_goes_with_its_conversation(person, ending):
+    person.notes(cited('Call the plumber'))
+    person.ref.update({go_conversation_purge.GO_SESSION_BINDING: 'session'})
+    person.delete('Call the plumber')
+    assert person.ref.get().to_dict()['action_item_refresh']['removed']
+    client = person.client
+    if ending == 'account deleted':
+        for collection in person.user.collections():
+            _client.delete_collection_recursive(collection, client=client)
+    else:
+        merged_into = 'next' if ending == 'merged into another' else None
+        if merged_into:
+            person.user.collection('conversations').document(merged_into).set({'id': merged_into})
+        go_conversation_purge.delete_document(client, person.ref, person.uid, 'c', merged_into)
+    assert person.ref.get().exists == (ending == 'merged into another')
+    assert 'action_item_refresh' not in (person.ref.get().to_dict() or {})
+
+
+def test_conversation_detail_and_mcp_reads_omit_the_receipt(person):
+    person.notes(cited('Call the plumber'))
+    person.delete('Call the plumber')
+    for prepare in (conversations.prepare_conversation_for_read, conversations.prepare_mcp_card_for_read):
+        row = person.ref.get().to_dict()
+        assert row['action_item_refresh']['removed']
+        assert 'action_item_refresh' not in prepare(row, person.uid)
+
+
+def test_reworded_notes_reuse_the_row_until_a_person_changes_it(person):
+    person.notes(cited('Send Ann the report'))
+    task_id = person.task('Send Ann the report')
+    for text in ('Mail the report to Ann', 'Send Ann the report'):
+        person.notes(cited(text))
+        assert person.task(text) == task_id
+    person.edit('Send Ann the report', completed=True)
+    person.notes(cited('Mail the report to Ann'), cited('Pay rent'))
+    assert person.listed() == [('Send Ann the report', True), ('Pay rent', False)]
+    assert person.rows()[task_id]['completed']
+
+
+def test_disabled_preservation_does_not_record_deletion(person, monkeypatch):
+    person.notes(cited('Call the plumber'))
+    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'off')
+    person.delete('Call the plumber')
+    assert 'removed' not in person.ref.get().to_dict()['action_item_refresh']
+    monkeypatch.setenv('ACTION_ITEM_REFRESH_PRESERVE_ENABLED', 'on')
+    person.notes(cited('Call-the-plumber'))
+    assert person.said() == ['Call-the-plumber']
