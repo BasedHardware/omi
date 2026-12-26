@@ -104,7 +104,18 @@ function HubChatHeaderInner(): React.JSX.Element {
             <History className="h-4 w-4" />
           </button>
         </PopoverTrigger>
-        <PopoverContent className="p-0">
+        <PopoverContent
+          className="p-0"
+          onEscapeKeyDown={(e) => {
+            // Radix sees Escape in capture, before the IME or rename editor can handle it.
+            if (
+              e.isComposing ||
+              (e.target instanceof HTMLInputElement && e.target.hasAttribute('data-chat-rename'))
+            ) {
+              e.preventDefault()
+            }
+          }}
+        >
           <ChatHistoryPopover
             sessions={sessions}
             currentThreadId={chat.currentThreadId}
