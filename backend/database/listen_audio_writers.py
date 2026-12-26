@@ -12,7 +12,10 @@ from uuid import uuid4
 
 from google.cloud import firestore
 
+from database import record_projection_rebuild
 from database._client import get_firestore_client
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldAuthorityUnavailable, external_write_fence
 
 WRITERS = 'listen_audio_writers'
 REVISION = 'listen_audio_revision'
@@ -64,7 +67,39 @@ def register(uid, cid, token, *, firestore_client=None) -> bool:
     return commit(client.transaction())
 
 
-def settle(uid, cid, token, *, firestore_client=None):
+def _restore_projection(client, tx, uid, cid, row):
+    if row.get('private_cloud_sync_enabled') is not True or any(
+        row.get(field)
+        for field in (
+            'deleted',
+            'discarded',
+            'deleted_spans',
+            'send_blocked_spans',
+            'v3_audio_purge_pending',
+            'v3_audio_erased',
+            'record_audio_removal_pending',
+            'merge_job_id',
+            'sync_merged_into',
+            'transcript_corrections_moved_to',
+            'uses_custom_stt',
+        )
+    ):
+        return False
+    snapshots = {}
+    try:
+        with external_write_fence(uid, firestore_client=client, transaction=tx):
+            assert_batch_write_allowed(
+                client, tx, uid, conversation_ids=(cid,), snapshots=snapshots, live=True, allow_token_mint=False
+            )
+            if snapshots.get('user', {}).get('private_cloud_sync_enabled') is not True:
+                return False
+            record_projection_rebuild.mark_due(uid, cid, firestore_client=client, transaction=tx)
+    except (BatchPrivacyBlocked, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable):
+        return False
+    return True
+
+
+def settle(uid, cid, token, *, retry_projection=False, firestore_client=None) -> bool:
     """Only the owning process can attest its own drained writer."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = _source(client, uid, cid)
@@ -74,10 +109,13 @@ def settle(uid, cid, token, *, firestore_client=None):
     def commit(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         writers = row.get(WRITERS, {})
-        if writers.get(token) == process:
-            tx.update(ref, {WRITERS: {key: value for key, value in writers.items() if key != token}})
+        if writers.get(token) != process:
+            return False
+        restored = retry_projection and _restore_projection(client, tx, uid, cid, row)
+        tx.update(ref, {WRITERS: {key: value for key, value in writers.items() if key != token}})
+        return restored
 
-    commit(client.transaction())
+    return commit(client.transaction())
 
 
 def unchanged(job, cid, row):
