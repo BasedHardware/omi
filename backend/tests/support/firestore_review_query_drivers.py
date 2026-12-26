@@ -94,7 +94,7 @@ _JOURNAL_HELPERS = (
         _JOURNAL_DRIVERS,
         'only calls _named, which records the query',
         expect_observed=False,
-        body_digest='0689c42a3d18f49ba7e684720fa1e3edae56266b2580a4ebdc9620e512634c02',
+        body_digest='5e3a232d929c3ac5448605ff7428f0412d907e8f1610ebeda6eaecba60bb0488',
     ),
 )
 

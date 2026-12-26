@@ -192,10 +192,8 @@ def delete_with_entries(uid: str, conversations: list[Any], *, client: Any) -> N
 
 
 def has_entries(uid: str, conversation_id: str, *, client: Any) -> bool:
-    owner = client.collection('users').document(uid)
-    return bool(
-        _named(owner, [conversation_id]) or _corrected_entries(uid, owner, conversation_id, found=set(), client=client)
-    )
+    """Whether entries still name a source of a merge. Its line edits without an id went over with the corrections."""
+    return bool(_named(client.collection('users').document(uid), [conversation_id]))
 
 
 def release_conversation(uid: str, conversation_id: str, *, merged_into: str | None, client: Any) -> None:
