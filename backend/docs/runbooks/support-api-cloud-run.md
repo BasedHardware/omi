@@ -42,8 +42,8 @@ with `action_id` and `apply` added.
 | `GET /credits/{uid}` | `transcription-credit status` | Needs `OMI_ENV_STAGE=prod` for the parked-batch scan |
 | `POST /credits/{uid}/grant` | `transcription-credit grant` | Body `{"hours"\|"seconds", "expires_days", "allow_partial", "apply", "approval_id"}` |
 | `POST /credits/{uid}/revoke` | `transcription-credit revoke` | Body `{"grant_id", "apply", "approval_id"}` |
-| `GET /early-recordings/{uid}` | `early-recordings status` | Whether Support confirmed the account, and how many recordings are closed or opened |
-| `POST /early-recordings/{uid}/confirm` | `early-recordings confirm` | Body `{"apply", "approval_id"}`. Opens recordings made before the first pairing, after Support checked that they are the owner's |
+| `GET /early-recordings/{uid}` | `early-recordings status` | How many recordings are closed or opened |
+| `POST /early-recordings/{uid}/open` | `early-recordings open` | Body `{"recordings": [ids], "sha256", "apply", "approval_id"}`. Opens the listed recordings, after Support checked that they are the owner's. The dry run returns `sha256`; the applied call must send the same one |
 | `POST /early-recordings/{uid}/undo` | `early-recordings undo` | Body `{"apply"}`; closes the same recordings again, so no approval is required |
 | `GET /held-uploads/{uid}` | `held_uploads.status` | The account's legacy (cap-hold) held uploads: job id, holds, remaining held seconds; at most 200 ledger rows |
 | `POST /held-uploads/{uid}/cancel` | `held_uploads.cancel` | Body `{"job_ids": [...]}` or `{"all_legacy": true, "expected_count": N}`, plus `apply`, `approval_id`. Approver-gated exception (David Zhang, 2026-12-09): support admins approve; refused while the account has an active legal hold; runs the owner's own cancel (`owner_cancel.cancel_owner_upload`, legacy store) under the account destructive-operation gate and the `SYNC_JOB_OWNER_CANCEL_ENABLED` kill switch |

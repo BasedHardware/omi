@@ -17,7 +17,7 @@ cloud credentials, for holds, retention checks, DSAR exports and account operati
     python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit status UID
     python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit grant UID --hours 30 [--expires-days 30] --apply
     python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit revoke UID GRANT_ID --apply
-    python scripts/support/ops.py --ticket T --actor A --reason R early-recordings confirm UID --apply
+    python scripts/support/ops.py --ticket T --actor A --reason R early-recordings open UID --recordings FILE --sha256 SUM --apply
 
 Hold, retention, export and summary commands first write ``support_actions/{id}`` (ticket,
 actor, agent, reason, command, argument digest) and finishes it with the outcome;

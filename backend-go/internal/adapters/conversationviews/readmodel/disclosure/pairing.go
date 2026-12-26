@@ -20,7 +20,8 @@ func (c *Cards) pairingAllows(row map[string]any) (bool, error) {
 	if readmodel.Quarantined(row) {
 		return false, nil
 	}
-	if row["capture_time_trust"] != "untrusted" || truthy(row["manual_end"]) {
+	// early_recording_opened (OPENED_FIELD): Support opened exactly this recording or card for its owner.
+	if row["capture_time_trust"] != "untrusted" || truthy(row["manual_end"]) || row["early_recording_opened"] == true {
 		return true, nil
 	}
 	captured := earliest(row["started_at"], row["finished_at"])
@@ -40,9 +41,6 @@ func (c *Cards) anchor(row map[string]any) (time.Time, error) {
 			return time.Time{}, unread(err)
 		}
 		c.user = user
-	}
-	if _, confirmed := instant(c.user["early_recordings_confirmed_at"]); confirmed {
-		return time.Unix(0, 0).UTC(), nil // CONFIRMED_START: Support confirmed the early recordings are the owner's own.
 	}
 	pendants := as[map[string]any](c.user["paired_pendants"])
 	var device []any

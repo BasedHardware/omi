@@ -1,23 +1,24 @@
-"""``early-recordings`` commands: confirm that an account's early recordings are its owner's own.
+"""``early-recordings`` commands: open chosen early recordings of an account for its owner.
 
 A recording without a trusted date that seems older than the account's first pairing carries the
 ``pre_pairing_quarantined`` mark and is served nowhere, because it may be from someone who used the pendant
-before. Support can check that and ``confirm`` the account:
+before. When Support has checked that certain recordings are the owner's own, ``open`` takes a list of them:
 
-- ``users/{uid}.early_recordings_confirmed_at`` is stamped. Both servers read it with the pairing date, so no
-  recording of the account is marked again.
-- The mark comes off the account's recordings, so every list, search and screen shows them like any other. They
-  are shown as they are stored: nothing is summarized or sent.
+- Each recording on the list gets ``early_recording_opened`` in place of the mark. Nothing else on the account
+  changes: every other marked recording stays closed, and a later one is judged by its date as before.
+- A card made from recordings opens with them only when every one of its recordings is open.
+- They are shown as they are stored: nothing is summarized or sent.
 
-``undo`` removes the stamp and puts the mark back on exactly the recordings that ``confirm`` opened. Neither
-command erases anything, and a recording that was opened once has no expiry date again.
+``undo`` puts the mark back on everything that is open on the account. Neither command erases anything, and a
+recording that was opened once has no expiry date again.
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterator
-from datetime import datetime, timezone
+import hashlib
+from collections.abc import Iterable, Sequence
+from pathlib import Path
 from typing import Any
 
 from google.cloud import firestore
@@ -27,17 +28,29 @@ from database import home_visibility_index
 from database.account_deletion_marker import account_deletion_document, account_deletion_firestore_client
 from database.support_actions import ActionContext, ActionRecord
 from models.pre_pairing_quarantine import (
-    CONFIRMED_FIELD,
+    OPENED_FIELD,
     QUARANTINE_EXPIRES_FIELD,
     QUARANTINE_FIELD,
+    QUARANTINE_HOLD_FIELD,
     QUARANTINE_REASON,
-    utc_datetime,
+    is_opened,
+    is_pre_pairing_quarantine_held,
+    is_pre_pairing_quarantined,
 )
 
-# On a recording that ``confirm`` opened, so that ``undo`` finds it.
-OPENED_FIELD = 'early_recording_opened'
-_FIELDS = ['recording', 'home_hidden', 'home_hidden_reason']
-_BATCH = 300
+MAX_RECORDINGS = 2000
+_FIELDS = [
+    'recording',
+    'deleted',
+    'v3_derived',
+    'v3_recording_ids',
+    'home_hidden',
+    'home_hidden_reason',
+    QUARANTINE_FIELD,
+    QUARANTINE_HOLD_FIELD,
+    OPENED_FIELD,
+]
+_BATCH = 100
 
 
 class EarlyRecordingsCommandError(RuntimeError):
@@ -48,27 +61,75 @@ def _firestore_client() -> Any:
     return account_deletion_firestore_client()
 
 
-def _confirmed_at(client: Any, uid: str) -> datetime | None:
-    snapshot = client.collection('users').document(uid).get([CONFIRMED_FIELD])
-    if not snapshot.exists:
+def _account(client: Any, uid: str) -> Any:
+    account = client.collection('users').document(uid)
+    if not account.get(['created_at']).exists:
         raise EarlyRecordingsCommandError('account not found')
-    return utc_datetime((snapshot.to_dict() or {}).get(CONFIRMED_FIELD))
+    return account
 
 
-def _marked(client: Any, uid: str) -> Any:
-    rows = client.collection('users').document(uid).collection('conversations')
-    return rows.where(filter=FieldFilter(QUARANTINE_FIELD, '==', True))
+def _marked(account: Any) -> Any:
+    return account.collection('conversations').where(filter=FieldFilter(QUARANTINE_FIELD, '==', True))
 
 
-def _opened(client: Any, uid: str) -> Any:
-    rows = client.collection('users').document(uid).collection('conversations')
-    return rows.where(filter=FieldFilter(OPENED_FIELD, '==', True))
+def _opened(account: Any) -> Any:
+    return account.collection('conversations').where(filter=FieldFilter(OPENED_FIELD, '==', True))
 
 
-def _count(query: Any) -> dict[str, int]:
+def _rows(query: Any) -> dict[str, dict[str, Any]]:
+    return {row.id: row.to_dict() or {} for row in query.select(_FIELDS).stream()}
+
+
+def _count(rows: Iterable[dict[str, Any]]) -> dict[str, int]:
     """Conversations and their source recordings, by the only field that tells them apart."""
-    sources = [bool((row.to_dict() or {}).get('recording')) for row in query.select(['recording']).stream()]
+    sources = [bool(row.get('recording')) for row in rows]
     return {'conversations': sources.count(False), 'source_recordings': sources.count(True)}
+
+
+def _view(account: Any, **more: Any) -> dict[str, Any]:
+    closed, opened = _rows(_marked(account)), _rows(_opened(account))
+    return {'uid': account.id, 'closed': _count(closed.values()), 'opened': _count(opened.values()), **more}
+
+
+def _read(client: Any, account: Any, ids: Sequence[str], transaction: Any = None) -> dict[str, dict[str, Any]]:
+    """The stored rows; one that is missing or has a deletion marker is ``{'deleted': True}``."""
+    found: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(ids), _BATCH):
+        some = ids[start : start + _BATCH]
+        kept = [account.collection('conversations').document(rid) for rid in some]
+        gone = [account.collection('deleted_conversations').document(rid) for rid in some]
+        rows = client.get_all(kept, field_paths=_FIELDS, transaction=transaction)
+        markers = client.get_all(gone, field_paths=['conversation_id'], transaction=transaction)
+        found.update({row.id: (row.to_dict() or {}) if row.exists else {'deleted': True} for row in rows})
+        found.update({marker.id: {'deleted': True} for marker in markers if marker.exists})
+    return found
+
+
+def _refusal(row: dict[str, Any]) -> str | None:
+    if row.get('deleted'):
+        return 'missing or deleted'
+    if row.get('v3_derived'):
+        return 'made from recordings; list those instead'
+    if is_pre_pairing_quarantine_held(row):
+        return 'on hold'
+    if not is_pre_pairing_quarantined(row) and not is_opened(row):
+        return 'not closed as early'
+    return None
+
+
+def _check(rows: Iterable[dict[str, Any]]) -> None:
+    reasons = [reason for row in rows if (reason := _refusal(row))]
+    if reasons:
+        counts = '; '.join(f'{reasons.count(reason)} {reason}' for reason in sorted(set(reasons)))
+        raise EarlyRecordingsCommandError(f'the list has recordings that cannot be opened: {counts}')
+
+
+def _may_open(card: dict[str, Any], sources: dict[str, dict[str, Any]], listed: Iterable[str] = ()) -> bool:
+    ids, listed = card.get('v3_recording_ids') or [], set(listed)
+    every = bool(ids) and all(
+        rid in listed or (is_opened(sources[rid]) and not sources[rid].get('deleted')) for rid in ids
+    )
+    return every and not card.get('deleted') and not is_pre_pairing_quarantine_held(card)
 
 
 def _open(row: dict[str, Any]) -> dict[str, Any]:
@@ -94,82 +155,139 @@ def _close(row: dict[str, Any]) -> dict[str, Any]:
     return home_visibility_index.stamp(patch, row)
 
 
-def _pages(query: Any) -> Iterator[list[Any]]:
-    """Every row takes itself out of its own query, so the first page is always the next one."""
-    before: set[str] = set()
-    while rows := list(query.select(_FIELDS).limit(_BATCH).stream()):
-        if before & {row.id for row in rows}:
-            raise EarlyRecordingsCommandError('a recording did not change; run the command again')
-        before = {row.id for row in rows}
-        yield rows
+def _open_recordings(client: Any, account: Any, ids: Sequence[str]) -> int:
+    def change(transaction: Any) -> int:
+        rows = _read(client, account, ids, transaction)
+        _check(rows.values())
+        closed = {rid: row for rid, row in rows.items() if not is_opened(row)}
+        for rid, row in closed.items():
+            transaction.update(account.collection('conversations').document(rid), _open(row))
+        return len(closed)
+
+    return firestore.transactional(change)(client.transaction())
 
 
-def _change(client: Any, query: Any, patch: Any) -> int:
-    changed = 0
-    for rows in _pages(query):
-        batch = client.batch()
-        for row in rows:
-            batch.update(row.reference, patch(row.to_dict() or {}))
-        batch.commit()
-        changed += len(rows)
-    return changed
+def _open_card(client: Any, account: Any, cid: str) -> bool:
+    """Read the card and its recordings together, so that a rebuild in between cannot open a mixed card."""
+
+    def change(transaction: Any) -> bool:
+        card = _read(client, account, [cid], transaction)[cid]
+        sources = _read(client, account, card.get('v3_recording_ids') or [], transaction)
+        if not is_pre_pairing_quarantined(card) or not _may_open(card, sources):
+            return is_opened(card)
+        transaction.update(account.collection('conversations').document(cid), _open(card))
+        return True
+
+    return firestore.transactional(change)(client.transaction())
 
 
-def _view(client: Any, uid: str, confirmed_at: datetime | None, **more: Any) -> dict[str, Any]:
-    return {
-        'uid': uid,
-        'confirmed': confirmed_at is not None,
-        'confirmed_at': confirmed_at,
-        'closed': _count(_marked(client, uid)),
-        'opened': _count(_opened(client, uid)),
-        **more,
+def _cards(client: Any, account: Any, ids: set[str]) -> dict[str, bool]:
+    """Each closed card with a recording from the list, and whether opening the list opens it."""
+    marked = _rows(_marked(account))
+    cards = {
+        cid: row
+        for cid, row in marked.items()
+        if row.get('v3_derived') and ids & {*(row.get('v3_recording_ids') or ())}
     }
+    others = sorted({rid for card in cards.values() for rid in card['v3_recording_ids']} - ids)
+    sources = _read(client, account, others)
+    return {cid: _may_open(card, sources, ids) for cid, card in cards.items()}
+
+
+def checksum(ids: Iterable[str]) -> str:
+    """SHA-256 of the different ids in order, one per line. It binds an approval to one list."""
+    return hashlib.sha256(''.join(f'{rid}\n' for rid in sorted(set(ids))).encode()).hexdigest()
+
+
+def _listed(recordings: Sequence[str]) -> list[str]:
+    ids = sorted(set(recordings))
+    if not 0 < len(ids) <= MAX_RECORDINGS:
+        raise EarlyRecordingsCommandError(f'the list must name 1 to {MAX_RECORDINGS} recordings')
+    if any(not rid or '/' in rid or rid != rid.strip() or len(rid) > 200 for rid in ids):
+        raise EarlyRecordingsCommandError('the list has something that is not a recording id')
+    return ids
 
 
 def status(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
+    return _view(_account(_firestore_client(), args.uid))
+
+
+def open_listed(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
+    ids = _listed(args.recordings)
+    digest = checksum(ids)
     client = _firestore_client()
-    confirmed_at = _confirmed_at(client, args.uid)
-    record.summary = {'confirmed': confirmed_at is not None}
-    return _view(client, args.uid, confirmed_at)
-
-
-def _set(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord, *, confirm: bool) -> dict[str, Any]:
-    client, uid = _firestore_client(), args.uid
-    before = _confirmed_at(client, uid)
-    if confirm and account_deletion_document(uid, firestore_client=client).get().exists:
+    account = _account(client, args.uid)
+    record.summary = {'listed': len(ids), 'sha256': digest}
+    if ctx.apply and args.sha256 != digest:
+        raise EarlyRecordingsCommandError('--sha256 must be the checksum that the dry run of this list printed')
+    if account_deletion_document(args.uid, firestore_client=client).get().exists:
         raise EarlyRecordingsCommandError('account deletion is pending')
-    record.summary = {'confirmed_before': before is not None}
+    rows = _read(client, account, ids)
+    _check(rows.values())
+    cards = _cards(client, account, set(ids))
     if not ctx.apply:
-        return _view(client, uid, before, dry_run=True)
-    if (before is not None) != confirm:
-        # First, so that no worker marks a recording again while the mark comes off.
-        value = datetime.now(timezone.utc) if confirm else firestore.DELETE_FIELD
-        client.collection('users').document(uid).update({CONFIRMED_FIELD: value})
-    query, patch = (_marked(client, uid), _open) if confirm else (_opened(client, uid), _close)
-    changed = _change(client, query, patch)
-    record.summary['changed_rows'] = changed
-    after = _confirmed_at(client, uid)
-    if (after is not None) != confirm:
-        raise EarlyRecordingsCommandError('the change did not read back')
-    return _view(client, uid, after, changed_rows=changed)
-
-
-def confirm(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
-    return _set(args, ctx, record, confirm=True)
+        return _view(
+            account,
+            dry_run=True,
+            sha256=digest,
+            listed=len(ids),
+            would_open=sum(not is_opened(row) for row in rows.values()),
+            cards_would_open=sum(cards.values()),
+            cards_stay_closed=len(cards) - sum(cards.values()),
+        )
+    # Recordings first: a card may only follow recordings that are already open.
+    changed = sum(_open_recordings(client, account, ids[at : at + _BATCH]) for at in range(0, len(ids), _BATCH))
+    opened = sum(_open_card(client, account, cid) for cid in _cards(client, account, set(ids)))
+    if not all(is_opened(row) for row in _read(client, account, ids).values()):
+        raise EarlyRecordingsCommandError('the change did not read back; run the command again')
+    stay = len(_cards(client, account, set(ids)))
+    record.summary.update(opened=changed, cards_opened=opened, cards_stay_closed=stay)
+    return _view(
+        account, sha256=digest, listed=len(ids), opened_now=changed, cards_opened=opened, cards_stay_closed=stay
+    )
 
 
 def undo(args: argparse.Namespace, ctx: ActionContext, record: ActionRecord) -> dict[str, Any]:
-    return _set(args, ctx, record, confirm=False)
+    client = _firestore_client()
+    account = _account(client, args.uid)
+    if not ctx.apply:
+        return _view(account, dry_run=True)
+    changed = 0
+    # Recordings first: a rebuild that starts after them cannot open a card, and one from before is in the second look.
+    for cards in (False, True):
+        rows = [(cid, row) for cid, row in _rows(_opened(account)).items() if cards or not row.get('v3_derived')]
+        for at in range(0, len(rows), _BATCH):
+            batch = client.batch()
+            for cid, row in rows[at : at + _BATCH]:
+                batch.update(account.collection('conversations').document(cid), _close(row))
+            batch.commit()
+        changed += len(rows)
+    record.summary = {'closed': changed}
+    if _rows(_opened(account)):
+        raise EarlyRecordingsCommandError('the change did not read back; run the command again')
+    return _view(account, closed_now=changed)
+
+
+def _ids_file(path: str) -> list[str]:
+    try:
+        return [line.strip() for line in Path(path).read_text().splitlines() if line.strip()]
+    except (OSError, UnicodeDecodeError):
+        raise argparse.ArgumentTypeError('the list cannot be read') from None
 
 
 def register(groups: Any) -> None:
-    group = groups.add_parser('early-recordings', help="confirm that an account's early recordings are its owner's own")
+    group = groups.add_parser('early-recordings', help='open chosen early recordings of an account for its owner')
     actions = group.add_subparsers(dest='action', required=True)
     for name, handler, text in (
-        ('status', status, 'whether Support confirmed the account, and how many recordings are closed or opened'),
-        ('confirm', confirm, 'open the early recordings of the account (dry run unless --apply)'),
-        ('undo', undo, 'close them again (dry run unless --apply)'),
+        ('status', status, 'how many recordings are closed and opened'),
+        ('open', open_listed, 'open the listed recordings (dry run unless --apply)'),
+        ('undo', undo, 'close everything that is open again (dry run unless --apply)'),
     ):
         parser = actions.add_parser(name, help=text)
         parser.add_argument('uid')
+        if name == 'open':
+            parser.add_argument(
+                '--recordings', type=_ids_file, required=True, help='file with one recording id per line'
+            )
+            parser.add_argument('--sha256', help='checksum from the dry run; required with --apply')
         parser.set_defaults(handler=handler)

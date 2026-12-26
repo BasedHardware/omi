@@ -11,6 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 from database import conversations_v3, device_pairing_state as device_pairing_state_db
+from database.conversations_v3_source_fence import source_fence, speech_moved
 from models.pre_pairing_quarantine import (
     QUARANTINE_EXPIRES_FIELD,
     QUARANTINE_FIELD,
@@ -546,33 +547,57 @@ def test_quarantine_gate_triggers_and_preserves_legitimate_wals():
     assert is_pre_pairing_quarantined(row_manual) is False
 
 
-def test_no_recording_of_a_confirmed_account_is_marked_or_stays_marked():
+def test_only_a_card_whose_recordings_support_all_opened_loses_the_mark():
     paired = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
-    recording = _recording('r-pre', paired - timedelta(days=2), untrusted=True)
-    db = _FakeFirestore(users={'owner-synth': {'first_device_paired_at': paired}})
+    start = paired - timedelta(days=2)
+    recordings = {
+        'r-one': _recording('r-one', start, untrusted=True),
+        'r-two': _recording('r-two', start + timedelta(minutes=1), untrusted=True),
+    }
 
-    def anchor():
-        return pre_pairing_quarantine.resolve_pairing_anchor(
-            'owner-synth', recordings={'r-pre': recording}, firestore_client=db
-        )
-
-    def build(existing=None):
+    def build(existing=None, at_hand=('r-one', 'r-two'), anchor=paired):
+        rows = [recordings[rid] for rid in at_hand]
+        by_id = {rid: recordings[rid] for rid in at_hand}
         return planner.build(
-            'owner-synth',
-            _window_for([recording]),
-            {'r-pre': recording},
-            existing=existing,
-            quarantine_anchor=anchor(),
-            quarantine_now=paired,
+            'owner', _window_for(rows), by_id, existing=existing, quarantine_anchor=anchor, quarantine_now=paired
         )
 
     marked = build()
-    assert is_pre_pairing_quarantined(marked) and is_pre_pairing_quarantined(build(marked))
-    db.users['owner-synth']['early_recordings_confirmed_at'] = paired
+    assert is_pre_pairing_quarantined(marked) and set(marked['v3_recording_ids']) == {'r-one', 'r-two'}
+    recordings['r-one']['early_recording_opened'] = True
+    # With no pairing date at hand only the stored mark speaks, and it stays.
+    for mixed in (build(), build(marked), build(marked, anchor=None), build(marked, at_hand=['r-one'])):
+        assert is_pre_pairing_quarantined(mixed) and 'early_recording_opened' not in mixed
+
+    recordings['r-two']['early_recording_opened'] = True
+    held = build({**marked, QUARANTINE_HOLD_FIELD: True})
+    assert is_pre_pairing_quarantined(held) and held[QUARANTINE_HOLD_FIELD]
     opened = build(marked)
-    assert not is_pre_pairing_quarantined(opened) and QUARANTINE_EXPIRES_FIELD not in opened
-    assert opened.get('home_hidden_reason') != QUARANTINE_REASON
-    assert not is_pre_pairing_quarantined(build())
+    assert opened['early_recording_opened'] is True and not is_pre_pairing_quarantined(opened)
+    assert QUARANTINE_EXPIRES_FIELD not in opened and opened.get('home_hidden_reason') != QUARANTINE_REASON
+    assert not is_pre_pairing_quarantined(build(opened, at_hand=['r-one']))
+
+    # Support closed them again, or a recording that nobody opened joined the card.
+    recordings['r-two'].pop('early_recording_opened')
+    closed = build(opened)
+    assert is_pre_pairing_quarantined(closed) and 'early_recording_opened' not in closed
+
+
+def test_a_closed_card_does_not_close_an_opened_recording():
+    recording = {'capture_time_trust': 'untrusted', 'early_recording_opened': True}
+    card = {'id': 'c', QUARANTINE_FIELD: True}
+    patch = conversations_v3._source_quarantine_patch
+    assert patch(recording, recording, [{'conversation_id': 'c'}], {'c': card}, {}) == {}
+    unopened = {'capture_time_trust': 'untrusted'}
+    assert patch(unopened, unopened, [{'conversation_id': 'c'}], {'c': card}, {})[QUARANTINE_FIELD] is True
+
+
+def test_a_pass_from_before_support_changed_a_recording_cannot_commit():
+    before = {'recording': True, 'capture_time_trust': 'untrusted'}
+    after = {**before, 'early_recording_opened': True}
+    for planned, current in ((before, after), (after, before)):
+        assert not speech_moved({**planned, '_v3_fence': source_fence(planned)}, current)
+        assert speech_moved({**planned, '_v3_fence': source_fence(planned)}, planned)
 
 
 def test_reconcile_quarantined_group_skips_outline_and_summary_llm_calls(monkeypatch):

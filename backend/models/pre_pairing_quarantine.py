@@ -11,13 +11,11 @@ QUARANTINE_FIELD = 'pre_pairing_quarantined'
 QUARANTINE_REASON = 'pre_account_untrusted_capture'
 QUARANTINE_EXPIRES_FIELD = 'pre_pairing_quarantine_expires_at'
 QUARANTINE_HOLD_FIELD = 'pre_pairing_quarantine_hold'
+# On one recording or card: Support opened exactly this one for the account's owner. It is not judged by its date again.
+OPENED_FIELD = 'early_recording_opened'
 SKEW_MARGIN = timedelta(minutes=15)
 RETENTION_DAYS = 30
 DEVICE_KEY_HASH_LENGTH = 32
-# On ``users/{uid}``: when Support confirmed that the account's early recordings are its owner's own.
-CONFIRMED_FIELD = 'early_recordings_confirmed_at'
-# The pairing date of such an account. No recording is older, so none of its recordings counts as early.
-CONFIRMED_START = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def _field(row: Mapping[str, Any] | Any, key: str) -> Any:
@@ -32,6 +30,11 @@ def is_pre_pairing_quarantined(row: Mapping[str, Any] | Any | None) -> bool:
         return False
     # Strict `is True` avoids MagicMock child attributes evaluating truthy in unit tests.
     return _field(row, QUARANTINE_FIELD) is True or _field(row, 'home_hidden_reason') == QUARANTINE_REASON
+
+
+def is_opened(row: Mapping[str, Any] | Any | None) -> bool:
+    """Return True when Support opened this recording or card for the account's owner."""
+    return row is not None and _field(row, OPENED_FIELD) is True
 
 
 def is_pre_pairing_quarantine_held(row: Mapping[str, Any] | Any | None) -> bool:

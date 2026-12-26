@@ -127,7 +127,12 @@ class CreditRevokeBody(_Body):
     grant_id: str = Field(min_length=1, max_length=200)
 
 
-class EarlyRecordingsBody(_Body):
+class EarlyRecordingsOpenBody(_Body):
+    recordings: list[str] = Field(min_length=1, max_length=early_recordings.MAX_RECORDINGS)
+    sha256: str | None = Field(default=None, max_length=64)
+
+
+class EarlyRecordingsUndoBody(_Body):
     pass
 
 
@@ -659,10 +664,10 @@ def early_recordings_status(
     return run_action(caller, operator, 'early-recordings status', {'uid': _uid(uid)}, early_recordings.status)
 
 
-@router.post('/early-recordings/{uid}/confirm')
-def early_recordings_confirm(
+@router.post('/early-recordings/{uid}/open')
+def early_recordings_open(
     uid: str,
-    body: EarlyRecordingsBody,
+    body: EarlyRecordingsOpenBody,
     caller: SupportCaller = Depends(get_support_caller),
     operator: OperatorContext = Depends(get_operator_context),
 ) -> dict[str, Any]:
@@ -670,9 +675,9 @@ def early_recordings_confirm(
     return run_action(
         caller,
         operator,
-        'early-recordings confirm',
-        {'uid': _uid(uid)},
-        early_recordings.confirm,
+        'early-recordings open',
+        {'uid': _uid(uid), 'recordings': body.recordings, 'sha256': body.sha256},
+        early_recordings.open_listed,
         apply=body.apply,
         attributes={'approval_id': approval_id},
     )
@@ -681,7 +686,7 @@ def early_recordings_confirm(
 @router.post('/early-recordings/{uid}/undo')
 def early_recordings_undo(
     uid: str,
-    body: EarlyRecordingsBody,
+    body: EarlyRecordingsUndoBody,
     caller: SupportCaller = Depends(get_support_caller),
     operator: OperatorContext = Depends(get_operator_context),
 ) -> dict[str, Any]:

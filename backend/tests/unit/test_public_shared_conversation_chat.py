@@ -421,6 +421,7 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
         'capture_device_key',
         'started_at',
         'finished_at',
+        'early_recording_opened',
         'v3_recording_ids',
         'transcript_segments_compressed',
         'transcript_segments',

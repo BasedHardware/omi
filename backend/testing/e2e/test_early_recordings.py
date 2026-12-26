@@ -3,9 +3,11 @@
 No list, search or screen serves it, it can still be deleted, and Support can open it for its owner.
 """
 
+from datetime import timedelta
+
 import pytest
 
-from early_recording_fixture import CLOSED, PAIRED, UID, WORD, account
+from early_recording_fixture import CLOSED, MARK, PAIRED, UID, WORD, account, row
 
 LISTS = [
     ('app', '/v1/conversations?limit=10'),
@@ -39,23 +41,26 @@ def test_it_does_not_open(account):
     assert account('/v1/conversations/later').json()['structured']['title'] == 'harbor'
 
 
-def test_support_can_open_them_for_their_owner_and_undo_it(account, fake_firestore, monkeypatch):
+def test_support_can_open_one_for_its_owner_and_undo_it(account, fake_firestore, monkeypatch, tmp_path):
     from scripts.support import ops
     from utils.support import early_recordings
 
     monkeypatch.setattr(early_recordings, '_firestore_client', lambda: fake_firestore)
 
-    def support(command):
-        context = ['--ticket', 't', '--actor', 'a', '--reason', 'r']
-        assert ops.main([*context, 'early-recordings', command, UID, '--apply'], firestore_client=fake_firestore) == 0
+    def support(command, *options):
+        words = ['--ticket', 't', '--actor', 'a', '--reason', 'r', 'early-recordings', command, UID, *options]
+        assert ops.main([*words, '--apply'], firestore_client=fake_firestore) == 0
 
+    row('second', PAIRED - timedelta(days=2), 'walrus', capture_time_trust='untrusted', **MARK)
+    (tmp_path / 'list').write_text('early\n')
     path = '/v1/conversations/early'
-    support('confirm')
+    support('open', '--recordings', str(tmp_path / 'list'), '--sha256', early_recordings.checksum(['early']))
     for who, listing in LISTS:
         shown = account(listing, who)
-        assert shown.status_code == 200 and WORD in shown.text, listing
+        assert shown.status_code == 200 and WORD in shown.text and 'walrus' not in shown.text, listing
     assert (account(path).status_code, account(path).json()['structured']['title']) == (200, WORD)
     assert account('/v1/sync/audio/early/urls').status_code == 200
+    assert account('/v1/conversations/second').status_code == 404
 
     support('undo')
     assert (account(path).status_code, account(path).json()) == (404, CLOSED)

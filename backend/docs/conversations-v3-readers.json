@@ -1085,7 +1085,7 @@
   },
   "backend/utils/support/early_recordings.py:collection": {
     "policy": "operator",
-    "reason": "Support operator command for early recordings (scripts/support/ops.py and the support API): counts one account's marked rows, or takes the mark off and puts it back. Reads no title, summary or transcript."
+    "reason": "Support operator command for early recordings (scripts/support/ops.py and the support API): counts one account's marked rows, takes the mark off the rows a list names and the cards made only from them, or puts it back. Field-masked: reads no title, summary or transcript."
   },
   "backend/utils/support/retention.py:collection": {
     "policy": "operator",

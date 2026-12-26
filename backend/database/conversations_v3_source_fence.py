@@ -2,6 +2,7 @@
 
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.refactor_modes import default_on
+from models.pre_pairing_quarantine import OPENED_FIELD
 from utils.conversations.v3 import planner, policy
 from utils.conversations.v3.outline import device_sync_landing
 
@@ -23,6 +24,7 @@ SOURCE_FENCE_FIELDS = (
     'v3_receipt_file',
     'v3_receipt_run',
     'capture_time_trust',
+    OPENED_FIELD,
     'clock',
     'source',
     'client_device_id',

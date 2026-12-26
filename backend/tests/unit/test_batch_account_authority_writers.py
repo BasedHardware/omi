@@ -26,11 +26,6 @@ KNOWN_RAW = {
         'Exists-only atomic append to paid-app billing receipts. The update cannot create an account '
         'or write privacy, entitlement, or deletion authority fields.',
     ),
-    ('utils/support/early_recordings.py', '_set', 'users', 'update'): (
-        1,
-        'Operator-only support confirmation: an exists-only update of one field (early_recordings_confirmed_at), '
-        'refused while an account deletion is on record; audited in support_actions.',
-    ),
     ('utils/support/transcription_credit.py', 'grant.write', 'users', 'update'): (
         1,
         'Operator-only support credit grant: one field (support_transcription_credit) in a transaction that '

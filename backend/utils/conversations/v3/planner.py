@@ -27,16 +27,7 @@ import utils.conversations.v3.section_clip as section_clip
 from utils.conversations.v3.late_absorb import ABSORB_REACH, absorb_unowned
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.admission import user_curated, home_hide_reason
-from utils.conversations.pre_pairing_quarantine import (
-    CONFIRMED_START,
-    QUARANTINE_EXPIRES_FIELD,
-    QUARANTINE_FIELD,
-    QUARANTINE_HOLD_FIELD,
-    QUARANTINE_REASON,
-    is_pre_pairing_quarantined,
-    should_quarantine_derived,
-    stamp_quarantine,
-)
+from utils.conversations.pre_pairing_quarantine import OPENED_FIELD, settle_quarantine
 from utils.conversations.v3.word_floor import text_word_count
 
 import json
@@ -832,6 +823,9 @@ def _apply_capture_time_provenance(
         row.pop('sync_clock_run', None)
         if row.get('clock') == 'imported':
             row.pop('clock', None)
+    if all_untrusted and missing_prior and existing:
+        # A source that is not at hand speaks through the card it is already on.
+        sources.append({key: existing.get(key) for key in ('capture_time_trust', OPENED_FIELD)})
     return all_untrusted, sources
 
 
@@ -1186,17 +1180,16 @@ def build(
     all_untrusted, contributing_sources = _apply_capture_time_provenance(
         row, row['v3_recording_ids'], recordings, existing
     )
-    if all_untrusted and (
-        should_quarantine_derived(row, contributing_sources, quarantine_anchor)
-        or (is_pre_pairing_quarantined(existing) and not manual_end and quarantine_anchor != CONFIRMED_START)
-    ):
-        stamp_quarantine(row, now=quarantine_now or datetime.now(timezone.utc), existing=existing)
-    else:
-        for field in (QUARANTINE_FIELD, QUARANTINE_EXPIRES_FIELD, QUARANTINE_HOLD_FIELD):
-            row.pop(field, None)
-        if row.get('home_hidden_reason') == QUARANTINE_REASON:
-            row['home_hidden'] = hidden
-            row['home_hidden_reason'] = reason
+    settle_quarantine(
+        row,
+        contributing_sources,
+        quarantine_anchor,
+        untrusted=all_untrusted,
+        existing=existing,
+        manual_end=manual_end,
+        visibility=(hidden, reason),
+        now=quarantine_now or datetime.now(timezone.utc),
+    )
     tail_recording = recordings[lines[-1]['conversation_id']]
     if metrics.first_summary_store(row):
         clock = ambient.source_clock(tail_recording)
