@@ -256,6 +256,10 @@ def wire_common_stubs(install) -> SimpleNamespace:
     evidence_erasure = _real_observability_module('speaker_evidence_erasure', 'SWEEP_STARTED')
     sys.modules['utils.observability.speaker_evidence_erasure'] = evidence_erasure
     observability.speaker_evidence_erasure = evidence_erasure
+    # routers.chat -> utils.stt.server_text shares the dispatch counters.
+    cap_dispatch = _real_observability_module('stt_cap_dispatch', 'DispatchReason')
+    sys.modules['utils.observability.stt_cap_dispatch'] = cap_dispatch
+    observability.stt_cap_dispatch = cap_dispatch
     # utils.metrics also installs the logged exception-event counter (SCA-7910).
     exception_events = _real_observability_module('exception_events', 'EXCEPTION_EVENTS')
     sys.modules['utils.observability.exception_events'] = exception_events
