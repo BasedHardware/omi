@@ -4259,6 +4259,11 @@ environments:
       services:
         backend:
           forbidden_env:
+          - LANGSMITH_API_KEY
+          - LANGSMITH_ENDPOINT
+          - LANGSMITH_PROJECT
+          - OMI_LANGSMITH_AGENTIC_PROMPT_NAME
+          - OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS
           - OMI_HOME_VISIBILITY_INDEX_OWNERS
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -4776,8 +4781,6 @@ environments:
             FIRESTORE_MIGRATION_EPOCH: {value: '2026-12-05T23:37:00Z', category: rollout}
             BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
             TYPESENSE_HOST_PORT: {value: '443', category: rollout}
-            OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
-            OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: agentic-chat-main, category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
             LANGSMITH_TRACING: {value: 'false', category: rollout}
             LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
@@ -5139,6 +5142,9 @@ environments:
             ASANA_CLIENT_SECRET:
               secret: ASANA_CLIENT_SECRET
               version: latest
+            POSTHOG_PERSON_ERASE_API_KEY:
+              secret: POSTHOG_PERSON_ERASE_API_KEY
+              version: '1'
             RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
               secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
               version: '2'

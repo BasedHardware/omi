@@ -43,6 +43,11 @@ again gives the same answer.
 it by hand, never a migration: see "Index for the sessions that owe a save" in
 [the runbook](../../../../backend/docs/runbooks/batch-runtime-ramp.md). `TestAudioOwedIndex` runs them with and without it.
 
+A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
+owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
+still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
+workerd).
+
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |
 | `saved` | Stored, or already there with the same start, length and content. Where a stored object is proven to be the first part of the piece, only the rest is added | No |
