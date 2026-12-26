@@ -582,6 +582,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     showTypingIndicator = false;
     agentThinkingAfterText = false;
     awaitedDraft = null;
+    _failedReplies.clear();
     _chatAtCap = null;
     _chatQuotaExceeded = false;
     _readAloud.revoke();

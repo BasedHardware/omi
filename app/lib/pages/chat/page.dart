@@ -953,21 +953,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     );
   }
 
-  sendInitialAppMessage(App? app) async {
-    // The provider outlives this page: release the composer even if the page closes mid-request.
-    final provider = context.read<MessageProvider>();
-    provider.setSendingMessage(true);
-    _resumeFollowingAndScroll();
-    try {
-      final message = await getInitialAppMessage(app?.id);
-      if (!mounted) return;
-      provider.addMessage(message);
-      _resumeFollowingAndScroll();
-    } finally {
-      provider.setSendingMessage(false);
-    }
-  }
-
   void _observeMessagesForAutoScroll(MessageProvider provider) {
     final messages = provider.messages;
     final count = messages.length;
