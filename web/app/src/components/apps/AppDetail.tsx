@@ -20,7 +20,7 @@ import {
   LayoutGrid,
 } from 'lucide-react';
 import { useAuth } from '@/components/auth/AuthProvider';
-import { cn, urlWithUidParam } from '@/lib/utils';
+import { cn, isWebUrl, urlWithUidParam } from '@/lib/utils';
 import { getApp, enableApp, disableApp, reEnableApp } from '@/lib/api';
 import type { App } from '@/types/apps';
 import { AppDisabledNotice } from '@/components/apps/AppDisabledNotice';
@@ -176,7 +176,7 @@ export function AppDetail({ appId }: AppDetailProps) {
           : step?.url
           ? urlWithUidParam(step.url, uid)
           : null;
-      if (url) tab.location.href = url;
+      if (url && isWebUrl(url)) tab.location.href = url;
       else {
         tab.close();
         setLaunchError("This app's link is unavailable. Try again.");

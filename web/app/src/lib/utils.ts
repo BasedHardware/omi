@@ -109,19 +109,16 @@ export function formatNotificationTimestamp(date: Date): string {
  */
 export function groupBy<T, K extends string>(
   items: T[],
-  getKey: (item: T) => K
+  getKey: (item: T) => K,
 ): Record<K, T[]> {
-  return items.reduce(
-    (result, item) => {
-      const key = getKey(item);
-      if (!result[key]) {
-        result[key] = [];
-      }
-      result[key].push(item);
-      return result;
-    },
-    {} as Record<K, T[]>
-  );
+  return items.reduce((result, item) => {
+    const key = getKey(item);
+    if (!result[key]) {
+      result[key] = [];
+    }
+    result[key].push(item);
+    return result;
+  }, {} as Record<K, T[]>);
 }
 
 export function urlWithUidParam(rawUrl: string, uid: string): string {
@@ -136,4 +133,13 @@ export function urlWithUidParam(rawUrl: string, uid: string): string {
     .split('&')
     .filter((pair) => pair !== '' && pair.split('=', 1)[0] !== 'uid');
   return `${head.slice(0, queryIndex)}?${[...kept, uidParam].join('&')}${fragment}`;
+}
+
+/** Whether an app's own link is a full http(s) address, the only kind we open for a person. */
+export function isWebUrl(url: string): boolean {
+  try {
+    return ['http:', 'https:'].includes(new URL(url).protocol);
+  } catch {
+    return false;
+  }
 }

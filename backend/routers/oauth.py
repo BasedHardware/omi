@@ -3,6 +3,7 @@ import logging
 import os
 import secrets
 from typing import Optional
+from urllib.parse import urlsplit
 from fastapi import APIRouter, Cookie, Request, HTTPException, Form
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
@@ -52,6 +53,15 @@ templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 OAUTH_CSRF_COOKIE_NAME = 'omi_oauth_csrf'
 
 
+def _has_web_home(app: AppModel) -> bool:
+    """The consent page opens the app's home address, so it must be an http(s) address with a host."""
+    try:
+        home = urlsplit(app.external_integration.app_home_url or '')
+        return home.scheme in ('http', 'https') and bool(home.hostname)
+    except ValueError:
+        return False
+
+
 @router.get("/v1/oauth/authorize", response_class=HTMLResponse)
 def oauth_authorize(
     request: Request,
@@ -66,7 +76,7 @@ def oauth_authorize(
     if not app.external_integration:
         raise HTTPException(status_code=400, detail="App does not support external integration")
 
-    if not app.external_integration.app_home_url:
+    if not _has_web_home(app):
         raise HTTPException(status_code=400, detail="App home URL not configured for this app.")
 
     # Prepare permission strings
@@ -196,7 +206,7 @@ async def oauth_token(
     if not app:
         raise HTTPException(status_code=404, detail="App not found")
 
-    if not app.external_integration or not app.external_integration.app_home_url:
+    if not app.external_integration or not _has_web_home(app):
         raise HTTPException(status_code=400, detail="App not configured for OAuth or app home URL not set")
 
     try:

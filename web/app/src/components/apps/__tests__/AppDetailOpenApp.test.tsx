@@ -110,6 +110,27 @@ describe('AppDetail Open App', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/Try again/);
   });
 
+  it.each([
+    'javascript:void(0)//',
+    ' java\nscript:void(0)',
+    'data:text/html,x',
+    'ex.com/home',
+  ])('closes the tab instead of opening %j', async (home) => {
+    const tab = { opener: window, location: { href: '' }, close: vi.fn() };
+    vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+    render(<AppDetail appId="app-1" />);
+    const button = await screen.findByRole('button', { name: /Open App/ });
+    const fresh = await getApp('app-1');
+    vi.mocked(getApp).mockResolvedValueOnce({
+      ...fresh,
+      external_integration: { ...fresh.external_integration!, app_home_url: home },
+    });
+    fireEvent.click(button);
+    await waitFor(() => expect(tab.close).toHaveBeenCalled());
+    expect(tab.location.href).toBe('');
+    expect(screen.getByRole('alert').textContent).toMatch(/link is unavailable/);
+  });
+
   it('does not navigate a late launch after leaving the app detail', async () => {
     const tab = { opener: window, location: { href: '' }, close: vi.fn() };
     vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
