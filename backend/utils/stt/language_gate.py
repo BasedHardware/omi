@@ -18,6 +18,7 @@ from prometheus_client import Counter
 
 from config.live_stt_gpu_fleet import gpu_fleet_off
 from config.prerecorded_language import language_class, self_lid_confidence_floor
+from utils.stt import server_text_send
 from utils.stt.prerecorded_deadline import probe_timeout
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,8 @@ def self_detect(probe: bytes, *, surface: str) -> SelfVerdict | None:
             return None  # Keep vendor LID without dialing the retired shared pool.
         base = os.getenv('HOSTED_PARAKEET_API_URL', '').rstrip('/')
 
+    if base:
+        server_text_send.require('parakeet')  # Raised to the caller: the vendor's own check follows there.
     outcome = 'error'
     try:
         if not base:
