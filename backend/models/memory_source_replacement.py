@@ -21,6 +21,7 @@ class ConversationSourceReplacementReceipt(BaseModel):
     committed_memory_ids: List[str] = Field(default_factory=list)
     reactivated_memory_ids: List[str] = Field(default_factory=list)
     tombstoned_evidence_ids: List[str] = Field(default_factory=list)
+    cleanup_recaps: bool = False
     committed_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     @field_validator(

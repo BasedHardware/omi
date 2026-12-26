@@ -4833,6 +4833,13 @@ class MemoryService:
             if read_canonical_memory_item(uid, memory_id, db_client=self.db_client, include_inactive=True) is not None
         }
         retracted_ids = list(dict.fromkeys(list(result.get("retracted_memory_ids") or []) if result else []))
+        if retracted_ids and result and result.get("cleanup_recaps"):
+            from database.recap_memory_refs import withdraw_learnings
+
+            try:
+                withdraw_learnings(uid, self.db_client, set(retracted_ids))
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail="Conversation recap cleanup unavailable") from exc
         all_ids = list(
             dict.fromkeys(retracted_ids + [memory_id for memory_id in historical_ids if memory_id not in old_copies])
         )

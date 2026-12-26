@@ -300,6 +300,7 @@ def save_fact(
     visibility: Literal["private", "public", "shared"] = "private",
     user_asserted: bool = False,
     db_client: Any = None,
+    required_source_item: Optional[MemoryItem] = None,
     _direct_user_authority: object | None = None,
 ) -> str:
     return save_ledger_write(
@@ -320,6 +321,7 @@ def save_fact(
             visibility=visibility,
         ),
         db_client=db_client,
+        required_source_item=required_source_item,
         _direct_user_authority=_direct_user_authority,
     )
 

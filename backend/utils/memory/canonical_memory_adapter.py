@@ -44,7 +44,7 @@ from utils.memory.canonical_visibility_filter import filter_canonical_default_vi
 from utils.memory.decision_path_telemetry import classify_model_about
 from database.document_ids import document_id_from_seed
 from database.memory_collections import MemoryCollections
-from database.merged_memory_retraction import review_fact, review_lineage, reversed_merges
+from database.merged_memory_retraction import independent_undo_copies, review_fact, review_lineage, reversed_merges
 from database.conversation_effect_fence import ConversationEffectSource
 from database.memory_apply_store import (
     CanonicalApplyWrite,
@@ -2691,11 +2691,13 @@ def replace_conversation_sourced_memories(
         replacement_digest = _conversation_replacement_digest(uid, conversation_id, items)
         replacement_id = f"replace_{replacement_digest[:32]}"
         if not items and claim_destructive_gate:
-            expected_source_items = review_lineage(
-                expected_source_items,
-                lambda key: read_canonical_memory_item(uid, key, db_client=client, include_inactive=True),
-                lambda: reversed_merges(client.document(MemoryCollections(uid=uid).user_root), None, uid),
-            )
+
+            def lookup(key: str) -> MemoryItem | None:
+                return read_canonical_memory_item(uid, key, db_client=client, include_inactive=True)
+
+            records = reversed_merges(client.document(MemoryCollections(uid=uid).user_root), None, uid)
+            copies = independent_undo_copies(uid, conversation_id, records, lookup)
+            expected_source_items = review_lineage([*expected_source_items, *copies.values()], lookup, lambda: records)
         source_ids = {item.memory_id for item in expected_source_items}
         lineage_targets = replacement_lineage_targets(
             expected_source_items, deleting=not items and claim_destructive_gate
@@ -2901,6 +2903,7 @@ def replace_conversation_sourced_memories(
         revalidate_gate=bool(not items and claim_destructive_gate),
     )
     return {
+        **({"cleanup_recaps": True} if result.cleanup_recaps else {}),
         "retracted_memory_ids": result.retracted_memory_ids,
         "committed_memory_ids": result.committed_memory_ids,
         "reactivated_memory_ids": result.reactivated_memory_ids,
@@ -4032,6 +4035,7 @@ def _already_retracted_result(
     ):
         raise ConversationReplacementConflictError("committed empty replacement receipt is invalid")
     return {
+        **({"cleanup_recaps": True} if receipt.cleanup_recaps else {}),
         "retracted_memory_ids": list(receipt.retracted_memory_ids),
         "committed_memory_ids": [],
         "reactivated_memory_ids": list(receipt.reactivated_memory_ids),
@@ -4050,7 +4054,16 @@ def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, cla
         for item in fetch_authoritative_product_memory_items_for_source(uid, conversation_id, db_client=db_client)
         if item.status != MemoryItemStatus.tombstoned and _item_sourced_from_conversation(item, conversation_id)
     ]
-    merged_ids = {item.memory_id for item in cohort if claim_destructive_gate and review_fact(item)}
+    # An agent rewrite may cite only its predecessor. Resolve those successors
+    # before deciding whether a superseded original belongs to the person.
+    lineage = cohort
+    if claim_destructive_gate and any(item.superseded_by for item in cohort):
+        lineage = review_lineage(
+            cohort,
+            lambda key: read_canonical_memory_item(uid, key, db_client=db_client, include_inactive=True),
+            lambda: reversed_merges(db_client.document(MemoryCollections(uid=uid).user_root), None, uid),
+        )
+    merged_ids = {item.memory_id for item in lineage if claim_destructive_gate and review_fact(item)}
     kept = [item for item in cohort if person_wrote(item, merged_ids=merged_ids)]
     if not kept:
         return

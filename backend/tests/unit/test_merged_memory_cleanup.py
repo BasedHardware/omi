@@ -417,7 +417,11 @@ def test_cross_day_recap_keeps_other_learnings(review_client, cascade):
     client.docs[path] = {"conversation_refs": [{"id": "two"}], "memories_learned": [refs[0].model_dump(), unrelated]}
     for _ in range(2):
         assert cascade(client, "one").status_code == 204
-    assert client.docs[path] == {"conversation_refs": [{"id": "two"}], "memories_learned": [unrelated]}
+    assert client.docs[path] == {
+        "conversation_refs": [{"id": "two"}],
+        "memories_learned": [unrelated],
+        "learning_memory_ids": ["other"],
+    }
 
 
 def test_profile_refresh_finishing_after_cascade(merged, cascade, monkeypatch):

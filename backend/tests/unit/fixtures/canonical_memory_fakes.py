@@ -187,8 +187,11 @@ class _CollectionRef:
             rows.append((self._sort_key(data, doc_id), doc_id, data))
         rows.sort(key=lambda row: row[0])
         if self._cursor is not None:
-            cursor_payload = self._cursor.to_dict() or {}
-            cursor_key = self._sort_key(cursor_payload, self._cursor.id)
+            if isinstance(self._cursor, dict):
+                cursor_key = (self._cursor["__name__"].path.rsplit("/", 1)[-1],)
+            else:
+                cursor_payload = self._cursor.to_dict() or {}
+                cursor_key = self._sort_key(cursor_payload, self._cursor.id)
             rows = [row for row in rows if row[0] > cursor_key]
         if self._limit_count is not None:
             rows = rows[: self._limit_count]

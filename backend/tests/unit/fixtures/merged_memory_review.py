@@ -33,7 +33,9 @@ def merged(hygiene, monkeypatch):
     for unused in ("old", "new"):
         del db.rows["users", UID, "memory_items", unused]
 
-    def setup(*, three=False, authored=False, citations=True, graph=False, manual=False, duplicate=False):
+    def setup(
+        *, three=False, authored=False, citations=True, graph=False, manual=False, duplicate=False, unmerged=False
+    ):
         for cid, content in TEXT.items():
             if cid == "three" and not three:
                 continue
@@ -84,7 +86,7 @@ def merged(hygiene, monkeypatch):
             review_memory_hygiene.record_change(UID, change, operation, "dream:" + right)
             return db.rows["users", UID, "memory_items", left]["superseded_by"]
 
-        first = merge("fact_one", "fact_two", "Home is North Hill near the lake.")
+        first = "fact_one" if unmerged else merge("fact_one", "fact_two", "Home is North Hill near the lake.")
         tail = merge(first, "fact_three", "Home is North Hill near the lake in Toytown.") if three else first
         client = _FakeDb({"/".join(k): v for k, v in db.rows.items() if k[:2] == ("users", UID)})
         monkeypatch.setattr(memory_apply_store, "_firestore_transactional", transactional)
@@ -103,8 +105,8 @@ def duplicate_writer(monkeypatch):
 
 @pytest.fixture
 def review_client(merged, duplicate_writer, monkeypatch):
-    def setup(duplicate=False):
-        client, _, tail = merged(duplicate=duplicate)
+    def setup(duplicate=False, unmerged=False):
+        client, _, tail = merged(duplicate=duplicate, unmerged=unmerged)
         monkeypatch.setattr(review_store, "client", lambda: client)
         monkeypatch.setattr(review_store.firestore, "transactional", transactional)
         client.transaction = lambda: _FakeTransaction(client)
