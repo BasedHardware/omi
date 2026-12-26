@@ -734,8 +734,9 @@ def record_blocked(
                 bool(row.get('v3_bounded_pending_attempted')) if on_open else bounded_pending_enabled()
             ),
         }
+        talks = row.get(refused_talks.FIELD) or {}
         if refused:
-            update[refused_talks.FIELD] = refused_talks.merged(row.get(refused_talks.FIELD), refused, settled, now)
+            update[refused_talks.FIELD] = talks = refused_talks.merged(talks, refused, settled, now)
         stored = list(row.get(SIZE_QUARANTINE_FIELD) or [])
         stamps = dict(row.get(SIZE_QUARANTINE_AT_FIELD) or {})
         reasons = dict(row.get(SET_ASIDE_REASON_FIELD) or {})
@@ -856,8 +857,7 @@ def record_blocked(
                 update[SET_ASIDE_REASON_FIELD] = {**kept, **why}
         long_waits = {}
         for rid in added if reason == 'target_deleted' else ():
-            talks = (update.get(refused_talks.FIELD) or row.get(refused_talks.FIELD) or {}).get(rid) or {}
-            first = min((talk['since'] for talk in talks.values()), default=now)
+            first = min((refusal['since'] for refusal in (talks.get(rid) or {}).values()), default=now)
             if now - first >= DELETED_TALK_LONG:
                 long_waits[rid] = first
         if added and quarantine and reason == 'document_too_large':
@@ -1008,8 +1008,7 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
             if extend:
                 # Ascending starts let us close the union at the first gap. Even a full page
                 # proves that gap if its final (overflow) document starts beyond it.
-                gap = (doc.to_dict() or {})['started_at'] > span[1] + SET_ASIDE_SLACK
-                if gap and talk <= {head, *overlaps}:
+                if (doc.to_dict() or {})['started_at'] > span[1] + SET_ASIDE_SLACK:
                     break
                 if index > HEAD_PEERS_LIMIT:
                     return 'unproven', pended, ()
@@ -1024,11 +1023,7 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
             if other is None and not terminal_recording(doc.to_dict() or {}):
                 complete = False
             # A terminal or unreadable peer is never placed; one that becomes readable is checked when loaded.
-            if (
-                other is not None
-                and not terminal_recording(doc.to_dict() or {})
-                and (doc.id in talk or _spans_meet(span, other))
-            ):
+            if other is not None and not terminal_recording(doc.to_dict() or {}) and _spans_meet(span, other):
                 if truncated or other[1] == FOREVER:
                     return 'overlap', pended, ()
                 overlaps.append(doc.id)
@@ -1937,7 +1932,7 @@ def load(
             met = _heads_met(client, uid, coll, state, fencing - fence, new, unlocked_page)
             if met:
                 fence |= met
-                unlocked_page.fenced = frozenset(fence & quarantined)
+                unlocked_page.fenced = frozenset(fence)
         fresh = [r for rid, r in recordings.items() if rid not in queried and r and r.get('started_at')]
         if not fresh:
             break
@@ -2353,6 +2348,24 @@ def _held_together(ids, recordings):
     }:
         group |= more
     return tuple(sorted(group, key=lambda rid: ((recordings.get(rid) or {}).get('started_at') or FOREVER, rid)))
+
+
+def _deleted_conflict(gone, returning, rows, batch_rows, existing, recordings):
+    """The refusal of a commit that would show the deleted conversations ``gone``: with the recordings behind the ones
+    it plans under their own id, else with those whose words a card under another id would take (``returning``)."""
+    conflict = Conflict('target_deleted')
+    planned = {row['id'] for row in rows}
+    own = {cid for cid in gone if cid in planned or cid not in returning}
+    moved = {rid for cid in gone for rid in returning.get(cid, ())}
+    conflict.refused = refused_talks.planned(gone, rows, existing, recordings, _direct_documents)
+    feeders = _deleted_feeders(own, batch_rows, existing) if own else ()
+    conflict.feeders = tuple(sorted({*feeders, *moved}))
+    conflict.head = _deleted_head(own, batch_rows, existing, recordings) if own else None
+    if conflict.head is None:
+        conflict.group = _deleted_group(own, rows, existing, recordings) if own else _held_together(moved, recordings)
+        conflict.head = next(iter(conflict.group), None)
+    conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
+    return conflict
 
 
 def _deleted_targets(gone, rows, existing, recordings):
@@ -2937,23 +2950,7 @@ def commit_projection(
                 if snapshot.exists
             }
             if gone:
-                conflict = Conflict('target_deleted')
-                planned = {row['id'] for row in rows}
-                own = {cid for cid in gone if cid in planned or cid not in returning}
-                moved_words = {rid for cid in gone for rid in returning.get(cid, ())}
-                conflict.refused = refused_talks.planned(gone, rows, existing, recordings, _direct_documents)
-                conflict.feeders = _deleted_feeders(own, batch_rows, existing) if own else ()
-                conflict.head = _deleted_head(own, batch_rows, existing, recordings) if own else None
-                if conflict.head is None:
-                    conflict.group = (
-                        _deleted_group(own, rows, existing, recordings)
-                        if own
-                        else _held_together(moved_words, recordings)
-                    )
-                    conflict.head = next(iter(conflict.group), None)
-                conflict.feeders = tuple(sorted({*conflict.feeders, *moved_words}))
-                conflict.detail = _deleted_targets(gone, batch_rows, existing, recordings)
-                raise conflict
+                raise _deleted_conflict(gone, returning, rows, batch_rows, existing, recordings)
 
         new_ids = sorted({r['id'] for r in batch_rows} - existing.keys())
         taken = {

@@ -253,6 +253,15 @@ async def test_a_late_recording_beside_the_talk_gets_a_card_without_the_deleted_
     assert WORDS['e'] in shown and not any(WORDS[rid] in shown for rid in 'ab')
 
 
+async def test_another_refusal_that_reads_the_talk_ends_its_hold_as_before(real):
+    recording(real.rows, 'b', 30)
+    delete_conversation(real.rows)
+    held = await refused_run(real)
+    recording(real.rows, 'e', 35)
+    assert store.record_blocked('u', 'token', BUDGET, head='e', pulled=('a', 'b'), firestore_client=real.strict)
+    assert held[WHY]['a'] == held[WHY]['b'] == store.PULLED_BACK
+
+
 async def test_the_talk_is_held_from_its_first_recording_on_whatever_the_ids_are(real):
     del real.rows[C + 'a']
     recording(real.rows, 'z', 0, [(0, WORDS['a'])])
@@ -301,6 +310,70 @@ def test_a_deleted_id_that_is_not_the_plan_s_own_names_no_group(case):
     rows, existing = ([row], {'dead': row}) if case == 'a card the owner has' else ([], {})
     assert store._deleted_group({'dead'}, rows, existing, {}) == ()
     assert set(store._deleted_group({'dead'}, [row], {}, {})) == {'a', 'b'}
+
+
+def planned_row(cid, seconds, rids):
+    start = AT + timedelta(seconds=seconds)
+    return {'id': cid, 'started_at': start, 'finished_at': start + timedelta(seconds=9), 'v3_recording_ids': rids}
+
+
+def waiting(**spans):
+    """Recordings by id, from (start, end) in seconds. ``landed`` is on a card already."""
+    return {
+        rid: {
+            'started_at': AT + timedelta(seconds=start),
+            'finished_at': AT + timedelta(seconds=end),
+            'status': 'completed',
+            'v3_pending': rid != 'landed',
+        }
+        for rid, (start, end) in spans.items()
+    }
+
+
+def test_the_group_takes_everything_that_would_bring_it_back():
+    """What shares a planned card with it, whatever shares one with that, and what is said at the same time."""
+    rows = [planned_row('dead', 0, ['a', 'b']), planned_row('n', 60, ['b', 'd']), planned_row('m', 99, ['d', 'f'])]
+    alone = waiting(a=(0, 9), b=(40, 60), d=(200, 300), f=(400, 500), far=(9000, 9100))
+    assert store._deleted_group({'dead'}, rows, {}, alone) == ('a', 'b', 'd', 'f')
+    # e begins before a and says nothing new, z meets only e, and landed waits for nothing.
+    meeting = {**alone, **waiting(e=(-60, 5), z=(-90, -55), landed=(1, 2))}
+    assert store._deleted_group({'dead'}, rows, {}, meeting) == ('z', 'e', 'a', 'b', 'd', 'f')
+
+
+@pytest.mark.parametrize(
+    'case, head, group',
+    [
+        ('only taken words', 'a', ('a',)),
+        ('its own id', 'b', ()),
+        ('its own id and taken words', 'b', ()),
+        ('taken words that may be shown again', 'b', ()),
+        ('its own id and a neighbour', None, ()),
+    ],
+)
+def test_a_refusal_names_the_recordings_behind_it(case, head, group):
+    recordings = waiting(a=(0, 9), b=(40, 60), d=(200, 300))
+    rows = [planned_row('dead' if case != 'only taken words' else 'n', 40, ['b']), planned_row('m', 200, ['d'])]
+    returning = {
+        'only taken words': {'dead': {'a'}},
+        'its own id and taken words': {'dead': {'a'}},
+        'taken words that may be shown again': {'other': {'d'}},
+    }.get(case, {})
+    gone = {'dead', 'neighbour'} if case == 'its own id and a neighbour' else {'dead'}
+    error = store._deleted_conflict(gone, returning, rows, rows, {}, recordings)
+    assert (error.head, error.group) == (head, group)
+    fed = {'only taken words': ('a',), 'its own id and taken words': ('a', 'b'), 'its own id and a neighbour': ()}
+    assert error.feeders == fed.get(case, ('b',))
+    assert set(error.refused) == ({'b'} if case != 'only taken words' else set())
+
+
+def test_a_recording_beside_the_whole_talk_is_found(real):
+    """a goes on after b has ended, and e meets only the end of a."""
+    real.rows[C + 'a']['finished_at'] = AT + timedelta(seconds=100)
+    recording(real.rows, 'b', 20)
+    recording(real.rows, 'e', 105)
+    check = lambda talk: store._head_check(real.strict, 'u', 'a', revisions={}, extend=True, talk=frozenset(talk))
+    assert check('ab')[0::2] == ('overlap', ('b', 'e'))
+    assert check('abx')[0] == 'unproven'
 
 
 @pytest.mark.parametrize('writes', [store.BATCH_MAX_WRITES, 5], ids=['one batch', 'a batch for each card'])
@@ -546,14 +619,14 @@ async def test_a_recording_held_for_longer_than_two_days_is_counted_with_the_lif
 ):
     """Speech in it that nobody deleted must not end silently with the only copy of its file."""
     now = datetime.now(timezone.utc)
-    came = now - timedelta(days=5 if case == 'over_3_days' else 12)
+    came = {'a': now - timedelta(days=5 if case == 'over_3_days' else 12), 'b': now - timedelta(days=1)}
     get_all = type(real.strict).get_all
 
     def with_times(self, refs, *, field_paths=None, **options):
         if field_paths != ['audio_files']:
             return get_all(self, refs, field_paths=field_paths, **options)
         found = [ref.get() for ref in refs]
-        return [SimpleNamespace(exists=row.exists, to_dict=row.to_dict, create_time=came) for row in found]
+        return [SimpleNamespace(exists=row.exists, to_dict=row.to_dict, create_time=came[row.id]) for row in found]
 
     monkeypatch.setattr(type(real.strict), 'get_all', with_times)
     if case == 'kept':
@@ -565,12 +638,34 @@ async def test_a_recording_held_for_longer_than_two_days_is_counted_with_the_lif
     real.rows[LEASE].update(hold('a', ago=store.SIZE_QUARANTINE_HOLD))
     await real.run(1)
     assert real.rows[LEASE][refused_talks.FIELD]['a'][dead]['since'] == since and waits(case) == before
-    real.rows[LEASE][refused_talks.FIELD]['a'][dead]['since'] = now - timedelta(days=2, minutes=1)
+    entry = real.rows[LEASE][refused_talks.FIELD]['a']
+    entry['later'] = dict(entry[dead])
+    entry[dead]['since'] = now - timedelta(days=2, minutes=1)
     real.rows[LEASE].update(hold('a', ago=store.SIZE_QUARANTINE_HOLD))
     await real.run(1)
     assert store.size_quarantined('u') == {'a'} and waits(case) == before + 1
     left = {'kept': 'kept', 'over_3_days': '8', 'under_3_days': '1'}[case]
     assert f'event=v3_deleted_talk_waits recordings=1 days=2 sound_days_left={left}' in caplog.text
+    # The shortest of several.
+    recording(real.rows, 'b', 30)
+    store._report_long_waits(real.strict, 'u', {'a': entry[dead]['since'], 'b': now - timedelta(days=3)})
+    left = {'kept': '12', 'over_3_days': '8', 'under_3_days': '1'}[case]
+    assert f'event=v3_deleted_talk_waits recordings=2 days=3 sound_days_left={left}' in caplog.text
+
+
+async def test_a_long_wait_is_counted_also_when_the_words_were_refused_on_another_card(today, monkeypatch):
+    counted = []
+    monkeypatch.setattr(store, '_report_long_waits', lambda client, uid, waits: counted.append(set(waits)))
+    dead, waiting = await held_talk(today, 'one recording')
+    arrives(today, 'e', 60)
+    await today.run(2)
+    lapse(today, waiting)
+    today.rows[LEASE][refused_talks.FIELD]['a'][dead]['since'] -= timedelta(days=3)
+    del today.rows[MARKERS + dead], today.refusals[:]
+    today.rows[C + 'a']['started_at'] -= timedelta(seconds=2)  # Its first line has another id now.
+    today.rows[MARKERS + dead] = {}
+    await today.run(3)
+    assert today.refusals and counted == [{'a'}]
 
 
 async def test_a_recording_that_landed_is_forgotten(real):
@@ -583,12 +678,33 @@ async def test_a_recording_that_landed_is_forgotten(real):
     assert set(real.rows[LEASE][refused_talks.FIELD]) == {'b'}
 
 
+async def test_a_recording_that_was_erased_before_it_was_set_aside_is_forgotten(real):
+    recording(real.rows, 'b', 7200)
+    delete_conversation(real.rows), delete_conversation(real.rows, 7200)
+    await real.run(1)
+    assert set(real.rows[LEASE][refused_talks.FIELD]) == {'a', 'b'} and not real.rows[LEASE].get(LIST)
+    del real.rows[C + 'a']
+    await real.run(1)
+    assert set(real.rows[LEASE][refused_talks.FIELD]) == {'b'}
+
+
+def test_only_what_waits_for_a_new_card_is_remembered():
+    rows = [
+        planned_row(cid, 0, [cid, 'a', 'landed']) for cid in ('dead', 'stored', 'live')
+    ]
+    names = lambda row: set(row['v3_recording_ids'])
+    recordings = waiting(a=(0, 9), landed=(0, 9))
+    talk = {'dead': {'start': AT, 'end': AT + timedelta(seconds=9)}}
+    assert refused_talks.planned({'dead', 'stored'}, rows, {'stored': {}}, recordings, names) == {'a': talk}
+
+
 def test_the_refused_minutes_grow_and_stay_bounded():
     at = lambda minutes: AT + timedelta(minutes=minutes)
     talk = lambda start, end: {'start': at(start), 'end': at(end)}
     first = refused_talks.merged(None, {'a': {'x': talk(5, 9)}}, frozenset(), at(20))
     again = refused_talks.merged(first, {'a': {'x': talk(4, 6), 'y': talk(30, 31)}}, frozenset(), at(40))
     assert again == {'a': {'x': {**talk(4, 9), 'since': at(20)}, 'y': {**talk(30, 31), 'since': at(40)}}}
+    assert refused_talks.merged(again, {'a': {'x': talk(6, 7)}}, frozenset(), at(41)) == again
     many = {f'r{i}': {'x': talk(0, 1)} for i in range(refused_talks.LIMIT)}
     full = refused_talks.merged(again, many, frozenset(), at(50))
     assert len(full) == refused_talks.LIMIT and 'a' not in full
@@ -606,6 +722,8 @@ def test_the_refused_minutes_grow_and_stay_bounded():
         ('they are marked', False),
         ('they are marked in part', True),
         ('nothing is said in them', False),
+        ('a line without a length', True),
+        ('a line that ends before it begins', True),
         ('the deleted conversation itself', False),
     ],
 )
@@ -633,6 +751,8 @@ def test_only_a_card_that_would_show_the_deleted_words_anew_brings_them_back(cas
         a['transcript_segments'] = [*({**s, 'text': ' '} for s in said[:2]), said[2]]
     elif case == 'the deleted conversation itself':
         row['id'] = 'dead'
+    elif case.startswith('a line'):
+        a['transcript_segments'] = [{'text': 'one', 'start': 30, 'end': 30 if 'length' in case else 0}]
     recordings = {'a': a, 'z': {'started_at': at(0), 'claims': []}}
     assert refused_talks.returning([row], recordings) == ({'dead': {'a'}} if back else {})
 
@@ -647,13 +767,18 @@ async def test_the_words_of_a_deleted_talk_do_not_return_through_a_copy_of_the_s
     assert hidden(today, WORDS['a']) and owed(today.rows) == {'a', 'z'} and cards(today.rows) == [('c',)]
 
 
+@pytest.mark.parametrize('state', ['held', 'not held any more', 'refused once'])
 @pytest.mark.parametrize('seconds', [-5, 5])
-async def test_a_copy_that_is_taken_alone_waits_for_the_refused_recording(today, seconds):
+async def test_a_copy_that_is_taken_alone_waits_for_the_refused_recording(today, seconds, state):
     """Also when a late one of its minutes has brought the recording back before."""
     await held_talk(today, 'one recording')
     arrives(today, 'z', 5, [(0, AGAIN)])
     await today.run(2)
-    assert today.rows[LEASE][WHY]['a'] == DELETED
+    if state == 'not held any more':
+        today.rows[LEASE][WHY]['a'] = store.PULLED_BACK
+    elif state == 'refused once':
+        for field in (LIST, WHY, store.SIZE_QUARANTINE_AT_FIELD):
+            del today.rows[LEASE][field]
     arrives(today, 'y', seconds, [(0, WORDS['a'])])
     today.rows[LEASE]['v3_bounded_pending_limit'] = 1
     await today.run(8)

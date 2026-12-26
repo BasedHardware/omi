@@ -26,7 +26,7 @@ def planned(gone, rows, existing, recordings, sources):
     talks = {}
     for row in rows:
         if row['id'] in gone and row['id'] not in existing:
-            for rid in sources(row) - {row['id']}:
+            for rid in sources(row):
                 if (recordings.get(rid) or {}).get('v3_pending') is True:
                     talks.setdefault(rid, {})[row['id']] = {'start': row['started_at'], 'end': row['finished_at']}
     return talks
