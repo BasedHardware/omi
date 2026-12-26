@@ -291,6 +291,7 @@ func TestAReleaseLeavesAChunkWithoutAttemptsToANewUpload(t *testing.T) {
 	if got := f.release("payment", session.AllowanceClaim{Funded: true}, false); got.Chunks != 0 {
 		t.Fatalf("released %+v", got)
 	}
+	waitingFor(t, f.Store, "owner", map[string]float64{})
 	f.SecondTranscriber = true
 	if err := f.queue.Tenant(t.Context(), "owner", func(sc *queue.Scope) error {
 		again, _, err := f.Reopenable(t.Context(), sc.Admitting(), clipKey(1000))
