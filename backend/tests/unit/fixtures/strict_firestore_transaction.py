@@ -32,7 +32,7 @@ unrelated in-memory stores; it is not a claim about Firestore client identity.
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from threading import RLock
 from typing import Any
 
@@ -636,7 +636,10 @@ class StrictFirestoreIdQuery:
                 snapshot.reference = StrictFirestoreDocument(self._database, path)
                 if whole:
                     # Only "written again since its creation" is modelled, for transactional updates.
-                    snapshot.create_time, snapshot.update_time = 0, int(path in self._database.rewritten)
+                    snapshot.create_time = datetime.now(timezone.utc)
+                    snapshot.update_time = snapshot.create_time + timedelta(
+                        microseconds=int(path in self._database.rewritten)
+                    )
                 rows.append(snapshot)
         return iter(rows[: self._limit])
 

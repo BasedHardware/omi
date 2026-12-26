@@ -1178,7 +1178,7 @@ def test_a_reprocess_keeps_the_task_whose_copy_was_hidden(world, monkeypatch):
     _clean_up(owner, target)
     _notes_write(owner, target.id, 'Water the plants', trigger=ProcessingTrigger.USER_REPROCESS)
     assert _living(user, target.id) == ['Call the plumber', 'Water the plants']
-    assert _task_id(user, 'Call the plumber') == old
+    assert not _tasks_with_ids(user, target.id)[old].get('deleted')
     _notes_write(owner, target.id, 'Call the plumber', trigger=ProcessingTrigger.SYNC_UPDATE)
     assert _living(user, target.id) == ['Call the plumber', 'Water the plants']
 
