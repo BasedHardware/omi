@@ -249,14 +249,16 @@ def test_an_upload_whose_talk_changed_is_not_reopened(upload, found):
     assert client.rows == before
 
 
-def _newer(client):
-    return _row(client, 'results', 'talk-1')['result']
+def _newer(client, table):
+    row = _row(client, table, 'talk-1')
+    row['result'] = {**row['result'], 'outcome': 'silence'}
 
 
 @pytest.mark.parametrize(
     'change',
     [
-        lambda client: _newer(client).update(outcome='silence'),
+        lambda client: _newer(client, 'results'),
+        lambda client: _newer(client, 'jobs'),
         lambda client: _row(client, 'results', 'talk-1').update(projection_parts={'0': {'state': 'ready'}}),
         lambda client: _row(client, 'results', 'talk-1')['projection'].update(speech_seconds=9),
         lambda client: _row(client, 'jobs', 'talk-1').update(speech_redrive={'state': 'prepared'}),
