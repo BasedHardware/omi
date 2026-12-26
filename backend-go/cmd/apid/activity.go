@@ -157,3 +157,13 @@ func writeEffects(routes map[RouteKey]bool) map[string][]writeacct.Effect {
 	}
 	return effects
 }
+
+// admitted is an admitted request's liveness for the activity hook, which runs before
+// the handler and so has no apix.Call. err is the request context's Err.
+type admitted struct {
+	err    func() error
+	tenant string
+}
+
+func (a admitted) Err() error     { return a.err() }
+func (a admitted) Tenant() string { return a.tenant }

@@ -1,0 +1,101 @@
+{
+  "cases": [
+    {
+      "id": "chat-channels-app",
+      "sha256": "d95903ff68492230c989f0b6f4b955aaac211b0db29489d88475b0a0c3c23180"
+    },
+    {
+      "id": "chat-channels-bad",
+      "sha256": "94c977f71826d7c5186d46e5980e36e3a99ac79a708c6f7f39fd031d039f78b4"
+    },
+    {
+      "id": "chat-channels-broken",
+      "sha256": "a534cb505e7c7f30fc8b1dcd0a181bade3a6b6d8ec882ebc6d904b8273c71afa"
+    },
+    {
+      "id": "chat-channels-cohort",
+      "sha256": "292009a86cf46cf1d39a3a59660a628f3d392a6dd1e0d678df26ff7cdcdeb59f"
+    },
+    {
+      "id": "chat-channels-denied",
+      "sha256": "fbceb371b1273ab0df000c8b556a20eac63e516296f8665f018dcc00634440e7"
+    },
+    {
+      "id": "chat-channels-disabled",
+      "sha256": "92b4ed8b96896e8d8f5ab6516e0e003e6c5c87ddb37644e6452697875d68ff70"
+    },
+    {
+      "id": "chat-channels-duplicate",
+      "sha256": "60a7593427d349a4f5d9e6018b324d497f10770e5c8c874d831bee22348ea359"
+    },
+    {
+      "id": "chat-channels-empty",
+      "sha256": "23bb7e8c7bad78aee9f28391b53652e4d90a0c18e32741899928390d0f695dfe"
+    },
+    {
+      "id": "chat-channels-false",
+      "sha256": "ae754dd9ddf29bd2b9a89458d3e0cedf90086d0487db6c1a410ed8bfa4133577"
+    },
+    {
+      "id": "chat-channels-hidden",
+      "sha256": "74ad9baa04112eb54ed8b9b0e56b9a56f5c81b66490e9af90d8e3cf68f84527a"
+    },
+    {
+      "id": "chat-channels-legacy",
+      "sha256": "cd84154635b3e8a3f3e83ec2cf404779e96fdc86fcd85660db591b89fffe907d"
+    },
+    {
+      "id": "chat-channels-many",
+      "sha256": "9ac15b4f09dcf38cabb214cb89d95541f4ba3924234f1bc7b2233902bde02102"
+    },
+    {
+      "id": "chat-channels-member",
+      "sha256": "51715d2a3d84d38cbfc43990a2786276e2f42d0acc3d2657415ad704f6016d6f"
+    },
+    {
+      "id": "chat-channels-missing-date",
+      "sha256": "b425e8ee068aca4dacaaeb73221a4b9ff05fe7d1ba9927e5985f7bfcca692807"
+    },
+    {
+      "id": "chat-channels-missing",
+      "sha256": "a788f544b8641ff7f82691e8b032824156bf30b8d56214ba2dfe0cd07ef0c12d"
+    },
+    {
+      "id": "chat-channels-one",
+      "sha256": "671026f1a433dec114c5861a0cf2eb894e4cb438112c51aff5c8a55d1737f2cf"
+    },
+    {
+      "id": "chat-channels-other",
+      "sha256": "2ca1c03139210ebd3a4ccfd0e75ec0b7b21cbce87e0634a9ff1d56cf88f2f85a"
+    },
+    {
+      "id": "chat-channels-page",
+      "sha256": "252bd8d6c1505c43d1dd1786b7366587b0527094d6b87fff76093e9933f03c5d"
+    },
+    {
+      "id": "chat-channels-star",
+      "sha256": "dfd4d1a7d9b36d994003129e9b9b7d7b58b9eca729d643e17155cda28733c787"
+    },
+    {
+      "id": "chat-channels-tie",
+      "sha256": "341b336186ecb80534474849add2d3c2fffeb21acb397708b175f3c71d8d4ac4"
+    }
+  ],
+  "python": {
+    "commit": "1e5a337a4d8515ccb1f2f89f2662523cdd224fd0",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/config/messaging.py": "f0a4abac6b35ca406bc0dca47ea083efca285c62ba5bafbd6741f1f5bfff22c3",
+    "backend/config/rollout_cohorts.py": "2eaf467a53d862d18edf5d7c1bcf1b0b70dd25f2bea6aabeaeaa74e5d235b2f7",
+    "backend/database/channel_visibility.py": "7a8d35f7c8fe5e6b5d62c5296a9dc01bba23f00b79f9d978ce8733cf83482430",
+    "backend/database/chat.py": "4d5599130fcfe389a858a77a3f03c3ea7d3554be1273b504b98a53b6ea2d7c93",
+    "backend/models/chat.py": "16090a34c11aa109f09993e217d24f65a3e3bca58152a027478e944c18f5fe20",
+    "backend/models/chat_session.py": "10f914090634621b3d945019b12ea48746e08748d5db46ece6132ad600e8b84a",
+    "backend/routers/chat_sessions.py": "d9710fc35dea2cc7edf90b96a3b3c1836bdf99163b67d579a1d02fa787809106",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/rollout_cohorts.py": "3ca3077ec304b941ee2fb5b906ba396ceb8f83eb6d7d0629c83e6a9d1c7ea89e"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "chat-channels"
+}

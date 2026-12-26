@@ -39,8 +39,16 @@
 {"unit":"authsession","method":"POST","path":"/v1/auth/local-dev/custom-token","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
 {"unit":"authsession","method":"POST","path":"/v1/auth/token","effect":"mutation","auth_activity":"read_only","python_activity":"none","mountable_in_mode":false}
 {"unit":"chat-data","method":"GET","path":"/v2/messages","effect":"read_with_cache","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"chat-data","method":"GET","path":"/v2/messages/shared/{token}","effect":"pure_read","auth_activity":"read_only","python_activity":"none","mountable_in_mode":true}
+{"unit":"chat-data","method":"PATCH","path":"/v2/desktop/messages/{message_id}/rating","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
+{"unit":"chat-data","method":"PATCH","path":"/v2/messages/{message_id}/rating","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
+{"unit":"chat-data","method":"POST","path":"/v1/chat-first/blocks/validate","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"chat-data","method":"POST","path":"/v1/chat/deferrals","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"chat-data","method":"POST","path":"/v1/chat/materialize-prompts","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
+{"unit":"chat-data","method":"POST","path":"/v2/chat/materialize-prompts","effect":"pure_read","auth_activity":"read_only","python_activity":"records","mountable_in_mode":true}
 {"unit":"chat-data","method":"POST","path":"/v2/desktop/messages","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"chat-data","method":"POST","path":"/v2/messages/device-tool/{call_id}/result","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
+{"unit":"chat-data","method":"POST","path":"/v2/messages/share","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"chat-data","method":"POST","path":"/v2/messages/{message_id}/report","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"chat-sessions","method":"DELETE","path":"/v2/chat-sessions/{session_id}","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}
 {"unit":"chat-sessions","method":"DELETE","path":"/v2/desktop/messages","effect":"mutation","auth_activity":"read_only","python_activity":"records","mountable_in_mode":false}

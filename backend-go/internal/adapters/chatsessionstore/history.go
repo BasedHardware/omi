@@ -115,7 +115,6 @@ type historyWindow struct {
 	rows       []docstore.ScanRow
 	limit      int
 	offset     int
-	slack      int
 	budget     int
 	reconcile  bool
 	hidden     bool
@@ -123,14 +122,10 @@ type historyWindow struct {
 }
 
 func (w *historyWindow) batchLimit() int {
-	if w.reconcile {
+	if w.reconcile || w.hidden {
 		return min(100, w.budget)
 	}
-	needed := min(100, w.offset) + w.limit - len(w.rows)
-	if w.hidden {
-		needed += w.slack
-	}
-	return min(100, needed)
+	return min(100, min(100, w.offset)+w.limit-len(w.rows))
 }
 
 // take visits rows before model projection. The continuation stays usable even
@@ -139,17 +134,13 @@ func (w *historyWindow) take(row docstore.ScanRow) bool {
 	if w.reconcile {
 		id := rowID(row)
 		w.nextCursor = &id
-		w.budget--
 	}
 	automatic := automaticMessage(row.Fields)
+	if w.reconcile || !automatic {
+		w.budget--
+	}
 	if automatic || row.Fields["reported"] == true {
 		w.hidden = true
-		if !automatic && !w.reconcile {
-			if w.slack == 0 {
-				return true
-			}
-			w.slack--
-		}
 		return false
 	}
 	if w.offset > 0 {
@@ -163,7 +154,10 @@ func (w *historyWindow) take(row docstore.ScanRow) bool {
 func scanHistory(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsessions.MessageQuery,
 	reconcile bool) ([]docstore.ScanRow, *string, bool, error) {
 	window := historyWindow{rows: make([]docstore.ScanRow, 0, req.Limit), limit: req.Limit, offset: req.Offset,
-		slack: 1000, budget: max(100, req.Limit*4), reconcile: reconcile}
+		budget: min(req.Offset, maxScanRows) + req.Limit + 1000, reconcile: reconcile}
+	if reconcile {
+		window.budget = max(100, req.Limit*4)
+	}
 	for remaining := maxScanRows; remaining > 0; remaining -= scan.Limit {
 		scan.Limit = min(remaining, window.batchLimit())
 		rows, err := tx.ScanChildren(nil, scan)
@@ -173,8 +167,8 @@ func scanHistory(tx docstore.TenantReadTx, scan docstore.GroupScan, req chatsess
 		if slices.ContainsFunc(rows, window.take) {
 			return window.rows, window.nextCursor, reconcile, nil
 		}
-		if reconcile && window.budget == 0 {
-			return window.rows, window.nextCursor, true, nil
+		if window.budget == 0 {
+			return window.rows, window.nextCursor, reconcile, nil
 		}
 		if len(rows) < scan.Limit {
 			return window.rows, window.nextCursor, false, nil

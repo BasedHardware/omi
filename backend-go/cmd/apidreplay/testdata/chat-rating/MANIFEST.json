@@ -1,0 +1,175 @@
+{
+  "cases": [
+    {
+      "id": "chat-rating-desktop-bad-type",
+      "sha256": "bc148f95ca94f1a0e68d09f6f83e5ee346bf12c9590c8eae25aaafbdf78da622"
+    },
+    {
+      "id": "chat-rating-desktop-bad",
+      "sha256": "42616d9b91ea89fed51a10b22d8749604e45f169dccdebce34bec7851d7e5643"
+    },
+    {
+      "id": "chat-rating-desktop-blocked",
+      "sha256": "68dd5358e0addfddec51b486c12388be720a7b4c48deb4b695380d456a85f382"
+    },
+    {
+      "id": "chat-rating-desktop-clear",
+      "sha256": "6fc3f6d32fb83cca7d67d0e8fd4bc684e9e6a2816904d3996be16b1197c39db9"
+    },
+    {
+      "id": "chat-rating-desktop-float",
+      "sha256": "cceeda4d81122951712b3b6ba3337de3671491f04f4c57b9a28d83eec719d189"
+    },
+    {
+      "id": "chat-rating-desktop-general",
+      "sha256": "baa723641bdce8f2a5e12473017c78d0e41fa3c7707038997468915611fde28b"
+    },
+    {
+      "id": "chat-rating-desktop-high",
+      "sha256": "3cd00c55d9dc70eaa6a51c4169eb94ce6b195ea8fde3c6e63a10d5daecb5bf45"
+    },
+    {
+      "id": "chat-rating-desktop-locked",
+      "sha256": "0720a8e9f7c851485021b5a3f878c7793ca1c0485c1053aed3c13167392bcc2b"
+    },
+    {
+      "id": "chat-rating-desktop-long",
+      "sha256": "5b26a68d1858eb9b45c1ca31ec44e5778e1d359fb1a1d744d432a9aff857c890"
+    },
+    {
+      "id": "chat-rating-desktop-low",
+      "sha256": "d9a047c2b2eb388e6d80ed6f080c1b22ab898c9b8a736be3e069d64ff7d5ccb6"
+    },
+    {
+      "id": "chat-rating-desktop-malformed",
+      "sha256": "75cadcfcc19b93dcaddab55ffe82f9a26271644e91b7e60a57afbf0f8268084b"
+    },
+    {
+      "id": "chat-rating-desktop-missing",
+      "sha256": "37a51bd379476d8fcc748f91bf07648e0c3b0b3e44f24f17a70bed5c5068d707"
+    },
+    {
+      "id": "chat-rating-desktop-notification",
+      "sha256": "c6a33ad2f7a81c304e98136c8b76a7e4856e53c0abdcefc00d970210deb433c7"
+    },
+    {
+      "id": "chat-rating-desktop-null",
+      "sha256": "7bb6e539d593fca1763eae67f041f9df2307d0b6ac154c217552fda2e023cbe7"
+    },
+    {
+      "id": "chat-rating-desktop-other",
+      "sha256": "7ba89eebd335df0548d2bee32057a611984d930fbada1503097d2717968c880d"
+    },
+    {
+      "id": "chat-rating-desktop-string",
+      "sha256": "e56e5fa40c2459e7caeab00ff8bef11c7124cd80636e6b827da59d2cffacaebe"
+    },
+    {
+      "id": "chat-rating-desktop-unauth",
+      "sha256": "c274018ef8a428fd11b575904a609ccabbeed1c804b82d4a5aa6956646d664c4"
+    },
+    {
+      "id": "chat-rating-desktop-vote",
+      "sha256": "cf5ebf45f5f321db8f5aa06849efb8fc7c2b3daefa72f2b793dc2359c5762cdc"
+    },
+    {
+      "id": "chat-rating-desktop-zero",
+      "sha256": "c752ec26495b9fbbf83228b78bb5b6f1bd39cbd9fdcd563902f8907983c028a5"
+    },
+    {
+      "id": "chat-rating-mobile-bad-type",
+      "sha256": "54236036078eff4814b679f4cac7e0267f3977fd6dd7ef4dfa7f2cccf076aa54"
+    },
+    {
+      "id": "chat-rating-mobile-bad",
+      "sha256": "dcac26d3c28277b4d7beb72cb930af1faf54ec7c22fc3e044fcd786547b65709"
+    },
+    {
+      "id": "chat-rating-mobile-blocked",
+      "sha256": "968afdd1df10bfc0f73dd179cf95e559ee6c7abd34540e6ae855fe238e72679e"
+    },
+    {
+      "id": "chat-rating-mobile-clear",
+      "sha256": "b6f022d39da5a463cbd08fc6cb634505d4c976ea1bb871c2fde5cffd86be83d5"
+    },
+    {
+      "id": "chat-rating-mobile-float",
+      "sha256": "7075c2d080752b18fbcc96b9e145cf5564821828d2c3d785cfc7d42361e26e6a"
+    },
+    {
+      "id": "chat-rating-mobile-general",
+      "sha256": "bd9a6f87e395dcf16ee3a93ddb4d30f15ab9f06c991f0a8f8b0c7ad876208d60"
+    },
+    {
+      "id": "chat-rating-mobile-high",
+      "sha256": "0a28c382c9b927410a47520b8609fd6844da4d824648303696670e9daab07481"
+    },
+    {
+      "id": "chat-rating-mobile-locked",
+      "sha256": "5cd6049c83d5818d3396799a327ea1b18f8b1e3bd4a9d3cfef02a6f510e8b4bb"
+    },
+    {
+      "id": "chat-rating-mobile-long",
+      "sha256": "cc52f715a863f1af33439f49cabb7c3f32aa225a61a3b1895c46d75949fc91d5"
+    },
+    {
+      "id": "chat-rating-mobile-low",
+      "sha256": "79d7181040efef119860545968dace854f2b32af5ffc474934dd1dcec409e6bb"
+    },
+    {
+      "id": "chat-rating-mobile-malformed",
+      "sha256": "2bca040b9af09da9a2fbd3bef35f4448eab34198505036b8d20f80bbc34f1e79"
+    },
+    {
+      "id": "chat-rating-mobile-missing",
+      "sha256": "38ba56c82fb23ceb096bc7db5e6e5956d8fc3362df95ffc18e19eaad769223fb"
+    },
+    {
+      "id": "chat-rating-mobile-notification",
+      "sha256": "8d2a37f27dc2c05f89f62f6df399eee3617aa0e2e464635a048ec43c1fe25abe"
+    },
+    {
+      "id": "chat-rating-mobile-null",
+      "sha256": "893b6d6e6d0073499a67e1955d54f20ca5eb7d47766a9939fb5d8b7c55ddd828"
+    },
+    {
+      "id": "chat-rating-mobile-other",
+      "sha256": "b43edbeb1108edb9e1a364b39163f311d7d0ba3f55e30853e02d9169425ea0fc"
+    },
+    {
+      "id": "chat-rating-mobile-string",
+      "sha256": "b4b86a33288fb94a52edb778317b47306f01b19014e55f0abb15c7dff7bd70e9"
+    },
+    {
+      "id": "chat-rating-mobile-unauth",
+      "sha256": "fd8651414bb0af4562fdd83551b1bb52ddb33feef1d67911048e48d3ed963ed1"
+    },
+    {
+      "id": "chat-rating-mobile-vote",
+      "sha256": "bad620ce711a6ca817d3e0fa93eed749d0fdeff3f2d72e7679ed191270493d15"
+    },
+    {
+      "id": "chat-rating-mobile-zero",
+      "sha256": "f1664804eb4c28b0b069941bc3371d4ba095addf869a95d166008f7e61c3218d"
+    }
+  ],
+  "python": {
+    "commit": "1e5a337a4d8515ccb1f2f89f2662523cdd224fd0",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chat.py": "4d5599130fcfe389a858a77a3f03c3ea7d3554be1273b504b98a53b6ea2d7c93",
+    "backend/database/feedback.py": "a16e6fc7667895580edb385617edd5dcb7ac41c9a14452be5effeb1460c2195c",
+    "backend/database/users.py": "13fc645a9182ec62f07e739c5713ed5e6486ff4c378ee78d9750d56d41392cfd",
+    "backend/models/chat.py": "16090a34c11aa109f09993e217d24f65a3e3bca58152a027478e944c18f5fe20",
+    "backend/models/feedback.py": "8b9a1623577cca2aaf17c394d5435064e1d58939c391b06c85d4a87769e18606",
+    "backend/routers/chat.py": "a49aec888be3733247e1d5ecf922998c1a3ff20f00b3095bbb1e2904a4e731e9",
+    "backend/routers/chat_sessions.py": "d9710fc35dea2cc7edf90b96a3b3c1836bdf99163b67d579a1d02fa787809106",
+    "backend/utils/chat_rating_triage.py": "7761f2beb0cd16cfe529ad7b1abb0a63930edc2b00ebe2713316c3973762bf62",
+    "backend/utils/feedback.py": "972186719989c897dd3214592572e3b5c4d881ec06c69e13dbb451db17f17530",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/product_metrics.py": "84cfa90a8eadc513ef7a681414853f5a3fac6999670756057ba8d38d1e78068d"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "chat-rating"
+}

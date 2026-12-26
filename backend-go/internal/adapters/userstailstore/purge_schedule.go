@@ -1,7 +1,6 @@
 package userstailstore
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"time"
@@ -30,44 +29,6 @@ func schedule(row, fields doc, due time.Time) {
 	} else {
 		fields["due_at"] = due
 	}
-}
-
-// Sealed groups and delayed owner batches require a shared traversal.
-func (r *purgeRun) single(ctx context.Context) error {
-	rows, err := r.Docs.ScanCollection(ctx, docstore.GroupScan{Collection: batchJobs,
-		Filters: []docstore.Filter{{Field: "uid", Operator: "==", Value: r.owner.uid}}, Fields: []string{"post_window", "progress", "lease_until"}, Limit: 16})
-	if err != nil {
-		return err
-	}
-	if len(rows) == 16 {
-		return errUnsupported
-	}
-	for _, row := range rows {
-		if row.Path == batchJobs+"/"+r.id {
-			continue
-		}
-		if row.Fields["post_window"] == true {
-			if r.delayed {
-				return errUnsupported
-			}
-		} else if !r.delayed && !populated(row.Fields["progress"]) && !field[time.Time](row.Fields, "lease_until").After(r.started) {
-			return errUnsupported
-		}
-	}
-	return nil
-}
-
-func (r *purgeRun) beginDelayed(ctx context.Context) error {
-	return r.fenced(ctx, func(tx *docstore.Tx) error {
-		row, err := r.owned(tx)
-		if err != nil {
-			return err
-		}
-		if row["owner_batch"] != nil || len(r.position) > 0 {
-			return nil
-		}
-		return tx.Update(r.ref, doc{"owner_batch": doc{}})
-	})
 }
 
 func sameArm(row doc) bool {

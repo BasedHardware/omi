@@ -18,16 +18,18 @@ import (
 
 type recordingModel struct {
 	*notesQueue
-	want     map[string]bool
-	gone     map[string]bool
-	seen     map[session.IdempotencyKey]string
-	noted    map[string][]string
-	versions map[string]time.Time
-	absorbed string
-	edited   string
-	charged  int
-	answered map[string]bool
-	fault    byte
+	want      map[string]bool
+	gone      map[string]bool
+	seen      map[session.IdempotencyKey]string
+	noted     map[string][]string
+	versions  map[string]time.Time
+	absorbed  string
+	edited    string
+	charged   int
+	answered  map[string]bool
+	backwards bool
+	fault     byte
+	stale     map[session.IdempotencyKey]string
 }
 
 func runRecording(t *testing.T, trace string, full bool) string {
@@ -41,6 +43,7 @@ func runRecording(t *testing.T, trace string, full bool) string {
 		seen:       map[session.IdempotencyKey]string{},
 		noted:      map[string][]string{},
 		answered:   map[string]bool{},
+		stale:      map[session.IdempotencyKey]string{},
 	}
 	for i := range len(trace) {
 		if err := m.step(trace[i]); err != nil {
@@ -84,6 +87,8 @@ func (m *recordingModel) drain() string {
 
 func (m *recordingModel) step(action byte) error {
 	switch action {
+	case '~':
+		m.backwards = true
 	case '<', '>':
 		m.fault = action
 	case 'a', 'b', 'w', 'e', 'n':
@@ -111,7 +116,12 @@ func (m *recordingModel) tenant(fn func(queue.Admitting) error) error {
 }
 
 func (m *recordingModel) arrive(i byte) error {
-	at := float64(recordCapture) + [...]float64{0, 1, 2, .5, 3, 600}[i]
+	// The second capture can step behind the first on the same phone.
+	gap := 600.0
+	if m.backwards {
+		gap = -600
+	}
+	at := float64(recordCapture) + [...]float64{0, 1, 2, .5, 3, gap}[i]
 	key := session.Key(m.uid, at, sha256.Sum256([]byte{i}))
 	ch := session.Chunk{UID: m.uid, Key: key, CaptureStart: at, CaptureEnd: at + 1, State: session.Pending, Route: session.GPU,
 		Object: session.ObjectRef{URI: "gs://fixture/clip", Generation: 1}, Metadata: []byte(`{"client_device_id":"ios_01234567","source":"omi"}`)}
@@ -132,7 +142,7 @@ func (m *recordingModel) arrive(i byte) error {
 				if added != (m.seen[key] == "") {
 					return errors.New("admission replay")
 				}
-				m.seen[key] = [...]string{"Alpha", "Bravo", "Charlie", "Delta", "Silent", "Echo"}[i]
+				m.seen[key] = [...]string{"Alpha", "Bravo", "Charlie", "Delta", "Silent", "Echo final"}[i]
 				return nil
 			})
 		})
@@ -145,6 +155,14 @@ func (m *recordingModel) arrive(i byte) error {
 		done++
 	}
 	return nil
+}
+
+func recordingSpeech(word string) session.Result {
+	words := fmt.Sprintf(`{"word":%q,"timestamp":[0,0.5]}`, word)
+	if word == "Echo final" {
+		words = `{"word":"Echo","timestamp":[0,0.25]},{"word":"final","timestamp":[0.25,0.5]}`
+	}
+	return session.Result{Paid: true, SpeechSeconds: .5, Payload: []byte(fmt.Sprintf(`{"audio_seconds":1,"speech_seconds":0.5,"words":[%s]}`, words))}
 }
 
 func (m *recordingModel) answer(action byte) error {
@@ -161,6 +179,7 @@ func (m *recordingModel) answer(action byte) error {
 	}
 	key, token := leases[0].Chunk.Key, leases[0].Reservation()
 	if action == 'b' {
+		m.stale[key] = token
 		return m.expire(key)
 	}
 	return m.tenant(func(a queue.Admitting) error {
@@ -170,9 +189,12 @@ func (m *recordingModel) answer(action byte) error {
 			return errors.New("unexpected claim")
 		}
 		if action == 'w' {
-			result.SpeechSeconds = .5
-			result.Paid = true
-			result.Payload = []byte(fmt.Sprintf(`{"audio_seconds":1,"speech_seconds":0.5,"words":[{"word":%q,"timestamp":[0,0.5]}]}`, word))
+			result = recordingSpeech(word)
+		}
+		if stale := m.stale[key]; stale != "" {
+			if ok, grantErr := m.store.Authorize(ctx, a, key, stale); grantErr != nil || ok {
+				return errors.Join(errors.New("stale grant"), grantErr)
+			}
 		}
 		for _, first := range []bool{true, false} {
 			ok, grantErr := m.store.Authorize(ctx, a, key, token)
@@ -184,6 +206,11 @@ func (m *recordingModel) answer(action byte) error {
 			}
 			if ok != first {
 				return errors.New("grant replay")
+			}
+		}
+		if stale := m.stale[key]; stale != "" {
+			if ok, settleErr := m.store.Settle(ctx, a, key, stale, result); ok || !errors.Is(settleErr, session.ErrLease) {
+				return errors.Join(errors.New("stale result"), settleErr)
 			}
 		}
 		if action == 'a' {
@@ -262,7 +289,11 @@ func (m *recordingModel) publish() error {
 		}
 		for _, target := range targets {
 			m.sid = target.ID
+			pending := m.fault
 			err = m.publishExternal(recordingCut{m.runtime.writer, m})
+			if pending != 0 && m.fault == 0 && err == nil {
+				return errors.New("acknowledged interrupted write")
+			}
 			if interrupted(err) {
 				continue
 			}
@@ -411,7 +442,7 @@ func (m *recordingModel) check() string {
 		}
 		if data["transcript_segments"] != nil {
 			words := m.texts(data)
-			if len(words) > 1 && slices.Contains(words, "Echo") {
+			if len(words) > 1 && slices.Contains(words, "Echo final") {
 				return "second recording mixed into first"
 			}
 			if !slices.Equal(m.noted[doc.Ref.ID], words) {

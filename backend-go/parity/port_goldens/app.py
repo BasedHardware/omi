@@ -235,6 +235,10 @@ def _hermetic_app(project: str, stub: ProviderStub, blocked: _Blocked, unit: str
     )
     os.environ.pop('GITHUB_TOKEN', None)
     redirect_github_api(stub.url)
+    if unit == 'chat-share':
+        os.environ['FIREBASE_AUTH_EMULATOR_HOST'] = stub.url.removeprefix('http://')
+    if unit == 'chat-smith':
+        os.environ.update(LANGSMITH_ENDPOINT=stub.url, LANGCHAIN_ENDPOINT=stub.url, LANGSMITH_API_KEY='local-test')
     if unit == 'phone-calls':
         os.environ.update(
             TWILIO_ACCOUNT_SID='ACtest00000000000000000000000000',
@@ -384,6 +388,24 @@ def redis_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, An
         if key not in after:
             out[key] = None
     return out
+
+
+@emitter('chat_events')
+def _chat_events(run: Run):
+    def finish():
+        if run.case['unit'] != 'chat-save':
+            return None
+        from utils.metrics import OMI_PRODUCT_EVENT_TOTAL
+
+        return [
+            sample.labels
+            for metric in OMI_PRODUCT_EVENT_TOTAL.collect()
+            for sample in metric.samples
+            if sample.name == 'omi_product_event_total' and sample.labels['event'] == 'chat_message_sent'
+            for _ in range(int(sample.value))
+        ]
+
+    return finish
 
 
 @emitter('redis_changed')
@@ -602,6 +624,14 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
         baseline = set(threading.enumerate())
         started = time.time()
         with ExitStack() as stack:
+            if unit == 'auto-model':
+                from routers import auto_model
+
+                stack.enter_context(patch.object(auto_model, 'AA_URL', stub.url + urlsplit(auto_model.AA_URL).path))
+            if unit == 'chat-smith':
+                import langsmith.client
+
+                stack.enter_context(patch.object(langsmith.client, 'uuid7', _uuid.uuid4))
             if unit in {'developer-keys', 'developer-write'}:
                 from firebase_admin import auth
 
@@ -615,10 +645,6 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
                     import secrets
 
                     stack.enter_context(patch.object(secrets, 'token_hex', lambda size: 'ab' * size))
-            if unit == 'auto-model':
-                from routers import auto_model
-
-                stack.enter_context(patch.object(auto_model, 'AA_URL', stub.url + urlsplit(auto_model.AA_URL).path))
             if unit == 'telemetry':
                 from database import csat
 
@@ -639,6 +665,9 @@ def run_case(case: dict, project: str, emulator_host: str) -> dict:
     finally:
         stub.close()
 
+    if unit == 'chat-share':
+        for call in stub.calls:
+            call['path'] = call['path'].replace(project, PROJECT)
     errors: list[str] = []
     if not quiet:
         errors.append(f'background work did not finish within {QUIESCE_SECONDS:.0f}s: not deterministic')

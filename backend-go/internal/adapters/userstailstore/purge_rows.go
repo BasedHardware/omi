@@ -34,28 +34,32 @@ func (r *purgeRun) discover(ctx context.Context, ns, table string, rows []docsto
 			return err
 		}
 	}
-	for _, row := range rows {
-		if row.Fields["capture_at"] != nil && row.Fields["projection_binding"] != nil {
-			return errUnsupported
+	for cid, job := range r.members {
+		if e := associate(rows, found, cid, job, ns); e != nil {
+			return e
 		}
-		if !belongs(row.Fields, r.cid) {
-			continue
+		if len(r.members) > 1 && len(found) > 0 {
+			if err := r.mark(ctx, nil, found); err != nil {
+				return err
+			}
+			clear(found)
 		}
-		id := path.Base(row.Path)
-		ref, err := r.journalRef(ns, id)
-		if err != nil {
-			return err
-		}
-		found[ref] = doc{"namespace": ns, "segment_id": id}
 	}
 	return nil
 }
 
-func (r *purgeRun) matches(table string, d doc, segments []string) (bool, error) {
-	if d["capture_at"] != nil && d["projection_binding"] != nil {
-		return false, errUnsupported
+func (r *purgeRun) belongs(d doc) bool {
+	for cid := range r.members {
+		if belongs(d, cid) {
+			return true
+		}
 	}
-	if belongs(d, r.cid) {
+	return false
+}
+
+func (r *purgeRun) matches(table string, d doc, segments []string) (bool, error) {
+
+	if r.belongs(d) {
 		return true, nil
 	}
 	switch table {
@@ -115,11 +119,11 @@ func remote(d doc) bool {
 }
 
 func (r *purgeRun) remove(ctx context.Context, token, table string, row docstore.ScanRow, segments []string) error {
-	if table == "intakes" && (row.Fields["kind"] == "record_wal_file" || row.Fields["kind"] == "record_wal_reservation") {
-		return errUnsupported
-	}
 	ref, err := docstore.Doc(path.Dir(row.Path), path.Base(row.Path))
 	if err != nil {
+		return err
+	}
+	if err = r.dependentObjects(ctx, token, table, row.Fields); err != nil {
 		return err
 	}
 	pending := false
@@ -129,13 +133,16 @@ func (r *purgeRun) remove(ctx context.Context, token, table string, row docstore
 		if e != nil {
 			return e
 		}
-		if !version.Equal(row.UpdateTime) || remote(current) || (current["owner_id"] != nil && current["owner_id"] != r.owner.uid) {
+		if !version.Equal(row.UpdateTime) {
 			return errUnsupported
 		}
 		if table == "coalesce_groups" {
 			return r.releaseGroup(tx, ref, current, strings.TrimSuffix(path.Dir(row.Path), "_coalesce_groups"))
 		}
-		if table == "intakes" && !belongs(current, r.cid) {
+		if table == "intakes" && walReceipt(current) {
+			return r.releaseWAL(tx, ref, current)
+		}
+		if table == "intakes" && !r.belongs(row.Fields) {
 			return r.trimIntake(tx, ref, strings.TrimSuffix(path.Dir(row.Path), "_intakes"), current, segments)
 		}
 		until := field[time.Time](current, "write_pending_until")
@@ -203,4 +210,44 @@ func (r *purgeRun) releaseGroup(tx *docstore.Tx, ref docstore.Ref, row doc, ns s
 		}
 	}
 	return tx.Delete(ref)
+}
+
+func associate(rows []docstore.ScanRow, found map[docstore.Ref]doc, cid, job, ns string) error {
+	for _, row := range rows {
+
+		if !belongs(row.Fields, cid) {
+			continue
+		}
+		id := path.Base(row.Path)
+		ref, err := journalRef(job, ns, id)
+		if err != nil {
+			return err
+		}
+		found[ref] = doc{"namespace": ns, "segment_id": id}
+	}
+	return nil
+}
+
+func (r *purgeRun) dependentObjects(ctx context.Context, token, table string, d doc) error {
+	if d["owner_id"] != nil && d["owner_id"] != r.owner.uid {
+		return errUnsupported
+	}
+	if table == "intakes" {
+		if walReceipt(d) {
+			if d["owner_id"] != r.owner.uid {
+				return errUnsupported
+			}
+			return r.eraseReferences(ctx, token, d)
+		}
+		if !r.belongs(d) {
+			if remote(d) {
+				return errUnsupported
+			}
+			return nil
+		}
+	}
+	if table == "coalesce_groups" {
+		return nil
+	}
+	return r.eraseReferences(ctx, token, d)
 }

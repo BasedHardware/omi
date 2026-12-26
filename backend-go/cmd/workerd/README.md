@@ -289,15 +289,21 @@ registry still requires the complete set of serving ports.
 
 ## Session publication
 
-Run the external upload lifecycle model from `backend-go` with
-`scripts/with-postgres.sh scripts/with-firestore.sh go test ./cmd/workerd -run '^TestRecording(Model|Shrink)$' -count=1 -v`.
+Run the recording lifecycle model from `backend-go` with
+`scripts/with-postgres.sh scripts/with-firestore.sh go test ./cmd/workerd -run '^TestRecording(Model.*|Shrink)$' -count=1 -v`.
 Use `-run '^TestRecordingModel$/^7$'` to replay seed 7. Raise the seed bound locally for longer runs.
 Failures log the trace and search shorter subsequences on fresh stores. That search can be expensive.
 
 The model supplies normalized replies, owner edits and the notes consumer's document writes.
 It uses real leases, usage counters, publication and summary scheduling. Overlapping one-second
 pieces have distinct half-seconds of speech. A deferred trigger aborts one SQL commit per run.
-Lost Firestore replies, abandoned leases and retries simulate worker restarts in process.
+The `~` action moves the second recording's phone clock back ten minutes. Seeds 16–22 and 26
+exercise recovery and finishing. Seeds 23–24 check inline limits and multipart late arrivals.
+
+Native seeds 14, 15, 25 and 27 start the workerd test binary with the real publisher and promoter,
+a separate pool and the same emulators. The parent kills one child with SIGKILL and starts its
+replacement while a peer runs. Seed 25 stops between pieces. Seed 27 races two publishers.
+The checks cover standard compressed bytes and enhanced sealed text.
 The test advances retry deadlines and uses a local task receiver. It needs no audio bucket or vendor.
 
 Each workerd pass groups eligible sessions by time from capture end to latest

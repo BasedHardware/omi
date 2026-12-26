@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -35,15 +36,18 @@ type purgeReply struct {
 }
 
 type purgeCase struct {
-	Polls   []int64         `json:"polls"`
-	Objects []string        `json:"objects"`
-	Name    string          `json:"name"`
-	Task    json.RawMessage `json:"task"`
-	Seed    map[string]doc  `json:"seed"`
-	Upload  map[string]doc  `json:"upload"`
-	PG      map[string]doc  `json:"pg"`
-	Peer    *purgeReply     `json:"peer"`
+	Deletes [][]json.RawMessage `json:"deletes"`
+	Polls   []int64             `json:"polls"`
+	Objects []string            `json:"objects"`
+	Name    string              `json:"name"`
+	Task    json.RawMessage     `json:"task"`
+	Seed    map[string]doc      `json:"seed"`
+	Upload  map[string]doc      `json:"upload"`
+	PG      map[string]doc      `json:"pg"`
+	Peer    *purgeReply         `json:"peer"`
 	Steps   []struct {
+		Settle  []int64        `json:"settle_ms"`
+		Notices []doc          `json:"notices"`
 		Objects []string       `json:"objects"`
 		Reply   purgeReply     `json:"reply"`
 		Docs    map[string]doc `json:"docs"`
@@ -153,10 +157,22 @@ func purgeDump(t *testing.T, b docstoretest.Bench) map[string]doc {
 		if strings.HasPrefix(key, "legal_hold_deletion_gates/") && d["token"] != "<token>" {
 			maskPurgeID(t, d, "token")
 		}
-		if strings.HasPrefix(key, "batch_pipeline_privacy/") && d["memo_token"] != "<memo_token>" {
+		if strings.Count(key, "/") == 1 && strings.HasPrefix(key, "batch_pipeline_privacy/") && d["memo_token"] != "<memo_token>" {
 			maskPurgeID(t, d, "memo_token")
 		}
 		out[key] = d
+	}
+	if scan := field[doc](out[batchJobs+"/task"], "owner_scan"); scan != nil {
+		for k, key := range map[string]string{"token": "run_token", "epoch": "scan_epoch"} {
+			for id := range field[doc](scan, "members") {
+				d := out[batchJobs+"/"+id]
+				if d[key] != scan[k] {
+					t.Fatal("scan mismatch", key)
+				}
+				d[key] = "<" + k + ">"
+			}
+			maskPurgeID(t, scan, k)
+		}
 	}
 	return out
 }
@@ -194,6 +210,8 @@ func openShadow(t *testing.T, c purgeCase) *pgxpool.Pool {
 		switch parts[1] {
 		case "jobs":
 			execShadow(t, pool, "INSERT INTO jobs (namespace,key,doc) VALUES ($1,$2,$3)", parts[0], parts[2], row)
+		case "control":
+			execShadow(t, pool, "INSERT INTO control (namespace,key,doc) VALUES ($1,$2,$3)", parts[0], parts[2], row)
 		case "results":
 			execShadow(t, pool, "INSERT INTO results (namespace,key,doc) VALUES ($1,$2,$3)", parts[0], parts[2], row)
 		default:
@@ -246,20 +264,33 @@ func TestPurgeParity(t *testing.T) {
 
 type measuredClock struct {
 	clock.Fixed
+	spent  bool
 	yields int
 	poll   func(time.Duration)
+	settle func(time.Duration)
+}
+
+func (c *measuredClock) Now() time.Time {
+	if c.spent {
+		c.spent = false
+		return c.T.Add(-20 * time.Minute)
+	}
+	return c.T
 }
 
 func (c *measuredClock) After(d time.Duration) <-chan time.Time {
-	if d == 600*time.Millisecond {
+	switch {
+	case d == 2*time.Second:
+		c.settle(d)
+	case d == 600*time.Millisecond:
 		c.yields++
-	} else if d <= 500*time.Millisecond {
+	case d <= 500*time.Millisecond:
 		c.poll(d)
 	}
 	return c.Fixed.After(d)
 }
 
-func purgeFixture(t *testing.T, c purgeCase, reads *atomic.Int64) (docstoretest.Bench, *BatchPurger) {
+func deletionBench(t *testing.T, reads *atomic.Int64) docstoretest.Bench {
 	t.Helper()
 	host := os.Getenv(docstoretest.HostEnv)
 	b := docstoretest.OpenAccounted(t, docstore.Accounting{
@@ -268,6 +299,12 @@ func purgeFixture(t *testing.T, c purgeCase, reads *atomic.Int64) (docstoretest.
 		Write:   func(_, _, _ string) {},
 	})
 	t.Setenv(docstoretest.HostEnv, host)
+	return b
+}
+
+func purgeFixture(t *testing.T, c purgeCase, reads *atomic.Int64) (docstoretest.Bench, *BatchPurger) {
+	t.Helper()
+	b := deletionBench(t, reads)
 	seedPurge(t, b, c.Seed)
 	r := &BatchPurger{Docs: b.Store, Shadow: openShadow(t, c), Clock: clock.Fixed{T: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)},
 		Token:  func() string { return hex.EncodeToString([]byte(rand.Text()[:16])) },
@@ -281,8 +318,21 @@ func replayPurge(t *testing.T, c purgeCase) {
 	b, r := purgeFixture(t, c, &reads)
 	timer := &measuredClock{}
 	timer.T = r.Clock.Now()
+	var waits []int64
+	timer.settle = func(d time.Duration) {
+		waits = append(waits, d.Milliseconds())
+		if strings.HasPrefix(c.Name, "mirror_late") && len(waits) == 2 {
+			owner := sha256.Sum256([]byte("uid-test-purge"))
+			execShadow(t, r.Shadow, `INSERT INTO results (namespace,key,doc) VALUES
+            ('batch_pipeline_dev','late',jsonb_build_object('owner_key',$1::text,'state','old')),
+            ('batch_pipeline_dev','preserve','{"owner_key":"other","state":"old"}')`, hex.EncodeToString(owner[:]))
+		}
+	}
 	var polls []int64
 	timer.poll = func(d time.Duration) {
+		if strings.HasPrefix(c.Name, "versions_") {
+			return
+		}
 		if d < 100*time.Millisecond {
 			d = 50 * time.Millisecond
 		}
@@ -297,11 +347,12 @@ func replayPurge(t *testing.T, c purgeCase) {
 	r.Clock = timer
 	root := audioDirectory(t, c, r)
 	h := purgeHandler(t, b, r)
+	checkNotices := localNotices(t, c, r)
 	once := false
-	r.CheckArchive = func(context.Context, string, string) error {
+	localArchive(t, c, root, r, b, func() {
 		if !once {
 			once = true
-			if c.Name == "rearm" {
+			if c.Name == "rearm" || c.Name == "sealed_rearm" {
 				ref := b.Raw.Doc(batchJobs + "/task")
 				snap, err := ref.Get(t.Context())
 				if err != nil {
@@ -319,18 +370,21 @@ func replayPurge(t *testing.T, c purgeCase) {
 				requestPurge(t, h, c, *c.Peer)
 			}
 		}
-		return nil
-	}
+	})
 	for i, step := range c.Steps {
 		if i > 0 && c.Name == "interrupt" {
 			execShadow(t, r.Shadow, "DROP TRIGGER stop ON docs")
 		}
-		if i > 0 && c.Name == "upload" {
+		if i > 0 && (c.Name == "upload" || c.Name == "sealed_upload" || c.Name == "later_upload") {
 			timer.T = timer.T.Add(4 * time.Minute)
 		}
 		timer.yields = 0
+		waits = []int64{}
+		timer.spent = i == 0 && strings.HasPrefix(c.Name, "budget_")
 		reads.Store(0)
 		requestPurge(t, h, c, step.Reply)
+		checkNotices(step.Notices)
+		comparePurge(t, "shadow waits", waits, step.Settle)
 		comparePurge(t, "polls", polls, c.Polls)
 		if timer.yields != step.Yields {
 			t.Errorf("yields Go %d Python %d", timer.yields, step.Yields)

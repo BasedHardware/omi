@@ -117,7 +117,7 @@ func (r *purgeRun) copyShadow(ctx context.Context, ns string, keys []shadowKey) 
 	var batch pgx.Batch
 	for i, k := range keys {
 		d := rows[i].Fields
-		if k.table == "gpus" {
+		if len(d) == 0 || k.table == "gpus" || ns == "batch_pipeline_prod" && (k.table == "pull_claims" || k.table == "control") {
 			d = nil
 		}
 		if ns == "batch_pipeline_prod" && len(d) > 0 {
@@ -133,13 +133,13 @@ func (k shadowKey) write(batch *pgx.Batch, ns string, d doc) {
 	switch k.table {
 	case "jobs", "results", "control":
 		table := pgx.Identifier{k.table}.Sanitize()
-		if len(d) == 0 {
+		if d == nil {
 			batch.Queue("DELETE FROM "+table+" WHERE namespace=$1 AND key=$2", ns, k.id)
 			return
 		}
 		batch.Queue("INSERT INTO "+table+" (namespace,key,doc) VALUES ($1,$2,$3) ON CONFLICT(namespace,key) DO UPDATE SET doc=excluded.doc", ns, k.id, shadowValue(d))
 	default:
-		if len(d) == 0 {
+		if d == nil {
 			batch.Queue("DELETE FROM docs WHERE namespace=$1 AND tbl=$2 AND key=$3", ns, k.table, k.id)
 			return
 		}

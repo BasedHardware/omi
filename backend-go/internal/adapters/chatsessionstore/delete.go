@@ -20,6 +20,13 @@ func (s *Store) Delete(ctx context.Context, call apix.Call, id string) (chatsess
 	if err != nil {
 		return chatsessions.Status{}, sessionMissing()
 	}
+	if cleanupErr := s.cleanSession(ctx, call, id); cleanupErr != nil {
+		return chatsessions.Status{}, storageError(cleanupErr)
+	}
+	return s.deleteSession(ctx, call, parent, ref, id)
+}
+func (s *Store) deleteSession(ctx context.Context, call apix.Call, parent, ref docstore.Ref, id string) (chatsessions.Status, error) {
+	owner := call.Tenant()
 	scan := docstore.GroupScan{
 		Collection: messages, Filters: []docstore.Filter{equal("chat_session_id", id)},
 		Fields: []string{"id"}, Limit: 500,
@@ -70,6 +77,9 @@ func deleteRows(tx *docstore.Tx, owner string, rows []docstore.ScanRow) error {
 
 // Clear removes messages and invalidates session context in fenced batches.
 func (s *Store) Clear(ctx context.Context, call apix.Call, scope chatsessions.MessageScope) (chatsessions.Deleted, error) {
+	if cleanupErr := s.cleanSessions(ctx, call, scope); cleanupErr != nil {
+		return chatsessions.Deleted{}, storageError(cleanupErr)
+	}
 	owner := call.Tenant()
 	parent, err := docstore.Doc("users", owner)
 	if err != nil {

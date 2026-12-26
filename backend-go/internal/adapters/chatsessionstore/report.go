@@ -16,7 +16,7 @@ func (s *Store) Report(ctx context.Context, call apix.Call, id string) (chatsess
 		return chatsessions.ReportResponse{}, storageError(pathErr)
 	}
 	err := s.docs.Fenced(ctx, call, owner, func(tx *docstore.Tx) error {
-		scan := docstore.GroupScan{Collection: messages, Filters: []docstore.Filter{equal("id", id)}, Fields: historyScan(chatsessions.MessageScope{}).Fields, Limit: 1}
+		scan := messageByID(id)
 		rows, err := tx.ScanChildren(parent, scan)
 		if err != nil {
 			return err

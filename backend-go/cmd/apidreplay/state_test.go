@@ -209,7 +209,7 @@ func ownerKeys(ctx context.Context, t *testing.T, rdb *redisx.Client, uid string
 	t.Helper()
 	out := map[string]any{}
 	for _, key := range scanKeys(ctx, t, rdb) {
-		if !namesOwner(key, uid) {
+		if !namesOwner(key, uid) && !chatShareKey(t, key) {
 			continue
 		}
 		kind, err := rdb.Do(ctx, "TYPE", key)

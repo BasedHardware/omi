@@ -9,6 +9,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
+var errInFlight = errors.New("object deletion in flight")
+
 const purgeKind = "explicit_memory_deletion"
 
 func checkHold(row doc) error {
@@ -37,24 +39,30 @@ func (r *purgeRun) acquire(ctx context.Context, token string) error {
 		if err := r.gateAvailable(gate, now); err != nil {
 			return err
 		}
+		// Keep the obligation pending until the accepted cascade is available.
+		if r.kind == "erasure" {
+			return errUnsupported
+		}
 		fields := doc{"schema_version": "legal_hold_deletion_gate.v1", "uid": r.owner.uid, "kind": r.gateKind(),
 			"token": token, "state": "running", "started_at": now, "finished_at": nil}
 		if r.kind != "session_audio" {
 			fields["expires_at"] = now.Add(10 * time.Second)
+		} else if r.DeleteChunks == nil {
+			fields["audio_recover_at"] = now.Add(90 * time.Second)
 		}
 		return tx.Set(r.gate, fields)
 	})
 }
 
-func (r *purgeRun) gateOwner(tx *docstore.Tx, token string) error {
+func (r *purgeRun) gateOwner(tx *docstore.Tx, token string) (doc, error) {
 	var gate doc
 	if _, err := tx.Get(r.gate, &gate); err != nil {
-		return err
+		return nil, err
 	}
 	if gate["uid"] != r.owner.uid || gate["kind"] != r.gateKind() || gate["token"] != token || gate["state"] != "running" {
-		return errSuperseded
+		return nil, errSuperseded
 	}
-	return nil
+	return gate, nil
 }
 
 func (r *purgeRun) erase(ctx context.Context, token string, fn func(*docstore.Tx) error) error {
@@ -66,7 +74,7 @@ func (r *purgeRun) erase(ctx context.Context, token string, fn func(*docstore.Tx
 		if err := checkHold(hold); err != nil {
 			return err
 		}
-		if err := r.gateOwner(tx, token); err != nil {
+		if _, err := r.gateOwner(tx, token); err != nil {
 			return err
 		}
 		return fn(tx)
@@ -75,10 +83,19 @@ func (r *purgeRun) erase(ctx context.Context, token string, fn func(*docstore.Tx
 
 // Poll with read-only snapshots so a waiter does not hold up the gate release.
 func (r *purgeRun) acquireUnit(ctx context.Context, token string) error {
-	deadline := r.Clock.Now().Add(30 * time.Second)
 	budget := 30 * time.Second
+	if r.kind == "erasure" {
+		budget = 45 * time.Second
+	}
+	deadline := r.Clock.Now().Add(budget)
 	delay := 100 * time.Millisecond
 	err := r.acquire(ctx, token)
+	if errors.Is(err, errInFlight) && r.kind == "batch_purge" {
+		if e := r.settle(ctx); e != nil {
+			return e
+		}
+		err = r.acquire(ctx, token)
+	}
 	for errors.Is(err, errBusy) {
 		budget = min(budget, deadline.Sub(r.Clock.Now()))
 		if budget <= 0 {
@@ -135,8 +152,12 @@ func (r *purgeRun) unit(ctx context.Context, fn func(context.Context, string) er
 		state = "failed"
 	}
 	releaseErr := r.fenced(ctx, func(tx *docstore.Tx) error {
-		if e := r.gateOwner(tx, token); e != nil {
+		gate, e := r.gateOwner(tx, token)
+		if e != nil {
 			return e
+		}
+		if gate["remote_inflight"] == true {
+			return errInFlight
 		}
 		return tx.Update(r.gate, doc{"state": state, "finished_at": r.Clock.Now()})
 	})
@@ -171,7 +192,7 @@ func (r *purgeRun) gateAvailable(gate doc, now time.Time) error {
 		return nil
 	case "running":
 		if gate["remote_inflight"] == true {
-			return errUnsupported
+			return errInFlight
 		}
 		if !expires.IsZero() && !expires.After(now) || now.Sub(started) >= 6*time.Hour {
 			return nil

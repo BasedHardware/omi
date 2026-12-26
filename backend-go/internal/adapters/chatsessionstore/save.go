@@ -87,6 +87,7 @@ func (s *Store) Save(ctx context.Context, call apix.Call, r chatsessions.SaveReq
 		out = chatsessions.Saved{ID: id, CreatedAt: isoformat(now), Session: session, Created: true, Revision: r.Revision}
 		return persist(tx, owner, ref, session, r, id, hash, now)
 	})
+	s.metrics.record(r, owner, now, err)
 	if err == nil && r.Sender == "human" {
 		s.noteChat(ctx, owner, now)
 	}

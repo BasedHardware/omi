@@ -67,6 +67,13 @@ that cannot read them waits. Tests: `session_lost_discard_test.go` in workerd.
 
 ## Provisional-record replacement
 
+A native publish can commit several Firestore replacements before Postgres
+acknowledges one revision. Each intermediate replacement sets
+`sync_batch_session_progress` on the recording with the session ID, revision
+and number of units committed in capture order. A retry of that revision skips
+those units. The last replacement removes the marker in the same write that
+completes the recording revision. See `TestRecordingModelNative/25`.
+
 `ReplaceRecord` is an additive mode for the native-record lane. Session and
 external-upload publication do not call it and their behavior is unchanged. It
 ports `live_projection.py:27-175` through the common assignment body

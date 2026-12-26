@@ -139,6 +139,8 @@ func planRecord(in RecordPlanInput, read recordReader) (rules.AssignmentPlan, er
 type RecordRequest struct {
 	Plan            RecordPlanInput
 	sessionRevision int64
+	sessionID       string
+	unit            int64
 	completion      *recordCompletion
 	// Obligation is the registration job document (collection, ID) reread when
 	// the target is discarded (conversations.py:6208-6212). Required whenever
@@ -179,6 +181,11 @@ func (s SessionWriter) ReplaceRecord(ctx context.Context, a queue.Admitting, req
 		fields, err := s.recordFields(owner, stored[target], write.Fields)
 		if err != nil {
 			return err
+		}
+		if req.unit > 0 && req.completion == nil {
+			fields[recordProgress] = map[string]any{"id": req.sessionID, "revision": req.sessionRevision, "units": req.unit}
+		} else if req.completion != nil && stored[target][recordProgress] != nil {
+			fields[recordProgress] = docstore.DeleteField
 		}
 		ref, err := docstore.Doc("users", owner, "conversations", target)
 		if err != nil {

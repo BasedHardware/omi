@@ -3,7 +3,7 @@
 `TestPolicies` checks all 24 routes against manifest policies and mounts the unit in the test shell. The adapter suite checks HTTP behavior against real local stores. See the route ledger in docs/ports/userstail/DESIGN.md.
  `TestSubscriptionLimits` distinguishes closed quotas from unlimited access.
 
-## Deletion state machine at b48808199972 (Python)
+## Deletion state machine at aa3c92098c6a (Python)
 
 The owner routes use recovery authentication without ordinary activity or rate limiting.
 Only status is served by account-reads. The task callbacks require Google OIDC with
@@ -18,7 +18,7 @@ is acknowledged as dropped. The purge callback stays outside command wiring.
 | Restore | Complete missing immediate steps first. Transaction requires pending_deletion, complete actions and a strictly future deadline. | Write cancelled and restore timestamps, reset grace failures, push privacy state. Billing stays cancelled. Conflict returns 409. Reconciler retries incomplete actions and dispatches due grace. |
 | Wipe delivery | Resolve unique job, check evidence when supplied, acquire Redis run lock. Completed acknowledges, stale or ineligible drops, live running or locked retries. | Claim retrying, rechecking protected job, hold, stale running and grace eligibility. Cancellation retains lock until TTL. |
 | Wipe running | Acquire account gate, read plugin preservation set, mark running. Renew lease and heartbeat, recheck gate and hold before storage pages. | Cancel billing, require committed Go queue erase when armed, delete VM, messaging, credentials, Firebase user, record auth deletion, remove caller IDs. |
-| Derived then authoritative | Purge vectors, recordings and storage prefixes, speech duration and Redis, frame pixels and canonical derivatives. Required failure stops advancement. | Purge configured owner planes, lake content, Play records, Firestore user data with plugin exceptions, conversation index, maintenance registry, then destroy lake keys. Persist completion. |
+| Derived then authoritative | Purge vectors, recordings and storage prefixes, speech duration and Redis, frame pixels and canonical derivatives. Required failure stops advancement. | Purge configured owner planes, lake content, Play records, Firestore user data including creator drafts with plugin holdbacks, conversation index, maintenance registry, then destroy lake keys. Persist completion. |
 | Wipe failure | Preserve uncertain erase gate. Park holds or eligible billing failures, otherwise mark failed. | Retry 500 until final attempt acknowledges failed_final. Reconciliation can reclaim stale work. |
 | Batch or accepted erasure | Resolve job by collection, check generation, delayed slot and active lease. Claim token for 300 s. Missing tombstone retires work and batch journal. | Finish checks generation and token. Re-arm rewinds obsolete batch progress while keeping journals. Late donor additions requeue accepted deletion. |
 | Accepted erasure | Hold and projection fence before explicit memory deletion gate | Tombstone, prompt cache, memory retraction, action items and reminders, frames, conversation and evidence, vectors, then deferred cleanup including donor audio. Retry whole cascade. |

@@ -1,4 +1,4 @@
-"""Record Python's answers for GET /v2/desktop/messages/reconcile (SCA-9288).
+"""Record Python's answers for desktop history and reconciliation (SCA-9288).
 
 Seeds each case's messages into a Firestore emulator, serves the request through
 routers/chat_sessions.py with only the auth dependency replaced, and counts the reads Python
@@ -105,6 +105,14 @@ def ref(rid, kind='conversation_summary', **over):
 CHART = {'chart_type': 'bar', 'title': 'Steps', 'datasets': [{'label': 'Mon', 'data_points': [{'label': 'a', 'value': 3}]}]}
 KEY = f'chat_files/{BUCKET}'
 CASES = [
+    {'name': 'reported prefix fits the remaining scan budget', 'path': '/v2/desktop/messages?limit=3',
+     'repeat': 1001, 'prefix': msg('reported', 1, reported=True), 'messages': [msg('a', 2), msg('b', 3), msg('c', 4)]},
+    {'name': 'reported prefix exhausts the scan budget', 'path': '/v2/desktop/messages?limit=1',
+     'repeat': 1001, 'prefix': msg('reported', 1, reported=True), 'messages': [msg('a', 2)]},
+    {'name': 'automatic rows do not consume the scan budget', 'path': '/v2/desktop/messages?limit=1',
+     'repeat': 1101, 'prefix': msg('automatic', 1, type='day_summary'), 'messages': [msg('a', 2)]},
+    {'name': 'offset beyond one thousand visible rows', 'path': '/v2/desktop/messages?offset=1101&limit=1',
+     'repeat': 1101, 'prefix': msg('visible', 1), 'messages': [msg('a', 2)]},
     {'name': 'file thumbnail signed on a cache miss', 'messages': [msg('m1', 10, files_id=['f1'], files=[file('f1')])]},
     {'name': 'file thumbnail reused with 48 h left', 'cache': {f'{KEY}/{OWNER}/f1.png': ['cached-url', 172800]},
      'messages': [msg('m1', 10, files=[file('f1')])]},
@@ -179,15 +187,19 @@ def to_firestore(value):
     return value
 
 
-def seed(db, messages):
+def seed(db, case):
     host, project = os.environ['FIRESTORE_EMULATOR_HOST'], os.environ['GOOGLE_CLOUD_PROJECT']
     wipe = urllib.request.Request(f'http://{host}/emulator/v1/projects/{project}/databases/(default)/documents',
                                   method='DELETE')
     urllib.request.urlopen(wipe).read()
-    batch = db.batch()
-    for row in messages:
-        batch.set(db.collection('users').document(OWNER).collection('messages').document(row['id']), to_firestore(row))
-    batch.commit()
+    rows = [dict(case['prefix'], id=f'prefix-{i}') for i in range(case.get('repeat', 0))]
+    rows.extend(case['messages'])
+    collection = db.collection('users').document(OWNER).collection('messages')
+    for offset in range(0, len(rows), 500):
+        batch = db.batch()
+        for row in rows[offset : offset + 500]:
+            batch.set(collection.document(row['id']), to_firestore(row))
+        batch.commit()
 
 
 def main():
@@ -202,16 +214,16 @@ def main():
     count_reads()
     out = []
     for case in CASES:
-        seed(db, case['messages'])
+        seed(db, case)
         CACHE.clear()
         CACHE.update({k: tuple(v) for k, v in case.get('cache', {}).items()})
         WRITES.clear()
         READS[0] = 0
-        reply = http.get('/v2/desktop/messages/reconcile')
+        reply = http.get(case.get('path', '/v2/desktop/messages/reconcile'))
         out.append({**case, 'status': reply.status_code, 'body': reply.json(), 'cache_writes': list(WRITES),
                     'python_reads': READS[0]})
         print(f"{case['name']}: {reply.status_code} reads={READS[0]} messages="
-              f"{len(reply.json().get('messages', [])) if reply.status_code == 200 else '-'}", file=sys.stderr)
+              f"{len(reply.json() if 'path' in case else reply.json().get('messages', [])) if reply.status_code == 200 else '-'}", file=sys.stderr)
     lines = ',\n'.join(json.dumps(c, ensure_ascii=False, sort_keys=True, separators=(',', ':')) for c in out)
     head = json.dumps({'now': NOW.isoformat().replace('+00:00', 'Z'), 'owner': OWNER, 'bucket': BUCKET})[:-1]
     OUT.parent.mkdir(parents=True, exist_ok=True)

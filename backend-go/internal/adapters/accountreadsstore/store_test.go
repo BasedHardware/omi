@@ -213,20 +213,24 @@ func TestDeletionStatusHTTPParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases []struct {
-		Name   string                    `json:"name"`
-		Seed   map[string]map[string]any `json:"seed"`
-		Status int                       `json:"status"`
-		Body   any                       `json:"body"`
-		Media  string                    `json:"media"`
+		Timestamp bool                      `json:"timestamp"`
+		Name      string                    `json:"name"`
+		Seed      map[string]map[string]any `json:"seed"`
+		Status    int                       `json:"status"`
+		Body      any                       `json:"body"`
+		Media     string                    `json:"media"`
 	}
-	if err = json.Unmarshal(raw, &cases); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err = dec.Decode(&cases); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
 			f := setup(t)
 			for key, d := range c.Seed {
-				if raw, ok := d["wipe_due_at"].(string); ok && c.Name != "iso" {
+				typed(t, d)
+				if raw, ok := d["wipe_due_at"].(string); ok && c.Timestamp {
 					due, e := time.Parse(time.RFC3339Nano, raw)
 					if e != nil {
 						t.Fatal(e)
@@ -242,11 +246,13 @@ func TestDeletionStatusHTTPParity(t *testing.T) {
 			w := httptest.NewRecorder()
 			f.handler.ServeHTTP(w, req)
 			var got any
-			if e := json.Unmarshal(w.Body.Bytes(), &got); e != nil {
+			reply := json.NewDecoder(w.Body)
+			reply.UseNumber()
+			if e := reply.Decode(&got); e != nil {
 				t.Fatal(e)
 			}
 			if w.Code != c.Status || !same(t, got, c.Body) || w.Header().Get("Content-Type") != c.Media {
-				t.Fatalf("Go %d %s, Python %d %s", w.Code, w.Body, c.Status, mustJSON(t, c.Body))
+				t.Fatalf("Go %d %s, Python %d %s", w.Code, mustJSON(t, got), c.Status, mustJSON(t, c.Body))
 			}
 		})
 	}

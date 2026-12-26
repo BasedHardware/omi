@@ -15,7 +15,8 @@
   "media": "application/json",
   "name": "empty",
   "seed": {},
-  "status": 200
+  "status": 200,
+  "timestamp": false
  },
  {
   "body": {
@@ -38,7 +39,8 @@
     "wipe_status": "pending_deletion"
    }
   },
-  "status": 200
+  "status": 200,
+  "timestamp": true
  },
  {
   "body": {
@@ -61,7 +63,381 @@
     "wipe_status": "pending_deletion"
    }
   },
-  "status": 200
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2024-01-01T00:00:00Z"
+  },
+  "media": "application/json",
+  "name": "epoch",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": 1704067200,
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2024-01-01T00:00:00.123000Z"
+  },
+  "media": "application/json",
+  "name": "epoch-ms",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": 1704067200123,
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2024-01-01T00:00:00.125000Z"
+  },
+  "media": "application/json",
+  "name": "epoch-string",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "1704067200.125",
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2024-05-02T00:00:00"
+  },
+  "media": "application/json",
+  "name": "iso-date",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2024-05-02",
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2024-05-02T01:02:03.123450"
+  },
+  "media": "application/json",
+  "name": "iso-naive",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2024-05-02T01:02:03.12345",
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2024-05-02T01:02:03Z"
+  },
+  "media": "application/json",
+  "name": "iso-utc",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2024-05-02T01:02:03Z",
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2024-05-02T01:02:03"
+  },
+  "media": "application/json",
+  "name": "iso-space",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2024-05-02 01:02:03",
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": true,
+   "status": "pending_deletion",
+   "wipe_at": "2024-05-02T01:02:00"
+  },
+  "media": "application/json",
+  "name": "iso-minute",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2024-05-02T01:02",
+    "wipe_status": "pending_deletion"
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "pending",
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "legacy state",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2026-12-29T04:00:00.123456Z",
+    "wipe_status": "pending"
+   }
+  },
+  "status": 200,
+  "timestamp": true
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "",
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "empty state",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2026-12-29T04:00:00.123456Z",
+    "wipe_status": ""
+   }
+  },
+  "status": 200,
+  "timestamp": true
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": null,
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "feedback only",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "reason": "note"
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": "billing_failed",
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "failed billing",
+  "seed": {
+   "account_deletions/uid-test-purge": {
+    "wipe_due_at": "2026-12-29T04:00:00.123456Z",
+    "wipe_status": "billing_failed"
+   }
+  },
+  "status": 200,
+  "timestamp": true
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 1120,
+    "held_audio_seconds": 0,
+    "held_recordings": 12
+   },
+   "pending_deletion": false,
+   "status": null,
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "inputs",
+  "seed": {
+   "users/uid-test-purge/processing_backlog/current": {
+    "count": false,
+    "seconds": "1.12e3"
+   },
+   "users/uid-test-purge/stt_cap_hold_summary/current": {
+    "count": " 12 ",
+    "seconds": "-10.5"
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 0,
+    "backlog_seconds": 0,
+    "held_audio_seconds": 0,
+    "held_recordings": 0
+   },
+   "pending_deletion": false,
+   "status": null,
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "nonnumeric",
+  "seed": {
+   "users/uid-test-purge/processing_backlog/current": {
+    "count": "Infinity",
+    "seconds": "NaN"
+   },
+   "users/uid-test-purge/stt_cap_hold_summary/current": {
+    "count": [],
+    "seconds": {
+     "s": 1
+    }
+   }
+  },
+  "status": 200,
+  "timestamp": false
+ },
+ {
+  "body": {
+   "grace_period_days": 14,
+   "loss_summary": {
+    "backlog_conversations": 9,
+    "backlog_seconds": 1234,
+    "held_audio_seconds": 1234,
+    "held_recordings": 100000000000000000000
+   },
+   "pending_deletion": false,
+   "status": null,
+   "wipe_at": null
+  },
+  "media": "application/json",
+  "name": "large count",
+  "seed": {
+   "users/uid-test-purge/processing_backlog/current": {
+    "count": "9.99",
+    "seconds": 1234.99
+   },
+   "users/uid-test-purge/stt_cap_hold_summary/current": {
+    "count": "1e20",
+    "seconds": "1_234"
+   }
+  },
+  "status": 200,
+  "timestamp": false
  },
  {
   "body": {
@@ -84,7 +460,8 @@
     "wipe_status": "pending_deletion"
    }
   },
-  "status": 200
+  "status": 200,
+  "timestamp": false
  },
  {
   "body": {
@@ -107,7 +484,8 @@
     "wipe_status": "cancelled"
    }
   },
-  "status": 200
+  "status": 200,
+  "timestamp": true
  },
  {
   "body": {
@@ -138,7 +516,8 @@
     "seconds": 12.5
    }
   },
-  "status": 200
+  "status": 200,
+  "timestamp": true
  },
  {
   "body": {
@@ -160,7 +539,8 @@
     "wipe_status": "completed"
    }
   },
-  "status": 200
+  "status": 200,
+  "timestamp": false
  },
  {
   "body": {
@@ -182,7 +562,8 @@
     "wipe_status": "running"
    }
   },
-  "status": 200
+  "status": 200,
+  "timestamp": false
  },
  {
   "body": {
@@ -205,7 +586,8 @@
     "wipe_status": "pending_deletion"
    }
   },
-  "status": 200
+  "status": 200,
+  "timestamp": false
  },
  {
   "body": {
@@ -232,7 +614,8 @@
     "seconds": -1
    }
   },
-  "status": 200
+  "status": 200,
+  "timestamp": false
  },
  {
   "body": {
@@ -241,6 +624,7 @@
   "media": "application/json",
   "name": "missing auth",
   "seed": {},
-  "status": 401
+  "status": 401,
+  "timestamp": false
  }
 ]

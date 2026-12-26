@@ -8,11 +8,14 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/api/identitytoolkit/v1"
+
 	"github.com/BasedHardware/omi/backend-go/internal/api/chatsessions"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/httpx"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 )
 
@@ -24,14 +27,22 @@ const (
 
 // Store owns the Firestore projection and deletion fence for these routes.
 type Store struct {
-	activityMu  sync.Mutex
-	activityDay string
-	seen        map[string]bool
-	order       []string
-	docs        *docstore.Store
-	clock       clock.Clock
-	id          func() string
-	codec       *crypt.Codec
+	metrics            *chatMetrics
+	smith              *httpx.Client
+	smithKey           string
+	channels           *channelPolicy
+	shareBase, project string
+	files              *httpx.Client
+	fileKey            string
+	directory          *identitytoolkit.Service
+	activityMu         sync.Mutex
+	activityDay        string
+	seen               map[string]bool
+	order              []string
+	docs               *docstore.Store
+	clock              clock.Clock
+	id                 func() string
+	codec              *crypt.Codec
 	// thumbs signs chat file thumbnails at read time; the zero value can sign nothing.
 	thumbs  *Thumbnails
 	results *redisx.Client

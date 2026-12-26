@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+
 	"slices"
 	"time"
 
@@ -29,7 +30,7 @@ func (r *purgeRun) bindings(ctx context.Context, ns string) error {
 				}
 				done := page[:count]
 				page = page[count:]
-				return r.clear(body, ns, done)
+				return r.clear(body, ns, done, r.journals())
 			})
 			if err != nil {
 				return err
@@ -55,15 +56,26 @@ func (r *purgeRun) binding(ctx context.Context, ns, token, id string) error {
 	if err != nil {
 		return err
 	}
-	return r.erase(ctx, token, func(tx *docstore.Tx) error {
-		var job, result, owner doc
-		for ref, dst := range map[docstore.Ref]*doc{jobRef: &job, resultRef: &result, ownerRef: &owner} {
-			if _, e := tx.Get(ref, dst); e != nil {
-				return e
-			}
+	rows, err := r.lookup(ctx, []docstore.Ref{jobRef, resultRef})
+	if err != nil {
+		return err
+	}
+	job, result := rows[0].Fields, rows[1].Fields
+	if job != nil && job["owner_key"] != r.key || result != nil && result["owner_key"] != r.key {
+		return errUnsupported
+	}
+	if rows[0].Exists || result["projection_state"] != "erased" {
+		if err = r.eraseReferences(ctx, token, job, result); err != nil {
+			return err
 		}
-		if remote(job) || remote(result) || job != nil && job["owner_key"] != r.key || result != nil && result["owner_key"] != r.key {
-			return errUnsupported
+	}
+	return r.erase(ctx, token, func(tx *docstore.Tx) error {
+		var owner doc
+		if _, e := tx.Get(ownerRef, &owner); e != nil {
+			return e
+		}
+		if e := bindingVersions(tx, []docstore.Ref{jobRef, resultRef}, rows); e != nil {
+			return e
 		}
 		return r.unlink(tx, ns, id, jobRef, resultRef, ownerRef, job, result, owner)
 	})
@@ -71,7 +83,7 @@ func (r *purgeRun) binding(ctx context.Context, ns, token, id string) error {
 
 func (r *purgeRun) unlink(tx *docstore.Tx, ns, id string, jobRef, resultRef, ownerRef docstore.Ref, job, result, owner doc) error {
 	if job != nil {
-		if e := r.detach(tx, ns, job); e != nil {
+		if e := r.detach(tx, ns, id, job); e != nil {
 			return e
 		}
 		if e := tx.Delete(jobRef); e != nil {
@@ -111,34 +123,6 @@ func (r *purgeRun) retain(tx *docstore.Tx, id string, resultRef, ownerRef docsto
 	return tx.Set(resultRef, erased)
 }
 
-// Only detached terminal jobs are supported. Active queue edits need the scheduler's transaction.
-func (r *purgeRun) detach(tx *docstore.Tx, ns string, job doc) error {
-	if job["state"] != "result_ready" {
-		return errUnsupported
-	}
-	controlRef, err := docstore.Doc(ns+"_control", r.shard())
-	if err != nil {
-		return err
-	}
-	queueRef, err := docstore.Doc(ns+"_queues", fmt.Sprintf("%v_%s", job["priority"], r.key))
-	if err != nil {
-		return err
-	}
-	var queue, control doc
-	if _, err = tx.Get(controlRef, &control); err != nil {
-		return err
-	}
-	if _, err = tx.Get(queueRef, &queue); err != nil {
-		return err
-	}
-	if queue != nil {
-		return errUnsupported
-	}
-	if len(control) == 0 {
-		control = doc{"rings": doc{}}
-	}
-	return tx.Set(controlRef, control)
-}
 func (r *purgeRun) eraseChunk(body context.Context, ns, token string, page []string) (int, error) {
 	start := r.Clock.Now()
 	count := 0
@@ -152,4 +136,18 @@ func (r *purgeRun) eraseChunk(body context.Context, ns, token string, page []str
 		count++
 	}
 	return count, nil
+}
+
+func bindingVersions(tx *docstore.Tx, refs []docstore.Ref, rows []docstore.Snapshot) error {
+	for i, ref := range refs {
+		var current doc
+		version, e := tx.GetVersion(ref, &current)
+		if e != nil {
+			return e
+		}
+		if !version.Equal(rows[i].UpdateTime) {
+			return errUnsupported
+		}
+	}
+	return nil
 }

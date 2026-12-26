@@ -120,10 +120,18 @@ func (s *Store) List(ctx context.Context, call apix.Call, req chatsessions.Sessi
 	if req.Starred != nil {
 		scan.Filters = append(scan.Filters, equal("starred", *req.Starred))
 	}
+	owner := call.Tenant()
 	var result []chatsessions.Session
 	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var readErr error
-		result, readErr = listSessions(tx, scan, req, now)
+		var extra []docstore.ScanRow
+		if req.AppID == nil && s.channels.enabled(tx, owner) {
+			extra, readErr = visibleChannels(tx, scan.Fields)
+			if readErr != nil {
+				return readErr
+			}
+		}
+		result, readErr = mergeChannels(tx, scan, req, now, extra)
 		return readErr
 	})
 	return result, storageError(err)
@@ -173,9 +181,13 @@ func sessionResponse(id string, fields map[string]any, now time.Time, err error)
 		}
 		parsed, ok := pyDatetime(fields[name])
 		if !ok {
-			return chatsessions.Session{}, &apix.Error{Status: 500, Reason: chatsessions.StoreFailed, Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+			return chatsessions.Session{}, invalidSession()
 		}
 		fields[name] = parsed.t
 	}
 	return projectSession(id, fields, now), nil
+}
+
+func invalidSession() error {
+	return &apix.Error{Status: 500, Reason: chatsessions.StoreFailed, Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 }

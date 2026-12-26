@@ -60,6 +60,9 @@ func TestReconcileReplay(t *testing.T) {
 		Bucket string `json:"bucket"`
 		Cases  []struct {
 			Name     string            `json:"name"`
+			Path     string            `json:"path"`
+			Repeat   int               `json:"repeat"`
+			Prefix   map[string]any    `json:"prefix"`
 			Messages []map[string]any  `json:"messages"`
 			Cache    map[string][2]any `json:"cache"`
 			Status   int               `json:"status"`
@@ -77,6 +80,9 @@ func TestReconcileReplay(t *testing.T) {
 	for _, c := range file.Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			b, docs, reads := countedStore(t)
+			if c.Repeat > 0 {
+				seedHistoryPrefix(t, b, codec, file.Owner, c.Prefix, c.Repeat)
+			}
 			for _, m := range c.Messages {
 				row, rowOK := replayValue(t, codec, file.Owner, m).(map[string]any)
 				id, idOK := m["id"].(string)
@@ -96,7 +102,11 @@ func TestReconcileReplay(t *testing.T) {
 			})
 			kit := apitest.Open(t, chatsessions.Unit(store, store), apitest.Deps{Gate: emulatorGate{b.Store}, Limiter: apitest.Unlimited{}})
 			*reads = 0
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v2/desktop/messages/reconcile", nil)
+			path := c.Path
+			if path == "" {
+				path = "/v2/desktop/messages/reconcile"
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 			req.Header.Set("Authorization", "Bearer "+apitest.TestAdminKey+file.Owner)
 			out := httptest.NewRecorder()
 			kit.Handler().ServeHTTP(out, req)
@@ -207,4 +217,24 @@ func sameWire(got, want []byte) bool {
 	ca, errA := json.Marshal(a)
 	cb, errB := json.Marshal(b)
 	return errA == nil && errB == nil && bytes.Equal(ca, cb)
+}
+
+func seedHistoryPrefix(t *testing.T, b docstoretest.Bench, codec crypt.Codec, owner string, prefix map[string]any, count int) {
+	t.Helper()
+	if count > maxScanRows {
+		t.Fatal("prefix exceeds the scan cap")
+	}
+	batch := b.Raw.BulkWriter(t.Context())
+	defer batch.End()
+	for i := range count {
+		row, ok := replayValue(t, codec, owner, prefix).(map[string]any)
+		if !ok {
+			t.Fatal("invalid prefix")
+		}
+		id := fmt.Sprintf("prefix-%d", i)
+		row["id"] = id
+		if _, err := batch.Set(b.Raw.Doc("users/"+owner+"/messages/"+id), row); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

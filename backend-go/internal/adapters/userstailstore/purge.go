@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	gcs "google.golang.org/api/storage/v1"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
@@ -17,15 +18,16 @@ import (
 
 const batchJobs = "conversation_batch_purge_jobs"
 
-// BatchPurger is for isolated replay of individual batch tasks only. No command wires it.
+// BatchPurger is for isolated replay of batch tasks only. No command wires it.
 type BatchPurger struct {
-	Docs         *docstore.Store
-	Shadow       *pgxpool.Pool
-	Clock        clock.Clock
-	Token        func() string
-	DeleteChunks func(context.Context, string) error
-	CheckArchive func(context.Context, string, string) error
-	Notify       func(context.Context, string, string) error
+	Docs              *docstore.Store
+	Shadow            *pgxpool.Pool
+	Clock             clock.Clock
+	Token             func() string
+	DeleteChunks      func(context.Context, string) error
+	Objects           *gcs.ObjectsService
+	Archives, Buckets []string
+	Notify            func(context.Context, string, string) error
 }
 
 type purgeOwner struct {
@@ -38,13 +40,16 @@ func (o purgeOwner) Err() error     { return o.check() }
 
 type purgeRun struct {
 	*BatchPurger
-	delayed                   bool
+	delayed, checkpointed     bool
 	owner                     purgeOwner
 	id, cid, key, token, kind string
 	ref, hold, gate, tomb     docstore.Ref
-	position                  doc
+	position, scan            doc
+	members                   map[string]string
+	delivery                  []string
 	generation                int64
 	started                   time.Time
+	audioRetries              time.Duration
 }
 
 var (
@@ -86,16 +91,18 @@ func (b *BatchPurger) Purge(ctx context.Context, c apix.Call, id string, generat
 		return "", err
 	}
 	r.delayed = row["post_window"] == true
-	if r.kind == "batch_purge" && !field[time.Time](row, "lease_until").After(r.started) {
-		if err = r.single(ctx); err != nil {
-			return "", err
-		}
+	r.members = map[string]string{r.cid: r.id}
+	if kind == "batch_purge" {
+		err = r.claimBatch(ctx, row)
+	} else {
+		err = r.claim(ctx)
 	}
-	if err = r.claim(ctx); errors.Is(err, errSuperseded) {
+	switch {
+	case errors.Is(err, errSuperseded):
 		return "superseded", nil
-	} else if errors.Is(err, errLeased) {
+	case errors.Is(err, errLeased):
 		return "in_progress", nil
-	} else if err != nil {
+	case err != nil:
 		return "", err
 	}
 	outcome, runErr := r.execute(ctx)
@@ -156,7 +163,7 @@ func (r *purgeRun) claim(ctx context.Context) error {
 		if delayedSlot(r.owner.uid, row).After(now) {
 			return errSuperseded
 		}
-		if (row["post_window"] == true) != r.delayed || row["scan_epoch"] != nil || populated(row["owner_batch"]) || row["owner_scan"] != nil {
+		if (row["post_window"] == true) != r.delayed || !r.delayed && populated(row["owner_batch"]) || row["owner_scan"] != nil {
 			return errUnsupported
 		}
 		if field[time.Time](row, "lease_until").After(now) {
@@ -202,6 +209,9 @@ func (r *purgeRun) owned(tx *docstore.Tx) (doc, error) {
 }
 
 func (r *purgeRun) renew(tx *docstore.Tx, position doc) error {
+	if r.scan != nil {
+		return r.renewScan(tx, position)
+	}
 	row, err := r.owned(tx)
 	if err != nil {
 		return err
@@ -239,6 +249,9 @@ func (r *purgeRun) execute(ctx context.Context) (string, error) {
 }
 
 func (r *purgeRun) finish(ctx context.Context, outcome string) error {
+	if r.scan != nil {
+		return r.finishScan(ctx, outcome)
+	}
 	now := r.Clock.Now()
 	rearmed := false
 	err := r.fenced(ctx, func(tx *docstore.Tx) error {
@@ -259,7 +272,7 @@ func (r *purgeRun) finish(ctx context.Context, outcome string) error {
 				changes["owner_batch"] = docstore.DeleteField
 			}
 		case outcome == "purged" || outcome == "no_tombstone":
-			return tx.Delete(r.ref)
+			return r.finishDelayed(tx, field[doc](row, "owner_batch"), outcome == "no_tombstone", now)
 		case outcome == "held":
 			changes["due_at"] = now.Add(time.Hour)
 		case outcome == "failed":
@@ -289,11 +302,11 @@ func (r *purgeRun) lookup(ctx context.Context, refs []docstore.Ref) ([]docstore.
 	err := r.Docs.FencedRead(ctx, r.owner, r.owner.uid, func(tx *docstore.Tx) error {
 		for i, ref := range refs {
 			var d doc
-			found, e := tx.Get(ref, &d)
+			version, e := tx.GetVersion(ref, &d)
 			if e != nil {
 				return e
 			}
-			out[i] = docstore.Snapshot{Exists: found, Fields: d}
+			out[i] = docstore.Snapshot{Exists: !version.IsZero(), Fields: d, UpdateTime: version}
 		}
 		return nil
 	})
@@ -305,7 +318,7 @@ func (r *purgeRun) lookup(ctx context.Context, refs []docstore.Ref) ([]docstore.
 func (b *BatchPurger) dispatch(ctx context.Context, collection, id string) (doc, error) {
 	target := collection + "/" + id
 	_, size := utf8.DecodeLastRuneInString(id)
-	scan := docstore.GroupScan{Collection: collection, Fields: []string{"uid", "generation", "conversation_id", "conversation_ids", "armed_at", "post_window", "lease_until"}, Limit: 1}
+	scan := docstore.GroupScan{Collection: collection, Fields: []string{"uid", "generation", "conversation_id", "conversation_ids", "armed_at", "post_window", "lease_until", "scan_leader", "scan_epoch", "owner_scan", "progress"}, Limit: 1}
 	if len(id) > size {
 		scan.AfterPath = target[:len(target)-size]
 	}

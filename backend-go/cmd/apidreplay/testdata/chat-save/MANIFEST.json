@@ -2,115 +2,115 @@
   "cases": [
     {
       "id": "chat-save-absent",
-      "sha256": "64f98ecbcf133ddfde91fb9ba622a17470fbd27a17ace5f1c8a75a6163f11e34"
+      "sha256": "b7f5dd1454edeb9015d5be3160eddfa5f9b33bffa43bcfc8f1d772fa5f4ddb48"
     },
     {
       "id": "chat-save-auto",
-      "sha256": "26f5640b63c4d595b545a999b59a6893bfbb66d50a84f18f6c2822a315f6dfd5"
+      "sha256": "a273a8e1837552f106a4dc9b548fe08e512ad791551e20fafbd2fd4f30e03515"
     },
     {
       "id": "chat-save-bad-blocks",
-      "sha256": "b03daf3738416594e54b433552d274c55206b9c41e889afdeb5e0ae718c9e515"
+      "sha256": "4bd21124a42268e157d33168281b8bf9c84429cf8ca8488f2be3563781e68025"
     },
     {
       "id": "chat-save-bad-number",
-      "sha256": "abac8ce81fc4fbe98afec095a54010a81651fa1be39d67d8a721cfffced1d6c1"
+      "sha256": "8e8456d8cac0ccc9fb6c7464b87628425f188ee76601574780dc477339a33e52"
     },
     {
       "id": "chat-save-bad-type",
-      "sha256": "e9e8d4e84cf4862264ada5096c9623d67b20ee092a39ffdaebfa51dadb5d0803"
+      "sha256": "7e8d9b22b1d0092f746ef1dc5266842aefa4b6cb653f68d21d33e7313be9dcdf"
     },
     {
       "id": "chat-save-blocked",
-      "sha256": "3c0c953daf002ed6b0442ad80e17ea51c38fd2b5c2e4d7815f4d3ae28aca494e"
+      "sha256": "c9d1ef77e4a9550e548cd2d80d2245a16513f9f36bddcf72c9fe8feb15ccced0"
     },
     {
       "id": "chat-save-conflict",
-      "sha256": "4603e5110aaa925e6d615681f8026db7313c9ab05af73ec55ee2f5d419ff1d8f"
+      "sha256": "ef43b56f3bd2caacb65a381ca162e9922a33292cdb200d428835a897ff0f06ae"
     },
     {
       "id": "chat-save-create",
-      "sha256": "d6a8c6ad623926ac2b596e3dfb599341dbf33a747b25aa217928a0b017310b92"
+      "sha256": "2ef34ce707c4e0d53ba8f57376b6b436709bfa68d3fec9464f62ca19600449ea"
     },
     {
       "id": "chat-save-empty",
-      "sha256": "5637f70eb0e7618c743e12e37e64a4232af2cd8ae15a150902bef8f1b8f8495d"
+      "sha256": "5f2e09f08304556275db563bc2df4c6c648943b795440c249dda518a81c7a4a3"
     },
     {
       "id": "chat-save-equal",
-      "sha256": "ff9220e17006a51383096ebe6ac570a23e7b81fcae28acc7d54d864318a2f3f4"
+      "sha256": "c2d1cbb388122d20b2396d122edfdffed9003a065090ca101dd5b922a8018dec"
     },
     {
       "id": "chat-save-fraction",
-      "sha256": "30e0ba9f7be7c12c2c0139e198f960a38be0174c7467ee5be22e699425a02813"
+      "sha256": "59d46dffc4f9d0eb0fa9e1952ce736a54e0818b498a4a9ebadda5c2d044a8a2c"
     },
     {
       "id": "chat-save-generated",
-      "sha256": "bfcc0a8e3e2a0da976cc93198e82bb752573def2b5ba342026ca170ae971bf0c"
+      "sha256": "369e8f3077be0f4efc102178e90442382a7c074160ce05ea8e4fc0773b756478"
     },
     {
       "id": "chat-save-human",
-      "sha256": "79fbfbd3c6d22352e9cb31cd117bdcd0bb6930a0a6b53244871b275b2fa70593"
+      "sha256": "3564eacd94125135c150371868be676bac732a8390c1a04e47f64da1036cecd6"
     },
     {
       "id": "chat-save-identity",
-      "sha256": "678c3567e04dd639ccbe24ec05771cc270009b315b12ea701392522052474e70"
+      "sha256": "e7cd3af941d31f6fac870f4814d0e912b43c10247f64990ecf6da6a47775246c"
     },
     {
       "id": "chat-save-invalid",
-      "sha256": "790ae529980ad5597f8f96dcde954d44d4c6b77878751ef962bb57c3f8bdd95e"
+      "sha256": "406b2c3227355a063beff9b85f054e9989d145db1c467dad642d72c178d3ad28"
     },
     {
       "id": "chat-save-mixed",
-      "sha256": "1e7afa64ccf7260ef91441ef18b7f9309338fdaf5b1b2eadbe57e31add494c22"
+      "sha256": "cd2df099cf40dba74c136edefa60d80a209eee74ff59a7c19ccfd3a952698c1e"
     },
     {
       "id": "chat-save-newer",
-      "sha256": "a062819900e8769d9004f772cb11fe01cca6a975f807161c4eee09d17ef1809d"
+      "sha256": "d6d2b9e4b933d89db6c75d16496c5f4c295d1a8c33351227c90dae95e6f70c48"
     },
     {
       "id": "chat-save-no-client-id",
-      "sha256": "fb6f35e88131583815fd7139ce507070d20ac2db2f11c9502164c715b9ae6297"
+      "sha256": "0936715e30c224a878f03be63cfd345b7e96b0d79c73c9bed0f67e26908e7b26"
     },
     {
       "id": "chat-save-older",
-      "sha256": "87fb3b5de832d6dd8e7adae3e081af128aa7a544e2e44d73d033a8484f251f31"
+      "sha256": "f55b7549368513076fa9f49168ae9d729604d805afaeb0a565c825179c09fc12"
     },
     {
       "id": "chat-save-omit-session",
-      "sha256": "54c5f1efbbf189a8a74988b39ad30f0efb637367d0ad2934e4646db991306b7a"
+      "sha256": "2b06a7f03364e0b6902afa6be51803c56b6a3e7ac5f700403719e7d6c9513f58"
     },
     {
       "id": "chat-save-other",
-      "sha256": "84d00f9ddd8a0429f0da25269a7866fd6c3d17df80156d541f6304427df75991"
+      "sha256": "13603d42b5ef1be8b7c7e8e54c03620dc274387a8cffcf7f66cc96eb15e6073d"
     },
     {
       "id": "chat-save-replay-mismatch",
-      "sha256": "e0a11bca9e3e91f7297f94645ba29b02187d5f595be2ddecd1ae43cb1cecfdfc"
+      "sha256": "e8d847607127a716df09e3773dd0256e0683da6ca2fddc2f3a9bad51dac78c4e"
     },
     {
       "id": "chat-save-replay",
-      "sha256": "33ddd9a7a0897de65ce2af53af345b93d21cc1eb7a9bb8d1a4e9c5e7b667d27a"
+      "sha256": "69a9798cb78ed5dac9d0b15e3f07404d4f5dbcb0535bf7d74e2be5381ea39009"
     },
     {
       "id": "chat-save-retry",
-      "sha256": "7085045d62fcc43a29dbffdd7e5f35015ef3e893897a10decaf02d93752ec815"
+      "sha256": "a715e9db3bf3616da84b24ea21d74f533a2bdca873a9f0a68b8fd38b4e2b3061"
     },
     {
       "id": "chat-save-rich",
-      "sha256": "51e30db0a3697e97f68ecb339db6841659148acbfc7f3d004bc87e5a62b19a6d"
+      "sha256": "b0f8e665aa2c6c19bfb431dea89b05a4a4fcf23e4207e6a5d0399f76dac4891e"
     },
     {
       "id": "chat-save-too-big",
-      "sha256": "1e9ad59fae7171d815cc2237bf7185ef2b35d3b24a90ffe0dd4ec17ddaf5f3bc"
+      "sha256": "d34f9f578a7339fc11d8c8a9f5b720b34fc3c35e6ea2db1e156f9be16965c9bc"
     },
     {
       "id": "chat-save-unauth",
-      "sha256": "5a81cb51cbffbf284b66c80bd7f6ab3faf15bee235777c56256c3b8c1997aab8"
+      "sha256": "f7ebe0f6a5558931b5049323adb70225916ed4915550b26be7b02da07cca4429"
     },
     {
       "id": "chat-save-wrong-session",
-      "sha256": "5f571e286b716543c8ee3de4325dbd3b051b40f73ff87f1357e5e922a28753ce"
+      "sha256": "ebcd3e8d110d2b27f93a06e39c6df692c79028bfd4264da58cea947224cc5e94"
     }
   ],
   "python": {
@@ -124,7 +124,9 @@
     "backend/models/chat_session.py": "10f914090634621b3d945019b12ea48746e08748d5db46ece6132ad600e8b84a",
     "backend/routers/chat_sessions.py": "d9710fc35dea2cc7edf90b96a3b3c1836bdf99163b67d579a1d02fa787809106",
     "backend/utils/feature_activity.py": "a0b9f4a98032a0f761e9295c5d3b0797543308fb357371723f4e1e26d4401a0d",
-    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0"
+    "backend/utils/journey_metrics_contract.py": "8f81cd62ff30b59d031f2518b4422165816eb6719da5e69565dd14dd849140c6",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/product_metrics.py": "84cfa90a8eadc513ef7a681414853f5a3fac6999670756057ba8d38d1e78068d"
   },
   "schema": "parity-manifest/v1",
   "unit": "chat-save"

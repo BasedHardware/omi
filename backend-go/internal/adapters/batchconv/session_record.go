@@ -86,7 +86,7 @@ func (w RecordWriter) Flush(ctx context.Context, a queue.Admitting, row session.
 			return err
 		}
 		finish.silent = finish.silent && request.Plan.Span.TerminalEmptyOutcome != ""
-		request.sessionRevision = row.Revision
+		request.sessionID, request.sessionRevision, request.unit = row.ID, row.Revision, int64(i+1)
 		if i == len(chunks)-1 {
 			finish.wholeSpeech = request.Plan.Span.WholeNativeRecord
 			request.completion = &finish

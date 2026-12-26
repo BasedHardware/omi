@@ -1,0 +1,105 @@
+{
+  "cases": [
+    {
+      "id": "chat-thumbs-desktop-empty",
+      "sha256": "42e4214dd6becb7682bc5c56748ec81602aaeb901aa99633fb7b7b0350fdddab"
+    },
+    {
+      "id": "chat-thumbs-desktop-external",
+      "sha256": "004f7b279131930afe1093edb2dbca782127a709c14f3e124f40b8685a882dd4"
+    },
+    {
+      "id": "chat-thumbs-desktop-legacy",
+      "sha256": "cb5251277a4aa36cd475500bc6c797242fe8f0f7e0b90984d04c6750321d5f27"
+    },
+    {
+      "id": "chat-thumbs-desktop-malformed",
+      "sha256": "e824da995964154e26009e309dbb5ba1a0706e69ec761f13751dbae59a539363"
+    },
+    {
+      "id": "chat-thumbs-desktop-metadata",
+      "sha256": "dda92d37addcf925032e2355d07a06f724e9dde9122d4c9376e64fe5b6db1955"
+    },
+    {
+      "id": "chat-thumbs-desktop-other",
+      "sha256": "595f90c34afaafe78f6ca562c7342116c3a1c08663125e6b344c566f188f57af"
+    },
+    {
+      "id": "chat-thumbs-desktop-owned",
+      "sha256": "359d133dfbf5b9388dd9b4bcdfbec89c189188f2756c2d689ed134b36f11e9a9"
+    },
+    {
+      "id": "chat-thumbs-mobile-empty",
+      "sha256": "72433b2598c1d5b9a48ab83ac473ca74113b5e1e9be756c5eef28b25906441b3"
+    },
+    {
+      "id": "chat-thumbs-mobile-external",
+      "sha256": "adfe0f4566082871c6980de1fda20957ac6224a00dbef8fb720568dcf68c1813"
+    },
+    {
+      "id": "chat-thumbs-mobile-legacy",
+      "sha256": "311604c04f7ccf86af4bcf1d37f001378686ffdbf8e76b9914eca888e91edb8d"
+    },
+    {
+      "id": "chat-thumbs-mobile-malformed",
+      "sha256": "4e6babcfa084a1e19833786c26ffc72fb4d25aea5c313d82fe4e78e790889c7c"
+    },
+    {
+      "id": "chat-thumbs-mobile-metadata",
+      "sha256": "8b288c8da3e4592df82e8314cfaed18f8286599eb5b312418bdb8551da5f5ff8"
+    },
+    {
+      "id": "chat-thumbs-mobile-other",
+      "sha256": "e4848bbfcab43181227442d85846f1c76e0a49fb2d3386c24f63845256657ece"
+    },
+    {
+      "id": "chat-thumbs-mobile-owned",
+      "sha256": "addab4083b94f0e7df20895b49bb3e4fad51d0f593409dc41730ec9aade0d522"
+    },
+    {
+      "id": "chat-thumbs-sync-empty",
+      "sha256": "cb3d807311172b279a0c00535ef46b6dbd12f7acc2c1de7c354b05f51abe2cec"
+    },
+    {
+      "id": "chat-thumbs-sync-external",
+      "sha256": "c7e5d61416dc14ada46d24206ab60efef80c62b8bd73449dd9bde7a16144e2a5"
+    },
+    {
+      "id": "chat-thumbs-sync-legacy",
+      "sha256": "785822d43d645769339a2e9b5cfe5b01b33ce97b537bd7fff9d2346cbb879dd1"
+    },
+    {
+      "id": "chat-thumbs-sync-malformed",
+      "sha256": "eba3ed690c6aa50029cd4aa40a1825d33f2605d78cfd6867f01b7fd0b6726b71"
+    },
+    {
+      "id": "chat-thumbs-sync-metadata",
+      "sha256": "8a5151144b15e515bc092d41278830f0a15cf794d969bdd88976130f4d07ef45"
+    },
+    {
+      "id": "chat-thumbs-sync-other",
+      "sha256": "a2962b7e31e685308bf50b07e52c60a200f499738cf4d84a382f4e4e1fdc0149"
+    },
+    {
+      "id": "chat-thumbs-sync-owned",
+      "sha256": "5fabb111e6b5bbeb08d08a8613dd23cf8ab605a522a1b9eb6aebff4e7ba0cda5"
+    }
+  ],
+  "python": {
+    "commit": "2dd018634166f5caf41cff27798c531f1ffd9b5a",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chat.py": "4d5599130fcfe389a858a77a3f03c3ea7d3554be1273b504b98a53b6ea2d7c93",
+    "backend/database/conversation_sources.py": "eec5eba42bdeb56a7c123e499c34f68077b4f3e18d732aae3e9a1bff9c777fb6",
+    "backend/database/redis_db.py": "1a581bc1b93b1ee6babb687253b30470e56deb12871e6216cb177c2e98e02f2b",
+    "backend/models/chat.py": "16090a34c11aa109f09993e217d24f65a3e3bca58152a027478e944c18f5fe20",
+    "backend/routers/chat.py": "a49aec888be3733247e1d5ecf922998c1a3ff20f00b3095bbb1e2904a4e731e9",
+    "backend/routers/chat_sessions.py": "d9710fc35dea2cc7edf90b96a3b3c1836bdf99163b67d579a1d02fa787809106",
+    "backend/utils/other/chat_file_thumbnails.py": "21c3c09b428b2740f8a4a51c018a8c6c5a845f3b8bc43ca90872e77a1253bb2b",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/other/storage.py": "cd3d22600f17bbf8a40e0c6e8d7a35c76ccc04189879ed8fabdf8e278afd8de4"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "chat-thumbs"
+}

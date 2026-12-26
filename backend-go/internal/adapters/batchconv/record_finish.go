@@ -104,6 +104,22 @@ func (c recordCompletion) apply(m rules.AssignmentRow, id string, now time.Time,
 	return err
 }
 
+const recordProgress = "sync_batch_session_progress"
+
+// Rebuild orders units by capture and key under the SQL session lock.
+// Only the last unit stamps the revision, so a retry can see a committed prefix.
+func (req RecordRequest) alreadyApplied(stored rules.AssignmentRow) bool {
+	if req.sessionRevision <= 0 {
+		return false
+	}
+	if stored[sessionBinding] == nil && value[int64](stored, "sync_batch_session_revision") >= req.sessionRevision {
+		return true
+	}
+	prior := asMap(stored[recordProgress])
+	return req.unit > 0 && req.completion == nil && prior["id"] == req.sessionID &&
+		prior["revision"] == req.sessionRevision && value[int64](prior, "units") >= req.unit
+}
+
 // Publish the session revision with the last unit so a lost SQL receipt
 // cannot replay an already committed replacement. A device upload may
 // own its own revision on this row. Leave that binding untouched.
@@ -112,7 +128,7 @@ func (req RecordRequest) targetWrite(plan *rules.AssignmentPlan, stored rules.As
 	if !ok || len(plan.Changes) != 1 || len(plan.Additional) != 0 || plan.Created || write.Operation != "update" {
 		return rules.AssignmentWrite{}, ErrRecordRollover
 	}
-	if req.sessionRevision > 0 && stored[sessionBinding] == nil && value[int64](stored, "sync_batch_session_revision") >= req.sessionRevision {
+	if req.alreadyApplied(stored) {
 		plan.RepeatOnly = true
 		return rules.AssignmentWrite{}, nil
 	}

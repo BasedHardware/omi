@@ -169,7 +169,7 @@ func (r *purgeRun) erasable(ctx context.Context, id string) (bool, error) {
 }
 
 func (r *purgeRun) eraseChunks(ctx context.Context, ids []string) error {
-	if r.DeleteChunks == nil {
+	if r.DeleteChunks == nil && (r.Objects == nil || len(r.Archives) == 0) {
 		return errUnsupported
 	}
 	if err := r.acquire(ctx, r.token); err != nil {
@@ -178,16 +178,20 @@ func (r *purgeRun) eraseChunks(ctx context.Context, ids []string) error {
 	var err error
 	state := "completed"
 	for _, id := range ids {
-		if err = r.DeleteChunks(ctx, "chunks/"+r.owner.uid+"/"+id+"/"); err != nil {
+		if err = r.chunks(ctx, "chunks/"+r.owner.uid+"/"+id+"/"); err != nil {
 			state = "failed"
 			break
 		}
 	}
 	release := r.fenced(ctx, func(tx *docstore.Tx) error {
-		if e := r.gateOwner(tx, r.token); e != nil {
+		gate, e := r.gateOwner(tx, r.token)
+		if e != nil {
 			return e
 		}
-		return tx.Update(r.gate, doc{"state": state, "finished_at": r.Clock.Now()})
+		if gate["remote_inflight"] == true {
+			return errInFlight
+		}
+		return tx.Update(r.gate, doc{"state": state, "finished_at": r.Clock.Now(), "audio_recover_at": docstore.DeleteField})
 	})
 	return errors.Join(err, release)
 }

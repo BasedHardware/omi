@@ -164,6 +164,10 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 	t.Helper()
 	ctx := t.Context()
 	uid := redistest.Unique(t, caseUID+"-")
+	// Deferral IDs, block IDs and cohort membership depend on the authenticated owner.
+	if strings.Contains(t.Name(), "/chat-first-") || strings.Contains(t.Name(), "/chat-blocks-") || strings.Contains(t.Name(), "/chat-channels-") {
+		uid = caseUID
+	}
 	var c parityCase
 	if err := json.Unmarshal(renameOwner(raw, uid), &c); err != nil {
 		t.Fatal(err)
@@ -174,7 +178,7 @@ func replayOne(t *testing.T, host string, rdb *redisx.Client, raw []byte, mount 
 		want = c.ExpectGo
 	}
 	project := "demo-w1-" + strings.ToLower(rand.Text()[:10])
-	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host})
+	docs, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, chatAccounting(t, raw)...)
 	if err != nil {
 		t.Fatal(err)
 	}

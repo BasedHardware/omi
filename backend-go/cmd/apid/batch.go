@@ -66,6 +66,7 @@ type batch struct {
 	redis             *redisx.Client
 	voiceRedis        *redisx.Client
 	mcpIndex          *httpx.Client
+	chatClients       []*httpx.Client
 	redisRequired     bool
 	metrics           *prometheus.Registry
 	flags             *edgestore.Flags
@@ -82,6 +83,7 @@ type batch struct {
 }
 
 func (b *batch) close() error {
+	b.closeChatClients()
 	err := b.closeUploads()
 	if b.audioPool != nil {
 		b.audioPool.Close()
@@ -208,16 +210,6 @@ func (b *batch) configureProxies(cfg *apix.Config, opt options) error {
 func quietSuccess(getenv func(string) string) bool {
 	return getenv("APID_LOG_SUCCESS_REQUESTS") != "on"
 }
-
-// admitted is an admitted request's liveness for the activity hook, which runs before
-// the handler and so has no apix.Call. err is the request context's Err.
-type admitted struct {
-	err    func() error
-	tenant string
-}
-
-func (a admitted) Err() error     { return a.err() }
-func (a admitted) Tenant() string { return a.tenant }
 
 func (b *batch) configure(opts options) error {
 	for _, name := range opts.names {

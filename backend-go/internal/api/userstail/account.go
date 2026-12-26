@@ -2,6 +2,7 @@ package userstail
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"slices"
@@ -65,10 +66,10 @@ func accountReads(p AccountReadsPorts) apix.Unit {
 }
 
 type lossSummary struct {
-	HeldRecordings       int64 `json:"held_recordings"`
-	HeldAudioSeconds     int64 `json:"held_audio_seconds"`
-	BacklogConversations int64 `json:"backlog_conversations"`
-	BacklogSeconds       int64 `json:"backlog_seconds"`
+	HeldRecordings       json.Number `json:"held_recordings"`
+	HeldAudioSeconds     json.Number `json:"held_audio_seconds"`
+	BacklogConversations json.Number `json:"backlog_conversations"`
+	BacklogSeconds       json.Number `json:"backlog_seconds"`
 }
 
 type deletionStatusBody struct {
@@ -97,19 +98,16 @@ func deletionStatus(ctx context.Context, c call, read DeletionReader, graceDays 
 		body.Status, body.Pending = &status, status == "pending_deletion"
 	}
 	if due := d.Marker["wipe_due_at"]; body.Pending && due != nil {
-		at, ok := due.(time.Time)
-		if ok {
-			at = at.UTC()
-		} else if raw, isString := due.(string); isString {
-			at, err = time.Parse(time.RFC3339Nano, raw)
-			ok = err == nil
-		}
+		at, aware, ok := deletionTime(due)
 		if !ok {
 			return output{}, errors.New("userstail: wipe_due_at is not a timestamp")
 		}
-		layout := "2006-01-02T15:04:05Z07:00"
+		layout := "2006-01-02T15:04:05"
 		if at.Nanosecond()/1000 != 0 {
-			layout = "2006-01-02T15:04:05.000000Z07:00"
+			layout += ".000000"
+		}
+		if aware {
+			layout += "Z07:00"
 		}
 		wipe := at.Format(layout)
 		body.WipeAt = &wipe
@@ -117,8 +115,46 @@ func deletionStatus(ctx context.Context, c call, read DeletionReader, graceDays 
 	return output{Body: body}, nil
 }
 
+// Pydantic accepts epoch seconds, milliseconds and zone-less ISO values
+// in addition to Firestore timestamps. Only aware values carry a suffix.
+func deletionTime(value any) (time.Time, bool, bool) {
+	var epoch float64
+	switch x := value.(type) {
+	case time.Time:
+		return x.UTC(), true, true
+	case int64:
+		epoch = float64(x)
+	case float64:
+		epoch = x
+	case string:
+		if len(x) > 10 && strings.ContainsRune("Tt _", rune(x[10])) {
+			x = x[:10] + "T" + x[11:]
+		}
+		for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04Z07:00", "2006-01-02T15:04:05", "2006-01-02T15:04", time.DateOnly} {
+			if at, e := time.Parse(layout, x); e == nil && at.Year() > 0 {
+				return at, strings.HasSuffix(layout, "Z07:00"), true
+			}
+		}
+		n, e := strconv.ParseFloat(x, 64)
+		if e != nil || strings.Trim(x, "0123456789+-.") != "" {
+			return time.Time{}, false, false
+		}
+		epoch = n
+	default:
+		return time.Time{}, false, false
+	}
+	if math.Abs(epoch) > 20_000_000_000 {
+		epoch /= 1000
+	}
+	if math.IsNaN(epoch) || epoch < -62135596800 || epoch >= 253402300800 {
+		return time.Time{}, false, false
+	}
+	seconds, sub := math.Modf(epoch)
+	return time.Unix(int64(seconds), int64(math.Round(sub*1e6))*1000).UTC(), true, true
+}
+
 // whole is _summary_count: max(0, int(float(value or 0))), and 0 when that raises.
-func whole(v any) int64 {
+func whole(v any) json.Number {
 	var f float64
 	switch x := v.(type) {
 	case int64:
@@ -132,12 +168,12 @@ func whole(v any) int64 {
 	case string:
 		parsed, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
 		if err != nil {
-			return 0
+			return "0"
 		}
 		f = parsed
 	}
 	if math.IsNaN(f) || math.IsInf(f, 0) || f < 1 {
-		return 0
+		return "0"
 	}
-	return int64(min(f, math.MaxInt64))
+	return json.Number(strconv.FormatFloat(math.Trunc(f), 'f', 0, 64))
 }

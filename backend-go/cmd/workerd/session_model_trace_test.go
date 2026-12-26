@@ -42,6 +42,9 @@ func recordingTrace(seed uint64) string {
 	}
 	late := []byte{order[2], order[3], answer, 'p', 'w', '5', 'w'}
 	r.Shuffle(len(late), func(i, j int) { late[i], late[j] = late[j], late[i] })
+	if pick("+-") == '-' {
+		trace = append(trace, '~')
+	}
 	trace = append(trace, late...)
 	end := pick("dxsp")
 	if cut == 'P' || cut == 'Q' {

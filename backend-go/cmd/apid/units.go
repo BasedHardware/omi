@@ -148,14 +148,11 @@ func (b *batch) review() (apix.Unit, error) {
 	return u, nil
 }
 
-// chats signs chat file thumbnails from Python's signed URL cache only: apid has no signer
-// (its identity lacks signBlob and the chat-files bucket), so a cache miss refuses the page
-// (503), counted from startup.
 func (b *batch) chats() (apix.Unit, error) {
 	codec := crypt.New(b.secret)
-	thumbs := &chatsessionstore.Thumbnails{Bucket: os.Getenv("BUCKET_CHAT_FILES")}
-	if b.redis != nil {
-		thumbs.Cache = chatsessionstore.RedisURLCache{Redis: b.redis}
+	thumbs, err := b.chatThumbnails()
+	if err != nil {
+		return apix.Unit{}, err
 	}
 	if b.metrics != nil {
 		refused := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_apid_chat_thumbnail_unsigned_total",
@@ -165,7 +162,10 @@ func (b *batch) chats() (apix.Unit, error) {
 		}
 		thumbs.Refused = refused.Inc
 	}
-	s := chatsessionstore.New(b.docs, clock.System{}, uuid.NewString, &codec).WithThumbnails(thumbs)
+	s := chatsessionstore.New(b.docs, clock.System{}, uuid.NewString, &codec).WithThumbnails(thumbs).WithChannels(os.LookupEnv)
+	if err := b.chatFiles(s); err != nil {
+		return apix.Unit{}, err
+	}
 	return chatsessions.Unit(s, s), nil
 }
 

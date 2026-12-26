@@ -13,6 +13,7 @@ import (
 
 // SaveRequest preserves omitted session IDs for the retry fingerprint.
 type SaveRequest struct {
+	Platform, Agent, Build, Version  string
 	Text, Sender, Source             string
 	App, Session, Metadata, ClientID *string
 	Blocks                           []map[string]any
@@ -31,6 +32,7 @@ type Saved struct {
 
 func saveRoute(store MobileStore) apix.Route {
 	r := route(apix.EffectMutation, "POST", "/v2/desktop/messages", true, decodeSave, store.Save)
+	r.Policy.Headers = []string{"X-App-Platform", "User-Agent", "X-App-Build", "X-App-Version"}
 	r.Policy.MaxBodyBytes = 1 << 20
 	return r
 }
@@ -41,7 +43,7 @@ func decodeSave(in apix.Input) (SaveRequest, *apix.Error) {
 		return SaveRequest{}, err
 	}
 	var v validation
-	var req SaveRequest
+	req := SaveRequest{Platform: in.Header("X-App-Platform"), Agent: in.Header("User-Agent"), Build: in.Header("X-App-Build"), Version: in.Header("X-App-Version")}
 	if text := v.required(f, "text", 100000); text != nil {
 		req.Text = *text
 		if req.Text == "" {
@@ -68,7 +70,7 @@ func decodeSave(in apix.Input) (SaveRequest, *apix.Error) {
 			v.pattern("message_source", req.Source, "^(desktop_chat|realtime_voice)$")
 		}
 	}
-	req.Revision = v.revision(f["journal_revision"])
+	req.Revision = v.bodyInt(f["journal_revision"], "journal_revision", 1, 9007199254740991)
 	return req, v.err()
 }
 
@@ -111,12 +113,11 @@ func (v *validation) blocks(raw json.RawMessage) []map[string]any {
 	return out
 }
 
-func (v *validation) revision(raw json.RawMessage) *int64 {
+func (v *validation) bodyInt(raw json.RawMessage, key string, minimum, maximum int64) *int64 {
 	if raw == nil || string(raw) == "null" {
 		return nil
 	}
-	const key = "journal_revision"
-	const maximum = 9007199254740991
+
 	value := string(raw)
 	switch raw[0] {
 	case '"':
@@ -148,11 +149,11 @@ func (v *validation) revision(raw json.RawMessage) *int64 {
 	switch {
 	case err != nil:
 		v.issue("int_parsing", "body", key, "Input should be a valid integer, unable to parse string as an integer", raw)
-	case n < 1:
-		v.issue("greater_than_equal", "body", key, "Input should be greater than or equal to 1", raw)
-		v.issues[len(v.issues)-1].Context = map[string]any{"ge": 1}
+	case n < minimum:
+		v.issue("greater_than_equal", "body", key, "Input should be greater than or equal to "+strconv.FormatInt(minimum, 10), raw)
+		v.issues[len(v.issues)-1].Context = map[string]any{"ge": minimum}
 	case n > maximum:
-		v.issue("less_than_equal", "body", key, "Input should be less than or equal to 9007199254740991", raw)
+		v.issue("less_than_equal", "body", key, "Input should be less than or equal to "+strconv.FormatInt(maximum, 10), raw)
 		v.issues[len(v.issues)-1].Context = map[string]any{"le": maximum}
 	}
 	return &n

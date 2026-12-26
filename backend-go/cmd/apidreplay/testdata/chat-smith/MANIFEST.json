@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "id": "chat-smith-bad-id",
+      "sha256": "3b065e31c4dcef330d1b17c64accef876a8e1063a20e354d0d59ec4612408252"
+    },
+    {
+      "id": "chat-smith-blocked",
+      "sha256": "91e9704624af075865194ef75504ddb6c5209d4a67eee751cf1058a91fe38062"
+    },
+    {
+      "id": "chat-smith-clear",
+      "sha256": "8f14a553d592c1d17d11b90af3cdf23fd3303e82852ccddb12763b723c478156"
+    },
+    {
+      "id": "chat-smith-desktop",
+      "sha256": "e1a58face47e9efbdc48f159710624f9abd36dc557f692e5f3e37b9c624920c3"
+    },
+    {
+      "id": "chat-smith-down",
+      "sha256": "6f9eb59c9126301778bd22adc2f85f791a1b042bf5cdc5b4fd11ff8ba034e84e"
+    },
+    {
+      "id": "chat-smith-error",
+      "sha256": "cae88bf5ac461b5fb3580dfec00b71b48fbd6fc145747da29640a9ba82174a91"
+    },
+    {
+      "id": "chat-smith-malformed",
+      "sha256": "f6542e5168a5b7d181fa3e90505b59daac2ef3d4e33196dbf397444ec0642f3a"
+    },
+    {
+      "id": "chat-smith-missing",
+      "sha256": "28afbef07e9f4e166738aa782bd61be3d95247ced9d05db8540af079007b1088"
+    },
+    {
+      "id": "chat-smith-other",
+      "sha256": "a024a024210467c03780926516238fa283d3236c315a0e5cd186e06827db7bf6"
+    },
+    {
+      "id": "chat-smith-up",
+      "sha256": "aa0f972ae2d5bff0049eb14f1e3989b200c8b8ee7210ceacc8b3eade49271054"
+    }
+  ],
+  "python": {
+    "commit": "1e5a337a4d8515ccb1f2f89f2662523cdd224fd0",
+    "recorder": "port-goldens/1"
+  },
+  "python_sources": {
+    "backend/database/chat.py": "4d5599130fcfe389a858a77a3f03c3ea7d3554be1273b504b98a53b6ea2d7c93",
+    "backend/database/feedback.py": "a16e6fc7667895580edb385617edd5dcb7ac41c9a14452be5effeb1460c2195c",
+    "backend/database/users.py": "13fc645a9182ec62f07e739c5713ed5e6486ff4c378ee78d9750d56d41392cfd",
+    "backend/models/chat.py": "16090a34c11aa109f09993e217d24f65a3e3bca58152a027478e944c18f5fe20",
+    "backend/models/feedback.py": "8b9a1623577cca2aaf17c394d5435064e1d58939c391b06c85d4a87769e18606",
+    "backend/routers/chat.py": "a49aec888be3733247e1d5ecf922998c1a3ff20f00b3095bbb1e2904a4e731e9",
+    "backend/routers/chat_sessions.py": "d9710fc35dea2cc7edf90b96a3b3c1836bdf99163b67d579a1d02fa787809106",
+    "backend/utils/chat_rating_triage.py": "7761f2beb0cd16cfe529ad7b1abb0a63930edc2b00ebe2713316c3973762bf62",
+    "backend/utils/feedback.py": "972186719989c897dd3214592572e3b5c4d881ec06c69e13dbb451db17f17530",
+    "backend/utils/observability/langsmith.py": "e96893b93ed194b073abafc275b8d2b50d8ca51647acc2e093eee1d38528ab79",
+    "backend/utils/other/endpoints.py": "3ada8bdfe77e72b46fa1225b948ee4fa79d520902ebf79c1310fb9ff801d91f0",
+    "backend/utils/product_metrics.py": "84cfa90a8eadc513ef7a681414853f5a3fac6999670756057ba8d38d1e78068d"
+  },
+  "schema": "parity-manifest/v1",
+  "unit": "chat-smith"
+}
