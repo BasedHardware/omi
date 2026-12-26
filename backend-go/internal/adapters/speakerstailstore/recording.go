@@ -13,6 +13,7 @@ import (
 	api "github.com/BasedHardware/omi/backend-go/internal/api/speakerstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 type voiceKey struct {
@@ -137,7 +138,7 @@ func (rec *recording) expand(tx *docstore.Tx, uid string, root docstore.Ref, anc
 			indexed = true
 			continue
 		}
-		if gone[str(m["id"])] || m["deleted"] == true || m["is_locked"] == true || m["discarded"] == true || m["v3_derived"] == true {
+		if gone[str(m["id"])] || m["deleted"] == true || m["is_locked"] == true || m["discarded"] == true || m["v3_derived"] == true || playback.Quarantined(m) {
 			complete = false
 			continue
 		}

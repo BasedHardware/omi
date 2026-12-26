@@ -12,6 +12,7 @@ import (
 	api "github.com/BasedHardware/omi/backend-go/internal/api/speakerstail"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 const (
@@ -279,7 +280,7 @@ func recent(rows []docstore.ScanRow, gone map[string]bool, since time.Time) []ap
 	for _, doc := range rows {
 		v := doc.Fields
 		v["id"] = path.Base(doc.Path)
-		if !gone[str(v["id"])] && v["deleted"] != true && v["is_locked"] != true && v["discarded"] != true && !started(v).Before(since) {
+		if !gone[str(v["id"])] && v["deleted"] != true && v["is_locked"] != true && v["discarded"] != true && !playback.Quarantined(v) && !started(v).Before(since) {
 			candidates = append(candidates, v)
 		}
 	}

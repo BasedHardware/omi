@@ -21,6 +21,7 @@ import (
 
 type services struct {
 	clips, deleted, played int
+	selected               int
 	fail                   bool
 }
 
@@ -29,6 +30,7 @@ func (f *services) Matches(context.Context, apix.Call, string) ([]api.Match, err
 }
 
 func (f *services) Select(_ context.Context, _ apix.Call, excerpt bool, rows []api.Conversation, _ State) ([]api.Prompt, error) {
+	f.selected++
 	if !excerpt || len(rows) != 1 {
 		return nil, api.ErrStale
 	}

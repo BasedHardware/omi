@@ -223,6 +223,12 @@ def sanitize_provider_error(value: object, *, code: object = None) -> str:
     return sanitize(result)[:_PROVIDER_ERROR_MAX_LENGTH]
 
 
+def error_type(error: BaseException) -> str:
+    """The type of an error and its numeric status, for a log line. The message of a failed answer parse holds the answer."""
+    code = _provider_code(_provider_code_candidate(error))
+    return type(error).__name__ + (f' status={code}' if code else '')
+
+
 def _mask_email(match: re.Match[str]) -> str:
     """Mask email local part, keep domain: john.doe@example.com -> j***e@example.com."""
     email = match.group(0)
