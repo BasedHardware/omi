@@ -369,9 +369,16 @@ async def stream(
         yield 'error: {"detail":"Summary unavailable; poll conversation detail"}\n\n'
     except Exception as error:
         _record(observation, 'stream_failed')
-        raced = isinstance(error, Conflict)
+        raced = isinstance(error, Conflict) and error.args in (
+            ('summary_source_changed',),
+            ('lease_lost',),
+            ('account_deletion',),
+        )
         logging.getLogger(__name__).warning(
-            'event=v3_summary_open outcome=%s exception_type=%s', 'raced' if raced else 'failed', type(error).__name__
+            'event=%s outcome=%s exception_type=%s',
+            'v3_live_recap' if live else 'v3_summary_open',
+            'raced' if raced else 'failed',
+            type(error).__name__,
         )
         # A competing write owns the current state, including any pending background work.
         if not raced and not live and row.get('v3_derived') and not policy.needs_open_reconcile(row):
