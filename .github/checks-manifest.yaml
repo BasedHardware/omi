@@ -1819,7 +1819,7 @@ checks:
     reason: "internal mobile builds are dispatched on a cadence, so who gets an instant build and when the batch fires must stay pinned rather than drift back to build-per-merge"
   - id: android-arm64-bundle-contract
     command: ["python3", "app/scripts/test_arm64_bundle.py"]
-    triggers: ["app/scripts/check_arm64_bundle.py", "app/scripts/arm64_dispatch.json", "app/scripts/test_arm64_bundle.py", ".github/workflows/android_resign_upload.yml", ".github/workflows/android_internal_build.yml", "codemagic.yaml", ".github/checks-manifest.yaml"]
+    triggers: ["app/scripts/check_arm64_bundle.py", "app/scripts/arm64_dispatch.json", "app/scripts/test_arm64_bundle.py", ".github/workflows/mobile-app-checks.yml", ".github/workflows/android_resign_upload.yml", ".github/workflows/android_internal_build.yml", "codemagic.yaml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "A Play 1877 SIGILL in libwhisper.so escaped compilation checks. Every signed bundle must pass the native CPU check before publication."
   - id: play-internal-publish-contract

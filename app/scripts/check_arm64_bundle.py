@@ -48,9 +48,19 @@ def code_sections(data: bytes) -> dict[str, tuple[int, int, int]]:
     if stride != 64 or not 0 < index < count or start + count * stride > len(data):
         raise ValueError("missing ELF section table")
     strings = struct.unpack_from("<Q", data, start + stride * index + 24)[0]
+    phoff = struct.unpack_from("<Q", data, 32)[0]
+    phsize, phnum = struct.unpack_from("<HH", data, 54)
+    if phsize != 56 or not phnum or phoff + phnum * phsize > len(data):
+        raise ValueError("invalid program headers")
+    covered = [(0, 64), (phoff, phoff + phsize * phnum)]
     code = {}
     for i in range(count):
         key, kind, flags, addr, offset, size = struct.unpack_from("<IIQQQQ", data, start + i * stride)
+        # RX segments may also map ELF tables, constants and unwind data.
+        if flags & 2 and kind != 8 and size:  # SHF_ALLOC, excluding SHT_NOBITS
+            if offset + size > len(data):
+                raise ValueError("truncated allocated section")
+            covered.append((offset, offset + size))
         if not flags & 4 or not size:
             continue
         name = data[strings + key : data.index(b"\0", strings + key)].decode("ascii")
@@ -59,6 +69,24 @@ def code_sections(data: bytes) -> dict[str, tuple[int, int, int]]:
         code[name] = (addr, offset, size)
     if not code:
         raise ValueError("missing executable code")
+    executable = False
+    for i in range(phnum):
+        kind, flags, offset, _, _, size = struct.unpack_from("<IIQQQQ", data, phoff + i * phsize)
+        if kind != 1 or not flags & 1:
+            continue
+        executable = True
+        end = offset + size
+        if end > len(data):
+            raise ValueError("truncated executable segment")
+        cursor = offset
+        for lo, hi in sorted(covered + [(end, end)]):
+            if lo > end:
+                break
+            if cursor < lo and any(data[cursor:lo]):
+                raise ValueError("unclassified bytes in executable segment")
+            cursor = max(cursor, hi)
+    if not executable:
+        raise ValueError("no executable load segment")
     return code
 
 
@@ -91,6 +119,38 @@ def dart_metadata(data: bytes, sections: dict) -> set[int]:
     return metadata
 
 
+# LLVM recognizes or generically prints SYS/MRS/MSR even without the feature.
+# Permit the Armv8.0 EL0 subset used here. HINT aliases (including BTI and
+# PACIASP) execute as hints on older cores. CPU ID reads still need review.
+BASE_SYSTEM = {
+    0xD53BD040,
+    0xD53B0020,
+    0xD53BE040,  # TPIDR_EL0, CTR_EL0, CNTVCT_EL0
+    0xD53B4200,
+    0xD51B4200,
+    0xD53B4400,
+    0xD51B4400,
+    0xD53B4420,
+    0xD51B4420,  # NZCV, FPCR, FPSR
+    0xD50B7520,
+    0xD50B7B20,  # IC IVAU, DC CVAU
+}
+
+
+def system_sites(data: bytes, sections: dict) -> set[tuple[int, int]]:
+    sites = set()
+    for addr, offset, size in sections.values():
+        for i, (word,) in enumerate(struct.iter_unpack("<I", memoryview(data)[offset : offset + size])):
+            if word >> 22 != 0x354:
+                continue
+            if word & ~31 in BASE_SYSTEM or word & 0xFFFFF01F == 0xD503201F:
+                continue
+            if word & 0xFFFFF0FF in (0xD503305F, 0xD503309F, 0xD50330BF, 0xD50330DF):  # CLREX, DSB, DMB, ISB
+                continue
+            sites.add((addr + 4 * i, word))
+    return sites
+
+
 def decode(tool: Path, library: Path, sections: dict) -> list[tuple[int, int]]:
     # -D forces decoding through mapping symbols, -z includes zero-filled lines.
     args = [tool, "-Dz", "--no-show-raw-insn", *BASELINE, *(f"--section={name}" for name in sections), library]
@@ -116,16 +176,34 @@ def decode(tool: Path, library: Path, sections: dict) -> list[tuple[int, int]]:
             raise ValueError("ARM64 decoder failed: " + errors.read(300).decode(errors="replace"))
     if decoded != expected:
         raise ValueError(f"incomplete ARM64 decode ({decoded}/{expected} instructions)")
-    return sites
+    return sorted(system_sites(data, sections).union(sites))
+
+
+def feature_byte(pc: int, page: int, load: int) -> str:
+    # Resolve ADRP + LDRB to the byte written by the HWCAP_ATOMICS initializer.
+    delta = ((page >> 29) & 3) | ((page >> 3) & 0x1FFFFC)
+    if delta & (1 << 20):
+        delta -= 1 << 21
+    return hex((pc & ~4095) + (delta << 12) + ((load >> 10) & 4095))
+
+
+def is_lse(word: int) -> bool:
+    # Atomic RMW and SWP, CAS, CASP. LDAPR and LS64 require separate review.
+    return (
+        (word & 0x3F200C00 == 0x38200000 and (word >> 12) & 15 <= 8)
+        or word & 0x3FA07C00 == 0x08A07C00
+        or word & 0xBFA07C00 == 0x08207C00
+    )
 
 
 def check_sites(data: bytes, sections: dict, sites: list[tuple[int, int]], profile: dict) -> None:
     # An identical instruction count cannot certify that the feature test survived.
     # Bind the dispatch code, helpers and tables as well as the exact site map.
     fingerprint = hashlib.sha256()
+    bad_lse = []
     for pc, word in sites:
         fingerprint.update(struct.pack("<QI", pc, word))
-        if (word & 0x3F200C00) != 0x38200000 and (word & 0x3FA07C00) != 0x08A07C00:
+        if not is_lse(word):
             continue
         # compiler-rt outlined LSE helpers: load feature byte, skip the atomic
         # and RET when zero, then use the exclusive-load implementation.
@@ -135,6 +213,7 @@ def check_sites(data: bytes, sections: dict, sites: list[tuple[int, int]], profi
                 if (
                     page & 0x9F00001F == 0x90000010
                     and load & 0xFFC003FF == 0x39400210
+                    and feature_byte(pc - 12, page, load) == profile.get("lse_feature_byte")
                     and skip == 0x34000070
                     and op == word
                     and ret == 0xD65F03C0
@@ -142,7 +221,9 @@ def check_sites(data: bytes, sections: dict, sites: list[tuple[int, int]], profi
                 ):
                     break
         else:
-            raise ValueError(f"unguarded LSE at {pc:#x} ({word:08x})")
+            bad_lse.append(hex(pc))
+    if bad_lse:
+        raise ValueError(f"unguarded LSE or unverified feature byte at {', '.join(bad_lse[:20])}")
     if not sites and not profile:
         return
     if (
@@ -160,7 +241,8 @@ def check_bundle(bundle: Path) -> None:
     profiles = json.loads(PROFILES.read_text())
     errors = []
     with zipfile.ZipFile(bundle) as archive, tempfile.TemporaryDirectory() as tmp:
-        names = [p for p in archive.namelist() if p.endswith(".so")]
+        # Debug symbols in BUNDLE-METADATA are not installed on the device.
+        names = [p for p in archive.namelist() if not p.endswith("/") and not p.startswith("BUNDLE-METADATA/")]
         if len(names) != len(set(names)) or not REQUIRED.issubset(names):
             raise ValueError("duplicate libraries or incomplete ARM64 base module")
         library = Path(tmp) / "library.so"
@@ -168,7 +250,8 @@ def check_bundle(bundle: Path) -> None:
             with archive.open(name) as src:
                 header = src.read(20)
                 # Check AArch64 ELF payloads even in assets or feature modules.
-                if "arm64-v8a" not in name.split("/") and header[18:20] != b"\xb7\x00":
+                native_path = "arm64-v8a" in name.split("/") and name.endswith(".so")
+                if not native_path and not (header.startswith(b"\x7fELF") and header[18:20] == b"\xb7\x00"):
                     continue
                 data = header + src.read()
             try:
@@ -178,8 +261,13 @@ def check_bundle(bundle: Path) -> None:
                 if name == "base/lib/arm64-v8a/libapp.so":
                     metadata = dart_metadata(data, sections)
                     sites = [(pc, word) for pc, word in sites if pc not in metadata]
-                check_sites(data, sections, sites, profiles.get(name, {}))
-                print(f"ARM64 {name} sha256={hashlib.sha256(data).hexdigest()} reviewed_sites={len(sites)}", flush=True)
+                digest = hashlib.sha256(data).hexdigest()
+                variants = profiles.get(name, [])
+                profile = next((p for p in variants if p["sha256"] == digest), {})
+                if variants and not profile and not sites:
+                    raise ValueError("changed CPU dispatch library requires review")
+                check_sites(data, sections, sites, profile)
+                print(f"ARM64 {name} sha256={digest} reviewed_sites={len(sites)}", flush=True)
             except (ValueError, struct.error) as exc:
                 errors.append(f"{name}: {exc}")
     if errors:

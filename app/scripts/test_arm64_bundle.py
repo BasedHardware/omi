@@ -1,6 +1,7 @@
 """Regression and publication-order tests for the Android baseline-CPU gate."""
 
 import hashlib
+import os
 import struct
 import subprocess
 import tempfile
@@ -9,7 +10,6 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-import yaml
 
 import check_arm64_bundle as gate
 
@@ -24,26 +24,29 @@ def profile(data, word):
     return dict(
         sha256=hashlib.sha256(data).hexdigest(),
         sites=1,
+        lse_feature_byte="0x7b9f0",
         sites_sha256=hashlib.sha256(struct.pack("<QI", 12, word)).hexdigest(),
     )
 
 
 def fixture(words):
-    # A single executable section, no program headers needed for disassembly.
-    header = bytearray(64 + 3 * 64)
+    # One executable PT_LOAD and an executable section outside .text.
+    header = bytearray(64 + 56 + 3 * 64)
     header[:6] = b"\x7fELF\x02\x01"
     struct.pack_into("<HHI", header, 16, 3, 183, 1)
-    struct.pack_into("<Q", header, 40, 64)
+    struct.pack_into("<QQ", header, 32, 64, 120)
+    struct.pack_into("<HHH", header, 52, 64, 56, 1)
+    struct.pack_into("<IIQQQQQQ", header, 64, 1, 5, 352, 0, 0, 4 * len(words), 4 * len(words), 4)
     struct.pack_into("<HHH", header, 58, 64, 3, 1)
     names = b"\x00.shstrtab\x00.extra\x00"
-    struct.pack_into("<IIQQQQ", header, 128, 1, 3, 0, 0, len(header), len(names))
-    struct.pack_into("<IIQQQQ", header, 192, 11, 1, 6, 0, 288, len(words) * 4)
-    return (header + names).ljust(288, b"\0") + struct.pack(f"<{len(words)}I", *words)
+    struct.pack_into("<IIQQQQ", header, 184, 1, 3, 0, 0, len(header), len(names))
+    struct.pack_into("<IIQQQQ", header, 248, 11, 1, 6, 0, 352, len(words) * 4)
+    return (header + names).ljust(352, b"\0") + struct.pack(f"<{len(words)}I", *words)
 
 
 class CpuTests(unittest.TestCase):
     def test_1877_inline_atomic_and_broken_outline_always_stop(self):
-        for i, word in [(2, 0xF9000FE8), (2, 0x34000050), (4, 0), (6, 0)]:
+        for i, word in [(1, 0x3967C610), (2, 0xF9000FE8), (2, 0x34000050), (4, 0), (6, 0)]:
             words = list(OUTLINE)
             words[i] = word
             if i == 2 and word == 0xF9000FE8:
@@ -94,12 +97,46 @@ class CpuTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.dart_metadata(b"broken" + data[6:], sections)
 
+    def test_executable_segment_gap(self):
+        data = fixture([BAD])
+        extended = bytearray(data + struct.pack("<I", BAD))
+        struct.pack_into("<QQ", extended, 96, 8, 8)
+        with self.assertRaisesRegex(ValueError, "unclassified"):
+            gate.code_sections(extended)
+
+    def test_lse_families(self):
+        for word in (BAD, 0x48207C82, 0xC8A07C41, 0xF8208041):
+            self.assertTrue(gate.is_lse(word))
+        for word in (0xF8BFC001, 0xF83F9140):
+            self.assertFalse(gate.is_lse(word))
+
     def test_real_ndk_baseline_when_installed(self):
         try:
             tool = gate.objdump()
         except (ValueError, KeyError):
+            if os.environ.get("REQUIRE_ARM64_NDK") == "1":
+                raise
             self.skipTest("release NDK not installed")
         words = [0xD503201F, BAD, 0x1AC34841, 0x4E284820, 0x4E819401, 0x4E400C00, 0x4E83A441, 0x2598E3E0, 0xD9200820]
+        # SMSTART, RNDR, DIT, SSBS, TPIDR2, optional DC, SB, CFINV, AXFLAG, WFET and CASP.
+        words.extend(
+            [
+                0xD503477F,
+                0xD53B2401,
+                0xD53B42A1,
+                0xD53B42C1,
+                0xD53BD0A1,
+                0xD50B7C22,
+                0xD50B7D22,
+                0xD50B7462,
+                0xD50330FF,
+                0xD500401F,
+                0xD500405F,
+                0xD5031001,
+                0x48207C82,
+                0xD538062E,
+            ]
+        )
         with tempfile.TemporaryDirectory() as tmp:
             lib = Path(tmp) / "other.so"
             lib.write_bytes(fixture(words))
@@ -107,6 +144,11 @@ class CpuTests(unittest.TestCase):
                 gate.decode(tool, lib, gate.code_sections(lib.read_bytes())),
                 [(4 * i, w) for i, w in enumerate(words) if i],
             )
+
+            data = lib.read_bytes()
+            sections = gate.code_sections(data)
+            with self.assertRaisesRegex(ValueError, "unguarded LSE.*0x4"):
+                gate.check_sites(data, sections, gate.decode(tool, lib, sections), {})
 
     def test_incomplete_or_unsigned_bundle_cannot_pass(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -130,6 +172,12 @@ class CpuTests(unittest.TestCase):
                     z.writestr(name, fixture(OUTLINE))
                 z.writestr("extra/lib/arm64-v8a/libother.so", fixture([BAD]))
                 z.writestr("base/assets/plugin.so", fixture([BAD]))
+                z.writestr("extra/assets/engine.so.1", fixture([BAD]))
+                z.writestr("base/assets/payload", fixture([BAD]))
+                z.writestr("base/assets/data.bin", b"ordinary asset")
+                z.writestr(
+                    "BUNDLE-METADATA/com.android.tools.build.debugsymbols/arm64-v8a/libapp.so.sym", fixture([BAD])
+                )
                 z.writestr("base/lib/x86/libother.so", b"other architecture")
 
             def decode(_, library, sections):
@@ -142,11 +190,15 @@ class CpuTests(unittest.TestCase):
                     gate.check_bundle(path)
                 self.assertIn("extra/lib/arm64-v8a/libother.so", str(stop.exception))
                 self.assertIn("base/assets/plugin.so", str(stop.exception))
-                self.assertEqual(decoder.call_count, 5)
+                self.assertIn("extra/assets/engine.so.1", str(stop.exception))
+                self.assertIn("base/assets/payload", str(stop.exception))
+                self.assertEqual(decoder.call_count, 7)
 
 
 class Routes(unittest.TestCase):
     def test_gate_runs_after_signing_before_any_store_step_including_on_verification_runs(self):
+        import yaml
+
         cm = yaml.safe_load((ROOT / "codemagic.yaml").read_text())["workflows"]["android-internal-auto"]["scripts"]
 
         def gha(workflow, job):

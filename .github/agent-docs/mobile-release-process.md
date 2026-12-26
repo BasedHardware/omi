@@ -398,12 +398,18 @@ for verification-only builds. Use JDK 21 and Android NDK 28.2.13676358 under
 `ANDROID_HOME`. Keep the AAB digest and the per-library results with the release.
 
 The Armv8-A decoder checks executable sections in every packaged ARM64 shared
-object. The 1877 Whisper library fails on an inline LSE atomic, including
+object, including ELF assets with other names. The check rejects unmapped
+code between sections and inspects system instructions that the decoder
+can print without knowing whether the CPU supports them. CPU ID reads and
+SME mode changes require review. The 1877 Whisper library fails on an inline LSE atomic, including
 the instruction at 0xbd924. The NDK outlined helpers must branch around LSE
 when the feature byte is zero and fall back to exclusive loads.
 Other optimized kernels can dispatch through tables far from the instruction.
 For these, `app/scripts/arm64_dispatch.json` pins the whole library and the
-ordered (address, word) pairs reported by the baseline decoder. Static
+ordered (address, word) pairs. Each builder variant needs its own matching
+profile, including stock Flutter and Shorebird engines. A difference in
+build paths can change the Whisper binary. Keep the full hash requirement.
+Static
 decoding alone cannot prove runtime dispatch in stripped third-party code.
 
 A changed profile blocks publishing. Check the feature test and fallback in
