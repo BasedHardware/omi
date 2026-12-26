@@ -184,10 +184,12 @@ def stage_track(
     version = staged_source_version(sources, version_code)
     if halted_version is None or promote.version_parts(version) <= promote.version_parts(halted_version):
         raise BrakeError("stage version must be newer than the halted release")
-    # Only stage starts a new version. Halt, resume and status never reach this limit.
-    weekly_hold = train.android_weekly_hold(production, train.PlayCandidate("stage", version, version_code))
-    if weekly_hold:
-        raise BrakeError(weekly_hold)
+    # Only stage starts a new version. Halt, resume and status never reach these limits.
+    hold = train.android_weekly_hold(
+        production, train.PlayCandidate("stage", version, version_code)
+    ) or promote.submission_hold("android", version, version_code)
+    if hold:
+        raise BrakeError(hold)
     release = {
         "name": train._staged_name_with_receipt(version),
         "versionCodes": [version_code],
