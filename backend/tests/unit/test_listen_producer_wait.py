@@ -676,7 +676,9 @@ async def test_every_second_around_midnight_is_stored_once(batch, clock, monkeyp
     clock.now = -5.0
     if released:
         clock.at(0.2, lambda: release(batch, clock, -20))
-    phone, stored = Phone(), [('old', sound) for sound in seconds[:3]]
+    first, phone, stored = Phone(), Phone(), []
+    for sound in seconds[:3]:
+        first.speaks(sound)
     for sound in seconds[3:]:
         phone.speaks(sound)
     new = returning(batch, clock, phone=phone)
@@ -688,21 +690,25 @@ async def test_every_second_around_midnight_is_stored_once(batch, clock, monkeyp
         return
 
     assert not await new._claim_batch_producer('old', deepcopy(batch.rows[ROW]))
-    # The caller now opens the next recording. Its receive loop is the real one.
-    stack = _Stack(monkeypatch, v2=True, conversation_id=CONV1)
+    early = new.host.early_packets
+    # The caller now opens the next recording. Each connection's sound goes through the real receive loop.
     try:
-        stack.host.request.websocket, stack.host.early_packets = phone.websocket, new.host.early_packets
+        for name, device, waited in (('old', first, None), (CONV1, phone, early)):
+            stack = _Stack(monkeypatch, v2=True, conversation_id=name)
+            try:
+                stack.host.request.websocket, stack.host.early_packets = device.websocket, waited
 
-        async def append(raw, conversation_id, *_args, **_kwargs):
-            stored.append((conversation_id, raw))
+                async def append(raw, conversation_id, *_args, **_kwargs):
+                    stored.append((conversation_id, raw))
 
-        monkeypatch.setattr(stack.receiver.raw_archive, 'append', append)
-        phone.leaves()
-        await asyncio.wait_for(asyncio.create_task(stack.receiver.receive_data()), 5)
+                monkeypatch.setattr(stack.receiver.raw_archive, 'append', append)
+                device.leaves()
+                await asyncio.wait_for(asyncio.create_task(stack.receiver.receive_data()), 5)
+            finally:
+                stack.restore()
         assert stored == [('old', sound) for sound in seconds[:3]] + [(CONV1, sound) for sound in seconds[3:]]
     finally:
-        await new.host.early_packets.close()
-        stack.restore()
+        await early.close()
 
 
 @pytest.mark.parametrize('awaiting,ago,silence', [(True, 6, 6), (False, 60, 0)])
