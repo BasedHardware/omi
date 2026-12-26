@@ -889,6 +889,13 @@ def _pump_bound(raw: str, default: int, maximum: int, minimum: int = 1) -> int:
         return default
 
 
+def pump_read_savings_enabled() -> bool:
+    return rollout_default_off(
+        'BATCH_PIPELINE_PUMP_READ_SAVINGS_ENABLED',
+        os.getenv('BATCH_PIPELINE_PUMP_READ_SAVINGS_ENABLED', 'false').lower() == 'true',
+    )
+
+
 def ready_discovery_cursor_enabled() -> bool:
     return kill_switch('BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED', log=False)
 

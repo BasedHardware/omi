@@ -31,6 +31,11 @@
       "review_by": "2027-01-15",
       "reason": "Use the existing Cloud Run project ID to link sync upload refusals to their request traces (#29267)"
     },
+    "BATCH_PIPELINE_PUMP_READ_SAVINGS_ENABLED": {
+      "owner": "Goal: Margin",
+      "review_by": "2027-01-02",
+      "reason": "SCA-3891 bounded GPU recovery and ready poll experiment, default off until attribution and latency qualification"
+    },
     "K_SERVICE": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-15",
