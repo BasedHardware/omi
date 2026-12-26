@@ -65,6 +65,7 @@ from prometheus_client import Counter
 
 from config.batch_pipeline import Priority
 from config.capture_retention import RETAINED_AT
+from database import record_repair_hold as repair_hold
 from config.go_batch import (
     declared_server_batch_native_record_enabled,
     external_native_record_enabled,
@@ -73,6 +74,7 @@ from config.go_batch import (
     protected_native_record_enabled,
     session_log_configured,
 )
+from config.policy import kill_switch
 from config.record_audio import record_identity, require_record_audio_barrier
 from config.record_drain import record_intake_priority
 from database.batch_engine_pin import EXTERNAL_PIN, GoCohortRefused, read_pin, require_go_cohort, requires_python_byok
@@ -86,6 +88,7 @@ from utils.batch_pipeline import go_session, speech_steps
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.go_transport import GoAdmissionRefused, GoAdmissionUnavailable
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
+from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS, resolve_transcription_allowance
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +112,7 @@ SUBMIT_HANDOFF_MARGIN_SECONDS = 300
 SAMPLE_RATE = 16000
 # resume() found the fence terminal; route() may replace exactly that fence.
 REROUTE = 'go_reroute'
+UNRESOLVED = 'unresolved'
 
 OUTCOMES = (
     'accepted',
@@ -164,6 +168,7 @@ _DECLINES = {
         'external_route',
         'recording_policy',
         'claim_changed',
+        'allowance',
         'other',
     )
 }
@@ -648,6 +653,7 @@ def _claim(
             or row.get('deleted')
             or row.get('discarded')
             or row.get('uses_custom_stt')
+            or repair_hold.is_held(uid, cid)
         ):
             return 'stale'
         if enroll or EXTERNAL_PIN in owner:
@@ -1213,6 +1219,9 @@ async def route(
             return await decline('transport_unconfigured', 'native_not_ready')
     elif not pin.admits_go:
         return await decline('pin_not_go')
+    grant = None if byok else await run_blocking(db_executor, _allowance_grant, uid)
+    if grant == UNRESOLVED:
+        return await decline('ineligible', 'allowance')
     epoch = pin.epoch + 1 if enroll else pin.epoch
     revision = current['record_upload_revision']
     upload = await run_blocking(sync_executor, go_session.Upload, uid)
@@ -1293,6 +1302,7 @@ async def route(
                 'fresh',
                 record=record,
                 send_by=send_deadline(lease_until),
+                grant=grant,
             )
         except (GoAdmissionRefused, go_session.AdmissionEpochSealed):
             # Definitive: workerd refused it or it was never sent. The owner hands back at once.
@@ -1322,6 +1332,21 @@ async def route(
         return {'outcome': 'go_fence_lost'}
     _observe('accepted', content)
     return {'outcome': 'go', 'job_id': handle}
+
+
+def _allowance_grant(uid):
+    """What to sign for an owner who has transcription minutes left, None for one who has none, or UNRESOLVED.
+
+    Without it workerd reads the plan alone and holds every recording of a Free owner. Seconds are not
+    signed: Python debits recordings, so workerd must not take them off the month a second time.
+    """
+    if not kill_switch('BATCH_FREE_MONTHLY_GRANT_ENABLED', log=False):
+        return None
+    period = datetime.now(timezone.utc).strftime('%Y-%m')  # before the usage read, as an upload's is
+    allowance = resolve_transcription_allowance(uid, omi_funded=True, provision_subscription=False)
+    if allowance.managed:
+        return 'recording', period
+    return UNRESOLVED if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS else None
 
 
 def _external_account_allowed(user, byok: bool) -> bool:

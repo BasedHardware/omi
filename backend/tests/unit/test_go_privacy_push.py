@@ -84,19 +84,56 @@ def test_cloud_sync_switch_waits_for_a_slow_answer_but_never_longer(
     assert ('Go batch privacy push failed (ReadTimeout)' not in caplog.text) is delivered
 
 
+OFF = {'private_cloud_sync_enabled': False}
+E2EE = {'data_protection_level': 'e2ee'}
+MIGRATING = {'migration_status': {'status': 'running'}}
+GRACE = {'wipe_status': 'pending_deletion'}
+OLDER_SERVER = 'users, written by a server without go_sync_off'
+
+
 @pytest.mark.parametrize(
-    ('family', 'patch', 'purge_staging'),
+    ('patches', 'state', 'purge_staging'),
     [
-        ('users', {'data_protection_level': 'e2ee'}, True),
-        ('users', {'private_cloud_sync_enabled': False}, True),
-        ('account_deletions', {'wipe_status': 'pending_deletion'}, False),
+        # Cloud sync off alone lets workerd finish what it accepted and keep no audio of it.
+        ([('users', OFF)], 'allowed', True),
+        ([('users', OFF), ('users', {'private_cloud_sync_enabled': True})], 'allowed', False),
+        ([('users', E2EE)], 'refused', True),
+        ([('users', E2EE), ('users', OFF)], 'refused', True),
+        ([('users', OFF), ('users', MIGRATING)], 'refused', True),
+        ([('users', OFF), ('users', None)], 'refused', True),
+        ([('account_deletions', GRACE)], 'refused', False),
+        # A deletion that can still be cancelled must not end the work a restore resumes.
+        ([('users', OFF), ('account_deletions', GRACE)], 'refused', False),
+        # Two versions of this server run side by side during a deploy. The older one leaves the reason behind.
+        ([('users', OFF), (OLDER_SERVER, E2EE)], 'refused', True),
+        ([('users', OFF), (OLDER_SERVER, MIGRATING)], 'refused', True),
+        ([('users', OFF), (OLDER_SERVER, None)], 'refused', True),
+        ([('users', OFF), (OLDER_SERVER, E2EE), ('account_deletions', GRACE)], 'refused', True),
+        ([(OLDER_SERVER, OFF)], 'refused', True),
     ],
 )
-def test_only_user_policy_refusal_requests_staged_purge(destination, monkeypatch, family, patch, purge_staging):
-    client = MagicMock()
-    projection = batch_go_privacy.authority_fields(family, {}, patch, True)
+def test_notice_tells_cloud_sync_off_from_a_refusal(destination, monkeypatch, patches, state, purge_staging):
+    projection, account = {}, {}
+    for writer, patch in patches:
+        family = 'users' if writer == OLDER_SERVER else writer
+        fields = batch_go_privacy.authority_fields(family, account if family == 'users' else {}, patch, True)
+        if writer == OLDER_SERVER:
+            del fields['go_sync_off']
+        projection.update(fields)
+        if family == 'users':
+            account = None if patch is None else {**(account or {}), **patch}
     projection['go_revision'] = DatetimeWithNanoseconds.from_rfc3339('2026-12-05T02:00:00Z')
-    client.collection.return_value.document.return_value.get.return_value.to_dict.return_value = projection
+    client = MagicMock()
+    rows = {'batch_pipeline_privacy': projection, 'users': account}
+
+    def read(name):
+        reference = MagicMock()
+        reference.document.return_value.get.return_value = SimpleNamespace(
+            exists=rows[name] is not None, to_dict=lambda: rows[name]
+        )
+        return reference
+
+    client.collection.side_effect = read
     send = MagicMock()
     monkeypatch.setattr(batch_go_privacy, '_send', send)
 
@@ -104,9 +141,35 @@ def test_only_user_policy_refusal_requests_staged_purge(destination, monkeypatch
 
     send.assert_called_once()
     body = send.call_args.args[1]
-    assert body['state'] == 'refused'
+    assert body['state'] == state
     assert body['deleting'] is False
     assert body.get('purge_staging', False) is purge_staging
+
+
+@pytest.mark.parametrize(
+    ('reasons', 'sent'),
+    [({}, None), ({'go_deletion_refused': True}, 'refused'), ({'purging': True}, 'refused')],
+)
+def test_unreadable_account_never_allows_and_never_delays_a_refusal(destination, monkeypatch, reasons, sent):
+    projection = {'go_user_refused': True, 'go_sync_off': True, **reasons}
+    projection['go_revision'] = DatetimeWithNanoseconds.from_rfc3339('2026-12-05T02:00:00Z')
+
+    def read(name):
+        reference = MagicMock()
+        get = reference.document.return_value.get
+        get.return_value = SimpleNamespace(exists=True, to_dict=lambda: projection)
+        get.side_effect = TimeoutError if name == 'users' else None
+        return reference
+
+    client = MagicMock()
+    client.collection.side_effect = read
+    send = MagicMock()
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+
+    batch_go_privacy.push_owner_privacy(client, 'fixture')
+
+    bodies = [call.args[1] for call in send.call_args_list]
+    assert [(body['state'], 'purge_staging' in body) for body in bodies] == ([(sent, False)] if sent else [])
 
 
 @pytest.mark.parametrize('change', ['level', 'migration-start', 'migration-finalize', 'cloud-sync'])

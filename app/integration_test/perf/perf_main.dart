@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,16 @@ class _PerfHostBinding extends AutomatedTestWidgetsFlutterBinding {
 
 _PerfHostBinding? _hostBinding;
 
+/// Runs [body] from noon of one fixed day on, in virtual time. Home redraws at local midnight, so a
+/// run that began just before it counted a redraw that no change had caused.
+void _testAtFixedNoon(String name, Future<void> Function(WidgetTester tester) body) {
+  testWidgets(name, (tester) {
+    final virtual = clock;
+    final start = virtual.now();
+    return withClock(Clock(() => DateTime(2026, 12, 26, 12).add(virtual.now().difference(start))), () => body(tester));
+  }, semanticsEnabled: false);
+}
+
 void main() {
   final binding = _hostBinding ??= _PerfHostBinding();
   final testFailures = <String>[];
@@ -33,7 +44,7 @@ void main() {
   final results = <String, Object?>{};
   group('gate', () {
     for (final name in scenarioNames) {
-      testWidgets(name, (tester) async {
+      _testAtFixedNoon(name, (tester) async {
         final previousErrorBuilder = ErrorWidget.builder;
         final previousPlatform = debugDefaultTargetPlatformOverride;
         debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -85,7 +96,7 @@ void main() {
             debugDefaultTargetPlatformOverride = previousPlatform;
           }
         }
-      }, semanticsEnabled: false);
+      });
     }
   });
   group('scorecard', () {

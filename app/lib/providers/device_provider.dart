@@ -1548,7 +1548,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
   void _notifyCaptureLinkLost(String? deviceId) {
     final intentional = deviceId != null && _intentionalDisconnectDevices.contains(deviceId.toUpperCase());
-    if (!intentional && deviceId != null && BleBridge.instance.preservesCaptureIntent(deviceId)) return;
+    if (!intentional && deviceId != null && BleBridge.instance.preservesCaptureIntent(deviceId)) {
+      captureProvider?.pendantLinkInterrupted();
+      return;
+    }
     captureProvider?.updateRecordingDevice(null,
         reconnectDeviceId: !intentional &&
                 deviceId != null &&
@@ -2103,12 +2106,15 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
             if (_isOmiGlassDevice) {
               navigator.push(
                 omiPageRoute(
+                  fullWindow: true,
                   builder: (context) =>
                       OmiGlassOtaUpdate(device: pairedDevice, latestFirmwareDetails: _latestOmiGlassFirmwareDetails),
                 ),
               );
             } else {
-              navigator.push(omiPageRoute(builder: (context) => FirmwareUpdate(device: pairedDevice)));
+              navigator.push(
+                omiPageRoute(fullWindow: true, builder: (context) => FirmwareUpdate(device: pairedDevice)),
+              );
             }
           },
           onCancel: () {

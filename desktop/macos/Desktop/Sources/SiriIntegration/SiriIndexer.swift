@@ -72,19 +72,44 @@ actor SiriIndexer {
       }
     }
   }
+  private let defaults: UserDefaults
   private let ownerKey = "siriIndexedOwnerID"
-  private let wipeJournal = SiriIndexWipeJournal(defaults: .standard, key: "siriPendingWipeOwnerIDs")
+  private let wipeJournal: SiriIndexWipeJournal
+  private let deleteIndex: @Sendable (_ owner: String) async throws -> Void
   private var indexedOwner: String?
   private var activeOperations = 0
+  /// The session the running operation started in. Only one runs at a time.
+  private var operationSession: RuntimeOwnerAuthorizationSnapshot?
   private var idleWaiters: [CheckedContinuation<Void, Never>] = []
   private var transitionInProgress = false
-  private var transitionWaiters: [CheckedContinuation<Void, Never>] = []
+  private(set) var transitionWaiters: [CheckedContinuation<Void, Never>] = []
   private var indexedMemoryExpirations: [String: Date] = [:]
   private var indexedConversationCutoffs: [String: Date] = [:]
   private var indexedTaskCutoffs: [String: Date] = [:]
   private var memoryExpiryTimer: Task<Void, Never>?
   private var rebuildRetryTask: Task<Void, Never>?
   private var rebuildRetryAttempt = 0
+
+  /// Writes entries only while the session that asked for them is current, so an
+  /// operation that outlives its account stops and adds nothing more.
+  nonisolated static func add<Entry: Sendable>(
+    _ entries: [Entry], for session: RuntimeOwnerAuthorizationSnapshot?,
+    using write: @Sendable ([Entry]) async throws -> Void
+  ) async throws {
+    for chunk in entries.chunkedSiriIndex(200) {
+      guard let session, RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { throw CancellationError() }
+      try await write(chunk)
+    }
+  }
+
+  private func requireSession() throws {
+    guard operationSession.map(RuntimeOwnerIdentity.isAuthorizationCurrent) == true else { throw CancellationError() }
+  }
+
+  @available(macOS 27, *)
+  private func add<Entity: IndexedEntity & Sendable>(_ entities: [Entity], to index: CSSearchableIndex) async throws {
+    try await Self.add(entities, for: operationSession) { try await index.indexAppEntities($0, priority: 0) }
+  }
 
   nonisolated static func rebuildRetryDelay(attempt: Int) -> Int {
     min(5 * (1 << min(max(attempt, 0), 6)), 300)
@@ -118,8 +143,16 @@ actor SiriIndexer {
     }
   }
 
-  private init() {
-    indexedOwner = UserDefaults.standard.string(forKey: ownerKey)
+  init(
+    defaults: UserDefaults = .standard,
+    deleteIndex: @escaping @Sendable (_ owner: String) async throws -> Void = {
+      try await SiriIndexer.index(for: $0).deleteAllSearchableItems()
+    }
+  ) {
+    self.defaults = defaults
+    self.deleteIndex = deleteIndex
+    wipeJournal = SiriIndexWipeJournal(defaults: defaults, key: "siriPendingWipeOwnerIDs")
+    indexedOwner = defaults.string(forKey: ownerKey)
   }
 
   nonisolated static func indexName(bundleID: String, owner: String) -> String {
@@ -128,9 +161,9 @@ actor SiriIndexer {
     return "omi.siri.\(bundleID).\(suffix)"
   }
 
-  nonisolated private func index(for owner: String) -> CSSearchableIndex {
+  nonisolated private static func index(for owner: String) -> CSSearchableIndex {
     CSSearchableIndex(
-      name: Self.indexName(bundleID: Bundle.main.bundleIdentifier ?? "com.omi.desktop.unknown", owner: owner))
+      name: indexName(bundleID: Bundle.main.bundleIdentifier ?? "com.omi.desktop.unknown", owner: owner))
   }
 
   private func awaitTransition() async {
@@ -235,17 +268,49 @@ actor SiriIndexer {
     }
   }
 
-  private func operationIndex(expectedOwner: String? = nil) async throws -> CSSearchableIndex? {
+  /// The recorded deletions, and with them the ownership of an index they removed.
+  private func finishRecordedWipes() async throws {
+    let owners = wipeJournal.pendingOwners
+    try await wipeJournal.retry(using: deleteIndex)
+    if let indexedOwner, owners.contains(indexedOwner) { forgetIndexedOwner() }
+  }
+
+  /// Gives a deletion that was refused its next try, without a caller waiting for it.
+  private func retryUnfinishedDeletion() {
+    guard !transitionInProgress, !wipeJournal.canIndex || indexedOwner != nil else { return }
+    Task {
+      // Asked for by nobody, this only gets the index ready for the signed-in account.
+      do { _ = try await operationIndex(expectedOwner: "") } catch {
+        log("Siri index deletion pending retry: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  private func forgetIndexedOwner() {
+    resetMemoryExpirations()
+    cancelRebuildRetry()
+    indexedOwner = nil
+    defaults.removeObject(forKey: ownerKey)
+  }
+
+  /// - Parameter deletesOnly: Returns nil instead of waiting while the index holds nothing
+  ///   of this account or is itself being deleted. The rebuild that follows reads its rows
+  ///   after the local delete, so there is nothing left to remove.
+  private func operationIndex(
+    expectedOwner: String? = nil, deletesOnly: Bool = false
+  ) async throws -> CSSearchableIndex? {
     while true {
+      if deletesOnly, !wipeJournal.canIndex || indexedOwner != expectedOwner {
+        retryUnfinishedDeletion()
+        return nil
+      }
       await awaitTransition()
       if transitionInProgress { continue }
       if !wipeJournal.canIndex {
         await acquireTransition()
         await awaitIdle()
         do {
-          try await wipeJournal.retry { owner in
-            try await self.index(for: owner).deleteAllSearchableItems()
-          }
+          try await finishRecordedWipes()
           finishTransition()
         } catch {
           finishTransition()
@@ -259,13 +324,11 @@ actor SiriIndexer {
         await awaitIdle()
         do {
           indexedOwner = try await SiriIndexOwnerFence.transition(from: indexedOwner, to: current) { owner in
-            try await self.wipeJournal.delete(owner: owner) { id in
-              try await self.index(for: id).deleteAllSearchableItems()
-            }
+            try await self.wipeJournal.delete(owner: owner, using: self.deleteIndex)
           }
           resetMemoryExpirations()
           cancelRebuildRetry()
-          UserDefaults.standard.set(current, forKey: ownerKey)
+          defaults.set(current, forKey: ownerKey)
           finishTransition()
         } catch {
           finishTransition()
@@ -281,7 +344,8 @@ actor SiriIndexer {
         expectedOwner == nil || expectedOwner == current
       else { return nil }
       activeOperations += 1
-      return index(for: current)
+      operationSession = RuntimeOwnerIdentity.captureAuthorizationSnapshot(expectedOwnerID: current)
+      return Self.index(for: current)
     }
   }
 
@@ -299,22 +363,18 @@ actor SiriIndexer {
     try await rebuild()
   }
 
+  /// Deletes the index of the account it was called for. An account that signs in
+  /// while this waits keeps its own.
   func wipe() async throws {
+    let owner = indexedOwner
     await acquireTransition()
     await awaitIdle()
     do {
-      try await wipeJournal.retry { owner in
-        try await self.index(for: owner).deleteAllSearchableItems()
+      try await finishRecordedWipes()
+      if let owner, indexedOwner == owner {
+        try await wipeJournal.delete(owner: owner, using: deleteIndex)
+        forgetIndexedOwner()
       }
-      if let indexedOwner {
-        try await wipeJournal.delete(owner: indexedOwner) { owner in
-          try await self.index(for: owner).deleteAllSearchableItems()
-        }
-      }
-      resetMemoryExpirations()
-      cancelRebuildRetry()
-      indexedOwner = nil
-      UserDefaults.standard.removeObject(forKey: ownerKey)
       finishTransition()
     } catch {
       finishTransition()
@@ -323,7 +383,8 @@ actor SiriIndexer {
   }
 
   func deleteConversation(id: String, expectedOwner: String) async throws {
-    guard let index = try await operationIndex(expectedOwner: expectedOwner), #available(macOS 27, *) else { return }
+    guard let index = try await operationIndex(expectedOwner: expectedOwner, deletesOnly: true), #available(macOS 27, *)
+    else { return }
     defer { finishOperation() }
     try await index.deleteAppEntities(identifiedBy: [id], ofType: ConversationEntity.self)
     indexedConversationCutoffs.removeValue(forKey: id)
@@ -331,7 +392,8 @@ actor SiriIndexer {
   }
 
   func deleteConversations(ids: [String], expectedOwner: String) async throws {
-    guard !ids.isEmpty, let index = try await operationIndex(expectedOwner: expectedOwner), #available(macOS 27, *)
+    guard !ids.isEmpty, let index = try await operationIndex(expectedOwner: expectedOwner, deletesOnly: true),
+      #available(macOS 27, *)
     else { return }
     defer { finishOperation() }
     for chunk in ids.chunkedSiriIndex(200) {
@@ -343,7 +405,7 @@ actor SiriIndexer {
 
   func deleteMemory(id: String, expectedOwner: String) async throws {
     guard #available(macOS 27, *) else { return }
-    guard let index = try await operationIndex(expectedOwner: expectedOwner) else { return }
+    guard let index = try await operationIndex(expectedOwner: expectedOwner, deletesOnly: true) else { return }
     defer { finishOperation() }
     try await Self.deleteMemoryRepresentations(ids: [id], from: index)
     indexedMemoryExpirations.removeValue(forKey: id)
@@ -352,7 +414,9 @@ actor SiriIndexer {
 
   func deleteMemories(ids: [String], expectedOwner: String) async throws {
     guard #available(macOS 27, *) else { return }
-    guard !ids.isEmpty, let index = try await operationIndex(expectedOwner: expectedOwner) else { return }
+    guard !ids.isEmpty, let index = try await operationIndex(expectedOwner: expectedOwner, deletesOnly: true) else {
+      return
+    }
     defer { finishOperation() }
     try await Self.deleteMemoryRepresentations(ids: ids, from: index)
     for id in ids { indexedMemoryExpirations.removeValue(forKey: id) }
@@ -360,7 +424,8 @@ actor SiriIndexer {
   }
 
   func deleteTask(id: String, expectedOwner: String) async throws {
-    guard let index = try await operationIndex(expectedOwner: expectedOwner), #available(macOS 27, *) else { return }
+    guard let index = try await operationIndex(expectedOwner: expectedOwner, deletesOnly: true), #available(macOS 27, *)
+    else { return }
     defer { finishOperation() }
     try await index.deleteAppEntities(identifiedBy: [id], ofType: TaskEntity.self)
     indexedTaskCutoffs.removeValue(forKey: id)
@@ -368,7 +433,8 @@ actor SiriIndexer {
   }
 
   func deleteTasks(ids: [String], expectedOwner: String) async throws {
-    guard !ids.isEmpty, let index = try await operationIndex(expectedOwner: expectedOwner), #available(macOS 27, *)
+    guard !ids.isEmpty, let index = try await operationIndex(expectedOwner: expectedOwner, deletesOnly: true),
+      #available(macOS 27, *)
     else { return }
     defer { finishOperation() }
     for chunk in ids.chunkedSiriIndex(200) {
@@ -398,7 +464,7 @@ actor SiriIndexer {
     for chunk in ids.filter({ !present.contains($0) }).chunkedSiriIndex(200) {
       try await index.deleteAppEntities(identifiedBy: chunk, ofType: ConversationEntity.self)
     }
-    for chunk in entities.chunkedSiriIndex(200) { try await index.indexAppEntities(chunk, priority: 0) }
+    try await add(entities, to: index)
     for entity in entities {
       if entity.folder?.id == "memories", let record = validNotes[entity.id] {
         indexedMemoryExpirations[entity.id] = SiriIndexScope.memoryNextCutoff(
@@ -424,8 +490,8 @@ actor SiriIndexer {
     let projection = Self.projectMemoryRepresentations(records, now: Date())
     let present = Set(projection.custom.map(\.id))
     try await Self.deleteMemoryRepresentations(ids: ids.filter { !present.contains($0) }, from: index)
-    for chunk in projection.custom.chunkedSiriIndex(200) { try await index.indexAppEntities(chunk, priority: 0) }
-    for chunk in projection.notes.chunkedSiriIndex(200) { try await index.indexAppEntities(chunk, priority: 0) }
+    try await add(projection.custom, to: index)
+    try await add(projection.notes, to: index)
     for entity in projection.custom { indexedMemoryExpirations[entity.id] = entity.eligibilityCutoff }
     for id in ids where !present.contains(id) { indexedMemoryExpirations.removeValue(forKey: id) }
     scheduleNextMemoryExpiry(owner: expectedOwner)
@@ -441,7 +507,7 @@ actor SiriIndexer {
     for chunk in ids.filter({ !present.contains($0) }).chunkedSiriIndex(200) {
       try await index.deleteAppEntities(identifiedBy: chunk, ofType: TaskEntity.self)
     }
-    for chunk in entities.chunkedSiriIndex(200) { try await index.indexAppEntities(chunk, priority: 0) }
+    try await add(entities, to: index)
     for entity in entities {
       indexedTaskCutoffs[entity.id] =
         entity.isCompleted
@@ -478,14 +544,17 @@ actor SiriIndexer {
       limit: SiriIndexScope.conversationLimit,
       since: now.addingTimeInterval(-SiriIndexScope.conversationAge))
     let conversations = SiriIndexScope.eligibleConversations(records, now: now).map(ConversationEntity.init)
+    try requireSession()
     let memories = try await MemoryStorage.shared.getSiriMemoryCandidates()
     let selectedMemories = SiriIndexScope.capped(
       memories.filter { SiriIndexScope.memory($0, now: now) }, at: SiriIndexScope.memoryLimit
     )
     let memoryProjection = Self.projectMemoryRepresentations(selectedMemories, now: now)
+    try requireSession()
     let tasks = try await ActionItemStorage.shared.getAllLocalActionItems()
     var taskEntities: [TaskEntity] = []
     for task in tasks where !task.id.hasPrefix("local_") && !task.isRetired {
+      try requireSession()
       guard let record = try await ActionItemStorage.shared.getActionItemByBackendId(task.id),
         SiriIndexScope.task(record, now: now)
       else { continue }
@@ -508,21 +577,14 @@ actor SiriIndexer {
     do {
       try await prepareThenReplace(prepare: { try await loadRebuildProjection(now: now) }) { projection in
         count = projection.count
+        try requireSession()
         try await index.deleteAllSearchableItems()
-        try await index.indexAppEntities([OmiFolderEntity.conversations, .memories], priority: 0)
-        try await index.indexAppEntities([OmiListEntity.omi], priority: 0)
-        for chunk in projection.conversations.chunkedSiriIndex(200) {
-          try await index.indexAppEntities(chunk, priority: 0)
-        }
-        for chunk in projection.memories.chunkedSiriIndex(200) {
-          try await index.indexAppEntities(chunk, priority: 0)
-        }
-        for chunk in projection.memoryNotes.chunkedSiriIndex(200) {
-          try await index.indexAppEntities(chunk, priority: 0)
-        }
-        for chunk in projection.tasks.chunkedSiriIndex(200) {
-          try await index.indexAppEntities(chunk, priority: 0)
-        }
+        try await add([OmiFolderEntity.conversations, .memories], to: index)
+        try await add([OmiListEntity.omi], to: index)
+        try await add(projection.conversations, to: index)
+        try await add(projection.memories, to: index)
+        try await add(projection.memoryNotes, to: index)
+        try await add(projection.tasks, to: index)
         resetMemoryExpirations()
         for entity in projection.conversations {
           indexedConversationCutoffs[entity.id] = entity.creationDate?.addingTimeInterval(
@@ -544,7 +606,9 @@ actor SiriIndexer {
           "duration_ms": Int(Date().timeIntervalSince(started) * 1_000), "outcome": "ok",
         ])
     } catch {
+      // The retry runs only if this account is still, or again, the signed-in one.
       if let indexedOwner { scheduleRebuildRetry(owner: indexedOwner) }
+      try requireSession()
       await PostHogManager.shared.track(
         "Siri Index Rebuilt",
         properties: [

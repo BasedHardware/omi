@@ -112,44 +112,58 @@ class GraphiteHero extends StatelessWidget {
     return SizedBox(
       height: height + top,
       child: Stack(
-        clipBehavior: Clip.hardEdge,
+        clipBehavior: Clip.none,
         children: [
           const Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: Alignment(0.6, -0.2),
-                  radius: 1,
-                  colors: [Graphite.surface2, Graphite.background],
+            child: OmiEdgeToEdge(
+              background: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment(0.6, -0.2),
+                    radius: 1,
+                    colors: [Graphite.surface2, Graphite.background],
+                  ),
                 ),
               ),
+              child: SizedBox.expand(),
             ),
           ),
-          Positioned(
-            right: -10,
-            top: top - 10,
-            child: Image.asset(
-              'assets/images/omi-with-rope-no-padding.webp',
-              height: pendantHeight,
-              fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-            ),
-          ),
-          Positioned(
-            left: 8,
-            right: 20,
-            top: top + 8,
-            child: Row(
-              children: [
-                IconButton(
-                  key: closeKey,
-                  tooltip: closeLabel,
-                  onPressed: onClose,
-                  icon: const Icon(Icons.close, color: Graphite.text),
+          Positioned.fill(
+            child: ClipRect(
+              child: OmiReadableWidth(
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Positioned(
+                      right: -10,
+                      top: top - 10,
+                      child: Image.asset(
+                        'assets/images/omi-with-rope-no-padding.webp',
+                        height: pendantHeight,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                      ),
+                    ),
+                    Positioned(
+                      left: 8,
+                      right: 20,
+                      top: top + 8,
+                      child: Row(
+                        children: [
+                          IconButton(
+                            key: closeKey,
+                            tooltip: closeLabel,
+                            onPressed: onClose,
+                            icon: const Icon(Icons.close, color: Graphite.text),
+                          ),
+                          const Spacer(),
+                          if (trailing != null) trailing!,
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-                const Spacer(),
-                if (trailing != null) trailing!,
-              ],
+              ),
             ),
           ),
         ],
