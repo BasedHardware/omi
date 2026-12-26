@@ -222,9 +222,9 @@ def _send_messages(messages: List[messaging.Message]) -> Any:
     return cast(Any, messaging.send_each(messages))  # type: ignore[reportUnknownMemberType]
 
 
-def _collect_send_results(response: Any, tokens: List[str]) -> Tuple[int, List[str]]:
-    """Return the successful-send count and permanently invalid tokens."""
-    invalid_tokens: List[str] = []
+def _collect_send_results(response: Any, tokens: List[str]) -> Tuple[int, Dict[str, str]]:
+    """Return the successful-send count and permanently invalid tokens with their error code."""
+    invalid_tokens: Dict[str, str] = {}
     success_count = 0
 
     for idx, result in enumerate(response.responses):
@@ -233,7 +233,7 @@ def _collect_send_results(response: Any, tokens: List[str]) -> Tuple[int, List[s
         elif result.exception:
             error_code = getattr(result.exception, 'code', None)
             if error_code in PERMANENT_FAILURE_CODES:
-                invalid_tokens.append(tokens[idx])
+                invalid_tokens[tokens[idx]] = error_code
                 logger.error(f'Invalid token removed - Error: {error_code}')
             else:
                 logger.error('FCM send failed error_type=%s', type(result.exception).__name__[:64])
@@ -316,8 +316,9 @@ def _send_to_user(
     # Token cleanup failure must not turn delivered messages into a reported failure.
     if invalid_tokens:
         try:
-            notification_db.remove_bulk_tokens(invalid_tokens)
-            _emit_tokens_invalidated(user_id, len(invalid_tokens))
+            removed = notification_db.remove_bulk_tokens(invalid_tokens)
+            if removed:
+                _emit_tokens_invalidated(user_id, removed)
         except Exception as e:
             logger.error('FCM invalid token cleanup error_type=%s', type(e).__name__[:64])
 
@@ -377,8 +378,9 @@ async def _send_to_user_async(
     # Token cleanup failure must not erase provider receipts already read.
     if invalid_tokens:
         try:
-            await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)
-            _emit_tokens_invalidated(user_id, len(invalid_tokens))
+            removed = await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)
+            if removed:
+                _emit_tokens_invalidated(user_id, removed)
         except Exception as e:
             logger.error('FCM invalid token cleanup error_type=%s', type(e).__name__[:64])
 
@@ -613,17 +615,17 @@ async def send_bulk_notification(user_tokens: List[str], title: str, body: str) 
         tag = _generate_tag(f"bulk:{title}:{body}")
         notification = messaging.Notification(title=title, body=body)
 
-        def send_batch(batch_tokens: List[str]) -> Tuple[Any, List[str]]:
+        def send_batch(batch_tokens: List[str]) -> Tuple[Any, Dict[str, str]]:
             messages = [_build_message(token, tag, notification=notification) for token in batch_tokens]
             response = _send_messages(messages)
 
             # Collect permanently invalid tokens
-            invalid_tokens: List[str] = []
+            invalid_tokens: Dict[str, str] = {}
             for idx, result in enumerate(response.responses):
                 if not result.success and result.exception:
                     error_code = getattr(result.exception, 'code', None)
                     if error_code in PERMANENT_FAILURE_CODES:
-                        invalid_tokens.append(batch_tokens[idx])
+                        invalid_tokens[batch_tokens[idx]] = error_code
                         logger.error(f"Invalid token found - Error: {error_code}")
 
             return response, invalid_tokens
@@ -635,7 +637,7 @@ async def send_bulk_notification(user_tokens: List[str], title: str, body: str) 
         results = await asyncio.gather(*tasks)
 
         # Remove invalid tokens
-        invalid_tokens = [token for _, batch_invalid in results for token in batch_invalid]
+        invalid_tokens = {token: code for _, batch_invalid in results for token, code in batch_invalid.items()}
         if invalid_tokens:
             logger.error(f"Removing {len(invalid_tokens)} invalid tokens")
             await run_blocking(db_executor, notification_db.remove_bulk_tokens, invalid_tokens)

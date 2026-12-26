@@ -13324,7 +13324,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialSlideSpeakersTitle => 'Konuşmacı adları, otomatik olarak algılanır';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Her konuşmada sınırsız soru';
+  String get paywallTrialSlideAskTitle => 'Tüm konuşmalarda ayda 1.000 soru';
 
   @override
   String get paywallTrialBubbleFollowUp => 'Bu toplantıdan bir takip e-postası taslağı oluştur.';
@@ -13369,7 +13369,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialProofLabel => 'İnsanlar ne diyor';
 
   @override
-  String get paywallTrialFeatureAsk => 'Sınırsız Ask Omi';
+  String get paywallTrialFeatureAsk => 'Omi\'ye ayda 1.000 soru';
 
   @override
   String get paywallTrialBilledMonthly => 'Aylık faturalandırılır';

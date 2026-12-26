@@ -10,7 +10,7 @@ Measured against the Firestore emulator before this fix, after two calls of 5 an
     {'date': '2026-01-01', 'chat.model-x.input_tokens': 12, ...}
 
 The counter is right and the shape is not. Every reader walks `feature -> model -> counter`
-(`_aggregate_summary`, `get_usage_summary`, `get_plan_usage_report`) and skips a value that is not a
+(`_aggregate_summary`, `get_plan_usage_report`) and skips a value that is not a
 dict, so usage summaries read empty on Firestore.
 """
 

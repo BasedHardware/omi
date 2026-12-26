@@ -49,6 +49,7 @@ from database.batch_account_authority import (
     write_account_authority,
 )
 from database.conversation_effect_fence import (
+    AccountUnavailable,
     ConversationEffectFenced,
     ConversationEffectSource,
     ProfileConversationInput,
@@ -3122,7 +3123,10 @@ def _own_connection(uid: str, app_key: str, stored: dict) -> dict:
     """
     own = own_credentials(stored)
     if stored.get('connected') and not own.get('connected'):
-        update_task_integration_sign_in(uid, app_key, own, {'connected': False})
+        try:
+            update_task_integration_sign_in(uid, app_key, own, {'connected': False})
+        except AccountUnavailable:
+            pass  # The account is being deleted: nothing more is stored, and the read still answers.
     return own
 
 
