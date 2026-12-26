@@ -17610,16 +17610,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get phoneHelpProBody => '升级即可获得实时云端文字记录和说话人标签，无需等待充电。';
 
   @override
-  String get leadAgentTitle => '主导智能体';
-
-  @override
-  String leadAgentDescription(String name) {
-    return '轻点您的吊坠即可说话。$name 会接收您说的话，并在自己的聊天中回复。';
-  }
-
-  @override
   String leadAgentNeedsSetup(String name) {
-    return '$name 尚未设置语音。请复制此提示词并粘贴给 $name。在此之前您说的话都会先等待它。';
+    return '$name尚未设置语音。请复制此提示词并发送给$name，让它能够响应你的挂坠按钮。';
   }
 
   @override
@@ -17653,65 +17645,62 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+  String get personaSourcesTitle => '允许你的 Persona 使用私密数据？';
 
   @override
-  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+  String get personaSourcesPublishTitle => '将你的 Persona 设为公开？';
 
   @override
   String personaSourcesPublicBody(String name) {
-    return '“$name” is public. People who chat with it can learn from anything it uses.';
+    return '“$name”是公开的。与它聊天的人可以从它使用的任何内容中学到东西。';
   }
 
   @override
-  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+  String get personaSourcesNow => '目前这可能包括你的私密记忆和最近的对话。';
 
   @override
   String personaSourcesPublishBody(String name) {
-    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+    return '“$name”公开后，与它聊天的人可以从它使用的任何内容中学到东西。请选择具体包含哪些内容。';
   }
 
   @override
-  String get personaSourcesPublicOnly => 'Use Public Data Only';
+  String get personaSourcesPublicOnly => '仅使用公开数据';
 
   @override
-  String get personaSourcesPublicOnlyDetail =>
-      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+  String get personaSourcesPublicOnlyDetail => '仅包括设为公开的记忆和你已关联的 X 帖子。Omi 会相应地重写你的 Persona 及其描述。';
 
   @override
-  String get personaSourcesAllow => 'Allow Private Data';
+  String get personaSourcesAllow => '允许私密数据';
 
   @override
-  String get personaSourcesAllowDetail =>
-      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+  String get personaSourcesAllowDetail => '还包括你的私密记忆和最近的对话。其他人可能得知其中的内容。';
 
   @override
-  String get personaSourcesLater =>
-      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+  String get personaSourcesLater => '在你做出选择之前不会有任何变化。你可以稍后在“设置”的“数据与隐私”下回答或更改。';
 
   @override
-  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+  String get personaSourcesChangeLater => '你可以稍后在“设置”的“数据与隐私”下进行更改。';
 
   @override
-  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+  String get personaSourcesSavedPublicOnly => '已保存。Omi 正在重写你的 Persona。';
 
   @override
-  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+  String get personaSourcesSavedAllowed => '已保存。你的 Persona 可以使用私密数据。';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => '公开 Persona';
 
   @override
-  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+  String get personaSourcesSettingDetail => '人们可以从你的 Persona 中了解到什么';
 
   @override
-  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+  String get personaSourcesStatePublicOnly => '仅使用公开记忆和 X 帖子';
 
   @override
-  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+  String get personaSourcesStateAllowed => '可以使用私密记忆和对话';
 
   @override
-  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+  String get personaSourcesStateUnanswered => '尚未选择。可以使用最近的对话';
 
   @override
   String get freshNoOmiGetOne => '还没有 Omi？立即购买';
@@ -17921,4 +17910,68 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get doubleTapAskOmi => '询问 Omi（单击已关闭）';
+
+  @override
+  String get pendantButtonTitle => '挂坠按钮';
+
+  @override
+  String get pendantButtonOmi => 'Omi（默认）';
+
+  @override
+  String get pendantButtonOmiDetail => '响应你的挂坠按钮';
+
+  @override
+  String get pendantButtonLiveWebhook => '在线 · Webhook';
+
+  @override
+  String get pendantButtonLiveListening => '在线 · 监听中';
+
+  @override
+  String get pendantButtonQueuing => '就绪 · 离线排队中';
+
+  @override
+  String get pendantButtonNeedsSetup => '需要设置语音';
+
+  @override
+  String get pendantButtonSetUpAgent => '为语音设置智能体…';
+
+  @override
+  String get pendantButtonSetUpHint => '点按此列表中的智能体以连接它，或复制其语音设置提示词。';
+
+  @override
+  String get pendantButtonSendTest => '发送测试';
+
+  @override
+  String get pendantButtonTestDelivered => '已送达';
+
+  @override
+  String pendantButtonTestDeliveredIn(int latencyMs) {
+    return '已在 $latencyMs 毫秒内送达';
+  }
+
+  @override
+  String get pendantButtonTestNotConfigured => '语音收件箱尚未配置';
+
+  @override
+  String get pendantButtonTestNotListening => '智能体当前未在监听';
+
+  @override
+  String get pendantButtonTestWakeUnavailable => '唤醒服务不可用 — 请重试';
+
+  @override
+  String get pendantButtonTestTimeout => '等待 Webhook 超时';
+
+  @override
+  String get pendantButtonTestUrlRejected => 'Webhook URL 被拒绝';
+
+  @override
+  String pendantButtonTestStatus(String code) {
+    return 'Webhook 返回了 $code';
+  }
+
+  @override
+  String get pendantButtonTestRateLimited => '测试过于频繁。请等待一分钟后再试。';
+
+  @override
+  String get pendantButtonTestFailed => '无法发送测试。请重试。';
 }
