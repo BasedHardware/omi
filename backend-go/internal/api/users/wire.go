@@ -31,6 +31,22 @@ func decodeBody[T any](in apix.Input, dst *T) *apix.Error {
 		return apix.BadJSON(syntax.Offset - 1)
 	}
 	if wrong, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		if wrong.Field == "" {
+			return invalid("", "model_attributes_type", json.RawMessage(in.Body))
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(in.Body, &fields) == nil {
+			kind := wrong.Type.Kind().String() + "_type"
+			if wrong.Value == "string" {
+				switch kind {
+				case "bool_type":
+					kind = "bool_parsing"
+				case "float64_type":
+					kind = "float_parsing"
+				}
+			}
+			return invalid(wrong.Field, kind, fields[wrong.Field])
+		}
 		return invalid(wrong.Field, wrong.Type.Kind().String()+"_type", wrong.Value)
 	}
 	return invalid("", "model_attributes_type", nil)
@@ -42,7 +58,9 @@ func invalid(field, kind string, input any) *apix.Error {
 		loc = append(loc, field)
 	}
 	msg := map[string]string{
-		"missing": "Field required", "string_type": "Input should be a valid string", "bool_type": "Input should be a valid boolean",
+		"bool_parsing":  "Input should be a valid boolean, unable to interpret input",
+		"float_parsing": "Input should be a valid number, unable to parse string as a number",
+		"missing":       "Field required", "string_type": "Input should be a valid string", "bool_type": "Input should be a valid boolean",
 		"int64_type": "Input should be a valid integer", "float64_type": "Input should be a valid number", "slice_type": "Input should be a valid list",
 		"model_attributes_type": "Input should be a valid dictionary or object to extract fields from",
 		"extra_forbidden":       "Extra inputs are not permitted", "string_too_short": "String should have at least 1 character",
@@ -67,6 +85,14 @@ func invalid(field, kind string, input any) *apix.Error {
 	return apix.Invalid(apix.Issue{Loc: loc, Type: kind, Msg: msg, Input: input})
 }
 
+func requiredField(in apix.Input, name, kind string) *apix.Error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(in.Body, &fields) == nil && fields[name] != nil {
+		return invalid(name, kind, nil)
+	}
+	return invalid(name, "missing", json.RawMessage(in.Body))
+}
+
 func decodeLanguage(in apix.Input) (Patch, *apix.Error) {
 	var body struct {
 		Language *string `json:"language"`
@@ -75,7 +101,7 @@ func decodeLanguage(in apix.Input) (Patch, *apix.Error) {
 		return Patch{}, err
 	}
 	if body.Language == nil {
-		return Patch{}, invalid("language", "missing", map[string]any{})
+		return Patch{}, requiredField(in, "language", "string_type")
 	}
 	code, single := rules.Language(*body.Language)
 	if code == "" {
@@ -86,16 +112,21 @@ func decodeLanguage(in apix.Input) (Patch, *apix.Error) {
 
 func decodePreferences(in apix.Input) (Patch, *apix.Error) {
 	var body struct {
-		Single     *bool     `json:"single_language_mode"`
-		Vocabulary *[]string `json:"vocabulary"`
+		Single     json.RawMessage `json:"single_language_mode"`
+		Vocabulary *[]string       `json:"vocabulary"`
 	}
 	if err := decodeBody(in, &body); err != nil {
 		return Patch{}, err
 	}
+	var issues []apix.Issue
+	single := laxBool("single_language_mode", body.Single, &issues)
+	if len(issues) > 0 {
+		return Patch{}, apix.Invalid(issues...)
+	}
 	if body.Vocabulary != nil && len(*body.Vocabulary) > 100 {
 		return Patch{}, &apix.Error{Status: 400, Reason: reasonVocabulary, Detail: "Custom vocabulary is limited to 100 terms"}
 	}
-	return Patch{Single: body.Single, Vocabulary: body.Vocabulary}, nil
+	return Patch{Single: single, Vocabulary: body.Vocabulary}, nil
 }
 
 // decodeOnboarding is OnboardingStateUpdate: pydantic's lax bool and strict str, every
@@ -215,19 +246,25 @@ func decodeRecording(in apix.Input) (Patch, *apix.Error) {
 
 func decodeConsent(in apix.Input) (bool, *apix.Error) {
 	var body struct {
-		Enabled    *bool `json:"enabled"`
-		Disclosure bool  `json:"disclosure_accepted"`
+		Enabled    json.RawMessage `json:"enabled"`
+		Disclosure json.RawMessage `json:"disclosure_accepted"`
 	}
 	if err := decodeBody(in, &body); err != nil {
 		return false, err
 	}
-	if body.Enabled == nil {
-		return false, invalid("enabled", "missing", map[string]any{})
+	var issues []apix.Issue
+	enabled := laxBool("enabled", body.Enabled, &issues)
+	disclosure := laxBool("disclosure_accepted", body.Disclosure, &issues)
+	if len(issues) > 0 {
+		return false, apix.Invalid(issues...)
 	}
-	if *body.Enabled && !body.Disclosure {
+	if enabled == nil {
+		return false, requiredField(in, "enabled", "bool_type")
+	}
+	if *enabled && (disclosure == nil || !*disclosure) {
 		return false, &apix.Error{Status: 422, Reason: reasonDisclosure, Detail: "location context requires accepting the provider disclosure"}
 	}
-	return *body.Enabled, nil
+	return *enabled, nil
 }
 
 func (p Ports) profile(ctx context.Context, call apix.Call, _ struct{}) (answer, error) {

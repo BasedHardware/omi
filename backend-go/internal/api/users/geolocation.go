@@ -26,10 +26,10 @@ func decodeGeolocation(in apix.Input) (Geolocation, *apix.Error) {
 		return value, err
 	}
 	if value.Latitude == nil {
-		return value, invalid("latitude", "missing", nil)
+		return value, requiredField(in, "latitude", "float64_type")
 	}
 	if value.Longitude == nil {
-		return value, invalid("longitude", "missing", nil)
+		return value, requiredField(in, "longitude", "float64_type")
 	}
 	if value.CaptureSource != nil {
 		switch *value.CaptureSource {

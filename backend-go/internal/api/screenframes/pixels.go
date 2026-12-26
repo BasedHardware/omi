@@ -35,21 +35,22 @@ func decodeUpload(in apix.Input) (uploadInput, *apix.Error) {
 	if err != nil {
 		return uploadInput{}, err
 	}
-	device := query(in, "device_id")
-	if !textLength(device, 1, 256) {
-		return uploadInput{}, issue("query", "device_id", "value_error", "Invalid device_id")
-	}
-	generation, err := queryInt(in, "account_generation", 0, 0, math.MaxInt64, true)
-	if err != nil {
-		return uploadInput{}, err
-	}
+	device, issues := apix.QueryString(in, "device_id")
+	generation, problems := apix.QueryInt(in, "account_generation")
+	issues = append(issues, problems...)
 	mediaType, params, parseErr := mime.ParseMediaType(in.Header("Content-Type"))
 	if parseErr != nil || mediaType != "multipart/form-data" || params["boundary"] == "" {
-		return uploadInput{}, issue("body", "file", "missing", "Field required")
+		issues = append(issues, apix.Issue{Type: "missing", Loc: []any{"body", "file"}, Msg: "Field required"})
+	}
+	if len(issues) > 0 {
+		return uploadInput{}, apix.Invalid(issues...)
+	}
+	if !textLength(device, 1, 256) || generation < 0 {
+		return uploadInput{}, issue("query", "device_id", "value_error", "Invalid device_id")
 	}
 	r := multipart.NewReader(bytes.NewReader(in.Body), params["boundary"])
 	payload, err := uploadPart(r)
-	return uploadInput{id, Device{device, generation}, payload}, err
+	return uploadInput{id, Device{device, int64(generation)}, payload}, err
 }
 
 func uploadPart(r *multipart.Reader) ([]byte, *apix.Error) {
@@ -155,6 +156,9 @@ func (s service) upload(ctx context.Context, call apix.Call, req uploadInput) (E
 
 func (s service) promote(ctx context.Context, call apix.Call, req promotionInput) (Envelope, error) {
 	if s.Objects == nil {
+		if _, err := s.Requests.Status(ctx, call, req.id, req.promotion.Generation); err != nil {
+			return Envelope{}, requestError(err, 409, "frame_request_promotion_conflict")
+		}
 		return Envelope{}, refusal(503, reasonUnavailable, "Frame object store unavailable")
 	}
 	row, err := s.Promotions.ReservePromotion(ctx, call, req.id, req.promotion)

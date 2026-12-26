@@ -153,3 +153,77 @@ statement. Renewals use a separate small pool so a busy work pool cannot starve 
   adapter call needs a deadline.
 - A resume scheduled for later keeps its secret in memory until then, on one replica. A restart
   or five busy-lock deferrals drop it and the job waits for the next caller.
+
+## Fair selection with idle tenants
+
+Both candidate queries still walk (last_claim, uid) and check the job, lane,
+check_after, supported formats and any audio ceiling. Only a definite false in
+queue_tenants.scheduled skips an owner. An unfinished job, even a funding hold,
+keeps its owner eligible for the walk. The flag gives no permission to run.
+
+Migration 009 installs triggers so older binaries can still enqueue or redrive.
+Opening work takes a key share lock before reading the flag. Closing work tries
+FOR UPDATE SKIP LOCKED and checks for remaining work in a new READ COMMITTED
+snapshot. A busy owner or a stronger isolation level can leave an extra candidate.
+A concurrent opener either prevents the removal or sees the new flag and resets it.
+Enqueue orders the tenant before either unique key, as batch admission already does.
+The false conflict condition locks without updating on a duplicate.
+
+### Existing queues
+
+With deploy approval, run these separately in the installation schema before
+manual migration. Use a short lock timeout and retry the metadata change if busy.
+
+```sql
+ALTER TABLE queue_tenants ADD COLUMN scheduled boolean;
+CREATE INDEX CONCURRENTLY queue_tenants_scheduled ON queue_tenants (last_claim, uid)
+    WHERE scheduled IS NOT FALSE;
+```
+
+Check the definition, indisvalid and indisready. Fresh installations default
+to false. On upgrades the pre-added column stays nullable with a NULL default
+so mixed versions retain the old admission behavior. Once all writers use
+tenant-first admission, run the following ALTER separately. Then run the
+backfill in short READ COMMITTED transactions, advancing by uid and revisiting
+skipped rows. The second statement must use a fresh snapshot. Only pass IDs returned
+by the first statement in that transaction.
+
+```sql
+ALTER TABLE queue_tenants ALTER COLUMN scheduled SET DEFAULT false;
+
+SELECT uid FROM queue_tenants WHERE uid > $1 AND scheduled IS NULL
+ORDER BY uid LIMIT 500 FOR UPDATE SKIP LOCKED;
+UPDATE queue_tenants t SET scheduled=EXISTS
+    (SELECT FROM queue_jobs j WHERE j.uid=t.uid AND j.outcome IS NULL)
+WHERE t.uid=ANY($1::text[]) AND t.scheduled IS NULL;
+```
+
+Vacuum and analyze queue_tenants after backfill. Check index size and consider
+REINDEX INDEX CONCURRENTLY after pruning a large inactive population. The old
+turn index stays available for older workers. No new runtime grants are needed.
+
+### PostgreSQL 16 measurements
+
+Median of five alternating pairs of EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)
+runs, each with a local restart and file cache eviction request before the cold
+read, then the same query warm. Both fixtures had a long prefix of idle owners.
+The first was the 7% workerd fixture after dispatch. The second used unlogged
+copies of the three queue tables with the same indexes, 600,000 tenants and
+18 million jobs, 95% complete. Every eighth tenant had twelve timed jobs and
+active tenants among the first 270,000 had already taken a turn. Three owners
+had about 50,000 jobs each. Sizes are for the partial index alone, with the
+larger size measured by replaying the same tenant inserts.
+
+| Scale | Cold ms before → after | Warm ms before → after | Warm buffers | Index bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 7% | 136.565 → 3.370 | 65.230 → 0.171 | 192552 → 41 | 1007616 |
+| 30% | 318.648 → 3.536 | 261.784 → 0.164 | 714912 → 45 | 6397952 |
+
+When the first tenant has runnable work the original plan was already cheap.
+The 75-second 64-worker repeat on the 7% queue averaged 1.58 ms per selection
+(1,600 calls, max 32.68 ms), down from 115.66 ms. It completed 7,437 admissions
+and 14,815 status requests without errors or deadlocks. Eleven admission lock
+waits reached 50 ms, the longest 130 ms. The run used preloaded jobs and rebuilt
+chunk data. The paired plans isolate the selection change better than the two
+worker runs. TestScheduledTurns compares 250 actual lease decisions to a seeded
+model of tenant turns, pauses, lane heads and duration ceilings.

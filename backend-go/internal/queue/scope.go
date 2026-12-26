@@ -122,10 +122,14 @@ WHERE uid=$1 AND kind=$2 AND subject=$3 AND outcome IS NULL AND initializing
 ORDER BY created_at,job_key LIMIT 1`, sc.tenant, kind, subject))
 }
 
+// Match batch admission's tenant-before-job order. Even a conflict that
+// needs no write locks the tenant before competing for a lane or job key.
 const insertJob = `WITH tenant AS (
- INSERT INTO queue_tenants(uid) VALUES ($2) ON CONFLICT DO NOTHING
+ INSERT INTO queue_tenants(uid) VALUES ($2)
+ ON CONFLICT (uid) DO UPDATE SET scheduled=true WHERE false
+ RETURNING uid
 ), lane AS (
- INSERT INTO queue_lanes(uid,kind,order_key) SELECT $2,$3,$9::text WHERE $9 IS NOT NULL
+ INSERT INTO queue_lanes(uid,kind,order_key) SELECT $2,$3,$9::text FROM (SELECT count(*) FROM tenant) locked WHERE $9 IS NOT NULL
  ON CONFLICT DO NOTHING
 ), j AS (
  INSERT INTO queue_jobs AS q (job_key,uid,kind,subject,meta,budget_allowed,gated,initializing,order_key,
@@ -133,6 +137,7 @@ const insertJob = `WITH tenant AS (
                         custody_deadline,held_order_key,audio_seconds,timed_generation,timed_deadline)
  SELECT $1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $19::timestamptz IS NULL THEN $9 END,$10,$11,$12,$13,$14,$15,$16,$17,$18,
         $19,CASE WHEN $19 IS NOT NULL THEN $9 END,$20,$21,$22
+ FROM (SELECT count(*) FROM tenant) locked
  ON CONFLICT DO NOTHING
  RETURNING ` + rawColumns + `
 )

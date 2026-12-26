@@ -82,6 +82,10 @@ func issueMessage(kind string) string {
 	switch kind {
 	case "missing":
 		return "Field required"
+	case "bool_type":
+		return "Input should be a valid boolean"
+	case "bool_parsing":
+		return "Input should be a valid boolean, unable to interpret input"
 	case "string_type":
 		return "Input should be a valid string"
 	case "string_too_short", "string_too_long":
@@ -141,10 +145,19 @@ func (m model) text(name string, p presence, minLen, maxLen int) (string, bool) 
 	length := rules.PythonLen(out)
 	if length < minLen {
 		m.add("string_too_short", value, name)
+		v := &(*m.issues)[len(*m.issues)-1]
+		v.Msg = "String should have at least " + strconv.Itoa(minLen) + " character"
+		if minLen != 1 {
+			v.Msg += "s"
+		}
+		v.Context = map[string]any{"min_length": minLen}
 		return "", false
 	}
 	if maxLen > 0 && length > maxLen {
 		m.add("string_too_long", value, name)
+		v := &(*m.issues)[len(*m.issues)-1]
+		v.Msg = "String should have at most " + strconv.Itoa(maxLen) + " characters"
+		v.Context = map[string]any{"max_length": maxLen}
 		return "", false
 	}
 	return out, true

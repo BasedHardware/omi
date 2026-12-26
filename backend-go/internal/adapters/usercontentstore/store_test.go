@@ -213,21 +213,21 @@ func TestChatReporting(t *testing.T) {
 	if err := store.ChatRating(ctx, call, usercontent.Rating{ID: "missing", Value: 1}); err != nil {
 		t.Fatal(err)
 	}
-	event, err := b.docs.Raw.Doc("feedback_events/absent").Get(ctx)
-	if err != nil || event.Data()["target_id"] != "missing" {
-		t.Fatalf("missing-message feedback lost: %v", err)
+	events, err := b.docs.Raw.Collection("feedback_events").Documents(ctx).GetAll()
+	if err != nil || len(events) != 0 {
+		t.Fatalf("unexpected feedback count %d: %v", len(events), err)
 	}
 	b.setDoc(t, "users/"+b.owner+"/messages/id", map[string]any{"id": "rated", "plugin_id": "legacy", "metadata": `{"continuityKey":"notification:mentor:abcd1234"}`})
 	if err = b.base.ChatRating(ctx, call, usercontent.Rating{ID: "rated", Value: 1, Version: "0.12.365"}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := b.docs.Raw.Collection("analytics").Documents(ctx).GetAll()
-	if err != nil || len(rows) != 2 {
-		t.Fatalf("expected both analytics rows: %d, %v", len(rows), err)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("expected one analytics row: %d, %v", len(rows), err)
 	}
 	for _, row := range rows {
 		data := row.Data()
-		if data["message_id"] == "rated" && (data["notification_kind"] != "mentor" || data["app_id"] != "legacy" || data["app_build"] != "0.12.365") {
+		if data["message_id"] != "rated" || (data["notification_kind"] != "mentor" || data["app_id"] != "legacy" || data["app_build"] != "0.12.365") {
 			t.Fatal("missing rating triage fields")
 		}
 	}

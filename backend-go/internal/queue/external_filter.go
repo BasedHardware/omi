@@ -81,7 +81,7 @@ const externalCandidate = `
  ) j
  WHERE EXISTS (SELECT FROM queue_jobs a WHERE a.ready_at<=statement_timestamp()
    AND a.audio_seconds>0 AND a.audio_seconds<=$3)
- AND t.check_after<=statement_timestamp() AND EXISTS (
+ AND t.scheduled IS NOT FALSE AND t.check_after<=statement_timestamp() AND EXISTS (
    SELECT 1 FROM queue_jobs d WHERE d.uid=t.uid AND d.ready_at<=statement_timestamp() AND d.kind=ANY($1)
  )
  ORDER BY t.last_claim,t.uid LIMIT 1 FOR UPDATE OF t SKIP LOCKED`

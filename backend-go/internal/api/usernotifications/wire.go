@@ -26,25 +26,26 @@ func body(in apix.Input) (decoder, *apix.Error) {
 		if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
 			return d, apix.BadJSON(syntax.Offset - 1)
 		}
-		return d, apix.Invalid(apix.Issue{Type: "model_attributes_type", Loc: []any{"body"}, Msg: "Expected an object"})
+		return d, apix.Invalid(apix.Issue{Type: "model_attributes_type", Loc: []any{"body"}, Msg: "Input should be a valid dictionary or object to extract fields from", Input: json.RawMessage(raw)})
 	}
 	return d, nil
 }
 
 func (d *decoder) issue(field, kind, msg string) {
-	issue := apix.Issue{Type: kind, Loc: []any{"body", field}, Msg: msg}
-	if field == "time_zone" || field == "registration_order" || field == "fcm_token" {
-		issue.Input = d.fields[field]
-		switch kind {
-		case "missing":
-			issue.Input = d.fields
-		case "value_error":
-			issue.Context = map[string]any{"error": struct{}{}}
-		case "greater_than_equal":
-			issue.Context = map[string]any{"ge": 1}
-		case "less_than_equal":
-			issue.Context = map[string]any{"le": 9007199254740991}
-		}
+	issue := apix.Issue{Type: kind, Loc: []any{"body", field}, Msg: msg, Input: d.fields[field]}
+	switch kind {
+	case "missing":
+		issue.Input = d.fields
+	case "int_parsing":
+		issue.Msg = "Input should be a valid integer, unable to parse string as an integer"
+	case "bool_parsing":
+		issue.Msg = "Input should be a valid boolean, unable to interpret input"
+	case "value_error":
+		issue.Context = map[string]any{"error": map[string]any{}}
+	case "greater_than_equal":
+		issue.Context = map[string]any{"ge": 1}
+	case "less_than_equal":
+		issue.Context = map[string]any{"le": 9007199254740991}
 	}
 	d.issues = append(d.issues, issue)
 }

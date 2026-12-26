@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -16,10 +17,13 @@ func decodeResolution(in apix.Input, status TerminalStatus) (Resolution, []apix.
 	if len(values) == 0 {
 		issues = append(issues, apix.Issue{Type: "missing", Loc: []any{"header", "X-Account-Generation"}, Msg: "Field required"})
 	} else {
-		generation, kind, message := resolutionGeneration(values[0])
+		generation, kind, message := resolutionGeneration(generationText(values[0]))
 		request.Generation = generation
 		if kind != "" {
-			issues = append(issues, apix.Issue{Type: kind, Loc: []any{"header", "X-Account-Generation"}, Msg: message, Input: values[0]})
+			issues = append(issues, apix.Issue{Type: kind, Loc: []any{"header", "X-Account-Generation"}, Msg: message, Input: generationText(values[0])})
+			if kind == "greater_than_equal" {
+				issues[len(issues)-1].Context = map[string]any{"ge": 0}
+			}
 		}
 	}
 	reason, bodyIssues, err := decodeResolutionReason(in.Body)
@@ -66,7 +70,7 @@ func decodeResolutionReason(body []byte) (string, []apix.Issue, error) {
 		case !ok:
 			issues = append(issues, apix.Issue{Type: "string_type", Loc: []any{"body", "reason"}, Msg: "Input should be a valid string", Input: raw})
 		case utf8.RuneCountInString(text) > 64:
-			issues = append(issues, apix.Issue{Type: "string_too_long", Loc: []any{"body", "reason"}, Msg: "String should have at most 64 characters", Input: raw})
+			issues = append(issues, apix.Issue{Type: "string_too_long", Loc: []any{"body", "reason"}, Msg: "String should have at most 64 characters", Context: map[string]any{"max_length": 64}, Input: raw})
 		default:
 			reason = text
 		}
@@ -92,4 +96,13 @@ func decodeResolutionReason(body []byte) (string, []apix.Issue, error) {
 		}
 	}
 	return reason, issues, nil
+}
+
+// Starlette decodes raw HTTP header bytes as Latin-1.
+func generationText(raw string) string {
+	var b strings.Builder
+	for i := range len(raw) {
+		b.WriteRune(rune(raw[i]))
+	}
+	return b.String()
 }

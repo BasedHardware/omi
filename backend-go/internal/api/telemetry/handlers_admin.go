@@ -128,6 +128,9 @@ func (u *unit) decodeCreate(in apix.Input) (createRequest, *apix.Error) {
 	if fail := m.refusal(); fail != nil {
 		return createRequest{}, fail
 	}
+	if a.ID == "" {
+		return createRequest{}, &apix.Error{Status: 500, Reason: ReasonAnnouncementInvalid, Raw: []byte("Internal Server Error"), Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+	}
 	if strings.TrimSpace(a.ID) == "" {
 		// A blank id names no document. Python accepts the body and then fails in the store.
 		return createRequest{}, apix.Invalid(apix.Issue{

@@ -44,7 +44,7 @@ func TestEntitlementMigrationFromPopulated003(t *testing.T) {
 	}
 	// Compare all preexisting fields, including the owner's timer and lane membership.
 	const snapshot = `SELECT jsonb_build_object('owner',
- (SELECT to_jsonb(t)-'entitlement_generation'-'entitlement_check_at' FROM queue_tenants t),
+ (SELECT to_jsonb(t)-'scheduled'-'entitlement_generation'-'entitlement_check_at' FROM queue_tenants t),
  'lanes',(SELECT jsonb_agg(l) FROM queue_lanes l),
  'jobs',(SELECT jsonb_agg(to_jsonb(j)-'custody_deadline'-'held_order_key'-'audio_seconds'-'owed_since'
  -'timed_deadline'-'timed_generation' ORDER BY job_key) FROM queue_jobs j))::text`
@@ -66,6 +66,13 @@ func TestEntitlementMigrationFromPopulated003(t *testing.T) {
 	}
 	if _, err = s.pool.Exec(ctx, `CREATE INDEX CONCURRENTLY queue_jobs_audio_due ON queue_jobs (audio_seconds, ready_at)
 		WHERE audio_seconds>0 AND ready_at IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.pool.Exec(ctx, "ALTER TABLE queue_tenants ADD COLUMN scheduled boolean"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.pool.Exec(ctx, `CREATE INDEX CONCURRENTLY queue_tenants_scheduled ON queue_tenants (last_claim,uid)
+        WHERE scheduled IS NOT FALSE`); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Migrate(ctx); err != nil {

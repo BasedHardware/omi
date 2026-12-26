@@ -78,6 +78,14 @@ func normalizeTimestamp(s string) (string, bool) {
 
 func decodeSync(in apix.Input) (syncInput, *apix.Error) {
 	req, err := decodeJSON[syncInput](in, false)
+	if req.Rows == nil || err != nil {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(in.Body, &fields) == nil {
+			if rows := fields["rows"]; len(rows) > 0 && rows[0] != '[' {
+				return req, apix.Invalid(apix.Issue{Type: "list_type", Loc: []any{"body", "rows"}, Msg: "Input should be a valid list", Input: rows})
+			}
+		}
+	}
 	switch {
 	case err != nil:
 		return req, err
@@ -90,7 +98,10 @@ func decodeSync(in apix.Input) (syncInput, *apix.Error) {
 	}
 	for i, row := range req.Rows {
 		stamp, ok := normalizeTimestamp(row.Timestamp)
-		if !ok || row.ID == nil {
+		if !ok {
+			return req, apix.Invalid(apix.Issue{Type: "value_error", Loc: []any{"body", "rows", i, "timestamp"}, Msg: "Value error, screen activity timestamp must be ISO-8601 compatible", Input: row.Timestamp, Context: map[string]any{"error": map[string]any{}}})
+		}
+		if row.ID == nil {
 			return req, issue("body", "rows", "value_error", "Invalid row identifier or timestamp")
 		}
 		req.Rows[i].Timestamp = stamp
@@ -251,7 +262,7 @@ func decodeActivity(in apix.Input) (ActivityQuery, *apix.Error) {
 	if !textLength(req.App, 0, 500) {
 		return req, apix.Invalid(apix.Issue{Type: "string_too_long", Loc: []any{"query", "app_filter"}, Input: req.App, Context: map[string]any{"max_length": 500}, Msg: "String should have at most 500 characters"})
 	}
-	limit, err := queryInt(in, "limit", 500, 1, summaryLimit, false)
+	limit, err := queryInt(in, "limit", 500, 1, summaryLimit)
 	req.Limit = int(limit)
 	return req, err
 }

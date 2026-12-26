@@ -24,6 +24,7 @@ func TestRecordedReads(t *testing.T) {
 	var recorded struct {
 		Docs  map[string]map[string]any `json:"docs"`
 		Cases []struct {
+			Media  string          `json:"media"`
 			Admin  bool            `json:"admin"`
 			Cache  string          `json:"cache"`
 			Target string          `json:"target"`
@@ -35,7 +36,7 @@ func TestRecordedReads(t *testing.T) {
 		t.Fatalf("read corpus: %v", err)
 	}
 	revisions := make(map[string]string)
-	base, token := readFixture(t, recorded.Docs, revisions)
+	base, token, _, _ := readFixture(t, recorded.Docs, revisions)
 	client := &http.Client{Timeout: 5 * time.Second}
 	defer client.CloseIdleConnections()
 	for _, tc := range recorded.Cases {
@@ -69,13 +70,16 @@ func TestRecordedReads(t *testing.T) {
 			for marker, stamp := range revisions {
 				expected = strings.ReplaceAll(expected, marker, stamp)
 			}
-			py := apiddiff.Response{Body: []byte(expected), Status: tc.Status, Media: "application/json", CacheControl: tc.Cache}
+			if tc.Media == "text/plain" {
+				if err := json.Unmarshal(tc.Body, &expected); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				tc.Media = "application/json"
+			}
+			py := apiddiff.Response{Body: []byte(expected), Status: tc.Status, Media: tc.Media, CacheControl: tc.Cache}
 			goReply := apiddiff.Response{Body: body, Status: resp.StatusCode, Media: media, CacheControl: resp.Header.Get("Cache-Control")}
 			diff := apiddiff.Compare(py, goReply)
-			// TestListStaysOnPython requires the store to count an out-of-range limit.
-			if (tc.Target == "/v1/conversations?limit=0" || tc.Target == "/v1/conversations?limit=1001") && tc.Status == http.StatusUnprocessableEntity && resp.StatusCode == http.StatusServiceUnavailable {
-				t.Skip("known difference: Python 422, Go 503")
-			}
 			if len(diff) > 0 {
 				t.Errorf("Python %d vs Go %d: %v", tc.Status, resp.StatusCode, diff)
 			}
@@ -83,7 +87,7 @@ func TestRecordedReads(t *testing.T) {
 	}
 }
 
-func readFixture(t *testing.T, docs map[string]map[string]any, revisions map[string]string) (string, string) {
+func readFixture(t *testing.T, docs map[string]map[string]any, revisions map[string]string) (string, string, docstoretest.Bench, string) {
 	t.Helper()
 	bench := docstoretest.Open(t)
 	redis := redistest.Config(t, os.Getenv)
@@ -108,7 +112,9 @@ func readFixture(t *testing.T, docs map[string]map[string]any, revisions map[str
 	}
 	for path, fields := range docs {
 		if strings.HasPrefix(path, "import_jobs/") {
-			fields["uid"] = uid
+			if fields["uid"] == nil {
+				fields["uid"] = uid
+			}
 		} else {
 			path = owner + "/" + path
 			for _, name := range []string{"created_at", "updated_at", "started_at", "finished_at"} {
@@ -128,6 +134,6 @@ func readFixture(t *testing.T, docs map[string]map[string]any, revisions map[str
 			revisions["@revision/"+id] = result.UpdateTime.UTC().Format("2006-01-02T15:04:05.000000Z")
 		}
 	}
-	api, _ := startSelected(t, &batch{}, "all", "--allowlist=action-items,appscatalog,chat-sessions,conversations,desktop-prompts,folders,integrations,mcp-hosted,screen-frames,staged-tasks,telemetry,user-content,workstreams")
-	return "http://" + api.String(), token
+	api, _ := startSelected(t, &batch{}, "all", "--allowlist=action-items,appscatalog,chat-sessions,conversations,desktop-prompts,edge,folders,goals,insights,integrations,mcp-hosted,phone-calls,screen-frames,staged-tasks,synchttp-status-poll,telemetry,user-content,user-migration,user-notifications,users,userstail,workstreams")
+	return "http://" + api.String(), token, bench, owner
 }

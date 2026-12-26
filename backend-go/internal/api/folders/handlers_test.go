@@ -246,7 +246,7 @@ func TestARefusedRequestShapeIs422WithItsLocationAndType(t *testing.T) {
 	refusal := refusalOf(t, err)
 	detail := text(t, refusal.Detail)
 	if refusal.Status != 422 || refusal.Reason != apix.ReasonInvalidRequest ||
-		detail != `[{"type":"string_too_short","loc":["body","name"],"msg":"","input":null}]` {
+		detail != `[{"type":"string_too_short","loc":["body","name"],"msg":"String should have at least 1 character","input":"","ctx":{"min_length":1}}]` {
 		t.Fatalf("refusal = %d %s %s", refusal.Status, refusal.Reason, detail)
 	}
 	_, err = serve(t, unit(&ports{}), "POST", "/v1/folders", apix.Input{Body: []byte(`{"name":`)})

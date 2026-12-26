@@ -156,6 +156,7 @@ func manualOnly(name string) bool {
 		"006_guard_token_fence.sql",
 		"007_tenant_jobs.sql",
 		"008_audio_due.sql",
+		"009_scheduled.sql",
 		"001_session.sql",
 		"002_upload_receipts.sql",
 		"003_compute_reservation.sql",

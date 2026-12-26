@@ -2,6 +2,7 @@ package phonecalls
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/phonecalls/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -76,7 +77,24 @@ func decodeNumber(in apix.Input) (string, *apix.Error) {
 		if violation.Type == rules.TypeJSONInvalid {
 			return "", apix.BadJSON(0)
 		}
-		issues = append(issues, apix.Issue{Type: violation.Type, Loc: violation.Loc})
+		v := apix.Issue{Type: violation.Type, Loc: violation.Loc}
+		switch v.Type {
+		case rules.TypeNotObject:
+			v.Msg = "Input should be a valid dictionary or object to extract fields from"
+			v.Input = json.RawMessage(in.Body)
+		case rules.TypeMissing:
+			v.Msg = "Field required"
+			if len(violation.Loc) > 1 {
+				v.Input = json.RawMessage(in.Body)
+			}
+		case rules.TypeString:
+			v.Msg = "Input should be a valid string"
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(in.Body, &fields) == nil {
+				v.Input = fields["phone_number"]
+			}
+		}
+		issues = append(issues, v)
 	}
 	return "", apix.Invalid(issues...)
 }

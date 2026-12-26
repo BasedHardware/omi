@@ -199,11 +199,26 @@ func invalidBody(name, kind string, value any) *apix.Error {
 	if name != "" {
 		loc = append(loc, name)
 	}
-	msg := "Invalid value"
-	if kind == "missing" {
-		msg = "Field required"
+	v := apix.Issue{Type: kind, Loc: loc, Input: value, Msg: "Invalid value"}
+	switch kind {
+	case "missing":
+		v.Msg = "Field required"
+	case "model_attributes_type":
+		v.Msg = "Input should be a valid dictionary or object to extract fields from"
+	case "string_type":
+		v.Msg = "Input should be a valid string"
+	case "string_too_short":
+		if name == "name" {
+			v.Msg = "String should have at least 2 characters"
+			v.Context = map[string]any{"min_length": 2}
+		}
+	case "string_too_long":
+		if name == "name" {
+			v.Msg = "String should have at most 40 characters"
+			v.Context = map[string]any{"max_length": 40}
+		}
 	}
-	return apix.Invalid(apix.Issue{Type: kind, Loc: loc, Input: value, Msg: msg})
+	return apix.Invalid(v)
 }
 
 func required(name string) func(apix.Input) (string, *apix.Error) {
@@ -331,7 +346,7 @@ func bodyObject(in apix.Input) (map[string]json.RawMessage, *apix.Error) {
 		if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
 			return nil, apix.BadJSON(syntax.Offset - 1)
 		}
-		return nil, invalidBody("", "model_attributes_type", nil)
+		return nil, invalidBody("", "model_attributes_type", json.RawMessage(in.Body))
 	}
 	if result == nil {
 		return nil, invalidBody("", "missing", nil)
@@ -431,23 +446,13 @@ func decodeUsage(in apix.Input, now time.Time) (Usage, *apix.Error) {
 	if e != nil {
 		return u, e
 	}
-	for _, field := range []struct {
-		name string
-		dest *string
-	}{{"date", &u.Date}, {"timezone", &u.Zone}, {"client_device_id", &u.Device}} {
-		value, e := readField[string](body, field.name, "string_type")
-		if e != nil {
-			return u, e
-		}
-		*field.dest = value
+	day, loc, fail := usageDate(body, &u)
+	if fail != nil {
+		return u, fail
 	}
-	day, err := time.Parse(time.DateOnly, u.Date)
-	if err != nil || day.Format(time.DateOnly) != u.Date {
-		return u, valueError("date", "date must be a real date in YYYY-MM-DD format", u.Date)
-	}
-	loc, err := time.LoadLocation(u.Zone)
-	if err != nil || u.Zone == "" || u.Zone == "Local" {
-		return u, valueError("timezone", "timezone must be a valid IANA timezone", u.Zone)
+	u.Device, e = readField[string](body, "client_device_id", "string_type")
+	if e != nil {
+		return u, e
 	}
 	local := now.In(loc)
 	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)

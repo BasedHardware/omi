@@ -13,16 +13,23 @@ import (
 )
 
 func decodeWebhookType(in apix.Input) (WebhookType, *apix.Error) {
+	kind, v := webhookType(in)
+	if v != nil {
+		return "", apix.Invalid(*v)
+	}
+	return kind, nil
+}
+func webhookType(in apix.Input) (WebhookType, *apix.Issue) {
 	kind := WebhookType(in.Path("wtype"))
 	switch kind {
 	case AudioBytes, AudioBytesWebsocket, RealtimeTranscript, MemoryCreated, DaySummary, ButtonEventWebhook:
 		return kind, nil
 	default:
 		const expected = "'audio_bytes', 'audio_bytes_websocket', 'realtime_transcript', 'memory_created', 'day_summary' or 'button_event'"
-		return "", apix.Invalid(apix.Issue{
+		return "", &apix.Issue{
 			Type: "enum", Loc: []any{"path", "wtype"}, Input: kind,
 			Msg: "Input should be " + expected, Context: map[string]any{"expected": expected},
-		})
+		}
 	}
 }
 
@@ -32,17 +39,18 @@ type webhookSetting struct {
 }
 
 func decodeWebhookSetting(in apix.Input) (webhookSetting, *apix.Error) {
+	kind, pathIssue := webhookType(in)
+	issues := addIssue(nil, pathIssue)
 	body, refused := sliceBBody(in)
 	if refused != nil {
-		return webhookSetting{}, refused
-	}
-	kind, refused := decodeWebhookType(in)
-	if refused != nil {
-		return webhookSetting{}, refused
+		if len(issues) == 0 || !json.Valid(in.Body) || string(in.Body) == "null" {
+			return webhookSetting{}, refused
+		}
+		return webhookSetting{}, apix.Invalid(append(issues, apix.Issue{Type: "model_attributes_type", Loc: []any{"body"}, Msg: "Input should be a valid dictionary or object to extract fields from", Input: json.RawMessage(in.Body)})...)
 	}
 	url, issue := bodyString(body, "url")
-	if issue != nil {
-		return webhookSetting{}, apix.Invalid(*issue)
+	if issues = addIssue(issues, issue); len(issues) > 0 {
+		return webhookSetting{}, apix.Invalid(issues...)
 	}
 	return webhookSetting{kind: kind, url: url}, nil
 }
@@ -125,7 +133,10 @@ func bodyGesture(body map[string]json.RawMessage) (string, *apix.Issue) {
 			return gesture, nil
 		}
 	}
-	return "", bodyIssue(field, "literal_error", "Input should be 'single_tap', 'double_tap' or 'long_tap'", input)
+	const expected = "'single_tap', 'double_tap' or 'long_tap'"
+	v := bodyIssue(field, "literal_error", "Input should be "+expected, input)
+	v.Context = map[string]any{"expected": expected}
+	return "", v
 }
 
 func bodyIdentifier(body map[string]json.RawMessage, field string) (string, *apix.Issue) {

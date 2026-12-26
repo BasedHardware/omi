@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -93,7 +94,11 @@ func (a mcpAuth) refused(in apix.Input) *apix.Error {
 	scopes := rules.ReadOnlyScopes()
 	slices.Sort(scopes)
 	challenge := fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource%s", error="invalid_token", error_description="Valid Omi MCP OAuth bearer token required", scope="%s"`, a.issuer, path, strings.Join(scopes, " "))
-	return &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: "Missing, malformed, unknown, or revoked MCP credential. Use an omi_mcp_ key or MCP OAuth bearer token in Authorization; omi_dev_ keys belong to /v1/dev/.", Header: map[string]string{"WWW-Authenticate": challenge}}
+	detail := "Missing, malformed, unknown, or revoked MCP credential. Use an omi_mcp_ key or MCP OAuth bearer token in Authorization; omi_dev_ keys belong to /v1/dev/."
+	if in.Method == http.MethodDelete {
+		detail = "Invalid or missing API key"
+	}
+	return &apix.Error{Status: 401, Reason: apix.ReasonUnauthenticated, Detail: detail, Header: map[string]string{"WWW-Authenticate": challenge}}
 }
 
 func mcpRateKey(id mcpoauthstore.Identity) string {

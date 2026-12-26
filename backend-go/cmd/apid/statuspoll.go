@@ -38,9 +38,10 @@ func (b *batch) statusPoll() (apix.Unit, error) {
 		}
 	}
 	return synchttp.StatusPollUnit(synchttp.Ports{
-		Cache:     b.pollCache(stage),
-		Processor: syncreceipts.Lookup{Session: sessionStatus(b.jobs, sessionstore.New(b.audioPool, b.jobs))},
-		Fallback:  func(string) { degraded.Inc() },
+		Cache:         b.pollCache(stage),
+		LegacyMissing: syncreceipts.LegacyMissing(b.redis, b.docs, stage),
+		Processor:     syncreceipts.Lookup{Session: sessionStatus(b.jobs, sessionstore.New(b.audioPool, b.jobs))},
+		Fallback:      func(string) { degraded.Inc() },
 		Polled: func(refused bool) {
 			requests.Inc()
 			if refused {

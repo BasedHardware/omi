@@ -54,7 +54,7 @@ const candidate = `
    WHERE q.ready_at <= statement_timestamp()
    ORDER BY available.ready_at,available.job_key LIMIT 1 FOR UPDATE OF q SKIP LOCKED
  ) j
- WHERE t.check_after<=statement_timestamp() AND EXISTS (
+ WHERE t.scheduled IS NOT FALSE AND t.check_after<=statement_timestamp() AND EXISTS (
    SELECT 1 FROM queue_jobs d WHERE d.uid=t.uid AND d.ready_at<=statement_timestamp() AND d.kind=ANY($1)
  )
  ORDER BY t.last_claim,t.uid LIMIT 1 FOR UPDATE OF t SKIP LOCKED`

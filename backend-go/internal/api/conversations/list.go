@@ -91,7 +91,7 @@ const (
 
 // Reasons the list decode leaves a request on Python.
 const (
-	// ReasonQueryInvalid is the out-of-range page limit still refused by the list store.
+	// ReasonQueryInvalid is reserved for the list store’s refusal metrics.
 	ReasonQueryInvalid = "query_invalid"
 	// ReasonDateOffset is a date with a UTC offset other than zero; Python keeps the offset in the
 	// cursor scope (str(datetime)), Go does not.
@@ -106,10 +106,7 @@ func decodeList(in apix.Input) (Filter, *apix.Error) {
 	if issue := decodePredicates(in, &f, true); issue != nil {
 		return f, issue
 	}
-	switch {
-	case f.Limit < 1 || f.Limit > 1000:
-		f.Unsupported = ReasonQueryInvalid
-	case f.Start != nil && !f.StartNaive && f.Start.Location() != time.UTC, f.End != nil && !f.EndNaive && f.End.Location() != time.UTC:
+	if f.Start != nil && !f.StartNaive && f.Start.Location() != time.UTC || f.End != nil && !f.EndNaive && f.End.Location() != time.UTC {
 		f.Unsupported = ReasonDateOffset
 	}
 	if f.Unsupported != "" {
@@ -240,8 +237,13 @@ func decodePredicates(in apix.Input, f *Filter, list bool) *apix.Error {
 	var issues []apix.Issue
 	if list {
 		f.Limit = 100
-		if len(in.Query("limit")) > 0 {
+		if raw, ok := queryValue(in, "limit"); ok {
 			f.Limit, issues = apix.QueryInt(in, "limit")
+			if len(issues) == 0 && f.Limit < 1 {
+				issues = append(issues, apix.Issue{Type: "greater_than_equal", Loc: []any{"query", "limit"}, Msg: "Input should be greater than or equal to 1", Input: raw, Context: map[string]any{"ge": 1}})
+			} else if f.Limit > 1000 {
+				issues = append(issues, apix.Issue{Type: "less_than_equal", Loc: []any{"query", "limit"}, Msg: "Input should be less than or equal to 1000", Input: raw, Context: map[string]any{"le": 1000}})
+			}
 		}
 		if raw, ok := queryValue(in, "offset"); ok {
 			offset, problems := apix.QueryInt(in, "offset")
@@ -331,6 +333,12 @@ func decodeNoise(in apix.Input) (NoiseQuery, *apix.Error) {
 	name, exists := queryValue(in, "tz")
 	if !exists {
 		name = "UTC"
+	}
+	// ZoneInfo propagates ENAMETOOLONG from the tzdata lookup.
+	for component := range strings.SplitSeq(name, "/") {
+		if len(component) > 255 && !strings.HasPrefix(name, "/") && !strings.Contains(name, "..") {
+			return q, pythonServerError()
+		}
 	}
 	zone, err := time.LoadLocation(name)
 	if err != nil || name == "" || name == "Local" {

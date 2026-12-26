@@ -2,6 +2,7 @@ package screenframes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -34,7 +35,7 @@ func decodeCreate(in apix.Input) (CreateRequest, *apix.Error) {
 	if err != nil {
 		return req, err
 	}
-	if err := validDevice(req.Device); err != nil {
+	if err := validDevice(in, req.Device); err != nil {
 		return req, err
 	}
 	if !textLength(req.Dedupe, 1, 256) || !optional(req.Conversation, 256) || !optional(req.Screenshot, 256) {
@@ -52,7 +53,7 @@ func decodeStatus(in apix.Input) (statusInput, *apix.Error) {
 	if err != nil {
 		return statusInput{}, err
 	}
-	generation, err := queryInt(in, "account_generation", 0, 0, math.MaxInt64, false)
+	generation, err := queryInt(in, "account_generation", 0, 0, math.MaxInt64)
 	return statusInput{id, generation}, err
 }
 
@@ -69,11 +70,11 @@ func decodePending(in apix.Input) (pendingInput, *apix.Error) {
 		}
 		return pendingInput{}, apix.Invalid(i)
 	}
-	generation, err := queryInt(in, "account_generation", 0, 0, math.MaxInt64, false)
+	generation, err := queryInt(in, "account_generation", 0, 0, math.MaxInt64)
 	if err != nil {
 		return pendingInput{}, err
 	}
-	limit, err := queryInt(in, "limit", BatchLimit, 1, BatchLimit, false)
+	limit, err := queryInt(in, "limit", BatchLimit, 1, BatchLimit)
 	return pendingInput{Device{id, generation}, int(limit)}, err
 }
 
@@ -86,10 +87,21 @@ func decodeState(in apix.Input) (stateInput, *apix.Error) {
 	if err != nil {
 		return stateInput{}, err
 	}
-	if err := validDevice(update.Device); err != nil {
+	if err := validDevice(in, update.Device); err != nil {
 		return stateInput{}, err
 	}
-	if !update.State.Valid() || !optional(update.Reason, 240) || !optional(update.ContentType, 100) ||
+	if !update.State.Valid() {
+		const expected = "'requested', 'claimed', 'uploaded', 'attached', 'offline', 'pruned', 'failed', 'expired' or 'cancelled'"
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(in.Body, &fields); err != nil {
+			return stateInput{}, apix.BadJSON(0)
+		}
+		if fields["state"] == nil {
+			return stateInput{}, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"body", "state"}, Msg: "Field required", Input: fields})
+		}
+		return stateInput{}, apix.Invalid(apix.Issue{Type: "enum", Loc: []any{"body", "state"}, Input: fields["state"], Msg: "Input should be " + expected, Context: map[string]any{"expected": expected}})
+	}
+	if !optional(update.Reason, 240) || !optional(update.ContentType, 100) ||
 		!optional(update.Storage, 256) || update.Bytes < 0 || update.Bytes > MaxUploadBytes {
 		return stateInput{}, issue("body", "state", "value_error", "Invalid state update")
 	}
@@ -109,7 +121,7 @@ func decodePromotion(in apix.Input) (promotionInput, *apix.Error) {
 	if err != nil {
 		return promotionInput{}, err
 	}
-	if err := validDevice(req.Device); err != nil {
+	if err := validDevice(in, req.Device); err != nil {
 		return promotionInput{}, err
 	}
 	if !Opaque(req.Conversation) || !textLength(req.Conversation, 1, 256) {

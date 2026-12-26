@@ -230,7 +230,7 @@ func TestListDecode(t *testing.T) {
 		{query: "statuses=completed,%20processing,", statuses: []string{"completed", " processing", ""}},
 		{query: "statuses=processing,completed&sources=,", statuses: []string{"processing", "completed"}},
 		{query: "start_date=2026-12-05T00:00:00Z", statuses: []string{"processing", "completed"}, hideHome: true},
-		{query: "limit=0", unsupported: ReasonQueryInvalid},
+		{query: "limit=0", status: 422},
 		{query: "include_discarded=maybe", status: 422},
 		{query: "start_date=yesterday", status: 422},
 		{query: "start_date=2026-12-05T00:00:00%2B05:30", unsupported: ReasonDateOffset},

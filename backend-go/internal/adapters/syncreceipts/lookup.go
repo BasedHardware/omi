@@ -3,6 +3,10 @@ package syncreceipts
 import (
 	"context"
 	"errors"
+	"unicode/utf8"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -71,3 +75,33 @@ func (Lookup) Admit(context.Context, apix.Call, api.Batch) (api.AdmissionReceipt
 
 // Release is refused: the lookup releases nothing.
 func (Lookup) Release(context.Context, apix.Call, string) error { return errReadOnly }
+
+// LegacyMissing checks the Redis job before the retired-handle collection,
+// as in routers/sync.py. A live job can need finalization by Python.
+func LegacyMissing(cache *redisx.Client, docs *docstore.Store, stage string) func(context.Context, apix.Call, string) bool {
+	prefix, collection := "sync_job:", "sync_retired_handles"
+	if stage != "prod" {
+		prefix, collection = stage+":"+prefix, collection+"_"+stage
+	}
+	return func(ctx context.Context, c apix.Call, id string) bool {
+		exists, err := cache.Do(ctx, "EXISTS", prefix+id)
+		if err != nil || exists.Int != 0 {
+			return false
+		}
+		if utf8.RuneCountInString(id) > 128 {
+			return true
+		}
+		ref, err := docstore.Doc(collection, id)
+		if err != nil {
+			return false
+		}
+		absent := false
+		err = docs.FencedRead(ctx, c, c.Tenant(), func(tx *docstore.Tx) error {
+			var fields map[string]any
+			found, readErr := tx.Get(ref, &fields)
+			absent = !found
+			return readErr
+		})
+		return err == nil && absent
+	}
+}

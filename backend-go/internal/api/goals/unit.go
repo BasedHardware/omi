@@ -22,7 +22,7 @@ func Unit(store Store) (apix.Unit, error) {
 		return apix.Route{Method: method, Pattern: path, Policy: policy(apix.EffectMutation, body, canonical),
 			Handle: apix.Typed(func(in apix.Input) (Write, *apix.Error) { return decodeWrite(in, op, body, canonical) },
 				store.Write,
-				func(value Document) apix.Output { return apix.Output{Body: value} })}
+				func(value Document) apix.Output { return apix.Output{Body: readWire(value)} })}
 	}
 	return apix.Unit{Name: "goals", Reasons: Reasons(), Routes: []apix.Route{
 		read(root, Current), read(root+"/all", List), read(root+"/canonical/list", List),

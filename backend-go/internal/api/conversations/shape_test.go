@@ -26,7 +26,7 @@ func TestShapeReason(t *testing.T) {
 		// Python's 400s are Go's too.
 		{"/v1/conversations", "start_date=2026-12-09T00:00:00Z&end_date=2026-12-08T00:00:00Z", nil, ShapeLevers{}, ""},
 		// decodeList's reasons, the levers, and the offset page.
-		{"/v1/conversations", "limit=0", nil, ShapeLevers{}, ReasonQueryInvalid},
+		{"/v1/conversations", "limit=0", nil, ShapeLevers{}, ""},
 		{"/v1/conversations", "limit=1&limit=x", nil, ShapeLevers{}, ""},
 		{"/v1/conversations", "offset=-1", nil, ShapeLevers{}, ""},
 		{"/v1/conversations", "start_date=2026-12-05T00:00:00%2B05:30", nil, ShapeLevers{}, ReasonDateOffset},

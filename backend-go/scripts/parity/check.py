@@ -95,12 +95,6 @@ def dynamic(case, difference):
 
 
 def python_bug(case, observation):
-    if case['path'] == '/v1/conversations/hidden-noise-counts' and observation['python']['status'] == 500:
-        return (
-            len(case['query'].get('tz', '')) > 255
-            and observation['go']['status'] == 400
-            and 'OSError: [Errno 36] File name too long' in (out / 'python-api.log').read_text()
-        )
     # Match only the malformed fixture and the documented error signature.
     bugs = {
         (273, '/v2/chat-sessions/item0'): (200, "('response', 'updated_at')"),
@@ -182,12 +176,6 @@ for observation in report['results']:
         totals['python_bug'] += 1
     elif py['status'] == go['status'] == 200 and dynamic(case, diff):
         totals['dynamic'] += 1
-    elif (
-        generated
-        and case['path'].startswith('/v2/sync-local-files/bp_go_')
-        and (py['status'], go['status']) == (503, 404)
-    ):
-        totals['workerd_identity'] += 1
     elif generated and go['status'] == 503 and py['status'] in (200, 404, 422):
         print('Go refusal', observation)
         totals['go_gap'] += 1

@@ -158,7 +158,8 @@ Race tests ran on a separate cluster on the same host.
 
 The fair turn index initially found work in 45 buffers. After many turns it visited
 63,256 tenants for one claim, using 191,087 buffers. Precomputing due owners took
-2351 ms cold versus 221 ms, so the fair walk remains. With all work in the future
+2351 ms cold versus 221 ms. The subsequent partial turn index and repeat run
+are documented in the queue README. With all work in the future
 the current claim used three buffers. The 75 empty promotion polls were cheap.
 Eight empty retention sweeps averaged 154 ms under contention. Publication ran
 each second and age sampling repeated related work every 30 seconds. Custody made
@@ -186,5 +187,101 @@ per table. Verify each definition and pg_index.indisvalid and indisready before
 migrate-only records checksums. An interrupted build can leave an invalid index.
 The migrations refuse to start a regular build on populated tables. New empty
 installations create the indexes directly. No runtime grants or secrets change.
-Measure write amplification and index size on representative pending, failed and
-unsettled populations before rollout.
+Queue 009 also requires a staged backfill. See the queue README.
+
+### Network calls and database ownership
+
+A second run paused each dependency for ten seconds on PostgreSQL 16. The
+writer and summary tests wrapped the real store methods in a tenant scope.
+The retention test inserted the delay at each document read with a local
+Go test overlay and used the Firestore emulator for the read. Purge used
+delayed callbacks. A separate query sampled pg_stat_activity and pg_locks
+once per second in each isolated test database. These are counts of idle
+transactions and of backends holding advisory locks, which can overlap.
+
+| Call | Idle transactions | Advisory holders | What the guard orders |
+| --- | ---: | ---: | --- |
+| Initialize | 1 | 1 | The selected target, first attempt and recovery witness against deletion and a competing publication |
+| Flush | 1 | 1 | The exact assembled revision and retention permission against settlement and a retention marker |
+| Summary enqueue | 1 | 1 | The idle revision, late results and retention generation until the outbox accepts the request |
+| First native retention read | 2 | 3 | Admission and the first recording marker, including the enclosing admission path |
+| Legacy seed read | 1 | 2 | The missing marker against first admission, retention changes and erasure |
+| Undo read | 1 | 2 | The blocked operation and matching postimage before reopening |
+| Inferred purge verification | 1 | 0 | The queued notice and its inferred status. The stub replaces the verifier, which takes another tenant scope in workerd |
+| Purge hold, object removal, refused staging, external part | 1 each | 1 each | The owner's exclusive gate against staging and the last-reference check against reuse |
+
+The normal seeder hit its context deadline at this delay. The direct
+SeedRecording probe completed. The delays measure connection ownership,
+not configured production timeouts. Recovery and empty discard were
+inspected in code only.
+
+The session-wide queue.Tenant barrier supplies the live document capability.
+Publication also takes the subject lock. Releasing either and accepting a
+later SQL compare-and-set would leave the remote writer without a check of
+the current SQL lease when it commits. A stale initialization, text write,
+summary dispatch or object removal cannot be retracted by rejecting its SQL
+acknowledgment. The same applies to provisional document cleanup. Even a
+read-only seed or verification still needs the live tenant scope. Those sites
+retain their guards. The separate withheld-text gate in sessionprivacy can
+run outside SQL because only its conditional SQL completion removes the text.
+
+### Four simulated hours of churn
+
+PostgreSQL 16.16, 7% fixture after the worker run. Each of 24 ten-minute
+batches replaced 12,000 finished jobs with new, timed jobs, leased them,
+completed them and added 12,000 chunks. This represents 20 jobs per second
+in batches. New audio ranged from 30 to 149 seconds. One chunk in ten
+started on hold. All were completed with a speech decision and a free
+reservation, then settled. This deliberately exercises the partial indexes
+in bursts. The timestamp step was 50 ms and the recording number was
+1 + (7919 × event number) mod 350000. The synthetic counter used a widened
+product for the last two batches. Row deltas confirmed 288,000 inserts
+and deletes in queue_jobs, 288,000 new chunks and 576,000 updates per table.
+
+The tables were vacuumed and analyzed each simulated hour. Sizes below
+are pg_relation_size in KiB. Clean sizes came from REINDEX INDEX CONCURRENTLY
+on the same rows at the end. Excess is the share of the four-hour file
+above that clean size. It includes reusable space. Density and deleted
+pages are pgstatindex observations just before the final rebuild.
+
+| Index | Start | 1 h | 2 h | 3 h | 4 h | Clean | Excess | Leaf density | Deleted pages |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| queue_jobs_tenant | 34112 | 34248 | 34272 | 34296 | 34328 | 34688 | 0.0% | 93.0% | 0 |
+| queue_jobs_audio_due | 5648 | 12408 | 19168 | 19216 | 19216 | 5648 | 70.6% | 89.64% | 1690 |
+| session_unsettled_free | 16 | 864 | 3224 | 5752 | 6640 | 16 | 99.8% | 7.34% | 822 |
+| session_cover_candidates | 2416 | 4792 | 4800 | 4800 | 4800 | 2416 | 49.7% | 45.48% | 0 |
+| session_speech_due | 72 | 2792 | 9792 | 17056 | 19616 | 72 | 99.6% | 11.78% | 2395 |
+| queue_tenants_scheduled | 984 | 3088 | 3352 | 3616 | 3856 | 984 | 74.5% | 46.17% | 241 |
+
+The tenant job index was denser than the rebuilt copy, so its excess is
+reported as zero. Cover pages split early and then stabilized. The largest
+relative increases were in two small, transient sets, unsettled reservations
+and speech decisions. Both occupied mostly deleted pages. Vacuum can make
+these pages reusable without returning the bytes to the filesystem. Inspect
+actual file growth alongside buffer counts before scheduling a rebuild.
+The second warm probe after hour four used 51 buffers for a turn, 95 for
+speech and 7,377 for cover. After the rebuild the counts were 50, 71 and 7,367.
+
+No updates in the main job and chunk cycles were HOT. To isolate incremental
+loss, two unlogged copies of the same 60,000 rows per table were tested,
+retaining all original indexes in both and adding the five indexes to one
+copy. Neither copy had HOT updates among 180,000 job transitions or 70,702
+chunk metadata changes. Both had 2 HOT updates among 3,536 timestamp edits
+and 961 among 3,649 speech-length edits. An artificial audio_seconds-only
+update on 3,616 jobs lost 1,628 HOT updates (45.0% to zero) with the audio
+index. Ordinary enqueue sets the length at insert. The control isolates
+index dependencies and excludes triggers. On the full queue the turn hint
+added 485,694 tenant updates during the simulation, none HOT. Batches
+generally gave one job to each participating owner, so this stresses the
+empty-to-active transition more than sustained backlogs.
+
+With 4,200,000 jobs after churn, 182,200 were unfinished. No owner marked
+inactive had an unfinished job. After the clean builds, another five paired
+runs of the turn query took 208.327 → 4.434 ms cold and 94.328 → 0.247 ms
+warm (medians). The original walk took 245,196 warm buffers, the filtered
+walk 44.
+
+A separate local race-test overlay started 64 workers and raced eight single
+producers against eight transactional batch producers on identical keys.
+Each pair submitted 200 jobs across 12 owners, half ordered. Both runs
+completed all 1,600 distinct jobs with one attempt each and no worker errors.

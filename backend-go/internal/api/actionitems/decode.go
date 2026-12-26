@@ -2,6 +2,7 @@ package actionitems
 
 import (
 	"bytes"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -115,8 +116,12 @@ func (q *query) refusal() *apix.Error {
 // "missing". For one that is not JSON the offset is the shell's to compute; until it does,
 // this passes zero (docs/ports/integration/answers/folders-apix-and-registration.md).
 func invalidBody(data []byte, violations []rules.Violation) *apix.Error {
-	if len(bytes.TrimSpace(data)) == 0 {
-		return apix.Invalid(apix.Issue{Type: rules.TypeMissing, Loc: []any{"body"}})
+	if len(bytes.TrimSpace(data)) == 0 || bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return apix.Invalid(apix.Issue{Type: rules.TypeMissing, Loc: []any{"body"}, Msg: "Field required"})
+	}
+	var body any
+	if err := json.Unmarshal(data, &body); err != nil {
+		return apix.BadJSON(0)
 	}
 	issues := make([]apix.Issue, 0, len(violations))
 	for _, v := range violations {
@@ -132,9 +137,59 @@ func invalidBody(data []byte, violations []rules.Violation) *apix.Error {
 			}
 			loc = append(loc, segment)
 		}
-		issues = append(issues, apix.Issue{Type: v.Type, Loc: loc})
+		issues = append(issues, bodyIssue(body, loc, v))
 	}
 	return apix.Invalid(issues...)
+}
+
+func offendingValue(body any, loc []any, kind string) any {
+	input := body
+	for _, part := range loc[1:] {
+		switch value := input.(type) {
+		case map[string]any:
+			if key, ok := part.(string); ok && kind != rules.TypeMissing {
+				input = value[key]
+			}
+		case []any:
+			if i, ok := part.(int); ok && i >= 0 && i < len(value) {
+				input = value[i]
+			}
+		}
+	}
+	return input
+}
+
+func bodyIssue(body any, loc []any, v rules.Violation) apix.Issue {
+	issue := apix.Issue{Type: v.Type, Loc: loc, Input: offendingValue(body, loc, v.Type)}
+	switch v.Type {
+	case rules.TypeObject:
+		issue.Msg = "Input should be a valid dictionary or object to extract fields from"
+	case rules.TypeMissing:
+		issue.Msg = "Field required"
+	case rules.TypeString:
+		issue.Msg = "Input should be a valid string"
+	case rules.TypeList:
+		issue.Msg = "Input should be a valid list"
+	case rules.TypeTooLong:
+		if issue.Loc[len(issue.Loc)-1] == "description" {
+			issue.Msg = "String should have at most 4096 characters"
+			issue.Context = map[string]any{"max_length": 4096}
+		}
+	case rules.TypeTooFew:
+		issue.Msg = "List should have at least 1 item after validation, not 0"
+		issue.Context = map[string]any{"field_type": "List", "min_length": 1, "actual_length": 0}
+	case rules.TypeTooShort:
+		issue.Msg = "String should have at least 1 character"
+		issue.Context = map[string]any{"min_length": 1}
+	case rules.TypeValue:
+		if fields, ok := body.(map[string]any); ok && len(v.Loc) == 0 {
+			if val, present := fields["description"]; present && val == nil {
+				issue.Msg = "Value error, description cannot be null"
+				issue.Context = map[string]any{"error": map[string]any{}}
+			}
+		}
+	}
+	return issue
 }
 
 // body adapts one of the rules' body parsers to a decode function.
@@ -169,7 +224,7 @@ const headerIdempotencyKey = "Idempotency-Key"
 func decodeCreate(in apix.Input) (createRequest, *apix.Error) {
 	key := in.Header(headerIdempotencyKey)
 	if len([]rune(key)) > 256 {
-		return createRequest{}, apix.Invalid(apix.Issue{Type: rules.TypeTooLong, Loc: []any{"header", headerIdempotencyKey}})
+		return createRequest{}, apix.Invalid(apix.Issue{Type: rules.TypeTooLong, Loc: []any{"header", headerIdempotencyKey}, Msg: "String should have at most 256 characters", Input: key, Context: map[string]any{"max_length": 256}})
 	}
 	draft, refused := body(rules.ParseCreate)(in)
 	return createRequest{draft: draft, key: strings.TrimSpace(key)}, refused

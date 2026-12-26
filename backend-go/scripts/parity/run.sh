@@ -17,12 +17,12 @@ case ${1:---all} in
         export PARITY_MAINTENANCE_NOTICE=1
         exec ./scripts/parity/run.sh --cohort 1 ;;
     --cohort)
-        [[ ${2:-} =~ ^[1234]$ ]] || exit 2
+        [[ ${2:-} =~ ^[123456]$ ]] || exit 2
         exec env -i HOME="$HOME" PATH="$PATH" LC_ALL=C.UTF-8 COHORT="$2" REVIEW_SURFACE_MODE="${REVIEW_SURFACE_MODE:-off}" \
             PARITY_MAINTENANCE_NOTICE="${PARITY_MAINTENANCE_NOTICE:-0}" \
             ./scripts/with-postgres.sh ./scripts/with-redis.sh ./scripts/parity/run.sh --stores-ready ;;
     --stores-ready) ;;
-    *) echo "Usage: $0 [--all | --cohort 1|2|3|4 | --maintenance-notice]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--all | --cohort 1|2|3|4|5|6 | --maintenance-notice]" >&2; exit 2 ;;
 esac
 [[ $REDIS_TEST_ADDR == 127.0.0.1:* && $TEST_DATABASE_URL == postgres://postgres@127.0.0.1:* ]]
 out=$(mktemp -d "${TMPDIR:-/tmp}/parity-$COHORT.XXXXXXXX")
@@ -33,7 +33,7 @@ cleanup() {
         kill "${pids[@]}" 2>/dev/null || true
         wait || true
     fi
-    rm -f "$out"/{jwks,cases,replay-auth,record-auth,probe-auth,apid,apiddiff,gatewayd}
+    rm -f "$out"/{jwks,cases,replay-auth,record-auth,probe-auth,worker.test,writes.test,apid,apiddiff,gatewayd}
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -51,7 +51,7 @@ go build -tags apidfixture -o "$out/" ./cmd/apid
 export PARITY_DIR="$out" ADMIN_KEY=demo-admin-parity-only STT_SERVICE_MODELS=parakeet
 export GATEWAYD_LISTEN_ADDR=127.0.0.1:18104 GATEWAYD_OPS_ADDR=127.0.0.1:18105
 export FIRESTORE_EMULATOR_HOST=127.0.0.1:18085 FIRESTORE_PROJECT=demo-parity
-if [[ ${PARITY_MAINTENANCE_NOTICE:-0} == 1 ]]; then
+if [[ ${PARITY_MAINTENANCE_NOTICE:-0} == 1 || $COHORT == 6 ]]; then
     export OMI_FLAGS_FIRESTORE_PROJECT="$FIRESTORE_PROJECT" OMI_FLAGS_FIRESTORE_DATABASE=parity-flags
 fi
 export GOOGLE_CLOUD_PROJECT=demo-parity GCLOUD_PROJECT=demo-parity FIREBASE_PROJECT_ID=demo-parity
@@ -89,15 +89,34 @@ case $COHORT in
     1) units=edge,updates,appscatalog,desktop ;;
     2) units=goals,folders,conversations,entitlements,memories,chat-sessions,insights,review,staged-tasks,users,telemetry ;;
     3) mode=all ;;
-    4) mode=all; export OMI_ENV_STAGE=local
+    5|6) mode=all; export OMI_ENV_STAGE=local
        DATABASE_URL="$TEST_DATABASE_URL" go run ./cmd/workerd migrate ;;
+    4) mode=all; export OMI_ENV_STAGE=local
+       DATABASE_URL="$TEST_DATABASE_URL" go run ./cmd/workerd migrate
+       export GO_BATCH_SESSION_EDGE_KEY=parity-only-session-edge-0123456789 GO_BATCH_WORKERD_AUDIENCE=parity-local
+       go test -tags apidfixture -c -o "$out/worker.test" ./cmd/workerd
+       "$out/worker.test" -test.run '^TestParityStatus$' >"$out/worker.log" 2>&1 &
+       pids+=("$!")
+       for _ in {1..100}; do
+           [[ -s $out/worker.url ]] && break
+           kill -0 "$!" 2>/dev/null || break
+           sleep .1
+       done
+       [[ -s $out/worker.url ]] || { cat "$out/worker.log"; exit 2; }
+       export GO_BATCH_WORKERD_URL="$(cat "$out/worker.url")" SSL_CERT_FILE="$out/worker.pem" ;;
 esac
 if [[ $mode == read-only ]]; then
     "$out/apid" --dump-routes --mode="$mode" --allowlist="$units" >"$out/manifest"
     echo "$units" >"$out/units"
 fi
 "$python" scripts/parity/seed.py
-"$out/apid" --listen=127.0.0.1:18102 --ops-listen=127.0.0.1:18103 --mode="$mode" --allowlist="$(cat "$out/units")" >"$out/apid.log" 2>&1 &
+if [[ $COHORT == 6 ]]; then
+    export GO_BATCH_SESSION_UID_ALLOWLIST=parity-local-protected
+    go test -tags apidfixture -c -o "$out/writes.test" ./cmd/apid
+    "$out/writes.test" -test.run '^TestParityWrites$' >"$out/apid.log" 2>&1 &
+else
+    "$out/apid" --listen=127.0.0.1:18102 --ops-listen=127.0.0.1:18103 --mode="$mode" --allowlist="$(cat "$out/units")" >"$out/apid.log" 2>&1 &
+fi
 pids+=("$!")
 wait_port 18102 "$!" "$out/apid.log"
 export OPENAI_API_KEY=sk-test-not-real OPENAI_BASE_URL=http://127.0.0.1:18089/v1
@@ -108,10 +127,21 @@ if [[ $COHORT == 3 ]]; then
 fi
 start_python() {
     cd ../backend
-    exec .venv/bin/python -c 'import sys, uvicorn
+    exec .venv/bin/python -c 'import os, sys, uvicorn
 from testing.hermetic_network import block_outbound_network
 with block_outbound_network():
-    uvicorn.run(sys.argv[1]+":app", host="127.0.0.1", port=int(sys.argv[2]), loop="asyncio")' "$@"
+    if os.environ["COHORT"] == "4":
+        from utils.batch_pipeline import go_session
+        go_session.fetch_id_token = lambda request, audience: "parity-local-workerd" if audience == "parity-local" else None
+    app = sys.argv[1]+":app"
+    if os.environ["COHORT"] == "6":
+        from main import app as api
+        from utils.other.endpoints import cached
+        async def app(scope, receive, send):
+            if scope["type"] == "http":
+                cached.clear()
+            await api(scope, receive, send)
+    uvicorn.run(app, host="127.0.0.1", port=int(sys.argv[2]), loop="asyncio")' "$@"
 }
 if [[ $COHORT == 3 ]]; then
     start_python llm_gateway.main 18081 >"$out/python-gateway.log" 2>&1 &
@@ -123,6 +153,9 @@ pids+=("$!")
 wait_port 18080 "$!" "$out/python-api.log"
 if [[ $COHORT == 4 ]]; then
     "$python" scripts/parity/generated.py
+elif [[ $COHORT == 5 || $COHORT == 6 ]]; then
+    "$python" scripts/parity/writes.py
+    exit 0
 fi
 status=0
 if [[ $COHORT == 3 ]]; then

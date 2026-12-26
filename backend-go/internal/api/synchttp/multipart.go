@@ -197,6 +197,7 @@ func timestamp(name string) (float64, bool) {
 }
 
 func offsets(in apix.Input, b *Batch) output {
+	var m model
 	for i, key := range []string{"audio_start_seconds", "audio_end_seconds"} {
 		if len(in.Query(key)) == 0 {
 			continue
@@ -204,7 +205,8 @@ func offsets(in apix.Input, b *Batch) output {
 		raw := query(in, key)
 		v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
 		if err != nil || math.IsInf(v, 0) || math.IsNaN(v) {
-			return invalid("query", key, "float_parsing", "Input should be a valid number, unable to parse string as a number", raw)
+			m.problem([]any{"query", key}, "float_parsing", "Input should be a valid number, unable to parse string as a number", raw, nil)
+			continue
 		}
 		if i == 0 {
 			b.Start = &v
@@ -212,7 +214,10 @@ func offsets(in apix.Input, b *Batch) output {
 			b.End = &v
 		}
 	}
-	return output{}
+	if len(m.issues) > 0 && in.Header != nil && !strings.HasPrefix(strings.ToLower(in.Header("Content-Type")), "multipart/form-data") {
+		m.problem([]any{"body", "files"}, "missing", "Field required", nil, nil)
+	}
+	return m.result()
 }
 
 func validDisposition(err error, named bool) bool { return err == nil && named }

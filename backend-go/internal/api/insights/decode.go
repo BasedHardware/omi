@@ -134,8 +134,10 @@ func decodeAdviceText(name string, maximum int, raw any, exists bool) (*string, 
 		invalid = issue("string_type", "body", name, raw)
 	case required && value == "":
 		invalid = issue("string_too_short", "body", name, raw)
+		invalid.Context = map[string]any{"min_length": 1}
 	case utf8.RuneCountInString(value) > maximum:
 		invalid = issue("string_too_long", "body", name, raw)
+		invalid.Context = map[string]any{"max_length": maximum}
 		invalid.Msg = "String should have at most " + strconv.Itoa(maximum) + " characters"
 	default:
 		return &value, nil

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
 type migration struct {
@@ -78,6 +80,13 @@ func (p Ports) batch(ctx context.Context, c call, in input) (output, error) {
 		Requests []migration `json:"requests"`
 	}
 	if json.Unmarshal(in.Body, &body) != nil || body.Requests == nil {
+		var raw map[string]json.RawMessage
+		if json.Valid(in.Body) && json.Unmarshal(in.Body, &raw) != nil {
+			return output{}, apix.Invalid(apix.Issue{Type: "model_attributes_type", Loc: []any{"body"}, Input: json.RawMessage(in.Body), Msg: "Input should be a valid dictionary or object to extract fields from"})
+		}
+		if data := raw["requests"]; len(data) > 0 && data[0] != '[' {
+			return output{}, apix.Invalid(apix.Issue{Type: "list_type", Loc: []any{"body", "requests"}, Input: data, Msg: "Input should be a valid list"})
+		}
 		return output{}, invalid("body", "requests")
 	}
 	type group struct{ kind, level string }

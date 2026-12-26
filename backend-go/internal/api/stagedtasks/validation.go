@@ -101,8 +101,10 @@ func (v *validation) length(source, name, value string, maxChars int) {
 	switch n := utf8.RuneCountInString(value); {
 	case n == 0:
 		v.add(source, name, "string_too_short", "String should have at least 1 character", value)
+		(*v)[len(*v)-1].Context = map[string]any{"min_length": 1}
 	case n > maxChars:
 		v.add(source, name, "string_too_long", "String should have at most "+strconv.Itoa(maxChars)+" characters", value)
+		(*v)[len(*v)-1].Context = map[string]any{"max_length": maxChars}
 	}
 }
 
@@ -123,7 +125,8 @@ func decodeInventory(body []byte) (inventoryRequest, error) {
 		if after, ok := raw.(string); ok {
 			checks.length("body", "after_id", after, 128)
 			if len(checks) == 0 && !ValidStableID(after) {
-				checks.add("body", "after_id", "string_pattern_mismatch", "String does not match the required ID pattern", after)
+				checks.add("body", "after_id", "string_pattern_mismatch", "String should match pattern '^[A-Za-z0-9][A-Za-z0-9._:-]*$'", after)
+				checks[len(checks)-1].Context = map[string]any{"pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"}
 			}
 			request.After = &after
 		} else {

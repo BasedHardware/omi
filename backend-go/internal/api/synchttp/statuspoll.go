@@ -3,6 +3,7 @@ package synchttp
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
@@ -32,11 +33,8 @@ func SessionHandle(id string) bool {
 	return true
 }
 
-// StatusPollUnit serves the status poll for well-formed bp_go_ handles, read-only: the
-// session status through Processor.Lookup and the per-account poll counter through
-// Cache.Poll. It reads no Firestore. Any other id is a misrouted poll and gets the retrying
-// 503, never a 404 the phone would take as durable. Polled, when set, counts each validated
-// poll and whether it was throttled.
+// StatusPollUnit serves session handles. A legacy job can only be answered
+// here when its absence is known. An uncertain or live job must be retried.
 func StatusPollUnit(p Ports) (apix.Unit, error) {
 	if p.Cache == nil || p.Processor == nil {
 		return apix.Unit{}, errors.New("incomplete status poll configuration")
@@ -69,9 +67,10 @@ func statusPoll(p Ports) apix.Unit {
 // workerd's session status unchanged, 404 only when the session is absent or erased, and
 // the retrying 503 for any read failure.
 func (p Ports) sessionPoll(ctx context.Context, c apix.Call, in apix.Input) output {
-	// A misrouted poll reads nothing and is retried, never answered with a durable 404.
+
 	id := in.Path("job_id")
-	if !SessionHandle(id) {
+	legacy := !SessionHandle(id)
+	if legacy && (p.LegacyMissing == nil || strings.HasPrefix(id, "bp_")) {
 		return unavailable()
 	}
 	if len(in.Query("surface_open")) > 0 {
@@ -85,6 +84,12 @@ func (p Ports) sessionPoll(ctx context.Context, c apix.Call, in apix.Input) outp
 	}
 	if o.Status != 0 {
 		return o
+	}
+	if legacy {
+		if p.LegacyMissing(ctx, c, id) {
+			return detail(404, "Sync job not found or expired")
+		}
+		return unavailable()
 	}
 	s, found, err := p.Processor.Lookup(ctx, c, id, false)
 	switch {

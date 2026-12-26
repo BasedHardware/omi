@@ -144,6 +144,7 @@ func decodeFocus(in apix.Input) (FocusInput, *apix.Error) {
 		result.Status = *status
 		if *status != "focused" && *status != "distracted" {
 			d.add("status", "string_pattern_mismatch", "String should match pattern '^(focused|distracted)$'")
+			d.issues[len(d.issues)-1].Context = map[string]any{"pattern": "^(focused|distracted)$"}
 		}
 	}
 	if value := d.text("app_or_site", 1, 500, true); value != nil {

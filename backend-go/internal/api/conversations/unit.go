@@ -214,10 +214,14 @@ func responseError(err error) error {
 	case errors.Is(err, ErrRefused):
 		return &apix.Error{Status: 503, Reason: refused, Detail: "Conversation projection unavailable", Header: map[string]string{"Retry-After": "2"}}
 	case errors.Is(err, ErrPythonRaises):
-		// Starlette's ServerErrorMiddleware answer to an unhandled exception.
-		return &apix.Error{Status: 500, Reason: raises, Raw: []byte("Internal Server Error"),
-			Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
+		return pythonServerError()
 	default:
 		return err
 	}
+}
+
+func pythonServerError() *apix.Error {
+	// Starlette's ServerErrorMiddleware answer to an unhandled exception.
+	return &apix.Error{Status: 500, Reason: raises, Raw: []byte("Internal Server Error"),
+		Header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}}
 }

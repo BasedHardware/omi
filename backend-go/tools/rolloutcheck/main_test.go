@@ -265,7 +265,7 @@ func TestRolloutAuditProbeCoverage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, cmd := range commands {
-		if cmd.IsDir() && !strings.Contains(matrix, "\n| "+cmd.Name()+" | ") {
+		if cmd.IsDir() && cmd.Name() != "internal" && !strings.Contains(matrix, "\n| "+cmd.Name()+" | ") {
 			t.Errorf("missing probe matrix row for %s", cmd.Name())
 		}
 	}

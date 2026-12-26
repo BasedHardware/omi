@@ -301,9 +301,9 @@ func TestARefusedRequestBodyIs422WithItsLocationAndType(t *testing.T) {
 		reason apix.Reason
 		detail string
 	}{
-		"no body":            {``, apix.ReasonInvalidRequest, `[{"type":"missing","loc":["body"],"msg":"","input":null}]`},
-		"a missing field":    {`{}`, apix.ReasonInvalidRequest, `[{"type":"missing","loc":["body","phone_number"],"msg":"","input":null}]`},
-		"a number, not text": {`{"phone_number":1}`, apix.ReasonInvalidRequest, `[{"type":"string_type","loc":["body","phone_number"],"msg":"","input":null}]`},
+		"no body":            {``, apix.ReasonInvalidRequest, `[{"type":"missing","loc":["body"],"msg":"Field required","input":null}]`},
+		"a missing field":    {`{}`, apix.ReasonInvalidRequest, `[{"type":"missing","loc":["body","phone_number"],"msg":"Field required","input":{}}]`},
+		"a number, not text": {`{"phone_number":1}`, apix.ReasonInvalidRequest, `[{"type":"string_type","loc":["body","phone_number"],"msg":"Input should be a valid string","input":1}]`},
 		"not JSON":           {`{"phone_number":`, apix.ReasonBadJSON, ""},
 	} {
 		for _, pattern := range []string{verifyRoute, checkRoute} {

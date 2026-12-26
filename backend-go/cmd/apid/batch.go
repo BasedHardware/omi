@@ -228,7 +228,7 @@ func (b *batch) configure(opts options) error {
 			if err := crypt.Check(b.secret); err != nil {
 				return err
 			}
-			if name == "conversations" {
+			if name == "conversations" || name == "folders" {
 				b.conversationList = conversationListConfig(b.secret)
 			}
 		case "insights":
@@ -422,11 +422,11 @@ func (b *batch) configureAuth(auth apix.Authenticators, project string) error {
 type registryAdmin struct{ apix.Authenticator }
 
 func (a registryAdmin) Authenticate(ctx context.Context, class apix.AuthClass, in apix.Input) (apix.Principal, *apix.Error) {
-	if in.Path("release_id") != "" && len(in.HeaderValues("Secret-Key")) == 0 {
+	if (in.Path("release_id") != "" || in.URLPath == "/v1/announcements" || in.Path("announcement_id") != "") && len(in.HeaderValues("Secret-Key")) == 0 {
 		return apix.Principal{}, apix.Invalid(apix.Issue{Type: "missing", Loc: []any{"header", "secret-key"}, Msg: "Field required"})
 	}
 	principal, refusal := a.Authenticator.Authenticate(ctx, class, in)
-	if in.URLPath == "/v1/telemetry/client/aggregates" && refusal != nil && refusal.Status == http.StatusForbidden {
+	if strings.HasPrefix(in.URLPath, "/v1/telemetry/client/") && refusal != nil && refusal.Status == http.StatusForbidden {
 		refusal.Detail = map[string]string{"code": "telemetry_forbidden", "message": "admin key required"}
 	}
 	return principal, refusal

@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 def fixture():
     stamp = '2099-01-01T12:00:00Z'
     return {
+        'import_jobs/other': dict(id='other', uid='parity-other', status='completed', created_at=stamp),
         'import_jobs/first': dict(id='first', status='completed', source_type='limitless', created_at=stamp),
         'import_jobs/second': dict(
             id='second',
@@ -80,6 +81,10 @@ def record(out, auth, cases, report):
         '/v1/telemetry/client/aggregates?days=1&channel=all',
         '/v1/import/jobs',
         '/v1/import/jobs/first',
+        '/v1/import/jobs/other',
+        '/v2/sync-local-files/absent',
+        '/v2/sync-local-files/bp_go_' + 'a' * 64,
+        '/v1/conversations/hidden-noise-counts?start_date=2026-01-01&end_date=2026-01-01&tz=' + 'x' * 256,
         '/v1/import/jobs/second',
         '/v1/users/people?include_stats=true',
         '/v1/action-items/search?query=milk+bread',
@@ -127,6 +132,11 @@ def record(out, auth, cases, report):
                 headers['X-Admin-Key'] = os.environ['ADMIN_KEY']
             conn.request('GET', target, headers=headers)
             response = conn.getresponse()
+            if response.status == 500 and target.startswith('/v1/conversations/hidden-noise-counts?'):
+                assert response.getheader('Content-Type') == 'text/plain; charset=utf-8'
+                rows.append(dict(target=target, status=500, body=response.read().decode(), media='text/plain'))
+                conn.close()
+                continue
             body = json.loads(response.read())
             if response.status == 429 or response.status >= 500:
                 raise RuntimeError(f'unexpected status {response.status} recording {target}')

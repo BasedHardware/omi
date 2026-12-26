@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"log/slog"
 	"os"
 	"slices"
 	"strings"
+
+	identity "google.golang.org/api/identitytoolkit/v1"
+	"google.golang.org/api/option"
 
 	"github.com/BasedHardware/omi/backend-go/cmd/internal/reviewwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/actionitemstore"
@@ -194,7 +198,7 @@ func (b *batch) taskPresence() (apix.Unit, error) {
 }
 
 func (b *batch) folders() (apix.Unit, error) {
-	s := folderstore.New(b.docs, newID)
+	s := folderstore.New(b.docs, func() (string, error) { return uuid.NewString(), nil })
 	views := conversationviews.New(b.docs, crypt.New(b.secret)).WithList(b.conversationList, clock.System{}, nil)
 	return folders.Unit(folders.Ports{Folders: s, Membership: s, Views: views, Clock: clock.System{}}), nil
 }
@@ -204,11 +208,11 @@ func (b *batch) itemStore() *actionitemstore.Store {
 }
 
 func (b *batch) goals() (apix.Unit, error) {
-	return goals.Unit(goalstore.New(b.docs, clock.System{}, rand.Text, b.itemStore().Invalidator()))
+	return goals.Unit(goalstore.New(b.docs, clock.System{}, uuid.NewString, b.itemStore().Invalidator()))
 }
 
 func (b *batch) insights() (apix.Unit, error) {
-	return insights.Unit(insightstore.New(b.docs, clock.System{}, rand.Text, b.cursorKey, b.cursorTTL)), nil
+	return insights.Unit(insightstore.New(b.docs, clock.System{}, uuid.NewString, b.cursorKey, b.cursorTTL)), nil
 }
 
 func (b *batch) tasks() (apix.Unit, error) {
@@ -257,7 +261,7 @@ func (b *batch) notifications() (apix.Unit, error) {
 
 func (b *batch) content() (apix.Unit, error) {
 	c := clock.System{}
-	s := usercontentstore.New(b.docs, b.redis, c, rand.Text)
+	s := usercontentstore.New(b.docs, b.redis, c, nil)
 	u := usercontent.Unit(usercontent.Ports{Ratings: s, Usage: s, Recaps: s, Profiles: s, People: s}, c)
 	extra := usercontentstore.NewSliceB(s, usercontentstore.SliceBConfig{})
 	v := usercontent.SliceBUnit(extra, extra)
@@ -292,6 +296,15 @@ func (b *batch) workstreams() (apix.Unit, error) {
 func (b *batch) actionItems() (apix.Unit, error) {
 	c := clock.System{}
 	s := b.itemStore()
+	var directory actionitems.Directory = darkProviders{}
+	host, project := os.Getenv("FIREBASE_AUTH_EMULATOR_HOST"), os.Getenv("FIRESTORE_PROJECT")
+	if b.mode == ModeFull && loopback(host, false) && demoProject.MatchString(project) {
+		accounts, err := identity.NewService(context.Background(), option.WithoutAuthentication(), option.WithEndpoint("http://"+host+"/identitytoolkit.googleapis.com/"))
+		if err != nil {
+			return apix.Unit{}, err
+		}
+		directory = actionitemstore.Directory{Store: s, Accounts: accounts, Project: project}
+	}
 	return actionitems.Unit(actionitems.Ports{
 		Reader:        s,
 		Conversations: s,
@@ -299,7 +312,7 @@ func (b *batch) actionItems() (apix.Unit, error) {
 		Cache:         s,
 		Shares:        s,
 		Search:        b,
-		Directory:     darkProviders{},
+		Directory:     directory,
 		Throttle:      b,
 		Links:         darkProviders{},
 	}, actionitems.Config{

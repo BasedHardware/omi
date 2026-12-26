@@ -57,6 +57,19 @@ func decodeWorkstreamPatch(in apix.Input) (WorkstreamPatch, *apix.Error) {
 	if refused != nil {
 		return WorkstreamPatch{}, refused
 	}
+	d, refused := requestBody(in.Body)
+	if refused != nil {
+		return WorkstreamPatch{}, refused
+	}
+	if title, present := d.payload["title"]; present {
+		if title == nil {
+			return WorkstreamPatch{}, apix.Invalid(apix.Issue{Type: "value_error", Loc: []any{"body"}, Input: d.payload, Msg: "Value error, title cannot be null", Context: map[string]any{"error": map[string]any{}}})
+		}
+		d.text("title", 1, 256, true)
+		if fail := d.finish(); fail != nil {
+			return WorkstreamPatch{}, fail
+		}
+	}
 	var wire map[string]json.RawMessage
 	if err := decodeWorkflowJSON(in.Body, &wire); err != nil {
 		return WorkstreamPatch{}, err

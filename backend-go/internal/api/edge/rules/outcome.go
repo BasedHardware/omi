@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -147,8 +148,15 @@ func checkUUID(fields map[string]json.RawMessage, name string, whole json.RawMes
 			Msg: "UUID input should be a string, bytes or UUID object",
 		}
 	case !IsUUID(value):
+		reason := fmt.Sprintf("invalid length: expected length 32 for simple format, found %d", len(value))
+		for i, c := range value {
+			if !strings.ContainsRune("0123456789abcdefABCDEF-", c) {
+				reason = fmt.Sprintf("invalid character: expected an optional prefix of `urn:uuid:` followed by [0-9a-fA-F-], found `%c` at %d", c, i+1)
+				break
+			}
+		}
 		return &FieldError{
-			Loc: []any{"body", name}, Type: "uuid_parsing", Msg: "Input should be a valid UUID", Input: fields[name],
+			Loc: []any{"body", name}, Type: "uuid_parsing", Msg: "Input should be a valid UUID, " + reason, Input: fields[name], Context: map[string]any{"error": reason},
 		}
 	}
 	return nil

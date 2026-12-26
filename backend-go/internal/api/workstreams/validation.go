@@ -18,7 +18,13 @@ type bodyDecoder struct {
 }
 
 func (d *bodyDecoder) add(field, kind, message string) {
-	d.issues = append(d.issues, apix.Issue{Type: kind, Loc: []any{"body", field}, Msg: message, Input: d.payload[field]})
+	v := apix.Issue{Type: kind, Loc: []any{"body", field}, Msg: message, Input: d.payload[field]}
+	if kind == "string_pattern_mismatch" && message == "Input must be a stable ID" {
+		const pattern = "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+		v.Msg = "String should match pattern '" + pattern + "'"
+		v.Context = map[string]any{"pattern": pattern}
+	}
+	d.issues = append(d.issues, v)
 }
 
 func (d *bodyDecoder) text(field string, minimum, maximum int, required bool) *string {
@@ -35,9 +41,15 @@ func (d *bodyDecoder) text(field string, minimum, maximum int, required bool) *s
 	case !ok:
 		d.add(field, "string_type", "Input should be a valid string")
 	case utf8.RuneCountInString(value) < minimum:
-		d.add(field, "string_too_short", "String is too short")
+		msg := "String should have at least " + strconv.Itoa(minimum) + " character"
+		if minimum != 1 {
+			msg += "s"
+		}
+		d.add(field, "string_too_short", msg)
+		d.issues[len(d.issues)-1].Context = map[string]any{"min_length": minimum}
 	case utf8.RuneCountInString(value) > maximum:
-		d.add(field, "string_too_long", "String is too long")
+		d.add(field, "string_too_long", "String should have at most "+strconv.Itoa(maximum)+" characters")
+		d.issues[len(d.issues)-1].Context = map[string]any{"max_length": maximum}
 	default:
 		return &value
 	}
@@ -45,16 +57,20 @@ func (d *bodyDecoder) text(field string, minimum, maximum int, required bool) *s
 }
 
 func invalidHeader(kind, field string, input any) apix.Issue {
+	var meta map[string]any
 	msg := "Field required"
 	switch kind {
 	case "string_too_short":
+		meta = map[string]any{"min_length": 1}
 		msg = "String should have at least 1 character"
 	case "string_too_long":
+		meta = map[string]any{"max_length": 256}
 		msg = "String should have at most 256 characters"
 	case "greater_than_equal":
+		meta = map[string]any{"ge": 0}
 		msg = "Input should be greater than or equal to 0"
 	}
-	return apix.Issue{Type: kind, Loc: []any{"header", field}, Msg: msg, Input: input}
+	return apix.Issue{Type: kind, Loc: []any{"header", field}, Context: meta, Msg: msg, Input: input}
 }
 
 func queryInteger(in apix.Input, name string, minimum, maximum int64) (int64, *apix.Issue) {
@@ -101,7 +117,7 @@ func requestBody(body []byte) (*bodyDecoder, *apix.Error) {
 	payload, ok := input.(map[string]any)
 	if !ok {
 		return nil, apix.Invalid(apix.Issue{
-			Type: "model_attributes_type", Loc: []any{"body"}, Msg: "Input should be a valid object", Input: input,
+			Type: "model_attributes_type", Loc: []any{"body"}, Msg: "Input should be a valid dictionary or object to extract fields from", Input: input,
 		})
 	}
 	return &bodyDecoder{payload: payload}, nil
@@ -117,7 +133,10 @@ func (d *bodyDecoder) enum(name string, choices []string, fallback string) strin
 	}
 	value, ok := raw.(string)
 	if !ok || !slices.Contains(choices, value) {
-		d.add(name, "enum", "Input should be one of the permitted values")
+		last := len(choices) - 1
+		expected := "'" + strings.Join(choices[:last], "', '") + "' or '" + choices[last] + "'"
+		d.add(name, "enum", "Input should be "+expected)
+		d.issues[len(d.issues)-1].Context = map[string]any{"expected": expected}
 	}
 	return value
 }

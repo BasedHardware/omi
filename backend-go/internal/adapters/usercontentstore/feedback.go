@@ -41,7 +41,7 @@ func writeChatRating(tx *docstore.Tx, parent, analytics, event docstore.Ref, bas
 		Collection: "messages", Filters: []docstore.Filter{{Field: "id", Operator: "==", Value: r.ID}},
 		Fields: strings.Fields("id app_id plugin_id metadata client_message_id clientTurnId chat_session_id created_at langsmith_run_id prompt_name prompt_commit"), Limit: 1,
 	})
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return err
 	}
 	owner, ok := base["uid"].(string)
@@ -52,20 +52,17 @@ func writeChatRating(tx *docstore.Tx, parent, analytics, event docstore.Ref, bas
 	if err != nil && !errors.Is(err, usercontent.ErrMissing) {
 		return err
 	}
-	var message record
-	if len(rows) > 0 {
-		message = rows[0].Fields
-		ref, refErr := child(owner, "messages", documentID(rows[0].Path))
-		if refErr != nil {
-			return refErr
-		}
-		var value any
-		if r.Value != 0 {
-			value = r.Value
-		}
-		if err := tx.Update(ref, record{"rating": value}); err != nil {
-			return err
-		}
+	message := rows[0].Fields
+	ref, refErr := child(owner, "messages", documentID(rows[0].Path))
+	if refErr != nil {
+		return refErr
+	}
+	var value any
+	if r.Value != 0 {
+		value = r.Value
+	}
+	if err := tx.Update(ref, record{"rating": value}); err != nil {
+		return err
 	}
 	metrics, ledger := ratingRows(base, r, message, key, eventID)
 	if prior == nil || prior["uid"] == owner {

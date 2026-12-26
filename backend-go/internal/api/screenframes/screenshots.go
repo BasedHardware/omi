@@ -41,16 +41,7 @@ type frameSet struct {
 }
 
 func decodeSettings(in apix.Input) (bool, *apix.Error) {
-	req, err := decodeJSON[struct {
-		Enabled *bool `json:"meeting_note_screenshots_enabled"`
-	}](in, true)
-	if err != nil {
-		return false, err
-	}
-	if req.Enabled == nil {
-		return false, issue("body", "meeting_note_screenshots_enabled", "missing", "Field required")
-	}
-	return *req.Enabled, nil
+	return decodeSwitch(in, "meeting_note_screenshots_enabled")
 }
 
 func decodeSharing(in apix.Input) (sharingRequest, *apix.Error) {
@@ -58,16 +49,8 @@ func decodeSharing(in apix.Input) (sharingRequest, *apix.Error) {
 	if err != nil {
 		return sharingRequest{}, err
 	}
-	req, err := decodeJSON[struct {
-		Enabled *bool `json:"enabled"`
-	}](in, true)
-	if err != nil {
-		return sharingRequest{}, err
-	}
-	if req.Enabled == nil {
-		return sharingRequest{}, issue("body", "enabled", "missing", "Field required")
-	}
-	return sharingRequest{id, *req.Enabled}, nil
+	enabled, err := decodeSwitch(in, "enabled")
+	return sharingRequest{id, enabled}, err
 }
 
 func decodeDelete(in apix.Input) (screenshotRequest, *apix.Error) {

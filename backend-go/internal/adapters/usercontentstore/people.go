@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/text/cases"
@@ -105,7 +106,8 @@ func (s *Store) CreatePerson(ctx context.Context, c apix.Call, name string) (use
 	if err != nil {
 		return nil, err
 	}
-	now := s.clock.Now().UTC()
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	updated := s.clock.Now().UTC().Truncate(time.Microsecond)
 	var result record
 	err = s.docs.Fenced(ctx, c, owner, func(tx *docstore.Tx) error {
 		scan := personScan()
@@ -126,7 +128,7 @@ func (s *Store) CreatePerson(ctx context.Context, c apix.Call, name string) (use
 			result = match
 			return nil
 		}
-		row := record{"id": id, "name": name, "created_at": now, "updated_at": now, "is_user_created": true, "revision": 1}
+		row := record{"id": id, "name": name, "created_at": now, "updated_at": updated, "is_user_created": true, "revision": 1}
 		result = personProjection(row, id, false)
 		if writeErr := tx.Create(ref, row); writeErr != nil {
 			return writeErr

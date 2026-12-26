@@ -70,3 +70,16 @@ finished `chunk/<key>` fence in `session_privacy_purges`. The slash cannot
 occur in a conversation ID. This owner-scoped digest has no capture range
 or pending cleanup and goes away with the owner's purge. It cannot match
 different audio or a changed capture start.
+
+### Withheld text cleanup
+
+The row lock protected the pending text and the owner lock ordered clearing it
+against a notice. Claiming sets the existing retry timestamp 30 seconds ahead.
+The gate runs without a SQL connection. Clearing reacquires the owner lock
+and requires the same unexpired timestamp and PostgreSQL row version. A crash
+leaves a due retry. An append or takeover invalidates both clearing and backoff.
+The Firestore gate still covers the commit, with its original expiry.
+
+`TestWithheldGateReleasesConnection` sampled one borrowed connection on each
+of ten seconds before the change and zero after. `TestWithheldLeaseInterleavings`
+checks an append, a stopped claimant, takeover and a repeated completion.

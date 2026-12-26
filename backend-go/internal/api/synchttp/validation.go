@@ -24,7 +24,8 @@ func bodyModel(data []byte) (model, output) {
 		if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
 			return m, reply(422, fields{"detail": apix.BadJSON(max(0, syntax.Offset-1)).Detail})
 		}
-		return m, detail(422, "Input should be a valid dictionary or object to extract fields from")
+		m.problem([]any{"body"}, "model_attributes_type", "Input should be a valid dictionary or object to extract fields from", json.RawMessage(data), nil)
+		return m, m.result()
 	}
 	return m, output{}
 }

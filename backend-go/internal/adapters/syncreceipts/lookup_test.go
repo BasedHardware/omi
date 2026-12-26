@@ -3,12 +3,15 @@ package syncreceipts
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	api "github.com/BasedHardware/omi/backend-go/internal/api/synchttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apitest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx/redistest"
 )
 
 func TestLookupReadsOnlyGoBatchSessions(t *testing.T) {
@@ -56,5 +59,28 @@ func TestLookupReadsOnlyGoBatchSessions(t *testing.T) {
 	}
 	if _, err := l.Admit(t.Context(), c, api.Batch{}); err == nil {
 		t.Error("lookup admitted a batch")
+	}
+}
+
+func TestLegacyMissing(t *testing.T) {
+	db := docstoretest.Open(t)
+	cache := redistest.Open(t, os.Getenv)
+	c := apitest.CallForTest(t, "owner")
+	missing := LegacyMissing(cache, db.Store, "local")
+	id := redistest.Unique(t, "job-")
+	if !missing(t.Context(), c, id) {
+		t.Fatal("unrecorded job")
+	}
+	if _, err := cache.Do(t.Context(), "SET", "local:sync_job:"+id, "{}", "EX", "60"); err != nil {
+		t.Fatal(err)
+	}
+	if missing(t.Context(), c, id) {
+		t.Fatal("live job")
+	}
+	if _, err := db.Raw.Doc("sync_retired_handles_local/"+id+"-old").Set(t.Context(), map[string]any{"uid": "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	if missing(t.Context(), c, id+"-old") {
+		t.Fatal("retired job")
 	}
 }

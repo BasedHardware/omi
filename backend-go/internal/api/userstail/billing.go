@@ -126,9 +126,20 @@ func (p audioRoutes) subscription(ctx context.Context, c call, in input) (output
 }
 
 func (p audioRoutes) process(ctx context.Context, c call, in input) (output, error) {
-	k := in.Header("Idempotency-Key")
+	var header strings.Builder
+	raw := in.Header("Idempotency-Key")
+	for i := range len(raw) {
+		header.WriteRune(rune(raw[i]))
+	}
+	k := header.String()
 	if n := utf8.RuneCountInString(k); n < 8 || n > 128 {
-		return output{}, invalid("header", "Idempotency-Key")
+		v := apix.Issue{Type: "missing", Loc: []any{"header", "Idempotency-Key"}, Msg: "Field required"}
+		if n > 128 {
+			v.Type, v.Msg, v.Input, v.Context = "string_too_long", "String should have at most 128 characters", k, map[string]any{"max_length": 128}
+		} else if n > 0 || (in.HeaderValues != nil && len(in.HeaderValues("Idempotency-Key")) > 0) {
+			v.Type, v.Msg, v.Input, v.Context = "string_too_short", "String should have at least 8 characters", k, map[string]any{"min_length": 8}
+		}
+		return output{}, apix.Invalid(v)
 	}
 	v, err := p.Process(ctx, c, k)
 	if err != nil {

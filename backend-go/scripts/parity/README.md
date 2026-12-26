@@ -19,8 +19,8 @@ In the printed output directory, case N in `api.json` corresponds to entry N
 The list header check also verifies the signed continuation payload and issuance
 window. A matching throttle response fails the sweep. Clock and runtime fields
 are rechecked. Missing Python routes are classified against the graduated route
-inventory. Session status needs workerd identity on Python, absent locally.
-Keep non-session polls, offset pages, unsupported limits and translation opens
+inventory. Session status uses a loopback TLS workerd test server with a synthetic service identity, real owner proof verification and the same Postgres database.
+Keep offset pages and translation opens
 on Python pending separate review.
 
 To refresh the compact corpus, inspect the output directory's `reads.json`
@@ -32,11 +32,36 @@ signature. Reproduce with real local stores using
 ./scripts/with-postgres.sh ./scripts/with-redis.sh ./scripts/with-firestore.sh go test ./cmd/apid -run '^TestRecordedReads$' -v
 ```
 
-The replay marks Python 422 versus Go 503 on out-of-range conversation limits
-as skips while the adapter requires counted refusals. The live sweep still
-reports those differences.
-
 Conversation responses include the server revision as `updated_at`. The
 recorder checks it against the emulator snapshot before writing an
 `@revision/<id>` marker. The Go replay resolves that marker from its own
 write receipt. This keeps timestamps under comparison across fresh databases.
+
+## Generated write comparisons
+
+Use `./scripts/parity/run.sh --cohort 5` for the seven priority units.
+Cohort 6 adds the rest of the all-mode write inventory and a separate probe
+for each OpenAPI header, query and path variation. Run it outside CI.
+A route absent from the schema still gets the three basic requests. Uploads
+exercise missing files and metadata only. The fixture build directs object
+storage to a closed loopback port. Neither provider delivery nor worker jobs run.
+
+Each pair uses the same request bytes and an isolated fixture rebuilt before
+each side. The runner clears the disposable Firestore default database and
+test Redis database and restores empty Postgres tables changed by a call.
+It checks Postgres against its initial rows before the next request. The
+extended server clears the in-process Python IP window between requests.
+Run only through run.sh, which starts fresh stores in a clean environment.
+
+The local writes.jsonl records responses, selected headers, all reachable
+default Firestore documents, Postgres row changes and Redis DUMP and PTTL
+for every key. Only the final snapshots are checked. Sequences, transient
+writes, provider state and the separate read-only flag database are outside
+the comparison. Any difference exits 1, including generated IDs, timestamps,
+TTL drift, Go deletion-marker caching and queue records. Inspect these
+separately from response differences. Never commit the full observations.
+
+Refresh writes.json from cohort 5 and creates.json and extended.json from
+cohort 6. TestRecordedWriteValidation replays selected FastAPI responses.
+TestRecordedCreates checks response and stored document together for new
+folders, chat sessions, advice and goals, binding generated IDs and times to the actual reply.

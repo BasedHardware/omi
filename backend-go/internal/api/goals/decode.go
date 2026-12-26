@@ -14,14 +14,6 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 )
 
-func issue(kind, where, name string, value any) *apix.Error {
-	loc := []any{where}
-	if name != "" {
-		loc = append(loc, name)
-	}
-	return apix.Invalid(apix.Issue{Type: kind, Loc: loc, Msg: "Invalid value", Input: value})
-}
-
 func query(in apix.Input, key string) (string, bool) {
 	values := in.Query(key)
 	if len(values) == 0 {
@@ -115,28 +107,6 @@ func parseLimit(in apix.Input, key string, fallback, maximum int) (int, *apix.Er
 	return n, nil
 }
 
-func canonicalHeaders(in apix.Input) (string, int64, *apix.Error) {
-	key := in.Header("Idempotency-Key")
-	if key == "" {
-		return "", 0, issue("missing", "header", "Idempotency-Key", nil)
-	}
-	if utf8.RuneCountInString(key) > 256 {
-		return "", 0, issue("string_too_long", "header", "Idempotency-Key", key)
-	}
-	raw := in.Header("X-Account-Generation")
-	if raw == "" {
-		return "", 0, issue("missing", "header", "X-Account-Generation", nil)
-	}
-	n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
-	if err != nil {
-		return "", 0, issue("int_parsing", "header", "X-Account-Generation", raw)
-	}
-	if n < 0 {
-		return "", 0, issue("greater_than_equal", "header", "X-Account-Generation", n)
-	}
-	return key, n, nil
-}
-
 func decodeBody(body []byte) (Document, *apix.Error) {
 	if len(body) == 0 {
 		return nil, issue("missing", "body", "", nil)
@@ -146,7 +116,7 @@ func decodeBody(body []byte) (Document, *apix.Error) {
 		if syntax, ok := errors.AsType[*json.SyntaxError](err); ok {
 			return nil, apix.BadJSON(max(0, syntax.Offset-1))
 		}
-		return nil, issue("model_attributes_type", "body", "", nil)
+		return nil, issue("model_attributes_type", "body", "", json.RawMessage(body))
 	}
 	if fields == nil {
 		return nil, issue("missing", "body", "", nil)
@@ -159,19 +129,22 @@ func decodeWrite(in apix.Input, op Command, body, canonical bool) (Write, *apix.
 	if strings.Contains(w.ID, "/") {
 		return w, Refuse(404, NotFound, "Goal not found")
 	}
-	if canonical {
-		key, generation, err := canonicalHeaders(in)
-		if err != nil {
-			return w, err
-		}
-		w.Key, w.Generation = key, generation
-	}
 	if body {
 		fields, err := decodeBody(in.Body)
 		if err != nil {
 			return w, err
 		}
 		w.Fields = fields
+	}
+	if canonical {
+		var issues []apix.Issue
+		w.Key, w.Generation, issues = canonicalHeaders(in)
+		if op == Lifecycle && enum(w.Fields["status"], "background", "focused") && enum(w.Fields["relationship_disposition"], "retain", "detach") {
+			issues = append(issues, apix.Issue{Type: "value_error", Loc: []any{"body"}, Msg: "Value error, goal lifecycle transition must pause or end the goal", Input: w.Fields, Context: map[string]any{"error": map[string]any{}}})
+		}
+		if len(issues) > 0 {
+			return w, apix.Invalid(issues...)
+		}
 	}
 	switch op {
 	case Create, Patch:
@@ -312,8 +285,8 @@ func decodeGoalMetric(f Document, create bool) *apix.Error {
 }
 
 func decodeGoalText(f Document, create bool) *apix.Error {
-	if _, ok := f["title"]; create && !ok {
-		return issue("missing", "body", "title", nil)
+	if err := validateTitle(f, create); err != nil {
+		return err
 	}
 	for _, spec := range []struct {
 		key   string
@@ -327,14 +300,14 @@ func decodeGoalText(f Document, create bool) *apix.Error {
 		if raw == nil && !required {
 			continue
 		}
-		if !validString(raw, 0, spec.limit) {
+		text, ok := raw.(string)
+		if !ok {
 			return issue("string_type", "body", spec.key, raw)
 		}
+		if utf8.RuneCountInString(text) > spec.limit {
+			return tooLong(spec.key, text, spec.limit)
+		}
 		if required {
-			text, ok := raw.(string)
-			if !ok {
-				return issue("string_type", "body", spec.key, raw)
-			}
 			value := strings.TrimSpace(text)
 			if value == "" {
 				return issue("value_error", "body", "", f)
@@ -388,7 +361,7 @@ func createDefaults(f Document) *apix.Error {
 		}
 	}
 	if !enum(f["status"], "background", "paused", "achieved", "abandoned") {
-		return issue("value_error", "body", "status", f["status"])
+		return issue("enum", "body", "status", f["status"])
 	}
 	switch f["source"] {
 	case "ai":
@@ -424,6 +397,12 @@ func decodeFocus(f Document) *apix.Error {
 		f["focus_rank"] = int64(n)
 	}
 	if raw := f["replacement_goal_id"]; raw != nil && !stableID(raw) {
+		if text, ok := raw.(string); ok && utf8.RuneCountInString(text) > 128 {
+			return tooLong("replacement_goal_id", text, 128)
+		}
+		if raw == "" {
+			return issue("string_too_short", "body", "replacement_goal_id", raw)
+		}
 		return issue("string_pattern_mismatch", "body", "replacement_goal_id", raw)
 	}
 	for _, key := range []string{"focus_rank", "replacement_goal_id"} {
@@ -439,7 +418,7 @@ func decodeLifecycle(f Document) *apix.Error {
 		return err
 	}
 	if !enum(f["status"], "paused", "achieved", "abandoned") {
-		return issue("value_error", "body", "status", f["status"])
+		return issue("enum", "body", "status", f["status"])
 	}
 	if !enum(f["relationship_disposition"], "retain", "detach") {
 		return issue("enum", "body", "relationship_disposition", f["relationship_disposition"])

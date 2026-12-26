@@ -238,9 +238,8 @@ func TestCreateDecoderMatchesThePydanticModel(t *testing.T) {
 		req, refused := u.decodeCreate(apix.Input{Body: v.Body})
 		var body map[string]any
 		if json.Unmarshal(v.Body, &body) == nil && body["id"] == "" && len(v.Issues) == 0 {
-			// Python accepts a blank id and then fails in the store; Go refuses it (DESIGN.md, T12).
-			if refused == nil || refused.Status != 422 {
-				t.Fatalf("blank id: got %v, want a 422", refused)
+			if refused == nil || refused.Status != 500 {
+				t.Fatalf("blank id: got %v, want a 500", refused)
 			}
 			continue
 		}

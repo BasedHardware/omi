@@ -50,8 +50,11 @@ func (s *Store) job(ctx context.Context, call apix.Call, id string) (integration
 		if err != nil {
 			return err
 		}
-		if row["uid"] != owner {
+		if len(row) == 0 {
 			return notFound
+		}
+		if row["uid"] != owner {
+			return responseError(http.StatusForbidden, apix.ReasonInvalidRequest, "Not authorized to view this import job")
 		}
 		var valid bool
 		out, valid = jobView(row, true)

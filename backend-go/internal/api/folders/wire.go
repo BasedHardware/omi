@@ -1,6 +1,7 @@
 package folders
 
 import (
+	"encoding/json"
 	"strconv"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/folders/rules"
@@ -63,16 +64,46 @@ type (
 
 // invalid is the 422 for a request the validation rules refuse, or nil when they accept
 // it. A body that is not JSON is the shell's bad-JSON response.
-func invalid(violations []rules.Violation) *apix.Error {
+func invalid(data []byte, violations []rules.Violation) *apix.Error {
 	if len(violations) == 0 {
 		return nil
+	}
+	var body map[string]json.RawMessage
+	if len(data) > 0 && json.Valid(data) && json.Unmarshal(data, &body) != nil {
+		return apix.Invalid(apix.Issue{Type: rules.TypeNotObject, Loc: []any{"body"}, Msg: "Input should be a valid dictionary or object to extract fields from", Input: json.RawMessage(data)})
 	}
 	issues := make([]apix.Issue, 0, len(violations))
 	for _, violation := range violations {
 		if violation.Type == rules.TypeJSONInvalid {
 			return apix.BadJSON(0)
 		}
-		issues = append(issues, apix.Issue{Type: violation.Type, Loc: violation.Loc})
+		issue := apix.Issue{Type: violation.Type, Loc: violation.Loc}
+		if len(violation.Loc) > 1 {
+			if field, ok := violation.Loc[1].(string); ok {
+				issue.Input = body[field]
+			}
+		}
+		switch violation.Type {
+		case rules.TypeMissing:
+			issue.Msg = "Field required"
+			issue.Input = body
+		case rules.TypeList:
+			issue.Msg = "Input should be a valid list"
+		case rules.TypeString:
+			issue.Msg = "Input should be a valid string"
+		case rules.TypeStringLong:
+			if issue.Loc[len(issue.Loc)-1] == "name" {
+				issue.Msg = "String should have at most 100 characters"
+				issue.Context = map[string]any{"max_length": 100}
+			}
+		case rules.TypeTooShort:
+			issue.Msg = "List should have at least 1 item after validation, not 0"
+			issue.Context = map[string]any{"field_type": "List", "min_length": 1, "actual_length": 0}
+		case rules.TypeStringShort:
+			issue.Msg = "String should have at least 1 character"
+			issue.Context = map[string]any{"min_length": 1}
+		}
+		issues = append(issues, issue)
 	}
 	return apix.Invalid(issues...)
 }
@@ -81,12 +112,12 @@ func decodeNothing(apix.Input) (struct{}, *apix.Error) { return struct{}{}, nil 
 
 func decodeCreate(in apix.Input) (Draft, *apix.Error) {
 	draft, violations := rules.DecodeCreate(in.Body)
-	return draft, invalid(violations)
+	return draft, invalid(in.Body, violations)
 }
 
 func decodeUpdate(in apix.Input) (updateRequest, *apix.Error) {
 	patch, violations := rules.DecodeUpdate(in.Body)
-	return updateRequest{id: in.Path("folder_id"), patch: patch}, invalid(violations)
+	return updateRequest{id: in.Path("folder_id"), patch: patch}, invalid(in.Body, violations)
 }
 
 func decodeDelete(in apix.Input) (deleteRequest, *apix.Error) {
@@ -99,7 +130,7 @@ func decodeDelete(in apix.Input) (deleteRequest, *apix.Error) {
 
 func decodeReorder(in apix.Input) ([]string, *apix.Error) {
 	ids, violations := rules.DecodeReorder(in.Body)
-	return ids, invalid(violations)
+	return ids, invalid(in.Body, violations)
 }
 
 func decodePage(in apix.Input) (pageRequest, *apix.Error) {
@@ -108,7 +139,7 @@ func decodePage(in apix.Input) (pageRequest, *apix.Error) {
 	for _, v := range violations {
 		name, ok := v.Loc[1].(string)
 		if !ok {
-			return pageRequest{}, invalid(violations)
+			return pageRequest{}, invalid(in.Body, violations)
 		}
 		raw, _ := apix.QueryString(in, name)
 		issue := apix.Issue{Type: v.Type, Loc: v.Loc, Input: raw}
@@ -138,12 +169,12 @@ func decodePage(in apix.Input) (pageRequest, *apix.Error) {
 
 func decodeMove(in apix.Input) (moveRequest, *apix.Error) {
 	target, violations := rules.DecodeMove(in.Body)
-	return moveRequest{conversationID: in.Path("conversation_id"), target: target}, invalid(violations)
+	return moveRequest{conversationID: in.Path("conversation_id"), target: target}, invalid(in.Body, violations)
 }
 
 func decodeBulkMove(in apix.Input) (bulkMoveRequest, *apix.Error) {
 	ids, violations := rules.DecodeBulkMove(in.Body)
-	return bulkMoveRequest{folderID: in.Path("folder_id"), ids: ids}, invalid(violations)
+	return bulkMoveRequest{folderID: in.Path("folder_id"), ids: ids}, invalid(in.Body, violations)
 }
 
 func folderWireOf(folder Folder) folderWire {

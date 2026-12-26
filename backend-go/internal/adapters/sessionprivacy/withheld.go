@@ -3,10 +3,9 @@ package sessionprivacy
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
-
-	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
 )
 
 // saveWithheldSQL keeps the text of the chunks in old with the owner's own row, for the cleanup.
@@ -30,45 +29,46 @@ const withholdSQL = `WITH old AS (
 	), withheld AS (` + saveWithheldSQL + `)
 	UPDATE session_chunks c SET result=NULL FROM old WHERE c.uid=old.uid AND c.chunk_key=old.chunk_key`
 
+// A crashed claim becomes due again after the usual busy-owner delay.
+// xmin identifies the claimed row version even if more text is appended
+// without advancing the owner's notice generation or the retry timestamp.
+const claimTextSQL = `UPDATE session_owner_privacy
+ SET withheld_retry_at=clock_timestamp()+interval '30 seconds'
+ WHERE uid=(SELECT uid FROM session_owner_privacy
+  WHERE withheld_text IS NOT NULL AND withheld_retry_at<=statement_timestamp()
+  ORDER BY withheld_retry_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+ RETURNING uid,withheld_retry_at,xmin::text`
+
+const textLease = ` AND withheld_retry_at=$3 AND xmin::text=$4 AND withheld_retry_at>clock_timestamp()`
+
 func waitTextSQL() string {
 	return `UPDATE session_owner_privacy SET withheld_wait_reason=$1,withheld_retry_at=` + backoffSQL("withheld_since") + `
-		WHERE uid=$2 AND withheld_text IS NOT NULL`
+  WHERE uid=$2` + textLease
 }
 
-// purgeWithheldText erases one owner's withheld text. One owner's wait never holds up another's.
+const clearTextSQL = `UPDATE session_owner_privacy
+ SET withheld_text=NULL,withheld_since=NULL,withheld_retry_at=NULL,withheld_wait_reason=NULL
+ WHERE uid=$1 AND withheld_retry_at=$2 AND xmin::text=$3 AND withheld_retry_at>clock_timestamp()
+ AND pg_try_advisory_xact_lock(` + ownerLockKey + `)`
+
 func (s Store) purgeWithheldText(ctx context.Context, e Eraser) (bool, error) {
-	var uid string
-	var found bool
+	var uid, version string
+	var until time.Time
 	ctx, work := e.slice(ctx)
-	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT uid FROM session_owner_privacy
-			WHERE withheld_text IS NOT NULL AND withheld_retry_at<=statement_timestamp()
-			ORDER BY withheld_retry_at LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&uid)
+	err := s.pool.QueryRow(ctx, claimTextSQL).Scan(&uid, &until, &version)
+	if err != nil {
+		work.end(ctx, err)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return false, nil
 		}
-		if err != nil {
-			return err
-		}
-		found = true
-		locked, err := tryOwner(ctx, tx, uid)
-		if err != nil {
-			return err
-		}
-		if !locked {
-			_, err = tx.Exec(ctx, `UPDATE session_owner_privacy SET withheld_retry_at=clock_timestamp()+interval '30 seconds' WHERE uid=$1`, uid)
-			return err
-		}
-		if err = work.permit(ctx, uid); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE session_owner_privacy SET withheld_text=NULL,withheld_since=NULL,withheld_retry_at=NULL,withheld_wait_reason=NULL
-			WHERE uid=$1`, uid)
-		return err
-	})
-	work.end(ctx, err)
-	if err == nil || !found {
-		return found, err
+		return false, err
 	}
-	return s.settle(ctx, err, waitTextSQL(), uid)
+	if err = work.permit(ctx, uid); err == nil {
+		_, err = s.pool.Exec(ctx, clearTextSQL, uid, until, version)
+	}
+	work.end(ctx, err)
+	if err == nil {
+		return true, nil
+	}
+	return s.settle(ctx, err, waitTextSQL(), uid, until, version)
 }

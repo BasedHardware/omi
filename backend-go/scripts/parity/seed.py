@@ -450,7 +450,7 @@ def generated_cases(tokens):
     batch.set(db.document('users/' + uid), {'uid': uid})
     for path, fields in fixture().items():
         if path.startswith('import_jobs/'):
-            fields['uid'] = uid
+            fields.setdefault('uid', uid)
         else:
             path = 'users/' + uid + '/' + path
             for name in ('created_at', 'updated_at', 'started_at', 'finished_at'):
@@ -684,5 +684,18 @@ if os.environ.get('PARITY_MAINTENANCE_NOTICE') == '1':
     )
     batch.commit()
 
-cases = {'1': public_cases, '2': lambda: read_cases() + capture_cases(), '3': full_cases, '4': full_cases}[os.environ['COHORT']]()
+def write_cases():
+    from writes import UNITS
+
+    routes = [
+        r for r in json.loads((out / 'all').read_text())
+        if (r['unit'] in UNITS or os.environ['COHORT'] == '6')
+        and r['mountable_in_mode'] and r['method'] in ('POST','PATCH','PUT','DELETE')
+    ]
+    (out / 'manifest').write_text(json.dumps(routes))
+    (out / 'units').write_text(','.join(sorted({r['unit'] for r in routes})))
+    return {uid: token(uid) for uid in ('parity-write','parity-deleting')}
+
+
+cases = {'1': public_cases, '2': lambda: read_cases() + capture_cases(), '3': full_cases, '4': full_cases, '5': write_cases, '6': write_cases}[os.environ['COHORT']]()
 (out / 'cases').write_text(json.dumps(cases))

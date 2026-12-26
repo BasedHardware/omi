@@ -171,13 +171,15 @@ type Auxiliary interface {
 
 // Ports holds dependencies and feature switches. Construction has no effects.
 type Ports struct {
-	OrdinaryOnly bool
-	RecordLog    func(string)
-	Store        Metadata
-	Cache        Cache
-	Blobs        BlobStager
-	Processor    SyncProcessor
-	Receipts     ReceiptWaiter
+	// LegacyMissing proves absence from both live and retired Python status stores.
+	LegacyMissing func(context.Context, apix.Call, string) bool
+	OrdinaryOnly  bool
+	RecordLog     func(string)
+	Store         Metadata
+	Cache         Cache
+	Blobs         BlobStager
+	Processor     SyncProcessor
+	Receipts      ReceiptWaiter
 	// Gate, when set, also requires ReceiptLongPoll for the account before receipts/wait
 	// answers; an account it is off for gets the unknown-route 404, as in Python.
 	Gate Experiments

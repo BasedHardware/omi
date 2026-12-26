@@ -7,8 +7,7 @@ import (
 )
 
 // Reasons a GET /v1/conversations request leaves Go without reading anything, decided by
-// ListRefusal from the request and the process levers. ReasonQueryInvalid and ReasonDateOffset
-// are decodeList's.
+// ListRefusal from the request and the process levers. ReasonDateOffset is decodeList's.
 const (
 	// ReasonCursorPartial is conversation_list_cursor between 1 and 99: Python mints cursors
 	// for a uid cohort Go does not compute, so every list request stays on Python.
@@ -74,7 +73,7 @@ func CapturePoll(f Filter) bool {
 // the routes run. "" means Go answers it as Python does on shape: a page, a detail row, or
 // the 400 or 422 Python gives too; only the owner's stored rows can still refuse it.
 //
-// The reasons: query_invalid, date_offset, cursor_lever_partial, compact_rows and, on the
+// The reasons: date_offset, cursor_lever_partial, compact_rows and, on the
 // detail route, unsupported_shape (translation requested or X-Omi-Recording-Detail: 1
 // outside a poll) always answer 503. Offset pages answer 503
 // except where Python restarts a negotiated Home continuation at page one. cutoff_missing and
