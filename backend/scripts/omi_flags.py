@@ -45,6 +45,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'backend'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
+from config.policy.kill_switches import (  # noqa: E402
+    CLOUD_ADMISSION_ROLLOUT_KEY,
+    parse_cloud_admission_full_rollout_percentage,
+    validate_cloud_admission_payload,
+)
 from database import omi_flags as store  # noqa: E402
 from scripts import flag_experiment_preview  # noqa: E402
 from scripts.rollout import live_preflight  # noqa: E402
@@ -310,6 +315,13 @@ def cmd_set(args: argparse.Namespace) -> None:
         changes['variant'] = ''
     elif args.variant is not None:
         changes['variant'] = args.variant
+    if args.key == CLOUD_ADMISSION_ROLLOUT_KEY and not args.no_payload:
+        payload = args.payload if args.payload is not None else (current or {}).get('payload')
+        if payload is not None:
+            try:
+                validate_cloud_admission_payload(payload)
+            except ValueError as problem:
+                raise FlagCliError(f'{args.key}: {problem}') from None
     rule = merge_rule(current, entry, changes)
     rule['variant'] = rule.get('variant') or None
     if args.no_payload:
@@ -353,11 +365,23 @@ def _apply_set(
     payload_reading: dict[str, Any] | None = None,
 ) -> None:
     """The write boundary of ``set`` and ``experiment-start``: live preflight on a raise, then the receipt or the write."""
-    widening = live_preflight.widens_exposure(current, rule)
+    raise_to = rule['rollout_percentage']
+    if args.key == CLOUD_ADMISSION_ROLLOUT_KEY:
+        # Classify both ramps together, including mixed writes, without storing extra fields.
+        before = current or {}
+        old = parse_cloud_admission_full_rollout_percentage(before.get('payload'))
+        new = parse_cloud_admission_full_rollout_percentage(rule.get('payload'))
+        widening = live_preflight.widens_exposure(
+            {**before, 'percents': {'full': old}}, {**rule, 'percents': {'full': new}}
+        )
+        if new > old:
+            raise_to = new if raise_to == before.get('rollout_percentage', 0) else max(new, raise_to)
+    else:
+        widening = live_preflight.widens_exposure(current, rule)
     reason = live_preflight.override_reason(reason, args.accept_not_live)
     if widening:
         with redirect_stdout(sys.stderr) if args.dry_run else nullcontext():
-            live_preflight.require(args.key, rule['rollout_percentage'], args.accept_not_live)
+            live_preflight.require(args.key, raise_to, args.accept_not_live)
     if not args.dry_run:
         _print({'before': current, 'after': rule})
     mirror = None

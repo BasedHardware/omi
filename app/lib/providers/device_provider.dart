@@ -251,11 +251,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   String get latestStableFirmwareVersion => _latestStableFirmwareVersion;
   String _latestStableFirmwareMinVersion = '';
 
-  /// Rollback is offered only when the stable release differs from the pendant's firmware and its
-  /// declared minimum lets it install there.
+  /// Rollback is offered only when the stable release differs from the pendant's firmware, its declared
+  /// minimum lets it install there, and the pendant has not refused it ([FirmwareUpdateHold.mayOffer]).
   bool get offersStableFirmwareRollback {
     final current = pairedDevice?.firmwareRevision ?? '';
-    return latestStableFirmwareVersion.isNotEmpty &&
+    return FirmwareUpdateHold.mayOffer(pairedDevice, latestStableFirmwareVersion) &&
         DeviceUtils.normalizeFirmwareVersion(current) != latestStableFirmwareVersion &&
         DeviceUtils.firmwareFloor(currentFirmware: current, minVersion: _latestStableFirmwareMinVersion) ==
             FirmwareFloor.met;
