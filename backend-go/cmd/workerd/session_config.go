@@ -26,6 +26,7 @@ type sessionConfig struct {
 	keepStagedAudio                   bool
 	saveAudio, pullAudio              bool
 	saverKey                          string
+	renewal                           audioRenewalConfig
 	// vendorConcurrency is every vendor call a pod may hold. sonioxConcurrency of them
 	// are Soniox's own and the rest Modulate's; zero lets both routes share them all.
 	vendorConcurrency, sonioxConcurrency int
@@ -193,6 +194,9 @@ func (s *sessionConfig) readAudio(lookup lookupEnv) error {
 	s.saverKey, _ = lookup("GO_BATCH_AUDIO_SAVER_KEY")
 	if s.saverKey != "" && (len(s.saverKey) < 32 || s.saverKey == s.edgeKey) {
 		return errors.New("invalid GO_BATCH_AUDIO_SAVER_KEY")
+	}
+	if s.renewal, err = readAudioRenewal(lookup); err != nil {
+		return err
 	}
 	const mode = "GO_BATCH_SAVE_SESSION_AUDIO"
 	raw, _ := lookup(mode)

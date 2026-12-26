@@ -601,8 +601,9 @@ def unit_evidence(uid, keys, *, results=False, timeout):
     return reply.get('pieces') or []
 
 
-def settle_audio(uid, session, states, *, finished):
-    """Record ``{piece key: state}``. ``finished`` frees the session for its next save."""
+def settle_audio(uid, session, states, *, finished, waiting=None):
+    """Record ``{piece key: state}``. ``finished`` frees the session for its next save. ``waiting`` is why it could not
+    start, ``unplaced`` or ``cards_unread``: only for these does workerd renew the staged audio before it expires."""
     keys = sorted(states)
     batches = [keys[i : i + AUDIO_PIECES_PER_CALL] for i in range(0, len(keys), AUDIO_PIECES_PER_CALL)] or [[]]
     for number, batch in enumerate(batches, 1):
@@ -610,7 +611,10 @@ def settle_audio(uid, session, states, *, finished):
         for key in batch:
             pieces.setdefault(states[key], []).append(key)
         done = finished and number == len(batches)
-        _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'pieces': pieces, 'finished': done})
+        request = {'session': session, 'pieces': pieces, 'finished': done}
+        if waiting:
+            request['waiting'] = waiting
+        _session_call(AUDIO_SAVED_PATH, uid, request)
 
 
 REPEATS_PATH = '/internal/batch/session-repeats'

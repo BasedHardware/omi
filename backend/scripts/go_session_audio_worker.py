@@ -25,6 +25,9 @@ SPENT = Counter(
     'omi_go_audio_saver_spent_usd', 'Estimated Google Cloud cost of playback saves, at list prices.', ['kind']
 )
 CLAIMS = Counter('omi_go_audio_saver_claims', 'Claim attempts, including empty and failed requests.')
+SESSIONS = Counter(
+    'omi_go_audio_saver_sessions', 'Recordings in claims: claimed, and those whose save was begun.', ['state']
+)
 SAVES = Counter('omi_go_audio_saver_saves', 'Completed save calls with saved playback.')
 SUCCESS = Gauge('omi_go_audio_saver_last_success_seconds', 'Unix time of the last successful save.')
 # Logs are off here (``silent_dependencies``), so the exception's type is the only clue to a cause.
@@ -52,12 +55,14 @@ def run(stop: Event, budget: Budget):
             ERRORS.labels(type(error).__name__).inc()
             stop.wait(60 + uniform(0, 10))
             continue
+        SESSIONS.labels('claimed').inc(len(claims))
         raised = 0
         for uid, session in claims:
             if not _paid(stop, budget):
                 return
             if monotonic() - started >= 600:
                 break
+            SESSIONS.labels('begun').inc()
             budget.charge('save', audio_saver_budget.SAVE)
             requests = budget.requests
             try:

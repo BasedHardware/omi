@@ -145,8 +145,66 @@ line). The label says why an off stayed:
 | `disabled` | `GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED` is false. That stops new corrections and undoes none |
 | `before_pairing` | The recording is hidden as from before pairing. No copy of its audio is kept, whatever its flag says. The alert on unsaved pieces does not count it |
 
+`unplaced` counts saves that wait because the v3 builder has not placed the text of an undated recording yet: until then
+it may still be hidden. The recording stays owed and is asked for again after 15 minutes. One that waits for over a day
+needs the builder looked at (`v3_pending`), before staging deletes its audio: waiting does not extend the bucket rule,
+only [the renewal](#renew-staged-audio-that-waits) does.
+After 7 days `omi-go-session-audio-long-wait` fires. It also keeps
+`omi-go-session-audio-overdue` firing. One that is hidden while its save runs loses what that save wrote; the staged
+copies stay. A copy that an earlier save stored is not touched.
+
+An undated recording can be hidden only in part: some of its cards are hidden and others are shown. Then only the times
+of words on a shown card are saved, as after a deletion, and a time that both hold counts as hidden. So do the 2 seconds before and after every hidden time
+(`BORDER_SECONDS`), because recognised words can begin or end a little off their sound. A piece without any
+such words counts as `before_pairing` in `omi_go_session_audio_chunks_total`, gets the state `row_sync_off` and is looked
+at again with the recording's next save. If the cards cannot be read, nothing is stored and the recording stays owed; the same alert covers it. If
+a card is hidden or shown while the save runs, the save drops what it wrote and starts again (`target_changed`).
+
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
 nothing is stored there.
+
+### Renew staged audio that waits
+
+**Saving must not be switched on before the renewal is live.** Live means: this `workerd` serves, the Python services
+that save report why a save waits, and `max(omi_go_batch_audio_renewal_on)` is 1 with passes of outcome `ok`. Without it
+a recording that waits for longer than the bucket keeps staged audio loses its sound.
+
+The leading `workerd` replica rewrites a waiting staged copy onto its own name every ten minutes, so the bucket's age
+rule starts anew for it. The bucket rule itself is not changed. A copy is renewed only if all of this holds:
+
+- a save said why it waits, `unplaced` or `cards_unread`, and that is stored with the recording and with the piece. A
+  recording that is only owed because saving is off has no reason and is never renewed. No setting adds a reason;
+- it is still owed, no deletion, erasure or refusal applies, and the owner's cloud sync is on;
+- its account is not on the exclusion list, and the bucket does not keep the copy under a hold;
+- its copy is 11 days old. The last renewal is on day 30, so no copy is left 45 days after the sound arrived. Then
+  `omi-go-audio-renewal-ended` fires and a person decides.
+
+A deletion wins at any moment. It waits for a copy that is being written and then removes every version of the name.
+
+**Limit.** At most 10,000 copies a UTC day, fixed in the code; `daily_files` can only lower it. Each is one class A
+operation, so the limit costs $0.05 a day at list price, plus the storage of the copies. A piece is renewed at most three
+times.
+
+**The exclusion list** is two secrets that `workerd` reads itself, through its own identity, when it needs them and again
+every hour. Neither belongs in a Kubernetes Secret or in the shared secret sync. The list holds keyed digests, no user
+IDs. Without a whole list nothing is renewed: a missing, empty, changed or cut list, one with fewer than `least_entries`
+entries, one that is over 72 hours old, or a latest version that is disabled. Over 36 hours, `omi-go-audio-renewal-list-old`
+fires. After each publication compare `omi_go_batch_audio_renewal_list_entries` and the `check` label of
+`omi_go_batch_audio_renewal_list_info` with what was published; a new list is in use within about an hour. An account
+that is added after its copy was renewed keeps that copy until it expires.
+
+**Order.** The renewal stays off in this repository. Creating the secrets, giving `workerd` access to them and switching
+it on each need the Chief of Staff's yes, after Security has reviewed the publishing script and this code.
+
+1. Install `workerd` with the renewal off. An older one refuses a save that says why it waits, so it comes first.
+2. Roll `backend-sync`, then the playback saver.
+3. Create both secrets, let only `workerd` read them, and publish the list.
+4. Set `intake.audioRenewal` to the JSON object in `values-prod.yaml` and install.
+5. Watch `omi_go_batch_audio_renewal_passes_total`, `_files_total`, `_waiting` and `_ended` for a day. Compare
+   `sum(increase(omi_go_batch_audio_renewal_files_total{outcome="renewed"}[1d]))` with what was expected.
+
+To stop it, set `intake.audioRenewal: "off"` and install. Copies then expire 14 days after they were last written. A
+`workerd` from before this change ignores the stored reasons, and refuses a save that gives one: roll Python back first.
 
 ### Pull playback saves on spare Batch CPU
 
@@ -161,7 +219,8 @@ The pods share the limit by `audioSaver.replicas`: change the chart value, never
 `sum(increase(omi_go_audio_saver_spent_usd_total[1d]))` is the estimate; compare it with billing after the first day.
 
 Three of four claimed sessions are ones owed for less than a day. The rest are the longest owed, so paused days are
-caught up while new recordings go first. At the limit, saves wait and stay owed.
+caught up while new recordings go first. A claim lists one of the longest owed after every three others, because a pod
+starts no save after ten minutes: what is left of a claim comes back after 15 minutes. At the limit, saves wait and stay owed.
 
 **Access of its service account, and nothing wider:**
 
@@ -194,6 +253,10 @@ Never add `storage.objects.update` or a second bucket. It can't create Cloud Tas
    saver is a Job with one pod. It ends once it has spent $2, or when its pod stops for any other reason, and nothing
    starts it again. Then set `pull` back to `off`. Resuming a trial needs the Chief of Staff's go: delete the Job first,
    and lower `stopUsd` by what was spent. Report the measured price per piece next to the list price.
+   **Compare claims with saves:** `sum(omi_go_audio_saver_sessions_total{state="begun"}) /
+   sum(omi_go_audio_saver_sessions_total{state="claimed"})`. Below 1, the saver does not get through its claims in ten
+   minutes, apart from the last one of the trial. Report it before the full run: older recordings then get a quarter of
+   what is begun, not of what is claimed.
 4. Full run: clear `stopUsd`, which replaces the Job with the Deployment. Add replicas only if
    `omi_go_audio_saver_spent_usd_total` stays below the limit while sessions are owed.
 

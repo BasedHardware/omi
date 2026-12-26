@@ -20,8 +20,8 @@ const privacyCollection = "batch_pipeline_privacy"
 const refreshSlices = 24
 
 // The bucket's age rule removes staged audio after at most 21 days, whatever
-// object_uri still says. A copy replaced by a later upload is younger than
-// received_at, and its generation is its creation time in microseconds. A
+// object_uri still says. A copy replaced by a later upload or renewed while its
+// save waits is younger than received_at, and its generation is its creation time in microseconds. A
 // scheduled purge needs no further notice. LATERAL keeps the owner's own key
 // range as the only way into session_chunks.
 const refreshOwnersSQL = `

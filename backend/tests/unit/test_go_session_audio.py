@@ -136,6 +136,8 @@ class _World:
         self.states, self.finished, self.gone, self.routed = {}, 0, False, True
         self.fetches, self.fetch_error, self.on_fetch, self.on_settle = [], None, None, None
         self.chunks, self.asked, self.old_workerd = [], [], False
+        self.waits = []  # Why saves could not start.
+        self.renewed = {}  # The copies workerd wrote anew: ``{name: (generation, metadata)}``.
         for i, (key, segments) in enumerate(zip(KEYS, (2, 1))):
             self.stage(key, 10.0)
             start = START + 10 * i
@@ -171,8 +173,14 @@ class _World:
         body = f'audio:{bound or key}:'.encode() + _wav(seconds)
         self.staged[self.name(key)] = base64.b64encode(nonce + AESGCM(derive_key(UID)).encrypt(nonce, body, None))
 
+    def get_blob(self, name, **_options):
+        if name not in self.staged:
+            return None
+        generation, metadata = self.renewed.get(name, (7, None))
+        return SimpleNamespace(generation=generation, metadata=metadata)
+
     def blob(self, name, generation=None):
-        assert generation == 7
+        there = lambda: name in self.staged and generation == self.renewed.get(name, (7, None))[0]
 
         def download(**_options):
             self.fetches.append(name)
@@ -180,11 +188,11 @@ class _World:
                 raise self.fetch_error
             if self.on_fetch:
                 self.on_fetch()
-            if name not in self.staged:
+            if not there():
                 raise NotFound('gone')
             return self.staged[name]
 
-        return SimpleNamespace(download_as_bytes=download, exists=lambda: name in self.staged)
+        return SimpleNamespace(download_as_bytes=download, exists=there)
 
     def workerd(self, _method, path, uid, body, **_options):
         request = json.loads(body)
@@ -199,6 +207,9 @@ class _World:
             for state, keys in request['pieces'].items():
                 self.states.update({key: state for key in keys if self.states.get(key) != 'saved'})
             self.finished += request['finished']
+            if 'waiting' in request:
+                assert not request['finished'] and not request['pieces']  # It refuses any other.
+                self.waits.append(request['waiting'])
             return {'version': 1, 'saved': True}
         if path == go_session.AUDIO_OWNED_PATH:
             if self.old_workerd:

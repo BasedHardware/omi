@@ -53,6 +53,7 @@ type sessionRuntime struct {
 	sonioxConcurrency int
 	seeder            retentionSeeder
 	audio             *audioTasks
+	renewal           *audioRenewal
 	close             func()
 }
 
@@ -369,6 +370,9 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	group.Go(func() { s.tick(ctx, logger, "retention_seed", 10*time.Second, s.retentionPass) })
 	if s.audio != nil {
 		group.Go(func() { s.tick(ctx, logger, "session_audio", time.Minute, s.saveAudio) })
+	}
+	if s.renewal != nil {
+		group.Go(func() { s.tick(ctx, logger, "session_audio_renewal", renewalEvery, s.renewal.pass) })
 	}
 	if s.nativeRecord {
 		group.Go(func() { s.tick(ctx, logger, "promote", time.Second, s.promote) })

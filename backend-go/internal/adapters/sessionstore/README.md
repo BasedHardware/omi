@@ -46,6 +46,13 @@ owner switched storage on again. Its words can't turn the conversation's cloud s
 still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
 workerd).
 
+A save that can't start says why: `audio_wait` is `unplaced` (an undated recording whose text has no place yet) or
+`cards_unread` (the cards that say what is hidden could not be read), on the session and on each piece it waits for.
+Starting or finishing a save clears the session's. Only a piece with one of the two on both may have its staged copy
+renewed (`audio_wait.go`): after 11 days, the last time on day 30, never once a deletion, a refusal or an erasure
+applies. A session that is only owed has no reason (`TestAudioRenewalOnlyTakesWhatWaitsForAReason`,
+`TestAudioRenewalEnds` and `TestDeletionWinsOverAudioRenewal` in workerd).
+
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |
 | `saved` | Stored, or already there with the same start, length and content. Where a stored object is proven to be the first part of the piece, only the rest is added | No |

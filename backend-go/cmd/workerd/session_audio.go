@@ -130,6 +130,8 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 		Pieces   map[string][]string `json:"pieces"`
 		Finished bool                `json:"finished"`
 		HandBack bool                `json:"hand_back"`
+		// Waiting is why the save could not start. It lets the staged copies be renewed.
+		Waiting sessionstore.AudioWait `json:"waiting"`
 	}
 	if !decodeSessionRequest(w, r, &request) || !batchOpaqueID(request.Session, 256) {
 		batchComputeError(w, http.StatusUnprocessableEntity)
@@ -141,7 +143,7 @@ func (s sessionHTTP) audioSaved(w http.ResponseWriter, r *http.Request, uid stri
 		if request.HandBack {
 			return s.store.HandBackAudio(ctx, sc.Admitting(), request.Session, s.clock.Now())
 		}
-		return s.store.SettleAudio(ctx, sc.Admitting(), request.Session, request.Pieces, request.Finished, s.clock.Now())
+		return s.store.SettleAudio(ctx, sc.Admitting(), request.Session, request.Pieces, request.Finished, request.Waiting, s.clock.Now())
 	})
 	switch {
 	case errors.Is(err, session.ErrInvalid):

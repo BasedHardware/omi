@@ -1364,6 +1364,11 @@ EXTERNAL_ALERT_METRICS = {
     "omi_pipeline_ledger_gate_receipt_generated_at_seconds": "workspace census gate textfile",
     "omi_pipeline_ledger_gate_verdict": "workspace census gate textfile",
     "omi:batch_gpu_auto_floor_peak": "kube-prometheus-stack/prod_omi_monitoring_values.yaml",
+    "omi_go_batch_audio_renewal_ended": "backend-go/cmd/workerd/session_audio_renew.go",
+    "omi_go_batch_audio_renewal_files_total": "backend-go/cmd/workerd/session_audio_renew.go",
+    "omi_go_batch_audio_renewal_list_age_seconds": "backend-go/cmd/workerd/session_audio_renew.go",
+    "omi_go_batch_audio_renewal_on": "backend-go/cmd/workerd/session_audio_renew.go",
+    "omi_go_batch_audio_renewal_passes_total": "backend-go/cmd/workerd/session_audio_renew.go",
     "omi_go_batch_gpu_handover_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_chunks_total": "backend-go/internal/adapters/sessionstore/routes.go",
     "omi_go_batch_route_oldest_runnable_age_seconds": "backend-go/cmd/workerd/session_routes.go",
@@ -2377,6 +2382,39 @@ def test_go_audio_conflict_needs_no_minimum_volume():
             'outcome="conflict"}[30m])) or vector(0)'
         )
         assert nodes['C']['expression'] == '$A > 0'
+
+
+def test_go_audio_long_wait_fires_for_one_recording_but_not_for_one_failed_read():
+    for rules in _all_rule_exports().values():
+        rule = rules['omi-go-session-audio-long-wait']
+        nodes = {node['refId']: node['model'] for node in rule['data']}
+        assert nodes['A']['expr'] == (
+            'sum(increase(omi_go_session_audio_long_waits_total{cluster="__run__"}[1h]) '
+            'or increase(omi_go_session_audio_long_waits_total{namespace="prod-omi-backend",job="go-playback-saver"}[1h]))'
+            ' or vector(0)'
+        )
+        assert nodes['C']['expression'] == '$A > 0' and rule['for'] == '90m'
+
+
+def test_go_audio_renewal_alerts_need_the_renewal_to_be_on():
+    worker = 'job="prod-omi-workerd"'
+    on = f'max(omi_go_batch_audio_renewal_on{{{worker}}}) * '
+    want = {
+        'omi-go-audio-renewal-stopped': (
+            f'{on}((sum(increase(omi_go_batch_audio_renewal_passes_total{{{worker},outcome="ok"}}[3h])) < bool 1) + '
+            f'(sum(increase(omi_go_batch_audio_renewal_files_total{{{worker},outcome="error"}}[3h])) > bool 5))',
+            '$A > 0',
+        ),
+        'omi-go-audio-renewal-list-old': (
+            f'{on}max(omi_go_batch_audio_renewal_list_age_seconds{{{worker}}})',
+            f'$A > {36 * 3600}',
+        ),
+        'omi-go-audio-renewal-ended': (f'max(omi_go_batch_audio_renewal_ended{{{worker}}})', '$A > 0'),
+    }
+    for rules in _all_rule_exports().values():
+        for uid, (expression, threshold) in want.items():
+            nodes = {node['refId']: node['model'] for node in rules[uid]['data']}
+            assert nodes['A']['expr'] == f'{expression} or vector(0)' and nodes['C']['expression'] == threshold
 
 
 def test_go_audio_age_does_not_need_a_task_and_share_covers_both_savers():

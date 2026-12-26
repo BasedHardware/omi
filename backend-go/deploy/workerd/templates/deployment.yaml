@@ -171,6 +171,10 @@ spec:
             {{- if and (eq . "pull") (not $.Values.intake.audioSaverSecret) }}{{ fail "pull requires intake.audioSaverSecret" }}{{ end }}
             - {name: GO_BATCH_SAVE_SESSION_AUDIO, value: {{ . | quote }}}
             {{- end }}
+            {{- with .Values.intake.audioRenewal }}
+            {{- if not (regexMatch "^(off|\\{.+\\})$" .) }}{{ fail "intake.audioRenewal must be off, a JSON object or empty" }}{{ end }}
+            - {name: GO_BATCH_AUDIO_RENEWAL, value: {{ . | quote }}}
+            {{- end }}
             {{- with .Values.intake.repeatCheck }}
             {{- if not (has . (list "on" "off")) }}{{ fail "intake.repeatCheck must be on, off or empty" }}{{ end }}
             - {name: GO_BATCH_REPEAT_CHECK_ENABLED, value: {{ . | quote }}}

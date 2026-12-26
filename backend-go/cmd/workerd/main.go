@@ -110,6 +110,9 @@ func serveWorkerd(ctx, startup context.Context, endStartup context.CancelFunc, c
 	var sessionLog *sessionRuntime
 	if cfg.session.edgeKey != "" {
 		sessionLog, err = openSessionRuntime(ctx, startup, cfg, store, registry, logger)
+		if err == nil {
+			err = sessionLog.openAudioRenewal(ctx, cfg.session.renewal, registry)
+		}
 		if err != nil {
 			endStartup()
 			store.Close()
