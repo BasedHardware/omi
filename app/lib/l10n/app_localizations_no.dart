@@ -9802,7 +9802,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Slå av for å hindre at rå lyd sendes til Omi. Transkripsjoner og data som skyfunksjoner trenger, kan fortsatt bli sendt til Omi.';
+      'Hvis du slår av dette, sendes det ikke lenger en kopi av lyden i sanntid sammen med transkripsjonen fra leverandøren din. Talespørsmål og andre funksjoner kan fortsatt sende lyd til Omi.';
 
   @override
   String get findDevice => 'Finn';
@@ -18395,4 +18395,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Kunne ikke sende testen. Prøv igjen.';
+
+  @override
+  String get updatePaymentMethod => 'Oppdater betalingsmetode';
 }

@@ -9853,7 +9853,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Dezactivează pentru a împiedica trimiterea sunetului brut către Omi. Transcrierile și datele necesare funcțiilor cloud pot fi trimise în continuare către Omi.';
+      'Dacă dezactivezi această opțiune, nu se mai trimite o copie audio în timp real împreună cu transcrierea de la furnizorul tău. Întrebările vocale și alte funcții pot trimite în continuare audio către Omi.';
 
   @override
   String get findDevice => 'Găsește';
@@ -18478,4 +18478,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Nu s-a putut trimite testul. Încearcă din nou.';
+
+  @override
+  String get updatePaymentMethod => 'Actualizați metoda de plată';
 }

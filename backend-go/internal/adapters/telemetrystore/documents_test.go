@@ -20,14 +20,15 @@ func summaryFeedback(id string, value int) rules.FeedbackRequest {
 // TestSubmitCreatesFeedbackOnceForATargetTheCallerOwns runs the feedback write on the
 // emulator: a live conversation of the caller is accepted and stored with Python's fields
 // and the conversation's provenance; an identical repeat is the same event; a repeat with
-// another value is a conflict; a missing conversation, a tombstone and a recording-phase
-// row are refused with 404 and nothing is stored.
+// another value is a conflict; a missing conversation, a tombstone, a recording-phase
+// row and one with the pre-pairing mark are refused with 404 and nothing is stored.
 func TestSubmitCreatesFeedbackOnceForATargetTheCallerOwns(t *testing.T) {
 	t.Parallel()
 	b := open(t)
 	b.seed(t, "users/"+owner+"/conversations/conv-1", map[string]any{"summary_model": "model-x", "prompt_commit": "abc123"})
 	b.seed(t, "users/"+owner+"/conversations/conv-gone", map[string]any{"deleted": true})
 	b.seed(t, "users/"+owner+"/conversations/conv-live", map[string]any{"recording": true})
+	b.seed(t, "users/"+owner+"/conversations/conv-early", map[string]any{"pre_pairing_quarantined": true})
 	headers := rules.FeedbackClientHeaders{Platform: "iOS", Version: "1.0.5+240"}
 	receipt, refusal, err := b.store.Submit(t.Context(), callFor(t, owner), summaryFeedback("fb-1", 1), headers, testNow())
 	if err != nil || refusal != nil || !receipt.Created {
@@ -50,7 +51,7 @@ func TestSubmitCreatesFeedbackOnceForATargetTheCallerOwns(t *testing.T) {
 	if _, _, err := b.store.Submit(t.Context(), callFor(t, owner), summaryFeedback("fb-1", -1), headers, testNow()); !errors.Is(err, telemetry.ErrConflict) {
 		t.Fatalf("different repeat: got %v, want ErrConflict", err)
 	}
-	for _, target := range []string{"conv-missing", "conv-gone", "conv-live", "bad/id"} {
+	for _, target := range []string{"conv-missing", "conv-gone", "conv-live", "conv-early", "bad/id"} {
 		request := summaryFeedback("fb-"+target[5:], 1)
 		request.TargetID = target
 		_, refusal, err := b.store.Submit(t.Context(), callFor(t, owner), request, headers, testNow())

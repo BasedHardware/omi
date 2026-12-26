@@ -9878,7 +9878,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'மூல ஆடியோ Omi-க்கு அனுப்பப்படுவதைத் தடுக்க இதை அணைக்கவும். உரைமாற்றங்களும் கிளவுட் அம்சங்களுக்குத் தேவையான தரவும் இன்னும் Omi-க்கு அனுப்பப்படலாம்.';
+      'இதை முடக்கினால், உங்கள் சேவை வழங்குநரின் உரைமாற்றத்துடன் நேரலை ஒலியின் நகலை அனுப்புவது நிறுத்தப்படும். குரல் வழிக் கேள்விகளும் பிற அம்சங்களும் தொடர்ந்து Omi-க்கு ஒலியை அனுப்பக்கூடும்.';
 
   @override
   String get findDevice => 'கண்டறி';
@@ -18553,4 +18553,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'தேர்வை அனுப்ப முடியவில்லை. மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get updatePaymentMethod => 'பணம் செலுத்தும் முறையைப் புதுப்பிக்க';
 }

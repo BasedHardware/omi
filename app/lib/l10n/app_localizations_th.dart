@@ -9749,7 +9749,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'ปิดเพื่อไม่ให้ส่งเสียงดิบไปยัง Omi ข้อความถอดเสียงและข้อมูลที่ฟีเจอร์คลาวด์ต้องใช้อาจยังถูกส่งไปยัง Omi';
+      'เมื่อปิดตัวเลือกนี้ ระบบจะหยุดส่งสำเนาเสียงแบบเรียลไทม์ไปพร้อมกับข้อความถอดเสียงจากผู้ให้บริการของคุณ คำถามด้วยเสียงและฟีเจอร์อื่นๆ ยังส่งเสียงไปยัง Omi ได้';
 
   @override
   String get findDevice => 'ค้นหา';
@@ -18308,4 +18308,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'ส่งการทดสอบไม่สำเร็จ กรุณาลองอีกครั้ง';
+
+  @override
+  String get updatePaymentMethod => 'อัปเดตวิธีการชำระเงิน';
 }

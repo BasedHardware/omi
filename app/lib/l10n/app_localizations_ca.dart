@@ -9857,7 +9857,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get sendRawAudioToOmiDescription =>
-      'Desactiva-ho per impedir que l\'àudio sense processar s\'enviï a Omi. Les transcripcions i les dades necessàries per a les funcions al núvol encara es poden enviar a Omi.';
+      'Si desactives aquesta opció, es deixarà d’enviar una còpia de l’àudio en directe juntament amb la transcripció del teu proveïdor. Les preguntes de veu i altres funcions encara poden enviar àudio a Omi.';
 
   @override
   String get findDevice => 'Troba';
@@ -18502,4 +18502,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'No s\'ha pogut enviar la prova. Torneu-ho a provar.';
+
+  @override
+  String get updatePaymentMethod => 'Actualitzar el mètode de pagament';
 }

@@ -40,6 +40,7 @@ from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index, speaker_assignment_access
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
+from database.conversation_merge_policy import source_has_merge_receipt
 from database.conversation_markers import deleted_ids
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
@@ -53,6 +54,7 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
+from utils.client_device import delete_was_tapped
 from utils.conversations import end_checkpoint, speaker_budget
 from config import historical_tier
 from config.firestore_read_levers import lever_enabled
@@ -164,7 +166,11 @@ from utils.memory.retraction_scope import retraction_can_be_skipped
 from utils.memory.canonical_memory_adapter import ConversationReplacementConflictError
 from utils import byok
 from utils.cloud_tasks import is_listen_finalization_dispatch_enabled
-from utils.conversations.deletion_batch_purge import accepts_conversation_deletes, deferred_batch_purges
+from utils.conversations.deletion_batch_purge import (
+    accepts_conversation_deletes,
+    deferred_batch_purges,
+    settle_interrupted_delete,
+)
 from utils.conversations.search import (
     ConversationSearchUnavailableError,
     clamp_conversation_search_pagination,
@@ -185,6 +191,7 @@ from utils.llm.gateway_error_contract import (
 from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusion_markers
 from utils.speaker_learning_jobs import schedule_reprocessed_learning
+from utils.speech_profile_deletion import has_voice_samples_taught_from
 from utils.other import endpoints as auth
 from utils.other.request_deadline import (
     REPROCESS_REQUEST_BUDGET_SECONDS,
@@ -2618,11 +2625,22 @@ def delete_conversation(
     deleted = conversation_tombstones.is_deleted(uid, conversation_id)
     try:
         observed_row = conversations_db.get_conversation_raw_snapshot(
-            uid, conversation_id, field_paths=['id', 'sync_merged_into']
+            uid, conversation_id, field_paths=['id', 'sync_merged_into', 'transcript_corrections_moved_to']
         )
+        voice_samples_too = cascade and delete_was_tapped(http_request)
+        if observed_row is not None:
+            taken_over = source_has_merge_receipt(observed_row)
+        else:  # nobody deleted it, so most likely a merge removed the row
+            taken_over = not deleted and has_voice_samples_taught_from(uid, conversation_id)
+        if taken_over:
+            voice_samples_too = None  # the voices live on in the merged conversation
+        # An app removed it by itself and left the voice samples. Now a person asks.
+        asked_again = deleted and observed_row is None and voice_samples_too
+        if asked_again:
+            asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
     except Exception as error:
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
-    if deleted and observed_row is None:
+    if deleted and observed_row is None and not asked_again:
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
     if observed_row is not None and observed_row.get('sync_merged_into'):
         # Retained sync-bridge redirect: original audio belongs to the live survivor
@@ -2634,7 +2652,7 @@ def delete_conversation(
     if _legal_hold_defers_delete(uid):
         try:
             held_response = _accept_held_conversation_delete(
-                uid, conversation_id, cascade, http_request, expected_exists=expected_exists
+                uid, conversation_id, cascade, http_request, voice_samples_too, expected_exists=expected_exists
             )
         except conversation_tombstones.ConversationDeleteTargetChanged as error:
             raise HTTPException(
@@ -2665,9 +2683,12 @@ def delete_conversation(
         else nullcontext()
     )
     try:
-        if accepting and _same_account_delete_running(uid, db_client):
+        # Without a row a failed delete would look finished to a retry, so the runner owes that one.
+        if accepting and (asked_again or _same_account_delete_running(uid, db_client)):
             # Lock-free: no transaction on the gate the holder must release.
-            return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
+            return _accept_conversation_delete(
+                uid, conversation_id, http_request, voice_samples_too, expected_exists=expected_exists
+            )
         cut_owed = suppress(conversation_tombstones.RecordingCutOwed) if accepting else nullcontext()
         with cut_owed, ExitStack() as held:
             try:
@@ -2675,7 +2696,9 @@ def delete_conversation(
             except Exception as error:
                 if not accepting or not _gate_busy_with_same_account_delete(error, uid, db_client):
                     raise
-                return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
+                return _accept_conversation_delete(
+                    uid, conversation_id, http_request, voice_samples_too, expected_exists=expected_exists
+                )
             held.enter_context(deferred_batch_purges(uid))
             _delete_conversation_under_gate(
                 conversation_id,
@@ -2686,13 +2709,16 @@ def delete_conversation(
                 memory_service,
                 db_client,
                 expected_exists=expected_exists,
+                voice_samples_too=voice_samples_too,
             )
             if released_during_delete:
                 # Only now is it physically gone: until here the marker keeps it on release follow-up.
                 conversation_tombstones.clear_legal_hold_deferral(uid, conversation_id)
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'tombstoned'})
         # A retry would fail the same way until the recording has room. The runner comes back for the cut.
-        return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
+        return _accept_conversation_delete(
+            uid, conversation_id, http_request, voice_samples_too, expected_exists=expected_exists
+        )
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
@@ -2766,9 +2792,15 @@ def _legal_hold_defers_delete(uid: str) -> bool:
 
 
 def _accept_held_conversation_delete(
-    uid: str, conversation_id: str, cascade: bool, http_request: Request, *, expected_exists: bool = False
+    uid: str,
+    conversation_id: str,
+    cascade: bool,
+    http_request: Request,
+    voice_samples_too: Optional[bool],
+    *,
+    expected_exists: bool = False,
 ) -> Response | None:
-    """Hide and retain a held account's conversation; physical erasure waits for release.
+    """Hide and retain a held account's conversation and the voices taught from it; erasure waits for release.
 
     A cascade delete still owes its erasure: the runner finishes it ``held`` and
     re-checks hourly, then erases after release. A non-cascade delete arms no
@@ -2784,7 +2816,14 @@ def _accept_held_conversation_delete(
         legal_hold_deferred=True,
         arm_erasure=cascade,
         expected_exists=expected_exists,
+        voice_samples_too=voice_samples_too,
     )
+    from utils.conversations.merge_conversations import hide_held_voice_samples
+
+    try:
+        hide_held_voice_samples(uid, conversation_id)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     if not cascade and not _legal_hold_defers_delete(uid):
         logger.info('event=conversation_delete outcome=held_released_during_delete')
         return None
@@ -2795,10 +2834,17 @@ def _accept_held_conversation_delete(
 
 
 def _accept_conversation_delete(
-    uid: str, conversation_id: str, http_request: Request, *, expected_exists: bool = False
+    uid: str,
+    conversation_id: str,
+    http_request: Request,
+    voice_samples_too: Optional[bool],
+    *,
+    expected_exists: bool = False,
 ) -> Response:
     # Hide + tombstone + owe the cascade in one commit; the obligation runner erases it.
-    conversation_tombstones.accept_deletion(uid, conversation_id, expected_exists=expected_exists)
+    conversation_tombstones.accept_deletion(
+        uid, conversation_id, expected_exists=expected_exists, voice_samples_too=voice_samples_too
+    )
     # Mode change, not a failure: the user's delete is done; derived-data erasure is deferred.
     record_fallback(
         component='other',
@@ -2913,12 +2959,20 @@ def _delete_conversation_under_gate(
     *,
     record_event=True,
     expected_exists=False,
+    voice_samples_too=False,
+    audio_source_ids=(),
 ):
     logger.info('event=conversation_delete cascade=%s', cascade)
 
     if cascade:
         # Commit intent before retraction or cleanup; failures must never undo this guard.
-        cascade_sources = conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+        cascade_sources = conversation_tombstones.record_deletion(
+            uid,
+            conversation_id,
+            expected_exists=expected_exists,
+            voice_samples_too=voice_samples_too,
+            owes=conversation_tombstones.DeleteScope.EVERYTHING,
+        )
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
 
@@ -3000,7 +3054,7 @@ def _delete_conversation_under_gate(
         # Acquire before intent so contention leaves no tombstone. Keep exclusion through
         # prompt, audio and frames, delegating only the replayable GCS prefix deletes.
         # Release before retained sync-donor cleanup needs a different gate kind.
-        # Never arm conversation_erasure_jobs here because its runner cascades.
+        # The obligation it owes keeps the tasks and memories, as this request does.
         with destructive_operation_gate(
             uid,
             kind='audio_conversation_deletion',
@@ -3009,7 +3063,13 @@ def _delete_conversation_under_gate(
             wait_seconds=CONVERSATION_DELETE_GATE_WAIT_SECONDS,
             peer_kinds=frozenset({'explicit_memory_deletion'}),
         ):
-            conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+            conversation_tombstones.record_deletion(
+                uid,
+                conversation_id,
+                expected_exists=expected_exists,
+                voice_samples_too=voice_samples_too,
+                owes=conversation_tombstones.DeleteScope.CONVERSATION,
+            )
             delete_owner_prompt_embedding_cache(uid, conversation_id)
             source_ids = []
             if os.getenv('BUCKET_CANONICAL_AUDIO'):
@@ -3019,7 +3079,8 @@ def _delete_conversation_under_gate(
                     )
                 except Exception as error:
                     raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
-                source_ids = list((raw or {}).get('sync_merged_from') or [])
+                # The runner also knows the donors of a row that is already gone.
+                source_ids = list(dict.fromkeys([*((raw or {}).get('sync_merged_from') or []), *audio_source_ids]))
             from database.account_deletion_operational_holds import (
                 StoragePrefixPurgeBlocked,
                 StoragePrefixPurgeError,
@@ -3047,10 +3108,47 @@ def _delete_conversation_under_gate(
 
     delete_vector(uid, conversation_id)
     delete_transcript_chunk_vectors(uid, conversation_id)
+    if record_event and not cascade:
+        settle_interrupted_delete(uid, conversation_id, conversation_tombstones.DeleteScope.CONVERSATION)
 
     if record_event:
         record_product_event('conversation_deleted', request=http_request)
     # 204, no body: released mobile clients gate delete success on exactly 204.
+
+
+def erase_interrupted_delete(
+    uid: str, conversation_id: str, audio_source_ids: List[str], *, retract_memories: bool = False
+) -> None:
+    """The obligation runner's erasure of a delete that keeps the tasks; raises while a gate is busy.
+
+    The same steps as the request that did not finish, each of them idempotent. Memories go only
+    where that request asked for it.
+    """
+    db_client = getattr(db_client_module, 'db', None)
+    with deferred_batch_purges(uid):
+        if retract_memories:
+            memory_service = MemoryService(db_client=db_client)
+            with destructive_operation_gate(
+                uid,
+                kind='explicit_memory_deletion',
+                firestore_client=db_client,
+                wait_seconds=ACCEPTED_ERASURE_GATE_WAIT_SECONDS,
+            ):
+                if not retraction_can_be_skipped(
+                    uid, conversation_id, memory_service=memory_service, db_client=db_client
+                ):
+                    memory_service.retract_conversation_memories(uid, conversation_id)
+        _delete_conversation_under_gate(
+            conversation_id,
+            _DeferredCleanup(),
+            False,
+            None,
+            uid,
+            None,
+            db_client,
+            record_event=False,
+            audio_source_ids=audio_source_ids,
+        )
 
 
 @router.get(

@@ -178,6 +178,8 @@ type Result struct {
 	Failed               bool
 	// FailureReason is a closed cause kept on a failed chunk.
 	FailureReason string
+	// VendorError identifies a transport error, rate limit or server failure independently of billing.
+	VendorError bool
 }
 
 // InitializationDeletionError identifies a witnessed deletion before SQL saved the binding.
@@ -267,6 +269,9 @@ type Metadata struct {
 
 // ResendRecovered marks a chunk an old worker failed and the one-time rescue sent again.
 const ResendRecovered = "recovered"
+
+// ResendFinal marks the one delayed send after two vendor errors.
+const ResendFinal = "second_error"
 
 // StoreOnly reports a value that only the store may set, so no request carries it.
 func (m Metadata) StoreOnly() bool {

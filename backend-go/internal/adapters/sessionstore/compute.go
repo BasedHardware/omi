@@ -227,7 +227,9 @@ const activeComputeReservation = liveComputeReservation + `
           AND (NOT ` + failedOnce + ` OR (` + visibleSession + `))`
 
 const authorizeSQL = `UPDATE session_chunks c SET authorized_at=statement_timestamp()
-		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation
+		FROM sessions s WHERE c.authorized_at IS NULL AND ` + activeComputeReservation + `
+ AND (NOT ` + finalTry + ` OR ($4 AND EXISTS (SELECT FROM queue_tenants t WHERE t.uid=$1
+ AND NOT ` + keepNoAudio + ` AND ` + recoveryFences + ` AND ` + addsNothingNew + `)))`
 
 // Authorize is a one-shot grant. A repeated call, including a retry after an
 // ambiguous response, cannot return another grant.
@@ -235,8 +237,15 @@ func (s *Store) Authorize(ctx context.Context, a queue.Admitting, key session.Id
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, authorizeSQL+" AND s.journal_generation IS NULL", a.Tenant(), key, token)
-	return tag.RowsAffected() == 1, err
+	var extra bool
+	err := s.pool.QueryRow(ctx, authorizeSQL+" AND s.journal_generation IS NULL RETURNING "+finalTry, a.Tenant(), key, token, s.SecondError).Scan(&extra)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err == nil && extra {
+		s.finalOutcome("granted", 1)
+	}
+	return err == nil, err
 }
 
 const recheckGPUSQL = `SELECT s.journal_generation FROM session_chunks c, sessions s

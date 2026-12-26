@@ -5,12 +5,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/idtoken"
@@ -36,7 +36,6 @@ type sessionRuntime struct {
 	privacy sessionprivacy.Store
 	steps   *prometheus.CounterVec
 	purger  sessionPurger
-	custody *custodyCollector
 	ages    *ageCollector
 	writer  batchconv.SessionWriter
 	records *recordPublisher
@@ -59,7 +58,7 @@ type sessionRuntime struct {
 var errPrivacyMigrationLock = errors.New("privacy_migration_lock_timeout")
 
 func migrateSession(ctx context.Context, databaseURL string) error {
-	pool, err := pgxpool.New(ctx, databaseURL)
+	pool, err := openPostgresPool(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
@@ -105,8 +104,9 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	objects := batchobjects.SessionObjects{Objects: storage.Objects, Bucket: s.bucket, Namespace: s.namespace, Codec: codec}
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	store.Copies = objects
+	store.RegisterFinalTry(registry)
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
-	sampler, custody, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
+	sampler, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
 	if err != nil {
 		closeRuntime()
 		return nil, err
@@ -148,7 +148,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	outbox.Observe = registerBatchCandidates(registry)
+	configureSummaryMeasurement(store, &outbox, registry, logger)
 	writer.WakeV3 = v3Waker(outbox, steps)
 	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
@@ -156,8 +156,14 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		return nil, err
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
-	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, ages: ages, writer: writer, records: records,
+	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, ages: ages, writer: writer, records: records,
 		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
+}
+
+func configureSummaryMeasurement(store *sessionstore.Store, outbox *batchfollow.SessionOutbox, registry *prometheus.Registry, logger *slog.Logger) {
+	store.SummaryRevision = readSummaryRevision(os.DirFS("/var/run/workerd-summary"), logger)
+	outbox.MeasureSummary = store.SummaryRevision != ""
+	outbox.Observe = registerBatchCandidates(registry)
 }
 
 func newAmbientText(registry *prometheus.Registry) prometheus.Histogram {
@@ -171,16 +177,15 @@ func newAmbientText(registry *prometheus.Registry) prometheus.Histogram {
 }
 
 // registerSamplers exports the leader-gated fleet samples and the audio counters.
-func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, cfg config) (*leader, *custodyCollector, *ageCollector, *prometheus.CounterVec, error) {
+func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, cfg config) (*leader, *ageCollector, *prometheus.CounterVec, error) {
 	sampler := &leader{dsn: cfg.databaseURL}
-	custody := newCustodyCollector(store, clock.System{}, sampler)
 	ages := newAgeCollector(store, sampler, cfg.policy.MaxAttempts)
 	failures := newCustodyFailures()
-	registry.MustRegister(custody, ages, sampler.collector(), failures)
+	registry.MustRegister(ages.unpublished, ages, sampler.collector(), failures)
 	if err := store.RegisterAudioEvents(registry); err != nil {
-		return nil, nil, nil, nil, errors.New("could not register session audio counters")
+		return nil, nil, nil, errors.New("could not register session audio counters")
 	}
-	return sampler, custody, ages, failures, nil
+	return sampler, ages, failures, nil
 }
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
@@ -243,11 +248,12 @@ func registerSessionMetrics(registry *prometheus.Registry, store *sessionstore.S
 }
 
 func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store, accounting docstore.Accounting, logger *slog.Logger) (*sessionstore.Store, sessionprivacy.Store, *docstore.Store, func(), error) {
-	pool, err := pgxpool.New(startup, cfg.databaseURL)
+	pool, err := openPostgresPool(startup, cfg.databaseURL)
 	if err != nil {
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
+	store.SecondError = cfg.session.chunkRecovery.on()
 	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
@@ -264,7 +270,7 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 	}
 	// Admission holds a per-owner privacy transaction while intake uses the
 	// session pool, so the two cannot exhaust each other's connections.
-	privacyPool, err := pgxpool.New(startup, cfg.databaseURL)
+	privacyPool, err := openPostgresPool(startup, cfg.databaseURL)
 	if err != nil {
 		pool.Close()
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session privacy Postgres pool")
@@ -363,6 +369,20 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	var group sync.WaitGroup
 	s.startVendors(ctx, &group)
+	if s.chunkRecovery.on() && len(s.vendors) > 0 {
+		group.Go(func() {
+			l := &leader{dsn: s.ages.leader.dsn, secondError: true}
+			defer l.Close(ctx)
+			s.tick(ctx, logger, "second_error", time.Minute, func(ctx context.Context) error {
+				pass, cancel := context.WithTimeout(ctx, 50*time.Second)
+				defer cancel()
+				if !l.Acquire(pass) {
+					return nil
+				}
+				return s.store.RetrySecondErrors(pass, l.conn)
+			})
+		})
+	}
 	if s.chunkRecovery.on() {
 		group.Go(func() { s.recoverChunks(ctx, logger) })
 	}
@@ -381,7 +401,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
 	}
 	group.Go(func() { s.tick(ctx, logger, "privacy_purge", 15*time.Second, s.purger.pass) })
-	group.Go(func() { s.tick(ctx, logger, "custody_counts", time.Minute, s.custody.refresh) })
+	group.Go(func() { s.tick(ctx, logger, "unpublished_sessions", time.Minute, s.ages.refreshUnpublished) })
 	group.Go(func() { s.tick(ctx, logger, "age_sample", 30*time.Second, s.ages.refresh) })
 	if s.gpu.routes != nil {
 		group.Go(func() { s.tick(ctx, logger, "route_depth", time.Minute, s.gpu.routes.refresh) })
@@ -474,16 +494,4 @@ func newServerTextMetrics(registry *prometheus.Registry) func(string, string) {
 	}
 	registry.MustRegister(checks)
 	return func(recogniser, outcome string) { checks.WithLabelValues(recogniser, outcome).Inc() }
-}
-
-func newEmptyRetries(registry *prometheus.Registry) *prometheus.CounterVec {
-	c := prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "omi_go_batch_native_empty_retries_total",
-		Help: "Committed wordless native recording parts withheld after GPU retries. Positive means an earlier failed attempt on the same copy reported speech. Unknown includes unmeasured attempts and true silence.",
-	}, []string{"route", "prior"})
-	for _, prior := range []string{"positive", "unknown"} {
-		c.WithLabelValues("gpu", prior)
-	}
-	registry.MustRegister(c)
-	return c
 }
