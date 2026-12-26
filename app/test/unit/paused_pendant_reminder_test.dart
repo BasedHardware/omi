@@ -1,5 +1,7 @@
 // The paused-pendant experiment's rules (product/experiments/paused-pendant-reminder.md): who is
 // enrolled, when the one notification goes out, and that a pause never earns a second one.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -17,13 +19,25 @@ void main() {
   late int posts;
   late int withdrawn;
   late List<String> events;
+  int? session;
+  Completer<void>? holdPermission;
+  Completer<void>? holdPost;
 
   PausedPendantReminder boot() => PausedPendantReminder(
         arm: () => arm,
-        notificationsAllowed: () async => allowed,
-        post: () async {
-          if (allowed) posts++;
+        notificationsAllowed: () async {
+          await holdPermission?.future;
           return allowed;
+        },
+        post: (current) async {
+          if (!allowed || !current()) return false;
+          posts++;
+          await holdPost?.future;
+          return true;
+        },
+        session: () {
+          final started = session;
+          return started == null ? null : () => session == started;
         },
         withdraw: () => withdrawn++,
         emit: (event) => events.add('${event.wireName.replaceFirst('Paused Omi Reminder ', '')} ${event.properties}'),
@@ -36,6 +50,8 @@ void main() {
     await SharedPreferencesUtil.init();
     arm = 'test';
     allowed = true;
+    session = 1;
+    holdPermission = holdPost = null;
     posts = withdrawn = 0;
     events = [];
     reminder = boot();
@@ -180,6 +196,50 @@ void main() {
     await pumpEventQueue();
     expect(withdrawn, greaterThan(0));
     expect(reminder.offersResume, isFalse);
+  });
+
+  group('a reminder ends with its session', () {
+    test('one that is showing is taken down at sign-out and at an account change', () async {
+      await check();
+      reminder.sessionChanged();
+      expect(withdrawn, 0, reason: 'the same account, for example after a restart');
+      session = null;
+      reminder.sessionChanged();
+      expect(withdrawn, 1);
+      session = 2;
+      SharedPreferencesUtil().uid = 'other';
+      reminder.sessionChanged();
+      expect(withdrawn, 2);
+    });
+
+    test('one that waits for the permission check is not posted', () async {
+      holdPermission = Completer();
+      await check();
+      session = 2;
+      holdPermission!.complete();
+      await pumpEventQueue();
+      expect(posts, 0);
+      expect(events, isEmpty);
+    });
+
+    test('one the phone takes only afterwards is taken down, and not counted', () async {
+      holdPost = Completer();
+      await check();
+      expect(posts, 1);
+      session = 2;
+      reminder.sessionChanged();
+      withdrawn = 0;
+      holdPost!.complete();
+      await pumpEventQueue();
+      expect(withdrawn, 1);
+      expect(events.where((e) => e.startsWith('Notified')), isEmpty);
+    });
+
+    test('without a session no pause is enrolled', () async {
+      session = null;
+      expect(await check(), isFalse);
+      expect(events, isEmpty);
+    });
   });
 
   test('another account on this phone starts clean', () async {

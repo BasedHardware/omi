@@ -92,8 +92,9 @@ void main() {
     PausedPendantReminder.instance = PausedPendantReminder(
       arm: () => arm,
       notificationsAllowed: () async => true,
-      post: () async => true,
+      post: (_) async => true,
       withdraw: () {},
+      session: () => () => true,
       emit: (_) {},
     );
     addTearDown(PausedPendantReminder.resetForTesting);

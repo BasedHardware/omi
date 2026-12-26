@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/notifications/notification_service.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
@@ -23,13 +24,15 @@ class PausedPendantReminder {
   PausedPendantReminder({
     String Function()? arm,
     Future<bool> Function()? notificationsAllowed,
-    Future<bool> Function()? post,
+    Future<bool> Function(bool Function() current)? post,
     void Function()? withdraw,
+    bool Function()? Function()? session,
     void Function(RegisteredEvent event)? emit,
   })  : _arm = arm ?? _assignedArm,
         _notificationsAllowed = notificationsAllowed ?? _allowed,
         _post = post ?? _postNotification,
         _withdraw = withdraw ?? _withdrawNotification,
+        _session = session ?? _signedInSession,
         _emit = emit ?? const TypedEvents().emit;
 
   static PausedPendantReminder instance = PausedPendantReminder();
@@ -55,8 +58,11 @@ class PausedPendantReminder {
 
   final String Function() _arm;
   final Future<bool> Function() _notificationsAllowed;
-  final Future<bool> Function() _post;
+  final Future<bool> Function(bool Function() current) _post;
   final void Function() _withdraw;
+
+  /// Whether the session of this moment is still the current one; null while there is none.
+  final bool Function()? Function() _session;
   final void Function(RegisteredEvent event) _emit;
   final _prefs = SharedPreferencesUtil();
 
@@ -72,6 +78,8 @@ class PausedPendantReminder {
     // Someone who pauses with the button records on demand: a long pause is their choice.
     if (_prefs.uid.isEmpty || _prefs.doubleTapPausesMuting) return false;
     if (pausedSince == null || now.difference(pausedSince) < wait) return false;
+    final current = _session();
+    if (current == null) return false;
     var pause = _read();
     Future<void>? enrolling;
     if (pause == null || pause.ended) {
@@ -80,11 +88,11 @@ class PausedPendantReminder {
       if (arm != testArm && arm != controlArm) return false;
       pause = (uid: _prefs.uid, arm: arm, enrolledAt: now.millisecondsSinceEpoch, notified: false, ended: false);
       _write(pause);
-      enrolling = _reportEnrolled(arm, now.difference(pausedSince));
+      enrolling = _reportEnrolled(arm, now.difference(pausedSince), current);
     }
     // The arm is read again so that switching the experiment off also stops a reminder still waiting.
     if (pause.arm == testArm && !pause.notified && !SyncHealthWatchdog.isQuietHours(now) && _arm() == testArm) {
-      unawaited(_notify(pause, after: enrolling));
+      unawaited(_notify(pause, current, after: enrolling));
     }
     return enrolling != null;
   }
@@ -113,10 +121,16 @@ class PausedPendantReminder {
     ));
   }
 
+  /// Call when the session may have changed. A reminder ends with its session.
+  void sessionChanged() {
+    if (_read() == null || _session() == null) _withdraw();
+  }
+
   void tapped() => _emit(const PausedOmiReminderTapped());
 
-  Future<void> _reportEnrolled(String arm, Duration paused) async {
+  Future<void> _reportEnrolled(String arm, Duration paused, bool Function() current) async {
     final allowed = await _notificationsAllowed();
+    if (!current()) return;
     _emit(PausedOmiReminderEnrolled(
       arm: PausedOmiReminderEnrolledArm.values.byName(arm),
       hoursPaused: paused.inHours,
@@ -125,18 +139,22 @@ class PausedPendantReminder {
   }
 
   /// Marked before it is posted: a crash in between costs the reminder, never sends a second one.
-  Future<void> _notify(_Pause pause, {Future<void>? after}) async {
+  Future<void> _notify(_Pause pause, bool Function() current, {Future<void>? after}) async {
     _write(_with(pause, notified: true));
     await after;
-    final posted = await _post();
-    final current = _read();
-    final same = current != null && current.enrolledAt == pause.enrolledAt;
-    if (!posted) {
-      // Notifications are off for Omi, so nothing was shown. Allowed later, this pause may still have its one.
-      if (same) _write(_with(current, notified: false));
+    final posted = await _post(current);
+    if (!current()) {
+      if (posted) _withdraw();
       return;
     }
-    if (!same || current.ended) _withdraw();
+    final stored = _read();
+    final same = stored != null && stored.enrolledAt == pause.enrolledAt;
+    if (!posted) {
+      // Notifications are off for Omi, so nothing was shown. Allowed later, this pause may still have its one.
+      if (same) _write(_with(stored, notified: false));
+      return;
+    }
+    if (!same || stored.ended) _withdraw();
     _emit(const PausedOmiReminderNotified());
   }
 
@@ -181,10 +199,16 @@ class PausedPendantReminder {
 
   static Future<bool> _allowed() => NotificationService.instance.hasNotificationPermissions();
 
-  static Future<bool> _postNotification() => NotificationService.instance.createNotification(
+  static bool Function()? _signedInSession() {
+    final session = AuthService.instance.cachedAccountSession;
+    return session == null ? null : () => AuthService.instance.isSessionSnapshotCurrent(session);
+  }
+
+  static Future<bool> _postNotification(bool Function() current) => NotificationService.instance.createNotification(
         title: globalNavigatorKey.currentContext?.l10n.omiStillPaused ?? 'Omi is still paused',
         notificationId: notificationId,
         payload: payload,
+        canPost: current,
       );
 
   static void _withdrawNotification() => NotificationService.instance.clearNotification(notificationId);

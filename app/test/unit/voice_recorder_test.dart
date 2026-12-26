@@ -9,6 +9,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/providers/voice_recorder_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
 
 void main() {
@@ -703,6 +705,34 @@ void main() {
       expect(wavFile.existsSync(), isFalse);
     });
 
+    for (final sameSession in [true, false]) {
+      test('a late transcript joins only a draft of the session that recorded it: $sameSession', () async {
+        final auth = _Auth('owner');
+        AuthService.installLocalHarnessTokenGateway(auth);
+        SharedPreferencesUtil().uid = 'owner';
+        AuthService.instance.handleAuthUserChanged('owner');
+        await createPendingWav('session_$sameSession.wav');
+        final answer = Completer<String>();
+        final asked = Completer<void>();
+        final provider = VoiceRecorderProvider(transcriber: (_) {
+          asked.complete();
+          return answer.future;
+        });
+        await provider.checkPendingRecording();
+        final retry = provider.retry();
+        await asked.future;
+
+        if (!sameSession) {
+          auth.uid = SharedPreferencesUtil().uid = 'other';
+          AuthService.instance.handleAuthUserChanged('other');
+        }
+        answer.complete('call the dentist');
+        await retry;
+
+        expect(SharedPreferencesUtil().chatMessageDraft, sameSession ? 'call the dentist' : '');
+      });
+    }
+
     test('discard during WAV preparation prevents retry transcription from starting', () async {
       final wavFile = await createPendingWav('discard_during_split.wav');
       final splitStarted = Completer<void>();
@@ -731,4 +761,18 @@ void main() {
       expect(wavFile.existsSync(), isFalse);
     });
   });
+}
+
+class _Auth implements AuthTokenGateway {
+  _Auth(this.uid);
+  String uid;
+
+  @override
+  AuthUserSnapshot get currentUser => AuthUserSnapshot(uid: uid);
+
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+
+  @override
+  Future<void> signOut() async {}
 }

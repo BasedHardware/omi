@@ -14,6 +14,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/app_globals.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
@@ -37,6 +39,9 @@ class VoiceRecorderProvider extends ChangeNotifier {
   String _transcript = '';
   bool _isProcessing = false;
   int _recordingGeneration = 0;
+
+  /// The session that recorded the note.
+  AuthSessionSnapshot? _session;
 
   // Disk-based recording: PCM chunks stream to a temp file instead of RAM
   IOSink? _pcmSink;
@@ -107,6 +112,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
     final file = File(path);
     if (file.existsSync()) {
       _wavFile = file;
+      _session = AuthService.instance.cachedAccountSession;
       _state = VoiceRecorderState.pendingRecovery;
       notifyListeners();
     } else {
@@ -190,6 +196,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
 
   Future<void> _startNewRecording() async {
     final generation = ++_recordingGeneration;
+    _session = AuthService.instance.cachedAccountSession;
 
     _state = VoiceRecorderState.recording;
     _transcript = '';
@@ -449,6 +456,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
   Future<void> _retryTranscription() async {
     if (_isProcessing) return;
     final generation = _recordingGeneration;
+    _session ??= AuthService.instance.cachedAccountSession; // Launch can find the note before the account is known.
 
     _state = VoiceRecorderState.transcribing;
     _isProcessing = true;
@@ -487,7 +495,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
   }
 
   /// Chat takes the transcript while it is open. If it closed meanwhile, the words join the saved
-  /// draft chat restores, since [close] is about to delete the audio.
+  /// draft chat restores, since [close] is about to delete the audio. A draft belongs to one session.
   void _deliverTranscript(String transcript) {
     final autoSend = _autoSendRequested;
     _autoSendRequested = false;
@@ -496,6 +504,8 @@ class VoiceRecorderProvider extends ChangeNotifier {
       onTranscriptReady(transcript, autoSend);
       return;
     }
+    final session = _session;
+    if (session != null && !AuthService.instance.isSessionSnapshotCurrent(session)) return;
     final prefs = SharedPreferencesUtil();
     prefs.chatMessageDraft = appendDictation(prefs.chatMessageDraft, transcript);
   }

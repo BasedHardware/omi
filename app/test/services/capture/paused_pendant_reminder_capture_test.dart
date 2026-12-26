@@ -50,11 +50,12 @@ void main() {
     PausedPendantReminder.instance = PausedPendantReminder(
       arm: () => 'test',
       notificationsAllowed: () async => true,
-      post: () async {
+      post: (_) async {
         posts++;
         return true;
       },
       withdraw: () {},
+      session: () => () => true,
       emit: (event) => events.add(event.wireName.replaceFirst('Paused Omi Reminder ', '')),
     );
   });
