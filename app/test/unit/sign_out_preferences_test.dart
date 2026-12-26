@@ -29,10 +29,33 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
+  const phoneKeys = {
+    'unlimitedLocalStorageEnabled',
+    'localAudioRetention',
+    'autoRemoveSyncedCopies',
+    'autoRemoveSyncedCopiesDays',
+    'autoRemoveSyncedCopiesDefaultMigrated',
+    'localAudioRetentionDefaultMigrated',
+  };
+  test('both keep lists explicitly preserve all six phone preferences', () {
+    expect(SharedPreferencesUtil.phoneAudioRetentionKeys, phoneKeys);
+    expect(kPreferencesKeptOnSignOut, containsAll(phoneKeys));
+  });
+
   for (final (route, reset) in [
     ('sign out', clearPreferencesForSignOut),
     ('use a different account', () => SharedPreferencesUtil().clear()),
   ]) {
+    test('$route does not turn a legacy opt-out into Recent on startup', () async {
+      SharedPreferences.setMockInitialValues({'autoRemoveSyncedCopies': false});
+      await SharedPreferencesUtil.init();
+      await reset();
+      final prefs = SharedPreferencesUtil();
+      await prefs.migrateAutoRemoveSyncedCopiesDefault();
+      await prefs.migrateLocalAudioRetentionDefault();
+      expect(prefs.localAudioRetention, isEmpty);
+      expect(prefs.autoRemoveSyncedCopies, isFalse);
+    });
     for (final (label, choice) in <(String, Map<String, Object>)>[
       ('Always', {'unlimitedLocalStorageEnabled': true, 'localAudioRetention': 'recent'}),
       ('Until you delete it', {'autoRemoveSyncedCopies': false}),
@@ -48,11 +71,12 @@ void main() {
             'localAudioRetentionDefaultMigrated': true,
           },
         };
-        SharedPreferences.setMockInitialValues({...saved, 'uid': 'returning', 'accountOnly': true});
+        SharedPreferences.setMockInitialValues(
+            {...saved, 'uid': 'returning', 'accountOnly': true, 'chatMessageDraft': 'draft'});
         await SharedPreferencesUtil.init();
         final store = await SharedPreferences.getInstance();
         void verify() {
-          for (final key in SharedPreferencesUtil.phoneAudioRetentionKeys) {
+          for (final key in phoneKeys) {
             expect(store.get(key), saved[key], reason: key);
           }
         }
@@ -60,6 +84,7 @@ void main() {
         await reset();
         await store.reload();
         expect(store.containsKey('accountOnly'), isFalse);
+        expect(store.containsKey('chatMessageDraft'), isFalse);
         expect(store.containsKey('uid'), isFalse);
         verify();
         await store.setString('uid', 'returning');

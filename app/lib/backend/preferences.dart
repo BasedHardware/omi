@@ -12,7 +12,7 @@ import 'dart:math' show max;
 
 import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -53,6 +53,13 @@ typedef SavedDeviceOwnership = ({String uid, String id, bool? paired, BtDevice? 
 
 class SharedPreferencesUtil {
   // The policy belongs to this phone's recordings, including while signed out.
+  static const recordingBoundaryKey = 'recordingsAtSignOut';
+  int _retiringThrough = 0;
+  int get recordingsAtSignOut => max(_retiringThrough, getInt(recordingBoundaryKey));
+
+  // Use the ledger's clock when retiring rows, even if the phone clock moves back during logout.
+  void retireRecordingsThrough(int seconds) => _retiringThrough = max(recordingsAtSignOut, seconds);
+
   static const phoneAudioRetentionKeys = {
     'unlimitedLocalStorageEnabled',
     'localAudioRetention',
@@ -160,6 +167,7 @@ class SharedPreferencesUtil {
     _cachedConversationsGeneration++;
     _confirmedConversationDeletes.clear();
     _preferences = await SharedPreferences.getInstance();
+    _instance._retiringThrough = 0;
     if (!PhysicalQualification.enabled) await PreferenceQuarantine.restoreThenPrune(_preferences!);
     _appsListRevision++;
     if (!PhysicalQualification.enabled) await _quarantineBootSettings();
@@ -1316,7 +1324,10 @@ class SharedPreferencesUtil {
     final prefs = _preferences;
     if (prefs == null) return;
     if (prefs.getBool(markerKey) ?? false) return;
-    if (!(prefs.getBool('onboardingCompleted') ?? false)) {
+    final legacyChoice = prefs.containsKey('autoRemoveSyncedCopies') ||
+        prefs.containsKey('autoRemoveSyncedCopiesDays') ||
+        prefs.containsKey('unlimitedLocalStorageEnabled');
+    if (!(prefs.getBool('onboardingCompleted') ?? false) && !legacyChoice) {
       // Policy first, marker second, so a crash re-runs instead of half-applying.
       if (!await prefs.setString('localAudioRetention', localAudioRecent)) return;
     }
@@ -2155,6 +2166,17 @@ class SharedPreferencesUtil {
     _appsListRevision++;
     final prefs = _preferences;
     if (prefs == null) return false;
+    if (phoneAudioRetentionKeys.any(prefs.containsKey)) {
+      retireRecordingsThrough(DateTime.now().millisecondsSinceEpoch ~/ 1000);
+      // Keep the boundary in memory on failure. A failed receipt must never strand account data.
+      try {
+        if (!await prefs.setInt(recordingBoundaryKey, recordingsAtSignOut)) {
+          await prefs.setInt(recordingBoundaryKey, recordingsAtSignOut);
+        }
+      } catch (_) {
+        debugPrint('Could not persist recording sign-out boundary');
+      }
+    }
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
@@ -2164,6 +2186,7 @@ class SharedPreferencesUtil {
       walServerCancelTombstonesKey,
       ...keep,
       ...phoneAudioRetentionKeys,
+      recordingBoundaryKey,
       ownerStampPendingKey,
       deviceIdHashKey,
       deviceIdHashPinnedKey,

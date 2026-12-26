@@ -623,6 +623,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   @override
   void clearUserData({String? ownerUid}) {
+    SharedPreferencesUtil().retireRecordingsThrough(currentEpochSeconds);
     mobileBatchUploadHold?.clear();
     _backlogTelemetry.clearUserData();
     _heldWalSignal.clearUserData();
@@ -2751,6 +2752,18 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         }
       }();
 
+  // Before the phone kept its settings, signing out restored 30 days from confirmation.
+  // Intersect that protection with the chosen policy after selection, never substitute another file.
+  bool _pastSignOutWindow(Wal wal, int now) {
+    final boundary = SharedPreferencesUtil().recordingsAtSignOut;
+    return boundary == 0 ||
+        wal.playbackCopy ||
+        wal.timerStart > boundary ||
+        (wal.syncedAt <= now - 30 * Duration.secondsPerDay &&
+            !LocalAudioRetention.speechAgeProtected(wal, now) &&
+            !LocalAudioRetention.keepsUploadWindow(wal, now, null));
+  }
+
   Future<int> _runRecentAudioRetention() async {
     final generation = _sessionGeneration;
     Object? payload;
@@ -2805,13 +2818,16 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       }
     }
     int sizeOf(Wal wal) => sizes[wal] ?? LocalAudioRetention.estimatedBytes(wal);
-    final doomed = policy.select(
-      rows,
-      nowSeconds: nowSeconds,
-      sizeOf: sizeOf,
-      freeBytes: free,
-      protectedIds: _playbackLeases.keys.toSet(),
-    );
+    final doomed = policy
+        .select(
+          rows,
+          nowSeconds: nowSeconds,
+          sizeOf: sizeOf,
+          freeBytes: free,
+          protectedIds: _playbackLeases.keys.toSet(),
+        )
+        .where((wal) => _pastSignOutWindow(wal, nowSeconds))
+        .toList();
     if (doomed.isEmpty) {
       _reportSpeechRetention(rows, 'recent_audio', 0, sizeOf);
       return 0;
@@ -2824,6 +2840,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       doomed,
       generation,
       stillDeletable: (wal) =>
+          _pastSignOutWindow(wal, currentEpochSeconds) &&
           LocalAudioRetention.deletable(wal) &&
           !_playbackLeases.containsKey(wal.id) &&
           (!LocalAudioRetention.speechAgeProtected(wal, nowSeconds) || protectedAtSelection.contains(wal)) &&
@@ -3130,7 +3147,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       memory[name] = memory.containsKey(name) ? null : wal;
     }
     bool eligible(Wal wal) =>
-        LocalAudioRetention.existingInstallEligible(wal, now) && !_playbackLeases.containsKey(wal.id);
+        _pastSignOutWindow(wal, currentEpochSeconds) &&
+        LocalAudioRetention.existingInstallEligible(wal, now) &&
+        !_playbackLeases.containsKey(wal.id);
     final candidates = <(Wal, Map<String, dynamic>?)>[];
     if (selection == null) {
       for (final wal in memory.values.whereType<Wal>().where(eligible)) {
@@ -3258,6 +3277,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final cutoff = nowSeconds - days * Duration.secondsPerDay;
     int? free;
     bool pastAge(Wal wal) =>
+        _pastSignOutWindow(wal, currentEpochSeconds) &&
         LocalAudioRetention.deletable(wal) &&
         !LocalAudioRetention.keepsUploadWindow(wal, nowSeconds, free) &&
         !wal.audioReclaimed &&

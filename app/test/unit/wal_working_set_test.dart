@@ -169,6 +169,44 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  for (final (choice, age, upgrade, low) in [
+    ('recent', 8, false, false),
+    ('recent', 2, false, true),
+    ('custom', 24, false, false),
+    ('custom', 8, true, false),
+  ]) {
+    test('signed-out due copy keeps the longer window: $choice, $age days, upgrade=$upgrade', () async {
+      var now = _sweepDay.subtract(const Duration(days: 2));
+      final epoch = _sweepDay.millisecondsSinceEpoch ~/ 1000;
+      final row = _row(1, conversationId: 'confirmed')
+        ..timerStart = epoch - age * Duration.secondsPerDay - 120
+        ..syncedAt = epoch - age * Duration.secondsPerDay
+        ..audioEvidence = WalAudioEvidence.serverAudio;
+      await seed([row], files: true);
+      final sync = await startLedger(
+          now: () => now, existingRetentionOff: () async => !upgrade, freeBytes: low ? 1 << 30 : 64 << 30);
+      final prefs = SharedPreferencesUtil()
+        ..localAudioRetention = choice == 'recent' ? 'recent' : ''
+        ..autoRemoveSyncedCopies = true
+        ..autoRemoveSyncedCopiesDays = 21
+        ..unlimitedLocalStorageEnabled = false;
+      sync.clearUserData();
+      await clearPreferencesForSignOut();
+      await (await SharedPreferences.getInstance()).reload();
+      await SharedPreferencesUtil.init();
+      prefs.uid = 'second';
+      await sync.rehydrateForCurrentUser();
+      now = _sweepDay;
+      await sync.applySyncedCopyRetention();
+      await sync.applySyncedCopyRetention();
+      expect(onDisk(row), isTrue);
+      expect(stored(row), isTrue);
+      now = now.add(Duration(days: 31 - age));
+      await sync.applySyncedCopyRetention();
+      expect(onDisk(row), isFalse);
+    });
+  }
+
   for (final always in [true, false]) {
     for (final upgrade in [true, false]) {
       test('signed-out due copy stays with Always=$always, upgrade=$upgrade', () async {

@@ -39,6 +39,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'companionAssociationPrompted',
   'autoSyncOfflineRecordings',
   ...SharedPreferencesUtil.phoneAudioRetentionKeys,
+  SharedPreferencesUtil.recordingBoundaryKey,
   'batchAudioDir',
   // Disk migration receipts survive with their owner-stamped source recordings.
   'localRecordingJobs',
