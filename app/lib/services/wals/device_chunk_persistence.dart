@@ -220,6 +220,7 @@ extension DeviceChunkPersistence on LocalWalSync {
     required int admittedGeneration,
     required int Function() nextCollisionSequence,
     String? clockRun,
+    String? captureDeviceKey,
     String Function()? fileName,
     BleAudioCodec? codec,
     int? seconds,
@@ -277,7 +278,8 @@ extension DeviceChunkPersistence on LocalWalSync {
     }
     try {
       final dir = await getApplicationDocumentsDirectory();
-      var name = fileName?.call() ?? source.getFileNameByTimeStarts(timerStart, clockRun: clockRun) as String;
+      var name = fileName?.call() ??
+          source.getFileNameByTimeStarts(timerStart, clockRun: clockRun, captureDeviceKey: captureDeviceKey) as String;
       if (fileName != null) {
         while (await File('${dir.path}/$name').exists()) {
           name = fileName();
