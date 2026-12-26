@@ -895,7 +895,9 @@ jobs:
           IMAGE_DIGEST: ${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest }}
         run: |
           if [[ "$SERVICE" == "batch-pipeline-worker" ]]; then
+            CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+              --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
               -f "./$TARGET_VALUES" --set-string "image.digest=${{ needs.batch-worker-provenance.outputs.image_digest || steps.build.outputs.image_digest || steps.promote.outputs.image_digest }}"
           elif [[ "$SERVICE" == "diarizer-batch" ]]; then
             if [[ "$DEPLOY_ENV" == "prod" ]]; then
@@ -913,13 +915,17 @@ jobs:
                 --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml \
                 --image-digest "$IMAGE_DIGEST"
             else
+              CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
               helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+                --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
                 -f "./$TARGET_VALUES" -f "./$TARGET_VALUES_OVERLAY" \
                 --set-string image.tag= --set-string "image.digest=$IMAGE_DIGEST" \
                 --atomic --wait --timeout 15m
             fi
           else
+            CHART_SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
             helm -n "$DEPLOY_NAMESPACE" upgrade --install "$TARGET_RELEASE" "./$TARGET_CHART" \
+              --set-string "chartSourceCommit=$CHART_SOURCE_COMMIT" \
               -f "./$TARGET_VALUES" --set-string "image.tag=${{ steps.vars.outputs.short_sha }}"
           fi
 

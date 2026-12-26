@@ -254,7 +254,7 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
 
   Future<void> _getOmi() async {
     _track(OnboardingWaitingRoomAction.getOmi);
-    final openShop = widget.openShop ?? (context) => openOmiShop(context, source: 'onboarding_waiting_room');
+    final openShop = widget.openShop ?? openWaitingRoomShop;
     if (await openShop(context) && mounted) _setOrdered(true);
   }
 

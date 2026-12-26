@@ -198,12 +198,12 @@ async def test_privacy_blocked_distinguishes_owner_wide_from_per_hold_branches(h
     'branch,expected',
     [
         ('go_missing_target', 'deferred'),
-        ('python_intake_refused', 'deferred'),
+        ('python_intake_refused', 'waiting'),
         ('go_record_target', 'retry'),
         ('intake_error', 'retry'),
     ],
 )
-async def test_go_missing_target_is_deferred_while_other_unavailable_branches_retry(held, branch, expected):
+async def test_only_a_missing_target_passes_the_hold_over_and_refused_intake_waits(held, branch, expected):
     from utils.sync import capture_receipt_telemetry
 
     response = JSONResponse(status_code=503, content={'code': 'sync_batch_unavailable'})
@@ -301,8 +301,9 @@ async def test_unadmitted_hold_stays_held_for_the_next_sweep(hook, monkeypatch):
     [
         adapter.HeldAdmission('privacy_blocked'),
         adapter.HeldAdmission('deferred'),
+        adapter.HeldAdmission('waiting'),
     ],
-    ids=['per-hold-privacy', 'go-missing-target'],
+    ids=['per-hold-privacy', 'go-missing-target', 'refused-python-intake'],
 )
 async def test_per_hold_privacy_or_deferred_raises_and_releases_lease_without_erasing(hook, monkeypatch, result):
     monkeypatch.setattr(adapter, 'enabled_for', lambda row, mode=None, uid=None: True)
