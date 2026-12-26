@@ -12,6 +12,7 @@ the set shows which clips reach one, not what it would answer.
 ``python -m testing.short_voice`` prints the table.
 """
 
+import gc
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,6 +43,11 @@ def load(path: Path) -> np.ndarray:
     with av.open(str(path)) as source:
         frames = [out for frame in source.decode(audio=0) for out in resampler.resample(frame)]
     return np.concatenate([frame.to_ndarray()[0] for frame in frames]).astype(np.float64) / 32768
+
+
+def _release_resamplers() -> None:
+    """A used PyAV resampler keeps its threads until it is collected, and a process forked before that hangs."""
+    gc.collect()
 
 
 def pcm16(samples: np.ndarray) -> bytes:
@@ -109,6 +115,7 @@ def nothing_said() -> list[Clip]:
     for level in (0.0003, 0.001):
         speech = _echo(load(TELEVISION / 'owner_absent' / 'audio.wav')[: 4 * RATE], rng)
         clips.append(Clip(f'distant television {level}', '', pcm16(speech / _level(speech) * level)))
+    _release_resamplers()
     return clips
 
 
@@ -127,4 +134,5 @@ def short_answers() -> list[Clip]:
         for how in LISTENING:
             rng = np.random.default_rng([index, list(LISTENING).index(how)])
             clips.append(Clip(f'{name} {how}', name[:2], pcm16(_answer(word, how, rng, tap if index % 2 else kitchen))))
+    _release_resamplers()
     return clips

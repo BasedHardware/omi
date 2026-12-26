@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Mire szeretnél emlékezni?",
     "category": "Kategória",
     "public": "Nyilvános",
+    "transcriptEditLimitReached": "Ez az átirat elérte a szerkesztési korlátot. A módosításod nem lett mentve.",
     "failedToSaveCheckConnection": "Sikertelen mentés. Ellenőrizd a kapcsolatot.",
     "createMemory": "Emlékezet létrehozása",
     "deleteMemoryConfirmation": "Törlöd ezt az emléket? Ez nem vonható vissza.",
@@ -4175,7 +4176,7 @@
     "paywallTrialBrand": "Omi Pro",
     "paywallPhoneCallsHeadline": "Rögzítse telefonhívásait az Omival",
     "paywallTrialHeadline": "Így működik az ingyenes próbaidőszakod.",
-    "paywallTrialSlideSummariesTitle": "Unlimited összefoglalók, örökre megőrizve",
+    "paywallTrialSlideSummariesTitle": "Unlimited összefoglalók, Pro-val mindig elérhetők",
     "paywallTrialSlideSummariesBody": "Minden beszélgetésből tiszta összefoglaló készül a következő lépésekkel, így semmi sem marad ki.",
     "paywallTrialSlideTranscriptionTitle": "Kategóriájában legjobb átírás",
     "paywallTrialChipDetails": "Több részletet rögzít",
@@ -5533,5 +5534,6 @@
     "freshKickerAlmostThere": "Mindjárt kész",
     "freshUseOnMac": "Használd az Omit a Maceden",
     "freshWhileYouWait": "Amíg vársz",
-    "freshTrialReminder": "Emlékeztetünk, mielőtt lejár a próbaidőszakod."
+    "freshTrialReminder": "Emlékeztetünk, mielőtt lejár a próbaidőszakod.",
+    "doubleTapAskOmi": "Kérdezd meg Omit (egyszeri koppintás kikapcsolva)"
 }

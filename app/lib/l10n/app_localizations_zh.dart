@@ -3178,6 +3178,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get public => '公开';
 
   @override
+  String get transcriptEditLimitReached => '此文字记录已达到编辑次数上限。您的更改未保存。';
+
+  @override
   String get failedToSaveCheckConnection => '保存失败。请检查您的连接。';
 
   @override
@@ -13068,7 +13071,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialHeadline => '您的免费试用这样运作。';
 
   @override
-  String get paywallTrialSlideSummariesTitle => '无限摘要，永久保存';
+  String get paywallTrialSlideSummariesTitle => '无限摘要，使用 Pro 随时查看';
 
   @override
   String get paywallTrialSlideSummariesBody => '每次对话都将生成清晰的摘要和后续步骤，确保万无一失。';
@@ -17915,4 +17918,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get freshTrialReminder => '我们会在试用结束前提醒您。';
+
+  @override
+  String get doubleTapAskOmi => '询问 Omi（单击已关闭）';
 }

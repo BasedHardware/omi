@@ -3235,6 +3235,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get public => 'Julkinen';
 
   @override
+  String get transcriptEditLimitReached => 'Tämän litteroinnin muokkausraja on täynnä. Muutostasi ei tallennettu.';
+
+  @override
   String get failedToSaveCheckConnection => 'Tallennus epäonnistui. Tarkista yhteytesi.';
 
   @override
@@ -13283,7 +13286,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialHeadline => 'Näin ilmainen kokeilujaksosi toimii.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Rajoittamattomat yhteenvedot, tallessa ikuisesti';
+  String get paywallTrialSlideSummariesTitle => 'Rajoittamattomat yhteenvedot, aina avoinna Prossa';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18248,4 +18251,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Muistutamme sinua ennen kokeilujakson päättymistä.';
+
+  @override
+  String get doubleTapAskOmi => 'Kysy Omilta (yksittäisnapautus pois käytöstä)';
 }

@@ -900,7 +900,6 @@ for _app_review_platform in ('ios', 'android'):
     for _app_review_reason in (
         AppReviewConfigReason.CREDENTIALS_UNAVAILABLE,
         AppReviewConfigReason.STORE_API_ERROR,
-        AppReviewConfigReason.RECONCILIATION_REPAIR,
         AppReviewConfigReason.LIVE_HIDE_CLEARED,
         AppReviewConfigReason.SUBMISSION_TOKEN_UNAVAILABLE,
         AppReviewConfigReason.SUBMISSION_TOKEN_REJECTED,

@@ -3243,6 +3243,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String get public => 'Javno';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Ovaj je transkript dosegnuo ograničenje izmjena. Vaša promjena nije spremljena.';
+
+  @override
   String get failedToSaveCheckConnection => 'Greška pri spremanju. Molimo provjerite vašu vezu.';
 
   @override
@@ -13312,7 +13316,7 @@ class AppLocalizationsHr extends AppLocalizations {
   String get paywallTrialHeadline => 'Evo kako radi vaša besplatna proba.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Neograničeni sažeci, zauvijek pohranjeni';
+  String get paywallTrialSlideSummariesTitle => 'Neograničeni sažeci, uvijek otvoreni uz Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18280,4 +18284,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'Podsjetit ćemo vas prije isteka probnog razdoblja.';
+
+  @override
+  String get doubleTapAskOmi => 'Pitaj Omi (jedan dodir isključen)';
 }

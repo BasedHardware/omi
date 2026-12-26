@@ -3236,6 +3236,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get public => 'عمومی';
 
   @override
+  String get transcriptEditLimitReached => 'این رونوشت به سقف تعداد ویرایش‌ها رسیده است. تغییر شما ذخیره نشد.';
+
+  @override
   String get failedToSaveCheckConnection => 'ذخیره ناموفق بود. لطفا اتصال خود را بررسی کنید.';
 
   @override
@@ -13276,7 +13279,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get paywallTrialHeadline => 'نحوه کارکرد دوره آزمایشی رایگان شما';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'خلاصه‌های Unlimited، برای همیشه ذخیره می‌شوند';
+  String get paywallTrialSlideSummariesTitle => 'خلاصه‌های Unlimited، همیشه در دسترس با Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18223,4 +18226,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'پیش از پایان دورهٔ آزمایشی به شما یادآوری می‌کنیم.';
+
+  @override
+  String get doubleTapAskOmi => 'از Omi بپرسید (ضربه تکی غیرفعال)';
 }

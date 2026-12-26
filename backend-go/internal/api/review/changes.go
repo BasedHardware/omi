@@ -135,7 +135,8 @@ func InvalidChangeCursor() *apix.Error {
 	return &apix.Error{Status: 409, Reason: invalidChangeCursor, Detail: "Invalid change cursor"}
 }
 
-// ChangesGateBusy is the retryable refusal after an admitted call loses its read fence.
+// ChangesGateBusy is the retryable refusal after an admitted call loses its read fence, or cannot
+// read which conversations are deleted.
 func ChangesGateBusy() *apix.Error {
 	return &apix.Error{Status: 503, Reason: reviewGateBusy, Detail: string(reviewGateBusy), Header: map[string]string{"Retry-After": "2"}}
 }

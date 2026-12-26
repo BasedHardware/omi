@@ -276,6 +276,12 @@ previously computed merge verdict. Both captures and their original speech stay
 intact. Dream's duplicate-capture correction uses a reversible hide-with-link
 instead of this ingest absorb path.
 
+A correction names its line by segment id. The stored index and start serve only a line whose id is missing or shared:
+a finished conversation can gain speech from before the corrected line, which moves the line down and, when the
+conversation starts earlier, shifts its start. Undo compares the line with its times put back by that shift. Three
+readers keep this rule: Python `utils/agent_capabilities/transcripts.py`, Go `rowprep/corrections.go` (reads) and Go
+`convwritestore/codec.go` (edits).
+
 One more deterministic gate never reaches Jev: a discarded capture of the same source and `client_device_id` whose
 `started_at`/`finished_at` interval intersects the open gap (survivor `finished_at` to the donor's `max(started_at, created_at)`) refuses
 the fold with `event=smart_merge decision=skip reason=intervening_discarded`. Endpoint touches and rows wholly outside the gap do not block.
@@ -567,7 +573,8 @@ leaves either the old tasks or the new ones, and of two workers the second sees 
 
 - **Only a task nobody touched is replaced:** extracted from the conversation, open, of the current account generation, and
   with Firestore's `update_time` still equal to its `create_time`. Any later write counts as touched: a completion, a
-  cancellation, an edit, a soft delete, an export marker, an Apple link or a pending push. Unsure means the task stays.
+  cancellation, an edit, a soft delete, an export marker, an Apple link or a pending push. A suggestion the person
+  accepted is theirs too. Unsure means the task stays. The rollback of a manual merge uses the same rule.
 - **No new item repeats a task that stays or that the receipt knows is gone or reworded**, by exact identity or the
   conservative near-duplicate rule. An untouched task with the same identity and due time is not written at all.
 - **Tasks linked to an outside app always stay.** That app may hold changes Omi has not read yet. New items are delivered.
@@ -575,12 +582,14 @@ leaves either the old tasks or the new ones, and of two workers the second sees 
   200 rows, it is marked `full`: later notes, refreshes included, then leave that conversation's tasks alone.
 - **The notes' `structured.action_items` follow the person:** done, reworded and redated tasks show so; deleted, cancelled and
   superseded ones are left out. A line is matched by `target_task_id`, else to one task by words, due time and completion.
-- **A deleted or discarded conversation gets no tasks**, except one being restored (`sync_relevance_user_kept`).
+- **A deleted or discarded conversation gets no tasks**, except one being restored (`sync_relevance_user_kept`). The
+  transaction reads the deletion marker itself, because a delete can stop before it flags the row. If the marker cannot be
+  read, nothing is committed and the old tasks stay.
 - **Tasks and receipts of an earlier account generation stay as they are and block nothing.**
 
 With prior rows, delivery is queued only after the task vectors are written; a retry delivers again what is still untouched.
-With N rows, S of them staying and A new, a rewrite reads the conversation, the control document (twice when A > 0), N rows and
-S+A rows for reminders, and writes A tasks, the removed rows and the conversation. `event=action_item_identity` and
+With N rows, S of them staying and A new, a rewrite reads the conversation, its deletion marker (again before the reminders and
+before the export), the control document (twice when A > 0), N rows and S+A rows for reminders, and writes A tasks, the removed rows and the conversation. `event=action_item_identity` and
 `omi_action_item_identity_total` count reused_identity, new, kept and replaced.
 
 Notes, memory, and app prompts share

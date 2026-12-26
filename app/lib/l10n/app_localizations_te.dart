@@ -3250,6 +3250,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get public => 'సార్వజనిక';
 
   @override
+  String get transcriptEditLimitReached => 'ఈ ట్రాన్‌స్క్రిప్ట్ సవరణ పరిమితిని చేరుకుంది. మీ మార్పు సేవ్ కాలేదు.';
+
+  @override
   String get failedToSaveCheckConnection => 'సేవ్ చేయడం విఫలమైంది. దయచేసి మీ కనెక్షన్‌ను చెక్ చేయండి.';
 
   @override
@@ -13331,7 +13334,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get paywallTrialHeadline => 'మీ ఉచిత ట్రయల్ ఎలా పనిచేస్తుందో ఇక్కడ ఉంది.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited సారాంశాలు, శాశ్వతంగా భద్రపరచబడతాయి';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited సారాంశాలు, Pro లో ఎల్లప్పుడూ తెరిచి ఉంటాయి';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -18302,4 +18305,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'మీ ట్రయల్ ముగిసే ముందు మేము మీకు గుర్తు చేస్తాము.';
+
+  @override
+  String get doubleTapAskOmi => 'Omiని అడగండి (ఒకే ట్యాప్ ఆఫ్)';
 }

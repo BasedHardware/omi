@@ -1747,7 +1747,7 @@ async def test_connect_says_the_minutes_are_gone_only_when_the_balance_was_read(
     monkeypatch.setattr(subscription_module.users_db, 'is_byok_active', lambda _uid: False)
     monkeypatch.setattr(subscription_module.users_db, 'get_user_valid_subscription', lambda _uid, **_kwargs: plus)
     monkeypatch.setattr(subscription_module, 'get_monthly_usage_for_subscription', read_usage)
-    monkeypatch.setattr(bootstrap_module, 'cloud_admission_enabled', lambda _uid: False)
+    monkeypatch.setattr(bootstrap_module, 'cloud_admission_upload_scope', lambda _uid, _new: None)
     monkeypatch.setattr(bootstrap_module.user_db, 'is_exists_user', lambda _uid: True)
     monkeypatch.setattr(bootstrap_module, 'get_user_transcription_preferences', lambda _uid: {})
     monkeypatch.setattr(bootstrap_module, 'FAIR_USE_ENABLED', False)

@@ -281,7 +281,7 @@ _LOG_BRANCHES = (REASONS - BODY_CODES) | frozenset("""
     intake_error go_router_ineligible go_status_missing repaired_clock_batch_declined go_intake_ineligible go_byok
     go_missing_target backfill_capacity go_pin_changed python_intake_refused go_epoch_draining go_receipt_page
     go_handback_unavailable go_pin_unavailable go_record_target go_unsupported_target go_session_closed
-    go_cohort_closed go_content_missing go_submit_not_sent go_record_snapshot go_intake_paused
+    go_cohort_closed go_content_missing go_submit_not_sent go_record_snapshot go_intake_paused python_prior_content
     """.split())
 
 

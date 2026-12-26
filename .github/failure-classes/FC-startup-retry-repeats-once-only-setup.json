@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "FC-startup-retry-repeats-once-only-setup",
+  "family": "retry-classification",
+  "violated_contract": "Try Again after a failed app start must be able to succeed in the same process. Setup that allows only one call per process (a late final field, a package initializer, a singleton that refuses a second init) throws on every retry, so a start that failed once for a passing reason can never succeed, and the failure screen then blames the build and drops the button. A second tap while a start is still running breaks that start in the same way.",
+  "canonical_prevention": "Every start-up step in main.dart either tolerates a second call or is skipped once it has succeeded, and a singleton is finished, not refused, after a partly failed init. Starts run through SingleStart, so only one runs at a time and a second tap joins it, and every retry button locks and shows progress until its start settles.",
+  "canonical_prevention_artifact": [
+    "app/test/unit/startup_try_again_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/main.dart",
+    "app/lib/startup/",
+    "app/lib/startup_failure_app.dart",
+    "app/lib/env/env.dart",
+    "app/lib/services/services.dart"
+  ],
+  "status": "open"
+}
