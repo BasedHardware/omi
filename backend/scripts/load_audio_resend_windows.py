@@ -25,7 +25,11 @@ list and every upload.
 ``--leave-out`` is a second guard: a file with one account per line that must get no list, whatever the version says.
 It names people who asked for deletion outside the app, which the server doesn't know, and everybody who turned cloud
 sync off since the recording. An owner of the input who is on it loses a list written earlier, so the same input with
-a newer file takes lists back. If it names every owner of the input, no ``--answers`` are needed.
+a newer file takes lists back. If it names every owner of the input, nothing can be written, and neither ``--answers``
+nor ``--never`` is needed.
+
+``--never`` checks that file: the private CSV, with a ``uid`` column, that is kept of people who must get no list. If it
+is newer than the leave-out file, or names an account that isn't in there, nothing starts.
 
 A failed call is tried again a few times. An owner whose calls keep failing is counted and skipped, and the run stops
 after several such owners in a row. Then the exit code is 1, and the same command goes on where it stopped:
@@ -42,15 +46,17 @@ their account.
 Output has counts only, never owners or sessions.
 
 Usage (from backend/):
-    python scripts/load_audio_resend_windows.py --input keys.jsonl --answers now.jsonl --leave-out accounts.txt
     python scripts/load_audio_resend_windows.py --input keys.jsonl --answers now.jsonl --leave-out accounts.txt \\
-        --progress done.txt --per-day 1 --total 1 --apply SHA256
+        --never people.csv
+    python scripts/load_audio_resend_windows.py --input keys.jsonl --answers now.jsonl --leave-out accounts.txt \\
+        --never people.csv --progress done.txt --per-day 1 --total 1 --apply SHA256
     python scripts/load_audio_resend_windows.py --input keys.jsonl --report
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
@@ -324,6 +330,22 @@ def answered(path: Path, digest: str, rows: list[dict], now: float) -> dict[tupl
     return {(line['uid'], line['session']): (line['conversation_id'], line['pieces']) for line in lines}
 
 
+def left_out(path: Path, never: Path | None) -> frozenset[str]:
+    """The accounts of the leave-out file, which must hold everybody on the list ``never``."""
+    names = frozenset(path.read_text().split())
+    if never is None:
+        return names
+    if never.stat().st_mtime > path.stat().st_mtime:
+        raise SystemExit('the leave-out file is older than the list of --never: make it again')
+    text = never.read_text()
+    people = {row['uid'] for row in csv.DictReader(text.splitlines())} - {'unresolved'}  # Someone without an account.
+    if not people or not text.endswith('\n'):
+        raise SystemExit('the list of --never is empty or cut off')
+    if missing := len(people - names):
+        raise SystemExit(f'{missing} accounts of --never are not in the leave-out file: make it again')
+    return names
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False
@@ -331,6 +353,7 @@ def main() -> int:
     parser.add_argument('--input', type=Path, required=True)
     parser.add_argument('--answers', type=Path)
     parser.add_argument('--leave-out', type=Path)
+    parser.add_argument('--never', type=Path)
     parser.add_argument('--progress', type=Path)
     parser.add_argument('--per-day', type=int, metavar='N')
     parser.add_argument('--total', type=int, metavar='N')
@@ -348,11 +371,9 @@ def main() -> int:
         return 0
     if args.leave_out is None:
         parser.error('--leave-out is required')
-    leave_out = frozenset(args.leave_out.read_text().split())
-    if not leave_out:
-        parser.error('the leave-out file is empty')
-    if args.answers is None and not leave_out.issuperset(row['uid'] for row in rows):
-        parser.error('--answers is required, except to take back the list of every account of the input')
+    leave_out = left_out(args.leave_out, args.never)
+    if None in (args.answers, args.never) and not leave_out.issuperset(row['uid'] for row in rows):
+        parser.error('--answers and --never are required, except to take back the list of every account of the input')
     if args.apply and args.apply != digest:
         parser.error('the input is not the approved file')
     if args.apply and (args.progress is None or min(args.per_day or 0, args.total or 0) < 1):

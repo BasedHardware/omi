@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from threading import Barrier
 import time
 from unittest.mock import Mock
@@ -242,8 +243,9 @@ def test_an_owner_with_more_pages_than_a_phone_reads_gets_none(monkeypatch):
 @pytest.fixture
 def script(tmp_path, monkeypatch, capsys):
     """The command itself, over one owner's row and with every call to a server replaced."""
-    files = {name: tmp_path / name for name in ('pieces', 'names', 'progress', 'answers')}
+    files = {name: tmp_path / name for name in ('pieces', 'never', 'names', 'progress', 'answers')}
     files['pieces'].write_text(json.dumps(_asked(1)) + '\n')
+    files['never'].write_text('uid,why\nstranger,x\nunresolved,x\n')
     files['names'].write_text('stranger\n')
     calls = _calls()
     for module, name, call in (
@@ -254,8 +256,9 @@ def script(tmp_path, monkeypatch, capsys):
     ):
         monkeypatch.setattr(module, name, call)
 
-    def main(*options, answers=True, names=True):
+    def main(*options, answers=True, names=True, never=True):
         paths = ['--input', files['pieces'], *(['--leave-out', files['names']] if names else [])]
+        paths += ['--never', files['never']] if never else []
         if answers:
             rows = [json.loads(line) for line in files['pieces'].read_text().splitlines()]
             head = {'input': main.digest(), 'asked': sum(len(row['keys']) for row in rows), 'at': time.time()}
@@ -331,7 +334,7 @@ def test_the_limits_count_what_earlier_runs_did(script, monkeypatch):
     assert owners(27, 1, 1) == (1, 5) and owners(27, 2, 9) == (1, 4) and owners(27, 2, 9) == (0, 4)
     assert owners(28, 2, 3) == (1, 3) and owners(29, 9, 3) == (0, 3) and owners(29, 9, 1) == (0, 3)
     assert [call.args[0] for call in script.calls.write.call_args_list] == ['u1', 'u2', 'u3']
-    script.files['names'].write_text('u1\nu5\n')  # Taking lists back is never put off.
+    script.files['names'].write_text('stranger\nu1\nu5\n')  # Taking lists back is never put off.
     script.calls.clear.reset_mock()
     assert owners(29, 9, 3) == (0, 2)
     assert {call.args for call in script.calls.clear.call_args_list} == {('u1',), ('u5',)}
@@ -359,10 +362,36 @@ def test_answers_of_another_input_a_part_of_it_or_another_time_change_nothing(sc
     script.calls.clear.assert_not_called()
 
 
+def test_nothing_starts_unless_the_leave_out_file_holds_everybody_who_must_not_get_a_list(script):
+    names, never = script.files['names'], script.files['never']
+    options = ('--progress', script.files['progress'], '--per-day', 1, '--total', 1, '--apply', script.digest())
+
+    def refused(why, **given):
+        for run in ((), options):
+            with pytest.raises(SystemExit) as stopped:
+                script(*run, **given)
+            assert why in str(stopped.value)
+
+    refused('2', never=False)  # argparse: it is required.
+    os.utime(names, (1000, 1000))
+    refused('older')
+    os.utime(never, (1000, 1000))
+    assert script()[0] == 0
+    never.write_text('uid,why\nstranger,x\nsomebody-new,x\n')
+    names.write_text('stranger\n')
+    refused('1 accounts')
+    for cut in ('uid,why\nstranger,x', 'uid,why\n', ''):
+        never.write_text(cut)
+        names.write_text('stranger\n')
+        refused('empty or cut off')
+    script.calls.write.assert_not_called()
+    script.calls.clear.assert_not_called()
+
+
 def test_lists_are_taken_back_without_answers(script):
     options = ('--progress', script.files['progress'], '--per-day', 1, '--total', 1, '--apply', script.digest())
     script.files['names'].write_text(f'stranger\n{UID}\n')
-    assert script(*options, answers=False)[1]['left_out_owners'] == 1
+    assert script(*options, answers=False, never=False)[1]['left_out_owners'] == 1
     script.calls.clear.assert_called_once_with(UID)
     script.calls.write.assert_not_called()
 
