@@ -426,6 +426,11 @@ def entries():
             'database.conversations_v3.overlapping',
             base={'uid': SHAPE_UID, 'left': FROZEN_NOW, 'right': FROZEN_LATER},
         ),
+        # The live Watch conversations beside a sync recording (CONVERSATIONS_V3_WATCH_LIVE_MODE=shadow, count only).
+        DriverEntry(
+            'database.conversations_v3_watch_live.meeting',
+            base={'uid': SHAPE_UID, 'left': FROZEN_NOW, 'right': FROZEN_LATER},
+        ),
         DriverEntry('database.conversations_v3.has_stored_end', base={'uid': SHAPE_UID, 'at': FROZEN_NOW}),
         # The End request that ended a conversation (every account, measurement only): one single-field
         # range read on the arrival, one row.
