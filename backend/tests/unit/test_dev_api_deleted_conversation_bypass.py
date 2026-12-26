@@ -22,6 +22,8 @@ from database import conversations as conversations_db
 from routers import developer as dev_routes
 from routers.developer import UpdateConversationRequest
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 
 def _make_conversation(deleted: bool = False, locked: bool = False, conversation_id: str = 'conv-1') -> dict:
     return {
@@ -75,7 +77,6 @@ class TestDevApiDeletedConversationGuard:
 
     def test_get_conversation_allows_active(self, monkeypatch):
         """GET /v1/dev/user/conversations/{id} returns active conversation."""
-        monkeypatch.setattr('utils.developer_item_reads.deleted_ids', lambda uid, ids: set())
         monkeypatch.setattr(
             conversations_db,
             'get_conversation',

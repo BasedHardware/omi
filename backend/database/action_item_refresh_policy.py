@@ -2,7 +2,9 @@
 
 No anchor matching. An edited task is never overwritten; its prior normalized key
 remains an alias once enrolled. Missing receipt targets are deletion intent, not
-permission to recreate. Pre-enrollment hard deletes/edits cannot be reconstructed.
+permission to recreate. The commit that creates tasks enrolls them; hard deletes/edits
+of tasks from before that cannot be reconstructed. A receipt that would outgrow its
+budget is marked ``full``: extraction then leaves that conversation's tasks alone.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from config.action_item_identity_key import identity_key
 from config.action_item_similarity import core_tokens, extends_tokens, near_duplicate_tokens, tokens
 
 LIMIT = 2000  # Also after a merge by hand, which keeps the tasks of all its sources.
+REWRITE_LIMIT = 200  # A rewrite can delete and create a full set together in one transaction.
 RECEIPT = 'action_item_refresh'
 
 
@@ -29,6 +32,110 @@ def enroll(ledger: dict[str, list[str]], rows: dict[str, dict]) -> None:
         identity = key(row.get('description'))
         if identity and task_id not in ledger.setdefault(identity, []):
             ledger[identity].append(task_id)
+
+
+def _over_budget(ledger: dict[str, list[str]], limit: int) -> bool:
+    return len(ledger) > limit or sum(map(len, ledger.values())) > limit * 2
+
+
+def remember(receipt: dict, generation: int, ledger: dict[str, list[str]]) -> dict:
+    """The next receipt. ``ledger`` must already hold the entries of ``receipt``."""
+    if _over_budget(ledger, REWRITE_LIMIT):
+        return {'keys': {}, **receipt, 'generation': generation, 'full': True}
+    return {'generation': generation, 'keys': ledger}
+
+
+def rewrite(
+    rows: dict[str, dict], untouched: set[str], items: list[dict], receipt: dict
+) -> tuple[dict[str, list[str]], list[dict], set[str], list[str]]:
+    """Return the ledger, the items to create, the untouched tasks that stay and those to remove.
+
+    Every other row belongs to the person. It stays, and no item says it again. Neither does an item
+    repeat a task that the receipt knows and that is gone or was reworded.
+    """
+    ledger = deepcopy(receipt.get('keys') or {})
+    enroll(ledger, rows)
+    handled = {identity for identity, ids in ledger.items() if not untouched.issuperset(ids)}
+    keys = {task_id: key(row.get('description')) for task_id, row in rows.items()}
+    replaceable = {task_id for task_id in untouched if keys[task_id] not in handled}
+    kept_tokens = {i: tokens(row.get('description')) for i, row in rows.items() if i not in replaceable}
+    generated = {keys[task_id] for task_id in replaceable}
+    creates: list[dict] = []
+    stay: set[str] = set()
+    for item in items:
+        identity, words = key(item.get('description')), tokens(item.get('description'))
+        if identity in handled:
+            continue
+        same = (i for i in sorted(replaceable - stay) if keys[i] == identity)
+        if match := next((i for i in same if rows[i].get('due_at') == item.get('due_at')), None):
+            stay.add(match)
+            continue
+        said = next((i for i, kept in kept_tokens.items() if near_duplicate_tokens(words, kept)), None)
+        if said is not None and identity not in generated:
+            ledger[identity] = [said]  # Stays away after the person edits or deletes that task, too.
+            continue
+        creates.append(item)
+    removed = sorted(replaceable - stay)
+    for identity, ids in list(ledger.items()):
+        if left := [task_id for task_id in ids if task_id not in removed]:
+            ledger[identity] = left
+        else:
+            del ledger[identity]
+    return ledger, creates, stay, removed
+
+
+def follow_person(lines: list, ledger: dict[str, list[str]], rows: dict[str, dict]) -> list:
+    """The task list inside new notes, with each line as the person left its task.
+
+    A line that names its task shows that one. Any other takes one task known by its words, each task once,
+    the closest first: the same words now, then the same due time, then the same completion. A line whose
+    tasks are all taken, deleted, cancelled or superseded is left out. Ids alone are no reason to rewrite
+    the list, because a changed list makes the next notes run pay for the same notes again.
+    """
+    hidden = ('cancelled', 'superseded')
+    shown = {i: row for i, row in rows.items() if not row.get('deleted') and row.get('status') not in hidden}
+    known = set(rows).union(*ledger.values())
+    items = [line if isinstance(line, dict) else {'description': line} for line in lines]
+    named = [item.get('target_task_id') in known for item in items]
+    options = [
+        [item['target_task_id']] if name else ledger.get(key(item.get('description')), [])
+        for item, name in zip(items, named)
+    ]
+
+    def distance(pair: tuple[int, str]) -> tuple[bool, ...]:
+        item, row = items[pair[0]], shown[pair[1]]
+        return (
+            not named[pair[0]],
+            key(row.get('description')) != key(item.get('description')),
+            row.get('due_at') != item.get('due_at'),
+            bool(row.get('completed')) != bool(item.get('completed')),
+        )
+
+    chosen: dict[int, str] = {}
+    for n, task_id in sorted(((n, i) for n, ids in enumerate(options) for i in ids if i in shown), key=distance):
+        if n not in chosen and task_id not in chosen.values():
+            chosen[n] = task_id
+    followed, changed = [], False
+    for n, line in enumerate(lines):
+        if n not in chosen:
+            if options[n]:
+                changed = True
+            else:
+                followed.append(line)
+            continue
+        if not isinstance(line, dict):
+            followed.append(line)
+            continue
+        row, patch = shown[chosen[n]], {}
+        if key(row.get('description')) != key(line.get('description')):
+            patch['description'] = row['description']
+        if bool(row.get('completed')) != bool(line.get('completed')):
+            patch.update(completed=bool(row.get('completed')), completed_at=row.get('completed_at'))
+        if row.get('due_at') != line.get('due_at'):
+            patch.update(due_at=row.get('due_at'), due=row.get('due'))
+        changed = changed or bool(patch)
+        followed.append({**line, **patch, 'target_task_id': chosen[n]})
+    return followed if changed else lines
 
 
 def protected_donor(row: dict, aliases: list[str]) -> bool:
@@ -329,10 +436,7 @@ def plan(
             if not merged:
                 existing_tokens[task_id] = candidate_tokens
             counts['added_new'] += 1
-    if (
-        len(ledger) > LIMIT
-        or sum(map(len, ledger.values())) > LIMIT * 2
-        or len(rows.keys() | creates.keys() | updates.keys()) > LIMIT
-    ):
+    if _over_budget(ledger, LIMIT) or len(rows.keys() | creates.keys() | updates.keys()) > LIMIT:
         raise ValueError('refresh task budget exceeded')
-    return {'generation': generation, 'keys': ledger}, creates, updates, counts
+    full = {'full': True} if receipt.get('full') or (donor_receipt or {}).get('full') else {}
+    return {'generation': generation, 'keys': ledger, **full}, creates, updates, counts

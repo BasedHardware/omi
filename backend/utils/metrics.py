@@ -1481,7 +1481,7 @@ OMI_SYNC_LINEAGE_RESOLVE_TOTAL = Counter(
 # Task identity is emitted by all processing hosts; event=action_item_identity logs cover unscraped hosts.
 OMI_ACTION_ITEM_IDENTITY_TOTAL = Counter(
     'omi_action_item_identity_total',
-    'Task identity on replace: reused_identity|new|skipped_already_exported|disabled',
+    'Tasks per rewrite of a conversation: reused_identity|new|kept|replaced',
     ['outcome'],
 )
 

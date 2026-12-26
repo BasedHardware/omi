@@ -390,6 +390,7 @@ _driver(
     neutrals={
         'limit': LIMIT,
         'device_scope_request': (None, 'post-read visibility only'),
+        'include_own_sensitive': (False, 'post-read visibility only'),
         'now': NOW,
         'as_of': (None, 'internal scan-time override; does not select a history view'),
         'budget': BUDGET,
