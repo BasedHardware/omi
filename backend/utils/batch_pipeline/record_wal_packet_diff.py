@@ -50,7 +50,7 @@ from utils.batch_pipeline.record_wal_sample import (
 )
 from utils.batch_pipeline.source_audio import InvalidRetainedManifest
 from utils.executors import run_blocking, start_background_task, storage_executor, sync_executor
-from utils.other.audio_frame_table import CaptureFrameOverlap
+from utils.other.audio_frame_table import FRAME_TABLE_REFUSALS, CaptureFrameOverlap
 
 logger = logging.getLogger(__name__)
 
@@ -79,10 +79,7 @@ _SHADOW_TASKS: set[asyncio.Task[Any]] = set()
 # under one label, so prod could not say which rule tripped. The names below stay static
 # and carry no raw bytes or exception text, satisfying the same safety contract.
 _CHECK_FAILED_REASONS = {
-    'invalid capture frame table': 'frame_table_shape',
-    'invalid capture frame': 'frame_field',
-    'capture frames overlap': 'frame_overlap',
-    'capture gap marker differs from frame positions': 'frame_gap_marker',
+    **FRAME_TABLE_REFUSALS,
     'invalid packet proof': 'packet_proof',
     'invalid packet offset': 'packet_offset',
     'invalid frame duration': 'frame_duration',

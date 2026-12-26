@@ -1123,6 +1123,7 @@ FIELD_SITES = {
                 'merge_pending',
                 'record_dead_letter_at',
                 'record_dead_letter_deadline_at',
+                'record_refusal_code',
                 'state',
             ),
         ),
@@ -2885,6 +2886,8 @@ FIELD_SITES = {
         ('set_record_upload_pending.commit', 'record_upload_sessions', 'sessions', ('record_upload_sessions',)),
     ],
     'database/record_partial.py': [
+        ('admit_with_gaps.commit', 'record_audio_closed', 'False', ('record_audio_closed', 'record_audio_partial')),
+        ('admit_with_gaps.commit', 'record_audio_partial', 'mark', ('record_audio_closed', 'record_audio_partial')),
         (
             'finish_partial.commit',
             'record_audio_closed',
@@ -3512,7 +3515,7 @@ FIELD_SITES = {
             'drain_recordings.admit_and_defer.defer',
             'state',
             "'dead'",
-            ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'state'),
+            ('dead_letter_reason', 'merge_pending', 'record_dead_letter_at', 'record_refusal_code', 'state'),
         ),
         (
             'drain_recordings.admit_and_defer.defer',
