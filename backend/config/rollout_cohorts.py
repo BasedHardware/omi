@@ -15,6 +15,8 @@ class RolloutCohortUnavailable(RuntimeError):
 # Owners returned to legacy v3 intake at any stage (SCA-2918). Unknown membership raises
 # RolloutCohortUnavailable at runtime; config.conversations_v3 then admits and records the fallback.
 V3_HOLDOUT_COHORT = 'conversations-v3-holdout'
+# A failed read is not a "no" either: database.conversations_v3.full_card_rule answers for an unknown member.
+V3_FULL_CARDS_COHORT = 'v3-full-cards'
 PREPAID_TRIAL_OVERLAP_FLAG_KEY = 'prepaid-trial-overlap'
 
 # Literal env reads keep the migration fallbacks visible to the flag registry.
@@ -25,6 +27,9 @@ COHORT_ENVS = {
     'v3-recording-rotation': lambda: '',
     # Extended groups on a V3 closure budget overflow. Runtime membership only.
     'v3-budget-groups': lambda: '',
+    # A closed card past Firestore's document limit is left as stored. Runtime membership only.
+    # Temporary: owner kodjima33, remove by 2027-01-31.
+    V3_FULL_CARDS_COHORT: lambda: '',
     # Manual-finish first transcript (SCA-3024): runtime membership only, no env fallback.
     'v3-fast-finish': lambda: '',
     'batch-pipeline-shadow': lambda: '',
