@@ -27,6 +27,12 @@ from utils.metrics import OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL
 
 
 from database.live_producer import LiveProducer
+from database.conversation_effect_fence import (
+    ConversationEffectFenced,
+    require_active_account,
+    require_conversation_not_tombstoned,
+)
+from database.outbox_firestore import FirestoreEnrichmentOutbox
 from database.firestore_read_metrics import FirestoreReadSite
 from models.conversation import Conversation
 from models.conversation_enums import ConversationSource
@@ -45,7 +51,7 @@ from models.transcript_segment import (
 from routers.listen.persistence import ConversationCache
 from routers.listen.contracts import persisted_started_seconds
 from utils.app_integrations import trigger_realtime_integrations
-from utils.enrichment.outbox import mark as mark_enrichment
+from utils.enrichment import outbox as enrichment
 from utils.audio_timeline import UNPLACED_SEGMENT_OFFSET
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.recorded_time import is_late, recorded_span
@@ -129,12 +135,42 @@ def _observe_embedding_admission(speaker, raw, enabled):
         _observe_refusal(speaker, 'already_mapped', raw.get('speaker_id_scope'))
 
 
-def _queue_end_tail_rewrite(uid: str, conversation_id: str, language: str) -> None:
-    """Pre-End speech landed after the conversation was finalized: queue its summary rewrite."""
+def _stage_tail_rewrite(uid: str, conversation_id: str, client, transaction, current: dict):
+    """Commit late speech and its coalesced notes refresh together. Wake only after commit."""
+    if not enrichment.owns_runtime():
+        return None
     try:
-        mark_enrichment(uid, conversation_id, language, end_tail=True)
-    except Exception as error:
-        logger.warning('event=end_tail_schedule outcome=failed exception_type=%s', type(error).__name__)
+        require_active_account(transaction, client, uid)
+        require_conversation_not_tombstoned(transaction, client, uid, conversation_id)
+    except ConversationEffectFenced:
+        return None
+    outbox = FirestoreEnrichmentOutbox(client)
+    now = time.time()
+    result = outbox.enqueue(
+        enrichment.key(uid, conversation_id),
+        uid,
+        {
+            'conversation_id': conversation_id,
+            'language': current.get('language') or 'en',
+            'first_week_summary': enrichment._first_week_for_obligation(uid, metadata=current, now=now),
+        },
+        now + 10,
+        now=now,
+        coalesce='end_tail',
+        tx=transaction,
+    )
+    token = result.wake_token
+    if not token:
+        return None
+
+    def wake():
+        try:
+            outbox.wake(result.row_id, token)
+        except Exception as error:
+            # The sequencer sweep wakes the committed row if task creation failed.
+            logger.warning('event=end_tail_schedule outcome=failed exception_type=%s', type(error).__name__)
+
+    return wake
 
 
 class LateTranscriptReplyError(RuntimeError):
@@ -566,7 +602,7 @@ class TranscriptProcessor:
                 [segment.model_dump() for segment in targets],
                 live_segments=fresh,
                 **self._producer_kwargs(),
-                on_end_tail=functools.partial(_queue_end_tail_rewrite, self.host.request.uid, conversation.id),
+                stage_tail_rewrite=functools.partial(_stage_tail_rewrite, self.host.request.uid, conversation.id),
                 live_capture_reasons={str(s.id): s.capture_window_reason for s in segments},
                 **snapshot_proofs(self._capture_merge_tails, conversation.id, segments),
                 started_at=started_at,

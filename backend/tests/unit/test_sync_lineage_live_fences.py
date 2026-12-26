@@ -1,12 +1,22 @@
-"""Live writes fence processors that read a lineage-bound transcript earlier."""
+"""Late live speech stays on the original recording across Finish and sync races."""
 
 from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from functools import partial
 from unittest.mock import MagicMock
 
 import pytest
 
+from database import conversation_finalization_jobs as jobs
 from database import conversations as db
-from tests.unit.test_manual_speaker_assignments import world, read
+from models.conversation_enums import ConversationStatus
+from routers.listen import transcripts
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreSnapshot
+from tests.unit.test_manual_speaker_assignments import read, world
+from tests.unit.test_sync_cross_job_assignment import chunk, intake
+from utils.conversations.v3 import triggers
+from utils.sync import processing_hold
+from utils.sync.assignment import auto_mergeable
 
 
 @pytest.mark.parametrize('flag', ['', 'off'])
@@ -29,3 +39,225 @@ def test_live_speech_after_sync_fences_an_older_processor(world, monkeypatch, fl
     stale['status'] = 'completed'
     assert not db.persist_processing_result_with_lifecycle('u', stale)
     assert any(s['id'] == 'fresh' for s in read(world)['transcript_segments'])
+
+
+NOW = datetime(2026, 12, 26, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def capture(world, monkeypatch):
+    store, path, segments = world
+    store.rows[path].update(
+        started_at=NOW,
+        created_at=NOW,
+        finished_at=NOW + timedelta(seconds=2),
+        source='omi',
+        client_device_id='pendant',
+        data_protection_level='standard',
+    )
+    monkeypatch.setattr(db, 'db', store)
+    monkeypatch.setattr(db, '_sync_conversation_search_index', MagicMock())
+    monkeypatch.setattr(transcripts.enrichment, 'owns_runtime', lambda: True)
+    monkeypatch.setattr(transcripts.enrichment.users_db, 'first_week_stamp_for', lambda *_: None)
+    monkeypatch.setattr(transcripts.enrichment, 'dispatch_binding', lambda **kw: None)
+    return store, path, dict(segments[1], id='tail', start=2, end=3, text='New speech during processing.')
+
+
+def flush(*segments):
+    return db.update_conversation_segments(
+        'u',
+        'c',
+        [],
+        live_segments=list(segments),
+        stage_tail_rewrite=partial(transcripts._stage_tail_rewrite, 'u', 'c'),
+    )
+
+
+def test_normal_flush_before_admission_has_no_extra_write_or_sync_ownership(world, capture):
+    store, path, fresh = capture
+    flush(fresh)
+    assert read(world)['transcript_segments'][-1]['text'].endswith(fresh['text'])
+    assert not store.rows[path].get('sync_content_revision')
+    assert not store.rows[path].get('sync_live_target')
+    assert not auto_mergeable(store.rows[path])
+    assert [key for tx in store.transactions for key, _ in tx.updates + tx.sets] == [path]
+
+
+@pytest.mark.parametrize('synced', [False, True])
+def test_live_speech_fences_running_job_and_replays_latest_once(world, capture, synced):
+    store, path, fresh = capture
+    if synced:
+        intake(store, chunk('upload', NOW.timestamp() + 15), target_id='c')
+    job = store.collection(jobs.FINALIZATION_JOBS_COLLECTION).document('job')
+    store.rows[job.path] = dict(
+        uid='u',
+        conversation_id='c',
+        status='leased',
+        dispatch_generation=1,
+        lease_epoch=2,
+        finalization_revision=1,
+        fanout_status='pending',
+        worker_claim_count=1,
+        lease_counts_worker_attempt=True,
+    )
+    store.rows[path].update(status='processing', finalization_job_id='job', finalization_revision=1)
+    stale = deepcopy(store.rows[path])
+    before = stale.get('sync_content_revision')
+    flush(fresh)
+    revision = (before or 0) + 1
+    assert store.rows[path]['sync_content_revision'] == revision
+    assert store.rows[path]['sync_live_target'] and not auto_mergeable(store.rows[path])
+    flush(fresh)
+    assert store.rows[path]['sync_content_revision'] == revision
+    stale['status'] = 'completed'
+    assert not db.persist_processing_result_with_lifecycle('u', stale)
+    assert store.rows[path]['status'] == 'processing'
+    assert jobs.defer_sync_revision_fence('job', 1, 2, before, firestore_client=store)
+    assert not jobs.defer_sync_revision_fence('job', 1, 2, before, firestore_client=store)
+    assert store.rows[job.path]['sync_revision_redispatch_count'] == 1
+    assert store.rows[job.path]['worker_claim_count'] == 0
+    assert all(key[0] != transcripts.enrichment.COLLECTION for key in store.rows)
+    current = read(world)
+    assert any(s['text'].endswith(fresh['text']) for s in current['transcript_segments'])
+    assert db.persist_processing_result_with_lifecycle('u', dict(current, status='completed'))
+
+
+@pytest.mark.parametrize('checkpoint', [False, True])
+def test_completed_tail_and_refresh_commit_together_even_if_wake_fails(world, capture, monkeypatch, checkpoint):
+    store, path, fresh = capture
+    store.rows[path]['status'] = 'completed'
+    if checkpoint:
+        store.rows[path]['end_checkpoint_at'] = NOW + timedelta(seconds=5)
+    wake = MagicMock(side_effect=TimeoutError())
+    monkeypatch.setattr(transcripts.FirestoreEnrichmentOutbox, '_can_wake', lambda *a, **kw: True)
+    monkeypatch.setattr(transcripts.FirestoreEnrichmentOutbox, 'wake', wake)
+    key = (transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))
+    flush(fresh)
+    wake.assert_called_once()
+    assert store.rows[key]['summary_lane'] == 'live'
+    assert store.rows[key]['due_at'] == store.rows[key]['latest_pending_at'] + 10
+    assert store.rows[key]['version'] == 1
+    assert store.rows[path]['sync_content_revision'] == 1
+    assert store.rows[path].get('end_tail_revision') == (1 if checkpoint else None)
+    assert not auto_mergeable(store.rows[path])
+    assert read(world)['transcript_segments'][-1]['text'].endswith(fresh['text'])
+    assert any(tx.sets and tx.sets[0][0] == key and tx.updates[0][0] == path for tx in store.transactions)
+    flush(fresh)
+    assert store.rows[key]['version'] == 1
+    assert store.rows[path]['sync_content_revision'] == 1
+    wake.assert_called_once()
+    flush(dict(fresh, id='more', start=3, end=4, text='A second tail.'))
+    assert store.rows[key]['version'] == 2
+    assert store.rows[path]['sync_content_revision'] == 2
+    wake.assert_called_once()
+
+
+def test_short_tail_on_synced_target_refreshes_once_after_automatic_completion(world, capture):
+    store, path, fresh = capture
+    intake(store, chunk('upload', NOW.timestamp() + 15), target_id='c')
+    row = store.rows[path]
+    row['status'] = 'completed'
+    row[processing_hold.FIELD] = processing_hold.completion_patch(row, processing_hold.content_snapshot(row))
+    flush(fresh)
+    flush(fresh)
+    obligation = store.rows[(transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))]
+    assert obligation['version'] == 1
+    current = read(world)
+    assert processing_hold.admission(current, obligation, now=obligation['due_at']) == ('ready', None)
+    current[processing_hold.FIELD] = processing_hold.completion_patch(
+        current, processing_hold.content_snapshot(current)
+    )
+    assert processing_hold.admission(current, obligation, now=obligation['due_at'] + 1) == ('unchanged', None)
+    store.rows[path][processing_hold.FIELD] = current[processing_hold.FIELD]
+    flush(dict(fresh, id='later', start=4, end=5))
+    assert processing_hold.admission(read(world), obligation, now=obligation['due_at'] + 601) == ('late_cap', None)
+
+
+def test_refresh_failure_before_commit_leaves_speech_retryable(capture, monkeypatch):
+    store, path, fresh = capture
+    store.rows[path]['status'] = 'completed'
+    before = deepcopy(store.rows)
+    with monkeypatch.context() as patch:
+        patch.setattr(transcripts.FirestoreEnrichmentOutbox, 'enqueue', MagicMock(side_effect=TimeoutError()))
+        with pytest.raises(TimeoutError):
+            flush(fresh)
+    assert store.rows == before
+    flush(fresh)
+    assert store.rows[path]['sync_content_revision'] == 1
+    assert store.rows[(transcripts.enrichment.COLLECTION, transcripts.enrichment.key('u', 'c'))]['version'] == 1
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'record_lane_owner': 'batch_live_v1'},
+        {'v3_derived': True},
+        {'recording': True},
+        {'finalization_engine': 'go', 'finalization_owner_epoch': 1},
+    ],
+)
+def test_no_new_ownership_for_other_lanes(capture, monkeypatch, extra):
+    store, path, fresh = capture
+    monkeypatch.setattr(triggers, 'changed', MagicMock())
+    store.rows[path].update(status='completed', **extra)
+    flush(fresh)
+    assert not store.rows[path].get('sync_content_revision')
+    assert not store.rows[path].get('sync_live_target')
+    assert all(key[0] != transcripts.enrichment.COLLECTION for key in store.rows)
+
+
+@pytest.mark.parametrize('changed', [True, False])
+def test_inline_admission_reports_the_claimed_version_without_storing_the_report(capture, monkeypatch, changed):
+    store, path, fresh = capture
+    if changed:
+        flush(fresh)
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', NOW + timedelta(seconds=int(changed)), raising=False)
+    report = {'source_updated_at': NOW}
+    assert db.claim_conversation_status(
+        'u',
+        'c',
+        ConversationStatus.in_progress,
+        ConversationStatus.processing,
+        extra_updates={db.CLIENT_PROCESSING_BIND_REPORT_KEY: report},
+    )
+    assert report['source_changed'] is changed
+    assert db.CLIENT_PROCESSING_BIND_REPORT_KEY not in store.rows[path]
+
+
+def test_replaying_pre_end_words_with_post_end_speech_does_not_trigger_a_rewrite(capture):
+    store, path, fresh = capture
+    flush(fresh)
+    store.rows[path].update(status='completed', end_checkpoint_at=NOW + timedelta(seconds=4))
+    flush(fresh, dict(fresh, id='new', start=5, end=6, text='After the checkpoint.'))
+    assert store.rows[path]['sync_content_revision'] == 1
+    assert not store.rows[path].get('end_tail_revision')
+    assert all(key[0] != transcripts.enrichment.COLLECTION for key in store.rows)
+
+
+def test_metadata_write_during_processing_does_not_spend_a_retry(world, capture):
+    store, path, _ = capture
+    store.rows[path].update(status='processing', sync_live_target=True, sync_content_revision=4)
+    db.update_conversation_segments(
+        'u',
+        'c',
+        [dict(world[2][0], translations=[])],
+        segment_update_fields=('translations',),
+    )
+    assert store.rows[path]['sync_content_revision'] == 4
+
+
+@pytest.mark.parametrize(
+    'blocked',
+    [
+        {'discarded': True},
+        {'is_locked': True},
+        {'processing_state': 'local_pending'},
+        {'listen_finalization_requires_byok': True},
+        {'terminal_no_derived_effects': True},
+    ],
+)
+def test_finalized_speech_does_not_dispatch_blocked_rows(capture, blocked):
+    store, path, fresh = capture
+    store.rows[path].update(status='completed', **blocked)
+    flush(fresh)
+    assert all(key[0] != transcripts.enrichment.COLLECTION for key in store.rows)

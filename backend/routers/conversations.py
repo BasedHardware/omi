@@ -667,7 +667,7 @@ def _projection_bind_report() -> dict[str, bool]:
     return {'submitted_projection_bound': False}
 
 
-def _carry_projection_bind_report(extra_updates: dict[str, Any]) -> dict[str, bool]:
+def _carry_projection_bind_report(extra_updates: dict[str, Any]) -> dict[str, Any]:
     """Attach an out-parameter the transactional bind fills. Never persisted."""
     report = _projection_bind_report()
     extra_updates[_CLIENT_PROCESSING_BIND_REPORT_KEY] = report
@@ -925,12 +925,6 @@ def process_in_progress_conversation(
 
     conversation = deserialize_conversation(conversation)
 
-    # Inject calendar context if provided
-    if request and request.calendar_meeting_context:
-        if not conversation.external_data:
-            conversation.external_data = {}
-        conversation.external_data['calendar_meeting_context'] = request.calendar_meeting_context.model_dump()
-
     client_projection = _accepted_client_projection(
         request.client_processing if request is not None else None,
         getattr(conversation, 'transcript_segments', None),
@@ -958,13 +952,10 @@ def process_in_progress_conversation(
 
     # Bind projection plus status in the admission CAS; failures retain in_progress.
     # Losing requests only late-bind to the latest digest, never structured output.
-    extra_updates = client_processing_mutation(client_projection) if client_projection is not None else None
-    bind_report = _projection_bind_report()
-    if extra_updates is None:
-        admitted = lifecycle_service.admit_processing(uid, conversation.id)
-    else:
-        bind_report = _carry_projection_bind_report(extra_updates)
-        admitted = lifecycle_service.admit_processing(uid, conversation.id, extra_updates=extra_updates)
+    extra_updates = client_processing_mutation(client_projection) if client_projection is not None else {}
+    bind_report = _carry_projection_bind_report(extra_updates)
+    bind_report['source_updated_at'] = conversation.updated_at
+    admitted = lifecycle_service.admit_processing(uid, conversation.id, extra_updates=extra_updates)
     if not admitted:
         latest = _get_valid_conversation_by_id(uid, conversation.id, allow_recording=True)
         latest_conversation = deserialize_conversation(latest)
@@ -999,24 +990,51 @@ def process_in_progress_conversation(
         nonlocal derived_effects_disposition
         derived_effects_disposition = current
 
-    # This synchronous path has no durable job for the reconciler to replay, so
-    # a processing failure must return the admission to in_progress — otherwise
-    # the conversation is stranded on "processing" forever and the client shows
-    # a stuck Processing card it can never resolve.
-    # An End the owner asked for, like the finalizer's CLIENT_FINALIZE job: 45 s, and a labels run if it times out.
-    with lifecycle_service.processing_admission_guard(uid, conversation.id), speaker_budget.path('end'):
-        conversation = process_conversation(
-            uid,
-            conversation.language,
-            conversation,
-            persistence_observer=record_persistence,
-            derived_effects_disposition_observer=record_derived_effects_disposition,
-            client_projection=client_projection,
-            trigger=ProcessingTrigger.CLIENT_FINALIZE,
+    conversation_id = conversation.id
+    geolocation = conversation.geolocation
+
+    def read_claimed_source() -> tuple[Conversation, bool]:
+        latest = _get_valid_conversation_by_id(uid, conversation_id, allow_recording=True)
+        row = deserialize_conversation(latest)
+        owned = (
+            row.status == ConversationStatus.processing and not row.discarded and not latest.get('finalization_job_id')
         )
-    if not persisted:
-        latest = _get_valid_conversation_by_id(uid, conversation.id, allow_recording=True)
-        return CreateConversationResponse(conversation=deserialize_conversation(latest), messages=[])
+        return row, owned
+
+    # An inline request (including BYOK) has no durable job. Keep any re-read
+    # inside the rollback guard so a failure leaves Finish retryable.
+    with lifecycle_service.processing_admission_guard(uid, conversation_id), speaker_budget.path('end'):
+        if bind_report.get('source_changed'):
+            conversation, owned = read_claimed_source()
+            if not owned:
+                return CreateConversationResponse(conversation=conversation, messages=[])
+            client_projection = None  # The current row already carries any still-bound projection.
+        for attempt in range(2):
+            conversation.geolocation = geolocation
+            if request and request.calendar_meeting_context:
+                conversation.external_data = {
+                    **(conversation.external_data or {}),
+                    'calendar_meeting_context': request.calendar_meeting_context.model_dump(),
+                }
+            revision = conversation.sync_content_revision or 0
+            derived_effects_disposition = DerivedEffectsDisposition.RUN
+            conversation = process_conversation(
+                uid,
+                conversation.language,
+                conversation,
+                persistence_observer=record_persistence,
+                derived_effects_disposition_observer=record_derived_effects_disposition,
+                client_projection=client_projection,
+                trigger=ProcessingTrigger.CLIENT_FINALIZE,
+            )
+            if persisted:
+                break
+            conversation, owned = read_claimed_source()
+            if not owned or (conversation.sync_content_revision or 0) <= revision:
+                return CreateConversationResponse(conversation=conversation, messages=[])
+            if attempt:
+                raise HTTPException(status_code=503, detail='Transcript is still arriving. Please retry Finish.')
+            client_projection = None
     # A terminal free-tier minimum persists successfully but must not fan out
     # apps/webhooks — the same decision the durable finalizer already honours
     # via derived_effects_disposition_observer (section 1.7). The conversation

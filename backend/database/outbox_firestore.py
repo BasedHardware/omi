@@ -372,7 +372,7 @@ class FirestoreEnrichmentOutbox:
         available_at: float,
         *,
         policy_id: str | None = None,
-        coalesce: Literal['min', 'max'] = 'max',
+        coalesce: Literal['min', 'max', 'end_tail'] = 'max',
         tx: Any = None,
         now: float,
         new_dispatch: Callable[[], dict[str, str] | None] | None = None,
@@ -427,7 +427,8 @@ class FirestoreEnrichmentOutbox:
                 settle_at=old['due_at'] if held else available_at,
                 coalesce='max' if held else hold_coalesce,
                 effects_only=effects_only,
-                batch=tx is not None,
+                # Live tails share their transcript transaction without changing lanes.
+                batch=tx is not None and coalesce != 'end_tail',
                 policy_id=policy_id,
                 new_dispatch=new_dispatch,
                 snapshot_summary=snapshot_summary,
