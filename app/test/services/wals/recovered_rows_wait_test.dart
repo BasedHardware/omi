@@ -895,6 +895,39 @@ void main() {
       expect(waitingNames(), {name(0)});
     });
 
+    test('$store: a recording made while no index loads is listed after a restart, held like every one from a receipt',
+        () async {
+      await seed([row(1000)], sqlite);
+      await withoutMarks();
+      final copy = File('${dir.path}/wals_backup.json.corrupt-1');
+      await copy.writeAsString('{}');
+      await Process.run('chmod', ['000', copy.path]);
+      if (copy.openable) return markTestSkipped('this user can read every file');
+      var phone = await launch(null, false);
+      final live = Wal(
+          timerStart: start + 5000,
+          codec: BleAudioCodec.opusFS320,
+          seconds: 1,
+          device: 'pendant',
+          ownerUid: 'owner',
+          data: List.generate(50, (_) => [1, 0, 0, 0, 7]),
+          totalFrames: 50,
+          status: WalStatus.miss);
+      phone.testWals.add(live);
+      await syncAll(phone);
+      expect(File((await Wal.getFilePath(live.filePath))!).existsSync(), isTrue);
+      await phone.stop();
+      (await phone.indexWorkerForTesting)?.close();
+      await closed();
+      await Process.run('chmod', ['600', copy.path]);
+      online = true;
+      phone = await launch();
+      final made = (await phone.getAllWals()).singleWhere((wal) => wal.fileBasename == live.fileBasename);
+      expect(made.holdForUser, isTrue);
+      await syncAll(phone);
+      expect(sent, [name(1000)]);
+    });
+
     test('$store: no repair, import back or full rewrite drops a damaged row before its file is marked', () async {
       await seed([
         recoveredBy621(0),
