@@ -18,6 +18,11 @@ V3_HOLDOUT_COHORT = 'conversations-v3-holdout'
 # A failed read is not a "no" either: database.conversations_v3.full_card_rule answers for an unknown member.
 V3_FULL_CARDS_COHORT = 'v3-full-cards'
 V3_LOCKED_CLOSURE_COHORT = 'v3-locked-closure'
+# Owners whose sound the server never turns into text (utils.stt.server_text). Runtime membership only.
+NO_SERVER_TEXT_COHORT = 'no-server-text'
+# Owners whose uploads are not refused for their age, for sound that waited out such a stop. A failed read raises:
+# the refusal is final on the phone. Runtime membership only.
+NO_UPLOAD_AGE_LIMIT_COHORT = 'no-upload-age-limit'
 PREPAID_TRIAL_OVERLAP_FLAG_KEY = 'prepaid-trial-overlap'
 
 # Literal env reads keep the migration fallbacks visible to the flag registry.
@@ -35,6 +40,8 @@ COHORT_ENVS = {
     V3_FULL_CARDS_COHORT: lambda: '',
     # Manual-finish first transcript (SCA-3024): runtime membership only, no env fallback.
     'v3-fast-finish': lambda: '',
+    NO_SERVER_TEXT_COHORT: lambda: '',
+    NO_UPLOAD_AGE_LIMIT_COHORT: lambda: '',
     'batch-pipeline-shadow': lambda: '',
     # The composition root injects scoped policy env readers with the runtime.
     'batch-pipeline': lambda: '',
