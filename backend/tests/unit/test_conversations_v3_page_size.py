@@ -24,6 +24,7 @@ class Backlog:
 
     def __init__(self, world, count=60, size=None, stamped=True):
         self.world, self.fits, self.at, self.tried = world, 32, 'load', []
+        self.error: Exception = Conflict('document_too_large')
         self.lines = [line for i in range(count) for line in world.add(f'w{i}', T0 + (i + 5) * 2 * HOUR)]
         world.now = T0 + (count + 9) * 2 * HOUR
         world.rows.setdefault(LEASE, {})
@@ -41,7 +42,7 @@ class Backlog:
 
         def committing():
             if self.at == 'commit' and self.tried[-1] > self.fits:
-                raise Conflict('document_too_large')
+                raise self.error
 
         world.load, world.before_commit = loading, committing
 
@@ -88,8 +89,34 @@ async def test_a_larger_page_that_cannot_be_saved_costs_one_short_stop(world):
     backlog.fits, backlog.at = 1, 'commit'
     assert await backlog.wake(LATER) == ('blocked', 0, [8])
     assert await backlog.wake(6 * MINUTE) == ('committed', 3, [1, 1, 1])
-    assert await backlog.wake(SOON) == ('committed', 3, [1, 1, 1])
+    assert await backlog.wake(SOON - 6 * MINUTE) == ('committed', 3, [1, 1, 1])
     assert (await backlog.wake(LATER - SOON))[2] == [8]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('saved, larger', [(1, 8), (8, 32)])
+@pytest.mark.parametrize(
+    'error',
+    [
+        Conflict('request_too_large'),
+        Conflict('v3_multipart_budget'),
+        Conflict('v3_derived_budget'),
+        Conflict('source_changed'),
+        Conflict('lease_lost'),
+        TimeoutError(),
+    ],
+    ids=str,
+)
+async def test_whatever_stops_a_larger_page_the_next_passes_use_the_size_that_worked(world, error, saved, larger):
+    backlog = Backlog(world, size=saved)
+    backlog.fits, backlog.at, backlog.error = saved, 'commit', error
+    try:
+        _, settled, tried = await backlog.wake(LATER)
+    except TimeoutError:
+        settled, tried = 0, backlog.tried
+    assert settled == 0 and set(tried) == {larger}
+    for _ in range(2):  # past the first backoff step; the next larger try waits its full time
+        assert await backlog.wake(6 * MINUTE) == ('committed', 3 * saved, [saved] * 3)
 
 
 @pytest.mark.asyncio
@@ -130,7 +157,14 @@ def test_only_what_still_waits_counts_against_the_size(world, strict):
 
 @pytest.mark.parametrize('waiting, expected', [(0, None), (7, None), (8, 8), (50, 8)])
 def test_a_size_that_holds_the_whole_backlog_is_not_used(waiting, expected):
-    assert page.to_try({page.SIZE: 8, page.SIZE_AT: T0}, waiting, T0) == expected
+    assert page.to_try({page.SIZE: 8, page.SIZE_AT: T0}, waiting, T0) == (expected, False)
+
+
+@pytest.mark.parametrize(
+    'waited, expected', [(page.GROWS_AFTER - timedelta(seconds=1), (1, False)), (page.GROWS_AFTER, (8, True))]
+)
+def test_the_wait_is_thirty_minutes(waited, expected):
+    assert page.to_try({page.SIZE: 1, page.SIZE_AT: T0}, 50, T0 + waited) == expected
 
 
 def test_both_ways_to_ask_for_the_size_agree(world, strict):
@@ -141,6 +175,10 @@ def test_both_ways_to_ask_for_the_size_agree(world, strict):
         size, seen = store.clear_terminal_pending(
             UID, token, lease_row=dict(world.rows[LEASE]), firestore_client=strict
         )
+        started = world.rows[LEASE][page.SIZE_AT]
+        world.rows[LEASE][page.SIZE_AT] = stamp
         assert size == expected == store.clear_terminal_pending(UID, token, firestore_client=strict)
         assert len(seen.snapshots) == 50
+        # Both start the wait of a larger try, and only of one.
+        assert all((at != stamp) is (expected == 8) for at in (started, world.rows[LEASE][page.SIZE_AT]))
     assert backlog.owed == 60

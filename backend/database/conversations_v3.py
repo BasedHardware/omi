@@ -1185,9 +1185,9 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
 
     ``lease_row`` (experiment lean_builder_pass) is the lease document the pass's own claim just wrote. With
     it the answer is ``(page limit, PendingPage)``, the pending page this scan read. And with no terminal
-    marker on that page there is nothing to clear, so the fenced transaction (a read of the lease and of the
-    deletion marker) is not run: the limit comes from ``lease_row``, and the projection commit still checks
-    the lease and the deletion marker in its own transaction before it writes."""
+    marker on that page and no larger size to try there is nothing to write, so the fenced transaction (a read of
+    the lease and of the deletion marker) is not run: the limit comes from ``lease_row``, and the projection commit
+    still checks the lease and the deletion marker in its own transaction before it writes."""
     client = firestore_client or get_firestore_client()
     if account_deletion_blocks_user_work(uid):
         raise Conflict('account_deletion')
@@ -1196,8 +1196,9 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
     candidates = {doc.id: doc.update_time for doc in page if _is_discarded_or_deleted(doc.to_dict() or {})}
     complete = len(page) < TERMINAL_PENDING_SCAN_LIMIT
     if lease_row is not None and not candidates:
-        size = page_size.to_try(lease_row, len(page), datetime.now(timezone.utc))
-        return size, PendingPage(page, complete)
+        size, larger = page_size.to_try(lease_row, len(page), datetime.now(timezone.utc))
+        if not larger:
+            return size, PendingPage(page, complete)
     cleared: set[str] = set()
     held = leases.lease_ref(client, uid, 'builder')
     deletion_ref = account_deletion_document(uid, firestore_client=client)
@@ -1230,8 +1231,12 @@ def clear_terminal_pending(uid, token, *, lease_row=None, firestore_client=None)
         # Reset on every attempt: only the attempt that commits says which markers went.
         cleared.clear()
         cleared.update(ref.id for ref in matching)
-        # Only the final projection commit changes the saved size.
-        return page_size.to_try(lease, len(page) - len(matching), datetime.now(timezone.utc))
+        # Only the final projection commit changes the saved size. A larger try starts its wait here, before the load.
+        at = datetime.now(timezone.utc)
+        size, larger = page_size.to_try(lease, len(page) - len(matching), at)
+        if larger:
+            tx.update(held, {page_size.SIZE_AT: at})
+        return size
 
     remembered = run_preloaded_transaction_with_contention_retry(client, clear)
     if lease_row is None:
