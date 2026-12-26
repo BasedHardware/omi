@@ -1,18 +1,22 @@
 """A page that settled as partial does not hold back the audio behind it; the run still ends only when every page did."""
 
+from collections import Counter
 from datetime import datetime, timezone
 
 from google.api_core.exceptions import NotFound
 import pytest
 
 from config import record_partial as config
-from database.record_partial import NEXT_PAGE_ALLOWANCE
-from tests.unit.test_record_partial import NOW, ROW, audio, expire_receipt, finish, pending, source  # noqa: F401
+from database.record_partial import NEXT_PAGE_ALLOWANCE, next_page_turn
+from tests.unit.test_record_partial import ROW, audio, expire_receipt, finish, pending, source  # noqa: F401
 from utils.batch_pipeline import live, record_partial
 from utils.batch_pipeline.record_lease_append import wake_partial
 from utils.conversations.v3.policy import transcription_pending
 
-DAY = 86400
+HOUR = 3600
+DAY = 24 * HOUR
+OPENING = datetime(2027, 1, 10, 2, tzinfo=timezone.utc).timestamp()  # The allowance's day begins.
+NOW = OPENING + 8 * HOUR  # Nobody has a turn any more, so what is left goes to whoever asks.
 
 
 @pytest.fixture
@@ -31,8 +35,7 @@ def run_of(source):  # noqa: F811
 
 
 def content_of(source, page):  # noqa: F811
-    run = run_of(source)
-    return record_partial.page_content(run, page)
+    return record_partial.page_content({**run_of(source), 'page': page})
 
 
 def settle(source, page, status, **fields):  # noqa: F811
@@ -56,6 +59,17 @@ def allowance(source):  # noqa: F811
     return source[0].run(lambda tx: tx.get('control', NEXT_PAGE_ALLOWANCE))
 
 
+def spent(source, units, day='2027-01-10', accounts=None, waiting=None):  # noqa: F811
+    state = {'day': day, 'units': units, 'accounts': accounts or {}, 'waiting': waiting or {}}
+    source[0].run(lambda tx: tx.put('control', NEXT_PAGE_ALLOWANCE, state))
+    return state
+
+
+def copies(source):  # noqa: F811
+    """How many jobs exist for each piece of sound."""
+    return Counter(row['capture_at'] for row in source[1].rows.values() if row.get('projection_binding'))
+
+
 async def drain(audio, times=1, now=NOW):  # noqa: F811
     for _ in range(times):
         result = await audio.drain(now=now)
@@ -66,12 +80,13 @@ async def test_audio_behind_a_partial_page_is_admitted_once(pages, audio):  # no
     await drain(audio, 2)
     settle(pages, 0, 'partial')
     await drain(audio, 4)
-    assert run_of(pages)['page'] == 1 and run_of(pages)['open_pages'] == [0]
+    first = content_of(pages, 0)
+    assert run_of(pages)['page'] == 1 and run_of(pages)['open_pages'] == [first]
     assert admitted(pages) == [2, 2, 0]  # The second page is still being transcribed, so the third one waits for it.
     settle(pages, 1, 'completed')
     await drain(audio, 4)
     assert admitted(pages) == [2, 2, 1]
-    assert run_of(pages)['open_pages'] == [0]
+    assert run_of(pages)['open_pages'] == [first]
 
 
 @pytest.mark.parametrize('order', [(0, 1, 2), (2, 1, 0), (1, 2, 0)])
@@ -80,14 +95,14 @@ async def test_run_completes_only_after_every_page_settled(pages, audio, order):
     for page in range(3):
         settle(pages, page, 'partial')
         await drain(audio, 2)
-    assert run_of(pages)['page'] == 2 and run_of(pages)['open_pages'] == [0, 1]
+    assert run_of(pages)['page'] == 2 and run_of(pages)['open_pages'] == [content_of(pages, 0), content_of(pages, 1)]
     for page in order:
-        assert not run_of(pages)['complete'] and run_of(pages)['coverage'] == []
+        assert not run_of(pages)['complete']
         assert transcription_pending(pages[1].rows[ROW])
         settle(pages, page, 'completed')
         await drain(audio, 2)
     run = run_of(pages)
-    assert run['complete'] and 'open_pages' not in run
+    assert run['complete'] and run['open_pages'] == []
     assert not transcription_pending(pages[1].rows[ROW])
     assert run['coverage'] == [{'start': (100 + 40 * i) * 16000, 'end': (100 + 40 * i) * 16000 + 16} for i in range(5)]
     assert admitted(pages) == [2, 2, 1]
@@ -120,14 +135,15 @@ async def test_daily_allowance_is_shared_and_opens_again_the_next_day(pages, aud
     monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '3')
     await drain(audio, 2)
     settle(pages, 0, 'partial')
-    pages[0].run(lambda tx: tx.put('control', NEXT_PAGE_ALLOWANCE, {'day': '1970-01-01', 'units': 2}))
+    state = spent(pages, 2)
     before = run_of(pages)
     for _ in range(3):
         assert await drain(audio) == {'outcome': 'partial'}
     assert run_of(pages) == before and admitted(pages) == [2, 0, 0]
-    assert allowance(pages) == {'day': '1970-01-01', 'units': 2}
+    assert allowance(pages) == state
     await drain(audio, 3, now=NOW + DAY)
-    assert allowance(pages) == {'day': '1970-01-02', 'units': 2}
+    mine = {pending(pages)['owner_key']: 2}
+    assert allowance(pages) == {'day': '2027-01-11', 'units': 2, 'accounts': mine, 'waiting': {}}
     assert admitted(pages) == [2, 2, 0]
 
 
@@ -175,38 +191,196 @@ async def upload(source, audio, start):  # noqa: F811
     return run, [unit[0] for unit in plan['units']]
 
 
-async def test_a_new_upload_does_not_plan_the_finished_units_of_open_pages_again(pages, audio):  # noqa: F811
-    """Pages at 100 and 140, 180 and 220, and 260. One unit of each open page is held, the other one is finished."""
+async def open_every_page(pages, audio):  # noqa: F811
+    """Pages at 100 and 140, 180 and 220, and 260. One unit of each is held, any other one is finished."""
     await drain(audio, 2)
     finish_units(pages, 0, 1)
     await drain(audio, 2)
     finish_units(pages, 1, 0)
     await drain(audio, 2)
-    finish_units(pages, 2, 0)
-    before = {key for key, row in pages[1].rows.items() if row.get('projection_binding')}
-    assert run_of(pages)['open_pages'] == [0, 1] and len(before) == 5
+    settle(pages, 2, 'partial')
+    assert admitted(pages) == [2, 2, 1]
+    return [content_of(pages, page) for page in range(3)]
+
+
+async def test_a_new_upload_plans_no_unit_of_an_admitted_page_again(pages, audio):  # noqa: F811
+    """Neither the finished ones nor the held ones, however often new sound arrives."""
+    contents = await open_every_page(pages, audio)
+    for n in range(3):
+        run, planned = await upload(pages, audio, 500 + 40 * n)
+        assert planned == [500 + 40 * n]
+        assert run['generation'] == 2 + n and run['open_pages'] == contents and not run['complete']
+        assert run['coverage'][:5] == [{'start': at * 16000, 'end': at * 16000 + 16} for at in range(100, 261, 40)]
+        await drain(audio)
+        settle(pages, 0, 'partial')
+        contents = [*contents, content_of(pages, 0)]
+    assert set(copies(pages).values()) == {1} and len(copies(pages)) == 8
+
+
+async def test_a_unit_still_being_transcribed_is_not_planned_again(pages, audio):  # noqa: F811
+    await drain(audio, 2)
+    first = content_of(pages, 0)
+    settle(pages, 0, 'processing', processed_segment_ids=[record_partial.digest([first, 0])])
     run, planned = await upload(pages, audio, 500)
-    assert planned == [100, 220, 500]
-    assert run['generation'] == 2 and 'open_pages' not in run
-    assert run['coverage'] == [{'start': at * 16000, 'end': at * 16000 + 16} for at in (140, 180, 260)]
+    assert planned == [180, 220, 260, 500] and run['open_pages'] == [first]
     await drain(audio)
-    units = {key: row['capture_at'] for key, row in pages[1].rows.items() if row.get('projection_binding')}
-    assert [at for key, at in units.items() if key not in before] == [100, 220]  # The next page has the new sound.
+    assert copies(pages) == {100: 1, 140: 1, 180: 1, 220: 1}  # The first page of a new plan needs no allowance.
+    assert not allowance(pages)
+
+
+async def test_a_unit_that_finishes_while_the_new_plan_is_made_is_not_planned_again(
+    pages, audio, monkeypatch
+):  # noqa: F811
+    await drain(audio, 2)
+    finish_units(pages, 0, 0)
+    first = content_of(pages, 0)
+    original = record_partial.missing_units
+
+    def slow(iterator, coverage):
+        pages[0].run(lambda tx: tx.put('content', 'synthetic/' + first, {'status': 'completed'}))
+        return original(iterator, coverage)
+
+    monkeypatch.setattr(record_partial, 'missing_units', slow)
+    assert (await upload(pages, audio, 500))[1] == [180, 220, 260, 500]
+
+
+async def test_a_page_that_was_not_admitted_is_planned_again(pages, audio):  # noqa: F811
+    await drain(audio, 2)
+    settle(pages, 0, 'partial')
+    await drain(audio)
+    assert run_of(pages)['page'] == 1 and admitted(pages) == [2, 0, 0]
+    assert (await upload(pages, audio, 500))[1] == [180, 220, 260, 500]
 
 
 async def test_a_new_upload_covers_the_page_a_serial_run_waits_for(pages, audio, monkeypatch):  # noqa: F811
     monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '0')
     await drain(audio, 2)
     finish_units(pages, 0, 0)
-    assert (await upload(pages, audio, 500))[1] == [140, 180, 220, 260, 500]
+    first = content_of(pages, 0)
+    run, planned = await upload(pages, audio, 500)
+    assert planned == [180, 220, 260, 500] and run['open_pages'] == [first]
 
 
-async def test_a_new_upload_covers_an_open_page_that_completed_meanwhile(pages, audio):  # noqa: F811
-    await drain(audio, 2)
-    settle(pages, 0, 'partial')
+async def test_a_new_upload_drops_the_pages_that_completed_meanwhile(pages, audio):  # noqa: F811
     await drain(audio, 2)
     settle(pages, 0, 'completed')
-    assert (await upload(pages, audio, 500))[1] == [180, 220, 260, 500]
+    run, planned = await upload(pages, audio, 500)
+    assert planned == [180, 220, 260, 500] and run['open_pages'] == []
+
+
+async def test_a_run_ends_only_with_the_pages_it_took_over(pages, audio):  # noqa: F811
+    contents = await open_every_page(pages, audio)
+    await upload(pages, audio, 500)
+    await drain(audio)
+    settle(pages, 0, 'completed')
+    await drain(audio, 2)
+    for content in contents:
+        assert not run_of(pages)['complete'] and transcription_pending(pages[1].rows[ROW])
+        pages[0].run(lambda tx: tx.put('content', f'synthetic/{content}', {'status': 'completed'}))
+        await drain(audio, 2)
+    assert run_of(pages)['complete'] and not transcription_pending(pages[1].rows[ROW])
+
+
+async def test_a_restart_without_new_sound_waits_for_the_open_pages(pages, audio):  # noqa: F811
+    contents = await open_every_page(pages, audio)
+    wake_partial(pages[0], 'synthetic', 'record', NOW)
+    await drain(audio)
+    run = run_of(pages)
+    assert run['units'] == 0 and run['open_pages'] == contents and not run['complete']
+    assert await drain(audio) == {'outcome': 'partial'}
+    assert run_of(pages) == run
+    for content in contents:
+        assert transcription_pending(pages[1].rows[ROW])
+        pages[0].run(lambda tx: tx.put('content', f'synthetic/{content}', {'status': 'completed'}))
+    await drain(audio)
+    assert run_of(pages)['complete'] and not transcription_pending(pages[1].rows[ROW])
+    assert len(run_of(pages)['coverage']) == 5 and set(copies(pages).values()) == {1}
+
+
+async def test_the_next_page_behind_a_page_taken_over_needs_the_allowance(pages, audio, monkeypatch):  # noqa: F811
+    monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '0')
+    await drain(audio, 2)
+    settle(pages, 0, 'partial')
+    first = content_of(pages, 0)
+    await upload(pages, audio, 500)
+    await drain(audio)
+    settle(pages, 0, 'completed')
+    before = run_of(pages)
+    assert await drain(audio, 2) == {'outcome': 'partial'}
+    assert run_of(pages) == before
+    monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '100')
+    await drain(audio, 2)
+    assert run_of(pages)['page'] == 1 and run_of(pages)['open_pages'] == [first]
+    assert allowance(pages)['units'] == 2
+
+
+async def test_a_limit_of_zero_loses_no_open_page(pages, audio, monkeypatch):  # noqa: F811
+    """This is the way back. The code before open pages would end the run without them."""
+    contents = await open_every_page(pages, audio)
+    monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '0')
+    settle(pages, 2, 'completed')
+    before = run_of(pages)
+    await drain(audio, 2)
+    assert run_of(pages) == before and before['open_pages'] == contents[:2]
+    for page in (0, 1):
+        settle(pages, page, 'completed')
+    await drain(audio)
+    assert run_of(pages)['complete'] and len(run_of(pages)['coverage']) == 5
+
+
+async def test_a_changed_old_plan_stops_the_restart(pages, audio, monkeypatch):  # noqa: F811
+    await drain(audio, 2)
+    settle(pages, 0, 'partial')
+    wake_partial(pages[0], 'synthetic', 'record', NOW)
+    original = audio.artifacts.load_record_plan
+
+    def changed(*args):
+        plan = original(*args)
+        return {**plan, 'units': plan['units'][1:]}
+
+    monkeypatch.setattr(audio.artifacts, 'load_record_plan', changed)
+    before = run_of(pages)
+    with pytest.raises(ValueError, match='partial continuation changed'):
+        await drain(audio)
+    assert run_of(pages)['generation'] == before['generation']
+
+
+async def test_a_poll_reads_all_its_pages_in_one_transaction(pages, audio, monkeypatch):  # noqa: F811
+    contents = await open_every_page(pages, audio)
+    original, reads = record_partial.page_ledgers, []
+    monkeypatch.setattr(record_partial, 'page_ledgers', lambda *args: reads.append(args[2]) or original(*args))
+    await drain(audio)
+    assert reads == [contents]
+
+
+async def test_the_wait_of_the_audio_behind_survives_a_new_upload(pages, audio):  # noqa: F811
+    await drain(audio, 2)
+    assert run_of(pages)['waiting_since'] == NOW
+    settle(pages, 0, 'partial')
+    audio.add(500, frames=16)
+    wake_partial(pages[0], 'synthetic', 'record', NOW + DAY)
+    await drain(audio, now=NOW + DAY)
+    assert run_of(pages)['waiting_since'] == NOW
+
+
+async def test_a_run_from_before_the_list_waits_since_its_recording_was_registered(pages, audio):  # noqa: F811
+    await drain(audio, 2)
+    settle(pages, 0, 'partial')
+    job = pending(pages)
+    job['partial_run'].pop('waiting_since')
+    job['enqueued_at'] = NOW - 9 * DAY
+    pages[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
+    assert not record_partial.next_page_allowed(pages[0], job, 2, OPENING)
+    assert allowance(pages)['waiting'][job['segment_id']]['since'] == NOW - 9 * DAY
+    assert (await upload(pages, audio, 500))[0]['waiting_since'] == NOW - 9 * DAY
+
+
+async def test_new_sound_does_not_inherit_the_wait_of_audio_that_has_its_page(pages, audio):  # noqa: F811
+    await open_every_page(pages, audio)
+    audio.add(500, frames=16)
+    wake_partial(pages[0], 'synthetic', 'record', NOW + DAY)
+    await drain(audio, now=NOW + DAY)
+    assert run_of(pages)['waiting_since'] == NOW + DAY
 
 
 async def test_a_new_upload_after_a_finished_run_reads_no_old_plan(pages, audio, monkeypatch):  # noqa: F811
@@ -259,7 +433,7 @@ async def test_only_a_settled_page_is_reported_as_completed(pages, audio, monkey
 
 
 async def test_a_short_last_page_claims_only_its_own_units(pages, audio, monkeypatch):  # noqa: F811
-    monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '3')
+    monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '15')  # Three for one account.
     await drain(audio, 2)
     for page in (0, 1):
         settle(pages, page, 'partial')
@@ -274,9 +448,9 @@ async def test_two_recordings_cannot_take_the_same_allowance(pages, audio, monke
     settle(pages, 0, 'partial')
     allowed = record_partial.next_page_allowed
 
-    def another_recording_is_faster(store, units, now):
-        assert allowed(store, units, now)
-        store.run(lambda tx: tx.put('control', NEXT_PAGE_ALLOWANCE, {'day': '1970-01-01', 'units': 2}))
+    def another_recording_is_faster(store, pending, units, now):
+        assert allowed(store, pending, units, now)
+        spent(pages, 2)
         return True
 
     monkeypatch.setattr(record_partial, 'next_page_allowed', another_recording_is_faster)
@@ -289,7 +463,7 @@ async def test_a_limited_run_reads_no_plan_and_keeps_its_poll(pages, audio, monk
     monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', '2')
     await drain(audio, 2)
     settle(pages, 0, 'partial')
-    pages[0].run(lambda tx: tx.put('control', NEXT_PAGE_ALLOWANCE, {'day': '1970-01-01', 'units': 2}))
+    spent(pages, 2)
     monkeypatch.setattr(audio.artifacts, 'load_record_plan', lambda *args: pytest.fail('plan loaded'))
     monkeypatch.setattr(live.time, 'time', lambda: NOW + 60)
     monkeypatch.setattr(pages[0], 'due_records', lambda *args, **kwargs: [(pending(pages)['segment_id'], 1.0)])
@@ -305,4 +479,109 @@ def test_allowance_setting(monkeypatch, raw, units):
     monkeypatch.delenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', raising=False)
     if raw is not None:
         monkeypatch.setenv('RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS', raw)
-    assert config.next_page_daily_units() == units
+    assert config.next_page_daily_units(NOW) == units
+
+
+# Who gets the allowance of a day.
+
+
+def turn(source, recording, now, *, since=0.0, account=None, units=128, take=True):  # noqa: F811
+    job = {'segment_id': recording, 'owner_id': account or recording}
+    run = {'waiting_since': since}
+    return source[0].run(lambda tx: next_page_turn(tx, job, run, units, now, take=take))
+
+
+def listed(source):  # noqa: F811
+    return set((allowance(source) or {}).get('waiting', {}))
+
+
+def test_one_account_gets_a_fifth_of_a_day(source):  # noqa: F811
+    """2,560 units a day are 20 pages. The four of one account may be of any of its recordings."""
+    assert [turn(source, f'r{n}', NOW, account='one') for n in range(6)] == [True] * 4 + [False] * 2
+    assert turn(source, 'other', NOW)
+    assert allowance(source)['units'] == 5 * 128 and sorted(allowance(source)['accounts'].values()) == [128, 512]
+    assert turn(source, 'r5', NOW + DAY, account='one')
+
+
+def test_the_longest_waits_go_first(source):  # noqa: F811
+    """30 recordings ask in the order of their arrival here, newest first, for the 20 pages of a day."""
+    asking = [(f'r{n}', 1000.0 * (30 - n)) for n in range(30)]
+    for name, since in asking:
+        assert not turn(source, name, OPENING + 60, since=since)  # The first hour only lists them.
+    assert listed(source) == {f'r{n}' for n in range(10, 30)} and allowance(source)['units'] == 0
+    after = OPENING + HOUR
+    assert [name for name, since in asking if turn(source, name, after, since=since)] == [
+        f'r{n}' for n in range(10, 30)
+    ]
+    assert allowance(source)['units'] == 2560 and listed(source) == set()
+
+
+def test_the_list_holds_no_more_than_the_share_of_an_account(source):  # noqa: F811
+    for n in range(8):
+        turn(source, f'mine{n}', OPENING, since=n, account='one')
+    for n in range(8):
+        turn(source, f'other{n}', OPENING, since=100 + n)
+    assert listed(source) == {*(f'mine{n}' for n in range(4)), *(f'other{n}' for n in range(8))}
+
+
+def test_a_listed_recording_is_not_overtaken_until_the_turns_end(source):  # noqa: F811
+    for n in range(20):
+        turn(source, f'r{n}', OPENING, since=n)
+    assert not turn(source, 'late', OPENING + HOUR, since=50)
+    assert not turn(source, 'late', OPENING + 7 * HOUR - 1, since=50)
+    assert turn(source, 'late', OPENING + 7 * HOUR, since=50)  # None of them came, so nobody waits for them any more.
+
+
+def test_room_behind_the_listed_ones_is_used_at_once(source):  # noqa: F811
+    turn(source, 'listed', OPENING, since=1)
+    assert turn(source, 'late', OPENING + HOUR, since=50)
+    assert listed(source) == {'listed'}
+
+
+def test_a_look_takes_nothing_and_the_list_is_written_once(source):  # noqa: F811
+    assert not turn(source, 'r', OPENING, take=False)
+    writes = len([tx for tx in source[1].transactions if tx.sets])
+    assert not turn(source, 'r', OPENING + 60, take=False)
+    assert len([tx for tx in source[1].transactions if tx.sets]) == writes
+    assert turn(source, 'r', OPENING + HOUR, take=False)
+    assert allowance(source)['units'] == 0 and listed(source) == {'r'}
+
+
+def test_the_list_is_bounded(source, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(config, 'NEXT_PAGE_MAX_LISTED', 3)
+    for n in range(5):
+        turn(source, f'r{n}', OPENING, since=10 - n, units=1)
+    assert listed(source) == {'r2', 'r3', 'r4'}
+
+
+def test_the_control_document_names_no_account(source):  # noqa: F811
+    turn(source, 'r', OPENING, account='synthetic-account')
+    turn(source, 'r', NOW, account='synthetic-account')
+    assert 'synthetic-account' not in str(allowance(source))
+
+
+@pytest.mark.parametrize(
+    'at,open_',
+    [
+        ((1, 1, 0), False),  # The allowance's day before began in December.
+        ((1, 3, 23), False),
+        ((1, 4, 1, 59), False),
+        ((1, 4, 2), True),
+        ((1, 31, 23, 59), True),
+        ((2, 1, 1), False),
+        ((3, 4, 2), True),
+    ],
+)
+def test_nothing_is_admitted_in_the_first_three_days_of_a_month(source, at, open_):  # noqa: F811
+    """A late page is free only 72 hours after the month began, see ``late_part``."""
+    now = datetime(2027, *at, tzinfo=timezone.utc).timestamp()
+    assert config.next_page_daily_units(now) == (2560 if open_ else 0)
+    assert open_ or (not turn(source, 'r', now) and not allowance(source))
+
+
+def test_the_allowance_opens_again_after_the_72_hours_of_a_new_month():
+    from database.batch_pipeline_legacy_period import LATE_SECONDS
+
+    began = datetime(2027, 2, 1, tzinfo=timezone.utc).timestamp()
+    opens = next(began + h * HOUR for h in range(24 * 7) if config.next_page_daily_units(began + h * HOUR))
+    assert opens - began > LATE_SECONDS + config.INVENTORY_POLL_SECONDS  # The mark is renewed once an hour.

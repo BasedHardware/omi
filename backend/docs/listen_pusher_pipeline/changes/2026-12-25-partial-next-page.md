@@ -2,15 +2,28 @@
 
 - A partial recording is admitted page by page, and the next page waited until every unit of the current one had a result. A
   unit that is held can stay so for good, and the stored audio behind that page was then never transcribed.
-- A page whose ledger settled as `partial` now lets the run continue. The run lists the page in `partial_run.open_pages`. A page
-  that is still `processing` holds the next one back as before, so at most one page per recording is being transcribed.
-- The run completes only when its last page and every open page are `completed`. Until then `applied_generation` does not move,
-  and an open page is not in `coverage`.
-- A new upload starts a new plan. It leaves out the units that already finished on an open page or on the page the run waited
-  for (`processed_segment_ids` of the page's ledger). Before, that page was transcribed and charged again as a whole. Units
-  without a result are planned again. If the old plan is gone, everything is planned again as before.
-- While the run waits, the receipts of all its open pages are renewed.
-- `RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS` (default 2,560) limits the units admitted this way per UTC day, for all recordings
-  together. The counter is the `control` document `record_partial_next_page`, claimed in the transaction that moves the run.
-  The first page of a day always fits. Pages that settle in order use none of it. `0` keeps pages strictly serial.
+- A page whose ledger settled as `partial` now lets the run continue. The run keeps the content id of the page in
+  `partial_run.open_pages`. A page that is still `processing` holds the next one back as before.
+- The run completes only when its last page and every open page are `completed`. Until then `applied_generation` does not move.
+- **A unit belongs to one page for good.** An admitted page is in `coverage` as soon as the run goes past it, open or not. A new
+  upload makes a new plan, takes the open pages over and plans only audio that no admitted page has. Before, a new upload
+  planned the page the run waited for again as a whole: finished units and units still being transcribed were transcribed
+  and charged twice, and every upload added another copy of each held unit.
+  - No page can be admitted once an upload has restarted the run, so a result that arrives while the new plan is made
+    changes nothing.
+  - A held unit no longer gets a second attempt just because new sound arrived. It waits for its own release.
+  - The page the run stands on is planned again as before only if its old plan or its receipt is gone.
+- While the run waits, the receipts of all its open pages are renewed. A poll reads them in one transaction.
+- `RECORD_PARTIAL_NEXT_PAGE_DAILY_UNITS` (default 2,560) limits the units admitted this way per day, for all recordings together.
+  - One account gets at most a fifth of it, and always one page. The day begins at 02:00 UTC.
+  - In its first hour nothing is admitted. The recordings whose audio waits longest are listed, as many as fit
+    (`partial_run.waiting_since`, which a new upload does not reset). Then a page goes ahead when it fits behind all listed
+    ones that wait longer. Seven hours after the start the list ends, so a recording that never came holds nobody back.
+  - It is always 0 from the first of a month until the 4th, 02:00 UTC. The 72 hours after which a late page is free start
+    again with a month (`LATE_SECONDS`).
+  - The state is the `control` document `record_partial_next_page`: `{day, units, accounts, waiting}`, claimed in the
+    transaction that moves the run. Accounts appear as the hash the jobs carry.
+  - Pages that settle in order and the first page of a new plan use none of it. `0` keeps pages strictly serial.
+- **The way back is the limit 0, not a revert.** The code before this change does not know `open_pages`. It would end such a run
+  with units still open and stop renewing the receipts of their pages.
 - `omi_record_audio_partial_reruns_total` has two new outcomes: `next_page` and `daily_limit`.
