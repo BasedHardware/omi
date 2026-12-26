@@ -931,6 +931,9 @@ class TestActionItemsLockEnforcement:
 class TestMcpSseLockRedaction:
     """M5: MCP SSE get_conversations must redact locked conversation structured data."""
 
+    @patch('utils.conversations.media_disclosure.get_firestore_client', new=MagicMock())
+    @patch('utils.conversations.media_disclosure.has_markers', new=lambda *a, **kw: False)
+    @patch('utils.conversations.media_disclosure.deleted_ids', new=lambda *a, **kw: set())
     def test_mcp_sse_redacts_locked(self):
         """MCP SSE conversation cards must expose no action items or events for locked rows."""
         from routers import mcp_sse
@@ -1129,6 +1132,9 @@ class TestUsersLockEnforcement:
 class TestMcpRestLockRedaction:
     """MCP REST get_conversations must redact locked conversation content."""
 
+    @patch('utils.conversations.media_disclosure.get_firestore_client', new=MagicMock())
+    @patch('utils.conversations.media_disclosure.has_markers', new=lambda *a, **kw: False)
+    @patch('utils.conversations.media_disclosure.deleted_ids', new=lambda *a, **kw: set())
     def test_mcp_rest_redacts_locked(self):
         """GET /v1/mcp/conversations calls real router and redacts locked fields."""
         import database.mcp_conversation_pages as mcp_conversation_pages
@@ -1142,9 +1148,8 @@ class TestMcpRestLockRedaction:
 
         assert conversations[0]['structured']['action_items'] == []
         assert conversations[0]['structured']['events'] == []
-        assert conversations[0]['transcript_segments'] == []
         assert len(conversations[1]['structured']['action_items']) == 1
-        assert len(conversations[1]['transcript_segments']) == 1
+        assert 'transcript_segments' not in conversations[1]  # A card list carries no lines.
         locked_response = result[0].model_dump()
         unlocked_response = result[1].model_dump()
         assert locked_response['structured']['title'] == 'Test Conversation'

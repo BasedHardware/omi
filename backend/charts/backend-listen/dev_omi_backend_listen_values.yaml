@@ -373,10 +373,6 @@ env:
     value: "1031333818730-compute@developer.gserviceaccount.com"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
-  - name: DESKTOP_UPDATE_POINTERS_MODE
-    value: "primary"
-  - name: DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE
-    value: "0.01"
   - name: USE_VERTEX_AI
     value: "true"
   - name: TTS_PROVIDER

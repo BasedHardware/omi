@@ -12,6 +12,8 @@ from utils.mcp_server.errors import stable_error_code, tool_error_from_http
 from utils.mcp_server.handlers import conversations as handler
 from utils.other.list_budget import ListReadBudget
 
+pytestmark = pytest.mark.usefixtures('nothing_deleted')
+
 UID = 'wq6-user'
 NOW = datetime(2026, 10, 20, tzinfo=timezone.utc)
 RULE_DISCARD = {'verdict': 'discard', 'decided_by': 'rule', 'reason': 'filler_only'}
