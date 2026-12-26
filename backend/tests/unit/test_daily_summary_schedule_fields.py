@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import database.notifications as notifications_module
+from tests.support.direct_account_writes import direct_account_writes  # noqa: F401
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 
 
@@ -122,6 +123,7 @@ def test_daily_summary_depth_rejects_invalid_write_without_transaction():
     assert not store.transactions
 
 
+@pytest.mark.usefixtures('direct_account_writes')
 @pytest.mark.parametrize('time_zone', [None, 'Asia/Kolkata'])
 def test_token_registration_delegates_defaults_instead_of_reusing_its_migration_snapshot(monkeypatch, time_zone):
     # Token migration is not a transaction fake; only its delegation is under test.
@@ -140,6 +142,7 @@ def test_token_registration_delegates_defaults_instead_of_reusing_its_migration_
     user.set.assert_not_called()
 
 
+@pytest.mark.usefixtures('direct_account_writes')
 @pytest.mark.parametrize('time_zone', ['America/Coyhaique', 'Invalid/Timezone', '', '   '])
 def test_save_token_unschedulable_timezone_omits_schedule_time_zone(monkeypatch, time_zone):
     store = MagicMock()

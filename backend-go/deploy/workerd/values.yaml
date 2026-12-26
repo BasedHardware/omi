@@ -63,6 +63,8 @@ intake:
   # "" or "off" renews nothing. To switch it on, give a JSON object: {"list":"projects/P/secrets/S","key":"projects/P/secrets/S","least_entries":N,"daily_files":N}.
   # workerd reads both secrets itself. daily_files is at most 10000. Read "Renew staged audio that waits" in backend/docs/runbooks/batch-runtime-ramp.md first.
   audioRenewal: ""
+  # GO_BATCH_REPEAT_CHECK_ENABLED: check metered iPhone files against live recordings before counting their speech. "" or "on" is on; "off" counts new files at settlement.
+  repeatCheck: ""
   # GO_BATCH_CHUNK_RECOVERY (SCA-10393): one-time resend of pieces that older workers failed after one try. "count" only logs totals. A number is the most pieces
   # that may ever be sent, over all restarts; raise it for the next batch. Delete it with the code after the rescue.
   chunkRecovery: "off"

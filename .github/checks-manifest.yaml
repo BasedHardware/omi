@@ -70,6 +70,11 @@ checks:
     triggers: [".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml", "backend/charts/batch-pipeline-worker/**"]
     lanes: ["local", "ci"]
     reason: "SCA-2149: image.digest-only Helm overrides would activate 28 levers over the approved live empty map; execute the guarded image-only primitive against private-runtime and drift fixtures"
+  - id: record-seal-plan-tests
+    command: ["python3", ".github/scripts/test_record_seal_plan.py"]
+    triggers: [".github/scripts/record_seal_plan.py", ".github/scripts/test_record_seal_plan.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/scripts/admit_producer_proof.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-11128: enforce dry-run-only admission and reviewed worker template bindings"
   - id: worker-env-only-tests
     command: ["python3", ".github/scripts/test_worker_env_only.py"]
     triggers: [".github/scripts/worker_env_only.py", ".github/scripts/worker_env_fixture_inverse.py", ".github/scripts/test_worker_env_only.py", ".github/scripts/worker_image_only.py", ".github/scripts/test_worker_image_only.py", ".github/workflows/gcp_diarizer.yml", ".github/checks-manifest.yaml"]
