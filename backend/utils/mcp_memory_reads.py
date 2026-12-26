@@ -2,6 +2,7 @@
 
 from typing import Any, Optional
 
+from database.conversation_sources import visible_records
 from database.mcp_memory_queries import read_mcp_memory_candidates, MCP_FILTER_SCAN_LIMIT
 from utils.memory.canonical_memory_adapter import read_canonical_scan_page
 from utils.mcp_memories import filter_and_sort_memories, memory_timestamp
@@ -19,7 +20,7 @@ def collect_filtered_mcp_memories(
 ) -> tuple[list[dict], int]:
     max_candidates = max(1, min(max_candidates, MCP_FILTER_SCAN_LIMIT))
     db_client = service.db_client
-    rows = []
+    candidates = []
     scanned_count = 0
     for origin in ('memory_items', 'memories'):
         try:
@@ -50,7 +51,7 @@ def collect_filtered_mcp_memories(
                 slots, _ = read_canonical_scan_page(
                     uid, limit=len(chunk), db_client=db_client, candidate_snapshots=chunk, budget=budget
                 )
-                rows.extend(memory.model_dump(mode='json') for memory, _cursor in slots if memory is not None)
+                candidates.extend(memory for memory, _cursor in slots if memory is not None)
         else:
             # Keep identity/state suppression authoritative even when a canonical
             # twin does not satisfy this request's candidate predicates.
@@ -75,7 +76,7 @@ def collect_filtered_mcp_memories(
                         uid, [raw], [(raw.get('updated_at'), snapshot.id)], device_scope_request=None
                     )
                     if slots and slots[0][0] is not None:
-                        rows.append(slots[0][0].memory.model_dump(mode='json'))
+                        candidates.append(slots[0][0].memory)
     if budget is not None and budget.truncated:
         raise ToolExecutionError(
             'memory_filter_window_exceeded: request read budget exhausted during policy checks; narrow the filter.',
@@ -84,10 +85,17 @@ def collect_filtered_mcp_memories(
         )
     # The compatibility scoring order is the universal newest-updated view,
     # including created-only historical rows, not canonical-store-first order.
+    # Keep the model beside its public fields until after filtering. Only matching
+    # rows should consume the caller's marker budget, and JSON drops indirect links.
+    rows = [dict(memory.model_dump(mode='json'), candidate=memory) for memory in candidates]
     rows.sort(
         key=lambda row: (
             -(memory_timestamp(row.get('updated_at')) or memory_timestamp(row.get('created_at')) or float('-inf')),
             str(row.get('id') or ''),
         )
     )
-    return filter_and_sort_memories(rows, **filters), scanned_count
+    matches = filter_and_sort_memories(rows, **filters)
+    visible = visible_records(uid, matches, client=db_client, budget=budget)
+    for row in visible:
+        del row['candidate']
+    return visible, scanned_count

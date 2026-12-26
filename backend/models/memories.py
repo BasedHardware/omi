@@ -4,6 +4,7 @@ import re
 from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, cast
 
 from pydantic import AwareDatetime, BaseModel, Field, computed_field, field_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from config.memory_confidence import (
     CONFIDENCE_BANDS,
@@ -368,6 +369,8 @@ def structurally_conflicts(left: Any, right: Any) -> bool:
 
 class Evidence(BaseModel):
     evidence_id: str
+    # Indirect sources (e.g. a summary) still need a marker check. Keep the wire shape unchanged.
+    conversation_id: SkipJsonSchema[Optional[str]] = Field(default=None, exclude=True, repr=False)
     source_id: Optional[str] = None
     source_type: str = "unknown"
     artifact_ref: Dict[str, Any] = Field(default_factory=dict[str, Any])

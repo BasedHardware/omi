@@ -685,7 +685,7 @@ class HistoricalMemoryRecord:
     # False when the row is an index stub (id + sort timestamps only). Merge
     # and suppression use stubs; the mixed list hydrates only the emitted page.
     hydrated: bool = True
-    # The API model normalizes memory_id and ignores evidence.conversation_id.
+    # The API model normalizes memory_id and excludes evidence.conversation_id from serialization.
     historical_sources: frozenset[str] = frozenset()
 
 
@@ -3280,10 +3280,7 @@ class MemoryService:
         self, uid: str, *, filters: Dict[str, Any], budget: Optional[ListReadBudget] = None, max_candidates: int = 5000
     ) -> Tuple[List[Dict[str, Any]], int]:
         """Complete bounded MCP candidate read under the universal row policies."""
-        rows, count = collect_filtered_mcp_memories(
-            self, uid, filters=filters, budget=budget, max_candidates=max_candidates
-        )
-        return visible_records(uid, rows, client=self.db_client, budget=budget), count
+        return collect_filtered_mcp_memories(self, uid, filters=filters, budget=budget, max_candidates=max_candidates)
 
     @resilient_memory_read
     def read_page(
@@ -3582,9 +3579,9 @@ class MemoryService:
                 and not memory_matches_device(item, device_scope_request.client_device_id or "")
             ):
                 raise HTTPException(status_code=404, detail="Memory not found")
-            memory = memory_item_to_memorydb(item)
-            if not visible_records(uid, [memory], client=self.db_client, budget=budget):
+            if not visible_records(uid, [item], client=self.db_client, budget=budget):
                 raise HTTPException(status_code=404, detail="Memory not found")
+            memory = memory_item_to_memorydb(item)
             if memory.is_locked:
                 raise HTTPException(status_code=402, detail="A paid plan is required to access this memory.")
             return memory
