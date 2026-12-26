@@ -27,6 +27,7 @@ const (
 	sessionStatusPath    = "/internal/batch/session-status/"
 	sessionPaidRelease   = "/internal/batch/session-paid-release"
 	sessionUsagePath     = "/internal/batch/session-usage"
+	sessionWaitingPath   = "/internal/batch/session-waiting"
 	sessionUploadLimit   = 160 << 20
 )
 
@@ -121,6 +122,7 @@ func (s sessionHTTP) mount(mux interface{ Handle(string, http.Handler) }) {
 	mux.Handle("POST "+sessionPiecesPath, s.auth(s.pieces))
 	mux.Handle("POST "+sessionEvidencePath, s.auth(s.evidence))
 	mux.Handle("GET "+sessionUsagePath, s.auth(s.usage))
+	mux.Handle("GET "+sessionWaitingPath, s.auth(s.waiting))
 	mux.Handle("POST "+sessionRepeatsPath, s.auth(s.repeats))
 	// An ordinary session-ready response does not prove Record admission is enabled.
 	mux.Handle("GET /internal/batch/session-native-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {

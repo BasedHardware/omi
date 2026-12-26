@@ -154,6 +154,52 @@ func TestSessionAdmissionObeysTheSignedAllowance(t *testing.T) {
 	}
 }
 
+func TestWaitingIsReportedToItsOwnerOnly(t *testing.T) {
+	store, _, pool, q := openSessionHTTPTestStores(t)
+	now := time.Now().UTC()
+	edge := sessionHTTP{queue: q, store: store, secret: grantSecret, clock: clock.Fixed{T: now}}
+	mux := http.NewServeMux()
+	edge.mount(mux)
+	for _, statement := range []string{
+		`INSERT INTO queue_tenants(uid) VALUES ('owner'),('neighbour')`,
+		`INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s) VALUES ('owner','s','c',0,90)`,
+		`INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,received_at,kind)
+ VALUES ('owner','a','s',0,90,'pending','2026-12-05','external_upload')`,
+	} {
+		if _, err := pool.Exec(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proof := func(uid, path string, expires time.Duration) string {
+		subject := base64.RawURLEncoding.EncodeToString([]byte(uid)) + ":" + strconv.FormatInt(now.Add(expires).Unix(), 10)
+		return signOwner(http.MethodGet, path, subject)
+	}
+	ask := func(signed string) *httptest.ResponseRecorder {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, sessionWaitingPath, nil)
+		request.Header.Set("X-Omi-Session-Owner", signed)
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, request)
+		return response
+	}
+	for uid, want := range map[string]string{"owner": `{"2026-12":90}`, "neighbour": `{}`} {
+		var reply struct {
+			Version int             `json:"version"`
+			Waiting json.RawMessage `json:"waiting"`
+		}
+		response := ask(proof(uid, sessionWaitingPath, 30*time.Second))
+		if err := json.Unmarshal(response.Body.Bytes(), &reply); err != nil || response.Code != http.StatusOK || reply.Version != 1 || string(reply.Waiting) != want {
+			t.Fatalf("%s: %d %s: %v", uid, response.Code, response.Body, err)
+		}
+	}
+	for name, signed := range map[string]string{
+		"none": "", "for another route": proof("owner", sessionUsagePath, 30*time.Second), "expired": proof("owner", sessionWaitingPath, -time.Second),
+	} {
+		if response := ask(signed); response.Code == http.StatusOK {
+			t.Fatalf("proof %s was accepted: %s", name, response.Body)
+		}
+	}
+}
+
 func TestRepeatChecksDefaultOn(t *testing.T) {
 	env := fixtureEnv()
 	var cfg sessionConfig

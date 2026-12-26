@@ -68,6 +68,19 @@ func (s sessionHTTP) usage(w http.ResponseWriter, r *http.Request, uid string) {
 	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "periods": periods, "fresh": fresh, "metered": metered})
 }
 
+// waiting reports what usage does not have yet, so Python can keep room for it before it
+// gives the owner's minutes to something else. Apart from usage, which every publish reads.
+func (s sessionHTTP) waiting(w http.ResponseWriter, r *http.Request, uid string) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	waiting, err := s.store.OwnerWaiting(ctx, uid, s.clock.Now())
+	if err != nil {
+		batchComputeError(w, http.StatusServiceUnavailable)
+		return
+	}
+	writeBatchCompute(w, http.StatusOK, map[string]any{"version": 1, "waiting": waiting})
+}
+
 // paidRelease returns the proved owner's held audio to work once Python has saved
 // what covers it. The signed allowance decision says how much; without one workerd
 // reads the plan itself. The key makes a retry return the first call's state
