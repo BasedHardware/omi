@@ -20,6 +20,8 @@ WITH cost_window AS (
     FORMAT_DATE('%F', snapshot_date) AS snapshot_date, run_id
   FROM \`based-hardware.omi_finops.plan_revenue_daily\`, cost_window
   WHERE date = last_day
+    AND (date < DATE '2026-12-01' OR (trial_credit_usd_day IS NOT NULL
+      AND trial_credit_organic_delta_usd_day IS NOT NULL AND prepaid_revenue_usd_day IS NOT NULL))
 ), reconciliation AS (
   SELECT FORMAT_DATE('%F', date) AS day, pool, delta_pct, run_id, inputs_settled
   FROM \`based-hardware.omi_finops.unit_cost_reconciliation\`, cost_window
@@ -224,10 +226,12 @@ export function buildPlanEconomics(snapshot: EconomicsSnapshot, today: string) {
     revenueAsOf <= today &&
     new Set(snapshot.revenue.map((r) => r.plan)).size ===
       snapshot.revenue.length &&
+    new Set(snapshot.revenue.map((r) => r.run_id)).size === 1 &&
     snapshot.revenue.every(
       (r) =>
         r.day === windowEnd &&
-        r.run_id === runs.get(r.day) &&
+        !!r.run_id &&
+        (r.run_id === runs.get(r.day) || r.snapshot_date === r.day) &&
         Number.isFinite(r.mrr_usd) &&
         r.mrr_usd >= 0 &&
         Number.isInteger(r.paying_subs) &&

@@ -144,6 +144,9 @@ func seedActionRows(t *testing.T, fs docstoretest.Bench, now time.Time) {
 		"b":    {"created_at": now, "updated_at": now, "description": 123, "conversation_id": 777},
 		"c":    {"created_at": now, "updated_at": now, "description": "last", "due_at": now},
 		"done": {"created_at": now, "description": "complete", "completed": true, "status": "completed", "deleted": false},
+		// Hidden tasks: neither listed nor in the sync feed, not even as removed.
+		"d-flag":   {"created_at": now, "updated_at": now, "deleted": true, "description": "x", "pre_pairing_quarantined": true},
+		"d-reason": {"created_at": now, "description": "x", "completed": false, "due_at": now, "home_hidden_reason": "pre_account_untrusted_capture"},
 	} {
 		seedRow(t, fs, "action_items", id, doc)
 	}

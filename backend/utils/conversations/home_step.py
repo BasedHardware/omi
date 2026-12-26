@@ -52,6 +52,11 @@ WRITING_NOTES = 'writing_notes'
 FAILED = 'failed'
 NOISE = 'noise'
 
+# Written by database/conversations_v3_processing.py begin_processing when a notes pass begins.
+PROCESS_STARTED_FIELD = 'v3_process_started_at'
+# What a field mask must read, besides the capture end, to time a processing row (processing_anchor).
+WAIT_FIELDS = ('arrival_at', PROCESS_STARTED_FIELD)
+
 # Matches the stamped HOME_TRANSCRIPTION_DEADLINE_SECONDS default and the batch SLA.
 LEGACY_TRANSCRIPTION_SECONDS = 2 * 60 * 60
 
@@ -97,10 +102,9 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processin
                 PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.INVALID_CONFIG).inc()
             seconds = DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS
         # processing_admitted_at is a renewable lease, not an entry clock.
-        # There is no stored processing_started. Capture end is the best stable
-        # fallback; created_at covers legacy rows. Never use updated_at or the
+        # processing_anchor picks the stable clock. Never use updated_at or the
         # recording start (started_at) to measure a processing wait.
-        anchor = capture_anchor(row)
+        anchor = processing_anchor(row)
         if anchor is None:
             if count_processing_age:
                 PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.MISSING_TIMESTAMP).inc()
@@ -181,17 +185,28 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processin
     return READY
 
 
-def capture_anchor(row: Mapping[str, Any]) -> datetime | None:
-    """Capture end, else creation: the stable clock for Home ages (there is no stored failure time)."""
-    return next((row[key] for key in ('finished_at', 'created_at') if isinstance(row.get(key), datetime)), None)
+def processing_anchor(row: Mapping[str, Any]) -> datetime | None:
+    """Capture end, else creation, but never before the audio arrived or the running pass began.
+
+    Go Batch stores a processing row before it transcribes, so a recording a phone
+    kept offline for days starts its wait at ``arrival_at``. Writers keep the first
+    arrival, so a later pass on the same row counts from ``PROCESS_STARTED_FIELD``.
+    """
+    captured = next((row[key] for key in ('finished_at', 'created_at') if isinstance(row.get(key), datetime)), None)
+    if captured is None:
+        return None
+    later = (row.get(key) for key in WAIT_FIELDS)
+    return max([captured, *(at for at in later if isinstance(at, datetime))], key=_utc)
+
+
+def _utc(moment: datetime) -> datetime:
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment
 
 
 def _older_than(moment: Any, seconds: float) -> bool:
     if not isinstance(moment, datetime):
         return False
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - moment).total_seconds() >= seconds
+    return (datetime.now(timezone.utc) - _utc(moment)).total_seconds() >= seconds
 
 
 def project(row: dict[str, Any], *, show_held: bool = False) -> dict[str, Any]:

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/api/actionitems/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/api/goals"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -195,20 +196,23 @@ func detail(tx docstore.TenantReadTx, ref []string, id string, g goals.Document)
 	return goals.Document{"goal": g, "active_threads": threadList, "tasks": tasks, "progress_events": progress}, nil
 }
 
+// hiddenTask is what no route lists or counts: a removed task or one with a mark of its own.
+func hiddenTask(f map[string]any) bool { return truth(f["deleted"]) || rules.Fields(f).Hidden() }
+
 func linkedTasks(tx docstore.TenantReadTx, id string) ([]goals.Document, error) {
 	keys := []string{"task_id", "reminder_origin", "creation_receipt", "description", "status", "completed", "goal_id", "workstream_id",
 		"owner", "due", "due_at", "due_confidence", "source", "provenance", "priority", "sort_order", "indent_level", "recurrence_rule",
 		"recurrence_parent_id", "created_at", "updated_at", "completed_at", "superseded_by", "conversation_id", "is_locked",
 		"exported", "export_date", "export_platform", "apple_reminder_id"}
 	rows, err := scanAll(tx.ScanChildren, nil, docstore.GroupScan{Collection: "action_items", Filters: []docstore.Filter{equal("goal_id", id)},
-		Fields: append(append([]string{}, keys...), "deleted")})
+		Fields: append(append(rules.HiddenReadFields(), "deleted"), keys...)})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]goals.Document, 0, len(rows))
 	for _, row := range rows {
 		f := row.Fields
-		if truth(f["deleted"]) {
+		if hiddenTask(f) {
 			continue
 		}
 		if _, ok := f["description"].(string); !ok {
