@@ -208,7 +208,7 @@ void main() {
     });
   });
 
-  test('unreadable target never announces success but deadline retains proven source absence', () {
+  test('unreadable target never announces success after missing source reads', () {
     fakeAsync((clock) {
       final refreshes = <MergeRefreshReason>[];
       final watch = ConversationMergeWatch(
@@ -368,50 +368,6 @@ void main() {
       expect(SharedPreferencesUtil().getString('pendingConversationMerges:merge-owner'), contains('[]'));
     });
 
-    test('old backend source 404s remove stale cache even when its list is empty', () async {
-      SharedPreferencesUtil().cachedConversations = [row('a'), row('b')];
-      final provider = ConversationProvider(
-        isSignedIn: () => true,
-        mergeConversationFetcher: (_) async => missing,
-        conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
-      )
-        ..mergeProbeInterval = const Duration(milliseconds: 5)
-        ..conversations = [row('a'), row('b')];
-      addTearDown(provider.dispose);
-      final settled = Completer<void>();
-      provider.addListener(() {
-        if (!settled.isCompleted && provider.conversations.isEmpty) settled.complete();
-      });
-      provider.watchMerge(['a', 'b']);
-      await settled.future.timeout(const Duration(seconds: 5));
-      expect(await SharedPreferencesUtil().loadCachedConversations(), isEmpty);
-      final reopened = ConversationProvider(
-          isSignedIn: () => true, conversationListFetcher: () async => (items: <ServerConversation>[], ok: false));
-      addTearDown(reopened.dispose);
-      await reopened.fetchConversations();
-      expect(reopened.conversations, isEmpty);
-    });
-
-    test('old backend cleanup preserves unrelated cached rows pending deletion for undo', () async {
-      SharedPreferencesUtil().cachedConversations = [row('a'), row('b'), row('unrelated-undo')];
-      final provider = ConversationProvider(
-        isSignedIn: () => true,
-        mergeConversationFetcher: (_) async => missing,
-        conversationListFetcher: () async => (items: <ServerConversation>[], ok: true),
-      )
-        ..mergeProbeInterval = const Duration(milliseconds: 5)
-        ..conversations = [row('a'), row('b')]
-        ..memoriesToDelete = {'unrelated-undo': row('unrelated-undo')};
-      addTearDown(provider.dispose);
-      final settled = Completer<void>();
-      provider.addListener(() {
-        if (!settled.isCompleted && provider.conversations.isEmpty) settled.complete();
-      });
-      provider.watchMerge(['a', 'b']);
-      await settled.future.timeout(const Duration(seconds: 5));
-      expect((await SharedPreferencesUtil().loadCachedConversations()).map((c) => c.id), ['unrelated-undo']);
-    });
-
     String journal() => SharedPreferencesUtil().getString('pendingConversationMerges:merge-owner');
 
     Future<void> until(bool Function() done) async {
@@ -420,6 +376,77 @@ void main() {
       }
       expect(done(), isTrue);
     }
+
+    for (final target in [null, 'target']) {
+      test('missing sources stay hidden but recoverable through offline reopen, target=$target', () async {
+        final prefs = SharedPreferencesUtil()..cachedConversations = [row('a'), row('b'), row('other')];
+        var refreshes = 0;
+        var released = false;
+        ConversationProvider make() => ConversationProvider(
+              isSignedIn: () => true,
+              mergeConversationFetcher: (id) async => released && id != 'target' ? ApiSuccess(row(id)) : missing,
+              conversationListFetcher: () async {
+                refreshes++;
+                return (items: <ServerConversation>[], ok: refreshes == 1);
+              },
+            )
+              ..mergeProbeInterval = const Duration(milliseconds: 5)
+              ..mergeProbeLimit = const Duration(milliseconds: 80);
+        final provider = make()
+          ..conversations = [row('a'), row('b')]
+          ..searchedConversations = [row('a')]
+          ..processingConversations = [row('b')];
+        provider.watchMerge(['a', 'b'], targetId: target);
+        await until(() => refreshes > 0 && !provider.isLoadingConversations);
+        provider.upsertConversation(row('a'));
+        expect(provider.conversations.map((c) => c.id), isNot(contains('a')));
+        expect(provider.searchedConversations.map((c) => c.id), isNot(contains('a')));
+        expect(provider.processingConversations, isEmpty);
+        expect((await prefs.loadCachedConversations()).map((c) => c.id), unorderedEquals(['a', 'b', 'other']));
+        expect(journal(), contains('"a"'));
+        provider.dispose();
+
+        final reopened = make();
+        addTearDown(reopened.dispose);
+        await reopened.showCachedConversations();
+        expect(reopened.conversations.map((c) => c.id), ['other']);
+        reopened.conversations.clear();
+        await reopened.fetchConversations();
+        expect(reopened.conversations.map((c) => c.id), ['other']);
+        await until(() => refreshes >= 3);
+        expect((await prefs.loadCachedConversations()).map((c) => c.id), unorderedEquals(['a', 'b', 'other']));
+        released = true;
+        await reopened.fetchConversations();
+        await until(() => !journal().contains('"a"'));
+        expect(reopened.conversations.map((c) => c.id), unorderedEquals(['a', 'b', 'other']));
+      });
+    }
+
+    test('an unrelated page cannot retire missing sources before confirmed completion', () async {
+      final prefs = SharedPreferencesUtil()..cachedConversations = [row('a'), row('b'), row('unrelated-undo')];
+      var refreshes = 0;
+      final provider = ConversationProvider(
+        isSignedIn: () => true,
+        mergeConversationFetcher: (_) async => missing,
+        conversationListFetcher: () async {
+          refreshes++;
+          return (items: [row('other'), row('a')], ok: true);
+        },
+      )
+        ..mergeProbeInterval = const Duration(milliseconds: 5)
+        ..conversations = [row('a'), row('b')]
+        ..memoriesToDelete = {'unrelated-undo': row('unrelated-undo')};
+      addTearDown(provider.dispose);
+      provider.watchMerge(['a', 'b']);
+      await until(() => refreshes > 0 && !provider.isLoadingConversations);
+      await provider.fetchConversations(restoreMergeWatches: false);
+      await until(() => prefs.cachedConversations.any((c) => c.id == 'other'));
+      expect(provider.conversations.map((c) => c.id), ['other']);
+      expect(prefs.cachedConversations.map((c) => c.id), unorderedEquals(['a', 'b', 'other', 'unrelated-undo']));
+      await provider.onMergeCompleted('target', ['a', 'b'], merged: row('target'));
+      expect(prefs.cachedConversations.map((c) => c.id), unorderedEquals(['target', 'other', 'unrelated-undo']));
+      expect(journal(), isNot(contains('"a"')));
+    });
 
     test('a merge the server rejected starts no watch and leaves no journal', () async {
       PlatformManager.initializeForLocalHarness();

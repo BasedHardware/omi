@@ -17,6 +17,28 @@ extension _ConversationVisibility on ConversationProvider {
     return true;
   }
 
+  bool _awaitingMergeResult(String id) =>
+      _pendingMerges.isNotEmpty && _pendingMerges.values.any((m) => m.missing && m.ids.contains(id));
+  bool _hiddenByMerge(String id) => _mergedAwayConversationIds.contains(id) || _awaitingMergeResult(id);
+
+  // Missing reads alone cannot confirm a merge. The next refresh can still resolve the
+  // target or restore the originals. Keep the journal entry and the cached rows until then.
+  Future<void> _holdMissingMergeSources(String key, List<String> ids, String? targetId) async {
+    _pendingMerges[key] = (ids: List.of(ids), target: targetId, missing: true);
+    _dropListRead();
+    _searchRequestGeneration++;
+    _isLoadingConversationSearch = false;
+    conversations.removeWhere((row) => ids.contains(row.id));
+    searchedConversations.removeWhere((row) => ids.contains(row.id));
+    processingConversations.removeWhere((row) => ids.contains(row.id));
+    if (hasActiveSearch) {
+      _groupSearchConvosByDateWithoutNotify();
+    } else {
+      _groupConversationsByDateWithoutNotify();
+    }
+    await _persistMergeWatches();
+  }
+
   /// A list refresh can fail after the detail reads confirmed rollback. Restore
   /// the originals even if a previous page had moved them to processing only.
   Future<void> _restoreReleasedMergeSources(String key, ConversationMergeWatch watch, bool Function() current) async {
@@ -26,16 +48,18 @@ extension _ConversationVisibility on ConversationProvider {
         if (!ownsWatch()) return;
         final cached = await _conversationCacheLoader();
         if (!ownsWatch()) return;
-        final restored = _filterPendingDeletes(watch.releasedSources.values.toList());
+        final restored = _filterPendingDeletes(watch.releasedSources.values.toList(), releasingSources: true);
         final cacheRows = {
           for (final row in cached)
             if (!_mergedAwayConversationIds.contains(row.id)) row.id: row,
-          for (final row in restored) row.id: row,
         };
+        for (final row in restored) {
+          cacheRows[row.id] = row.keepingTranscriptOf(cacheRows[row.id]);
+        }
         await SharedPreferencesUtil().cacheConversations(cacheRows.values.toList());
         if (!ownsWatch()) return;
-        _showReleasedMergeSources(watch.releasedSources);
         _pendingMerges.remove(key);
+        _showReleasedMergeSources(watch.releasedSources);
         await _persistMergeWatches();
       });
     } catch (_) {
@@ -68,6 +92,7 @@ extension _ConversationVisibility on ConversationProvider {
   }
 
   void _updateConversationProjections(ServerConversation conversation) {
+    if (_awaitingMergeResult(conversation.id)) return;
     conversation = _retainingHomeStep(conversation);
     if (conversation.isMergedDonor) _mergedAwayConversationIds.add(conversation.id);
     if (conversation.deleted || conversation.isMergedDonor) {

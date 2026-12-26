@@ -8,8 +8,8 @@ typedef MergeConversationFetcher = Future<ApiResult<ServerConversation>> Functio
 
 enum MergeRefreshReason { inconclusive, sourcesGone, sourcesReleased }
 
-/// Observes server completion; absence is proved only by 404, never by a
-/// network, decode, permission or subscription failure. The provider owns all
+/// Missing source reads can prompt a refresh, but only a completed target
+/// confirms a merge. The provider owns all
 /// list/cache mutations and supplies the account/backend generation fence.
 class ConversationMergeWatch {
   ConversationMergeWatch({
@@ -125,7 +125,6 @@ class ConversationMergeWatch {
       _recordProbe(MergeRefreshReason.sourcesGone, const {});
       if (targetId == null) {
         // Compatibility with an older server that does not return a target.
-        // All sources are authoritatively gone; reconcile the server list.
         cancel();
         await onRefresh(_reason);
         return;
