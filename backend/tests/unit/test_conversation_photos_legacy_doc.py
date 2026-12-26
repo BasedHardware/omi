@@ -21,6 +21,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import database.conversation_tombstones as conversation_tombstones
 import database.conversations as conversations_db
 import routers.conversations as conversations_router
 from utils.other import endpoints as auth
@@ -89,6 +90,9 @@ def _client(monkeypatch, photo_docs) -> TestClient:
     docs = {CONVERSATION_PATH: CONVERSATION}
     docs.update({f'{CONVERSATION_PATH}/photos/{doc["id"]}': doc for doc in photo_docs})
     monkeypatch.setattr(conversations_db, 'db', _Ref(docs))
+    # Neither route's deletion-marker check is under test: the conversation is live.
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: False)
+    monkeypatch.setattr(conversations_router, 'deleted_ids', lambda uid, ids: set())
     app = FastAPI()
     app.include_router(conversations_router.router)
     app.dependency_overrides[auth.get_current_user_uid] = lambda: UID
