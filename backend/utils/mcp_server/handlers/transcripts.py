@@ -84,6 +84,7 @@ def search_transcripts(
             route='mcp_transcript_search',
             seconds=search_views.TRANSCRIPT_SCAN_SECONDS,
             max_documents=search_views.TRANSCRIPT_SCAN_DOCUMENTS,
+            strict_documents=True,
         )
         try:
             page = read_transcript_search_page(
@@ -92,8 +93,9 @@ def search_transcripts(
                 cursor=cursor,
                 start_date=start_dt,
                 end_date=end_dt,
+                not_before=history_cutoff,
                 budget=budget,
-                **({'not_before': history_cutoff} if history_cutoff is not None else {}),
+                owner_view=True,
             )
         except InvalidTranscriptCursor as exc:
             raise ToolExecutionError(
@@ -120,6 +122,7 @@ def search_transcripts(
                 code=-32009,
                 http_status=503,
             )
+        # A hidden conversation still counts as examined: its cursor moves the scan on.
         entries = [(entry.conversation, entry.cursor) for entry in page.rows]
         exhausted, unreadable = page.exhausted, page.unreadable
 

@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
+from config.memory_secret_text import UNSURE_REASONS, secret_text_reason
 from models.memory_evidence import MemoryEvidence, SourceState
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, QUARANTINE_REASON
 
@@ -46,6 +47,10 @@ RESTRICTED_SENSITIVITY_LABELS = frozenset(
         "identity_authentication",
     }
 )
+# Never listed, not even for the owner.
+NEVER_LISTED_LABELS = frozenset({"credential", "identity_authentication"})
+# Labels a later step may add to a memory the owner typed; these never hide it from the owner.
+_OWN_TOPIC_LABELS = frozenset({"financial", "health"})
 
 
 class MemoryLayer(str, Enum):
@@ -144,11 +149,16 @@ class MemoryAccessPolicy:
     app_has_default_memory_grant: bool = False
     archive_capability: bool = False
     raw_provenance_capability: bool = False
+    # The signed-in owner reading their own list; no other reader may set it.
+    own_sensitive: bool = False
 
     @classmethod
-    def for_omi_chat(cls, archive_capability: bool = False) -> "MemoryAccessPolicy":
+    def for_omi_chat(cls, archive_capability: bool = False, own_sensitive: bool = False) -> "MemoryAccessPolicy":
         return cls(
-            consumer=MemoryConsumer.omi_chat, app_has_default_memory_grant=True, archive_capability=archive_capability
+            consumer=MemoryConsumer.omi_chat,
+            app_has_default_memory_grant=True,
+            archive_capability=archive_capability,
+            own_sensitive=own_sensitive,
         )
 
 
@@ -380,15 +390,37 @@ def _base_policy_checks(item: MemoryItem, policy: MemoryAccessPolicy, now: datet
         return AccessDecision(False, "source_not_active")
     if policy.consumer == MemoryConsumer.unknown:
         return AccessDecision(False, "unknown_consumer")
-    if _has_restricted_sensitivity(item):
+    if not sensitivity_allows(item, policy):
         return AccessDecision(False, "restricted_sensitivity")
     if item.visibility not in {"private", "public", "shared"}:
         return AccessDecision(False, "unknown_visibility")
     return None
 
 
-def _has_restricted_sensitivity(item: MemoryItem) -> bool:
+def has_restricted_sensitivity(item: MemoryItem) -> bool:
     return bool(set(item.sensitivity_labels).intersection(RESTRICTED_SENSITIVITY_LABELS))
+
+
+def sensitivity_allows(item: MemoryItem, policy: MemoryAccessPolicy) -> bool:
+    return not has_restricted_sensitivity(item) or (policy.own_sensitive and _listed_for_owner(item))
+
+
+def memory_secret_text_reason(item: MemoryItem) -> Optional[str]:
+    """Run the secret-text check over everything a memory row can display."""
+    tags = (item.promotion or {}).get('tags') or []
+    trigger = json.dumps(item.trigger_condition, ensure_ascii=False) if item.trigger_condition else ''
+    reasons = [secret_text_reason(str(text)) for text in (item.content, item.body, item.slot, trigger, *tags) if text]
+    return next((reason for reason in reasons if reason and reason not in UNSURE_REASONS), None) or next(
+        filter(None, reasons), None
+    )
+
+
+def _listed_for_owner(item: MemoryItem) -> bool:
+    restricted = set(item.sensitivity_labels).intersection(RESTRICTED_SENSITIVITY_LABELS)
+    if restricted & NEVER_LISTED_LABELS:
+        return False
+    reason = memory_secret_text_reason(item)
+    return reason is None or (item.user_asserted and restricted <= _OWN_TOPIC_LABELS and reason in UNSURE_REASONS)
 
 
 def is_default_access_eligible(

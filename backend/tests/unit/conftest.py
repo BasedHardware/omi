@@ -442,3 +442,13 @@ def public_dns(monkeypatch):
         'utils.http_client.socket.getaddrinfo',
         lambda host, port, *args, **kwargs: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0))],
     )
+
+
+@pytest.fixture
+def nothing_deleted(monkeypatch):
+    """The account never deleted a conversation: for suites whose rows do not come from a store."""
+    from utils.conversations import media_disclosure
+
+    monkeypatch.setattr(media_disclosure, 'get_firestore_client', MagicMock)
+    monkeypatch.setattr(media_disclosure, 'deleted_ids', lambda uid, ids, **kwargs: set())
+    monkeypatch.setattr(media_disclosure, 'has_markers', lambda uid, **kwargs: False)

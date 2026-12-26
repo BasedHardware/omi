@@ -7,7 +7,7 @@ Workflow: [`.github/workflows/firmware_release.yml`](../../../../.github/workflo
 ## How it works
 
 A firmware "release" is a **GitHub Release** in a specific shape that the
-backend ([`backend/routers/firmware.py`](../../../../backend/routers/firmware.py))
+backend ([`backend-go/internal/api/updates/rules/firmware.go`](../../../../backend-go/internal/api/updates/rules/firmware.go))
 reads and serves to the app as an OTA update. The workflow builds the firmware
 or promotes tested artifacts to that Release.
 

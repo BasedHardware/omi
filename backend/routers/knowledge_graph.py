@@ -318,6 +318,9 @@ async def extract_knowledge_graph(
     Does not write Firestore. Desktop onboarding/file-index should call this instead of
     inventing nodes/edges via chat_agent, then persist locally via save_knowledge_graph.
 
+    The endpoint still accepts ``include_existing`` for compatibility. Even when true,
+    it no longer adds stored node labels or aliases to the model prompt.
+
     ``strict_parse`` is on at this HTTP boundary so a malformed model response fails
     closed (502) instead of returning 200 with an empty graph, which a client cannot
     tell apart from a genuine "no entities" answer.
@@ -333,7 +336,7 @@ async def extract_knowledge_graph(
             uid,
             body.text,
             user_name=user_name,
-            load_existing_from_db=body.include_existing,
+            load_existing_from_db=False,
             strict_parse=True,
             usage_memory_id="http-extract",
         ),

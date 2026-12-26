@@ -38,7 +38,8 @@ class AppLocalizationsSv extends AppLocalizations {
       'Kopior i molnet tas bort från ditt konto och alla synkroniserade enheter. Raderingen är permanent när tiden för att ångra har gått ut.';
 
   @override
-  String get deleteConversationMessage => 'Detta kommer också att radera tillhörande minnen, uppgifter och ljudfiler.';
+  String get deleteConversationMessage =>
+      'Tillhörande uppgifter, ljudinspelningar och minnen raderas också. Minnen som du har skrivit eller redigerat finns kvar.';
 
   @override
   String get confirm => 'Bekräfta';
@@ -10036,7 +10037,8 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Detta raderar även deras minnen, uppgifter och ljudfiler.';
+  String get deleteConversationsMessage =>
+      'Tillhörande uppgifter, ljudinspelningar och minnen raderas också. Minnen som du har skrivit eller redigerat finns kvar.';
 
   @override
   String conversationsDeletedCount(int count) {

@@ -38,7 +38,8 @@ class AppLocalizationsCa extends AppLocalizations {
       'Les còpies al núvol se suprimeixen del teu compte i de tots els dispositius sincronitzats. La supressió és permanent quan s’acaba el temps per desfer-la.';
 
   @override
-  String get deleteConversationMessage => 'Això també eliminarà els records, tasques i fitxers d\'àudio associats.';
+  String get deleteConversationMessage =>
+      'També se suprimeixen les tasques, l’àudio i els records associats. Es conserven els records que has escrit o editat.';
 
   @override
   String get confirm => 'Confirmar';
@@ -10085,7 +10086,8 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'També s\'eliminaran els seus records, tasques i fitxers d\'àudio.';
+  String get deleteConversationsMessage =>
+      'També se suprimeixen les tasques, l’àudio i els records associats. Es conserven els records que has escrit o editat.';
 
   @override
   String conversationsDeletedCount(int count) {

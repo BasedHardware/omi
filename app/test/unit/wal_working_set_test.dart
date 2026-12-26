@@ -1,3 +1,4 @@
+import '../support/wait_for_condition.dart';
 import '../support/wal_audio_proof.dart';
 // SCA-6336 PR 2: while wal_index.sqlite is the index, the phone ledger keeps
 // only its working set in RAM; cold history stays in SQLite and every reader or
@@ -137,7 +138,9 @@ void main() {
     ledgers.add(sync);
     sync.start();
     await sync.walReady;
-    await pumpEventQueue(times: 20);
+    // walReady does not join the startup owner stamp. An empty reference read
+    // waits for it without issuing a SQLite query.
+    await WalFileManager.coldFileReferences(const {});
     return sync;
   }
 
@@ -769,7 +772,7 @@ void main() {
       final sync = await startLedger();
       final pager = SyncedHistoryPager(() {})..observe(sync);
       sync.didChangeAppLifecycleState(AppLifecycleState.paused);
-      await pumpEventQueue(times: 20);
+      await sync.testWalIoQuiescent;
       SharedPreferencesUtil().unlimitedLocalStorageEnabled = false;
       final cold = rows.where((w) => w.timerStart < WalFileManager.sqliteColdBefore!).toList();
       expect(cold, isNotEmpty);
@@ -777,7 +780,6 @@ void main() {
       await sync.applySyncedCopyRetention(); // what every upload pass ends with
       sync.evictColdHistory();
       pager.observe(sync); // SyncProvider's 10 s refresh
-      await pumpEventQueue(times: 20);
       // ignore: avoid_print
       print('M7 background: cold reads ${WalFileManager.coldReadsForTesting - reads}');
       expect(WalFileManager.coldReadsForTesting - reads, 0);
@@ -787,9 +789,7 @@ void main() {
       await sync.applySyncedCopyRetention();
       expect(cold.where(stored), isEmpty, reason: 'the foreground sweep reaches them');
       expect(pager.summary, isNull, reason: 'a summary pass starts when a screen reads totals');
-      for (var i = 0; i < 200 && pager.summary == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await waitForCondition(() => pager.summary != null, 'cold history summary');
       expect(pager.summary, isNotNull);
     });
 
@@ -956,9 +956,7 @@ void main() {
       final warmFiles = sync.testWals.map((w) => w.filePath).toSet();
       var notified = 0;
       final pager = SyncedHistoryPager(() => notified++)..observe(sync);
-      for (var i = 0; i < 200 && pager.summary == null; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
+      await waitForCondition(() => pager.summary != null, 'cold history summary');
       expect(pager.summary?.rows, 250);
       expect(pager.summary?.syncedRows, 250);
       final sizes = <int>[];
@@ -1220,7 +1218,6 @@ void main() {
       await WalFileManager.resetIndexStoreForTesting();
       await WalFileManager.init();
       final asB = await startLedger();
-      await pumpEventQueue(times: 50);
       expect(store((s) => s.byFilePath(twin.filePath!)).map((r) => r['owner_uid']), isNot(contains('owner-b')));
       expect((await asB.coldHistoryPage(limit: 1000)).rows.where((w) => w.filePath == twin.filePath), isEmpty);
     });
@@ -1312,7 +1309,6 @@ void main() {
       test('the next launch, as B, stamps A\'s ownerless cold rows with A, never B', () async {
         await seedAsB();
         final asB = await startLedger();
-        await pumpEventQueue(times: 50);
         await expectHiddenFromB(asB);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty, reason: 'cleared once the stamp committed');
@@ -1322,7 +1318,6 @@ void main() {
         await seedAsB();
         WalFileManager.failOwnerStampForTesting = true;
         final asB = await startLedger();
-        await pumpEventQueue(times: 50);
         await expectHiddenFromB(asB);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {null});
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'kept for the next launch');
@@ -1333,7 +1328,6 @@ void main() {
         await expectHiddenFromB(await startLedger());
         await relaunch();
         await expectHiddenFromB(await startLedger());
-        await pumpEventQueue(times: 50);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
       });
@@ -1345,20 +1339,17 @@ void main() {
         SharedPreferencesUtil().uid = _owner;
         WalFileManager.failOwnerStampForTesting = true;
         final sync = await startLedger();
-        await pumpEventQueue(times: 50);
         sync.clearUserData();
         await WalFileManager.readColdRows(const WalColdQuery(limit: 1));
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'the stamp failed');
         WalFileManager.failOwnerStampForTesting = false;
         SharedPreferencesUtil().uid = 'owner-b';
         await sync.rehydrateForCurrentUser();
-        await pumpEventQueue(times: 50);
         await expectHiddenFromB(sync);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {null},
             reason: 'never B\'s');
         await relaunch();
         await expectHiddenFromB(await startLedger());
-        await pumpEventQueue(times: 50);
         expect(legacy.map((w) => store((s) => s.byFilePath(w.filePath!).single['owner_uid'])).toSet(), {_owner});
         expect(WalFileManager.pendingOwnerStamp, isEmpty);
       });
@@ -1368,7 +1359,6 @@ void main() {
         SharedPreferencesUtil().uid = _owner;
         WalFileManager.failOwnerStampForTesting = true;
         final sync = await startLedger();
-        await pumpEventQueue(times: 50);
         WalFileManager.failOwnerStampForTesting = false;
         SharedPreferencesUtil().uid = 'owner-b';
         sync.clearUserData(ownerUid: _owner);
@@ -1385,7 +1375,6 @@ void main() {
         SharedPreferencesUtil().uid = _owner;
         WalFileManager.failOwnerStampForTesting = true; // A's own load stamp fails: the rows stay ownerless
         final sync = await startLedger();
-        await pumpEventQueue(times: 50);
         WalFileManager.failOwnerStampForTesting = false;
         sync.clearUserData();
         expect(WalFileManager.pendingOwnerStamp, _owner, reason: 'recorded before any await');
@@ -1405,7 +1394,6 @@ void main() {
         SharedPreferencesUtil().uid = 'owner-b';
         WalFileManager.failOwnerStampForTesting = true; // the launch stamp fails: the row stays ownerless
         final asB = await startLedger();
-        await pumpEventQueue(times: 50);
         await asB.purgeAccountWals('owner-b');
         expect(File('${dir.path}/${rows[3].filePath}').existsSync(), isTrue, reason: 'A\'s audio, not B\'s');
         expect(stored(rows[3]), isTrue);
@@ -1431,7 +1419,6 @@ void main() {
           await WalFileManager.resetIndexStoreForTesting();
           await WalFileManager.init();
           final asB = await startLedger();
-          await pumpEventQueue(times: 50);
           final names = {for (final w in rows) w.filePath};
           expect((await asB.getAllWals()).where((w) => names.contains(w.filePath)), isEmpty,
               reason: 'Offline Sync lists and plays only these rows');

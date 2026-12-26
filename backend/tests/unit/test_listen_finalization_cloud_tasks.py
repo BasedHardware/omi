@@ -2592,7 +2592,7 @@ class TestFinalizationTaskCapture:
         (task,) = [path for path in capture.rows if path[:3] == _TASK_ROWS]
         del capture.rows[task]
         # An overlapping worker may still have the pending marker in its local snapshot.
-        assert finalization_tasks.commit_capture('uid', 'capture', 'job', [{'description': 'Book the room'}]) == []
+        assert finalization_tasks.commit_capture('uid', 'capture', 'job', [{'description': 'Book the room'}]).live == []
         assert not any(path[:3] == _TASK_ROWS for path in capture.rows)
 
     @pytest.mark.parametrize('pending', [None, 'earlier-job'])

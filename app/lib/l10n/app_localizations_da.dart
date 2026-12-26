@@ -38,7 +38,8 @@ class AppLocalizationsDa extends AppLocalizations {
       'Kopier i skyen slettes fra din konto og alle synkroniserede enheder. Sletningen er permanent, når tiden til at fortryde er udløbet.';
 
   @override
-  String get deleteConversationMessage => 'Dette vil også slette tilknyttede minder, opgaver og lydfiler.';
+  String get deleteConversationMessage =>
+      'Tilknyttede opgaver, lydoptagelser og minder slettes også. Minder, du har skrevet eller redigeret, bevares.';
 
   @override
   String get confirm => 'Bekræft';
@@ -10017,7 +10018,8 @@ class AppLocalizationsDa extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Dette sletter også deres minder, opgaver og lydfiler.';
+  String get deleteConversationsMessage =>
+      'Tilknyttede opgaver, lydoptagelser og minder slettes også. Minder, du har skrevet eller redigeret, bevares.';
 
   @override
   String conversationsDeletedCount(int count) {

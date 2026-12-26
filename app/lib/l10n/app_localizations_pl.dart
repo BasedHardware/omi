@@ -38,7 +38,8 @@ class AppLocalizationsPl extends AppLocalizations {
       'Kopie w chmurze zostaną usunięte z Twojego konta i wszystkich zsynchronizowanych urządzeń. Po upływie czasu na cofnięcie tej czynności usunięcie będzie trwałe.';
 
   @override
-  String get deleteConversationMessage => 'Spowoduje to również usunięcie powiązanych wspomnień, zadań i plików audio.';
+  String get deleteConversationMessage =>
+      'Powiązane zadania, nagrania i wspomnienia też zostaną usunięte. Wspomnienia napisane lub edytowane przez Ciebie pozostaną.';
 
   @override
   String get confirm => 'Potwierdź';
@@ -10063,7 +10064,8 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
-  String get deleteConversationsMessage => 'Usunie to również ich wspomnienia, zadania i pliki audio.';
+  String get deleteConversationsMessage =>
+      'Powiązane zadania, nagrania i wspomnienia też zostaną usunięte. Wspomnienia napisane lub edytowane przez Ciebie pozostaną.';
 
   @override
   String conversationsDeletedCount(int count) {
