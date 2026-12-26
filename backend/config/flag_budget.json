@@ -24,7 +24,7 @@
     "config/batch_language_recovery.py": "planscost"
   },
   "seed_review_by": "2026-11-15",
-  "budget": 143,
+  "budget": 141,
   "names": {
     "GOOGLE_CLOUD_PROJECT": {
       "owner": "Mobile",
@@ -243,12 +243,6 @@
       "owner": "omi-pipeline",
       "review_by": "2026-12-06",
       "reason": "Production-use review and keep-or-retire decision due December 3 at 16:00 UTC, tracked on SCA-3850."
-    },
-    "BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED": {
-      "seeded": "2026-10-25"
-    },
-    "BATCH_PIPELINE_FLIGHT_BATCH_SECONDS": {
-      "seeded": "2026-10-25"
     },
     "BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED": {
       "seeded": "2026-10-25"

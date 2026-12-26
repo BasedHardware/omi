@@ -14,7 +14,6 @@ from prometheus_client import CollectorRegistry
 import pytest
 
 from diarizer import batch_pipeline_models as models
-from diarizer.batch_pipeline_flight import FlightPyannote
 from tests.unit.test_batch_pipeline_artifacts import ObjectClient, item, setup
 from utils.batch_pipeline import leaf_timings
 from utils.batch_pipeline.stage_timings import StageTimings
@@ -139,15 +138,6 @@ def test_context_is_reset_on_failure_and_not_inherited_by_other_threads(profile)
             raise RuntimeError('synthetic failure')
     assert leaf_timings.call('decode', lambda: 9) == 9
     assert count(registry, 'decode') is None
-
-
-def test_packed_embedding_measures_the_forward_not_cached_feature_reads(profile, monkeypatch):
-    timings, registry = profile
-    flight = object.__new__(FlightPyannote)
-    monkeypatch.setattr(flight, '_embed_group', lambda *args, **kwargs: ['features'])
-    with leaf_timings.active(timings):
-        assert flight.embed_group(['file'], ['segments']) == ['features']
-    assert count(registry, 'flight_embedding') == 1
 
 
 def test_retained_source_download_decrypt_and_resample_are_also_profiled(profile):

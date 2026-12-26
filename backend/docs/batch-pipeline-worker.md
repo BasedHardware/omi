@@ -278,7 +278,7 @@ admission, ASR, word clocks), `chain_assemble_phase` (word assembly, padded retr
 silence disposition, single-speaker triage) and `chain_diarize_phase` (diarization
 and persist hand-off). Leaves that run on the chain thread inside a phase are
 `prefetch_wait`, `vad`, `windows` (VAD phase), `asr` (ASR phase), `asr_recovery`
-(assemble phase) and `diarize`/`flight_diarize` (diarize phase); a phase minus
+(assemble phase) and `diarize` (diarize phase); a phase minus
 only those is host work that still holds the GPU lock. `fetch_decode` and
 IO-pool `persist` run off the chain thread and may outlast the phase, so never
 subtract them from a phase. `prefetch_wait` is the chain's wait on an IO-pool decode. No owner, segment, URI, or exception labels exist.
@@ -503,8 +503,7 @@ and is included only in its parent `pump_cycle`, not the worker timer.
 Worker-chain leaves: `fetch_decode` (download+decrypt+decode of one unit),
 `vad`, `windows` (speech window assembly), `asr` (batched `transcribe_batch`),
 `asr_recovery` (the padded retry, including cap-dispatch callbacks),
-`flight_segment`/`flight_diarize` (packed pyannote segmentation and packed
-embedding+clustering passes), `diarize` (serial per-unit diarization including
+`diarize` (serial per-unit diarization including
 speech compaction), `persist` (encrypt+upload), `cuda_sync` (the pre-existing
 final synchronize; profiling adds no new GPU synchronization).
 
@@ -512,17 +511,16 @@ Timings include failed operations and executor wait; a prefetched fetch/decode
 and a submitted persist are measured where they execute (background IO threads),
 not at the later consuming wait. `pump_cycle` contains the whole pass and
 `worker_flight` contains the worker leaves and CUDA synchronization: never add
-parent and child sums. `asr`, `asr_recovery` and the packed flight stages are
+parent and child sums. `asr` and `asr_recovery` are
 batched across windows/units of several leased jobs, so one observation is not
 one lease: divide a stage's `_sum` rate by the worker-scoped leased-event rate
 (`omi_batch_pipeline_events_total{event="leased"}`) for an amortized
 seconds-per-leased-job view, and use `_count` for per-call means. Model leaves
 measure host-observed wall time, not isolated CUDA kernel occupancy. Speaker
 embedding is timed at pyannote's existing `get_embeddings` hook (`embedding`),
-and at the shared-trunk packed forward (`flight_embedding`). The latter is
+and at the shared-trunk forward (`flight_embedding`). The latter is
 nested inside `embedding` on a speech-only shared-trunk call; never add them.
-Full-unit packed calls may compute `flight_embedding` before cached per-unit
-hook reads. Both are children of diarization, not additional critical-path time.
+Both are children of diarization, not additional critical-path time.
 The worker also exposes `download_metadata`, `download`, `decrypt`, `decode`,
 `encrypt`, `artifact_register` and `upload` on the actual artifact IO thread.
 Download metadata is a separate GCS request. Encryption/upload/registration are

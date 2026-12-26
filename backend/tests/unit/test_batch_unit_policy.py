@@ -497,8 +497,6 @@ def test_guard_fails_owned_and_live_setting_reads_outside_policy(tmp_path, key):
     'key',
     [
         'BATCH_PIPELINE_PUBLISH_CONCURRENCY',
-        'BATCH_PIPELINE_FLIGHT_BATCH_SECONDS',
-        'BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED',
         'BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED',
         'BATCH_PIPELINE_MODEL_BATCH_SIZE',
         'BATCH_PIPELINE_NEW_UNLISTED_WORKER_KEY',

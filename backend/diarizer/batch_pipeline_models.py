@@ -45,7 +45,6 @@ from diarizer.batch_pipeline import (
 from diarizer.batch_pipeline_context import capture_stream
 from diarizer.batch_pipeline_flight import (
     VAD_SEGMENTATION_KEY,
-    FlightPyannote,
     VadSegmentationReuse,
     diarization_payload,
     install_shared_trunk,
@@ -542,20 +541,10 @@ def create_local_worker(
     # Only an armed decoder asks /authorize-compute for vocabularies (SCA-9157 PR 2);
     # off, the client sends no header and the server reads nothing.
     set_vocabulary_sink(words.vocabularies.offer if words.vocabularies is not None else None)
-    flight = (
-        FlightPyannote.create(pyannote_model, vad_model, budget_seconds=config.flight_batch_seconds)
-        if config.flight_batching
-        else None
-    )
-    if flight is None and config.shared_embedding_trunk:
+    if config.shared_embedding_trunk:
         install_shared_trunk(pyannote_model, fastpath=config.kernel_fastpath)
-    # Flight batching shares segmentation its own way; the serial chain hands
-    # VAD's raw scores to full-unit diarization instead of a second forward.
-    reuse = (
-        VadSegmentationReuse.install(pyannote_model, vad_model)
-        if flight is None and config.vad_segmentation_reuse
-        else None
-    )
+    # Hand VAD's raw scores to full-unit diarization instead of a second forward.
+    reuse = VadSegmentationReuse.install(pyannote_model, vad_model) if config.vad_segmentation_reuse else None
     # Resolve dynamically: run_process binds its private registry after loading.
     staged = StagedAudio(fetch_audio, timings_of=lambda: worker.timings)
 
@@ -575,7 +564,6 @@ def create_local_worker(
         config=config,
         single_speaker=single_speaker,
         on_failure=on_failure,
-        flight_models=flight,
         stream_of=staged.stream,
         language_of=staged.language,
     )

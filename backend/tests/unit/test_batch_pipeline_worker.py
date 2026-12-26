@@ -155,25 +155,6 @@ def test_route_once_on_success_and_no_route_for_shadow(caplog, shadow):
     assert sum('event=batch_language_route' in r.message for r in caplog.records) == int(not shadow)
 
 
-def test_route_precedes_packed_segmentation_and_vad_failure(caplog):
-    caplog.set_level(logging.INFO)
-
-    def segment(samples):
-        assert sum('event=batch_language_route' in r.message for r in caplog.records) == 1
-        return ['features']
-
-    def vad(samples, features):
-        raise BatchValidationError(ValidationReason.VAD_BOUNDS)
-
-    flight = SimpleNamespace(segment=segment, vad_spans=vad)
-    worker, words, saved, *_ = setup_worker(flight_models=flight)
-    result = worker.process_batch([item()])
-    assert len(result) == 1 and isinstance(result[0], ValidationFailureWork)
-    assert result[0].reason == 'vad_bounds'
-    assert not words.calls and not saved
-    assert sum('event=batch_language_route' in r.message for r in caplog.records) == 1
-
-
 def test_failure_is_not_silence_and_siblings_survive():
     worker, _, _, _, _, failures = setup_worker(decode=lambda i: Samples(99) if i.segment_id == 'bad' else Samples(2))
     assert [r.segment_id for r in worker.process_batch([item('bad'), item('ok')])] == ['ok']

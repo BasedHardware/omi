@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from scripts.parity import scorers  # noqa: F401  (loads scipy/jiwer at collection, not in a timed call)
-from testing.quality_corpus import corpus, paired_flight_batching as flight
+from testing.quality_corpus import corpus
 from testing.quality_corpus.audio import (
     Turn,
     crop_words,
@@ -17,14 +17,6 @@ from testing.quality_corpus.audio import (
     speaker_at,
 )
 from testing.quality_corpus.chain import wav_bytes, wav_seconds
-
-PROD = '3533c8cf8e369892e6b79ff1bf80f7b0286a54ee'
-
-
-def test_prod_revision_constants_match_the_worker_pin():
-    source = open('diarizer/batch_pipeline_startup.py').read()
-    assert f"DIARIZER_REVISION = '{PROD}'" in source
-    assert flight.PROD_DIARIZER_REVISION == PROD
 
 
 def test_rttm_and_ami_parsers():
@@ -61,60 +53,6 @@ def unit(kind='single', fired=True, off_speakers=1, ref_speakers=1, identical=Tr
         'words': 3,
         'words_identical': identical,
     }
-
-
-IDENTITY = {'diarizer_revision': PROD, 'device': 'NVIDIA L4'}
-
-
-def qualify_receipt(**changes):
-    receipt = {
-        'diarizer_revision': PROD,
-        'model_batch_size': 8,
-        'device': 'NVIDIA L4',
-        'gate': {
-            'status': 'pass',
-            'multispeaker_units': 6,
-            'thresholds': {'min_agreement': 0.99, 'max_peak_ratio': 1.1, 'min_multispeaker_units': 5},
-        },
-    }
-    receipt.update(changes)
-    return receipt
-
-
-def test_flight_qualify_receipt_is_reverified_independently():
-    assert flight.verify_qualify_receipt(qualify_receipt()) == []
-    assert flight.verify_qualify_receipt(qualify_receipt(diarizer_revision='8a52737')) == ['qualify_revision_not_prod']
-    assert flight.verify_qualify_receipt(qualify_receipt(model_batch_size=16)) == ['qualify_batch_pin_not_8']
-    assert flight.verify_qualify_receipt(qualify_receipt(device='Tesla T4')) == ['qualify_device_not_l4']
-    loose = qualify_receipt()
-    loose['gate'] = {
-        **loose['gate'],
-        'thresholds': {'min_agreement': 0.95, 'max_peak_ratio': 1.1, 'min_multispeaker_units': 5},
-    }
-    assert flight.verify_qualify_receipt(loose) == ['qualify_thresholds_loosened']
-
-
-def words(labels):
-    return [{'text': f'w{i}', 'start': float(i), 'end': i + 0.5, 'speaker': s} for i, s in enumerate(labels)]
-
-
-def test_flight_chain_pair_maps_labels_and_gates():
-    same = flight.pair_unit(words(['A', 'B', 'A', 'B']), words(['X', 'Y', 'X', 'Y']))
-    assert same['label_agreement'] == 1.0 and same['words_identical']
-    flipped = flight.pair_unit(words(['A'] * 99 + ['B'] * 101), words(['X'] * 98 + ['Y'] * 102))
-    assert flipped['label_agreement'] == pytest.approx(0.995)
-    assert flight.evaluate_chain_pair([same] * 5)['status'] == 'pass'
-    assert flight.evaluate_chain_pair([same] * 4)['status'] == 'insufficient_evidence'
-    drift = flight.pair_unit(words(['A'] * 90 + ['B'] * 10), words(['X'] * 80 + ['Y'] * 20))
-    assert flight.evaluate_chain_pair([same] * 5 + [drift])['failures'] == ['chain_label_agreement_below_limit']
-
-
-def test_flight_combined_verdict():
-    passing = {'status': 'pass'}
-    assert flight.combine([], passing) == ('pass', 0)
-    assert flight.combine(['qualify_insufficient_evidence'], passing) == ('insufficient_evidence', 2)
-    assert flight.combine(['qualify_revision_not_prod'], passing) == ('fail', 1)
-    assert flight.combine([], {'status': 'fail'}) == ('fail', 1)
 
 
 def test_corpus_score_aggregates_without_text(tmp_path):
@@ -184,7 +122,7 @@ def test_corpus_score_charges_silence_insertions_and_counts_missing_units(tmp_pa
 
 def test_paired_run_job_fails_on_gate_failure_and_unknown_run():
     script = (corpus.HERE / 'k8s' / 'paired-run-job.yaml').read_text()
-    assert script.count('|| gate=$?') == 2 and 'echo "exit=$?"' not in script
+    assert script.count('|| gate=$?') == 1 and 'echo "exit=$?"' not in script
     assert script.rstrip().count('exit "$gate"') == 1
     assert script.index('*)') < script.index('esac') and 'exit 64' in script
 

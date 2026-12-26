@@ -288,28 +288,15 @@ def test_a_lease_lost_while_waiting_for_a_siblings_call_never_launches(grant_cou
 def test_a_grant_that_expires_after_asr_is_rechecked_and_denied_before_diarization(grant_counts, when):
     """Margin r2 2: ASR launches inside the window; the grant expires before diarization, the
     synchronous check there denies, and nothing is diarized or persisted for that unit."""
-    from tests.unit.fixtures.grant_flow import RATE, ProviderConfig
+    from tests.unit.fixtures.grant_flow import ProviderConfig
 
     flow, grants = grant_flow({'a': 0.0}, start=10.0)
     flow.holds['a'] = 'privacy_blocked'
-    packed_calls = []
 
     def single_speaker(item, samples, words):
         if when == 'before_diarize':
             flow.clock.now += 6.0  # assembly outlasts the window
         return None
-
-    class Packed:
-        def segment(self, samples_list):
-            return [('features', len(s)) for s in samples_list]
-
-        def vad_spans(self, samples, features):
-            return [(0, len(samples) / RATE)]
-
-        def diarize_many(self, entries):
-            packed_calls.append(len(entries))
-            flow.clock.now += 6.0  # the packed pass outlasts the window, then falls back
-            return [None for _ in entries]
 
     if when == 'post_asr':
         flow.stall_inside_model = 6.0
@@ -317,7 +304,6 @@ def test_a_grant_that_expires_after_asr_is_rechecked_and_denied_before_diarizati
     worker = flow.worker(
         saved=saved,
         single_speaker=single_speaker,
-        flight_models=Packed(),
         config=ProviderConfig(),
     )
     results = worker.process_batch(work_items('a'), authorize_dispatch=flow.authorize, dispatch_receipts=grants)
@@ -325,7 +311,6 @@ def test_a_grant_that_expires_after_asr_is_rechecked_and_denied_before_diarizati
     assert not flow.events('diarize') and 'a' not in saved
     assert [event[1] for event in flow.events('sync')] == [('a',)]
     assert grant_counts['window'] == ['skipped']
-    assert packed_calls == []  # a carried unit never enters the unfenced packed pass
 
 
 def test_the_full_audio_retry_after_a_compacted_pass_is_fenced(grant_counts, monkeypatch):
@@ -351,21 +336,6 @@ def test_the_full_audio_retry_after_a_compacted_pass_is_fenced(grant_counts, mon
     assert [event[1] for event in flow.events('sync')] == [('a',)] and 'a' not in saved
 
 
-class Packed:
-    def __init__(self, calls):
-        self.calls = calls
-
-    def segment(self, samples_list):
-        return [('features', len(s)) for s in samples_list]
-
-    def vad_spans(self, samples, features):
-        return [(0, len(samples) / 16000)]
-
-    def diarize_many(self, entries):
-        self.calls.append([len(samples) / 16000 for samples, _ in entries])
-        return [{'turns': []} for _ in entries]
-
-
 @pytest.mark.parametrize('race', ['expires', 'loses_lease'])
 def test_carried_rows_are_resampled_after_a_siblings_blocking_recheck(grant_counts, race):
     """Margin r2-ack 2: after ASR, b is late and takes a 2 s call; a (14.5 s) crosses 15 s or
@@ -381,26 +351,13 @@ def test_carried_rows_are_resampled_after_a_siblings_blocking_recheck(grant_coun
             lost.add('a')
         return flow.authorize(segments)
 
-    calls = []
-    worker = flow.worker(flight_models=Packed(calls))
+    worker = flow.worker()
     results = worker.process_batch(work_items('a', 'b'), authorize_dispatch=authorize, dispatch_receipts=grants)
     by_id = {r.segment_id: r for r in results}
     assert isinstance(by_id['a'], HeldWork) and by_id['b'].outcome == 'success'
-    assert calls == [[3.0]] and not flow.events('diarize')  # b, synchronously admitted, packs
+    assert [event[1] for event in flow.events('diarize')] == [3.0]  # b, synchronously admitted
     syncs = [event[1] for event in flow.events('sync')]
     assert syncs == ([('b',), ('a',)] if race == 'expires' else [('b',)])
-
-
-def test_carried_units_skip_the_unfenced_packed_pass_and_each_serial_call_is_fenced(grant_counts):
-    """Panel F2: diarize_many makes one model call per unit with no fence between them, so carried
-    units take the serial path; the synchronously admitted unit still packs."""
-    flow, grants = grant_flow({'a': 0.0}, start=1.0)
-    calls = []
-    worker = flow.worker(flight_models=Packed(calls))
-    results = worker.process_batch(work_items('a', 'b'), authorize_dispatch=flow.authorize, dispatch_receipts=grants)
-    assert {r.outcome for r in results} == {'success'}
-    assert calls == [[3.0]]  # b (no grant: synchronously admitted) packs; a goes serial
-    assert [event[1] for event in flow.events('diarize')] == [2.0]
 
 
 def test_a_lease_lost_after_asr_is_held_before_diarization_without_a_call(grant_counts):
@@ -643,10 +600,9 @@ def test_a_refused_gate_leaves_no_spend_record():
         asr_spend._current.reset(token)
 
 
-@pytest.mark.parametrize('packed', [False, True])
 @pytest.mark.parametrize('revocation', ['cancel', 'erase'])
 def test_unit_revoked_after_its_grant_backed_launch_is_held_before_downstream_work_even_after_a_refusal(
-    grant_counts, packed, revocation
+    grant_counts, revocation
 ):
     """a launches on its grant, b's later gate refuses (disabling grants), the flight stalls past
     a's window, and a must still be stopped before any downstream GPU work."""
@@ -657,19 +613,7 @@ def test_unit_revoked_after_its_grant_backed_launch_is_held_before_downstream_wo
     flow = Flow()
     work = [unit('a', 2.0), unit('b', 3.0)]
     revoked = {'cancel': 'lease_lost', 'erase': 'privacy_blocked'}[revocation]
-    calls = []
     attempts = []
-
-    class PackedModels:
-        def segment(self, samples_list):
-            return [('features', len(s)) for s in samples_list]
-
-        def vad_spans(self, samples, features):
-            return [(0, len(samples) / RATE)]
-
-        def diarize_many(self, entries):
-            calls.append(len(entries))
-            return [{'turns': []} for _ in entries]
 
     def transcribe_batch(samples, before_launch=None):
         attempts.append(len(samples))
@@ -687,7 +631,6 @@ def test_unit_revoked_after_its_grant_backed_launch_is_held_before_downstream_wo
         config=ProviderConfig(batch_size=1),
         saved=saved,
         words_providers={'parakeet': SimpleNamespace(transcribe_batch=transcribe_batch)},
-        flight_models=PackedModels() if packed else None,
     )
     results = worker.process_batch(
         work, authorize_dispatch=flow.authorize, dispatch_receipts=flow.grants({'a': 0.0, 'b': 0.0})
@@ -696,11 +639,7 @@ def test_unit_revoked_after_its_grant_backed_launch_is_held_before_downstream_wo
     assert by_id['a'] == HeldWork('a', reason=revoked)
     assert by_id['b'].outcome == 'success'
     assert 'a' not in saved
-    diarized = [event[1] for event in flow.events('diarize')]
-    if packed:
-        assert calls == [1] and not diarized  # only b, synchronously admitted, enters the packed pass
-    else:
-        assert diarized == [3.0]
+    assert [event[1] for event in flow.events('diarize')] == [3.0]
     assert [event[1] for event in flow.events('sync')] == [('b',), ('a',)]  # b's conversion, a's fence
     assert sorted(grant_counts['window']) == ['skipped', 'too_old']
 

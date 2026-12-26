@@ -198,9 +198,6 @@ worker:
   unitSeconds: 3600
   paddedSeconds: 272
   # Pack pyannote segmentation/embedding forwards across one flight's units.
-  # Dark until the L4 paired run passes (diarizer/batch_pipeline_flight_qualify.py).
-  flightBatchingEnabled: false
-  flightBatchSeconds: 1800
   # Kill switch: one speaker-embedding trunk forward per 10s chunk of a unit,
   # pooled per local speaker. Ship on; false restores pyannote's per-pair forward.
   sharedEmbeddingTrunkEnabled: true

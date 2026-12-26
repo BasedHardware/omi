@@ -1008,8 +1008,6 @@ and an explicit empty literal renders as `''`.
 | `BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED` | Default on. Overlap fresh ASR dispatch checks for independent owners and use eligible waits to run one prepared voice detection on the GPU. | backend | env | open | — | — | — | — | keep | keep | — | batch record lane |
 | `BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED` | Default on; one context-bearing Parakeet retry, independent fenced recovery and retained positive-VAD empty audio | backend | env | closed | {value: 'true', category: rollout} | {value: 'true', category: rollout} | {value: 'true', category: rollout} | — | keep | keep | — | auditfix |
 | `BATCH_PIPELINE_ENRICHMENT_FRESH_SWEEP_MAX_AGE_DAYS` | Maximum durable obligation age for sweep re-wakes; default 14 days; invalid values use 14 | backend | env | closed | — | — | — | — | keep | keep | — | omi-pipeline |
-| `BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED` | Default off; pack pyannote segmentation (shared by VAD and diarization) and per-chunk embedding trunks across one GPU flight | backend | env | closed | — | — | — | — | keep | keep | — | auditfix |
-| `BATCH_PIPELINE_FLIGHT_BATCH_SECONDS` | Audio seconds packed per pyannote flight group; default 1800, range (0, 7200]; longer units take the serial path | backend | env | closed | — | — | — | — | keep | keep | — | backlog-refactor |
 | `BATCH_PIPELINE_GO_COMPUTE_ENABLED` | Default off; only 1 enables the Go compute lease client alongside the Python batch scheduler | backend | env | closed | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `BATCH_PIPELINE_GUARDED_LONG_RECOVERY_MAX_SECONDS` | Default 0; held at 0 in every deployment until newly admitted guarded long captures can accept words with independent acoustic evidence | backend | env | closed | — | {value: '0', category: ops_kill} | {value: '0', category: ops_kill} | — | keep | keep | — | auditfix |
 | `BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED` | Default on; guarded Modulate failures get one bounded async Soniox attempt with measured receipts; explicit deployment overrides apply | backend | env | closed | — | {value: 'false', category: ops_kill} | {value: 'true', category: ops_kill} | — | keep | keep | — | auditfix |
@@ -1582,8 +1580,6 @@ their code default (`fail` tells you which way a missing value resolves).
 - `BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED` — Default on. Overlap fresh ASR dispatch checks for independent owners and use eligible waits to run one prepared voice detection on the GPU. (fail: open)
 - `BATCH_PIPELINE_EMPTY_ASR_RECOVERY_ENABLED` — Default off; hand speech-bearing empty ASR after padded retry to fenced per-segment recovery (fail: closed)
 - `BATCH_PIPELINE_ENRICHMENT_FRESH_SWEEP_MAX_AGE_DAYS` — Maximum durable obligation age for sweep re-wakes; default 14 days; invalid values use 14 (fail: closed)
-- `BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED` — Default off; pack pyannote segmentation (shared by VAD and diarization) and per-chunk embedding trunks across one GPU flight (fail: closed)
-- `BATCH_PIPELINE_FLIGHT_BATCH_SECONDS` — Audio seconds packed per pyannote flight group; default 1800, range (0, 7200]; longer units take the serial path (fail: closed)
 - `BATCH_PIPELINE_FOLLOWUP_EARLY_COALESCE_ENABLED` — Default on. Skip the read-only check for a ready sibling with a completed same-page live privacy proof and unchanged token (fail: open)
 - `BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED` — Default on. A discovered follow-up attempt on a ready async row returns incomplete before its session check, privacy proof, accounting and hold transaction when sibling hints show completion cannot progress and the hold would write nothing; one verdict per page and binding (fail: open)
 - `BATCH_PIPELINE_FRESH_GPU_PRIORITY_ENABLED` — Default on unless false; batch uploads in the 6 h fresh sync lane whose oldest capture is over 10 min old lease GPU at RECENT priority, after fresh uploads (fail: open)
@@ -2211,6 +2207,8 @@ admission.
 
 | Key | Retired | Reason |
 | --- | --- | --- |
+| `BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED` | 2026-12-26 | deleted: the killed cross-unit packing never ran. Default false, rendered false by the only chart; the shared trunk and VAD score reuse stay. |
+| `BATCH_PIPELINE_FLIGHT_BATCH_SECONDS` | 2026-12-26 | deleted with the killed cross-unit packing, its only reader. |
 | `BATCH_PIPELINE_ASR_LEFT_CONTEXT_SECONDS` | 2026-12-26 | deleted with the killed first-window prefix. Default 0 and set on no service, so the prefix never attached; the empty-result retry keeps its own predecessor cache. |
 | `BATCH_PIPELINE_REUSE_LIVE_ENABLED` | 2026-12-26 | deleted: no process ever supplied the live-words resolver it gated, so the branch could not run at any value. Unset on every service; no production read remains. |
 | `ACTION_ITEM_REFRESH_PRESERVE_ENABLED` | 2026-12-26 | graduated on: automatic refresh always keeps matching tasks and transfers merge donor tasks. Served true on every process and default on; the prior replacement branch is deleted and no production read remains. |

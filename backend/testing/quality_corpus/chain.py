@@ -95,7 +95,7 @@ def run_chain(units: Mapping[str, bytes], overrides: Mapping[str, str | None]) -
 
     ``overrides`` are applied for both construction and processing, so flags
     read per call (e.g. ``BATCH_PIPELINE_DIARIZE_SPEECH_ONLY_ENABLED``) and at
-    startup (e.g. ``BATCH_PIPELINE_FLIGHT_BATCHING_ENABLED``) both take effect.
+    startup (e.g. ``BATCH_PIPELINE_KERNEL_FASTPATH_ENABLED``) both take effect.
     """
     from diarizer.batch_pipeline_startup import load_worker
 

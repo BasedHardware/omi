@@ -242,10 +242,9 @@ async def test_waiting_lane_loses_eligibility_during_borrow_and_never_reaches_as
     assert not failures and worker._decode_budget.seconds == 0
 
 
-@pytest.mark.parametrize('packed,switch', [(True, True), (False, False)])
-def test_packed_or_disabled_worker_leaves_vad_on_owning_flight(monkeypatch, packed, switch):
-    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', str(switch).lower())
-    worker, *_ = setup_worker(flight_models=object() if packed else None, io_concurrency=2)
+def test_disabled_worker_leaves_vad_on_owning_flight(monkeypatch):
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'false')
+    worker, *_ = setup_worker(io_concurrency=2)
     prepared = worker.prepare_first([item('other')])
     try:
         worker.offer_vad(prepared, lambda: True)

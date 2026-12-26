@@ -55,11 +55,7 @@ def _set_batch_size(model, attribute, batch_size, label):
 
 
 def load_pyannote_pair(model_batch_size, *, device='cuda:0'):
-    """The worker's exact community-1 diarizer + shared-segmentation VAD.
-
-    Also used by the flight-packing L4 qualification so both runs construct
-    identical models.
-    """
+    """The worker's exact community-1 diarizer + shared-segmentation VAD."""
     if torch is None or Pipeline is None or VoiceActivityDetection is None:
         raise RuntimeError('pyannote pair requires the model runtime')
     diarizer = Pipeline.from_pretrained(

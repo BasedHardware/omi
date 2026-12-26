@@ -282,9 +282,9 @@ class _DecodePrefetch:
         ready, _ = wait_futures([self._futures[i] for i in heads.values()], return_when=FIRST_COMPLETED)
         return next(i for i in heads.values() if self._futures[i] in ready)
 
-    def take(self, *, ordered):
+    def take(self):
         self._fill()
-        index = next(iter(self._futures)) if ordered else self._next_index()
+        index = self._next_index()
         future = self._futures.pop(index)
         self._fill()  # Overlap the next fetch with this item's VAD.
         return self._items[index], future
@@ -357,7 +357,6 @@ class PipelineWorker:
         recover_words: Callable | None = None,
         gpu_lock=None,
         io_concurrency: int | None = None,
-        flight_models=None,
         stream_of: Callable | None = None,
         language_of: Callable | None = None,
         timings: StageTimings | None = None,
@@ -372,9 +371,6 @@ class PipelineWorker:
         self.single_speaker = single_speaker
         self.on_failure = on_failure
         self.recover_words = recover_words
-        # Optional packed pyannote stages (diarizer.batch_pipeline_flight).
-        # Absent or failed, every item takes the serial vad/diarize calls.
-        self.flight: Any = flight_models if self.config.diarizer == 'pyannote' else None
         self._lock = gpu_lock if gpu_lock is not None else _GPU_CHAIN_LOCK
         self._unavailable = False
         self.timings = timings or StageTimings()
@@ -400,8 +396,7 @@ class PipelineWorker:
             else None
         )
         self._decode_budget = DecodeBudget(PREFETCH_AHEAD_SECONDS)
-        # A packed segmentation must retain its original model batching.
-        self._lookahead = DispatchVad() if dispatch_overlap_enabled() and self.flight is None else None
+        self._lookahead = DispatchVad() if dispatch_overlap_enabled() else None
 
     def _decode_context(self, item):
         try:
@@ -511,44 +506,6 @@ class PipelineWorker:
     def _fatal(self, exc):
         self._unavailable = True
         raise FatalGpuError('fatal CUDA error; restart GPU chain') from exc
-
-    def _flight_segment(self, decoded):
-        if self.flight is None or not decoded:
-            return [None] * len(decoded)
-        try:
-            features = list(
-                self.timings.call('flight_segment', self.flight.segment, [samples for _, samples in decoded])
-            )
-            if len(features) != len(decoded):
-                raise ValueError('flight segmentation cardinality mismatch')
-            return features
-        except Exception as exc:
-            if is_fatal_cuda_error(exc):
-                self._fatal(exc)
-            logger.warning('event=batch_flight_fallback stage=segmentation exception_type=%s', type(exc).__name__)
-            return [None] * len(decoded)
-
-    def _flight_diarize(self, pending):
-        # Packed embeddings describe the full unit; speech-only diarization
-        # clusters a compacted waveform, so it keeps its own serial call.
-        if self.flight is None or not pending or diarize_speech_only_enabled():
-            return {}
-        try:
-            outcomes = list(
-                self.timings.call(
-                    'flight_diarize',
-                    self.flight.diarize_many,
-                    [(s['samples'], s.get('flight_features')) for s in pending],
-                )
-            )
-            if len(outcomes) != len(pending):
-                raise ValueError('flight diarization cardinality mismatch')
-            return {s['item'].segment_id: outcome for s, outcome in zip(pending, outcomes)}
-        except Exception as exc:
-            if is_fatal_cuda_error(exc):
-                self._fatal(exc)
-            logger.warning('event=batch_flight_fallback stage=diarization exception_type=%s', type(exc).__name__)
-            return {}
 
     def _diarize_unit(self, samples, evidence, words, diarize=None):
         """Diarize retained speech only; any doubt diarizes the full unit.
@@ -880,8 +837,7 @@ class PipelineWorker:
                     try:
                         if prefetch is not None:
                             with self.timings.measure('prefetch_wait'):
-                                # Packed segmentation retains the original batch order.
-                                item, future = prefetch.take(ordered=self.flight is not None)
+                                item, future = prefetch.take()
                                 samples = future.result()
                         else:
                             samples = self._decode_context(item)
@@ -910,62 +866,17 @@ class PipelineWorker:
                         )
                     yield item, samples
 
-            flight_excluded = set()
-            if self.flight is None:
-                # Serial: VAD each unit as soon as it is decoded (prefetch overlap).
-                units = ((unit, None) for unit in decoded_units())
-            else:
-                # One packed segmentation pass shared by VAD and diarization; a
-                # None feature selects the unchanged serial VAD call for that unit.
-                decoded = list(decoded_units())
-
-                def language_blocked(unit):
-                    if self.config.words != 'parakeet':
-                        return False
-                    return language_class(frozen_languages.get(unit[0].segment_id)) != 'supported'
-
-                eligible = [unit for unit in decoded if not language_blocked(unit)]
-                eligible_ids = {item.segment_id for item, _ in eligible}
-                # A frozen language the word provider cannot serve can only end
-                # at the language barrier; such units never join the packed
-                # segmentation pass. The per-unit loop resolves them with the
-                # independent strict VAD instead of a serial pyannote forward.
-                flight_excluded = {item.segment_id for item, _ in decoded} - eligible_ids
-                flight_features = iter(self._flight_segment(eligible))
-                units = (
-                    (unit, None if unit[0].segment_id not in eligible_ids else next(flight_features))
-                    for unit in decoded
-                )
-            for (item, samples), features in units:
+            # VAD each unit as soon as it is decoded (prefetch overlap).
+            for item, samples in decoded_units():
                 stage = 'vad_windows'
                 try:
                     duration = len(samples) / SAMPLE_RATE
                     silence = None
                     spans = prepared_vad if prepared is not None and prepared.item is item else None
                     pyannote_observed = spans is not None
-                    if item.segment_id in flight_excluded and worker_validation_disposition_enabled():
-                        # Excluded from the packed pass by the frozen language:
-                        # the independent strict VAD decides speech vs silence
-                        # with no pyannote forward at all. Speech raises at the
-                        # language barrier; strict silence is the disposition;
-                        # unavailable evidence falls back to the serial VAD call.
-                        strict_failed = False
-                        try:
-                            silence = inspect_silence(item, samples)
-                        except Exception:
-                            silence = None
-                            strict_failed = True
-                        if not strict_failed and silence is None:
-                            raise BatchValidationError(ValidationReason.UNSUPPORTED_LANGUAGE)
-                        if not strict_failed:
-                            spans = []
                     if spans is None:
                         try:
-                            spans = list(
-                                self.timings.call('vad', self.vad, samples)
-                                if features is None
-                                else self.timings.call('vad', self.flight.vad_spans, samples, features)
-                            )
+                            spans = list(self.timings.call('vad', self.vad, samples))
                             pyannote_observed = True
                         except BatchValidationError as error:
                             if error.reason != 'vad_bounds' or not worker_validation_disposition_enabled():
@@ -1006,7 +917,6 @@ class PipelineWorker:
                         'speech_seconds': sum(span['end'] - span['start'] for span in speech_spans),
                         'window_min_samples': min((len(w.samples) for w in clips), default=0),
                         'window_max_samples': max((len(w.samples) for w in clips), default=0),
-                        'flight_features': features,
                     }
                     states[item.segment_id] = state
                     state['stream'] = frozen_streams.get(item.segment_id)
@@ -1392,17 +1302,6 @@ class PipelineWorker:
                     fail(item, exc, stage)
 
             phase.mark('chain_assemble_phase')
-            # Speaker labels never pool across units: packing shares only model
-            # forwards. Missing outcomes take the serial diarize call below.
-            # The packed pass runs one model call per unit with no fence between them: carried
-            # units take the serial path, whose every model call is fenced (SCA-5987 PR C).
-            flight_diarized = self._flight_diarize(
-                [
-                    state
-                    for _, state, _, _, _, single, _ in prepared
-                    if not state['silence'] and not single and state['item'].segment_id not in carried
-                ]
-            )
             for item, state, words, silence, duration, single, evidence in prepared:
                 # The admitted pull bounds pending payloads/receipts to 32;
                 # executor size bounds simultaneous uploads. Never wait for an
@@ -1419,30 +1318,27 @@ class PipelineWorker:
                         }
                     else:
                         stage = 'diarize'
-                        diarization = flight_diarized.get(item.segment_id)
-                        if isinstance(diarization, BaseException):
-                            raise diarization
-                        if diarization is None:
-                            # Serial diarization can call the model twice (compacted, then full
-                            # audio): a carried unit is fenced before each actual call.
-                            def fenced(audio, segment_id=item.segment_id):
-                                carried_fence({segment_id})
-                                if segment_id in held:
-                                    raise _DownstreamHeld()
-                                return self.diarize(audio)
 
-                            try:
-                                diarization = self.timings.call(
-                                    'diarize',
-                                    self._diarize_unit,
-                                    state['samples'],
-                                    evidence,
-                                    words,
-                                    **({'diarize': fenced} if item.segment_id in carried else {}),
-                                )
-                            except _DownstreamHeld:
-                                results.append(HeldWork(item.segment_id, reason=held_reasons.get(item.segment_id, '')))
-                                continue
+                        # Serial diarization can call the model twice (compacted, then full
+                        # audio): a carried unit is fenced before each actual call.
+                        def fenced(audio, segment_id=item.segment_id):
+                            carried_fence({segment_id})
+                            if segment_id in held:
+                                raise _DownstreamHeld()
+                            return self.diarize(audio)
+
+                        try:
+                            diarization = self.timings.call(
+                                'diarize',
+                                self._diarize_unit,
+                                state['samples'],
+                                evidence,
+                                words,
+                                **({'diarize': fenced} if item.segment_id in carried else {}),
+                            )
+                        except _DownstreamHeld:
+                            results.append(HeldWork(item.segment_id, reason=held_reasons.get(item.segment_id, '')))
+                            continue
                     payload = {
                         'words': words,
                         'diarization': diarization,
@@ -1460,7 +1356,7 @@ class PipelineWorker:
                         record_unit_diarization(
                             'silence' if state['silence'] else 'skipped_single' if (single) else 'diarized',
                             diarization.get('turns') if isinstance(diarization, dict) else None,
-                            flight_batching=self.config.flight_batching,
+                            flight_batching=False,
                         )
                     if not item.shadow and cap_dispatch_enabled(item.owner_id, 'batch'):
                         payload['cap_dispatch'] = {
@@ -1518,7 +1414,7 @@ class PipelineWorker:
         # Deferred receipts retain failure evidence, never decoded waveforms.
         # Otherwise earlier groups would defeat the two-hour host-memory bound.
         for state in states.values():
-            for field in ('samples', 'asr_clips', 'flight_features'):
+            for field in ('samples', 'asr_clips'):
                 state.pop(field, None)
 
         def finish():
