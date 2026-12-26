@@ -96,6 +96,8 @@ def test_home_visibility_and_hidden_noise_criteria():
         row(discarded=False),
         row(deleted=True),
         row(sync_merged_into='survivor'),
+        row(pre_pairing_quarantined=True),
+        row(home_hidden_reason='pre_account_untrusted_capture'),
         row(dream_duplicate_of='canonical'),  # The reveal list shows Dream duplicates.
         row(status='in_progress'),
         row(status='failed'),
