@@ -40844,7 +40844,7 @@
     "orgID": 1,
     "folderUID": "betdycdziadc0e",
     "ruleGroup": "Go-batch",
-    "title": "Go Batch met other audio under a piece's name",
+    "title": "Go Batch found no free name for a piece",
     "condition": "D",
     "data": [
       {
@@ -40936,12 +40936,12 @@
     "for": "5m",
     "keep_firing_for": "0s",
     "annotations": {
-      "summary": "A Go Batch piece was not saved: the audio stored at its start time is not proven to be the same",
+      "summary": "A Go Batch piece was not saved: other audio holds every name within 5 ms of its start",
       "threshold": "Any conflict in 30 minutes, for 5 minutes. One piece can lose audio even at low traffic.",
       "user_impact": "Part of a recording may be missing from playback: its saved audio could not be confirmed, and its staged copy expires.",
       "scope": "gmp-cloud-run omi_go_session_audio_chunks_total from Cloud Run and the Batch playback saver. It reports recent conflicts and clears 30 minutes after the last one, whether or not the piece was saved since.",
-      "verification": "Check audio_state by count in backend-go/deploy/workerd/README.md. A piece that starts with the stored audio adds the rest and does not count, unless the rest starts under a millisecond later or meets other audio.",
-      "safe_next_action": "Compare the length and hash in the stored object's metadata with the staged piece before staging expires. Leave the existing object intact. Nothing retries the piece until its session is saved again.",
+      "verification": "Check audio_state by count in backend-go/deploy/workerd/README.md. A piece that starts with the stored audio adds the rest. Other audio is saved up to 5 ms further on. Neither counts.",
+      "safe_next_action": "Compare the length and hash in the six stored objects' metadata with the staged piece before staging expires. Leave the existing objects intact. Nothing retries the piece until its session is saved again.",
       "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
     },
     "labels": {

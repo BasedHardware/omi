@@ -2737,6 +2737,19 @@ environments:
           - REPEAT_WORK_REVISION_ENABLED
       jobs:
         notifications-job:
+          forbidden_env:
+          - HOSTED_PUSHER_API_URL
+          - HOSTED_VAD_API_URL
+          - HOSTED_SPEECH_PROFILE_API_URL
+          - ADMIN_KEY
+          - DEEPGRAM_API_KEY
+          - FAL_KEY
+          - GITHUB_TOKEN
+          - GROQ_API_KEY
+          - SONIOX_API_KEY
+          - STRIPE_API_KEY
+          - STRIPE_WEBHOOK_SECRET
+          - WORKFLOW_API_KEY
           flags:
             --task-timeout: 3600s
             --memory: 2Gi
@@ -2815,10 +2828,6 @@ environments:
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
-          forbidden_env:
-          - HOSTED_PUSHER_API_URL
-          - HOSTED_VAD_API_URL
-          - HOSTED_SPEECH_PROFILE_API_URL
         x-connector-sync-job:
           flags:
             --task-timeout: 3600s
@@ -4722,6 +4731,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
               category: ops_kill
@@ -5501,6 +5511,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
               category: ops_kill
@@ -6240,6 +6251,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
             CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: '0', category: rollout}
             OMI_V3_UNOPENED_DELAY: {value: 'off', category: rollout}
@@ -6941,6 +6953,7 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            RECORD_REPAIR_HOLD_REVISION: {value: '', category: rollout}
             OMI_LEXICAL_RECALL_ENABLED:
               value: 'false'
               category: ops_kill
@@ -7347,6 +7360,17 @@ environments:
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       jobs:
         notifications-job:
+          forbidden_env:
+          - HOSTED_PUSHER_API_URL
+          - ADMIN_KEY
+          - DEEPGRAM_API_KEY
+          - FAL_KEY
+          - GITHUB_TOKEN
+          - GROQ_API_KEY
+          - SONIOX_API_KEY
+          - STRIPE_API_KEY
+          - STRIPE_WEBHOOK_SECRET
+          - WORKFLOW_API_KEY
           flags:
             --task-timeout: 3600s
             --memory: 2Gi
