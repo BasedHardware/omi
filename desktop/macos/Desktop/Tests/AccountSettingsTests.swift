@@ -55,11 +55,13 @@ final class AccountSettingsTests: XCTestCase {
 
   @discardableResult
   private func signIn(
-    _ next: String?, after previous: String? = nil, accountsHere: [String] = [], installedApp: Bool = true
+    _ next: String?, after previous: String? = nil, accountsHere: [String] = [], installedApp: Bool = true,
+    otherAppWasUsed: Bool = true, removeGrants: () -> Void = {}
   ) -> Bool {
     AccountSettings.handOver(
       from: previous, to: next, sharedFolder: sharedFolder, defaults: defaults, domain: suite,
-      accountsHere: accountsHere, claimsSharedFolder: installedApp)
+      accountsHere: accountsHere, claimsSharedFolder: installedApp, otherAppWasUsed: otherAppWasUsed,
+      removeGrants: removeGrants)
   }
 
   /// Preferences of a second Omi app on the same Mac.
@@ -73,7 +75,7 @@ final class AccountSettingsTests: XCTestCase {
     try body(other) { previous, next in
       AccountSettings.handOver(
         from: previous, to: next, sharedFolder: sharedFolder, defaults: other, domain: otherSuite,
-        accountsHere: accountsHere, claimsSharedFolder: true)
+        accountsHere: accountsHere, claimsSharedFolder: true, otherAppWasUsed: true)
     }
   }
 
@@ -334,6 +336,63 @@ final class AccountSettingsTests: XCTestCase {
       start("b", "b")
       XCTAssertFalse(exists(servers), "the copy is made once")
     }
+  }
+
+  func testWhatTheFirstAccountAddsLaterStaysItsOwn() throws {
+    let shared = try writeOwnFiles()
+    try LocalMcpStore.upsertServer("before", entry: ["command": "one"], in: shared.servers)
+    signIn("a", after: "a")
+    try LocalMcpStore.upsertServer("later", entry: ["command": "two", "env": ["KEY": "a"]], in: shared.servers)
+    let later = sharedFolder.appendingPathComponent("skills/later", isDirectory: true)
+    try FileManager.default.createDirectory(at: later, withIntermediateDirectories: true)
+    try withOtherApp { other, start in
+      start("b", "b")
+      let folder = AccountSettings.folder(in: sharedFolder, defaults: other)
+      let servers = LocalMcpStore.readAllServers(in: folder.appendingPathComponent("mcp.json"))
+      XCTAssertEqual(Array(servers.keys), ["before"])
+      XCTAssertTrue(exists(folder.appendingPathComponent("skills/one")))
+      XCTAssertFalse(exists(folder.appendingPathComponent("skills/later")))
+      XCTAssertEqual(
+        try FileManager.default.contentsOfDirectory(atPath: folder.deletingLastPathComponent().path), ["b"],
+        "the copy of the shared files is gone once the other app has it")
+    }
+  }
+
+  func testNoCopyIsKeptWithoutAnotherOmiApp() throws {
+    _ = try writeOwnFiles()
+    signIn("a", after: "a", otherAppWasUsed: false)
+    XCTAssertFalse(exists(sharedFolder.appendingPathComponent("accounts")))
+  }
+
+  func testTheCopyGoesWithTheAccountThatHasTheFolder() throws {
+    _ = try writeOwnFiles()
+    signIn("a", after: "a")
+    let copies = sharedFolder.appendingPathComponent("accounts")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: copies.path).count, 1)
+    erase("a")
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: copies.path), [])
+  }
+
+  func testConnectionsOfTheMacEndBeforeTheNextAccountIsRecorded() {
+    signIn("a")
+    var recorded: [String?] = []
+    let end = { recorded.append(self.defaults.string(forKey: AccountSettings.holderKey)) }
+    signIn("a", after: "a", removeGrants: end)
+    XCTAssertEqual(recorded, [], "the same person keeps them")
+    signIn("b", after: "a", removeGrants: end)
+    XCTAssertEqual(recorded, [""])
+  }
+
+  func testUnfinishedSetupDoesNotGoOnForAnotherAccount() {
+    signIn("a")
+    defaults.set("founder", forKey: .onboardingRole)
+    defaults.set(4, forKey: "onboardingStep")
+    signIn(nil, after: "a")
+    signIn("a")
+    XCTAssertEqual(defaults.string(forKey: .onboardingRole), "founder", "the same person goes on")
+    signIn("b")
+    XCTAssertNil(defaults.string(forKey: .onboardingRole))
+    XCTAssertEqual(defaults.integer(forKey: "onboardingStep"), 0)
   }
 
   func testLinkedSkillsWorkInTheCopy() throws {

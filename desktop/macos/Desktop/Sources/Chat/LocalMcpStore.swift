@@ -24,7 +24,9 @@ enum LocalMcpStore {
   /// The signed-in account's file. Hold on to it for work that spans suspensions.
   static var fileURL: URL { LocalSkillsStore.rootURL.appendingPathComponent("mcp.json") }
 
-  static var displayPath: String { (fileURL.path as NSString).abbreviatingWithTildeInPath }
+  static var displayPath: String { displayPath(of: fileURL) }
+
+  private static func displayPath(of file: URL) -> String { (file.path as NSString).abbreviatingWithTildeInPath }
 
   static func listServers() -> [Entry] {
     let servers = readServers()
@@ -144,7 +146,7 @@ enum LocalMcpStore {
 
   private static func serversForWriting(in file: URL = fileURL) throws -> [String: Any] {
     guard let servers = try rootForWriting(in: file)["mcpServers"] else { return [:] }
-    guard let servers = servers as? [String: Any] else { throw unreadableFileError() }
+    guard let servers = servers as? [String: Any] else { throw unreadableFileError(file) }
     return servers
   }
 
@@ -152,16 +154,16 @@ enum LocalMcpStore {
   /// read: writing over a hand-edit with a typo would erase every other server.
   private static func rootForWriting(in file: URL) throws -> [String: Any] {
     guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
-    guard let data = try? Data(contentsOf: file) else { throw unreadableFileError() }
+    guard let data = try? Data(contentsOf: file) else { throw unreadableFileError(file) }
     if data.allSatisfy({ [0x09, 0x0A, 0x0D, 0x20].contains($0) }) { return [:] }
     guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      throw unreadableFileError()
+      throw unreadableFileError(file)
     }
     return root
   }
 
-  private static func unreadableFileError() -> Error {
-    storeError("~/.omi/mcp.json has a mistake in it, so nothing was changed. Fix the file, then try again.")
+  private static func unreadableFileError(_ file: URL) -> Error {
+    storeError("\(displayPath(of: file)) has a mistake in it, so nothing was changed. Fix the file, then try again.")
   }
 
   private static func writeServers(_ servers: [String: Any], to file: URL = fileURL) throws {

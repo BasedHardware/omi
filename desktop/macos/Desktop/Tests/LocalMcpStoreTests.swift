@@ -56,7 +56,9 @@ final class LocalMcpStoreTests: XCTestCase {
     ] {
       try Data(broken.utf8).write(to: LocalMcpStore.fileURL)
 
-      XCTAssertThrowsError(try LocalMcpStore.addCommandServer(name: "calc", commandLine: "node calc.js"))
+      XCTAssertThrowsError(try LocalMcpStore.addCommandServer(name: "calc", commandLine: "node calc.js")) {
+        XCTAssertTrue($0.localizedDescription.hasPrefix(LocalMcpStore.displayPath), "names the file to fix")
+      }
       XCTAssertThrowsError(try LocalMcpStore.upsertServer("calc", entry: ["command": "node"]))
       XCTAssertThrowsError(try LocalMcpStore.removeServer(name: "deepwiki"))
       XCTAssertEqual(try String(contentsOf: LocalMcpStore.fileURL, encoding: .utf8), broken)

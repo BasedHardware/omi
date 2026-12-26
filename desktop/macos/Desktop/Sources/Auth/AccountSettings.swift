@@ -77,19 +77,25 @@ enum AccountSettings {
     from previousOwner: String?, to nextOwner: String?, sharedFolder: URL,
     defaults: UserDefaults = .standard, domain: String? = Bundle.main.bundleIdentifier,
     accountsHere: [String] = accountsWithLocalData(),
-    claimsSharedFolder: Bool = AppBuild.productionFamilyBundleIdentifiers.contains(Bundle.main.bundleIdentifier ?? "")
+    claimsSharedFolder: Bool = AppBuild.productionFamilyBundleIdentifiers.contains(Bundle.main.bundleIdentifier ?? ""),
+    otherAppWasUsed: Bool = otherInstalledAppWasUsed(),
+    removeGrants: () -> Void = {}
   ) -> Bool {
     let holder =
       defaults.string(forKey: holderKey) ?? previousOwner ?? defaults.string(forKey: .byokOwnerUid)
       ?? presumedHolder(accountsHere: accountsHere, nextOwner: nextOwner)
     if holder != nil || nextOwner != nil, defaults.string(forKey: firstHolderKey) == nil {
+      let isSecondApp = claimsSharedFolder && owner(ofSharedFolder: sharedFolder) != nil
       if let holder, holder == previousOwner || accountsHere.contains(holder) {
-        if claimsSharedFolder { claim(sharedFolder, for: holder) }
-        copyFiles(of: sharedFolder, for: holder)
+        if claimsSharedFolder { claim(sharedFolder, for: holder, keepingCopy: otherAppWasUsed) }
+        takeCopy(of: sharedFolder, for: holder)
       }
+      if isSecondApp { removeCopy(of: sharedFolder) }
       defaults.set(holder ?? "", forKey: firstHolderKey)
     }
-    if claimsSharedFolder, let first = defaults.string(forKey: firstHolderKey) { claim(sharedFolder, for: first) }
+    if claimsSharedFolder, let first = defaults.string(forKey: firstHolderKey) {
+      claim(sharedFolder, for: first, keepingCopy: otherAppWasUsed)
+    }
     let inPlace = domain.flatMap { defaults.persistentDomain(forName: $0) }?.filter { isAccountKey($0.key) } ?? [:]
     guard let nextOwner, nextOwner != holder else {
       if let holder { defaults.set(holder, forKey: holderKey) }
@@ -108,6 +114,11 @@ enum AccountSettings {
     // Until the holder is set again an interrupted exchange starts over from
     // here, and what is in place by then is not saved for anyone.
     defaults.set("", forKey: holderKey)
+    removeGrants()
+    // Setup that the leaving account did not finish would go on with its answers.
+    if holder != nil, !defaults.bool(forKey: .hasCompletedOnboarding) {
+      OnboardingFlow.clearPersistedState(in: defaults)
+    }
     let own = defaults.dictionary(forKey: savedKey(for: nextOwner))
     for key in Set(inPlace.keys).union(reloadedKeys) where own != nil || !carriedOverKeys.contains(key) {
       defaults.removeObject(forKey: key)
@@ -155,7 +166,6 @@ enum AccountSettings {
   @MainActor
   static func clearSharedState() {
     announceChange()
-    AuthService.clearMachineWideConnectorGrants()
     OnboardingChatPersistence.clear()
     APIKeyService.shared.clear()
     LiveTranscriptMonitor.shared.reset()
@@ -185,7 +195,10 @@ enum AccountSettings {
     do {
       if FileManager.default.fileExists(atPath: own.path) { try FileManager.default.removeItem(at: own) }
       // What people put into the shared folder themselves stays, but is nobody's now.
-      if ownsSharedFolder { try Data().write(to: ownerFile(in: sharedFolder)) }
+      if ownsSharedFolder {
+        removeCopy(of: sharedFolder)
+        try Data().write(to: ownerFile(in: sharedFolder))
+      }
     } catch {
       logError("AccountSettings: could not remove the files of a deleted account", error: error)
     }
@@ -220,8 +233,10 @@ enum AccountSettings {
     try? String(contentsOf: ownerFile(in: shared), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  private static func claim(_ shared: URL, for ownerID: String) {
+  private static func claim(_ shared: URL, for ownerID: String, keepingCopy: Bool) {
     guard !ownerID.isEmpty, owner(ofSharedFolder: shared) == nil else { return }
+    // Before the folder has a name: what its account adds afterwards is its own.
+    if keepingCopy { copyFiles(from: shared, to: copyFolder(of: shared)) }
     let draft = shared.appendingPathComponent(".account-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: draft) }
     do {
@@ -236,21 +251,44 @@ enum AccountSettings {
     }
   }
 
+  /// The files that every account used until the folder got its name, kept for
+  /// the account of the other installed app.
+  private static func copyFolder(of shared: URL) -> URL { ownFolder(of: ".before-accounts", in: shared) }
+
+  private static func removeCopy(of shared: URL) {
+    do {
+      try FileManager.default.removeItem(at: copyFolder(of: shared))
+    } catch CocoaError.fileNoSuchFile {
+    } catch {
+      logError("AccountSettings: could not remove the copy of the shared files", error: error)
+    }
+  }
+
+  /// Whether the other installed Omi app has preferences on this Mac.
+  static func otherInstalledAppWasUsed() -> Bool {
+    AppBuild.productionFamilyBundleIdentifiers.contains {
+      $0 != Bundle.main.bundleIdentifier && UserDefaults.standard.persistentDomain(forName: $0)?.isEmpty == false
+    }
+  }
+
   /// When the folder is another account's, because a different Omi app named it
   /// first, an account that was using it goes on with a copy of its files.
-  private static func copyFiles(of shared: URL, for ownerID: String) {
+  private static func takeCopy(of shared: URL, for ownerID: String) {
     guard let owner = owner(ofSharedFolder: shared), owner != ownerID else { return }
-    let own = ownFolder(of: ownerID, in: shared)
+    copyFiles(from: copyFolder(of: shared), to: ownFolder(of: ownerID, in: shared))
+  }
+
+  private static func copyFiles(from source: URL, to target: URL) {
     do {
       try LocalMcpStore.copyServers(
-        from: shared.appendingPathComponent("mcp.json"), to: own.appendingPathComponent("mcp.json"))
+        from: source.appendingPathComponent("mcp.json"), to: target.appendingPathComponent("mcp.json"))
     } catch {
-      logError("AccountSettings: could not copy the servers to the account's own folder", error: error)
+      logError("AccountSettings: could not copy the servers", error: error)
     }
     do {
-      try copySkills(from: shared.appendingPathComponent("skills"), into: own)
+      try copySkills(from: source.appendingPathComponent("skills"), into: target)
     } catch {
-      logError("AccountSettings: could not copy the skills to the account's own folder", error: error)
+      logError("AccountSettings: could not copy the skills", error: error)
     }
   }
 
