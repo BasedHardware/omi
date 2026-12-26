@@ -1948,7 +1948,7 @@ class ListenReceiver(ReplayFilterMixin):
                 self._replay_tail_bytes = 0
                 self._window_replay_cutoff_sample = window_ring.finalized_sample
             elif isinstance(previous, ReplayTailSocket):
-                self._replay_live_tail.extendleft(reversed(previous.take_tail()))
+                self._replay_live_tail.extendleft(reversed(previous.take_tail(epoch)))
                 self._replay_tail_bytes = sum(len(packet.data) for packet in self._replay_live_tail)
             retire = getattr(previous, 'retire_for_replay', None)
             if (window_ring is not None or planned_idle) and callable(retire):

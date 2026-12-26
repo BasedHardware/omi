@@ -1,0 +1,75 @@
+GET /v1/action-items  query=completed,limit,offset
+POST /v1/action-items  body=description
+GET /v1/action-items/ids  query=completed
+GET /v1/action-items/{}
+PATCH /v1/action-items/{}/completed  query=completed
+GET /v1/apps
+POST /v1/apps/disable  query=app_id
+POST /v1/apps/enable  query=app_id
+GET /v1/apps/enabled
+POST /v1/apps/review  query=app_id  body=score
+GET /v1/apps/{}
+GET /v1/apps/{}/reviews
+POST /v1/connectors/synthesize  body=items,source
+GET /v1/conversations  query=limit,offset,statuses
+POST /v1/conversations/from-segments  body=transcript_segments
+POST /v1/conversations/merge  body=conversation_ids
+POST /v1/conversations/topic  body=transcript
+DELETE /v1/conversations/{}
+GET /v1/conversations/{}
+PATCH /v1/conversations/{}/action-items  body=items_idx,values
+PATCH /v1/conversations/{}/folder
+POST /v1/conversations/{}/reprocess
+PATCH /v1/conversations/{}/segments/assign-bulk  body=assign_type,segment_ids
+PATCH /v1/conversations/{}/starred  query=starred
+PATCH /v1/conversations/{}/title  query=title
+PATCH /v1/conversations/{}/visibility  query=value
+GET /v1/folders
+POST /v1/folders  body=name
+DELETE /v1/folders/{}
+PATCH /v1/folders/{}
+POST /v1/goals  body=title
+GET /v1/goals/all
+GET /v1/goals/suggest
+DELETE /v1/goals/{}
+PATCH /v1/goals/{}
+GET /v1/goals/{}/advice
+PATCH /v1/goals/{}/progress  query=current_value
+GET /v1/integrations/google_calendar
+GET /v1/integrations/google_calendar/oauth-url
+DELETE /v1/knowledge-graph
+GET /v1/knowledge-graph
+POST /v1/knowledge-graph/extract  body=text
+POST /v1/knowledge-graph/rebuild
+GET /v1/mcp/keys
+GET /v1/mcp/sse
+POST /v1/memories/extract  body=text
+GET /v1/payments/cancel
+POST /v1/payments/checkout-session  body=price_id
+POST /v1/payments/customer-portal
+GET /v1/payments/overage-info
+GET /v1/payments/success  query=session_id
+POST /v1/payments/upgrade-subscription  body=price_id
+PATCH /v1/users/ai-profile
+POST /v1/users/ai-profile/synthesize
+GET /v1/users/language
+PATCH /v1/users/language  body=language
+GET /v1/users/me/subscription
+GET /v1/users/me/trial
+GET /v1/users/me/usage-quota
+GET /v1/users/people
+POST /v1/users/people  body=name
+POST /v1/users/store-recording-permission  query=value
+GET /v1/users/transcription-preferences
+GET /v2/apps
+GET /v2/apps/search
+POST /v2/files  body=files
+GET /v2/messages
+POST /v2/messages  query=app_id  body=text
+POST /v2/voice-message/transcribe
+GET /v3/memories  query=limit,offset
+POST /v3/memories  body=content
+POST /v3/memories/batch  body=memories
+DELETE /v3/memories/{}
+PATCH /v3/memories/{}
+PATCH /v3/memories/{}/visibility
