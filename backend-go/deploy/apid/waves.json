@@ -141,14 +141,14 @@
       "env": [],
       "iam": [],
       "routes": [
-        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/latest"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/stable"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/version"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/appcast.xml"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/latest"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/beta"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/windows"},
-        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/update-feed/windows"},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/latest", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/stable", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/firmware/version", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/appcast.xml", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/latest", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/beta", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/download/windows", "graduated": true},
+        {"unit": "updates", "method": "GET", "pattern": "/v2/desktop/update-feed/windows", "graduated": true},
         {"unit": "desktop", "method": "GET", "pattern": "/.well-known/apple-developer-domain-association.txt"},
         {"unit": "desktop", "method": "GET", "pattern": "/v2/agent/status"}
       ]
