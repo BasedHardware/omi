@@ -138,8 +138,9 @@ sound until somebody lifts it.
 
 The command erases nothing that is stored. It exists only where `DELETED_TIME_ENABLED=on` is set: without it `ops.py`
 does not know `deleted-time`. Set it only when every server has it on too: the command cannot see their setting, and
-without them the time has no effect (`docs/listen_pusher_pipeline/sync-and-recovery.md`). After `set`, wait 5 minutes
-before anything is erased: until then a server may still use its last list of accounts.
+without them the time has no effect (`docs/listen_pusher_pipeline/sync-and-recovery.md`). Erase nothing on the
+strength of a deleted time yet, however long ago it was set: a server that cannot refresh its list of accounts can use the
+old one for up to 6 hours, and until then it accepts and shows sound from the deleted time.
 
 ## Retention check and DSAR export
 

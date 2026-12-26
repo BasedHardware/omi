@@ -861,8 +861,12 @@ is a failed read, in Python and in Go.
 An account without a deleted time is not affected by a failed read. Every Python process keeps a list of the accounts that
 have the document (`AccountScope`, refreshed each minute, checked against a count, usable for 6 hours while the refresh
 fails). The upload route, GPU admission and the readers look up only accounts on it. A Finish and the builder's commit
-always ask for the document, and go on without it only if a list at most 5 minutes old clears the account. So after `set`,
-wait 5 minutes before erasing anything. A process that never got a list looks everybody up, as the only safe answer.
+always ask for the document, and go on without it only if a list at most 5 minutes old clears the account. A process that
+never got a list looks everybody up, as the only safe answer.
+
+No waiting time after `set` makes erasing safe. While its refresh fails, a process can use a list from before the `set`
+for up to 6 hours. In that time it accepts and shows sound from the deleted time. Until the servers can prove that they
+know the new time, set no real time and erase nothing because of one.
 
 Cost while on: one more document in the batched read before a vendor call and in the builder's commit, one small read per
 builder pass and per Finish, one per upload that Go serves, and two small queries a minute per process. The other lookups
