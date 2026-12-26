@@ -158,7 +158,7 @@ async def test_two_deleted_talks_are_held_one_after_the_other(real):
     assert await service.reconcile('u') == 'committed' and cards(real.rows) == [('c',)]
 
 
-@pytest.mark.parametrize('case', ['recording', 'claimed', 'full', 'edited', 'unreadable'])
+@pytest.mark.parametrize('case', ['recording', 'claimed', 'full', 'edited', 'unreadable', 'half a day'])
 async def test_when_the_recordings_of_the_talk_are_not_certain_nothing_is_released(
     real, budget_group, monkeypatch, case
 ):
@@ -170,6 +170,8 @@ async def test_when_the_recordings_of_the_talk_are_not_certain_nothing_is_releas
         start = AT + timedelta(seconds=35)
         real.rows[C + 'b']['claims'] = [claim('live', start, 5)]
         real.rows[C + 'live'] = derived('live', start, 5, ['b'])
+    elif case == 'half a day':  # Longer than one look at the recordings around it covers.
+        real.rows[C + 'b'].update(finished_at=AT + timedelta(hours=13))
     elif case == 'full':
         monkeypatch.setattr(store, 'HEAD_SET_ASIDE_MAX', 1)
     elif case == 'edited':
@@ -179,6 +181,24 @@ async def test_when_the_recordings_of_the_talk_are_not_certain_nothing_is_releas
     held = await refused_run(real)
     assert not held.get(LIST) and store.backoff_state('u')[0] > datetime.now(timezone.utc)
     assert 'c' in owed(real.rows) and ('c',) not in cards(real.rows)
+
+
+@pytest.mark.parametrize('missing', [None, 'settled', 'gone'])
+async def test_every_recording_of_the_talk_has_to_be_found_waiting(real, missing):
+    """The park names them after the commit was refused: one can be placed or erased in between."""
+    recording(real.rows, 'b', 30)
+    for rid in 'ab':
+        real.rows[C + rid]['v3_pending_since'] = AT
+    if missing == 'settled':
+        real.rows[C + 'b']['v3_pending'] = False
+    elif missing == 'gone':
+        del real.rows[C + 'b']
+    recording(real.rows, 'e', 5)  # Its minutes are those of a, so that there is a group without b too.
+    for _ in range(PASSES - 1):
+        store.record_blocked('u', 'token', DELETED, head='a', group=('a', 'b'))
+    ripen(real.rows[LEASE])
+    store.record_blocked('u', 'token', DELETED, head='a', group=('a', 'b'))
+    assert (real.rows[LEASE].get(LIST) or []) == ([] if missing else ['a', 'e', 'b'])
 
 
 async def test_a_recording_without_a_time_neither_joins_the_talk_nor_stops_the_rest(real):
@@ -191,16 +211,39 @@ async def test_a_recording_without_a_time_neither_joins_the_talk_nor_stops_the_r
     assert ('c',) in cards(real.rows) and not any('e' in card for card in cards(real.rows))
 
 
-@pytest.mark.parametrize('seconds', [35, 60, 330])
-async def test_a_late_piece_of_the_talk_waits_with_it(real, seconds):
+async def test_a_late_recording_of_the_same_minutes_waits_with_the_talk(real):
+    """It can hold the same words, so it is not planned without them."""
     recording(real.rows, 'b', 30)
     delete_conversation(real.rows)
     await refused_run(real)
-    recording(real.rows, 'e', seconds)
-    real.rows[C + 'e']['v3_pending_since'] = datetime.now(timezone.utc)
+    recording(real.rows, 'e', 35, v3_pending_since=datetime.now(timezone.utc))
     await real.run(3)
     assert cards(real.rows) in ([], [('c',)]) and {'a', 'b', 'e'} <= owed(real.rows)
     assert set(real.rows[LEASE][WHY].values()) == {store.PULLED_BACK}
+
+
+@pytest.mark.parametrize('seconds', [-60, 60])
+async def test_a_late_recording_beside_the_talk_gets_a_card_without_the_deleted_words(real, seconds):
+    """One minute before it, the whole talk would get another id and the deleted words would be shown again."""
+    recording(real.rows, 'b', 30)
+    delete_conversation(real.rows)
+    await refused_run(real)
+    recording(real.rows, 'e', seconds, v3_pending_since=datetime.now(timezone.utc))
+    await real.run(3)
+    assert cards(real.rows) == [('c',), ('e',)] and owed(real.rows) == {'a', 'b'}
+    shown = outside_recordings(real.rows)
+    assert WORDS['e'] in shown and not any(WORDS[rid] in shown for rid in 'ab')
+
+
+async def test_a_recording_that_the_talk_shares_with_another_one_brings_that_one_along(real, monkeypatch):
+    """b holds the end of the deleted talk and the start of the next, which d goes on with."""
+    WORDS_D = 'and that is how the holiday plan for the lake came about'
+    recording(real.rows, 'b', 30, [(0, WORDS['b']), (3000, WORDS['e'])])
+    recording(real.rows, 'd', 3100, [(0, WORDS_D)])
+    delete_conversation(real.rows)
+    held = await refused_run(real)
+    assert real.refusals[-1][3] == ('a', 'b', 'd') and held[LIST] == ['a', 'b', 'd']
+    assert await service.reconcile('u') == 'committed' and cards(real.rows) == [('c',)]
 
 
 async def test_the_talk_comes_back_once_when_its_marker_is_gone_and_the_hold_is_over(real):
