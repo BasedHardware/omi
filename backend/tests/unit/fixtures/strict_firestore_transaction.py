@@ -314,6 +314,7 @@ class StrictFirestoreDocument:
                     'recording_pieces',
                     'v3_claims_transferred_to',
                 ],
+                ['pre_pairing_quarantined', 'home_hidden_reason'],
                 _CUT_FIELDS[1:],  # 'recording' is filtered out above
                 ['sync_batch_session_id'],
                 [
@@ -836,6 +837,7 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
+            ['pre_pairing_quarantined', 'home_hidden_reason'],
             _CUT_FIELDS,
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')

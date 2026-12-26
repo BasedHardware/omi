@@ -65,12 +65,14 @@ LISTINGS = Counter(
 # What workerd records for a piece. ``conflict``: its name holds other or unidentified audio, which is left alone.
 # ``no_retained_text``: the conversation holds none of its words now. Both stay owed and are looked at again
 # whenever their session is saved. ``staged_missing`` is final: there is nothing left to save from.
-STATE = {'stored': 'saved', 'present': 'saved'}
+# ``before_pairing``: no shown card holds its words. The piece takes the state of a recording that is hidden whole.
+STATE = {'stored': 'saved', 'present': 'saved', 'before_pairing': 'row_sync_off'}
 # The states nobody looks at again, so every save that settles one leaves less to do.
 FINAL = ('stored', 'present', 'no_words', 'staged_missing')
 SETTLED = ('stored', 'present', 'no_words', 'no_retained_text', 'conflict', 'staged_missing')
 # The owed outcomes are asked for again; the others are final. ``merging``: a merge is running on the target.
-# ``target_changed``: the target was merged away or deleted while the audio was written.
+# ``target_changed``: while the audio was written, the target was merged away or deleted, or one of its cards was
+# hidden or shown.
 # ``handed_back``: the saver stored the pieces, and Cloud Run is asked to list them with the conversation's raw audio.
 # ``unplaced``: the v3 builder has not placed the text of an undated recording yet, and may still hide it.
 OWED = ('blocked', 'failed', 'redirect_unresolved', 'merging', 'target_changed', 'handed_back', 'unplaced')
@@ -97,11 +99,12 @@ ROW_SYNC_OFF = (
 CORRECT_ENV = 'GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED'
 UNIT = 'final:batch:'  # Before a piece's key on its lines. Python batch uses it for its own units too.
 MERGE_HOPS = 16
+HIDDEN_FIELDS = ['pre_pairing_quarantined', 'home_hidden_reason']
 # A long save records its progress this often, so one cut short does not start over.
 BATCH = 50
 # A save ends here and workerd asks for the next one, because it holds a pool thread that may be held for 60 s.
 SAVE_SECONDS = 45
-for _outcome in (*SETTLED, 'row_sync_off', 'failed', 'erased'):
+for _outcome in (*SETTLED, 'before_pairing', 'row_sync_off', 'failed', 'erased'):
     PIECES.labels(_outcome)
 for _outcome in ('saved', 'unlisted', 'gate_busy', *REFUSED, *OWED, *(f'row_sync_off_{kind}' for kind in ROW_SYNC_OFF)):
     SESSIONS.labels(_outcome)
@@ -173,6 +176,41 @@ def _unplaced(row) -> bool:
     """Only an undated recording can be hidden as from before pairing after its text is published. The builder decides
     it in the commit that clears ``v3_pending``, which the text itself had set."""
     return row.get('capture_time_trust') == 'untrusted' and bool(row.get('v3_pending'))
+
+
+def _shown(client, uid, row) -> tuple[list[tuple[float, float]], list[tuple[float, float]]] | None:
+    """None unless some cards of an undated recording are hidden as from before pairing. Then the times that only its
+    other cards hold, and the hidden times. Only undated recordings feed a hidden card. A failed read raises, so the
+    recording stays owed."""
+    claims = row.get('claims') or []
+    if row.get('capture_time_trust') != 'untrusted' or not claims:
+        return None
+    conversations = client.collection('users').document(uid).collection('conversations')
+    refs = [conversations.document(cid) for cid in sorted({claim['conversation_id'] for claim in claims})]
+    cards = {card.id: card.to_dict() for card in client.get_all(refs, field_paths=HIDDEN_FIELDS) if card.exists}
+    if not any(is_pre_pairing_quarantined(card) for card in cards.values()):
+        return None
+    shown, hidden = [], []
+    for claim in claims:
+        card = cards.get(claim['conversation_id'])
+        if card is not None:  # A card that is gone shows nothing.
+            spans = hidden if is_pre_pairing_quarantined(card) else shown
+            spans.append((claim['start'].timestamp(), claim['end'].timestamp()))
+    hidden = _joined(hidden)
+    kept = _joined(shown)
+    for start, end in hidden:
+        kept = [part for a, b in kept for part in ((a, min(b, start)), (max(a, end), b)) if part[0] < part[1]]
+    return kept, hidden
+
+
+def _joined(spans) -> list[tuple[float, float]]:
+    joined: list[tuple[float, float]] = []
+    for start, end in sorted(spans):
+        if joined and start <= joined[-1][1]:
+            joined[-1] = joined[-1][0], max(joined[-1][1], end)
+        else:
+            joined.append((start, end))
+    return joined
 
 
 def _policy(client, uid, row) -> tuple[str | None, str]:
@@ -297,6 +335,18 @@ def _parts(retained, segments: int) -> list[tuple[float, float]] | None:
     return [(s['start'], s['end']) for s in retained if s['end'] > s['start']]
 
 
+def _shown_parts(shown, retained, parts, start, end) -> list[tuple[float, float]] | None:
+    """``parts``, or only the shown times of its words when a hidden card reaches into the piece or holds some of them."""
+    kept, hidden = shown
+    words = [(start + s['start'], start + s['end']) for s in retained if s['end'] > s['start']]
+    cut = [(max(a, x), min(b, y)) for a, b in words for x, y in kept]
+    cut = [(a, b) for a, b in cut if b - a > piece_audio.TOLERANCE]
+    lost = sum(b - a for a, b in words) - sum(b - a for a, b in cut)
+    if lost <= piece_audio.TOLERANCE * len(words) and not any(a < end and b > start for a, b in hidden):
+        return parts
+    return [(a - start, b - start) for a, b in cut]
+
+
 def _save_piece(save: '_Save', piece: dict) -> str:
     """What happened to one piece: a member of ``SETTLED``, ``failed`` or a refusal by the owner."""
     start, end, key = piece['capture_start'], piece['capture_end'], piece['key']
@@ -308,6 +358,10 @@ def _save_piece(save: '_Save', piece: dict) -> str:
     if not piece['audio_uri']:
         return 'staged_missing'
     parts = _parts(retained, piece['segments'])
+    if save.shown is not None:
+        parts = _shown_parts(save.shown, retained, parts, start, end)
+        if parts == []:
+            return 'before_pairing'
     item = _Piece(
         segment_id=key,
         owner_id=save.uid,
@@ -362,8 +416,8 @@ def _would_store(save, item, parts, duration) -> str:
 class _Save:
     """One save of one session into the live conversation that holds its words."""
 
-    def __init__(self, client, uid, session, origin, target, row, level, dry_run, deadline, last_try=False):
-        self.last_try = last_try
+    def __init__(self, client, uid, session, origin, target, row, level, dry_run, deadline, last_try=False, shown=None):
+        self.last_try, self.shown = last_try, shown
         self.client, self.uid, self.session, self.origin, self.target = client, uid, session, origin, target
         self.row, self.level, self.dry_run, self.deadline = row, level, dry_run, deadline
         self.segments = _segments(uid, row)
@@ -422,17 +476,19 @@ class _Save:
 
     def _moved(self) -> str | None:
         """Only a target that is still the same live conversation after a write may be recorded. One that was hidden
-        meanwhile loses what this save wrote and did not record: those generations only, and only when the row that was
-        just read says so. The staged copies stay, so a later save can store them again."""
+        meanwhile, or whose cards were hidden or shown, loses what this save wrote and did not record: those
+        generations only, and only when what was just read says so. The staged copies stay, so a later save can store
+        them again."""
         if self.obligation is None:
             return None
         state, now, row = _target(self.client, self.uid, self.session, self.origin)
         if (state, now) == ('live', self.target):
-            if not is_pre_pairing_quarantined(row):
+            hidden = is_pre_pairing_quarantined(row)
+            if not hidden and _shown(self.client, self.uid, row) == self.shown:
                 return None
             if self.written:
                 self._erase(self.written)
-            return 'before_pairing'
+            return 'before_pairing' if hidden else 'target_changed'
         return 'merging' if state == 'merging' else 'target_changed'
 
     def run(self, pieces) -> tuple[str, dict[str, str]]:
@@ -547,6 +603,7 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
     states: dict[str, str] = {}
     kept, corrected = None, {}
     state, target, row = _target(client, uid, session, origin)
+    shown = None
     if state == 'live' and row is not None:
         outcome, level = _policy(client, uid, row)
         if outcome is None and is_pre_pairing_quarantined(row):
@@ -555,6 +612,8 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
             outcome = 'unplaced'
         elif outcome is None and row.get('v3_derived'):
             outcome = 'unlisted_card'
+        if outcome is None and (shown := _shown(client, uid, row)) is not None and not shown[0]:
+            outcome, kept = 'row_sync_off', 'before_pairing'  # Hidden whole, only not marked so.
         if outcome is None:
             try:
                 assert_batch_write_allowed(client, None, uid, conversation_ids=(target,), live=True)
@@ -566,7 +625,7 @@ def save(uid: str, session: str, *, dry_run: bool = False, last_try: bool = Fals
                 elif kept:
                     outcome = 'row_sync_off'
                 else:
-                    work = _Save(client, uid, session, origin, target, row, level, dry_run, deadline, last_try)
+                    work = _Save(client, uid, session, origin, target, row, level, dry_run, deadline, last_try, shown)
                     counts = work.counts
                     outcome, states = work.run(pieces)
                     if outcome == 'before_pairing':

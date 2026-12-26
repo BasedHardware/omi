@@ -151,6 +151,12 @@ needs the builder looked at (`v3_pending`), before staging deletes its audio. It
 `omi-go-session-audio-overdue` firing. One that is hidden while its save runs loses what that save wrote; the staged
 copies stay. A copy that an earlier save stored is not touched.
 
+An undated recording can be hidden only in part: some of its cards are hidden and others are shown. Then only the times
+of words on a shown card are saved, as after a deletion, and a time that both hold counts as hidden. A piece without any
+such words counts as `before_pairing` in `omi_go_session_audio_chunks_total`, gets the state `row_sync_off` and is looked
+at again with the recording's next save. If the cards cannot be read, nothing is stored and the recording stays owed. If
+a card is hidden or shown while the save runs, the save drops what it wrote and starts again (`target_changed`).
+
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
 nothing is stored there.
 
