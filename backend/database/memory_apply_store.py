@@ -2016,46 +2016,6 @@ def _replace_conversation_source_firestore_transaction(
     )
 
 
-def atomic_bump_source_generation(uid: str, *, db_client: Any) -> MemoryControlState:
-    """Atomically advance canonical apply ``source_generation`` (Q7 reprocess)."""
-    transaction = db_client.transaction()
-    return _atomic_bump_source_generation_transaction(transaction, db_client, uid)
-
-
-@transactional
-def _atomic_bump_source_generation_transaction(
-    transaction: Any,
-    db_client: Any,
-    uid: str,
-) -> MemoryControlState:
-    now = datetime.now(timezone.utc)
-    collections = MemoryCollections(uid=uid)
-    control_ref = db_client.document(collections.memory_apply_control_state)
-    snapshot = control_ref.get(transaction=transaction)
-    if not getattr(snapshot, "exists", False):
-        control = MemoryControlState(
-            uid=uid,
-            head_commit_id="head0",
-            account_generation=1,
-            source_generation=1,
-            updated_at=now,
-        )
-    else:
-        control = parse_snapshot_strict(MemoryControlState, snapshot, payload_from_snapshot=_typed_doc)
-    try:
-        require_writer_admitted(control, MemoryWriterClass.compatibility)
-    except WriterAdmissionError as exc:
-        raise MemoryFirestoreApplyError(str(exc)) from exc
-    bumped = control.model_copy(
-        update={
-            "source_generation": control.source_generation + 1,
-            "updated_at": now,
-        }
-    )
-    transaction.set(control_ref, firestore_data(bumped))
-    return bumped
-
-
 @track_queue_transaction(transactional)
 def _apply_long_term_patch_firestore_transaction(
     transaction: Any,
@@ -2891,7 +2851,6 @@ __all__ = [
     "MissingMemoryDocument",
     "MemoryFirestoreApplyError",
     "apply_long_term_patch_firestore",
-    "atomic_bump_source_generation",
     "cleanup_expired_memory_deletion_receipts",
     "privacy_deletion_receipt_id",
     "replace_conversation_source_firestore",

@@ -69,31 +69,6 @@ def get_plan_allocation(plan: PlanType | str, allocation: str) -> Mapping[str, A
         raise KeyError(f'{PlanType(plan).value} has no {allocation!r} allocation') from error
 
 
-def get_measurement_contract(allocation: str) -> Mapping[str, Any]:
-    try:
-        return MEASUREMENT_CONTRACTS[allocation]
-    except KeyError as error:
-        raise KeyError(f'no measurement contract exists for {allocation!r}') from error
-
-
-def get_plan_contract(plan: PlanType | str) -> Mapping[str, Any]:
-    """Return one joined view of a plan's policy and measurement coverage."""
-
-    definition = get_plan_definition(plan)
-    return {
-        'catalog_revision': CATALOG_REVISION,
-        'catalog_sha256': CATALOG_SHA256,
-        'plan': definition,
-        'features': {
-            allocation: {
-                'policy': policy,
-                'measurement': get_measurement_contract(allocation),
-            }
-            for allocation, policy in definition['allocations'].items()
-        },
-    }
-
-
 def allocation_limit(
     plan: PlanType | str,
     allocation: str,
@@ -396,8 +371,6 @@ __all__ = [
     'configured_billing_price_plans',
     'get_plan_allocation',
     'get_plan_definition',
-    'get_measurement_contract',
-    'get_plan_contract',
     'plan_uses_overage',
     'resolve_stripe_price_plan',
 ]

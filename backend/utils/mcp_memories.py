@@ -1,9 +1,8 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from utils.memory.product_authorization import ProductAuthorizationContext
-from utils.memory.default_read_rollout import MemoryReadDecision
 
 ACTIVITY_TAGS = {
     'activity',
@@ -78,76 +77,6 @@ def build_mcp_default_memory_write_context(auth: McpVerifiedAuth) -> ProductAuth
         key_id=auth.key_id,
         scopes=tuple(scope for scope in auth.scopes if scope in {'memories.read', 'memories.write'}),
     )
-
-
-@dataclass(frozen=True)
-class McpMemorySearchResult:
-    memories: List[Dict[str, Any]]
-    read_decision: MemoryReadDecision
-    fallback_reason: Optional[str] = None
-
-    @property
-    def should_use_legacy_fallback(self) -> bool:
-        return False
-
-
-@dataclass(frozen=True)
-class McpMemoryListResult:
-    memories: List[Dict[str, Any]]
-    read_decision: MemoryReadDecision
-    fallback_reason: Optional[str] = None
-
-    @property
-    def should_use_legacy_fallback(self) -> bool:
-        return False
-
-
-def mcp_legacy_read_authorized(result: 'McpMemorySearchResult | McpMemoryListResult') -> bool:
-    """Historical storage is never a second MCP product authority."""
-    return False
-
-
-MCP_MEMORY_READ_DENIED_FALLBACK_REASON = 'memory_read_denied'
-
-
-def mcp_denied_read_payload(result: 'McpMemorySearchResult | McpMemoryListResult') -> Optional[Dict[str, Any]]:
-    """Client-visible payload for a refused MCP memory read, or None to serve an empty result.
-
-    Callers reach this only after `mcp_legacy_read_authorized` has refused the legacy
-    surface. Every such state is an authorization or indeterminate-rollout condition the
-    caller cannot see or act on, so it must be reported rather than rendered as an empty
-    account — an empty success is indistinguishable from "you have no memories", which is
-    the reading most likely to make a user believe their data was deleted. The payload
-    mirrors the existing grant-denial shape so both refusals read the same to a client.
-
-    Returning the whole payload rather than a bare reason keeps both the classification and
-    the wire shape here, so each surface adds only its own raise.
-    """
-    reason = result.fallback_reason or MCP_MEMORY_READ_DENIED_FALLBACK_REASON
-    return {'enabled': False, 'reason': reason, 'consumer': 'mcp'}
-
-
-def build_mcp_default_memory_rollout_observability(
-    decision: Any,
-) -> Dict[str, Any]:
-    from utils.memory.default_read_rollout import build_default_read_rollout_observability
-
-    observability = build_default_read_rollout_observability(decision)
-    return {
-        'uid': decision.uid,
-        'source_path': decision.source_path,
-        'enabled': decision.memory_default_mcp_enabled,
-        'reason': observability['reason'],
-        'mode': observability['mode'],
-        'memory_reads_enabled': observability['memory_reads_enabled'],
-        'legacy_reads_authoritative': observability['legacy_reads_authoritative'],
-        'mcp_default_memory_grant': observability['default_memory_grant'],
-        'archive_default_visible': observability['archive_default_visible'],
-        'archive_capability': observability['archive_capability'],
-        'fallback_reason': observability['fallback_reason'],
-        'grants': {'mcp_default_memory': observability['default_memory_grant']},
-        'capabilities': observability['capabilities'],
-    }
 
 
 def parse_mcp_datetime(value: Optional[str], field_name: str) -> Optional[datetime]:
@@ -292,98 +221,3 @@ def filter_and_sort_memories(
         )
 
     return filtered
-
-
-def search_default_mcp_memories(
-    *,
-    uid: str,
-    query: str,
-    limit: int,
-    db_client: Any,
-    rollout_capabilities: Optional[Any],
-    app_has_default_memory_grant: bool = True,
-    now: Optional[datetime] = None,
-) -> Optional[List[Dict[str, Any]]]:
-    """Search default-visible memory product memory for the MCP memory-search caller.
-
-    This is an explicit caller adapter for `/v1/mcp/memories/search`: callers must
-    pass memory read rollout capabilities and the MCP default-memory grant before it
-    touches Firestore. Archive capability is always false here; Archive remains
-    available only through the separate explicit product Archive search seam.
-
-    Returns `None` when the caller should keep using the legacy MCP memory path.
-    """
-
-    bounded_limit = max(1, min(limit, 20))
-    from utils.memory.memory_service import MemoryService
-
-    return MemoryService(db_client=db_client).search_mcp(uid, query, limit=bounded_limit)
-
-
-def list_default_mcp_memories(
-    *,
-    uid: str,
-    limit: int,
-    offset: int,
-    db_client: Any,
-    rollout_decision: Optional[Any] = None,
-    rollout_capabilities: Optional[Any] = None,
-    app_has_default_memory_grant: bool = True,
-    categories: Optional[List[str]] = None,
-    reviewed: Optional[bool] = None,
-    manually_added: Optional[bool] = None,
-    now: Optional[datetime] = None,
-) -> McpMemoryListResult:
-    """List universal MCP memories while retaining the old result envelope."""
-    from utils.memory.memory_service import MemoryService
-
-    service = MemoryService(db_client=db_client)
-    bounded_limit = max(1, min(limit, 500))
-    bounded_offset = max(0, offset)
-    target_end = bounded_offset + bounded_limit
-    max_scan = 5000
-    scanned_offset = 0
-    source_rows: List[Dict[str, Any]] = []
-    # Read in universal pages, then apply sparse filters and the requested
-    # offset.  The old adapter fetched only the first 500 rows before slicing,
-    # silently hiding later memories from larger accounts.
-    while scanned_offset < max_scan and len(source_rows) < max_scan:
-        batch_limit = min(500, max_scan - scanned_offset)
-        batch = service.read(uid, limit=batch_limit, offset=scanned_offset)
-        if not batch:
-            break
-        source_rows.extend(memory.model_dump(mode='json') for memory in batch)
-        scanned_offset += len(batch)
-        if len(batch) < batch_limit:
-            break
-
-    memories = filter_and_sort_memories(
-        source_rows,
-        reviewed=reviewed,
-        manually_added=manually_added,
-        categories=categories,
-        sort='created_desc',
-    )
-    page = memories[bounded_offset:target_end]
-    return McpMemoryListResult(memories=page, read_decision=MemoryReadDecision.USE_MEMORY)
-
-
-def search_default_mcp_memories_vector(
-    *,
-    uid: str,
-    query: str,
-    limit: int,
-    db_client: Any,
-    rollout_capabilities: Optional[Any] = None,
-    app_has_default_memory_grant: bool = True,
-    rollout_decision: Optional[Any] = None,
-    vector_query: Optional[Callable[..., Any]] = None,
-    required_projection_commit_id: Optional[str] = None,
-    now: Optional[datetime] = None,
-) -> McpMemorySearchResult:
-    from utils.memory.memory_service import MemoryService
-
-    return McpMemorySearchResult(
-        memories=MemoryService(db_client=db_client).search_mcp(uid, query, limit=max(1, min(limit, 20))),
-        read_decision=MemoryReadDecision.USE_MEMORY,
-    )

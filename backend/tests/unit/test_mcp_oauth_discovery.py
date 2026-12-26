@@ -53,7 +53,6 @@ def add_server(monkeypatch):
             lambda **kwargs: async_client(transport=httpx.MockTransport(remote), **kwargs),
         )
         monkeypatch.setattr(http_client, 'safe_request_targets_async', safe_targets)
-        monkeypatch.setattr(mcp_client, 'safe_request_targets_async', safe_targets)
         monkeypatch.setattr(apps_router, 'fetch_brandfetch_logo', AsyncMock(return_value=None))
         monkeypatch.setattr(apps_router, 'get_user_from_uid', lambda uid: {})
         monkeypatch.setattr(apps_router, 'create_mcp_oauth_state', lambda app_id, uid: 'state')

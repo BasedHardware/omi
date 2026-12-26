@@ -30,8 +30,6 @@ from utils.memory.memory_authority import (
 )
 from utils.memory.read_resilience import transient_store_error
 
-MEMORY_SYSTEM_FIELD = "memory_system"
-
 # Each attempt on the apply-control read is bounded to seconds, not the SDK's
 # default 300-second document-read retry deadline (see
 # database/mcp_auth_read.py): this boundary owns the three-attempt budget, so
@@ -42,7 +40,6 @@ MEMORY_SYSTEM_FIELD = "memory_system"
 CANONICAL_APPLY_READ_TIMEOUT_SECONDS = float(os.getenv("CANONICAL_APPLY_READ_TIMEOUT_SECONDS", "3"))
 
 CANONICAL_MEMORY_MAINTENANCE_REGISTRY_COLLECTION = "canonical_memory_maintenance_registry"
-CANONICAL_MEMORY_MAINTENANCE_CURSOR_PATH = "canonical_memory_maintenance_control/cursor"
 CANONICAL_MEMORY_MAINTENANCE_REGISTRY_SCHEMA_VERSION = 1
 
 
@@ -217,7 +214,6 @@ def delete_canonical_memory_maintenance_registry_entry(uid: str, *, db_client: A
 
 
 __all__ = [
-    "CANONICAL_MEMORY_MAINTENANCE_CURSOR_PATH",
     "CANONICAL_MEMORY_MAINTENANCE_REGISTRY_COLLECTION",
     "CANONICAL_MEMORY_MAINTENANCE_REGISTRY_SCHEMA_VERSION",
     "CanonicalApplyStateUnavailable",

@@ -55,8 +55,8 @@ enum GeneratedSwiftToolExecutor: String {
 
 enum GeneratedToolExecutors {
   static let manifestVersion = 1
-  static let manifestDigest = "sha256:2485219c4f7346983e817847193494a8e8a1520ec1272925521e8bc7370ee23e"
-  static let chatFirstManifestDigest = "sha256:ce20a45ebe23f393a8c6898b1efde8b49b6367b53e0d494d6d958c4a6a334b58"
+  static let manifestDigest = "sha256:5c6d7f8702e6b7a9f88df82b08fee578abe01f37c0bc686395f41fbfd8ef0b78"
+  static let chatFirstManifestDigest = "sha256:4c92dcfb7c6ea4d8064526aba00a25d3bb3ac431ac34a6bc4adbdd761c75ae3b"
 
   static let aliasToCanonical: [String: GeneratedSwiftTool] = [
     "search_screen_history": .semanticSearch,
