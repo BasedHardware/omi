@@ -1202,7 +1202,8 @@ def finished_upload_with_speech_it_could_not_read(owner):
 def hold_that_moved_on_before_its_release(owner):
     """The rotation decides on the row that it read. By then the hold can wait on another upload, or be retained."""
     owner.conversation('live')
-    for name, moved in (('job', {'batch_job_id': 'bp_new'}), ('state', {'state': 'retained'})):
+    moves = {'job': {'batch_job_id': 'bp_new'}, 'state': {'state': 'retained'}, 'on-purpose': {'retain_audio': True}}
+    for name, moved in moves.items():
         owner.conversation(f'gone-{name}')
         owner.python_upload(f'bp_{name}', [f'gone-{name}', 'live'])
         path = owner.held(name, job=f'bp_{name}')
@@ -1482,6 +1483,137 @@ def go_copy_deleted_during_a_stop(owner):
     owner.later()
     owner.sweep(slow_pass_arrived=True)
     owner.assert_erased(path)
+
+
+def visit(owner, *, limit=None):
+    """The hurried pass and the slow rotation, twice each."""
+    with patch.dict(os.environ, {HELD_COPIES_SINCE: limit or os.environ[HELD_COPIES_SINCE]}):
+        for _ in range(2):
+            owner.later()
+            owner.sweep(slow_pass_arrived=True)
+
+
+def copy_that_was_not_handed_over(owner):
+    """The hold still waits for its turn, so no upload and no purge knows it. The copy stays, without a reason."""
+    owner.conversation('gone')
+    path = owner.held('h', state='held', target_conversation_id='gone')
+    owner.delete('gone')
+    visit(owner, limit='all')
+    owner.assert_kept(path)
+    assert owner.kept_reason() is None, owner.kept_reason()
+
+
+def whole_upload_purged_before_its_hold_names_it(owner):
+    """The only link between the two is gone before it is written. The copy stays, without a reason."""
+    owner.conversation('gone')
+    path = owner.held('h', state='held')
+    hand_over(owner, 'h', 'bp_one', ['gone'], lambda: owner.delete('gone'))
+    assert not upload_fields(owner, 'bp_one')
+    visit(owner, limit='all')
+    owner.assert_kept(path)
+    assert owner.kept_reason() is None, owner.kept_reason()
+
+
+def copy_that_arrives_during_a_purge(owner):
+    """The purge asked once whether the person has a copy, and the first one came after that. The copy stays."""
+    owner.conversation('gone')
+    owner.python_upload('bp_one', ['gone'])
+    owe, paths = held_copy_deletions.owe, []
+
+    def owe_before_the_copy(client, uid):
+        owns = owe(client, uid)
+        paths.append(owner.held('h', job='bp_one'))
+        return owns
+
+    with patch.object(held_copy_deletions, 'owe', owe_before_the_copy):
+        owner.delete('gone')
+    assert len(paths) == 1 and not upload_fields(owner, 'bp_one')
+    visit(owner, limit='all')
+    owner.assert_kept(paths[0])
+    assert owner.kept_reason() is None, owner.kept_reason()
+
+
+def shared_upload_whose_recovery_was_cancelled(owner):
+    """A cancelled recovery gave the living part no words."""
+    owner.conversation('gone')
+    owner.assert_kept(shared_upload(owner, recovery='cancelled'))
+    assert owner.kept_reason() == 'shared', owner.kept_reason()
+
+
+def shared_upload_whose_last_words_are_dropped(owner):
+    """The other part is deleted too, and projection drops its words. They never came, so the copy stays."""
+    path = shared_upload_whose_live_part_waits(owner)
+    owner.tombstone('live')
+    owner.transcribed('bp_two-1', **DROPPED)
+    visit(owner, limit='all')
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'shared', owner.kept_reason()
+
+
+def part_that_names_an_unknown_conversation(owner):
+    """Nothing says that the second name was ever a conversation, or that its owner deleted it."""
+    owner.conversation('gone')
+    owner.python_upload('bp_one', ['gone'])
+    owner.client.collection(f'{NS}_jobs').document('bp_one-0').update({'conversation_ids': ['gone', 'never']})
+    path = owner.held('h', job='bp_one')
+    owner.delete('gone')
+    visit(owner, limit='all')
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'shared', owner.kept_reason()
+
+
+def merge_target_that_is_deleted_later(owner):
+    """The mark of a merge is not taken back when the living conversation goes as well."""
+    donor, gone = merged_and_deleted(owner, 'x')
+    owner.python_upload('bp_h', [donor, gone])
+    path = owner.held('h', job='bp_h')
+    owner.delete(donor)
+    owner.delete(gone)
+    owner.delete('joined-x')
+    visit(owner, limit='all')
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'merged', owner.kept_reason()
+
+
+def finished_upload_trimmed_by_an_older_worker(owner):
+    """An older worker leaves no mark on a finished upload, so the slow rotation takes the copy, as it did before."""
+    donor, _ = merged_and_deleted(owner, 'x')
+    owner.known_to_batch()
+    owner.conversation('live')
+    owner.python_upload('bp_h', [donor, 'live'], projected=True)
+    owner.transcribed('bp_h-0', **DROPPED)
+    owner.transcribed('bp_h-1')
+    path = owner.held('h', job='bp_h')
+    with older_worker():
+        owner.delete(donor)
+    assert upload_fields(owner, 'bp_h')['segment_ids'] == ['bp_h-1']
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_erased(path)
+
+
+def mark_that_only_the_hold_has(owner):
+    """The hold says that a living conversation needs the copy. An upload without that mark does not overrule it."""
+    owner.conversation('gone')
+    owner.assert_kept_for('merged', hold={'held_copy_kept': 'merged'})
+    visit(owner, limit='all')
+    assert owner.states() == ['batch_admitted'], owner.states()
+
+
+def deleted_part_with_words_but_no_job(owner):
+    """Two parts are deleted. One waits for its words, and nothing names the conversations of the other."""
+    owner.known_to_batch()
+    owner.conversation('gone')
+    owner.conversation('live')
+    owner.python_upload('bp_h', ['gone', 'gone', 'live'])
+    owner.transcribed('bp_h-1', conversation_id='gone')
+    owner.transcribed('bp_h-2')
+    owner.client.collection(f'{NS}_jobs').document('bp_h-1').delete()
+    path = owner.held('h', job='bp_h')
+    owner.delete('gone')
+    assert upload_fields(owner, 'bp_h')['segment_ids'] == ['bp_h-2']
+    visit(owner, limit='all')
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'unknown', owner.kept_reason()
 
 
 def last_card_of_a_recording(owner):
@@ -1792,8 +1924,11 @@ def legal_hold_stops_the_erase(owner):
     """A hold placed after the deletion keeps the copy. Releasing it lets the same owed row finish."""
     path = projected_copy_of_a_deleted_conversation(owner)
     legal_holds.place_legal_hold(owner.uid, issuer=ISSUER, active=True)
+    before = {outcome: COPY_DELETION.labels(outcome=outcome)._value.get() for outcome in ('held', 'failed')}
     owner.sweep()
     owner.assert_kept(path)
+    counted = {outcome: COPY_DELETION.labels(outcome=outcome)._value.get() - n for outcome, n in before.items()}
+    assert counted == {'held': 1, 'failed': 0}, counted  # The pass ends before it reads a copy.
     owner.later()
     owner.sweep()
     owner.assert_kept(path)
@@ -2231,6 +2366,16 @@ CASES = (
     copy_released_before_a_stop,
     go_copy_with_all_words_during_a_stop,
     go_copy_deleted_during_a_stop,
+    copy_that_was_not_handed_over,
+    whole_upload_purged_before_its_hold_names_it,
+    copy_that_arrives_during_a_purge,
+    shared_upload_whose_recovery_was_cancelled,
+    shared_upload_whose_last_words_are_dropped,
+    part_that_names_an_unknown_conversation,
+    merge_target_that_is_deleted_later,
+    finished_upload_trimmed_by_an_older_worker,
+    mark_that_only_the_hold_has,
+    deleted_part_with_words_but_no_job,
     go_copy_whose_live_part_has_no_words,
     go_copies_that_no_delete_touched,
     source_that_a_merge_removed,

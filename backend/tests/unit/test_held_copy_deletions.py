@@ -241,6 +241,19 @@ def test_a_go_upload_settles_even_when_its_copy_stays(monkeypatch, receipt, proj
     assert (settled, bool(erases)) == ([projected], erased)
 
 
+def test_an_unreadable_state_fails_the_pass_that_a_deletion_owes(monkeypatch):
+    """The slow rotation comes again by itself. The owed pass must know, or its row would end."""
+
+    def unreadable(*_args):
+        raise RuntimeError('store unavailable')
+
+    row = {'state': 'batch_admitted', 'batch_job_id': 'bp_x'}
+    monkeypatch.setattr(cap_hold_recovery, '_release_deleted', unreadable)
+    assert asyncio.run(cap_hold_recovery.finish_handoff('u', SimpleNamespace(id='h'), row)) is False
+    with pytest.raises(RuntimeError):
+        asyncio.run(cap_hold_recovery.finish_handoff('u', SimpleNamespace(id='h'), row, after_delete=True))
+
+
 def test_waiting_copies_are_marked_minus_cleared():
     def waiting(reason):
         marked, cleared = (
