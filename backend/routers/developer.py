@@ -2979,9 +2979,10 @@ def update_conversation_endpoint(
             lifecycle_service.restore_discarded(uid, conversation_id)
 
     conversation = read_live_product(conversations_db.get_conversation, uid, conversation_id)
-    if conversation:
-        populate_folder_names(uid, [conversation])
-    return project_structured_defaults(conversation) if conversation else conversation
+    if not conversation:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    populate_folder_names(uid, [conversation])
+    return project_structured_defaults(conversation)
 
 
 # ******************************************************
