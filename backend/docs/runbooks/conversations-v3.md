@@ -705,6 +705,12 @@ longer records counts too while an old recording waits. See the
 [change note](../listen_pusher_pipeline/changes/2026-12-25-v3-stopped-people-count.md). With `CONVERSATIONS_V3_BOUNDED_PENDING` on, a legacy
 closure-budget or document-size park gets an early background attempt. A closure-budget park
 starts with eight seeds and can fall back to one. A document-size park starts with one seed.
+
+For recent unplaced speech, check `sum by (reason) (increase(omi_conversations_v3_recent_speech_blocked_total[75m]))`.
+The alert fires above zero for five minutes. This counts background park events, including retries.
+Failed loads and bounded pages can hide newer rows. Compare `omi_conversations_v3_park_decisions_total`
+by decision and rejected kind with the [last lease observation](../listen_pusher_pipeline/changes/2026-12-26-v3-background-park-evidence.md).
+
 The final commit remembers a successful smaller page on the builder lease. Before loading
 the projection, the builder can clear discarded or deleted markers within the oldest 50
 pending rows under that lease. A pass loads owner-wide unlocked windows one page at a time and,

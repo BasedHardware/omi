@@ -43,7 +43,7 @@ from database.redis_db import get_cached_user_geolocation
 from models.conversation_enums import ConversationStatus
 from models.geolocation import Geolocation
 from utils.app_integrations import trigger_external_integrations
-from utils.conversations.deleted_upload import owner_deleted, remove_deleted_upload, take_back
+from utils.conversations.deleted_upload import owner_deleted, remove_deleted_upload
 from utils.conversations import speaker_budget
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.duplicate_capture import link_duplicate_captures
@@ -218,8 +218,8 @@ async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data:
     """A delete of an uploaded recording wins, by row id or by client session id.
 
     A tombstoned row id is left for the delete that owns it. Only the session id has no owner
-    for the row, so this removes it, and so it does when the recording lost words before the upload
-    was shown. An unreadable legal hold raises: the job retries and nothing is erased.
+    for the row, so this removes it. An unreadable legal hold raises: the job retries and nothing
+    is erased.
     """
     session_id = (conversation_data.get('external_data') or {}).get('from_segments_client_session_id')
     if not session_id:
@@ -228,27 +228,12 @@ async def _upload_was_deleted(uid: str, conversation_id: str, conversation_data:
     def delete_wins() -> bool:
         if conversation_tombstones.is_deleted(uid, conversation_id):
             return True
-        if owner_deleted(uid, session_id):
-            remove_deleted_upload(uid, conversation_id)
-            return True
-        return take_back(uid, conversation_id) is not None
+        if not owner_deleted(uid, session_id):
+            return False
+        remove_deleted_upload(uid, conversation_id)
+        return True
 
     return await run_blocking(db_executor, delete_wins)
-
-
-async def _upload_still_waits(uid: str, conversation_id: str, conversation_data: dict, job_id: str) -> bool:
-    if not (conversation_data.get('external_data') or {}).get('from_segments_client_session_id'):
-        return False
-    fields = ['status', 'deleted', 'finalization_job_id']
-    row = await run_blocking(
-        db_executor, conversations_db.get_conversation_raw_snapshot, uid, conversation_id, field_paths=fields
-    )
-    return bool(
-        row
-        and not row.get('deleted')
-        and row.get('status') == ConversationStatus.processing
-        and row.get('finalization_job_id') == job_id
-    )
 
 
 def _live_wait_over(job: dict[str, Any] | None) -> bool:
@@ -653,8 +638,6 @@ async def _finalize_admitted_conversation(
         # reports this through the observer and returns without side effects;
         # the finalizer must honour that result before touching memories.
         if not persistence['owned']:
-            if await _upload_was_deleted(uid, conversation_id, conversation_data):
-                return ConversationFinalizationDisposition.fenced
             if conversation_data.get('finalization_job_id') == finalization_job_id and await run_blocking(
                 db_executor,
                 finalization_jobs_db.defer_sync_revision_fence,
@@ -665,9 +648,6 @@ async def _finalize_admitted_conversation(
             ):
                 logger.info('event=finalization_persistence_fence outcome=redispatch reason=sync_revision_advanced')
                 return ConversationFinalizationDisposition.deferred
-            if await _upload_still_waits(uid, conversation_id, conversation_data, finalization_job_id):
-                # Whatever stopped the save is over. Ending the job here would leave the upload unfinished for good.
-                raise ConversationFinalizationError('upload_not_saved')
             logger.info('event=finalization_persistence_fence outcome=terminal reason=lifecycle_changed')
             logger.info(
                 'persisted conversation finalization fenced: lifecycle persistence lost uid=%s conversation=%s',

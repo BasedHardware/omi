@@ -20,6 +20,12 @@ Serve the cohort-aware implementation everywhere before setting a partial
 mode/percent; rollback remains a single `legacy_sync=on` write. Operational
 preconditions and the C9 holds are in [the legacy-dark runbook](../runbooks/legacy-dark.md).
 
+## Go Batch final vendor send
+
+After two vendor errors an uploaded piece stays failed until a single [delayed recovery](changes/2026-12-26-second-error.md)
+can add words to an existing conversation. Set `GO_BATCH_CHUNK_RECOVERY` to `off` on workerd
+to stop scheduling, reopening and granting final sends. Existing due pieces remain subject to staging expiry.
+
 ## Operator recovery of empty terminal captures
 
 The windowed `scripts/capture_empty_recovery.py` tool can re-transcribe retained
@@ -562,11 +568,10 @@ A delete during processing wins: the job finds the row gone, or the recording's
 session id tombstoned, and writes nothing. See the
 [change note](changes/2026-12-22-from-segments-durable-handoff.md).
 
-A recording that the server holds and from which its owner deleted or corrected words
-is not stored again, and neither is one whose marks do not tell whose words were
-deleted. The answer is 422 `recording_text_not_stored`, and the client keeps its text.
-`deleted` stands only for a delete by the owner. See the
-[change note](changes/2026-12-26-from-segments-keeps-deleted-parts-deleted.md).
+When the server holds the recording and its owner deleted or corrected words of it, only the
+other passages are stored. Unless the whole text is stored the answer is 422
+`recording_text_not_stored`, and the client keeps its text. `deleted` stands only for a delete by
+the owner. See the [change note](changes/2026-12-26-from-segments-keeps-deleted-parts-deleted.md).
 
 ### Historical sync queue retirement
 

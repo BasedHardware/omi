@@ -10,13 +10,15 @@ import threading
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
+from fastapi import HTTPException
 import pytest
 
 from database import _client, conversation_tombstones, review_store, review_transcript_changes
 from database import conversations as conversations_db
-from database.recording_text_replay import RecordingTextRefused, hide_unstorable, require_storable
+from database.recording_text_replay import RecordingTextRefused, removed_speech
 from models.agent_edit import HarnessEdit
 from utils.agent_capabilities import tools
+from utils.conversations import deleted_upload
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 SPAN = {'start': START, 'end': START + timedelta(seconds=60)}
@@ -43,17 +45,21 @@ def user():
         client.recursive_delete(user)
 
 
-def upload(user):
+OPENING = {'id': 'one', 'text': 'opening', 'start': 0.0, 'end': 5.0}
+ENDING = {'id': 'two', 'text': 'ending', 'start': 70.0, 'end': 75.0}
+
+
+def upload(user, *passages, status='processing'):
     return conversations_db.create_conversation_if_absent_with_lifecycle(
         user.id,
         {
             'id': 'upload',
-            'status': 'processing',
+            'status': status,
             'created_at': START,
             'started_at': SPAN['start'],
             'finished_at': SPAN['end'],
             'data_protection_level': 'standard',
-            'transcript_segments': [],
+            'transcript_segments': [dict(passage) for passage in passages or (OPENING, ENDING)],
             'external_data': {'from_segments_client_session_id': 'recording'},
         },
     )
@@ -73,41 +79,49 @@ def stored(user, key='upload'):
     return user.collection('conversations').document(key).get().to_dict()
 
 
-def test_the_text_is_stored_and_shown_while_nothing_was_deleted(user):
-    assert upload(user)
-    assert publish(user)
-    assert stored(user)['status'] == 'completed'
+def kept(user):
+    client = _client.get_firestore_client()
+    return [passage for passage in (OPENING, ENDING) if removed_speech(client, user.id, 'recording').spares(passage)]
 
 
-def test_a_delete_before_the_upload_stores_nothing(user):
+def words(user):
+    row = conversations_db.get_conversation(user.id, 'upload')
+    return row and [passage['text'] for passage in row['transcript_segments']]
+
+
+def test_the_whole_text_is_stored_while_nothing_was_deleted(user):
+    assert kept(user) == [OPENING, ENDING]
+    assert upload(user) and publish(user)
+    assert words(user) == ['opening', 'ending']
+
+
+def test_after_a_delete_only_the_other_words_can_be_stored(user):
     delete_card(user)
 
+    assert kept(user) == [ENDING]
     with pytest.raises(RecordingTextRefused):
         upload(user)
     assert stored(user) is None
+    assert upload(user, ENDING)
+    assert words(user) == ['ending']
 
 
-def test_a_delete_after_the_upload_keeps_the_text_from_being_shown(user):
+def test_deleting_one_card_never_touches_the_other_card_of_the_same_sound(user):
+    """The upload is in the list from the moment it is stored, also while its notes are written."""
     assert upload(user)
-    delete_card(user)
-
-    assert not publish(user)
-    assert stored(user)['status'] == 'processing'
-
-
-def test_a_text_that_was_shown_stays_its_owners(user):
-    assert upload(user) and publish(user)
+    conversations_db.update_conversation(user.id, 'upload', {'user_title': 'Edited'})
     delete_card(user)
 
     assert publish(user)
+    row = stored(user)
+    assert (row['status'], row['user_title'], row.get('deleted')) == ('completed', 'Edited', None)
+    assert words(user) == ['opening', 'ending']
+    assert deleted_upload.forget_outdated_text(user.id, row, 'recording') is False
 
 
-@pytest.mark.parametrize('step', [upload, publish], ids=['store', 'show'])
-def test_a_delete_between_the_check_and_the_write_is_never_missed(user, monkeypatch, step):
-    """The delete starts once the step has read the recording, and either waits for it or makes it start over."""
-    if step is publish:
-        assert upload(user)
-    real, deletes = conversations_db.require_upload_storable, []
+def test_a_delete_between_the_check_and_the_write_is_never_missed(user, monkeypatch):
+    """The delete starts once the upload has read the recording, and either waits for it or makes it start over."""
+    real, deletes = conversations_db.require_untouched, []
 
     def checked(*args):
         real(*args)
@@ -116,56 +130,62 @@ def test_a_delete_between_the_check_and_the_write_is_never_missed(user, monkeypa
             deletes[0].start()
             deletes[0].join(2)
 
-    monkeypatch.setattr(conversations_db, 'require_upload_storable', checked)
+    monkeypatch.setattr(conversations_db, 'require_untouched', checked)
     try:
-        written = step(user)
+        written = upload(user)
     except RecordingTextRefused:
         written = False
     deletes[0].join(60)
     assert not deletes[0].is_alive()
 
-    recording, row = stored(user, 'recording'), stored(user)
-    assert recording['send_blocked_spans']
-    # Whichever committed first, no text is on show that was written after the delete.
-    order = conversation_tombstones.db.collection('users').document(user.id)
-    marked = order.collection('deleted_conversations').document('card').get().create_time
-    if written:
-        assert order.collection('conversations').document('upload').get().update_time <= marked
-    else:
-        assert row is None or row['status'] == 'processing'
+    assert stored(user, 'recording')['send_blocked_spans']
+    row = user.collection('conversations').document('upload').get()
+    marked = user.collection('deleted_conversations').document('card').get().create_time
+    assert row.exists is bool(written)
+    # Whichever committed first, no text was written after the delete.
+    assert not written or row.update_time <= marked
 
 
-def test_the_worker_keeps_an_upload_that_was_shown(user):
-    assert upload(user) and publish(user)
-    user.collection('conversations').document('upload').update({'user_title': 'Edited'})
+@pytest.fixture
+def no_hold(monkeypatch):
+    monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', lambda _uid: None)
+    monkeypatch.setattr(deleted_upload, 'sync_conversation_index_after_write', lambda *_: None)
+
+
+def test_a_text_that_never_came_into_the_list_is_erased_once_it_is_outdated(user, no_hold):
+    assert upload(user, status='in_progress')
+    row = conversations_db.get_conversation(user.id, 'upload')
+    assert deleted_upload.forget_outdated_text(user.id, row, 'recording') is False
+
     delete_card(user)
-    shown = stored(user)
-
-    assert hide_unstorable(_client.get_firestore_client(), user.id, 'upload') is None
-    assert stored(user) == shown
+    assert deleted_upload.forget_outdated_text(user.id, row, 'recording') is True
+    assert stored(user) is None
 
 
-def test_a_text_taken_back_is_hidden_and_never_shown(user):
-    assert upload(user)
+@pytest.mark.parametrize('started', [{'status': 'processing'}, {'processing_admitted_at': START}])
+def test_a_text_whose_job_started_since_it_was_read_is_not_erased(user, no_hold, started):
+    assert upload(user, status='in_progress')
+    read_earlier = conversations_db.get_conversation(user.id, 'upload')
     delete_card(user)
+    user.collection('conversations').document('upload').update(started)
 
-    assert isinstance(hide_unstorable(_client.get_firestore_client(), user.id, 'upload'), RecordingTextRefused)
-    assert stored(user)['deleted'] and stored(user)['taken_back']
-    assert not publish(user)
+    with pytest.raises(HTTPException) as answer:
+        deleted_upload.forget_outdated_text(user.id, read_earlier, 'recording')
+    assert answer.value.status_code == 503
+    assert words(user) == ['opening', 'ending']
 
 
 def test_a_respelled_word_counts_until_its_owner_takes_it_back(user, monkeypatch):
     for name in ('_sync_search', 'sync_conversations', 'sync_transcript_chunks'):
         monkeypatch.setattr(review_transcript_changes, name, lambda *_, **__: None)
-    client, ref = _client.get_firestore_client(), 'conversations/card'
+    ref = 'conversations/card'
     spelling = {'kind': 'spelling', 'before': 'Jon', 'after': 'John', 'reason': 'Synthetic', 'value': 4}
     edit = HarnessEdit.model_validate({'target': f'{ref}#first', 'evidence': [ref], **spelling})
     card = conversations_db.get_conversation(user.id, 'card')
     assert tools.apply_edit(user.id, edit, {ref: card}, authority='user') == 'applied'
-    with pytest.raises(RecordingTextRefused):
-        require_storable(client, user.id, 'recording')
+    assert kept(user) == [ENDING]
 
     [journal] = user.collection('review_changes').stream()
     change = review_store.decode_doc(user.id, journal.to_dict())['change']
     review_transcript_changes.set_undone(user.id, change['change_id'], True)
-    require_storable(client, user.id, 'recording')
+    assert kept(user) == [OPENING, ENDING]

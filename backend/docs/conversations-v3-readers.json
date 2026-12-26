@@ -337,7 +337,7 @@
   },
   "backend/database/recording_text_replay.py:collection": {
     "policy": "both",
-    "reason": "Whether an uploaded text may be stored: reads only the delete, merge and correction marks of the owner's recording and its conversations; never returned on product reads."
+    "reason": "Which passages of an uploaded text may be stored: reads only the delete, merge and correction marks and the times of the owner's recording and its conversations; never returned on product reads."
   },
   "backend/database/recurring_voice_privacy.py:collection": {
     "policy": "both",
@@ -815,6 +815,10 @@
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
   },
+  "backend/utils/conversations/deleted_upload.py:collection": {
+    "policy": "storage",
+    "reason": "Erases one uploaded text of the owner by id, only while no job ever started for it; nothing is read for a product answer."
+  },
   "backend/utils/conversations/media_disclosure.py:collection": {
     "policy": "both",
     "reason": "Owner-scoped masked recording metadata and claim checks before disclosing derived conversation intervals."
@@ -842,10 +846,6 @@
   "backend/utils/conversations/finalizer.py:get_conversation": {
     "policy": "both",
     "reason": "Explicit capture, audio, recording, sync or finalization metadata exception; recording processing has a no-model exit."
-  },
-  "backend/utils/conversations/finalizer.py:get_conversation_raw_snapshot": {
-    "policy": "storage",
-    "reason": "The job reads only the status, delete mark and job id of the row it was given, to run again when a save was declined."
   },
   "backend/utils/conversations/historical_summary.py:get_conversation": {
     "policy": "conversations",
@@ -946,6 +946,10 @@
   "backend/utils/conversations/sync_hold_completion.py:get_conversation": {
     "policy": "both",
     "reason": "Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
+  },
+  "backend/utils/conversations/task_dates.py:collection": {
+    "policy": "storage",
+    "reason": "The owner-scoped task transaction reads only deletion, discard and merge flags before asking for or saving a spoken date."
   },
   "backend/utils/conversations/transcript_chunks.py:get_conversations_by_id": {
     "policy": "conversations",
@@ -1270,6 +1274,10 @@
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Merge custody, scoped to the owner: the Go session binding decides whether a merged source keeps its redirect, and a merged source's donors and folder are read without its transcript. Never returned on product reads."
+  },
+  "backend/utils/speech_profile_deletion.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped by-id read of only the deletion and merge fields of a merged source. Decides whether a voice sample cut from it is forgotten with the merged conversation. Never returned on product reads."
   },
   "backend/database/conversation_sources.py:collection": {
     "policy": "both",

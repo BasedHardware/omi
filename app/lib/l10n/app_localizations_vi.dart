@@ -18397,4 +18397,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Không gửi được tin nhắn thử. Hãy thử lại.';
+
+  @override
+  String get updatePaymentMethod => 'Cập nhật phương thức thanh toán';
 }

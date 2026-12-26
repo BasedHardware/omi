@@ -18469,4 +18469,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'పరీక్షను పంపడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get updatePaymentMethod => 'చెల్లింపు పద్ధతిని నవీకరించు';
 }

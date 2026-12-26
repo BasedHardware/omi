@@ -159,5 +159,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
 {{- define "pushd.terminationGrace" -}}
-{{- add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) 20 (ternary 30 0 (eq .Values.custody "live")) -}}
+{{- /* requestDrain and main budget the hook and SIGTERM separately in every mode. */ -}}
+{{- $hook := add 20 180 25 5 -}}
+{{- $shutdown := add (int .Values.shutdownGraceSeconds) (int .Values.drainTimeoutSeconds) 30 15 -}}
+{{- max 360 (add $hook $shutdown 10) -}}
 {{- end -}}

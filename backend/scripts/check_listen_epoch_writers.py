@@ -242,10 +242,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Requires status in {processing, completed} (conversation_terminal_title.py:483)',
     ),
-    'backend/database/conversation_terminal_title.py::with_terminal_relevance': _writer(
-        NOT_LIVE,
-        "Builds the patch that its callers commit on a 'processing' row. 'deleted' goes only on a from-segments upload (external_data.from_segments_client_session_id), which no socket holds",
-    ),
     'backend/database/conversation_tombstones.py::accept_deletion': _writer(
         BUMP,
         'Sets deleted=True on any row (and status=completed if processing) with no in_progress fence (conversation_tombstones.py:143-148)',
@@ -464,10 +460,6 @@ INVENTORY: dict[str, Writer] = {
     'backend/database/recording_sessions.py::tombstone_and_delete_empty_conversation': _writer(
         BUMP,
         'Deletes an empty in_progress row (fenced status in_progress/processing :313; transaction.delete :375)',
-    ),
-    'backend/database/recording_text_replay.py::hide_unstorable': _writer(
-        NOT_LIVE,
-        "Hides only a from-segments upload (external_data.from_segments_client_session_id) that is still in_progress or processing. No socket holds such a row",
     ),
     'backend/database/redis_db.py::release_conversation_goal_lock': _writer(
         NOT_LIVE,

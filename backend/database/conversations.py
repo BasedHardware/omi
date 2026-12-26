@@ -104,7 +104,7 @@ from utils.conversations.home_titles import (
 )
 from utils.conversations import home_step, transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
-from database.recording_text_replay import RecordingTextRefused, RecordingTextUnclear, require_upload_storable
+from database.recording_text_replay import require_untouched
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
 from database import firestore_write_equality
 from database import conversation_headroom, transcript_multipart, transcript_part_retirement, transcript_pointer
@@ -2310,12 +2310,6 @@ def persist_processing_result_with_lifecycle(
         tombstone = user_ref.collection('deleted_conversations').document(conversation_data['id'])
         if tombstone.get(transaction=transaction).exists:
             return declined('deleted')
-        try:
-            require_upload_storable(db, uid, existing, transaction)
-        except RecordingTextRefused:
-            return declined('deleted')
-        except RecordingTextUnclear:
-            return declined('recording_text_unclear')
         if handback is not None:
             try:
                 current = HandedBackNotes.from_row(uid, conversation_data['id'], existing)
@@ -2706,7 +2700,12 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
     terminal_settled.stamp({}, conversation_data, now=datetime.now(timezone.utc), enabled=terminal_settled.serving(uid))
 
     def stage_create(transaction, data):
-        require_upload_storable(db, uid, data, transaction)
+        def passages():
+            return decode_transcript_segments_verified(
+                uid, data.get('transcript_segments') or [], bool(data.get('transcript_segments_compressed'))
+            )
+
+        require_untouched(db, uid, data, passages, transaction)
         stage_conversation_flow(transaction, {}, data)
         if '_notes_identity' in data:
             _stage_notes_identity(transaction, user_ref, data, {})

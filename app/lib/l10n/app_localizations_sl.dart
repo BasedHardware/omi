@@ -18423,4 +18423,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get pendantButtonTestFailed => 'Pošiljanje testa ni uspelo. Poskusite znova.';
+
+  @override
+  String get updatePaymentMethod => 'Posodobi način plačila';
 }

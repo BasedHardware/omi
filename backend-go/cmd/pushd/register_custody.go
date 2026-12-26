@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/pushdrecord"
 	"github.com/BasedHardware/omi/backend-go/internal/pushd"
 )
 
@@ -29,6 +30,7 @@ import (
 // window it hands back is sealed, so a window whose frames do not match its PCM never
 // reaches the writer.
 type windowBuffer interface {
+	Conflicts(pushd.Audio, int) bool
 	// Append buffers one accepted run and returns, in order, the windows it closed: a v2
 	// discontinuity (run.Discontinuity) cuts the open window before the run, and 60 s of
 	// PCM (sample_rate*2*60 bytes) cuts it after. The run's PCM may be retained.
@@ -41,7 +43,7 @@ type windowBuffer interface {
 
 // newWindowBuffer opens one socket's buffer. root is the socket's custody_root (uuid4 hex),
 // fixed for the socket's life so source names never collide across sockets or engines.
-type newWindowBuffer func(sampleRate int, root string, timelineV2 bool) windowBuffer
+type newWindowBuffer func(sampleRate int, root string, timelineV2, framed bool) windowBuffer
 
 // sealOutcome is seal_record_audio's result: "" sealed, else its refusal reason. The set is
 // Python's: producer_pending, upload_failed, deleted, not_batch_owner and the others it
@@ -68,6 +70,7 @@ type tokenLease struct {
 // record_binding.go's recordStore.
 type recordTokens interface {
 	tokenTransitions
+	WaitForProjection(context.Context, string, string, float64) (bool, error)
 	Lease(uid string) tokenLease
 }
 
@@ -87,7 +90,7 @@ type tokenTransitions interface {
 	// Clear is set_record_upload_pending(uid, cid, token, False): removes exactly token.
 	Clear(ctx context.Context, uid, cid, token string) error
 	// Seal is seal_record_audio(uid, cid).
-	Seal(ctx context.Context, uid, cid string) (sealOutcome, error)
+	Seal(ctx context.Context, uid, cid string) (sealOutcome, pushdrecord.Projection, error)
 	// MarkFailed is mark_record_upload_failed(uid, cid): sticky; repair takes over.
 	MarkFailed(ctx context.Context, uid, cid string) error
 	// Abandon is abandon_record_upload_session(uid, cid, token): stamps abandoned_at on

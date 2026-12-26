@@ -50,7 +50,10 @@ def _passthrough_resolve_geolocation(monkeypatch):
     monkeypatch.setattr(developer, 'resolve_geolocation', lambda g: g)
     monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     monkeypatch.setattr(developer.conversation_tombstones, 'read_mark', lambda uid, cid: {})
-    monkeypatch.setattr(developer, 'take_back_or_retry', lambda *_: None)
+    monkeypatch.setattr(developer, 'forget_outdated_text', lambda *_: False)
+    monkeypatch.setattr(
+        developer, 'untouched_passages', lambda _uid, _conversation_id, _recording_id, passages: passages
+    )
 
     def record_receipt(uid, conversation, **_kwargs):
         external_data = (
@@ -1296,6 +1299,7 @@ def test_pre_persist_tombstone_check_suppresses_delete_race_winner(monkeypatch):
 
     monkeypatch.setattr('utils.conversations.deleted_upload.assert_account_deletion_permitted', lambda _uid: None)
     monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lookup)
+    monkeypatch.setattr(developer.conversation_tombstones, 'erases_voice_samples', lambda *_ids: False)
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     persisted = MagicMock()
     purged = []
