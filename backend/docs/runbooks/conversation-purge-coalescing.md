@@ -170,6 +170,8 @@ consumer. Tasks that were queued before the rollout still run, so the limits hol
 **Rollback.** Redeploy the old revision. There is nothing to undo in the data: the only new value is
 `last_outcome: dispatched`, which old code ignores, and every job keeps a finite schedule.
 
+[Why it changed](../listen_pusher_pipeline/changes/2026-12-25-delayed-erasure-fair-queue.md).
+
 ## Canary and owner
 
 **Release is the canary executor and owns expansion or rollback.** Lead2 owns the
