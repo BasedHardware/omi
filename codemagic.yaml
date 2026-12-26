@@ -235,9 +235,8 @@ workflows:
     integrations:
       app_store_connect: codemagic_v4
     environment:
-      android_signing:
-        - prod_android_upload_keystore
       groups:
+        - android_upload_key
         - app_env
         - firebase
         - google_play
@@ -262,6 +261,10 @@ workflows:
           # Checks out the dispatcher's evaluated commit when main moved past it
           # after dispatch; fails closed on anything else.
           bash scripts/checkout_release_source_pin.sh
+
+      - name: Set up the Play upload key
+        script: |
+          bash scripts/setup_android_upload_key.sh
 
       - name: Installing Android SDK
         script: |
@@ -856,9 +859,8 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
-      android_signing:
-        - prod_android_upload_keystore
       groups:
+        - android_upload_key
         - app_env
         - firebase
         - google_play
@@ -921,6 +923,10 @@ workflows:
             echo ANDROID_SDK_ROOT="$ANDROID_HOME" >> $CM_ENV
             echo PATH="$PATH" >> $CM_ENV
           fi
+
+      - name: Set up the Play upload key
+        script: |
+          bash scripts/setup_android_upload_key.sh
 
       - name: Installing Opus
         script: |
@@ -1743,6 +1749,8 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
+      # Google Play never sees a patch, so this lane keeps the keystore of the
+      # releases it patches. Store builds use the android_upload_key group.
       android_signing:
         - prod_android_upload_keystore
       groups:

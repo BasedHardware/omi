@@ -1817,6 +1817,11 @@ checks:
     triggers: ["app/scripts/play_internal_publish.py", "app/scripts/play_internal_publish_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Play flipped changesNotSentForReview five times by 2026-11-21; android-internal-auto publishes without it and retries held only on Play's held instruction, recording the mode for the dispatcher"
+  - id: android-upload-key-contract
+    command: ["python3", "app/scripts/setup_android_upload_key_test.py"]
+    triggers: ["app/scripts/setup_android_upload_key.sh", "app/scripts/setup_android_upload_key_test.py", "codemagic.yaml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Google Play refused build 1931 on 2026-12-23 after a full build signed with a retired upload key; store builds must prove the certificate first, and patches must keep the keystore of the releases they patch"
   - id: android-resign-contract
     command: ["python3", ".github/scripts/test_resign_codemagic_bundle.py"]
     triggers: [".github/scripts/resign_codemagic_bundle.py", ".github/scripts/test_resign_codemagic_bundle.py", ".github/scripts/codemagic_cli_requirements.txt", ".github/workflows/android_resign_upload.yml", ".github/checks-manifest.yaml"]
