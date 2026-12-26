@@ -1177,7 +1177,8 @@ PYTHONPATH=backend backend/.venv/bin/python $S run --owners-file $O --since 2026
     deleted a rebuilt row (`owner_deleted_rebuilt_row`), after the owner edited, shared, locked,
     merged or retitled a row the run wrote, created or retired (`owner_edited_rebuilt_row`; compared
     against the owner-surface digest each settled partition records), when a source that a row named is
-    gone, erased, merged or about to be erased (`undo_source_missing`), or while a newer live run
+    gone, erased, merged or about to be erased (`undo_source_missing`; also while a legal hold keeps
+    that erasure waiting), or while a newer live run
     restamped one (`undo_newer_run_first`: undo that one first). A standalone task linked to a card
     scheduled for removal also blocks undo (`undo_created_row_has_tasks`). The run checks all such
     cards before restoring any group and rechecks each group inside its transaction, including

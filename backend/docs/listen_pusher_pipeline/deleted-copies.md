@@ -67,7 +67,7 @@ margin, when a line of the recording really lies in that time). Differences from
   sweep looks every day until the recording is erased, also when a part of it waits, it is open or its purge failed.
 - A data export treats a recording with hidden lines as one with a cut: it has the lines that conversations show, and
   no sound of that recording or of the conversations made from it.
-- An operator's re-derive (`load_live_rederive`) leaves a recording with hidden lines, and its conversations, alone.
+- An operator's `rederive-live` leaves recordings with hidden lines or a term's cut, and their conversations, alone.
 - Hidden speech gets no life of its own. When its owner deletes the last conversation that the recording shows, the whole
   recording is erased, hidden lines included, by the usual purge (which waits for a legal hold). The account's deletion
   takes it too. After that nothing can be shown again.

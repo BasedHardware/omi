@@ -70,9 +70,17 @@ def end(client: Any, uid: str, rid: str, now: datetime) -> str:
     try:
         return _end(client, uid, rid, now)
     except Exception:
-        # Not first in the queue again: it would hold up the others and fail every sweep.
-        _note_late(_put_off(client, uid, rid, now), now, 'failed')
+        try:
+            # Not first in the queue again: it would hold up the others and fail every sweep.
+            row = _put_off(client, uid, rid, now)
+        except Exception:
+            row = _read(client, uid, rid)  # It stays the first, so somebody has to hear of it.
+        _note_late(row, now, 'failed')
         raise
+
+
+def _read(client: Any, uid: str, rid: str) -> dict[str, Any]:
+    return client.collection('users').document(uid).collection('conversations').document(rid).get().to_dict() or {}
 
 
 def _over(row: dict[str, Any], now: datetime) -> bool:
@@ -113,8 +121,7 @@ def _note_late(row: dict[str, Any], now: datetime, outcome: str) -> None:
 
 def not_reached(client: Any, uid: str, rid: str, now: datetime) -> None:
     """The sweep had no time for this recording, the first in the queue."""
-    row = client.collection('users').document(uid).collection('conversations').document(rid).get().to_dict() or {}
-    _note_late(row, now, 'changed')
+    _note_late(_read(client, uid, rid), now, 'changed')
 
 
 def _why_kept(client: Any, uid: str, now: datetime, tx: Any = None) -> str | None:

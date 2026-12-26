@@ -281,6 +281,22 @@ async def test_what_is_a_day_late_is_counted_by_its_reason(owner, monkeypatch, s
 
 
 @pytest.mark.asyncio
+async def test_a_recording_that_cannot_even_be_put_off_is_late(owner, monkeypatch, sweep):  # noqa: F811
+    """It stays the first in the queue. Three of these end every sweep, and the phase still counts as finished."""
+    await cards_after(owner, monkeypatch, recording(words(2, 58)))
+    over, before, row = until(owner), late('failed'), dict(owner.rows[OTHER])
+
+    def broken(*_):
+        raise RuntimeError('synthetic')
+
+    monkeypatch.setattr(term, '_end', broken)
+    monkeypatch.setattr(term, '_put_off', broken)
+    assert await sweep(over + timedelta(hours=23)) == ([], 1) and late('failed') == before
+    assert await sweep(over + timedelta(hours=25)) == ([], 1) and late('failed') == before + 1
+    assert owner.rows[OTHER] == row
+
+
+@pytest.mark.asyncio
 async def test_a_recording_that_the_sweep_never_reaches_is_late(owner, monkeypatch, sweep):  # noqa: F811
     await cards_after(owner, monkeypatch, recording(words(2, 58)))
     over, before = until(owner), late('not_looked_at')
