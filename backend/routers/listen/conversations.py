@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Optional
 from fastapi import WebSocketException
 
 from config import listen_lifecycle_epoch as epoch_config
-from config import listen_reconnect
+from config import listen_producer_wait, listen_reconnect
 from config.listen_finalization import external_close_notice_enabled, local_byok_enabled
 from database import conversation_epoch, listen_batch_reconnect
 from config.pusher_record import close_notify_enabled
@@ -73,7 +73,8 @@ from utils.conversations.v3 import policy as v3_policy
 from config.conversations_v3 import recording_rotation_enabled, rotation_seconds
 from utils.boundary_evidence.boundaries import ingest_context
 from routers.listen.boundary_poll import poll_calendar, ingest_calendar
-from routers.listen import lifecycle_epoch
+from routers.listen import lifecycle_epoch, producer_wait
+from utils.observability.listen_producer_wait import record_answer, record_wait
 from utils.observability.listen_epoch import record_reread as record_epoch_reread
 
 logger = logging.getLogger(__name__)
@@ -209,19 +210,37 @@ class LiveConversationController:
             logger.warning('event=listen_batch_reconnect code=1013 reason=rotation_limit')
             raise WebSocketException(code=1013, reason='Recording session rotation limit; reconnect')
         token = self._batch_producer_tokens.get(conversation_id) or uuid.uuid4().hex
-        result = await self.host.persistence.call(
-            listen_batch_reconnect.claim,
-            self.host.request.uid,
-            conversation_id,
-            self.host.recording_session_id,
-            token=token,
-            origin_id=self.host.client_conversation_id,
-            source=normalize_listen_source(self.host.request.source),
-            device_id=self.host.client_device_context.client_device_id,
-            now=self.clock(),
-            timeout=self.host.conversation_creation_timeout,
+        may_wait = producer_wait.may_wait(self.host)
+        waiter = listen_producer_wait.Waiter(
+            datetime.fromtimestamp(getattr(self.host, 'opened_at', 0), timezone.utc),
+            holding=getattr(self.host, 'early_packets', None) is not None,
         )
-        if result == 'busy':
+
+        async def claim() -> str:
+            return await self.host.persistence.call(
+                listen_batch_reconnect.claim,
+                self.host.request.uid,
+                conversation_id,
+                self.host.recording_session_id,
+                token=token,
+                origin_id=self.host.client_conversation_id,
+                source=normalize_listen_source(self.host.request.source),
+                device_id=self.host.client_device_context.client_device_id,
+                now=self.clock(),
+                timeout=self.host.conversation_creation_timeout,
+                **({'waiter': waiter} if may_wait or waiter.holding else {}),
+            )
+
+        result = await claim()
+        if may_wait and result in {'busy', 'closing'}:
+            waiter.holding = True
+            result = await producer_wait.wait_for_recording(self.host, claim)
+        elif result == 'in_use':
+            record_wait('in_use', 0)
+        # With packets in hand, only the claim or a proven release lets the phone go on.
+        if result in {'busy', 'closing', 'in_use', 'overlap'} or (
+            waiter.holding and result not in {'claimed', 'released'}
+        ):
             # A competing socket gets no ingress binding and cannot finalize the winner.
             logger.warning('event=listen_batch_reconnect code=1013 reason=producer_busy')
             raise WebSocketException(code=1013, reason='Recording producer is still draining; retry')
@@ -253,6 +272,7 @@ class LiveConversationController:
                 or not listen_reconnect.enabled()
                 or not quiet_finalization.enabled()
             ),
+            last_packet_at=self.host.receiver.last_packet_at(),
         )
         if outcome == 'held':
             try:
@@ -294,6 +314,44 @@ class LiveConversationController:
         )
         self._batch_renewed_at = self.clock()
         return renewed
+
+    async def _let_go(self, conversation_id: str) -> bool:
+        """Answer a new connection of this phone. True closes this one, which stores its sound and then releases."""
+
+        async def answer(value: str) -> bool:
+            return await self.host.persistence.call(
+                listen_batch_reconnect.answer_handover,
+                self.host.request.uid,
+                conversation_id,
+                self.batch_producer_token(conversation_id),
+                value,
+                now=self.clock(),
+            )
+
+        needed = listen_producer_wait.SILENT_SECONDS
+        if not listen_producer_wait.sends_each_packet_once(self.host.request.websocket.headers.get('user-agent')):
+            # It can't vouch for its last packet, so letting go would only cut both connections.
+            if await answer('in_use'):
+                record_answer('in_use')
+            return False
+        # The phone may have left this connection a moment ago: watch it for the rest of the time first.
+        if (left := needed - self.host.receiver.silence()) > 0 and await self.host.wait(left):
+            return False
+        silent = self.host.receiver.silence() >= needed
+        if not await answer('closing' if silent else 'in_use'):
+            return False
+        if not silent:
+            record_answer('in_use')
+            return False
+        if self.host.receiver.silence() < needed:
+            await answer('in_use')
+            record_answer('taken_back')
+            return False
+        record_answer('closing')
+        logger.info('event=listen_batch_reconnect outcome=let_go')
+        self.host.state.close_code = 1013
+        self.host.state.active = False
+        return True
 
     async def _persist_policy_and_arm_quiet_check(self, conversation_id: str) -> bool:
         await persist_conversation_policy(self.host, conversation_id)
@@ -1679,6 +1737,8 @@ class LiveConversationController:
         token = self.batch_producer_token(conversation_id)
         if token and producer.get('token') != token:
             return _LifecyclePlan('close', conversation, renewed)
+        if token and listen_producer_wait.open_request(producer, self.clock()) is not None:
+            return _LifecyclePlan('answer', conversation, renewed)
         if token and conversation.get('status') == ConversationStatus.in_progress:
             if renewed is None:
                 renewed = await self._renew_batch_producer(conversation_id)
@@ -1732,6 +1792,8 @@ class LiveConversationController:
             logger.warning('event=listen_batch_reconnect code=1013 reason=producer_fenced')
             self.host.state.close_code = 1013
             return False
+        if plan.action == 'answer':
+            return not await self._let_go(conversation_id)
         if plan.notify_close:
             await self._notify_recording_close(conversation_id)
         if plan.action == 'rotate':

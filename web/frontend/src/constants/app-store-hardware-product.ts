@@ -1,8 +1,8 @@
 /** Canonical Omi hardware branding for h.omi.me app-store surfaces (banners, CTAs, JSON-LD). */
 export const APP_STORE_HARDWARE_PRODUCT = {
   name: 'Omi',
-  displayPrice: '$89',
-  schemaPrice: '89',
+  displayPrice: '$129',
+  schemaPrice: '129',
   currency: 'USD',
   description: 'AI-powered wearable. Real-time AI voice assistant.',
   storeUrl: 'https://www.omi.me/',

@@ -32,6 +32,17 @@ one another, so a new writer can still make the operation fail closed. Keep the 
 disabled until the separate final status is verified; do not restore them without the
 release owner's approval. The brake never re-enables them itself.
 
+## One person cannot sign in, pay or record
+
+When one confirmed person on the staged build cannot sign in, pay or record, halt
+first and investigate afterwards. Telemetry does not decide this case. In Play Console,
+open Production → Releases → Manage release → Halt rollout, and check that the release
+then shows as halted. This does not wait for the steps above, and the train never touches
+a halted release. If the Console is not available, use `BRAKE_ACTION=halt`. Then tell the
+release owner the version code, the time and what the person could not do.
+
+## Replacing a halted release
+
 `BRAKE_ACTION=stage` replaces a halted release with a fixed build. It takes
 `BRAKE_VERSION_CODE=<new code>`, `BRAKE_SUPERSEDES_VERSION_CODE=<halted code>`,
 `BRAKE_USER_FRACTION=<0..1>`, a one-line `BRAKE_NOTES_LINE` and `CONFIRM=brake`. It refuses unless production holds
@@ -46,7 +57,8 @@ stay untouched. Read status of the halted code first and of the new code afterwa
 Stage also keeps the weekly limit of the daily train ("Daily store train" in
 `.github/agent-docs/mobile-release-process.md`). GitHub variables do not reach this
 workflow, so pass `ANDROID_WEEKLY_EXCEPTION` or `ANDROID_RELEASE_STARTED` in the dispatch
-when one is needed. Halt, resume and status never check the limit.
+when one is needed. Halt, resume and status never check the limit. Stage also needs
+`ANDROID_SUBMIT_ALLOWED_BUILD` in the dispatch, naming the new version as `X.Y.Z/build`.
 The daily train has the narrower held-mode sibling of this operation (2026-10-29,
 `plan_held_supersede` in `mobile_daily_train.py`): while Play holds changes for review it
 replaces a train-written held (not halted) staged release with the gate-pinned newer

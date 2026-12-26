@@ -169,3 +169,12 @@ test('labels UTC independently of the runtime timezone', () => {
     else process.env.TZ = original;
   }
 });
+
+test('speech placed with no voice is called Speaker, without a number', () => {
+  const gap = { speaker: 'BATCH_UNASSIGNED_a', speaker_id: 4, is_user: false };
+  assert.equal(transcriptSpeakerName(gap, [], []), 'Speaker');
+  assert.equal(
+    transcriptSpeakerName({ ...gap, person_id: 'p-1' }, [{ id: 'p-1', name: 'Priya Example' }], []),
+    'Priya Example',
+  );
+});

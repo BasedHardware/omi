@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Vad vill du komma ihåg?",
     "category": "Kategori",
     "public": "Offentlig",
+    "transcriptEditLimitReached": "Den här transkriptionen har nått gränsen för redigeringar. Din ändring sparades inte.",
     "failedToSaveCheckConnection": "Kunde inte spara. Kontrollera din anslutning.",
     "createMemory": "Skapa minne",
     "deleteMemoryConfirmation": "Ta bort det här minnet? Detta kan inte ångras.",
@@ -4082,7 +4083,7 @@
     "paywallTrialBrand": "Omi Pro",
     "paywallPhoneCallsHeadline": "Spela in dina telefonsamtal med Omi",
     "paywallTrialHeadline": "Så fungerar din gratis provperiod.",
-    "paywallTrialSlideSummariesTitle": "Obegränsade sammanfattningar, sparade för alltid",
+    "paywallTrialSlideSummariesTitle": "Obegränsade sammanfattningar, alltid öppna med Pro",
     "paywallTrialSlideSummariesBody": "Varje konversation blir en tydlig sammanfattning med nästa steg, så inget missas.",
     "paywallTrialSlideTranscriptionTitle": "Transkribering i toppklass",
     "paywallTrialChipDetails": "Fångar fler detaljer",
@@ -5440,5 +5441,6 @@
     "freshKickerAlmostThere": "Nästan klart",
     "freshUseOnMac": "Använd Omi på din Mac",
     "freshWhileYouWait": "Medan du väntar",
-    "freshTrialReminder": "Vi påminner dig innan provperioden tar slut."
+    "freshTrialReminder": "Vi påminner dig innan provperioden tar slut.",
+    "doubleTapAskOmi": "Fråga Omi (enkeltryck inaktiverat)"
 }

@@ -17,11 +17,13 @@ from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 from prometheus_client import REGISTRY
 
+import fakeredis
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from fastapi.responses import JSONResponse
 
+from database import waiting_uploads
 from routers import sync as router
 from utils.observability.reasons import SyncCaptureTimeReason
 from utils.request_validation import parse_sync_filename_timestamp
@@ -203,6 +205,7 @@ def test_retrieve_file_paths_v2_counts_malformed_timestamps_separately(tmp_path,
 def client(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(waiting_uploads, '_client', fakeredis.FakeRedis())
     monkeypatch.setattr(router, 'get_sync_ledger_fence_mode', lambda: router.SyncLedgerFenceMode.ACTIVE)
     monkeypatch.setattr(router, 'get_hard_restriction_status', lambda _: (False, None))
     monkeypatch.setattr(router, 'is_daily_audio_ceiling_exceeded', lambda _: False)

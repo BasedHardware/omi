@@ -9,6 +9,7 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -84,12 +85,14 @@ class IdlePollTests(unittest.TestCase):
 
 class DispatchTests(unittest.TestCase):
     def test_cycle_carries_settings_and_excludes_android(self):
-        with patch.dict(os.environ, {"IOS_PHASED_JUMP_HOURS": "8", "ANDROID_THIN_LIMIT_HOURS": "16"}):
+        with patch.dict(os.environ, {"IOS_PHASED_JUMP_HOURS": "8", "ANDROID_THIN_LIMIT_HOURS": "16",
+                                     "ANDROID_HOLD_DECISION": "1950:aaa,p1"}):
             variables = dispatcher.build_payload("app", mode="ios-cycle", dry_run=False)["environment"]["variables"]
         self.assertEqual(variables["TRAIN_MODE"], "ios-cycle")
         self.assertEqual(variables["TRAIN_PIN_ANDROID"], "skip")
         self.assertEqual(variables["IOS_PHASED_JUMP_HOURS"], "8")
         self.assertEqual(variables["ANDROID_THIN_LIMIT_HOURS"], "16")
+        self.assertEqual(variables["ANDROID_HOLD_DECISION"], "1950:aaa,p1")
         with self.assertRaises(dispatcher.DispatchError):
             dispatcher.build_payload("app", mode="ios-cycle", dry_run=False, platform="android")
 
@@ -101,6 +104,22 @@ class DispatchTests(unittest.TestCase):
             for options in ({"mode": "promote-beta"}, {"platform": "android", "pin_android": "1.0.621/1927"}):
                 variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
                 self.assertNotIn("IOS_PENDING_RELEASE_HOLD", variables)
+
+    def test_allowed_build_reaches_every_submitting_mode_and_never_as_an_empty_value(self):
+        allowed = {"IOS_SUBMIT_ALLOWED_BUILD": "1.0.622/1942", "ANDROID_SUBMIT_ALLOWED_BUILD": "1.0.622/1943"}
+        with patch.dict(os.environ, allowed):
+            for options in ({}, {"mode": "ios-cycle"}, {"platform": "ios", "pin_ios": "1.0.622/1942"}):
+                with self.subTest(options=options):
+                    variables = dispatcher.build_payload("app", dry_run=False, **options)["environment"]["variables"]
+                    self.assertEqual({key: variables[key] for key in allowed}, allowed)
+        with patch.dict(os.environ, dict.fromkeys(allowed, "")):
+            self.assertNotIn("", dispatcher.build_payload("app", dry_run=False)["environment"]["variables"].values())
+
+    def test_the_train_workflow_passes_both_allowed_builds(self):
+        workflow = (Path(__file__).parents[1] / "workflows/mobile_daily_train.yml").read_text(encoding="utf-8")
+        env = workflow.split("\nenv:\n")[1].split("\njobs:\n")[0]
+        for name in ("IOS_SUBMIT_ALLOWED_BUILD", "ANDROID_SUBMIT_ALLOWED_BUILD"):
+            self.assertIn(f"\n  {name}: ${{{{ vars.{name} }}}}\n", env)
 
     def test_submit_during_phase_travels_only_with_an_exact_scoped_ios_pin(self):
         pair, pin = "1.0.621/1926>1.0.622", "1.0.622/1942"
