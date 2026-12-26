@@ -14,7 +14,6 @@ from typing import Any, Callable, TypeVar
 from config.deleted_time import Mode, mode
 from database import conversations_v3, deleted_time_changes
 from database.account_deletion_marker import account_deletion_firestore_client
-from database.deleted_time import SCOPE_SECONDS
 from database.support_actions import ActionContext, ActionRecord, digest
 
 T = TypeVar('T')
@@ -45,18 +44,21 @@ def _time(value: str) -> datetime:
 _NOTES = (
     'the switch is the one where this command runs: it cannot see the servers, so check that each of them is on',
     'sound without a sure date waits too, on the whole account and also if it is new',
-    'a piece that touches one of these times waits whole: up to about a minute of the sound next to it',
+    'a piece that touches one of these times waits whole: up to about a minute of the sound next to it, and what a '
+    'recorder with a slow clock dates into it',
 )
 _PERIOD_NOTE = 'in a period every recorder is held: also a second one that ran at the same time as a named recording'
 
 
 # After a lost connection a desktop app sends live sound up to six minutes late, dated as it arrives.
 _LIVE_IS_LATE = timedelta(minutes=10)
-_EVERY_SERVER_KNOWS = timedelta(seconds=SCOPE_SECONDS)
+# A server acts on its list of accounts for at most a minute (LEASE_SECONDS). The rest is for work already under way.
+_EVERY_SERVER_KNOWS = timedelta(minutes=5)
 _WAIT_NOTE = (
     f'erase nothing before the time under erase_nothing_before: the deleted time must have ended '
     f'{_LIVE_IS_LATE.seconds // 60} minutes ago, and {_EVERY_SERVER_KNOWS.seconds // 60} minutes must have passed '
-    'since it was set'
+    'since it was set; look also at what is dated in the 10 minutes after the deleted time: a desktop app that lost its '
+    'connection sends old live sound late, and it is dated as it arrives'
 )
 
 

@@ -19,7 +19,7 @@ import math
 from config import deleted_time
 from database.batch_pipeline_policy import unit_privacy_ids
 from database.batch_pipeline_privacy import _assert_active_account  # pyright: ignore[reportPrivateUsage]
-from database.deleted_time import reference as deleted_time_reference
+from database.deleted_time import cleared, reference as deleted_time_reference
 from utils.observability.deleted_time import Site, observe
 from utils.observability.reasons import DispatchRefusalReason
 
@@ -205,7 +205,7 @@ def _read(client, uid, cards, claimed) -> tuple[dict, set, dict | None]:
             marked.add(ref.id)
         elif snap.exists:
             rows[ref.id] = snap.to_dict() or {}
-    if refs:
+    if refs and not (all(ref.parent.id == deleted_time.COLLECTION for ref in refs.values()) and cleared(uid)):
         raise ValueError('incomplete read')
     return rows, marked, deleted
 

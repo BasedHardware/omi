@@ -17,8 +17,14 @@ from fastapi import FastAPI
 from google.api_core.exceptions import NotFound, ServiceUnavailable
 from fastapi.testclient import TestClient
 
-from database import batch_pipeline_intake, batch_privacy_cert, batch_provider_dispatch
+from database import (
+    batch_pipeline_intake,
+    batch_privacy_cert,
+    batch_provider_dispatch,
+    deleted_time as stored_deleted_time,
+)
 from database.batch_pipeline_policy import unit_privacy_ids
+from database.deleted_time import AccountScope
 from database.jobstore.postgres_store import PostgresStore
 from database import sync_ledger  # noqa: F401  # warm legacy_dark's lazy ledger import outside the call budget
 from database.firestore_transaction_retry import FirestoreContentionExhausted
@@ -2417,6 +2423,27 @@ def test_off_leaves_the_shared_read_alone(world, monkeypatch, off):
     assert dispatch(client) is None
     assert read.call_args.kwargs['field_paths'] == batch_provider_dispatch.FIELDS
     assert not [ref for call in read.call_args_list for ref in call.args[0] if 'deletion_times' in ref.path]
+
+
+@pytest.mark.parametrize(
+    'left_out,listed,expected',
+    [
+        ('deletion_times', False, None),  # a current list says that this account has none
+        ('deletion_times', True, 'unavailable'),
+        ('account_deletions', False, 'unavailable'),
+    ],
+)
+def test_an_answer_without_the_deleted_time_stops_only_who_may_have_one(world, monkeypatch, left_out, listed, expected):
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    client = world[0].client
+    get_all = client.get_all
+    monkeypatch.setattr(
+        client, 'get_all', lambda refs, **how: get_all([ref for ref in refs if left_out not in ref.path], **how)
+    )
+    accounts = AccountScope(lambda: frozenset({OWNER} if listed else ()), run=lambda load: load())
+    accounts.clears(OWNER)
+    monkeypatch.setattr(stored_deleted_time, 'scope', accounts)
+    assert dispatch(client) == expected
 
 
 def test_a_deleted_card_still_ends_its_sound_and_a_lost_clock_waits(world, monkeypatch):

@@ -27,7 +27,7 @@ type mergeChains struct {
 	// deletedAt is the end of the time the owner deleted, if any. reads counts how often it was asked for.
 	deletedAt time.Time
 	reads     atomic.Int64
-	// leaves changes how it answers for that time: "out" says nothing about it, "other" names another document.
+	// leaves changes how it answers for that time: "out" says nothing about it, "other" names another document, "late" waits until nobody asks any more.
 	leaves string
 	// other counts reads whose fields are not mask, in this order.
 	mask  []string
@@ -63,6 +63,9 @@ func (s *mergeChains) BatchGetDocuments(req *firestorepb.BatchGetDocumentsReques
 			switch {
 			case s.leaves == "out":
 				continue
+			case s.leaves == "late":
+				<-stream.Context().Done()
+				return stream.Context().Err()
 			case s.leaves == "other":
 				reply.Result = &firestorepb.BatchGetDocumentsResponse_Missing{Missing: name + "-other"}
 			case !s.deletedAt.IsZero():
@@ -144,6 +147,10 @@ func TestDeletedTimeKeepsOldChunksWaiting(t *testing.T) {
 		if gone, err := reader.Deleted(t.Context(), owner, chunk(time.Hour)); gone || err == nil {
 			t.Fatalf("%s: %v %v", chains.leaves, gone, err)
 		}
+	}
+	chains.leaves = "late"
+	if asked := time.Now(); !reader.TimeSet(t.Context(), owner) || time.Since(asked) > 5*time.Second {
+		t.Fatalf("a slow answer kept the upload for %s", time.Since(asked))
 	}
 	chains.leaves, chains.fail = "", "current"
 	if !reader.TimeSet(t.Context(), owner) {

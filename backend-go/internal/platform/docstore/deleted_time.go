@@ -47,6 +47,9 @@ const (
 // The Python twin is backend/config/deleted_time.py. Both run backend/tests/fixtures/deleted_time_cases.json.
 const clockSkew = 5 * time.Minute
 
+// An upload waits no longer than this for the time. Python, which knows the few accounts that have one, then decides.
+const deletedTimeWait = 500 * time.Millisecond
+
 // sends is false for upload receipts and replays: they do not send sound anywhere.
 func sends(groups []DeletionBinding) bool {
 	return slices.ContainsFunc(groups, func(b DeletionBinding) bool { return b.Send })
@@ -78,6 +81,8 @@ func (r *DeletionReader) TimeSet(ctx context.Context, live Live) bool {
 	if err != nil {
 		return true
 	}
+	ctx, stop := context.WithTimeout(ctx, deletedTimeWait)
+	defer stop()
 	docs := map[string]*pb.Document{}
 	if err = r.read(ctx, []string{path}, docs, r.bindingFields()...); err != nil {
 		return true

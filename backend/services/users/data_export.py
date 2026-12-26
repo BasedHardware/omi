@@ -7,6 +7,7 @@ from datetime import datetime
 from itertools import chain
 from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, Optional, Sequence, cast
 
+from config import deleted_time
 from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
 from utils.conversations.media_disclosure import pairing_allows, project_card
@@ -423,12 +424,15 @@ def _iter_user_data_export_from_spool(
             visible = disclose(uid, conv)
             if visible.row is not conv:
                 restricted = True
-            if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
+            made_of = conv.get('v3_recording_ids')
+            # A card of text alone has no source to respect, but its lines may lie in a time the owner deleted.
+            checked = made_of not in (None, []) or deleted_time.mode() is deleted_time.Mode.ON
+            if visible.row is not None and checked and not conv.get('recording'):
                 redirects: dict[str, str] = {}
                 # Even a locally redacted card must still respect its sources.
                 candidate = visible.row
                 if candidate is not conv:
-                    candidate = dict(candidate, v3_recording_ids=conv['v3_recording_ids'])
+                    candidate = dict(candidate, v3_recording_ids=made_of)
                 projected = (
                     project_card(
                         uid, conv_id, candidate, firestore_client=conversations_db.db, resolved_merges=redirects

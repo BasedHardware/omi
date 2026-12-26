@@ -7,7 +7,8 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from google.api_core.exceptions import DeadlineExceeded
-from database import conversation_tombstones
+from config.deleted_time import DeletedSpan
+from database import conversation_tombstones, deleted_time as stored_deleted_time
 from utils.support import dsar_export
 
 from database import conversations as conversations_db
@@ -633,6 +634,20 @@ def test_export_does_not_name_a_conversation_whose_erasure_waits(export_env, mon
     body = ''.join(read('owner-synth'))
     assert [exported['id'] for exported in json.loads(body)['conversations']] == ['source']
     assert 'send_blocked_spans' not in body and '"gone"' not in body
+
+
+@pytest.mark.parametrize('mode,exported', [('off', ['old', 'new']), ('on', ['new'])])
+def test_a_card_of_text_alone_from_a_time_the_owner_deleted_stays_out(export_env, monkeypatch, mode, exported):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    rows = [
+        _doc(cid, started_at=start + timedelta(hours=at), quarantined=False) for cid, at in (('old', 0), ('new', 2))
+    ]
+    deleted = DeletedSpan(None, (start + timedelta(hours=1)).timestamp(), (start + timedelta(hours=1)).timestamp())
+    monkeypatch.setenv('DELETED_TIME_ENABLED', mode)
+    monkeypatch.setattr(stored_deleted_time, 'scoped_spans', lambda *_a, **_k: (deleted,))
+    export_env(start - timedelta(days=1), {row['id']: row for row in rows}, rows)
+    body = json.loads(''.join(data_export.iter_user_data_export('owner-synth')))
+    assert [row['id'] for row in body['conversations']] == exported
 
 
 @pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])

@@ -97,6 +97,25 @@ async def test_a_wrong_end_in_the_header_does_not_let_deleted_lines_through(acco
     assert shown is not None and [line['id'] for line in shown['transcript_segments']] == first_minute
 
 
+async def test_what_was_built_while_off_is_hidden_again_when_on(account, monkeypatch):
+    """A rollback shows the deleted lines, as main does. Back on, nobody sees them, before and after the next build."""
+    account.deletes()
+
+    def shown():
+        cards = derived(account.strict)
+        ones = [media_disclosure.read_card(UID, card['id'], card, firestore_client=account.strict) for card in cards]
+        return words(one.view for one in ones if one.view), words(media_disclosure.visible_cards(UID, cards))
+
+    await build(account, monkeypatch, 'on')
+    assert shown() == ([], [])
+    await build(account, monkeypatch, 'off', minutes=70)
+    assert [len(lines) for lines in shown()] == [8, 8]
+    monkeypatch.setenv('DELETED_TIME_ENABLED', 'on')
+    assert shown() == ([], [])
+    await build(account, monkeypatch, 'on', minutes=80)
+    assert shown() == ([], [])
+
+
 async def test_off_builds_exactly_what_no_deleted_time_builds(account, monkeypatch):
     rows = deepcopy(account.strict.rows)
     await build(account, monkeypatch, 'on')
@@ -196,7 +215,9 @@ async def test_an_answer_without_the_time_stops_only_the_commit_of_an_account_th
         return get_all([ref for ref in references if ref.path != PLACE], **options)
 
     monkeypatch.setattr(account.strict, 'get_all', leaves_it_out)
-    monkeypatch.setattr(stored, 'scope', stored.AccountScope(lambda: frozenset({UID} if listed else ())))
+    scope = stored.AccountScope(lambda: frozenset({UID} if listed else ()), run=lambda load: load())
+    monkeypatch.setattr(stored, 'scope', scope)
+    stored.cleared(UID)
     if listed:
         with pytest.raises(stored.DeletedTimeUnanswered):
             await build(account, monkeypatch, 'on')

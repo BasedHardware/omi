@@ -865,17 +865,17 @@ Only an answer that names the document counts, as found or as missing. An answer
 is a failed read, in Python and in Go.
 
 An account without a deleted time is not affected by a failed read. Every Python process keeps a list of the accounts that
-have the document (`AccountScope`, refreshed each minute, checked against a count, usable for 6 hours while the refresh
-fails). The upload route, GPU admission and the readers look up only accounts on it. A Finish and the builder's commit
-always ask for the document, and go on without it only if a list at most 5 minutes old clears the account. A process that
-never got a list looks everybody up, as the only safe answer.
+have the document (`AccountScope`). It asks for the list in the background every 20 seconds while there is work, checks
+it against a count, and no request ever waits for it. The upload route, GPU admission and the readers look up only accounts
+on it. A Finish, the builder's commit and the check before a vendor call always ask for the document, and go on without
+it only if the list clears the account.
 
-No waiting time after `set` makes erasing safe. While its refresh fails, a process can use a list from before the `set`
-for up to 6 hours. In that time it accepts and shows sound from the deleted time. Until the servers can prove that they
-know the new time, set no real time and erase nothing because of one.
+A list clears nobody once it is a minute old, counted from the moment it was asked for, whatever goes wrong. Then, and
+before the first list, every account is looked up. So a minute after `set` no process acts on a list from before it, also
+if every refresh failed. `set` asks for 5 minutes, which leaves 4 for work that was already under way.
 
 Cost while on: one more document in the batched read before a vendor call and in the builder's commit, one small read per
-builder pass and per Finish, one per upload that Go serves, and two small queries a minute per process. The other lookups
+builder pass and per Finish, one per upload that Go serves, and up to six small queries a minute per process. The other lookups
 happen only for accounts on the list. Counters:
 `omi_deleted_time_verdicts_total{site,verdict}` and `omi_go_deleted_time_verdicts_total{verdict}`.
 
@@ -890,7 +890,8 @@ from a text recording at the border do not come back: they were never stored.
 Not held, on purpose: conversations that the owner or an app they chose brings in (`external_integration`, `limitless`),
 because a deletion of the account's own sound is not about them. Sound on the live socket has no check of its own: it is
 recorded as it arrives. After a lost connection the Mac app sends up to 2 minutes late and the Windows app up to 6, so rely
-on a deleted time only once its end is 10 minutes past. The summary of held minutes still counts the minutes that wait.
+on a deleted time only once its end is 10 minutes past, and before erasing look at what is dated in those 10 minutes too.
+The summary of held minutes still counts the minutes that wait.
 
 A piece that waits on the server still follows the staging bucket's lifecycle. The phone then finds no job, sends its
 file again and gets the `409`, so its copy stays with the phone.

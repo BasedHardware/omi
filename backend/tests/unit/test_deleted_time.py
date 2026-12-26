@@ -339,17 +339,23 @@ async def test_an_unread_time_asks_the_phone_to_come_back(account, caplog):
 
 
 class Accounts:
-    """A list that can fail, on a clock the test moves."""
+    """A list that can fail, on a clock the test moves. It loads when the test says so, as a thread would."""
 
     def __init__(self) -> None:
-        self.now, self.names, self.error, self.loads = 1000.0, frozenset({'with'}), None, 0
-        self.scope = stored.AccountScope(self.load, clock=lambda: self.now)
+        self.now, self.names, self.error, self.loads, self.jobs = 1000.0, frozenset({'with'}), None, 0, []
+        self.scope = stored.AccountScope(self.load, clock=lambda: self.now, run=self.jobs.append)
 
     def load(self) -> frozenset[str] | None:
         self.loads += 1
         if self.error:
             raise self.error
         return self.names
+
+    def loaded(self) -> 'Accounts':
+        self.scope.clears('anybody')
+        while self.jobs:
+            self.jobs.pop()()
+        return self
 
     def after(self, seconds: float) -> tuple[bool, bool]:
         self.now += seconds
@@ -358,27 +364,44 @@ class Accounts:
 
 def test_only_the_accounts_on_the_list_need_a_lookup():
     accounts = Accounts()
-    assert accounts.after(0) == (False, True) and accounts.after(30) == (False, True) and accounts.loads == 1
+    # Nobody waits for the first list. Until it is there every account is looked up.
+    assert accounts.after(0) == (False, False) and accounts.loads == 0 and len(accounts.jobs) == 1
+    assert accounts.loaded().after(0) == (False, True) and accounts.after(20) == (False, True) and accounts.loads == 1
     accounts.names = frozenset({'with', 'without'})
-    assert accounts.after(301) == (False, False)
+    # A list on its way does not hold up anybody either, and is asked for once.
+    assert accounts.after(1) == accounts.after(1) == (False, True) and len(accounts.jobs) == 1
+    assert accounts.loaded().after(0) == (False, False)
 
 
-def test_a_failing_list_still_clears_the_others_for_six_hours():
-    accounts = Accounts()
-    accounts.after(0)
+def test_a_list_clears_nobody_after_a_minute():
+    """Whatever goes wrong. A list from before a time was set would let that owner's old sound through."""
+    accounts = Accounts().loaded()
     accounts.error = TimeoutError()
-    assert accounts.after(3600) == (False, True)
-    loads = accounts.loads
-    assert accounts.after(10) == (False, True) and accounts.loads == loads
-    assert not accounts.scope.clears('without', within=stored.SCOPE_SECONDS)
-    assert accounts.after(6 * 3600) == (False, False)
+    assert accounts.after(30) == (False, True)
+    assert accounts.loaded().after(30) == (False, True) and accounts.after(0.1) == (False, False)
+    accounts.loaded()
+    accounts.error = None
+    assert accounts.after(5) == (False, False) and not accounts.jobs  # not asked again at once
+    accounts.now += 6
+    assert accounts.loaded().after(0) == (False, True)
+
+
+def test_a_slow_list_is_as_old_as_its_question():
+    accounts = Accounts()
+
+    def slow() -> frozenset[str]:
+        accounts.now += 61
+        return frozenset()
+
+    accounts.scope = stored.AccountScope(slow, clock=lambda: accounts.now, run=accounts.jobs.append)
+    assert accounts.loaded().after(0) == (False, False)
 
 
 @pytest.mark.parametrize('names,error', [(None, None), (frozenset(), RuntimeError('down'))])
 def test_without_a_whole_list_every_account_is_looked_up(names, error):
     accounts = Accounts()
     accounts.names, accounts.error = names, error
-    assert accounts.after(0) == (False, False)
+    assert accounts.loaded().after(0) == (False, False)
 
 
 @pytest.mark.parametrize('counted', [[[SimpleNamespace(value=2)]], [[SimpleNamespace(value=3)]], []])
@@ -433,7 +456,7 @@ def database(monkeypatch):
         monkeypatch.setattr(client, '_firestore_api_internal', SimpleNamespace(batch_get_documents=get))
         accounts = Accounts()
         accounts.names = frozenset({UID} if listed else ())
-        monkeypatch.setattr(stored, 'scope', accounts.scope)
+        monkeypatch.setattr(stored, 'scope', accounts.loaded().scope)
         return client, get
 
     return answers
