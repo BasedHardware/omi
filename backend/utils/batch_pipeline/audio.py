@@ -23,6 +23,7 @@ class AudioUnit:
     source_reuse_key: str | None = None
     # The canonical decoder can distinguish original PCM from inserted silence.
     source_frames: int | None = field(default=None, compare=False, repr=False)
+    estimated_clock: bool = False
 
 
 def audio_unit(capture_at: float, pcm: bytes) -> AudioUnit:

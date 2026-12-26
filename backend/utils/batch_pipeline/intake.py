@@ -87,6 +87,7 @@ from utils.batch_pipeline.erased_receipt import batch_receipt_response
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from utils.batch_pipeline.go_session_intake import admit_session_upload
 from utils.batch_pipeline.intake_support import (
+    unit_clock_fields,
     next_unit,
     select_intake_route,
     source_decode_context,
@@ -1444,9 +1445,6 @@ async def accept_upload(
             return replace(
                 seed,
                 segment_id=hashlib.sha256(f'{content_id}:{index}'.encode()).hexdigest(),
-                capture_at=(
-                    unit.stored_capture_at if getattr(unit, 'stored_capture_at', None) is not None else unit.capture_at
-                ),
                 duration_seconds=unit.duration_seconds,
                 unit_kind='conversation' if conversation_id else 'capture_span',
                 conversation_id=conversation_id
@@ -1456,9 +1454,7 @@ async def accept_upload(
                 # Only built-in WAL decoding proves sync timing.
                 timing_store='sync' if decode is None else None,
                 source_reuse_key=getattr(unit, 'source_reuse_key', None),
-                capture_time_trust='untrusted' if getattr(unit, 'recovery_id', None) else None,
-                receipt_clock_group=receipt_group if getattr(unit, 'recovery_id', None) else None,
-                capture_clock_reset=getattr(unit, 'stored_capture_at', None) is not None,
+                **unit_clock_fields(unit, receipt_group),
             )
 
         memo = ConversationLanguageMemo(store, uid, conversation_id, input_language)

@@ -10,6 +10,7 @@ from collections.abc import Generator
 from utils.batch_pipeline.audio import RATE, AudioUnit, audio_unit
 from utils.sync.files import MAX_SYNC_FRAME_BYTES, decode_files_to_wav, get_timestamp_from_path, sync_wav_path
 from utils.sync.capture_clock import is_early_capture_time
+from utils.sync.clock_run import capture_clock_run_from_path
 
 UNIT_FRAMES = 3600 * RATE
 MAX_JOIN_GAP_FRAMES = 30 * RATE
@@ -112,9 +113,14 @@ def decode_units(
         early_frames = sum(len(_canonical(path)) // 2 for path in wavs if path in early_paths)
         early_committed_frames = 0
 
+        pending_estimate = False
+
         def packed_unit(start, pcm, runs, early):
-            nonlocal early_committed_frames
+            nonlocal early_committed_frames, pending_estimate
             unit = provenance_unit(audio_unit(start, pcm), runs)
+            if pending_estimate:
+                unit = replace(unit, estimated_clock=True)
+                pending_estimate = False
             if early and received_at is not None:
                 unit = replace(unit, stored_capture_at=received_at - (early_frames - early_committed_frames) / RATE)
                 early_committed_frames += len(pcm) // 2
@@ -160,8 +166,12 @@ def decode_units(
             elif gap > 0:
                 pending.extend(b'\0' * (gap * 2))
                 padding_frames += gap
+            # A coverage derivative appends its own timestamp to the original stem.
+            source = path.rsplit('_', 1)[0] + '.wav' if path in generated else path
+            estimated = capture_clock_run_from_path(source) is not None
             offset = 0
             while offset < len(pcm):
+                pending_estimate |= estimated
                 take = min(unit_frames * 2 - len(pending), len(pcm) - offset)
                 pending_runs.extend(
                     piece_runs(source_maps.get(path), offset // 2, take // 2, len(pending) // 2, coverage_context or {})

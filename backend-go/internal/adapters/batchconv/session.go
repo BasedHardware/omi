@@ -172,7 +172,7 @@ func (s SessionWriter) createSessionPlaceholder(tx *docstore.Tx, path string, us
 	if at := row.Metadata.Geolocation; at != nil {
 		fields["geolocation"] = geolocationFields(at)
 	}
-	if row.Metadata.UntrustedCapture {
+	if row.Metadata.UncertainTime() {
 		fields["capture_time_trust"] = "untrusted"
 		if shouldQuarantineUntrustedCapture(row, policy) {
 			stampQuarantineFields(fields, nil, policy, s.Clock.Now())
@@ -316,7 +316,7 @@ func relativeConversation(path string) string {
 
 // newScopes collects a write's new speaker scopes, or is nil when nobody observes them.
 func (s SessionWriter) newScopes(row session.Session) map[string]bool {
-	if s.ObserveAmbientText == nil || row.Finish != nil || row.Metadata.UntrustedCapture {
+	if s.ObserveAmbientText == nil || row.Finish != nil || row.Metadata.UncertainTime() {
 		return nil
 	}
 	return make(map[string]bool)
@@ -411,7 +411,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	case len(segments) > 0 || row.Live:
 		rules.PublishSessionV3(fields, stored, !row.Live, s.Clock.Now())
 	}
-	if row.Metadata.UntrustedCapture {
+	if row.Metadata.UncertainTime() {
 		fields["capture_time_trust"] = "untrusted"
 	}
 	if isPrePairingQuarantined(stored) {

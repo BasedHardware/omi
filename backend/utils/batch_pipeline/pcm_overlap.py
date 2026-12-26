@@ -3,6 +3,7 @@
 ``wal_overlap`` (Python batch intake) and ``go_session_repeats`` (Go uploads) both trim with it.
 """
 
+from dataclasses import replace
 import io
 import wave
 
@@ -130,4 +131,5 @@ def slice_units(unit, ranges):
     for start, end in ranges:
         if not 0 <= start < end <= len(data) // 2:
             raise ValueError('WAL overlap repair range outside original audio')
-        yield audio_unit(unit.capture_at + start / RATE, data[2 * start : 2 * end])
+        piece = audio_unit(unit.capture_at + start / RATE, data[2 * start : 2 * end])
+        yield replace(piece, estimated_clock=unit.estimated_clock)

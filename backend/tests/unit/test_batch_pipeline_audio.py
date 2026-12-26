@@ -155,12 +155,13 @@ def test_split_early_file_keeps_its_clock_after_a_derived_start_crosses_the_floo
 
 
 @pytest.mark.parametrize('covered,kept', [((0, 2), [2, 3]), ((1, 2), [0, 2, 3])])
-def test_coverage_trimmed_early_units_keep_receipt_clock_and_pcm_order(tmp_path, monkeypatch, covered, kept):
+@pytest.mark.parametrize('mark', ['', 'clkeabc_'])
+def test_coverage_trimmed_early_units_keep_receipt_clock_and_pcm_order(tmp_path, monkeypatch, covered, kept, mark):
     from types import SimpleNamespace
     from models.capture_coverage import FrameRange
     from utils.capture import coverage
 
-    path = pcm(tmp_path, 1704067199)
+    path = pcm(tmp_path, f'{mark}1704067199')
     Path(path).write_bytes(
         b''.join(struct.pack('<I', 32000) + struct.pack('<h', index + 1) * 16000 for index in range(4))
     )
@@ -188,6 +189,7 @@ def test_coverage_trimmed_early_units_keep_receipt_clock_and_pcm_order(tmp_path,
     )
     assert [unit.capture_at for unit in units] == [1704067199 + index for index in kept]
     assert [unit.stored_capture_at for unit in units] == [receipt - len(kept) + index for index in range(len(kept))]
+    assert all(unit.estimated_clock == bool(mark) for unit in units)
     for unit, index in zip(units, kept):
         with wave.open(io.BytesIO(unit.wav)) as stream:
             assert stream.readframes(16000) == struct.pack('<h', index + 1) * 16000

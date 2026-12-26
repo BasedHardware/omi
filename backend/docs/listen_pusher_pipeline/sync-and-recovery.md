@@ -648,6 +648,11 @@ wall-clock gaps are discarded, audio duration is preserved, and early/normal clo
 session-time bounds are omitted from temporal lookup; raw filename timestamps, source order, content IDs and chunk identity stay unchanged.
 Jobs freeze that clock or carry receipt time in their durable payload. `false` restores pre-2024 rejection; V1 keeps its original policy.
 
+V2 batch units containing a phone estimate (`_clke<run>_`) or a replaced early clock carry
+`capture_time_trust=untrusted` regardless of the future recovery switch. Ordinary units carry `estimated_capture=true`
+in Python jobs and Go chunk metadata so publication can check pairing without creating a recovery identity. Go's
+`untrusted_capture` still selects isolated recovery binding. A packed unit inherits uncertainty from any contributing file.
+
 The future-clock V2 batch extension defaults off in code and bindings. Only stamps more than 24 hours ahead recover; the 600-second-to-24-hour band stays refused. Unmarked sources keep immutable owner/content receipt anchors; marked future runs preserve relative offsets. Retained provenance survives clock-window changes and missing-input repair. Untrusted parts use distinct stable identities and cannot join trusted conversations, episodes or temporal duplicate groups. Stale conversation targets are ignored for recovery. Details and ramp metrics: [future capture recovery](changes/2026-11-15-future-capture-recovery.md).
 
 `omi_sync_lane_admissions_total{lane,trust,reason}` and `sync_lane_admission`
