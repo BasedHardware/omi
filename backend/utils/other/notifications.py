@@ -23,16 +23,15 @@ import database.redis_db as redis_db
 from database.redis_db import release_daily_summary_lock, try_acquire_daily_summary_lock
 from models.notification_message import NotificationMessage
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
+from utils import mass_sends
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.summary_selection import select_primary_summary
 from utils.daily_summary_validation import require_daily_summary
+from utils.other.daily_recap import delivery_allowed, finish_legacy_stub
 from utils.executors import db_executor, open_loops_executor, postprocess_executor, run_blocking
 from utils.conversations.relevance_content import exclude_from_derived
 from utils.llm.external_integrations import generate_comprehensive_daily_summary
 from utils.llm.background_flex import daily_recap_flex
-from config.refactor_modes import serving_for
-from utils.llm.daily_recap_fingerprint import input_fingerprint, FINGERPRINT_FIELD
-from utils.llm.notes_refactor_metrics import shadow as record_notes_shadow
 from utils.memory.learned_today import memories_learned_payload, memory_review_card_block
 from utils.notifications import send_bulk_notification, send_notification_result
 from utils.other import daily_summary_metrics
@@ -58,13 +57,6 @@ from utils.other import recap_window
 import logging
 
 logger = logging.getLogger(__name__)
-
-# How far the hourly tick walks back to fill a missed day. A missed tick (deploy,
-# swallowed per-chunk Firestore exception) used to mean that day was never summarized.
-_DAILY_SUMMARY_BACKFILL_DAYS = 7
-# One user's ten-day hole must not stall the batch: stop after this many *new*
-# generations per tick (the current day is separate and always attempted).
-_DAILY_SUMMARY_BACKFILL_GENERATE_CAP = 3
 
 
 def local_day_bounds_utc(display_date, tz_name: Optional[str]):
@@ -102,19 +94,14 @@ def _display_date_for_now(tz_name: Optional[str], at: Optional[datetime] = None)
     return now_utc.date()
 
 
-# Why one day's generation declined. The tick needs this to decide whether walking back is
-# worth anything: another worker already owns this user (``locked``), or the owner recorded
-# nothing at all (``no_conversations``), and in both cases the backfill would only spend
-# queries on holes it cannot fill.
+# Why one recap's generation declined.
 _DECLINE_LOCKED = 'locked'
 _DECLINE_NO_CONVERSATIONS = 'no_conversations'
-# daily_recap.generate's budget decline; a budget-declined recap spends no
+# The budget decline; a budget-declined recap spends no
 # sibling-step tokens either.
 _DECLINE_USAGE_BUDGET = 'cloud_admission_refused'
-# The window held conversations, but none this job may summarize (all ``is_locked``, none
+# There were conversations, but none this job may summarize (all ``is_locked``, none
 # carried transcript content, or nothing carried summary body content — titles alone).
-# Distinct from ``no_conversations`` because the owner *was*
-# active: their earlier days are worth walking back for, and the caller may say so.
 _DECLINE_NOTHING_TO_SUMMARIZE = 'nothing_to_summarize'
 # Public name for the one decline a caller outside this module has to act on differently.
 DAILY_SUMMARY_DECLINE_LOCKED = _DECLINE_LOCKED
@@ -146,34 +133,10 @@ def _conversation_has_summary_content(conversation: Any) -> bool:
 conversation_has_summary_content = _conversation_has_summary_content
 
 
-def generate_and_store_daily_summary(uid, date_str, start_date_utc, end_date_utc) -> Optional[dict]:
-    """Generate one day's summary, or return the one already stored.
-
-    Legacy guard order is the existing contract and must not be reordered:
-
-    1. best-effort Redis lock
-    2. durable by-date idempotency (existing record → return it, no LLM)
-    3. conversations exist in the window and are not ``is_locked``
-    4. at least one non-discarded conversation has ``transcript_segments``
-    5. the bounded day carries more than titles for the prompt: some
-       conversation has a non-empty ``structured.overview``, a first app
-       result, action items, or events — the body fields the recap renderer
-       shows
-    6. LLM generate → persist
-
-    Serving recap revisions/states live in daily_recap. User-initiated partial-day
-    generation is explicit through generate_daily_summary_on_demand.
-
-    Returns the stored record (or the pre-existing one), or ``None`` when a guard declined.
-    """
-    record, _created, _declined = _generate_and_store_daily_summary(uid, date_str, start_date_utc, end_date_utc)
-    return record
-
-
 def generate_daily_summary_on_demand(
-    uid, date_str, start_date_utc, end_date_utc, *, since_last: bool = False
+    uid, date_str, start_date_utc, end_date_utc, *, current: bool = False
 ) -> Tuple[Optional[dict], Optional[str]]:
-    """``generate_and_store_daily_summary`` plus the reason it declined.
+    """Generate and store one recap; returns the record and, when it declined, why.
 
     A caller with a user waiting on the other end has to tell "you have nothing recorded for
     this day" apart from "another writer is mid-generation" — the first is the answer, the
@@ -181,40 +144,24 @@ def generate_daily_summary_on_demand(
     """
     require_generated_compute(uid, 'daily_summary')
     record, _created, declined = _generate_and_store_daily_summary(
-        uid, date_str, start_date_utc, end_date_utc, user_initiated=True, since_last=since_last
+        uid, date_str, start_date_utc, end_date_utc, current=current
     )
     return record, declined
 
 
 def _generate_and_store_daily_summary(
-    uid, date_str, start_date_utc, end_date_utc, *, prepare_delivery=None, user_initiated=False, since_last=False
-):
-    from utils.other.daily_recap import generate
-
-    return generate(
-        uid,
-        date_str,
-        start_date_utc,
-        end_date_utc,
-        legacy=_legacy_generate_and_store_daily_summary,
-        prepare_delivery=prepare_delivery,
-        user_initiated=user_initiated,
-        since_last=since_last,
-    )
-
-
-# refactor: superseded by utils.other.daily_recap when CALLS_RECAP_MODE=serve
-def _legacy_generate_and_store_daily_summary(
     uid,
     date_str,
     start_date_utc,
     end_date_utc,
     *,
     prepare_delivery: Optional[Callable[[], None]] = None,
-    since_last: bool = False,
+    current: bool = False,
 ) -> Tuple[Optional[dict], bool, Optional[str]]:
-    """Like ``generate_and_store_daily_summary``, plus whether this call persisted a new record
-    and, when it declined, which guard declined it.
+    """``(record, persisted a new record, which guard declined)`` for one day's recap.
+
+    ``current`` is the recap of the user's running day, whose inputs are the uncovered
+    conversations. Otherwise it is an explicit past date, read as that calendar day.
 
     **Nothing happens before the lock.** A tick that loses the lock must not read conversations:
     another worker is already doing exactly that work, and probing anyway doubles the read load
@@ -225,11 +172,13 @@ def _legacy_generate_and_store_daily_summary(
     the full 2h TTL instead barred the day: the on-demand button poisoned the very day it was
     pressed on — press it at 21:30 on a quiet day and the 22:00 cron tick lost the lock and
     the day never got a recap at all.
+
+    **An account pending deletion gets no recap**, before any budget, lock or read.
     """
+    if account_deletion_blocks_user_work(uid):
+        return None, False, 'account_pending_deletion'
     if not generated_compute_allowed(uid, 'daily_summary'):
         return None, False, 'cloud_admission_refused'
-
-    from utils.other.daily_recap import delivery_allowed, finish_legacy_stub
 
     if not try_acquire_daily_summary_lock(uid, date_str):
         return None, False, _DECLINE_LOCKED
@@ -241,39 +190,33 @@ def _legacy_generate_and_store_daily_summary(
         # any LLM tokens. The regenerate flow stays in-place via update_daily_summary.
         existing_summary = daily_summaries_db.get_daily_summary_by_date(uid, date_str)
         existing_complete = bool(existing_summary and delivery_allowed(uid, existing_summary))
-        if existing_summary and existing_complete and not serving_for('NOTES_PACKET_V2_MODE', uid):
+        if existing_summary and existing_complete:
             logger.info(
                 f"Daily summary already exists for uid={uid} date={date_str} "
                 f"id={existing_summary.get('id')}; skipping duplicate generation"
             )
             return existing_summary, False, None
 
-        # Since-last-recap window (utils.other.recap_window): starts where the previous
-        # recap ended, ends now, pages past the 100-row default, adds late syncs and the
-        # previous recap's unfinished rows. Resolved after the lock: a loser reads nothing.
-        next_carry: List[str] = []
-        if since_last:
-            start_date_utc, end_date_utc, carry = recap_window.resolve_window(
-                recap_window.previous_recap(uid, date_str), start_date_utc, datetime.now(pytz.utc), date_str
-            )
-            conversations_data, next_carry = recap_window.read_window_conversations(
-                uid, start_date_utc, end_date_utc, carry
+        # The current day's recap takes every finished conversation no earlier recap covered
+        # (utils.other.recap_window). Resolved after the lock: a loser reads nothing.
+        if current:
+            end_date_utc = datetime.now(pytz.utc)
+            start_date_utc, conversations_data = recap_window.uncovered_inputs(
+                uid, date_str, start_date_utc, end_date_utc
             )
         else:
             conversations_data = conversations_db.get_conversations(
-                uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+                uid,
+                limit=recap_window.MAX_ROWS,
+                start_date=start_date_utc,
+                end_date=end_date_utc,
+                date_field='started_at',
             )
         conversations_data = [
-            convo_data for convo_data in (conversations_data or []) if not is_pre_pairing_quarantined(convo_data)
+            convo_data
+            for convo_data in (conversations_data or [])
+            if not convo_data.get('v3_quiet_repair') and not is_pre_pairing_quarantined(convo_data)
         ]
-        fingerprint = None
-        if serving_for('NOTES_PACKET_V2_MODE', uid):
-            fingerprint = input_fingerprint(conversations_data or [])
-            if existing_summary and existing_complete and existing_summary.get(FINGERPRINT_FIELD) == fingerprint:
-                release_daily_summary_lock(uid, date_str)
-                record_notes_shadow('daily_recap_inputs', 'agree')
-                return existing_summary, False, None
-            record_notes_shadow('daily_recap_inputs', 'disagree')
         if not conversations_data or len(conversations_data) == 0:
             release_daily_summary_lock(uid, date_str)
             return None, False, _DECLINE_NO_CONVERSATIONS
@@ -327,10 +270,9 @@ def _legacy_generate_and_store_daily_summary(
         # by-date idempotency guard and prevent the user's next attempt from generating.
         require_daily_summary(summary_data, uid=uid, operation='legacy_generation_candidate')
         summary_data = finish_legacy_stub(existing_summary, summary_data)
-        if since_last:
-            summary_data.update(recap_window.window_fields(start_date_utc, end_date_utc, next_carry))
-        if fingerprint is not None:
-            summary_data[FINGERPRINT_FIELD] = fingerprint
+        summary_data['coverage_basis'] = recap_window.COVERAGE_BASIS
+        if current:
+            summary_data.update(recap_window.window_fields(start_date_utc, end_date_utc))
         if existing_summary:
             summary_id = existing_summary['id']
             # Preserve the existing deep link and completed-delivery marker on refresh.
@@ -864,14 +806,7 @@ def _reduce_daily_summary_chunks(
     return users, chunk_errors[0] if chunk_errors else None, every_chunk_read
 
 
-async def _get_users_for_daily_summary(timezones, target_hour):
-    from utils.other.daily_recap import select_recipients
-
-    return await select_recipients(timezones, target_hour, _legacy_get_users_for_daily_summary)
-
-
-# refactor: superseded by utils.other.daily_recap when CALLS_RECAP_MODE=serve
-async def _legacy_get_users_for_daily_summary(
+async def _get_users_for_daily_summary(
     timezones: List[str], target_hour: int
 ) -> Tuple[List[Tuple[str, Any, Any]], Optional[BaseException], bool]:
     """Read one hour group's users.
@@ -986,24 +921,6 @@ def _deliver_day_summary_webhook(uid, summary_data: dict) -> None:
         logger.error('daily_summary_webhook_failed uid=%s error=%s', uid, e, exc_info=e)
 
 
-def _backfill_recent_daily_summaries(uid, display_date, tz_name: Optional[str]) -> None:
-    """Fill holes behind the current day, without sending a notification for any of them."""
-    generated = 0
-    for offset in range(1, _DAILY_SUMMARY_BACKFILL_DAYS + 1):
-        if generated >= _DAILY_SUMMARY_BACKFILL_GENERATE_CAP:
-            logger.info(
-                f"Daily summary backfill cap reached for uid={uid} "
-                f"(generated={generated}, window={_DAILY_SUMMARY_BACKFILL_DAYS}d)"
-            )
-            return
-        past_date = display_date - timedelta(days=offset)
-        date_str = past_date.strftime('%Y-%m-%d')
-        start_date_utc, end_date_utc = local_day_bounds_utc(past_date, tz_name)
-        _record, created, _declined = _generate_and_store_daily_summary(uid, date_str, start_date_utc, end_date_utc)
-        if created:
-            generated += 1
-
-
 def _run_open_loops_daily_pass(uid, date_str, start_date_utc, end_date_utc, tz_name, model_deadline=None) -> None:
     """The open-loops daily pass as a sibling step of the recap (fail-open).
 
@@ -1078,7 +995,7 @@ def _start_open_loops_passes(pass_requests: List[Tuple[Any, ...]]) -> List['asyn
 
     Each request is ``(uid, date_str, start_utc, end_utc, tz_name)`` returned
     by ``_send_summary_notification`` after that user's recap work — summary,
-    push, backfill and webhook — completed. Nothing here is awaited by the
+    push and webhook — completed. Nothing here is awaited by the
     recap loop: passes wait for one of ``OPEN_LOOPS_PASS_CONCURRENCY`` slots,
     then run on ``open_loops_executor`` under ``OPEN_LOOPS_PASS_BUDGET_SECONDS``
     (past it the coroutine abandons the worker; a thread cannot be cancelled).
@@ -1165,7 +1082,7 @@ async def _drain_open_loops_passes(budget_seconds: Optional[float] = None) -> No
 def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str, str, Any, Any, Optional[str]]]:
     """One user's recap work. Returns the open-loops pass request, or None.
 
-    The recap's own steps — generation, push, backfill walk, webhook — all
+    The recap's own steps — generation, push, webhook — all
     complete (or raise) inside this function. The open-loops daily pass is
     deliberately NOT among them: it runs on its own executor and budget after
     this worker finishes (see ``_start_open_loops_passes``), so a slow pass
@@ -1174,9 +1091,7 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
     ``(uid, date_str, start_utc, end_utc, tz_name)`` only when the pass should
     run — never for a day another worker owns or a budget already declined.
     """
-    if not serving_for('CALLS_RECAP_MODE', user_data[0]) and not generated_compute_allowed(
-        user_data[0], 'daily_summary'
-    ):
+    if not generated_compute_allowed(user_data[0], 'daily_summary'):
         return
     uid = user_data[0]
     if account_deletion_blocks_user_work(str(uid)):
@@ -1192,9 +1107,6 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
     # trial only gates desktop features, not the recap the mobile app renders.
 
     display_date = _display_date_for_now(user_tz_name, user_data[3] if len(user_data) > 3 else None)
-    from utils.other.daily_recap import scheduled_date, delivery_allowed
-
-    display_date = scheduled_date(uid, user_tz_name, user_data[3] if len(user_data) > 3 else None, display_date)
     start_date_utc, end_date_utc = local_day_bounds_utc(display_date, user_tz_name)
     date_str = display_date.strftime('%Y-%m-%d')
 
@@ -1212,12 +1124,11 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
             tokens = notification_db.get_all_tokens(uid)
             logger.info('daily_summary_delivery_token_read owners=1 tokens=%d', len(tokens))
 
-    since_last = recap_window.since_last_enabled()
     with daily_recap_flex():  # cron only; on-demand recaps stay Standard
         summary_data, created, declined = _generate_and_store_daily_summary(
-            uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery, since_last=since_last
+            uid, date_str, start_date_utc, end_date_utc, prepare_delivery=prepare_delivery, current=True
         )
-    # Count current-day generation only, never the backfill walk. A generated
+    # A generated
     # recap can also fail delivery; these are distinct recipient outcomes.
     if created:
         daily_summary_metrics.RECIPIENTS.labels(outcome='generated_retry' if retry_attempt else 'generated').inc()
@@ -1253,7 +1164,7 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
             release_daily_summary_lock(uid, date_str)
             raise DailySummaryDeliveryError(str(exc)) from exc
         # Set the local acknowledgement before any further work. Even receipt
-        # persistence or backfill/webhook failure must not restore a send retry.
+        # persistence or webhook failure must not restore a send retry.
         if delivery_completed is not None:
             delivery_completed.set()
         daily_summaries_db.mark_daily_summary_delivery_completed(uid, str(summary_data['id']))
@@ -1263,41 +1174,14 @@ def _send_summary_notification(user_data: Tuple[Any, ...]) -> Optional[Tuple[str
     # Sibling step intent: the open-loops daily pass for this user's local
     # day. Only the *request* is produced here, after the recap's own outcome
     # is settled — the coordinator dispatches it off the recap budget once
-    # this worker's push, backfill and webhook have all finished. Never for a
+    # this worker's push and webhook have all finished. Never for a
     # day another worker owns or a budget already declined.
     pass_request: Optional[Tuple[str, str, Any, Any, Optional[str]]] = None
     if declined not in (_DECLINE_LOCKED, _DECLINE_USAGE_BUDGET):
         pass_request = (uid, date_str, start_date_utc, end_date_utc, user_tz_name)
 
-    try:
-        # Backfill only for owners who are actually still recording. Dropping the FCM-token filter in
-        # get_users_for_daily_summary_indexed widened this fan-out to every user in the timezone, and an
-        # unconditional 7-day walk would spend 7 lock writes + 7 by-date reads + 7 conversation queries
-        # per dormant account per day chasing holes it can never fill.
-        #
-        # The reason comes from the attempt above rather than from a second query: re-reading
-        # conversations here would undo the "lose the lock, do no work" guarantee that keeps a
-        # contended user from being read twice.
-        #
-        # Only an *empty* window means dormant. A day whose conversations were all `is_locked`, or
-        # carried no transcript, still proves the owner was recording — those are the accounts whose
-        # earlier days most need walking back — so `_DECLINE_NOTHING_TO_SUMMARIZE` is deliberately
-        # absent from this set.
-        if declined in (_DECLINE_LOCKED, _DECLINE_NO_CONVERSATIONS):
-            return pass_request
-        # A since-last window already reaches back to the previous recap (up to 7 days);
-        # calendar-day backfill would summarize the same conversations again.
-        if since_last:
-            return pass_request
-
-        _backfill_recent_daily_summaries(uid, display_date, user_tz_name)
-    finally:
-        # finally, not a trailing call: the dormant-owner branch above returns early
-        # and backfill can raise. Either would drop the webhook for a user whose
-        # summary was already stored and pushed, which is the exact loss this fix
-        # exists to stop -- just moved to a different exit.
-        if pending_webhook is not None:
-            _deliver_day_summary_webhook(uid, pending_webhook)
+    if pending_webhook is not None:
+        _deliver_day_summary_webhook(uid, pending_webhook)
     return pass_request
 
 
@@ -1315,10 +1199,6 @@ async def _send_bulk_summary_notification(
     same batch still complete. A user who exceeds the per-user budget is
     abandoned (a worker thread cannot be cancelled) rather than allowed to hold
     the batch barrier for the rest of the run.
-
-    That per-user budget now covers the backfill walk as well as the current day,
-    so a user with holes can spend up to
-    ``1 + _DAILY_SUMMARY_BACKFILL_GENERATE_CAP`` generations inside one timeout.
     """
     counters = stats if stats is not None else DailySummaryJobStats()
 
@@ -1457,10 +1337,11 @@ async def send_daily_notification() -> None:
         date_str = datetime.now(pytz.utc).strftime('%Y-%m-%d')
 
         recipients = await _get_wear_recipients(morning_target_time)
+        skip = await run_blocking(db_executor, mass_sends.skips)
         send_tokens: List[str] = []
         locked_users = 0
         for uid, tokens, _tz in recipients:
-            if not tokens:
+            if not tokens or skip(uid):
                 continue
             got = await run_blocking(db_executor, redis_db.try_acquire_daily_wear_lock, uid, date_str)
             if not got:

@@ -14,6 +14,7 @@ from worker_shadow_percent_only import (
     inverse_targets,
     plan,
     read_journal,
+    require_no_active_canary,
     server_preview,
 )
 
@@ -44,6 +45,15 @@ def deployment(name, percent="25", *, generation=1, version="100"):
 
 
 class WorkerShadowPercentTests(unittest.TestCase):
+    def test_every_direction_refuses_an_active_phrase_boost_canary(self):
+        # SCA-9157: Helm copies the primary's live env onto <target>-pb; this writer never moves it.
+        canary = {"metadata": {"name": f"{TARGETS[0]}-pb"}, "spec": {"replicas": 1}}
+        with self.assertRaisesRegex(ValueError, "active phrase-boost canary"):
+            require_no_active_canary(lambda name, verb, *args: canary)
+        canary["spec"]["replicas"] = 0
+        require_no_active_canary(lambda name, verb, *args: canary)
+        require_no_active_canary(lambda name, verb, *args: None)  # absent canary
+
     def test_preview_is_one_replace_with_uid_resource_version_and_old_entry_tests(self):
         name = TARGETS[0]
         before = deployment(name)

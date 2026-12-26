@@ -45,6 +45,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'backend'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
+from config.policy.kill_switches import (  # noqa: E402
+    CLOUD_ADMISSION_ROLLOUT_KEY,
+    parse_cloud_admission_full_rollout_percentage,
+    validate_cloud_admission_payload,
+)
+from config.refused_flag_rules import REFUSED_FLAG_RULES, RefusedFlagRuleError, refuse_rule  # noqa: E402
 from database import omi_flags as store  # noqa: E402
 from scripts import flag_experiment_preview  # noqa: E402
 from scripts.rollout import live_preflight  # noqa: E402
@@ -301,6 +307,7 @@ def cmd_preview(args: argparse.Namespace) -> None:
 
 
 def cmd_set(args: argparse.Namespace) -> None:
+    refuse_rule(args.key)
     entry = registry_entry(load_registry(), args.key)
     client = _client(args)
     _, docs = store.read_all(client)
@@ -310,6 +317,13 @@ def cmd_set(args: argparse.Namespace) -> None:
         changes['variant'] = ''
     elif args.variant is not None:
         changes['variant'] = args.variant
+    if args.key == CLOUD_ADMISSION_ROLLOUT_KEY and not args.no_payload:
+        payload = args.payload if args.payload is not None else (current or {}).get('payload')
+        if payload is not None:
+            try:
+                validate_cloud_admission_payload(payload)
+            except ValueError as problem:
+                raise FlagCliError(f'{args.key}: {problem}') from None
     rule = merge_rule(current, entry, changes)
     rule['variant'] = rule.get('variant') or None
     if args.no_payload:
@@ -353,11 +367,23 @@ def _apply_set(
     payload_reading: dict[str, Any] | None = None,
 ) -> None:
     """The write boundary of ``set`` and ``experiment-start``: live preflight on a raise, then the receipt or the write."""
-    widening = live_preflight.widens_exposure(current, rule)
+    raise_to = rule['rollout_percentage']
+    if args.key == CLOUD_ADMISSION_ROLLOUT_KEY:
+        # Classify both ramps together, including mixed writes, without storing extra fields.
+        before = current or {}
+        old = parse_cloud_admission_full_rollout_percentage(before.get('payload'))
+        new = parse_cloud_admission_full_rollout_percentage(rule.get('payload'))
+        widening = live_preflight.widens_exposure(
+            {**before, 'percents': {'full': old}}, {**rule, 'percents': {'full': new}}
+        )
+        if new > old:
+            raise_to = new if raise_to == before.get('rollout_percentage', 0) else max(new, raise_to)
+    else:
+        widening = live_preflight.widens_exposure(current, rule)
     reason = live_preflight.override_reason(reason, args.accept_not_live)
     if widening:
         with redirect_stdout(sys.stderr) if args.dry_run else nullcontext():
-            live_preflight.require(args.key, rule['rollout_percentage'], args.accept_not_live)
+            live_preflight.require(args.key, raise_to, args.accept_not_live)
     if not args.dry_run:
         _print({'before': current, 'after': rule})
     mirror = None
@@ -438,6 +464,8 @@ def experiment_config(stored_payload: str | None, args: argparse.Namespace, now:
             platform: int(_number(build, '--min-build'))
             for platform, build in _pairs(args.min_build, '--min-build').items()
         }
+    if args.outside_paywall_test is not None:
+        audience['outside_paywall_tests'] = _pairs(args.outside_paywall_test, '--outside-paywall-test')
     config['audience'] = {name: value for name, value in audience.items() if value not in (None, [], {}, False)}
     if args.start is not None:
         config['start'] = now.replace(microsecond=0).isoformat() if args.start == 'now' else args.start
@@ -520,6 +548,7 @@ def _enrols_differently(current: dict[str, Any] | None, rule: dict[str, Any]) ->
 
 
 def cmd_experiment_start(args: argparse.Namespace) -> None:
+    refuse_rule(args.key)
     entry = registry_entry(load_registry(), args.key)
     now = datetime.now(timezone.utc)
     client = _client(args)
@@ -549,7 +578,8 @@ def cmd_delete(args: argparse.Namespace) -> None:
     _, docs = store.read_all(client)
     if args.key not in docs:
         raise FlagCliError(f'{args.key}: no rule in the Omi store')
-    if live_preflight.widens_exposure(docs[args.key], None):
+    # No rule is the only safe state of a refused key, so removing one needs no live evidence.
+    if args.key not in REFUSED_FLAG_RULES and live_preflight.widens_exposure(docs[args.key], None):
         live_preflight.require(args.key, 100)
     _print({'before': docs[args.key], 'after': None})
     if not args.yes and input('delete (key returns to PostHog)? [y/N] ').strip().lower() != 'y':
@@ -561,7 +591,16 @@ def cmd_delete(args: argparse.Namespace) -> None:
 def cmd_import(args: argparse.Namespace) -> None:
     registry = load_registry()
     rows = posthog_rows()
-    keys = args.keys.split(',') if args.keys else sorted(set(rows) & set(registry))
+    requested = args.keys.split(',') if args.keys else sorted(set(rows) & set(registry))
+    keys = []
+    for key in requested:
+        try:
+            refuse_rule(key)
+            keys.append(key)
+        except RefusedFlagRuleError as refusal:
+            print(f'left out {refusal}', file=sys.stderr)
+    if requested and not keys:
+        raise FlagCliError('every requested key is refused; nothing imported')
     client = _client(args)
     _, docs = store.read_all(client)
     planned = []
@@ -632,6 +671,12 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument('--days', type=int, help='wearers: recorded within N days; new-owners: first N days')
         command.add_argument('--plans', nargs='*', choices=flag_experiments.PLANS)
         command.add_argument('--min-build', nargs='*', metavar='PLATFORM=BUILD')
+        command.add_argument(
+            '--outside-paywall-test',
+            nargs='*',
+            metavar='TEST=UNTIL',
+            help='leave out accounts of that onboarding paywall test, and accounts still in onboarding, until a time',
+        )
         command.add_argument('--start', metavar='now|ISO-8601', help='nobody is enrolled before it')
         command.add_argument('--override', nargs='+', metavar='UID=ARM', help='QA: shown that arm, never counted')
         command.add_argument('--rollout', type=float, help='share of the audience enrolled; default 100')

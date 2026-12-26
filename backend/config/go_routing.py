@@ -16,7 +16,7 @@ class Intake(StrEnum):
 class Decision(StrEnum):
     NEW_TO_GO = 'new_to_go'  # First move to Go: needs open intake and bucket membership.
     CONTINUE_IN_GO = 'continue_in_go'  # Already in Go custody: only an open intake matters, never the percent.
-    FINISH_HANDBACK = 'finish_handback'  # Parked to_python: finish the handback, whatever intake says.
+    FINISH_HANDBACK = 'finish_handback'  # Parked to_python: move on, back to Go only if it would take a first move.
     WAIT_AND_RETRY = 'wait_and_retry'  # Go custody (or a Go-owned recording) while paused: 503, never Python.
     PYTHON = 'python'
 

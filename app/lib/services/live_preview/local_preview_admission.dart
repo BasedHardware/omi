@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
-import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -200,6 +199,13 @@ class LocalPreviewAdmission {
   bool _engineUnavailableForCapture = false;
   bool get engineUnavailableForCapture => _engineUnavailableForCapture;
 
+  // A reconnect can remove the offer, but cannot opt an older recording in.
+  bool liveWordsFallbackAllowed = false;
+  bool? _captureFallback;
+  bool _reportedFallback = false;
+
+  bool get fallbackActive => admitted && liveWordsFallbackAllowed && preview?.vendorFallbackActive == true;
+
   void refuseEngineForCapture({
     required void Function() sendControl,
     required void Function(HeldPendantFrame frame) send,
@@ -211,14 +217,29 @@ class LocalPreviewAdmission {
     refuseForSocket(send: send);
   }
 
-  /// Capture's engine verdict: use the same refusal/custody path as a gate flip.
-  void refuseUnavailableEngine({
-    required void Function(LivePreviewReason reason) sendControl,
+  /// A negotiated display stream never takes custody of the recording.
+  void handleUnavailableEngine({
+    required void Function(Map<String, String> payload) sendControl,
     required void Function(HeldPendantFrame frame) send,
     required void Function() revokeJournal,
   }) {
-    if (!admitted || preview?.phase != LivePreviewPhase.unavailable) return;
-    refuseEngineForCapture(sendControl: () => sendControl(preview!.selected!.reason), send: send);
+    final live = preview;
+    if (!admitted || live == null || live.phase != LivePreviewPhase.unavailable) return;
+    final payload = {
+      'type': 'local_preview_engine_unavailable',
+      'reason': live.selected!.reason.wireName,
+      if (liveWordsFallbackAllowed) 'fallback': 'live_words',
+    };
+    if (liveWordsFallbackAllowed) {
+      if (!_reportedFallback) {
+        _reportedFallback = true;
+        sendControl(payload);
+      }
+      live.enableVendorFallback();
+      onChanged();
+      return;
+    }
+    refuseEngineForCapture(sendControl: () => sendControl(payload), send: send);
     revokeJournal();
   }
 
@@ -288,6 +309,7 @@ class LocalPreviewAdmission {
   void _set(bool value) {
     final changed = admitted != value;
     admitted = value;
+    if (!value) liveWordsFallbackAllowed = false;
     if (changed) onChanged();
     final live = preview;
     if (live == null) return;
@@ -322,6 +344,8 @@ class LocalPreviewAdmission {
   /// refusal [send]s every held frame, in order, before this returns.
   bool verdict({
     required bool granted,
+    bool ready = false,
+    bool liveWordsFallback = false,
     required bool socketDeclared,
     required void Function(HeldPendantFrame frame) send,
   }) {
@@ -330,6 +354,10 @@ class LocalPreviewAdmission {
     _cancelDeadline();
     final effective =
         granted && socketDeclared && preview != null && !_refusedForSocket && !engineUnavailableForCapture;
+    if (ready && _verdictPendingSince != null) {
+      _captureFallback ??= effective && liveWordsFallback;
+      liveWordsFallbackAllowed = effective && liveWordsFallback && _captureFallback!;
+    }
     _report(effective ? LocalPreviewVerdictOutcome.granted : LocalPreviewVerdictOutcome.refused);
     _verdictPendingSince = null;
     if (effective) {
@@ -384,6 +412,7 @@ class LocalPreviewAdmission {
   void end({
     void Function(HeldPendantFrame frame)? send,
     bool Function(List<HeldPendantFrame> frames)? preserveForAccountChange,
+    bool sameCapture = false,
   }) {
     _cancelDeadline();
     _socketSend = null;
@@ -400,9 +429,12 @@ class LocalPreviewAdmission {
     }
     admitted = false;
     _engineUnavailableForCapture = false;
+    liveWordsFallbackAllowed = false;
+    _captureFallback = null;
+    _reportedFallback = false;
     _verdictPendingSince = null;
     _held.clear();
-    preview?.endCapture();
+    sameCapture ? preview?.rollCapture() : preview?.endCapture();
   }
 
   /// Copies of WAL-accepted frames this router kept off the socket after a

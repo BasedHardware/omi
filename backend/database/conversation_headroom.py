@@ -13,6 +13,7 @@ from config.conversations_v3 import (
 from database import transcript_multipart as parts, transcript_part_retirement as retirement, transcript_pointer
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.conversation_effect_fence import require_account_not_erasing
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
 
 _TARGET = FIRESTORE_MAX_DOCUMENT_BYTES - 32 * 1024
@@ -25,6 +26,11 @@ def check_owner(tx, client, uid):
         marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
     ):
         raise ValueError('conversation owner unavailable')
+
+
+def guard_owner(tx, client, uid):
+    """Every full conversation write reads the owner's deletion marker in its own transaction."""
+    require_account_not_erasing(tx, client, uid)
 
 
 def restore_metadata(data):

@@ -11,6 +11,7 @@ from google.api_core.exceptions import Aborted
 
 from database import review_store as store, review_changes, task_intelligence_control
 from database.legal_holds import DestructiveOperationInProgress
+from database.transcript_part_retirement import TranscriptRetirementQueueFull
 from models.agent_tools import HarnessQuestion
 from models.review import AgentProposalItem, EntitySummary, ReviewItem, ReviewItemV2, SamePersonItem
 from models.dream_edit import Term
@@ -74,12 +75,12 @@ def harness(monkeypatch):
     monkeypatch.setattr(
         entity_pages.knowledge_graph,
         'get_knowledge_node',
-        lambda uid, key: store.user(uid).collection('knowledge_nodes').document(key).get().to_dict(),
+        lambda uid, key, **kwargs: store.user(uid).collection('knowledge_nodes').document(key).get().to_dict(),
     )
     monkeypatch.setattr(
         entity_pages.users,
         'get_person',
-        lambda uid, key: store.user(uid).collection('people').document(key).get().to_dict(),
+        lambda uid, key, **kwargs: store.user(uid).collection('people').document(key).get().to_dict(),
     )
     for key in ('a', 'b'):
         store.user(UID).collection('people').document(key).set({'name': key})
@@ -120,9 +121,9 @@ def test_entity_question_admission_preserves_offer_source(harness, monkeypatch, 
     store.enqueue_review_proposal(UID, item, evidence_version='v1', source=source)
     proposal(item.item_id).set({'dream_origin': dream_origin}, merge=True)
     monkeypatch.setattr(review, 'dream_visible', lambda uid: dream_allowed)
-    monkeypatch.setattr(entity_pages.knowledge_graph, 'get_knowledge_edges', lambda uid: [])
+    monkeypatch.setattr(entity_pages.knowledge_graph, 'get_knowledge_edges', lambda uid, **kwargs: [])
     monkeypatch.setattr(entity_pages, '_facts', lambda *args: ([], [], set()))
-    monkeypatch.setattr(entity_pages, '_entity_page_conversation_page', lambda uid: {})
+    monkeypatch.setattr(entity_pages, '_entity_page_conversation_page', lambda uid: ({}, set()))
     if exhausted:
         day = datetime.now(timezone.utc).date().isoformat()
         store.user(UID).collection('review_attention').document(day).set({'used': store.DAILY_BUDGET})
@@ -617,19 +618,25 @@ def test_missing_entity_is_not_on_the_terminal_allowlist(harness):
     assert_released(client, item_id)
 
 
-def test_destructive_gate_releases_the_offered_answer_for_retry(harness, monkeypatch):
-    """A live account gate releases the answer with a retryable non-conflict status."""
+@pytest.mark.parametrize(
+    'refusal,status,detail,retry_after',
+    [
+        (DestructiveOperationInProgress('held'), 503, 'account_gate_busy', '2'),
+        (TranscriptRetirementQueueFull('full'), 409, 'Transcript correction history is full', None),
+    ],
+)
+def test_refused_write_releases_the_offered_answer_for_retry(
+    harness, monkeypatch, refusal, status, detail, retry_after
+):
+    """A write refused before its commit releases the answer."""
     client, _ = harness
     item_id = offer(client)
 
-    def gate_busy(*args, **kwargs):
-        raise DestructiveOperationInProgress('external data write blocked by destructive operation')
-
-    monkeypatch.setattr(review_changes, 'merge_review_entities', gate_busy)
+    monkeypatch.setattr(review_changes, 'merge_review_entities', Mock(side_effect=refusal))
     response = answer(client, item_id)
-    assert response.status_code == 503, response.text
-    assert response.json() == {'detail': 'account_gate_busy'}
-    assert response.headers['Retry-After'] == '2'
+    assert response.status_code == status, response.text
+    assert response.json() == {'detail': detail}
+    assert response.headers.get('Retry-After') == retry_after
     row = store.user(UID).collection('review_answers').document(store.safe_id(item_id)).get().to_dict()
     assert row['state'] == 'offered'
     assert store.remaining_today(UID) == 3

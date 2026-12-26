@@ -1,5 +1,6 @@
 """Shared user-requested edits; domain services remain the mutation authority."""
 
+from utils.conversations import history_gate
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
@@ -70,7 +71,7 @@ def update_conversation(
     row = read_product_conversation(conversations.get_conversation, uid, conversation_id)
     if not row or row.get('deleted'):
         return tool_error('conversation_not_found', 'Conversation not found for the authenticated owner.')
-    if row.get('is_locked'):
+    if row.get('is_locked') or history_gate.hides(uid, row):
         return tool_error('conversation_locked', 'Conversation is locked and cannot be edited.')
     before = cast(Dict[str, Any], chat_edits.snapshot(uid, 'conversation', conversation_id))
     observed = conversations.prepare_conversation_for_read(cast(Dict[str, Any], chat_edits.decode(before)), uid) or {}
@@ -87,6 +88,7 @@ def update_conversation(
         patch['summary_due_at'] = None
     if overview is not None:
         structured['overview'] = overview.strip()
+        structured['sections'] = []  # As the edit screen does: shared pages show sections before the overview.
         patch['user_overview'] = overview.strip()
         patch['summary_due_at'] = None
     patch['structured'] = structured

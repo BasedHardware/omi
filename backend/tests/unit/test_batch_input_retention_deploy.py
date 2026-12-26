@@ -116,15 +116,15 @@ def test_worker_chart_renders_default_on_and_off_kill(environment):
         assert sweep_hosts == (2 if environment == 'prod' else 1)
 
 
-def test_go_usage_publishing_is_declared_off_on_every_host_that_can_run_enrichment(runtime_env_docs):
+def test_go_usage_publishing_is_declared_on_for_every_host_that_can_run_enrichment(runtime_env_docs):
     """Every Cloud Run service and every chart on the backend image serves the enrichment route; none may be missed."""
     switch, manifest, seen = 'BATCH_GO_USAGE_PUBLISH_ENABLED', runtime_env_docs[2], set()
-    off = {'value': 'false', 'category': 'ops_kill'}
+    on = {'value': 'true', 'category': 'ops_kill'}
     for environment, bound in manifest['environments'].items():
         for role, service in bound['cloud_run']['services'].items():
-            assert service['env'].get(switch) == off, (environment, role)
+            assert service['env'].get(switch) == on, (environment, role)
             seen.add(role)
-        assert bound['gke']['backend-listen']['env'].get(switch) == off, environment
+        assert bound['gke']['backend-listen']['env'].get(switch) == on, environment
     assert {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'} <= seen
     charts = [
         path
@@ -133,4 +133,4 @@ def test_go_usage_publishing_is_declared_off_on_every_host_that_can_run_enrichme
     ]
     assert len(charts) >= 2
     for path in charts:
-        assert f'  - name: {switch}\n    value: "false"\n' in path.read_text(), path.name
+        assert f'  - name: {switch}\n    value: "true"\n' in path.read_text(), path.name

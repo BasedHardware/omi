@@ -57,7 +57,9 @@ The read-only tools are `python3 -m scripts.listen_canary_preflight`,
 `python3 -m scripts.listen_canary_guard RECEIPT.json`, and
 `python3 -m scripts.listen_canary_routes SNAPSHOT.json --incumbent a
 --from-share 0 --to-share 10`, run from `backend/`. The route plan carries
-the snapshot fingerprint and preserves unrelated path matchers. The preflight
+the snapshot fingerprint and preserves unrelated path matchers. The display path
+`/v4/live-words` moves with the capture paths in their one rule; a separate display
+rule or an undeclared path in that rule fails closed. The preflight
 pools all aligned windows per signal and duration. Missing pairs suppress
 the precision estimate.
 

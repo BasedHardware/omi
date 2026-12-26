@@ -1,0 +1,1 @@
+{"change":"Fixed a crash that could happen when closing Omi while a Bluetooth device was sending audio.","platforms":["ios"]}

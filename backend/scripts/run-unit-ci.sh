@@ -52,7 +52,7 @@ done
 # 21m53s run, while only two files exceeded 4.5s of test time). test.sh now uses
 # scripts/check_module_stub_pollution.py --print-isolate-set to isolate mutating
 # offenders into their own processes and runs the clean complement in bounded
-# chunks (BACKEND_PYTEST_BATCH_CHUNK, default 20; BACKEND_PYTEST_PARALLEL_SESSION=0
+# chunks (BACKEND_PYTEST_BATCH_CHUNK, default 60; BACKEND_PYTEST_PARALLEL_SESSION=0
 # restores per-file isolation). CI fans the SAME selection out to N parallel jobs;
 # each shard computes the same deterministic partition of the sorted file list, so
 # the union of the shards is exactly the full selection. Files are dealt

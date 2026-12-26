@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
+# Unlimited managed answer during the one 7-day window after an account's first pendant pairing.
+FIRST_PAIRING_WINDOW_REASON = 'first_pairing_window'
+
 
 @dataclass(frozen=True)
 class TranscriptionAllowance:

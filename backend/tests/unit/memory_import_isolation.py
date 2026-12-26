@@ -679,9 +679,7 @@ def install_consolidation_apply_stubs() -> list[str]:
     touched.extend(install_ws_i_heavy_import_stubs())
 
     review_queue_mod = AutoMockModule("database.review_queue")
-    review_queue_mod.create_review_conflict = MagicMock()
     review_queue_mod.purge_stale_review_conflicts_for_memories = MagicMock()
-    review_queue_mod.should_escalate_conflict = MagicMock(return_value=True)
     sys.modules["database.review_queue"] = review_queue_mod
     touched.append("database.review_queue")
 

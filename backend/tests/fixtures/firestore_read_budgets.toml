@@ -12,11 +12,11 @@ notes = "Measured 757 reads across the existing 2-unit flow (378.5/unit), includ
 
 [[scenario]]
 scenario = "conversation_list_page"
-budget_reads = 100
+budget_reads = 101
 unit = "page_at_limit_100"
 owner = "fsreads-lead"
 review_by = "2026-12-11"
-notes = "Measured 100 document reads and zero fixed overhead; K = ceil(0 * 1.20) = 0; source and list-projection fixtures are seeded."
+notes = "Measured 100 conversation documents plus one fresh empty deletion-marker query. No spare reads."
 
 [[scenario]]
 scenario = "idle_backlog_projection_sweep"

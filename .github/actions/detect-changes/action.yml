@@ -191,12 +191,34 @@ runs:
         BASE_REF: ${{ github.base_ref }}
         PUSH_BEFORE_SHA: ${{ github.event.before }}
         MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        GH_TOKEN: ${{ github.token }}
       run: |
         DIFF_SPEC=""
         case "$EVENT_NAME" in
           pull_request)
             DIFF_BASE="origin/$BASE_REF"
             DIFF_SPEC="$DIFF_BASE...HEAD"
+            DIFF_LEFT="$DIFF_BASE"
+            # A detector checks out only the pull request's merge commit and its
+            # parents. GitHub names the merge base with the live base branch, so
+            # one more commit is enough to diff. The merge commit's first parent
+            # is not a substitute: GitHub can build the merge on a main older
+            # than one the branch already merged (#27774), and that diff misses
+            # paths. If GitHub cannot answer, fetch the base branch's history.
+            # The test is depth, not a missing base branch: a checkout recovery
+            # fetches every branch and still leaves the merge commit shallow.
+            if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+              if merge_base="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE_REF...$(git rev-parse HEAD)?per_page=1&page=2" --jq .merge_base_commit.sha)" \
+                && [[ "$merge_base" =~ ^[a-f0-9]{40}$ ]] \
+                && git fetch --no-tags --filter=blob:none --depth=1 origin "$merge_base"; then
+                DIFF_LEFT="$merge_base"
+                DIFF_SPEC="$merge_base..HEAD"
+              else
+                echo "::notice::merge base lookup failed; fetching the history of $BASE_REF"
+                git fetch --no-tags --filter=blob:none --unshallow origin \
+                  "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+              fi
+            fi
             ;;
           merge_group)
             if [[ ! "$MERGE_GROUP_BASE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
@@ -249,7 +271,7 @@ runs:
         printf '%s\n' "$FILES" > "$IMPACT_FILES"
         python3 scripts/pre_push_ci_prediction.py \
           --changed-files "$IMPACT_FILES" \
-          --base "$DIFF_BASE" \
+          --base "${DIFF_LEFT:-$DIFF_BASE}" \
           --event "${{ github.event_name }}" \
           --github-output "$GITHUB_OUTPUT"
 

@@ -23,7 +23,7 @@ from fake_firestore.document import (
 )
 from fake_firestore.query import FakeQuery
 from google.api_core.exceptions import FailedPrecondition
-from google.cloud.firestore_v1 import LastUpdateOption
+from google.cloud.firestore_v1 import DELETE_FIELD, LastUpdateOption
 from fake_firestore.transaction import FakeTransaction
 
 # Module-level singleton — set by conftest.py before backend imports.
@@ -69,12 +69,40 @@ def _patch_document_id_query_ordering():
 
     FakeDocumentSnapshot.to_dict = _to_dict
 
+    # The fake filters via _get_by_field_path, not to_dict. The SDK
+    # compares __name__ against references with the full document path.
+    original_field = FakeDocumentSnapshot._get_by_field_path
+
+    def _query_field(self, field_path):
+        if field_path == '__name__':
+            return self.reference
+        return original_field(self, field_path)
+
+    FakeDocumentSnapshot._get_by_field_path = _query_field
+
     # fake-firestore applies stable sorts in declaration order, making the LAST
     # field primary. Firestore's first order_by is primary. #20629's explicit
     # created_at/document-id cursor reproduced the reversal in the HTTP journey.
     original_query_stream = FakeQuery.stream
+    original_get_all = MockFirestore.get_all
+
+    def _single_attempt(kwargs):
+        # The in-memory client never retries. Only accept the SDK policy
+        # used by bounded reads, so real retry policies still fail loudly.
+        from database.firestore_retry import FIRESTORE_NO_RETRY
+
+        retry = kwargs.pop('retry', None)
+        if retry is not None and retry is not FIRESTORE_NO_RETRY:
+            raise NotImplementedError('hermetic Firestore reads do not model RPC retry policies')
+
+    def _get_all(self, *args, **kwargs):
+        _single_attempt(kwargs)
+        return original_get_all(self, *args, **kwargs)
+
+    MockFirestore.get_all = _get_all
 
     def _ordered_stream(self, *args, **kwargs):
+        _single_attempt(kwargs)
         ordered = copy(self)
         ordered.orders = list(reversed(self.orders))
         return original_query_stream(ordered, *args, **kwargs)
@@ -111,7 +139,9 @@ def _patch_document_merge_preserves_subcollections():
             try:
                 document = get_by_path(self._data, self._path)
             except KeyError:
-                return _original_document_set(self, data, merge=False, timeout=timeout)
+                # A new document has nothing to delete.
+                present = {name: value for name, value in data.items() if value is not DELETE_FIELD}
+                return _original_document_set(self, present, merge=False, timeout=timeout)
 
             if not isinstance(document, dict):
                 return _original_document_set(self, data, merge=False, timeout=timeout)

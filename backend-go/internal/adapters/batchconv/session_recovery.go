@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
@@ -125,7 +127,14 @@ func (s SessionWriter) checkNeverDeleted(tx *docstore.Tx, path string, row sessi
 	if err := s.checkTombstone(tx, path, row.UID, row.ID, row.ID); err != nil {
 		return err
 	}
-	ref, err := deletionNotice(row.UID, row.ID)
+	if err := s.checkNotice(tx, path, row.UID, row.ID); err != nil || row.DeviceUnsavedSince.IsZero() {
+		return err
+	}
+	return s.checkLostMatch(tx, path, row, row.DeviceUnsavedSince, false)
+}
+
+func (s SessionWriter) checkNotice(tx *docstore.Tx, path, uid, id string) error {
+	ref, err := deletionNotice(uid, id)
 	if err != nil {
 		return err
 	}
@@ -134,34 +143,143 @@ func (s SessionWriter) checkNeverDeleted(tx *docstore.Tx, path string, row sessi
 	if err == nil && found {
 		return session.ErrInitializeRefused
 	}
-	if err != nil || row.DeviceUnsavedSince.IsZero() {
-		return err
-	}
-	return s.checkLostMatch(tx, path, row)
+	return err
 }
 
-// lostMatchAge stays inside the 30 days tombstones are kept.
-const lostMatchAge = 25 * 24 * time.Hour
+// checkMissingTarget covers a named conversation that is gone without a tombstone.
+// A manual merge removes its sources that way, and only the tombstone of the merged
+// conversation shows that the owner deleted them later. It does not name them.
+func (s SessionWriter) checkMissingTarget(tx *docstore.Tx, row session.Session, id string) error {
+	if err := s.checkNotice(tx, "initialize", row.UID, id); err != nil {
+		return err
+	}
+	return s.checkLostMatch(tx, "initialize", row, partTime(row.CaptureStart), true)
+}
 
-// checkLostMatch covers a session closed as empty before matches were saved, which
-// lost the recording it was bound to. Any conversation the owner deleted since its
-// audio arrived could be that recording, so the words wait. The margin covers clocks that disagree.
-func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.Session) error {
+// phoneClockLead is how far ahead of the server's clock admission lets a capture time be.
+const phoneClockLead = 10 * time.Minute
+
+const (
+	// Stay inside the 30 days tombstones are kept.
+	lostMatchAge = 25 * 24 * time.Hour
+	// Cover histories of 800 with room while bounding reads and locks per attempt.
+	lostMatchLimit = 2000
+	lostMatchPage  = 300
+	// Older tombstones only saved creation time. The largest observed
+	// delay from start to creation was 27m30s (SCA-10718).
+	legacyCreationMargin = time.Hour
+)
+
+// checkLostMatch covers a session closed as empty before matches were saved.
+// Its original recording must have passed scanDevice's inclusive start bound.
+func (s SessionWriter) checkLostMatch(tx *docstore.Tx, path string, row session.Session, since time.Time, named bool) error {
 	waiting := errors.Join(session.ErrMissingBinding, session.ErrInitializeRefused)
-	if s.Clock.Now().Sub(row.DeviceUnsavedSince) > lostMatchAge {
+	if s.Clock.Now().Sub(since) > lostMatchAge {
 		return waiting
 	}
 	user, err := docstore.Doc("users", row.UID)
 	if err != nil {
 		return err
 	}
-	deleted, err := s.scan(tx, path, user, docstore.GroupScan{Collection: "deleted_conversations", Limit: 1, Fields: []string{"deleted_at"},
-		Filters: []docstore.Filter{{Field: "deleted_at", Operator: ">=", Value: row.DeviceUnsavedSince.Add(-5 * time.Minute)}},
-		Orders:  []docstore.ScanOrder{{Field: "deleted_at"}}})
-	if err == nil && len(deleted) > 0 {
-		return waiting
+	// A deleted_at filter would silently drop undated markers. Page by
+	// document name in the same transaction that creates the placeholder.
+	query := docstore.GroupScan{
+		Collection: "deleted_conversations",
+		Fields:     []string{"deleted_at", "created_at", "started_at", "has_merged_sources"},
 	}
-	return err
+	since = since.Add(-5 * time.Minute) // allow for clock skew
+	if named {
+		since = since.Add(-phoneClockLead) // the phone named this time, not the server
+	}
+	end := partTime(row.CaptureEnd)
+	for remaining := lostMatchLimit; ; {
+		// One extra row on the final page distinguishes exactly full from overflow.
+		query.Limit = min(lostMatchPage, remaining+1)
+		read := 0
+		var legacy []string
+		err := tx.ScanChildrenEach(user, query, func(marker docstore.ScanRow) (bool, error) {
+			read++
+			query.AfterPath = marker.Path
+			id, safe := lostMatchMarker(marker, row.UID, since, end, named)
+			if read > remaining || !safe {
+				return true, waiting
+			}
+			if id != "" {
+				legacy = append(legacy, id)
+			}
+			return false, nil
+		})
+		s.count(path, "read", max(1, read))
+		if err != nil {
+			return err // A failed read also creates nothing, and the transaction retries contention.
+		}
+		if err := s.checkLegacyDonors(tx, path, user, legacy); err != nil {
+			return err
+		}
+		if read < query.Limit {
+			return nil
+		}
+		remaining -= read
+	}
+}
+
+// lostMatchMarker returns a legacy survivor to check, if any, and whether
+// the marker itself rules out a match.
+func lostMatchMarker(marker docstore.ScanRow, uid string, since, end time.Time, named bool) (legacy string, safe bool) {
+	at := value[time.Time](marker.Fields, "deleted_at")
+	if at.IsZero() {
+		return "", false
+	}
+	if at.Before(since) {
+		return "", true
+	}
+	_, exact := marker.Fields["started_at"]
+	if named && exact && !truthy(marker.Fields["has_merged_sources"]) {
+		return "", true // Another conversation's own deletion. The named one has no tombstone.
+	}
+	if !startsAfterUpload(marker.Fields, end) {
+		return "", false
+	}
+	if exact {
+		return "", true
+	}
+	id, ok := strings.CutPrefix(marker.Path, "users/"+uid+"/deleted_conversations/")
+	return id, ok && id != ""
+}
+
+// A legacy survivor has no merge flag. Until delete_conversation_with_sync_sources
+// tombstones each donor and removes it, its redirect is still in conversations.
+// Check both sides in the same snapshot, even if the survivor is already gone.
+func (s SessionWriter) checkLegacyDonors(tx *docstore.Tx, path string, user docstore.Ref, ids []string) error {
+	for group := range slices.Chunk(ids, 30) { // Firestore IN limit
+		donors, err := s.scan(tx, path, user, docstore.GroupScan{
+			Collection: "conversations", Limit: 1, Fields: []string{mergedInto},
+			Filters: []docstore.Filter{{Field: mergedInto, Operator: "in", Value: group}},
+		})
+		if err != nil {
+			return err
+		}
+		if len(donors) != 0 {
+			return errors.Join(session.ErrMissingBinding, session.ErrInitializeRefused)
+		}
+	}
+	return nil
+}
+
+func startsAfterUpload(marker map[string]any, end time.Time) bool {
+	// The survivor's own start cannot exclude an earlier donor. Its
+	// deletion can be accepted before the donor tombstones are written.
+	created := value[time.Time](marker, "created_at")
+	if created.IsZero() || truthy(marker["has_merged_sources"]) {
+		return false
+	}
+	if _, present := marker["started_at"]; present {
+		// A null or malformed start is unknown, not a legacy marker. The first
+		// server audio can move a live start past an upload that belonged to
+		// the recording. Creation keeps the earlier bound.
+		return created.After(end) && value[time.Time](marker, "started_at").After(end)
+	}
+	return created.After(end.Add(legacyCreationMargin))
 }
 
 // MatchDevice finds the live recording a device upload belongs to. The caller
@@ -242,6 +360,12 @@ func (s SessionWriter) recoverTarget(tx *docstore.Tx, user docstore.Ref, row ses
 			err = s.recoverDevice(tx, row, &target)
 			return target, err
 		}
+		// An empty cleanup removed the witness. The saved match still names the recording.
+		if row.DeviceTarget != nil && *row.DeviceTarget != "" {
+			if err := s.checkTombstone(tx, recoveryPath, row.UID, *row.DeviceTarget, row.ID); err != nil {
+				return target, err
+			}
+		}
 	}
 	return s.boundConversation(tx, user, row)
 }
@@ -261,7 +385,7 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 		if kind, _ := row.Kind.Normalize(); kind != session.ExternalUpload {
 			return target, session.ErrMissingBinding
 		}
-		return target, session.ErrInitializeAbsent
+		return s.reclaimOwn(tx, user, row)
 	}
 	id := relativeConversation(rows[0].Path)
 	if rows[0].Fields["deleted"] == true && !merged(rows[0].Fields) {
@@ -277,6 +401,55 @@ func (s SessionWriter) boundConversation(tx *docstore.Tx, user docstore.Ref, row
 	}
 	target = session.Conversation{ID: id, Live: id != row.ID, Protection: value[string](rows[0].Fields, "data_protection_level")}
 	return target, nil
+}
+
+// reclaimOwn links a session again to the conversation it created. Closing a session
+// as empty keeps a conversation that was changed or quarantined and only clears its
+// link, so words that arrive later would otherwise collide with it on every create.
+func (s SessionWriter) reclaimOwn(tx *docstore.Tx, user docstore.Ref, row session.Session) (session.Conversation, error) {
+	ref, err := docstore.Doc("users", row.UID, "conversations", row.ID)
+	if err != nil {
+		return session.Conversation{}, err
+	}
+	var fields map[string]any
+	found, err := s.read(tx, recoveryPath, ref, &fields)
+	if err != nil {
+		return session.Conversation{}, err
+	}
+	link, cleared := fields[sessionBinding]
+	if !found || !cleared || link != nil || truthy(fields["deleted"]) {
+		return session.Conversation{}, session.ErrInitializeAbsent
+	}
+	if err = s.checkNeverDeleted(tx, recoveryPath, row); err != nil {
+		return session.Conversation{}, err
+	}
+	if _, _, err = s.ownerPolicy(tx, recoveryPath, user, fields); err != nil {
+		return session.Conversation{}, err
+	}
+	s.count(recoveryPath, "write", 1)
+	return session.Conversation{ID: row.ID, Protection: value[string](fields, "data_protection_level")},
+		tx.Update(ref, map[string]any{sessionBinding: row.ID})
+}
+
+// ownerPolicy reads the owner's settings and refuses new words they no longer allow. Cloud sync off
+// refuses new uploads at intake. Words of audio accepted before it are still published.
+func (s SessionWriter) ownerPolicy(tx *docstore.Tx, path string, user docstore.Ref, original map[string]any) (map[string]any, string, error) {
+	var policy map[string]any
+	found, err := s.read(tx, path, user, &policy)
+	if err != nil {
+		return nil, "", err
+	}
+	if !found {
+		return nil, "", session.ErrInitializeRefused
+	}
+	level := value[string](policy, "data_protection_level")
+	if level == "" {
+		level = "enhanced"
+	}
+	if (original["data_protection_level"] == "enhanced" && level != "enhanced") || (level != "standard" && level != "enhanced") || policy["migration_status"] != nil {
+		return nil, "", errors.Join(ErrPrivacy, session.ErrInitializeRefused)
+	}
+	return policy, level, nil
 }
 
 func (s SessionWriter) bindLive(tx *docstore.Tx, path string, row session.Session, live string) error {

@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -13,6 +14,7 @@ from models.product_memory import (
     ProcessingState,
     MemoryItem,
 )
+from utils.memory import read_resilience
 from utils.memory.short_term_lifecycle import DEFAULT_SHORT_TERM_TTL_DAYS
 from utils.memory.product_memory_read_service import (
     fetch_authoritative_product_memory_items_for_source,
@@ -35,6 +37,12 @@ class _CollectionRef:
         self._db_client = db_client
         self.path = path
 
+    def document(self, key):
+        path = f'{self.path}/{key}'
+        return SimpleNamespace(
+            path=path, id=key, collection=lambda name: _CollectionRef(self._db_client, f'{path}/{name}')
+        )
+
     def stream(self):
         prefix = f'{self.path}/'
         snapshots = []
@@ -50,6 +58,9 @@ class _FirestoreFake:
         self.docs = docs or {}
         self.collection_paths = []
 
+    def get_all(self, refs, **kwargs):
+        return [SimpleNamespace(id=ref.id, exists=ref.path in self.docs) for ref in refs]
+
     def collection(self, path):
         self.collection_paths.append(path)
         return _CollectionRef(self, path)
@@ -58,6 +69,7 @@ class _FirestoreFake:
 @pytest.fixture(autouse=True)
 def _empty_historical_store(monkeypatch):
     """Canonical fixtures in this module intentionally have no legacy rows."""
+    monkeypatch.setattr(read_resilience, '_retry_allowance', read_resilience.RetryAllowance())
     monkeypatch.setattr(memories_db, 'get_memories', lambda *args, **kwargs: [])
     monkeypatch.setattr(memories_db, 'list_memory_updated_or_created_index', lambda *args, **kwargs: [])
     monkeypatch.setattr(memories_db, 'get_memories_by_ids', lambda *args, **kwargs: [])
@@ -133,7 +145,7 @@ def test_fetch_default_product_memory_search_reads_authoritative_items_and_filte
         db_client=db_client,
     )
 
-    assert db_client.collection_paths == ['users/u1/memory_items']
+    assert db_client.collection_paths == ['users/u1/memory_items', 'users']
     assert [item['memory_id'] for item in response['items']] == [
         'fresh-short-term',
         'long-term',
@@ -239,6 +251,34 @@ def test_fetch_default_product_memory_search_paginates_after_filtering_with_dete
     assert response['limit'] == 2
 
 
+def test_search_paginates_visible_memories_after_owner_source_check():
+    now = datetime(2026, 6, 19, 12, 0, tzinfo=timezone.utc)
+    db_client = _FirestoreFake(
+        {
+            f'users/u1/memory_items/m{i}': _stored_item(
+                _memory_item(f'm{i}', now=now, updated_at=now - timedelta(minutes=i))
+            )
+            for i in range(6)
+        }
+    )
+    db_client.docs['users/u1/deleted_conversations/m1-source'] = {}
+    db_client.docs['users/other/deleted_conversations/m3-source'] = {}
+    seen = []
+    for offset in (0, 2, 4):
+        result = fetch_default_product_memory_search(
+            uid='u1',
+            query='coffee',
+            policy=MemoryAccessPolicy.for_omi_chat(),
+            now=now,
+            db_client=db_client,
+            limit=2,
+            offset=offset,
+        )
+        assert result['total_count'] == 5
+        seen.extend(row['memory_id'] for row in result['items'])
+    assert seen == ['m0', 'm2', 'm3', 'm4', 'm5']
+
+
 def test_fetch_default_product_memory_search_rejects_uid_mismatches():
     now = datetime(2026, 6, 19, 12, 0, tzinfo=timezone.utc)
     item = _memory_item('wrong-uid', now=now, uid='other-user')
@@ -297,6 +337,15 @@ def test_fetch_archive_product_memory_search_requires_archive_capability_and_kee
     assert [item['memory_id'] for item in allowed['items']] == ['archive']
     assert allowed['total_count'] == 1
     assert allowed['archive_default_visible'] is False
+    db_client.docs['users/u1/deleted_conversations/archive-source'] = {}
+    filtered = fetch_archive_product_memory_search(
+        uid='u1',
+        query='coffee',
+        policy=MemoryAccessPolicy.for_omi_chat(archive_capability=True),
+        now=now,
+        db_client=db_client,
+    )
+    assert filtered['items'] == [] and filtered['total_count'] == 0
     assert [item['memory_id'] for item in default['items']] == ['fresh-short-term', 'long-term']
 
 
@@ -437,3 +486,30 @@ def test_source_replacement_discovers_canonical_and_legacy_supersession_edges():
 
     assert [item.memory_id for item in items] == ['canonical-alias', 'legacy-alias']
     assert all(limit == 2 for limit in db_client.stream_limits)
+
+
+def test_product_search_reserves_visibility_reads_under_production_scan_cap(monkeypatch):
+    from tests.unit.test_external_list_nested_budget import Store, budget
+
+    monkeypatch.setenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', '1000')
+    now = datetime(2026, 6, 19, 12, 0, tzinfo=timezone.utc)
+    rows = {
+        f'users/u1/memory_items/m{i:04}': _stored_item(_memory_item(f'm{i:04}', tier=MemoryTier.long_term, now=now))
+        for i in range(1000)
+    }
+    rows['users/u1/deleted_conversations/m0000-source'] = {}
+    store = Store(rows)
+    allowance = budget(25000)
+    result = fetch_default_product_memory_search(
+        uid='u1',
+        query='coffee',
+        policy=MemoryAccessPolicy.for_omi_chat(),
+        now=now,
+        db_client=store,
+        limit=2,
+        budget=allowance,
+    )
+    assert [item['memory_id'] for item in result['items']] == ['m0001', 'm0002']
+    # 499 candidates and one probe. Reserve 499 marker reads, billed in 17 groups of up to 30.
+    assert allowance.truncated and allowance.docs_scanned == 999
+    assert store.physical == 499 + 1 + 17

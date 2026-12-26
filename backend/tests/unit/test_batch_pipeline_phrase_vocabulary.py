@@ -15,6 +15,8 @@ import pytest
 import yaml
 
 from config import reliability_experiments
+from config.batch_pipeline_providers import provider_config
+from utils.observability.firestore_request_reads import trace_request_reads
 from diarizer import batch_pipeline_phrase_boost as pb
 from diarizer.batch_pipeline_models import ParakeetWords
 from tests.unit.test_batch_admission_stage_metric_is_scraped import (
@@ -87,13 +89,16 @@ def test_load_prefers_the_shared_entry_and_reads_firestore_without_memories(monk
     monkeypatch.setattr(av.redis_db, 'set_generic_cache', lambda path, value, ttl: stored.__setitem__(path, value))
 
     def user_vocabulary(uid, preferences, **kwargs):
+        trace_request_reads(9)
         reads.append((uid, preferences, kwargs))
         return UserVocabulary(explicit=[{'spelling': 'Vesper Line'}], people=[{'name': 'Nik'}])
 
     monkeypatch.setattr(av, 'user_vocabulary', user_vocabulary)
+    before = av.VOCABULARY_READS.collect()[0].samples[0].value
     first = av.load('owner-a')
     assert first['phrases'] == ['Vesper Line', 'Nik']
     assert av.load('owner-a') == first  # Every other pod reuses the shared entry.
+    assert av.VOCABULARY_READS.collect()[0].samples[0].value == before + 9
     assert len(reads) == 1
     assert reads[0][2]['include_memory'] is False and reads[0][2]['shared_seed'] is True
     assert reads[0][2]['strict'] is True
@@ -529,3 +534,31 @@ def test_vocabulary_counter_survives_the_backend_integration_keep_rule():
 def test_biasing_for_requires_a_real_owner_registry():
     assert pb.biasing_for(SimpleNamespace(vocabularies=object())) is None
     assert pb.biasing_for(SimpleNamespace()) is None
+
+
+def test_canary_deadline_blocks_header_cached_bias_and_rearm(monkeypatch):
+    from_time = int(time.time()) - 14400
+    monkeypatch.setenv('BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT', str(from_time))
+    monkeypatch.setenv('BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED', 'true')
+    assert not provider_config().parakeet_phrase_boosting
+    model = FakeBiasingASR()
+    words = armed(model, monkeypatch)
+    assert words.vocabularies is not None
+    compute_client.set_vocabulary_sink(words.vocabularies.offer)
+    words.vocabularies.offer({'one': ('hash', ('Synthetic',))})
+    seen = {}
+    client(RECEIPT, seen)([lease('u1', 'one')])
+    assert seen['header'] is None
+    vocabulary = words.vocabulary_of('one')
+    assert vocabulary is not None
+    words.transcribe_batch([[0.0]], biasing=[vocabulary])
+    assert model.seen_ids == [[pb.UNBOOSTED]]
+
+
+def test_owner_cache_mismatch_refuses_bias(monkeypatch):
+    owners = pb.OwnerVocabularies(lambda vocabulary: None)
+    owners.offer({'one': ('version', ('Synthetic',))})
+    stored = owners.of('one')
+    assert stored is not None
+    monkeypatch.setitem(owners._latest, 'two', stored)  # pyright: ignore[reportPrivateUsage]
+    assert owners.of('two') is None

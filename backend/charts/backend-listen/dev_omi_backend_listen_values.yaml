@@ -204,6 +204,8 @@ env:
     value: "false"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
     value: "24"
+  - name: SYNC_BACKFILL_MAX_AGE_SECONDS
+    value: "2592000"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_LAZY_ENABLED
@@ -231,7 +233,7 @@ env:
   - name: BATCH_HELD_DEAD_LETTER_ENABLED
     value: "true"
   - name: BATCH_GO_USAGE_PUBLISH_ENABLED
-    value: "false"
+    value: "true"
   - name: BATCH_PARKED_JOB_SWEEPER_ENABLED
     value: "true"
   - name: RECORD_INTAKE_AGE_PRIORITY_ENABLED
@@ -363,20 +365,12 @@ env:
     value: "true"
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
     value: "off"
-  - name: CAPTURE_GROUP_CONTAINMENT_MODE
-    value: "off"
-  - name: NOTES_PACKET_V2_MODE
-    value: "off"
-  - name: CALLS_RECAP_MODE
-    value: "off"
   # Keep these aligned with the development GitHub environment variables used
   # by the Cloud Run backend; api.omiapi.com is served by backend-listen.
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE
     value: "https://backend-dt5lrfkkoa-uc.a.run.app"
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA
     value: "1031333818730-compute@developer.gserviceaccount.com"
-  - name: REFERRAL_PUBLIC_BASE_URL
-    value: "https://api.omiapi.com"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
   - name: DESKTOP_UPDATE_POINTERS_MODE
@@ -422,11 +416,6 @@ env:
         name: dev-omi-backend-secrets
         key: PUSHER_SHARED_SECRET
         optional: true
-  - name: FAL_KEY
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: FAL_KEY
   - name: OPENAI_API_KEY
     valueFrom:
       secretKeyRef:
@@ -623,8 +612,6 @@ env:
     value: "1"
   - name: PARAKEET_WINDOW_POST_TIMEOUT_SECONDS
     value: "8"
-  - name: PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS
-    value: "1.2"
   - name: PARAKEET_WINDOW_PACE_SECONDS
     value: "6"
   - name: PARAKEET_WINDOW_MAX_CONTEXT_SECONDS
@@ -643,31 +630,14 @@ env:
     value: "30"
   - name: STT_SERVICE_MODELS
     value: "parakeet-window,modulate-velma-2,soniox"
-  - name: NO_SOCKET_TIMEOUT
-    value: "true"
   - name: HOSTED_PUSHER_API_URL
     value: "http://pusher.omiapi.com"
   - name: BUCKET_PLUGINS_LOGOS
     value: "plugin_resources"
   - name: DD_SERVICE
     value: "backend-listen"
-  - name: DD_ENV
-    value: "dev"
-  - name: DD_TRACE_SAMPLE_RATE
-    value: "1"
-  - name: DD_SITE
-    value: "us5.datadoghq.com"
-  - name: DD_TRACE_PROPAGATION_STYLE
-    value: "datadog"
-  - name: DD_TRACE_ENABLED
-    value: "false"
   - name: DD_VERSION
     value: "1"
-  - name: DD_API_KEY
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: DD_API_KEY
   - name: LANGCHAIN_TRACING_V2
     value: "false"
   - name: LANGCHAIN_ENDPOINT
@@ -679,8 +649,6 @@ env:
         key: LANGCHAIN_API_KEY
   - name: LANGCHAIN_PROJECT
     value: "development"
-  - name: DD_LOGS_ENABLED
-    value: "false"
   - name: STRIPE_API_KEY
     valueFrom:
       secretKeyRef:
@@ -901,19 +869,15 @@ strategy:
     maxUnavailable: 0
     maxSurge: 4
 
-# preStop budget: readiness flips at T+0, sockets close with 1012 at uniform
-# offsets in T+20..T+260 (LISTEN_DRAIN_JITTER_SECONDS, default 240; 0 = legacy:
-# 20 s pause, then uvicorn closes every socket at SIGTERM), then SIGTERM.
-# Uvicorn's 60 s graceful shutdown (backend_server.py) plus the lifespan drains
-# fit inside the 360 s grace. The Listen backend service must keep
-# connectionDraining.drainingTimeoutSec >= 300 or the LB cuts the sockets when
-# the endpoint leaves the NEG. An image without the endpoint falls back to
-# the old 15 s sleep.
+# Ready -> 503, then 20s removal + <=180s jitter + <=10s parallel closes.
+# curl has 10s slack. On failure let TERM run immediately (up to 35s for
+# removal, compressed jitter and close). 220 + 35 + 60s Uvicorn leaves
+# 45s for lifespan cleanup. Keep LB connectionDraining.drainingTimeoutSec >= 300.
 terminationGracePeriodSeconds: 360
 lifecycle:
   preStop:
     exec:
-      command: ["sh", "-c", "curl -sf -m 300 -X POST 'http://127.0.0.1:8080/__internal/drain?wait=true' || sleep 15"]
+      command: ["curl", "-sf", "-m", "220", "-X", "POST", "http://127.0.0.1:8080/__internal/drain?wait=true"]
 
 # Local scratch for parity-pack capture. Cassettes are also best-effort exported
 # to gs://based-hardware-dev-omi-parity-pack-v0/parity-pack/v0 on persist and on

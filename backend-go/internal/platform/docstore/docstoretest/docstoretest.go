@@ -2,10 +2,10 @@
 package docstoretest
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"os"
 	"testing"
 
@@ -33,6 +33,8 @@ const (
 type Bench struct {
 	Store *docstore.Store
 	Raw   *firestore.Client
+
+	config docstore.Config
 }
 
 // Open returns a bench on a project id no other test uses. Without the emulator the test
@@ -69,21 +71,35 @@ func open(tb testing.TB, accounting ...docstore.Accounting) Bench {
 		// interceptors; an explicit endpoint keeps them.
 		tb.Setenv(HostEnv, "")
 	}
-	store, err := docstore.Open(ctx, docstore.Config{Project: project, Emulator: host}, accounting...)
+	config := docstore.Config{Project: project, Emulator: host}
+	store, err := docstore.Open(ctx, config, accounting...)
 	if err != nil {
 		tb.Fatal(err)
 	}
-	raw, err := firestore.NewClient(ctx, project, option.WithEndpoint(host), option.WithoutAuthentication(),
+	raw := Raw(tb, config)
+	tb.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			tb.Error(err)
+		}
+	})
+	return Bench{Store: store, Raw: raw, config: config}
+}
+
+// Raw opens an unfenced client for the emulator database that cfg names.
+func Raw(tb testing.TB, cfg docstore.Config) *firestore.Client {
+	tb.Helper()
+	client, err := firestore.NewClientWithDatabase(context.Background(), cfg.Project, cmp.Or(cfg.Database, firestore.DefaultDatabaseID),
+		option.WithEndpoint(cfg.Emulator), option.WithoutAuthentication(),
 		option.WithGRPCDialOption(grpc.WithTransportCredentials(insecure.NewCredentials())))
 	if err != nil {
 		tb.Fatal(err)
 	}
 	tb.Cleanup(func() {
-		if err := errors.Join(store.Close(), raw.Close()); err != nil {
+		if err := client.Close(); err != nil {
 			tb.Error(err)
 		}
 	})
-	return Bench{Store: store, Raw: raw}
+	return client
 }
 
 // Mark writes owner's deletion marker with the given fields.

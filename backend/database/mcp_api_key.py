@@ -11,6 +11,7 @@ import database.redis_db as redis_db
 import database.api_key_cache as api_key_cache
 from database.mcp_auth_read import mcp_auth_client, mcp_auth_rpc_options, mcp_auth_stream
 from database._client import get_firestore_client
+from database.lead_agent import voice_inbox_summary
 from database.api_key_metadata import (
     MCP_API_KEY_AUTH_CONTEXT_VERSION,
     ApiKeyAuthLookupResult,
@@ -300,6 +301,7 @@ def get_mcp_keys_for_user_with_repair_info(
             missing_is_valid=False,
         ):
             repairs.add(ApiKeyMetadataRepair.SCOPES)
+        projected["voice_inbox"] = voice_inbox_summary(data)
         keys.append(McpApiKey.model_validate(projected))
     keys.sort(key=lambda key: key.id)
     keys.sort(key=lambda key: key.created_at, reverse=True)

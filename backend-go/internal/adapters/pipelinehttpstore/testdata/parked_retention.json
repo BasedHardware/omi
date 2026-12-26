@@ -1,0 +1,82 @@
+{
+  "now": 1700000000,
+  "cases": [
+    {
+      "name": "retained input at day 59",
+      "job": {
+        "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/dev/owners/synthetic/unit/audio#1",
+        "enqueued_at": 1694902400
+      },
+      "requeue": true
+    },
+    {
+      "name": "retained input at day 120",
+      "job": {
+        "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/dev/owners/synthetic/unit/audio#1",
+        "enqueued_at": 1689632000
+      },
+      "requeue": true
+    },
+    {
+      "name": "session staging one second before cutoff",
+      "job": {
+        "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/dev/session-staging/owners/synthetic/unit/audio#1",
+        "enqueued_at": 1694902401
+      },
+      "requeue": true
+    },
+    {
+      "name": "session staging at cutoff",
+      "job": {
+        "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/dev/session-staging/owners/synthetic/unit/audio#1",
+        "enqueued_at": 1694902400
+      },
+      "requeue": false
+    },
+    {
+      "name": "replacement clock supersedes the old enqueue",
+      "job": {
+        "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/dev/session-staging/owners/synthetic/unit/audio#1",
+        "enqueued_at": 1694816000,
+        "audio_staged_at": 1694902401
+      },
+      "requeue": true
+    },
+    {
+      "name": "invalid replacement clock falls back to expired enqueue",
+      "job": {
+        "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/dev/session-staging/owners/synthetic/unit/audio#1",
+        "enqueued_at": 1694902400,
+        "audio_staged_at": "invalid"
+      },
+      "requeue": false
+    },
+    {
+      "name": "invalid replacement clock falls back to eligible enqueue",
+      "job": {
+        "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/dev/session-staging/owners/synthetic/unit/audio#1",
+        "enqueued_at": 1694902401,
+        "audio_staged_at": "invalid"
+      },
+      "requeue": true
+    },
+    {
+      "name": "retained input still requires a usable clock",
+      "job": {
+        "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/dev/owners/synthetic/unit/audio#1",
+        "enqueued_at": 0
+      },
+      "requeue": false
+    },
+    {
+      "name": "retained input cannot reopen an active reservation",
+      "job": {
+        "audio_uri": "gs://based-hardware-batch-pipeline-staging/batch-pipeline/dev/owners/synthetic/unit/audio#1",
+        "enqueued_at": 1694902400,
+        "token": "active",
+        "lease_until": 1700000001
+      },
+      "requeue": false
+    }
+  ]
+}

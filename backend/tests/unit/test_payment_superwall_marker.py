@@ -2,7 +2,7 @@
 
 Checkout: a checkout a Superwall paywall sold (the rule enrolls the account on the phone platform
 that asked, and the app did not say otherwise) gets one extra subscription metadata key and
-nothing else changes; every other checkout gets today's call, byte for byte.
+nothing about the checkout platform or the offer changes.
 Webhook: the report is scheduled after the handler, only for a marked subscription, and nothing
 it does can change the webhook's answer.
 """
@@ -86,18 +86,19 @@ MARKED = BASELINE | {'superwall_metadata': {'superwall': '1'}}
     ],
 )
 def test_only_a_checkout_a_superwall_paywall_sold_is_marked(platform, uid, request_fields, expected):
-    assert _checkout(platform, uid, **request_fields) == expected
+    platform_options = {'checkout_platform': platform} if platform else {}
+    assert _checkout(platform, uid, **request_fields) == expected | platform_options
 
 
 def test_no_rule_is_todays_call():
-    assert _checkout(rule=None, superwall_paywall=True) == BASELINE
+    assert _checkout(rule=None, superwall_paywall=True) == BASELINE | {'checkout_platform': 'ios'}
 
 
 def test_unreadable_flag_store_is_todays_call():
     with patch.object(
         superwall_revenue.omi_flags, 'shows_superwall_paywall', side_effect=RuntimeError('flag store down')
     ):
-        assert _checkout(superwall_paywall=True) == BASELINE
+        assert _checkout(superwall_paywall=True) == BASELINE | {'checkout_platform': 'ios'}
 
 
 def test_superwall_paywall_must_be_a_boolean_when_sent():
@@ -121,6 +122,19 @@ def _session_params(**options):
     ):
         stripe_utils.create_subscription_checkout_session('uid_1', 'price_1', 'idem_1', trial_period_days=7, **options)
     return captured
+
+
+@pytest.mark.parametrize(
+    'platform', ['ios', 'android', 'web', 'windows', 'macos', 'linux', None, 'web,ios', 'user-data']
+)
+def test_checkout_platform_is_bounded_on_session_and_trial_subscription(platform):
+    options = _checkout(platform=platform, superwall_paywall=False)
+    del options['trial_period_days']
+    params = _session_params(**options, superwall_metadata={'omi_checkout_platform': 'web'})
+    expected = {'uid': 'uid_1', 'sub_type': 'unlimited'}
+    if platform in ('ios', 'android', 'web', 'windows', 'macos', 'linux'):
+        expected['omi_checkout_platform'] = platform
+    assert params['metadata'] == params['subscription_data']['metadata'] == expected
 
 
 def test_marker_reaches_the_subscription_and_changes_nothing_else():

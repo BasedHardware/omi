@@ -120,7 +120,18 @@ PINNED: dict[str, dict[str, str]] = {
         # Removing unused app selection and learnings code also leaves notes inputs and output unchanged.
         'notes-17': '1aa328875ac1cda2ab7bdabede041af5272f3d5c8bc9ab095ba6165a1cec0e9a',
         # notes-18 adds the task ownership and implicit-commitment rules (SCA-10325).
-        'notes-18': 'eec55c1ccbb4630426153c3749973a43e8f206d3b7f92609abe9c31e0f950959',
+        # Re-pinned in place (from-segments durable handoff): a dependency deadline in the notes step now always
+        # raises TimeoutError. Prompt inputs and output are unchanged, so notes-18 checkpoints stay reusable.
+        # SCA-5350 re-pins notes-18 in place: deleting the unserved notes-packet-v2 arm edits these files
+        # without changing what any account sends, so notes-18 checkpoints stay reusable.
+        # SCA-6637 re-pins notes-18 in place: notes_agent_tools.py keeps the agent's memory and task lookups to the
+        # newest rows, as they were. The prompt and output schema are unchanged, so checkpoints stay reusable.
+        # Re-pinned in place (#29915) on the merge with main: get_app_result in utils/llm/conversation_processing.py
+        # adds an optional request-scoped streaming callback; notes prompt text, inputs, and output are unchanged,
+        # so notes-18 checkpoints stay reusable.
+        'notes-18': '4a02112a81ce738e9a526a4e555086b6a324ddf5e42394bef6793b278044c4cc',
+        # notes-19 adds the one-shot output-language script mismatch retry (CONVERSATION_NOTES_LANGUAGE_RETRY_ENABLED).
+        'notes-19': '4d5ee19f10145b7e743725ac10d6897a7045556f2d71c343648a659be60a0abd',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.

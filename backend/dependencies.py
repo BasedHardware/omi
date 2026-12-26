@@ -551,6 +551,16 @@ async def get_uid_with_conversations_write(auth: ApiKeyAuth = Depends(get_api_ke
     return auth.uid
 
 
+async def get_auth_for_conversation_delete(
+    cascade: bool = False,
+    auth: ApiKeyAuth = Depends(get_auth_with_conversations_write),
+) -> ApiKeyAuth:
+    if cascade:
+        write_context = get_developer_memory_default_memory_write_auth_context(auth)
+        await get_developer_memory_default_memory_write_context(write_context)
+    return auth
+
+
 async def get_uid_with_conversations_from_segments_write(
     auth: ApiKeyAuth = Depends(get_auth_with_conversations_write),
     request: Request = None,
@@ -569,44 +579,6 @@ async def get_uid_with_conversations_from_segments_write(
         auth=auth,
         policy_name="dev:conversations_from_segments",
     )
-    return auth.uid
-
-
-async def get_auth_with_memories_read(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> ApiKeyAuth:
-    if not has_scope(auth.scopes, Scopes.MEMORIES_READ):
-        raise HTTPException(status_code=403, detail=f"Insufficient permissions. Required scope: {Scopes.MEMORIES_READ}")
-    await _check_api_key_rate_limit_async(
-        prefix="dev",
-        uid=auth.uid,
-        app_id=auth.app_id,
-        key_id=auth.key_id,
-        policy_name="dev:memories_read",
-    )
-    return auth
-
-
-async def get_uid_with_memories_read(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> str:
-    await get_auth_with_memories_read(auth)
-    return auth.uid
-
-
-async def get_auth_with_memories_write(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> ApiKeyAuth:
-    if not has_scope(auth.scopes, Scopes.MEMORIES_WRITE):
-        raise HTTPException(
-            status_code=403, detail=f"Insufficient permissions. Required scope: {Scopes.MEMORIES_WRITE}"
-        )
-    await _check_api_key_rate_limit_async(
-        prefix="dev",
-        uid=auth.uid,
-        app_id=auth.app_id,
-        key_id=auth.key_id,
-        policy_name="dev:memories",
-    )
-    return auth
-
-
-async def get_uid_with_memories_write(auth: ApiKeyAuth = Depends(get_api_key_auth)) -> str:
-    await get_auth_with_memories_write(auth)
     return auth.uid
 
 

@@ -17,6 +17,7 @@ from typing import Any, Callable, Protocol, TypeVar
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
+from config.capture_retention import RETAINED_AT
 from config.firestore_read_levers import lever_enabled, lever_percent
 from database.batch_account_authority_schema import PRIVACY_COLLECTION
 from config.batch_ready_count_cap import effective as ready_count_cap
@@ -32,7 +33,7 @@ from config.batch_pipeline import (
     control_candidate_fanout,
 )
 from utils.observability.queue_flow_transaction import track_queue_transaction
-from database import batch_pipeline_queue_flow
+from database import batch_pipeline_queue_flow, batch_pipeline_reads
 from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_DUE_FIELD,
     PROJECTION_FINISH_STATES as PROJECTION_FINISH_STATES,
@@ -65,7 +66,7 @@ from database.batch_pipeline_transaction_labels import (
     pull_operation as pull_operation,
 )
 from utils.sync.stage import collection_name
-from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, status_read_budget
 from utils.batch_pipeline.input_retention import (
     INPUT_AGE_DELETED_FIELD,
     age_deleted,
@@ -74,6 +75,7 @@ from utils.batch_pipeline.input_retention import (
     staged_enqueue,
     sync_input_age_deleted,
 )
+from utils.conversations.recorded_time import SPAN_FIELDS
 from utils.observability.fallback import record_fallback
 
 # Every state an obligation can drain from. Assignment needs only ``pending``;
@@ -115,6 +117,7 @@ class Store(Protocol):
         self, now: float, limit: int, *, due_after: float | None = None
     ) -> list[outbox.DueObligation]: ...
     def due(self, state: str, now: float, limit: int) -> list[str]: ...
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]: ...
     def protected_retries(self, now: float, limit: int, *, after=None) -> list[dict]: ...
     def oldest(self, priority: int, *, ready_only: bool) -> float | None: ...
     def oldest_retry(self, priority: int) -> float | None: ...
@@ -158,6 +161,10 @@ def contention_tables(view: 'FirestoreTransaction') -> tuple[str, str]:
     return ','.join(read) or 'none', ','.join(wrote) or 'none'
 
 
+def _conversation_ref(client: Any, uid: str, conversation_id: str):
+    return client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+
 class FirestoreTransaction:
     def __init__(self, client: Any, namespace: str, transaction: Any, *, read_budget=None):
         self.client = client
@@ -194,7 +201,7 @@ class FirestoreTransaction:
             return self.client.collection('users').document(key)
         if table == 'conversations':
             uid, conversation_id = key.split('/', 1)
-            return self.client.collection('users').document(uid).collection('conversations').document(conversation_id)
+            return _conversation_ref(self.client, uid, conversation_id)
         if table == 'content':
             uid, content_id = key.split('/', 1)
             return (
@@ -302,11 +309,13 @@ class FirestoreTransaction:
         # exhausted its retries (sync uploads 503 sync_batch_unavailable, 2026-11-07). The
         # frontier only seeds a rejoining owner's credit via max(own, frontier), so a
         # non-transactional hint is enough. Lever 'admission_frontier_hint' 0 restores the query.
+        budget = self.read_budget
+        bounded = {'timeout': budget.timeout(10)} if budget is not None else {}
         if lever_enabled('admission_frontier_hint'):
             # Outside the transaction: do not report it as a contended transactional read.
             self.direct_reads.discard('control_query')
-            return service_frontier(self.client, self.namespace, priority)
-        return service_frontier(self.client, self.namespace, priority, transaction=self.transaction)
+            return service_frontier(self.client, self.namespace, priority, **bounded)
+        return service_frontier(self.client, self.namespace, priority, transaction=self.transaction, **bounded)
 
     def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         return self._check_privacy(uid, conversation_ids, expected_generation)
@@ -361,6 +370,7 @@ class FirestoreTransaction:
             expected_generation=expected_generation,
             cert_site=batch_privacy_cert.store_site(),
             **({'read_budget': self.read_budget} if self.read_budget is not None else {}),
+            allow_token_mint=status_read_budget.get() is None,
         )
 
     def _note_tokenless_hit(self, uid, ids, site, decision):
@@ -392,6 +402,57 @@ class FirestoreTransaction:
             self.transaction.update(self._ref(table, key), fields)
         for ref, value in self.external.values():
             self.transaction.set(ref, value)
+
+
+# Held replay joins a customer document to the same Firestore commit as its jobs.
+# These helpers require a raw Firestore transaction outside the shared job-store protocol.
+def held_replay_snapshot(tx: FirestoreTransaction, uid: str, conversation_id: str):
+    ref = _conversation_ref(tx.client, uid, conversation_id)
+    return ref.get(
+        transaction=tx.transaction,
+        field_paths=[
+            'id',
+            'owner_uid',
+            'owner_id',
+            'uid',
+            'status',
+            'deleted',
+            'sync_merged_into',
+            RETAINED_AT,
+            'has_transcript_corrections',
+            'structured.title',
+            'structured.overview',
+            'data_protection_level',
+            'local_replay_unit_ids',
+        ],
+    )
+
+
+def defer_held_rejoin(tx: FirestoreTransaction, uid: str, conversation_id: str, fields: dict) -> None:
+    # Flush performs privacy reads before staging any writes. Keep the general
+    # patch API closed and use an update (never a set) for this existing row.
+    allowed = {
+        'transcript_segments',
+        'transcript_segments_compressed',
+        'local_replay_unit_ids',
+        'structured.title',
+        'structured.overview',
+        'discarded',
+        'recording',
+        'home_hidden',
+        'home_hidden_reason',
+        'home_list_visible',
+        'has_content',
+        'summary_output_present',
+        *SPAN_FIELDS,
+        'started_at',
+        'finished_at',
+        'language',
+        'data_protection_level',
+    }
+    if fields.keys() - allowed or not fields.get('local_replay_unit_ids'):
+        raise ValueError('invalid held replay patch')
+    tx.patches['conversations', f'{uid}/{conversation_id}'] = deepcopy(fields)
 
 
 class FirestoreStore:
@@ -454,11 +515,8 @@ class FirestoreStore:
 
     def run_read_only(self, body, *, deadline: float | None = None):
         """One strongly consistent snapshot, without transaction retries or a commit."""
-        # The snapshot runner itself imports FirestoreTransaction.
-        from database.batch_pipeline_reads import read_snapshot
-
         budget = ArtifactReadBudget(deadline if deadline is not None else time.monotonic() + 10, 0, 0)
-        return read_snapshot(self, body, budget)
+        return batch_pipeline_reads.read_snapshot(self, body, budget)
 
     def run(self, body, *, before_attempt=None):
         client = self.client
@@ -467,9 +525,10 @@ class FirestoreStore:
         # The shadow comparison measures independent authority reads.
         reuse_reads = bool(lever and lever_enabled(lever) and lever_percent('privacy_checks_shadow') == 0)
 
-        @firestore.transactional
+        budget = status_read_budget.get()
+
         def commit(transaction):
-            view = FirestoreTransaction(client, self.namespace, transaction)
+            view = FirestoreTransaction(client, self.namespace, transaction, read_budget=budget)
             _note_direct_reads(view)
             last_view[:] = [view]
             scope = batch_transaction_reads(client, transaction) if reuse_reads else nullcontext()
@@ -478,10 +537,10 @@ class FirestoreStore:
                 view.flush()
                 return result
 
-        if before_attempt is None:
+        if before_attempt is None and budget is None:
             result = self._run_committed(client, commit, last_view)
         else:
-            result = self._run_committed(client, commit, last_view, before_attempt=before_attempt)
+            result = self._run_committed(client, commit, last_view, before_attempt=before_attempt, budget=budget)
         for hit in last_view[0].tokenless_hits if last_view else ():
             write_audit.submit(client, hit)
         for key, priority in sorted(last_view[0].hinted_activations) if last_view else ():
@@ -495,26 +554,37 @@ class FirestoreStore:
                 )
         return result
 
-    def _run_committed(self, client, commit, last_view, *, before_attempt=None):
+    def _run_committed(self, client, commit, last_view, *, before_attempt=None, budget=None):
         from database.firestore_document_probe import observe_transaction_attempt
+
+        run = firestore.transactional(commit) if budget is None else commit
+
+        def new_transaction(**options):
+            if budget is None:
+                return prepare_transaction(client, before_attempt, **options)
+            if before_attempt is not None:
+                before_attempt()
+            return batch_pipeline_reads.BudgetedSnapshot(client, max_attempts=1)
 
         def _observed_commit(transaction):
             with observe_transaction_attempt():
-                result = commit(transaction)
+                result = run(transaction) if budget is None else transaction.run_status(commit, budget)
             if last_view:
                 batch_pipeline_queue_flow.observe_commit(last_view[0])
             return result
 
         if not contention_retry_enabled():
-            return _observed_commit(transaction_with_safe_rollback(prepare_transaction(client, before_attempt)))
+            return _observed_commit(transaction_with_safe_rollback(new_transaction()))
         # The outer budget owns fresh transaction IDs and all retries. The
         # SDK's same-ID commit loop would multiply the contention window.
         operation = current_operation()
         try:
             return run_with_transaction_contention_retry(
-                lambda: prepare_transaction(client, before_attempt, max_attempts=1),
+                lambda: new_transaction(max_attempts=1),
                 _observed_commit,
                 operation_name=operation,
+                deadline=budget.deadline if budget is not None else None,
+                reserve_retry_time=budget is None,
             )
         except FirestoreContentionExhausted as error:
             # Name the document kinds the last attempt read and wrote, never keys,
@@ -532,6 +602,11 @@ class FirestoreStore:
 
     def due(self, state: str, now: float, limit: int = 100) -> list[str]:
         return due(self.client, self.namespace, state, now, limit)
+
+    def due_records(self, now: float, limit: int = 100, *, above: float | None = None) -> list[tuple[str, float]]:
+        if above is None:
+            promote_record_recoveries(self.client, self.namespace, now, limit)
+        return due_records(self.client, self.namespace, now, limit, above=above)
 
     def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
         return due_page(self.client, self.namespace, state, now, limit, after)
@@ -591,7 +666,7 @@ class FirestoreStore:
 
     def cancel_fenced_recovery(self, segment_id: str) -> bool:
         """Revocation-only write, allowed after privacy rejects ordinary job writes."""
-        from database.batch_pipeline_privacy import BatchPrivacyBlocked
+        from database.batch_pipeline_privacy import STRUCTURAL_REASONS, BatchPrivacyBlocked
         from database.batch_pipeline_projection_protocol import normalized_binding
 
         ref = self.client.collection(f'{self.namespace}_jobs').document(segment_id)
@@ -619,7 +694,9 @@ class FirestoreStore:
                     from database.pendant_journal_intake import check_journal_generation
 
                     check_journal_generation(self.client, transaction, binding.owner_id, job['journal_generation'])
-            except BatchPrivacyBlocked:
+            except BatchPrivacyBlocked as error:
+                if error.reason in STRUCTURAL_REASONS:
+                    return False
                 batch_pipeline_queue_flow.stage_job(transaction, job, {**job, 'recovery_state': 'cancelled'})
                 transaction.update(ref, {'recovery_state': 'cancelled'})
                 return True
@@ -1111,6 +1188,20 @@ def due(
         .stream()
     )
     return [doc.id for doc in docs]
+
+
+def due_records(
+    client: Any, namespace: str, now: float, limit: int = 100, *, above: float | None = None
+) -> list[tuple[str, float]]:
+    """The ``record_pending`` page of ``due`` with each row's ``available_at``, so a drain can see seal wakes (0).
+
+    ``above`` skips rows at or below that clock: a second read past the wakes.
+    """
+    query = client.collection(f'{namespace}_jobs').where('state', '==', 'record_pending')
+    if above is not None:
+        query = query.where('available_at', '>', above)
+    docs = query.where('available_at', '<=', now).order_by('available_at').limit(max(1, min(limit, 500))).stream()
+    return [(doc.id, float((doc.to_dict() or {})['available_at'])) for doc in docs]
 
 
 def due_page(
@@ -1718,12 +1809,16 @@ def reseed_hinted_activation(client: Any, namespace: str, key: str, priority: in
     """
     service_key, marker = f'p{priority}_service', f'p{priority}_frontier_hint'
     # Runs before the upload is acknowledged: one attempt, short RPC deadlines, no retries.
-    frontier = service_frontier(client, namespace, priority, timeout=RESEED_RPC_TIMEOUT_SECONDS)
+    budget = status_read_budget.get()
+
+    def timeout():
+        return budget.timeout(RESEED_RPC_TIMEOUT_SECONDS) if budget is not None else RESEED_RPC_TIMEOUT_SECONDS
+
+    frontier = service_frontier(client, namespace, priority, timeout=timeout())
     reference = client.collection(f'{namespace}_control').document(key)
 
-    @firestore.transactional
     def lift(transaction):
-        snapshot = reference.get(transaction=transaction, timeout=RESEED_RPC_TIMEOUT_SECONDS, retry=None)
+        snapshot = reference.get(transaction=transaction, timeout=timeout(), retry=None)
         control = (snapshot.to_dict() or {}) if snapshot.exists else {}
         if not control.get(marker):
             return False
@@ -1732,7 +1827,9 @@ def reseed_hinted_activation(client: Any, namespace: str, key: str, priority: in
         )
         return True
 
-    return lift(client.transaction(max_attempts=1))
+    if budget is not None:
+        return batch_pipeline_reads.BudgetedSnapshot(client, max_attempts=1).run_status(lift, budget)
+    return firestore.transactional(lift)(client.transaction(max_attempts=1))
 
 
 RESEED_RPC_TIMEOUT_SECONDS = 1.5

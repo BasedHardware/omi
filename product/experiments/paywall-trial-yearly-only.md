@@ -1,17 +1,14 @@
 # Pre-registration: free trial on yearly only (`paywall-trial-yearly-only`)
 
-**Status: built, not enrolling.** No rule exists. Prices, terms and the split are Nik's; the rule is
-created only after he approves the screens and the allocation below.
+**Status: ended 2026-12-23 22:38 UTC**, Omi rule v325 inactive, PostHog 708394 ended. Numbers are in
+the [registry](README.md#ended-tests). The pre-registration below is kept as written.
 
 **Question.** If the 7-day free trial comes only with the yearly plan, and monthly is charged at
 start, do we earn more paid subscribers and more revenue per paywall viewer than with the trial on
 both plans?
 
-**Why.** Trial starts Nov 8 to 30 (Stripe, organic, promo subscriptions excluded): 662 of 1,356
-chose monthly. Monthly trials convert at 64% (425/662) and a monthly payer is worth about $129;
-yearly trials convert at 50% (347/694) and a yearly payer about $509 (the 47% renewal rate is from
-the old $199.99 cohort, an assumption). Break-even is about 30% of today's monthly choosers moving
-to yearly. Competitors, stated as strongly as the evidence allows:
+**Why.** About half of trial starts choose monthly. A yearly payer is worth several times a monthly one,
+even though yearly trials turn paid less often. The rates, payer values and break-even are private. Competitors, stated as strongly as the evidence allows:
 - Fieldy (seen live, Dec 2): no trial at all, yearly preselected
   (`~/mobile-ux-agent/runs/2026-12-02/competitors-live/fieldy/log.md`).
 - Plaud ties its trial to the annual plan, from Android strings only; not seen live
@@ -86,10 +83,8 @@ the first charge): refunds, disputes, subscriptions ended by Support. Also trial
 reader and `Product Error` per reader.
 
 **Sample size.** Plan for 1,500 exposed per arm for revenue per viewer. A sample of 780 per arm detects a
-7-point change in trial starts. Superwall reserves all iOS traffic. In Nov 26–Dec 9, 2026, 1,339
-of 1,364 first Android onboarding viewers matched the reconstructed eligibility checks. The other 25 had
-no matching Firestore user record. At 100%, that estimates 95.6 eligible/day, or 47.8/arm/day.
-Allow 32 days of enrolment and 14 days for outcomes. If the Dec 15 train is live and approved
+7-point change in trial starts. Superwall reserves all iOS traffic; the daily estimate of
+eligible Android accounts is private. Allow 32 days of enrolment and 14 days for outcomes. If the Dec 15 train is live and approved
 that day, enrolment ends about Jan 16 and the read is Jan 30 (Jan 18 and Feb 1 for a Dec 17
 start). See the [registry](README.md#where-the-numbers-come-from) for the billing checks and
 historical limits.

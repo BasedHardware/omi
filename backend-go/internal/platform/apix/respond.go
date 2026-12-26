@@ -81,6 +81,16 @@ func (x *exchange) write(r reply) {
 		}
 		payload = encoded
 	}
+	if r.status == http.StatusServiceUnavailable && x.m != nil && x.m.route.Refused != nil {
+		if body := x.refused(&r, payload); body != nil {
+			encoded, err := encode(body)
+			if err != nil {
+				x.write(fromRules(rules.Internal(string(ReasonUnknown))))
+				return
+			}
+			payload, r.raw, r.body = encoded, nil, body
+		}
+	}
 	header := x.w.Header()
 	for name, value := range r.header {
 		header.Set(name, value)

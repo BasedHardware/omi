@@ -20,6 +20,7 @@ PRODUCTION_DRAIN_MODULES = (
     ('backend/utils/other/notifications.py', 'drain_isolated_async('),
     ('backend/utils/task_intelligence/workstream_association.py', 'drain_isolated('),
     ('backend/utils/pusher_finalization.py', 'decide_attempt('),
+    ('backend/utils/conversations/search_index_retry.py', 'drain_isolated('),
     ('desktop/macos/agent/src/runtime/conversation-journal.ts', 'drainIsolated('),
     ('desktop/macos/agent/src/runtime/journal-outbox-pump.ts', 'drainIsolated('),
 )
@@ -36,6 +37,7 @@ MODULES_THAT_MUST_NOT_OBSERVE_GAUGE = (
     'backend/database/frame_requests.py',
     'backend/database/projection_repair.py',
     'backend/services/conversation_finalization.py',
+    'backend/utils/conversations/search_index_retry.py',
     'backend/utils/memory/short_term_promotion.py',
     'backend/main.py',
 )

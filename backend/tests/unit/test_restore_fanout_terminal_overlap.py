@@ -70,3 +70,36 @@ def test_expected_discard_only_retries_an_otherwise_current_restored_generation(
             == 'lease_conflict'
         )
         assert not replay.has_written
+
+
+@pytest.mark.parametrize('tombstoned,expected', [('capture', 'fenced'), ('session', 'fenced'), (None, 'claimed')])
+def test_upload_deleted_before_its_row_is_removed_starts_no_derived_effects(tombstoned, expected):
+    client = StrictFirestore()
+    job_ref = client.collection('jobs').document('job')
+    conversation_ref = client.document('users/synthetic/conversations/capture')
+    client.rows[job_ref.path] = {
+        'uid': 'synthetic',
+        'conversation_id': 'capture',
+        'status': 'leased',
+        'dispatch_generation': 1,
+        'lease_epoch': 1,
+        'finalization_revision': 1,
+        'fanout_status': 'pending',
+    }
+    client.rows[conversation_ref.path] = {
+        'status': 'completed',
+        'finalization_job_id': 'job',
+        'finalization_revision': 1,
+        'external_data': {'from_segments_client_session_id': 'session'},
+    }
+    if tombstoned:
+        client.rows[client.document(f'users/synthetic/deleted_conversations/{tombstoned}').path] = {
+            'conversation_id': tombstoned
+        }
+
+    claim = jobs._claim_finalization_fanout_txn(
+        client.transaction(), job_ref, 1, 1, datetime.now(timezone.utc), lambda *_: conversation_ref
+    )
+
+    assert claim['status'] == expected
+    assert client.rows[job_ref.path]['status'] == ('completed' if expected == 'fenced' else 'leased')

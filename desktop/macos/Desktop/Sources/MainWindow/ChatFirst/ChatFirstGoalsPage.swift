@@ -26,14 +26,24 @@ struct ChatFirstGoalsPage: View {
     return detail.goal.goalId == goalsStore.primaryFocusedGoal?.goalId ? detail : nil
   }
 
+  private var wantedGoalID: String? { pendingGoalID ?? goalsStore.primaryFocusedGoal?.goalId }
+
+  /// Why the goal this page is meant to show is not on screen.
+  private var missingDetailError: CanonicalGoalsStore.DetailError? {
+    guard displayedDetail == nil, let wantedGoalID else { return nil }
+    return goalsStore.detailErrors[wantedGoalID]
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       header
 
       Group {
         switch goalsStore.availability {
-        case .unavailable(let message):
-          unavailableState(message)
+        case .unavailable:
+          loadFailedState("Couldn't Load Goals", identifier: "chat-first-goals-unavailable-refresh") {
+            await refreshProjectionAndDetail()
+          }
         case .inactive, .loading:
           if goalsStore.activeGoals.isEmpty {
             GlassLoadingState(label: "Loading goals…")
@@ -41,10 +51,12 @@ struct ChatFirstGoalsPage: View {
             goalContent
           }
         default:
-          if !ChatFirstGoalPresentationPolicy.shouldShowGoalContent(
-            activeGoalCount: goalsStore.activeGoals.count,
-            displayedGoalID: displayedDetail?.goal.goalId
-          ) {
+          if missingDetailError == nil,
+            !ChatFirstGoalPresentationPolicy.shouldShowGoalContent(
+              activeGoalCount: goalsStore.activeGoals.count,
+              displayedGoalID: displayedDetail?.goal.goalId
+            )
+          {
             emptyState
           } else {
             goalContent
@@ -101,7 +113,9 @@ struct ChatFirstGoalsPage: View {
             onVisible: acknowledgeVisibleGoal
           )
           .id(detail.goal.goalId)
-        } else if goalsStore.primaryFocusedGoal != nil || pendingGoalID != nil {
+        } else if let missingDetailError {
+          missingDetailState(missingDetailError)
+        } else if wantedGoalID != nil {
           GlassLoadingState(label: "Loading goal…", placement: .scrolling)
         }
 
@@ -148,13 +162,30 @@ struct ChatFirstGoalsPage: View {
     }
   }
 
-  private func unavailableState(_ message: String) -> some View {
-    GlassErrorState(
-      title: "Goals Are Unavailable",
-      message: message,
-      retryAccessibilityIdentifier: "chat-first-goals-unavailable-refresh",
-      retry: { Task { await refreshProjectionAndDetail() } }
-    )
+  @ViewBuilder
+  private func missingDetailState(_ error: CanonicalGoalsStore.DetailError) -> some View {
+    switch error {
+    case .gone:
+      GlassEmptyState(systemImage: "target", title: "This Goal Was Deleted", placement: .scrolling)
+    case .failed:
+      loadFailedState(
+        "Couldn't Load This Goal", placement: .scrolling, identifier: "chat-first-goal-detail-retry"
+      ) {
+        await loadDetailForCurrentFocus()
+      }
+    }
+  }
+
+  /// The page's own glyph, not a warning sign: a failed load is not an alarm.
+  private func loadFailedState(
+    _ title: String, placement: GlassPageStatePlacement = .page, identifier: String,
+    retry: @escaping () async -> Void
+  ) -> some View {
+    GlassEmptyState(systemImage: "target", title: title, placement: placement) {
+      Button(GlassPageState.retryTitle) { Task { await retry() } }
+        .buttonStyle(GlassPageState.retryStyle)
+        .accessibilityIdentifier(identifier)
+    }
   }
 
   private func refreshProjectionAndDetail() async {
@@ -163,9 +194,8 @@ struct ChatFirstGoalsPage: View {
   }
 
   private func loadDetailForCurrentFocus() async {
-    let goalID = pendingGoalID ?? goalsStore.primaryFocusedGoal?.goalId
-    guard let goalID else { return }
-    _ = await goalsStore.loadDetail(goalID: goalID)
+    guard let wantedGoalID else { return }
+    await goalsStore.loadDetail(goalID: wantedGoalID)
   }
 
   private func acknowledgeVisibleGoal(_ goalID: String) {
@@ -203,7 +233,8 @@ struct ChatFirstGoalsPage: View {
       setFocus: { [goalsStore] in
         guard let goalID = goalsStore.otherActiveGoals.first?.goalId else { return false }
         guard await goalsStore.setAsFocus(goalID: goalID) else { return false }
-        return await goalsStore.loadDetail(goalID: goalID) != nil
+        guard case .loaded = await goalsStore.loadDetail(goalID: goalID) else { return false }
+        return true
       },
       openRelatedTasks: { [navigation, goalsStore] in
         guard let goalID = goalsStore.selectedGoalDetail?.goal.goalId else { return false }

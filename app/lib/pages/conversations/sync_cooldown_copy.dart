@@ -15,6 +15,7 @@ bool get uploadsWaitingOnServer =>
 /// which is how #10948 stayed invisible for a full day.
 String syncCooldownTitle(RateLimitReason? reason, AppLocalizations l) => switch (reason) {
       RateLimitReason.backendBusy => uploadsWaitingOnServer ? l.deviceUploadsWaitingOnServer : l.syncCardBackendBusy,
+      RateLimitReason.planRefused => l.syncCardBackendBusy,
       _ when autoUploadOff() != null =>
         reason == RateLimitReason.fairUse ? l.fairUseBannerStatus(l.syncCardBackendBusy) : l.syncCardBackendBusy,
       RateLimitReason.dispatchHold => l.syncCardUploadsPaused,
@@ -27,6 +28,8 @@ String syncCooldownTitle(RateLimitReason? reason, AppLocalizations l) => switch 
 /// this phone: not on the pendant, not held for a manual upload, and indexed with a file path.
 /// Never promise a deadline, or automatic retries while automatic upload is off.
 String? syncCooldownHint(RateLimitReason? reason, AppLocalizations l, {required Iterable<Wal> pending}) {
+  // Waiting does not end this one, so the line says what does.
+  if (reason == RateLimitReason.planRefused) return l.phoneKeptAudioUnsupported;
   if (reason != RateLimitReason.backendBusy || pending.isEmpty) return null;
   final allOnPhone = pending.every((w) =>
       w.status == WalStatus.miss &&

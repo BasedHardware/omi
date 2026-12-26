@@ -60,6 +60,8 @@ def old(old_clock, archived, sealed, client, monkeypatch):
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'true')
     monkeypatch.setenv('SYNC_RECORD_COVERAGE_RECOVERY_PERCENT', '0')
+    # test_record_wal_device_shadow covers the count a changed device id starts.
+    monkeypatch.setenv('RECORD_WAL_DEVICE_SHADOW_ENABLED', 'false')
     start = int(case.name[:-4].split('_')[-1])
     for path, offset in [(FIRST, -120), (ROW_PATH, 0)]:
         case.rows[path].update(

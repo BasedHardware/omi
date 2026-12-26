@@ -8,8 +8,6 @@ from database.desktop_previews import (
     _build_preview_delisting,
     _build_preview_pointer,
     _delist_preview_transaction,
-    get_current_preview,
-    get_preview_manifest,
     normalize_preview_manifest,
     preview_identity,
     publish_preview,
@@ -152,48 +150,3 @@ class TestPreviewPublish:
         assert result["pointer"]["generation"] == 1
         assert client.transactions[-1].creates == []
         assert client.transactions[-1].sets == []
-
-
-class TestPreviewLookup:
-    def test_resolves_immutable_manifest_from_preview_only_collection(self):
-        snapshot = MagicMock(exists=True)
-        snapshot.to_dict.return_value = _manifest()
-        ref = MagicMock()
-        ref.get.return_value = snapshot
-        collection = MagicMock()
-        collection.document.return_value = ref
-        client = MagicMock()
-        client.collection.return_value = collection
-
-        result = get_preview_manifest(SLUG, SOURCE_SHA, firestore_client=client)
-
-        assert result is not None
-        assert result["dmg_url"].endswith("/Omi-Preview.dmg")
-        client.collection.assert_called_once_with(PREVIEW_MANIFESTS_COLLECTION)
-        collection.document.assert_called_once_with(f"{SLUG}:{SOURCE_SHA}")
-
-    def test_current_pointer_resolves_its_immutable_manifest(self):
-        pointer_snapshot = MagicMock(exists=True)
-        pointer_snapshot.to_dict.return_value = {"slug": SLUG, "source_sha": SOURCE_SHA, "generation": 2}
-        manifest_snapshot = MagicMock(exists=True)
-        manifest_snapshot.to_dict.return_value = _manifest()
-
-        pointer_ref = MagicMock()
-        pointer_ref.get.return_value = pointer_snapshot
-        manifest_ref = MagicMock()
-        manifest_ref.get.return_value = manifest_snapshot
-        pointer_collection = MagicMock()
-        pointer_collection.document.return_value = pointer_ref
-        manifest_collection = MagicMock()
-        manifest_collection.document.return_value = manifest_ref
-        client = MagicMock()
-        client.collection.side_effect = lambda name: {
-            PREVIEW_POINTERS_COLLECTION: pointer_collection,
-            PREVIEW_MANIFESTS_COLLECTION: manifest_collection,
-        }[name]
-
-        result = get_current_preview(SLUG, firestore_client=client)
-
-        assert result is not None
-        assert result["pointer"]["generation"] == 2
-        assert result["manifest"]["source_sha"] == SOURCE_SHA

@@ -73,9 +73,13 @@ DEFAULT_ALLOWLIST = BACKEND_DIR / "tests" / ".module_stub_legacy_allowlist"
 PROCESS_ISOLATED_TESTS = {
     # The PCM startup check needs histograms untouched by codec calls in other test files.
     "backend/tests/unit/test_audio_pcm_storage.py",
+    # The owner-lab snapshot must observe the full registry without another file's rollout thread (run 51015181796).
+    "backend/tests/unit/test_batch_final_pass.py",
     # The frame evidence import check needs a process that has never imported merge_conversations.
     "backend/tests/unit/test_conversation_frame_evidence.py",
     "backend/tests/unit/test_go_privacy_push.py",
+    # The idle counter assertion requires a registry untouched by other tests' real breaker trips.
+    "backend/tests/unit/test_stt_circuit_trip_causes.py",
     "backend/tests/unit/test_sync_enrichment_custody.py",
     "backend/tests/unit/test_sync_transcription_prefs.py",
     "backend/tests/unit/test_voice_terminal_notification.py",

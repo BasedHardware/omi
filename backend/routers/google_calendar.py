@@ -130,6 +130,12 @@ class GoogleCalendarEvent(BaseModel):
     location: str = Field(default='', description="Event location")
     description: str = Field(default='', description="Event description, truncated for transport")
     all_day: bool = Field(default=False, description="True when the event has a date but no time")
+    start_time_local: Optional[str] = Field(
+        default=None, description="Start as the calendar holds it, with its own UTC offset; null for all-day events"
+    )
+    end_time_local: Optional[str] = Field(
+        default=None, description="End as the calendar holds it, with its own UTC offset; null for all-day events"
+    )
 
 
 class CalendarCaptureGap(BaseModel):
@@ -168,6 +174,13 @@ def _get_google_calendar_token(uid: str) -> tuple[str, Dict[str, Any]]:
     return access_token, integration
 
 
+def _local_time(event: Dict[str, Any], edge: str) -> Optional[str]:
+    """The calendar's own timestamp for one edge of an event, before conversion to UTC."""
+    raw = event.get(edge)
+    value = raw.get('dateTime') if isinstance(raw, dict) else None
+    return value if isinstance(value, str) else None
+
+
 def _event_to_response(event: Dict[str, Any]) -> Optional[GoogleCalendarEvent]:
     """Convert a raw Google Calendar event to our response model."""
     start_time, end_time = parse_event_times(event)
@@ -190,6 +203,8 @@ def _event_to_response(event: Dict[str, Any]) -> Optional[GoogleCalendarEvent]:
         location=(event.get('location') or '')[:200],
         description=(event.get('description') or '')[:300],
         all_day=all_day,
+        start_time_local=_local_time(event, 'start'),
+        end_time_local=_local_time(event, 'end'),
     )
 
 

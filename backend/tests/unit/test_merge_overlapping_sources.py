@@ -91,7 +91,7 @@ def _merged_segments(db, merged_id):
     return merged['transcript_segments']
 
 
-def test_overlapping_merge_completes_and_keeps_the_correction_on_its_line(store, monkeypatch):
+def test_overlapping_merge_completes_and_keeps_the_correction_on_its_line(store, monkeypatch, no_regional_merge_routes):
     monkeypatch.setattr(conversations, 'db', store)
     _store_overlapping_sources(store)
     assert review_transcript_changes.edit_user_segment(UID, 'long', 'long-late', 'Corrected late line.') == 'ok'
@@ -106,7 +106,9 @@ def test_overlapping_merge_completes_and_keeps_the_correction_on_its_line(store,
     assert store.rows[('users', UID, 'conversations', 'long')]['transcript_corrections_moved_to'] == merged_id
 
 
-def test_overlapping_merge_keeps_corrections_from_both_sources_on_their_lines(store, monkeypatch):
+def test_overlapping_merge_keeps_corrections_from_both_sources_on_their_lines(
+    store, monkeypatch, no_regional_merge_routes
+):
     monkeypatch.setattr(conversations, 'db', store)
     _store_overlapping_sources(store)
     assert review_transcript_changes.edit_user_segment(UID, 'long', 'long-late', 'Corrected late line.') == 'ok'
@@ -121,6 +123,8 @@ def test_overlapping_merge_keeps_corrections_from_both_sources_on_their_lines(st
     ]
     for key in ('long', 'short'):
         assert store.rows[('users', UID, 'conversations', key)]['transcript_corrections_moved_to'] == merged_id
+    marks = store.rows[('users', UID, 'transcript_corrections', merged_id)]['edit_sizes']
+    assert [mark['size'] for mark in marks] == ['large', 'large']
     # Each Undo receipt moved with its own correction: undoing the short one restores only its line.
     short_change_id = next(
         review_store.decode_doc(UID, row)['change']['change_id']
@@ -135,7 +139,9 @@ def test_overlapping_merge_keeps_corrections_from_both_sources_on_their_lines(st
     ]
 
 
-def test_equal_start_lines_keep_source_order_and_the_correction_on_its_line(store, monkeypatch):
+def test_equal_start_lines_keep_source_order_and_the_correction_on_its_line(
+    store, monkeypatch, no_regional_merge_routes
+):
     monkeypatch.setattr(conversations, 'db', store)
     _store_source(
         store,

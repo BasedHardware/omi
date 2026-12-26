@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// Plan-choice and free-tier copy no longer hardcodes a fixed monthly minute count (#28347).
 void main() {
   const retiredKeys = ['basicPlanDescription', 'premiumMinutesInfo', 'premiumMinutesMonth', 'freeCapTitle'];
-  const planChoiceKeys = ['planChoiceRowTitle', 'planChoiceRowSubtitle', 'freeCapBody'];
+  const planChoiceKeys = ['planChoiceRowTitle', 'planChoiceRowSubtitle', 'freeCapBody', 'homeLockedSubtitleNoPlans'];
   const staleMinuteCounts = ['1200', '1.200', '1 200', '1,200', '১,২০০', '१,२০০', '600', '300', '৩০০', '३००'];
 
   final l10nDir = Directory('lib/l10n');
@@ -25,7 +25,7 @@ void main() {
     }
   });
 
-  test('no locale reintroduces retired fixed-minute allowance keys', () {
+  test('no locale reintroduces retired keys or fixed minute counts', () {
     final arbFiles = l10nDir
         .listSync()
         .whereType<File>()
@@ -39,6 +39,10 @@ void main() {
     for (final f in arbFiles) {
       final locale = f.uri.pathSegments.last.replaceAll('app_', '').replaceAll('.arb', '');
       final json = jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
+      for (final key in planChoiceKeys) {
+        expect(json[key], isA<String>(), reason: '$locale.$key');
+        expect(json[key], isNot(matches(RegExp(r'\p{Nd}', unicode: true))), reason: '$locale.$key');
+      }
       for (final key in retiredKeys) {
         if (json.containsKey(key)) violations.add('$locale.$key');
       }

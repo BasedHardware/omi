@@ -75,7 +75,7 @@ class _ListingQuery:
 
     def count(self) -> SimpleNamespace:
         n = len(self._matching())
-        return SimpleNamespace(get=lambda: [[SimpleNamespace(value=n)]])
+        return SimpleNamespace(get=lambda **kwargs: [[SimpleNamespace(value=n)]])
 
     def stream(self, **_kwargs: Any):
         docs = self._matching()
@@ -210,6 +210,7 @@ def _install_listing(monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict[str, 
     from database import conversations as conversations_db
 
     monkeypatch.setattr(conversations_db, 'db', _ListingDb(rows))
+    monkeypatch.setattr(conversations_db.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     monkeypatch.setattr(conversations_db, 'document_data_with_revision', lambda doc: doc.to_dict())
 
 

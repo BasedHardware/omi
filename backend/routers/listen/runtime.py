@@ -17,6 +17,7 @@ from fastapi.websockets import WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
 from config.ladder_v1 import enabled as ladder_enabled
+from config.refactor_modes import default_on
 from database import conversation_tombstones
 from database.privacy_check_metrics import with_session_census, flush_session_census, reset_session_census
 from database.firestore_read_metrics import FirestoreReadSite
@@ -36,7 +37,8 @@ from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
 from routers.listen.edge import EDGE_SESSIONS
-from routers.listen.local_preview import renew_local_preview, restore_non_preview_path
+from routers.listen.producer_wait import early_packets_pending
+from routers.listen.local_preview import preview_status_fields, renew_local_preview, restore_non_preview_path
 from utils.observability.background_transport import record_teardown as record_background_transport_teardown
 from utils.async_tasks import WebSocketTaskSupervisor, drain_tasks, wait_for_event
 from utils.byok import get_byok_keys
@@ -116,7 +118,7 @@ from config.policy.listen import current_listen_policy, routing_mode_raw, listen
 from routers.listen.policy import initialize_session_policy
 from config.live_stt_recovery import current_recovery_enabled, recovery_enabled, session_recovery_enabled
 from utils.stt.language_policy import LiveLanguageObservations, LiveLanguageProfile
-from utils.subscription import get_remaining_transcription_seconds
+from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS, get_remaining_transcription_seconds
 from utils.transcribe_decisions import (
     effective_conversation_timeout,
     normalize_codec_frame,
@@ -163,6 +165,15 @@ def should_emit_plus_meter_warning(subscription: Any) -> bool:
     return getattr(subscription, 'plan', None) == PlanType.plus
 
 
+def meter_warning_threshold_seconds(platform: Optional[str]) -> int:
+    """Seconds left at which this client may be sent the meter event.
+
+    Released macOS apps ignore ``remaining_seconds`` and stop recording and screen
+    capture on the event itself, so to them it may only mean "nothing left".
+    """
+    return 0 if platform == 'macos' else FREEMIUM_THRESHOLD_SECONDS
+
+
 def _account_deletion_blocks_owner_persistence(uid: str) -> bool:
     status = user_db.get_user_deletion_wipe_status(uid)
     return account_deletion_blocks_access(status)
@@ -175,6 +186,22 @@ def _normalize_client_conversation_id(value: Optional[str]) -> Optional[str]:
         return str(uuid.UUID(value.strip()))
     except ValueError:
         return None
+
+
+def _desktop_idle_heartbeat_mode(request: ListenRequest, *, batch_only: bool) -> str:
+    """Negotiate only after admission. Both direct and LEP1 relay text in order."""
+    if (
+        request.source != 'desktop'
+        or not request.uid
+        or request.codec != 'pcm16'
+        or request.channels != 1
+        or request.sample_rate != 16000
+        or batch_only
+    ):
+        return 'other'
+    if request.websocket.headers.get('x-listen-idle') != 'v1':
+        return 'legacy'
+    return 'text' if default_on('LISTEN_IDLE_HEARTBEAT_ENABLED') else 'control'
 
 
 class ListenSessionRuntime:
@@ -230,6 +257,7 @@ class ListenSessionRuntime:
         self.server_batch_initialized = False
         self.has_speech_profile = False
         self.conversation_creation_timeout = request.conversation_timeout
+        self.opened_at = time.time()
         self.lc3_frame_duration_us: Optional[int] = None
         self.task_supervisor = WebSocketTaskSupervisor(
             uid=request.uid, label='listen', gauge=BACKEND_LISTEN_ACTIVE_WS_CONNECTIONS
@@ -280,15 +308,20 @@ class ListenSessionRuntime:
             await self.request.websocket.send_json(event.to_json())
             return True
         except WebSocketDisconnect:
-            self.state.active = False
+            self._phone_gone()
         except RuntimeError as error:
             # The ASGI server refuses a send after close: the socket is gone, so stop
             # queueing events for it instead of failing once per remaining event.
-            self.state.active = False
+            self._phone_gone()
             logger.warning('Listen event delivery after close type=%s', type(error).__name__)
         except Exception as error:
             logger.error('Listen event delivery failed type=%s', type(error).__name__)
         return False
+
+    def _phone_gone(self) -> None:
+        # Sound the phone sent while it waited for its recording is stored first; the hang-up is read after it.
+        if not early_packets_pending(self):
+            self.state.active = False
 
     def send_event(self, event: MessageEvent | CaptureCommittedEvent) -> None:
         if self.state.active:
@@ -593,14 +626,7 @@ class ListenSessionRuntime:
             # utils/onboarding.py) when none is supplied, and explicitly
             # clearing onboarding_session_id here keeps any resulting
             # conversation untagged as onboarding-provenance.
-            try:
-                has_profile = await self.persistence.call(get_user_has_speech_profile, request.uid)
-            except Exception as error:
-                # Fail closed: an unverifiable redo claim is treated as a
-                # plain onboarding request and judged by the gate below.
-                logger.warning('Speech profile redo check failed type=%s', type(error).__name__)
-                has_profile = False
-            if has_profile:
+            if await self._has_stored_speech_profile():
                 self.onboarding_admitted = True
                 self.onboarding_session_id = None
                 speech_profile_redo_admitted = True
@@ -618,6 +644,10 @@ class ListenSessionRuntime:
                 else None
             )
             self.onboarding_admitted = isinstance(self.onboarding_session_id, str)
+            if not self.onboarding_admitted and not request.speech_profile_redo:
+                # Released apps before 1.0.552 re-record from Settings without the redo hint and
+                # wait for the questions. The stored profile proves the redo just the same.
+                self.onboarding_admitted = await self._has_stored_speech_profile()
         self.first_run_live_words = await load_first_run_live_words(
             request, getattr(self, 'client_device_context', None)
         )
@@ -736,7 +766,7 @@ class ListenSessionRuntime:
         self.request = replace(request, codec=decision.codec)
         self.lc3_frame_duration_us = decision.lc3_frame_duration_us
         self._build_components()
-        if not self.user_has_credits:
+        if not self.user_has_credits and not base.credits_unread:
             try:
                 subscription = await self.persistence.call(user_db.get_user_valid_subscription, request.uid)
                 if should_emit_plus_meter_warning(subscription):
@@ -767,6 +797,14 @@ class ListenSessionRuntime:
             self.spawn(self.onboarding_handler.send_current_question(), name='onboarding_first_question')
         return True
 
+    async def _has_stored_speech_profile(self) -> bool:
+        """Durable proof of a redo. Fail closed: an unverifiable claim is judged by the provenance gate."""
+        try:
+            return bool(await self.persistence.call(get_user_has_speech_profile, self.request.uid))
+        except Exception as error:
+            logger.warning('Speech profile redo check failed type=%s', type(error).__name__)
+            return False
+
     async def _send_ping(self) -> bool:
         """Write one keepalive frame, owning a gone peer the same way `asend_event` does.
 
@@ -778,11 +816,11 @@ class ListenSessionRuntime:
             await self.request.websocket.send_text('ping')
             return True
         except WebSocketDisconnect:
-            self.state.active = False
+            self._phone_gone()
         except RuntimeError as error:
-            self.state.active = False
+            self._phone_gone()
             logger.warning('Listen heartbeat send after close type=%s', type(error).__name__)
-        return False
+        return self.state.active
 
     async def _heartbeat(self) -> None:
         while self.state.active:
@@ -820,10 +858,28 @@ class ListenSessionRuntime:
             held_seconds=admission.held_seconds_between if admission is not None else None,
         )
 
+    def _meter_threshold_seconds(self) -> int:
+        return meter_warning_threshold_seconds(getattr(getattr(self, 'client_device_context', None), 'platform', None))
+
+    async def _wait_for_usage_flush(self) -> bool:
+        """Wait a minute; true when the session ends.
+
+        A client that is only told when nothing is left hears it from the refresh after this
+        wait, so for it the wait ends within 5 seconds of its live minutes running out.
+        """
+        if self._meter_threshold_seconds() > 0:
+            return await self.wait(60)
+        for _ in range(12):
+            if await self.wait(5):
+                return True
+            if getattr(getattr(getattr(self, 'receiver', None), 'cap_admission', None), 'ran_out', False) is True:
+                break
+        return False
+
     async def _record_usage_periodically(self) -> None:
         await self.persistence.call(reset_session_census)
         while self.state.active:
-            if await self.wait(60):
+            if await self._wait_for_usage_flush():
                 break
             await self.persistence.call(flush_session_census)
             transcription_seconds = await self._flush_usage(final=False)
@@ -919,7 +975,14 @@ class ListenSessionRuntime:
         remaining = self.state.remaining_seconds_cache
         if credit_admission is not None:
             remaining = credit_admission.remaining
-        if remaining is not None and remaining <= FREEMIUM_THRESHOLD_SECONDS and not self.state.freemium_threshold_sent:
+        threshold = self._meter_threshold_seconds()
+        # An allowance that could not be read is 0 too, but nobody knows that nothing is left.
+        unread = (
+            threshold == 0
+            and credit_admission is not None
+            and getattr(credit_admission, 'reason', None) in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+        )
+        if remaining is not None and remaining <= threshold and not unread and not self.state.freemium_threshold_sent:
             if should_emit_plus_meter_warning(subscription):
                 await self.asend_event(
                     FreemiumThresholdReachedEvent(
@@ -932,7 +995,7 @@ class ListenSessionRuntime:
                 except Exception as error:
                     logger.error('Credit-limit notification refresh failed type=%s', type(error).__name__)
         self.user_has_credits = remaining is None or remaining > 0
-        if self.user_has_credits and (remaining is None or remaining > FREEMIUM_THRESHOLD_SECONDS):
+        if self.user_has_credits and (remaining is None or remaining > threshold):
             self.state.freemium_threshold_sent = False
         if not subscription or subscription.plan == PlanType.basic:
             last_words = self.state.last_transcript_time or self.state.first_audio_byte_timestamp
@@ -1146,13 +1209,21 @@ class ListenSessionRuntime:
         if self.use_custom_stt:
             # Custom-STT clients produce their own transcripts; no backend provider serves.
             return MessageServiceStatusEvent(status='ready')
+        idle_heartbeat = None
+        platform = getattr(getattr(self, 'client_device_context', None), 'platform', None)
+        if platform == 'windows':
+            self.state.idle_heartbeat_mode = _desktop_idle_heartbeat_mode(
+                self.request, batch_only=getattr(self, 'server_batch_only', False)
+            )
+            if self.state.idle_heartbeat_mode == 'text':
+                idle_heartbeat = 'v1'
         local_preview = bool(getattr(self, 'local_preview_batch', False))
         if getattr(self.receiver, 'cloud_live_suppressed', False):
             # Deferred stream: nothing serves yet, so name no provider.
             return MessageServiceStatusEvent(
                 status='ready',
-                mobile_standard_batch=local_preview,
-                local_preview=True if local_preview else None,
+                idle_heartbeat=idle_heartbeat,
+                **preview_status_fields(self, local_preview),
                 server_batch_only=True if getattr(self, 'server_batch_only', False) else None,
             )
         serving = self.receiver._serving_provider()
@@ -1160,9 +1231,9 @@ class ListenSessionRuntime:
         fell_back = bool(serving) and bool(selected) and serving != selected
         return MessageServiceStatusEvent(
             status='ready',
+            idle_heartbeat=idle_heartbeat,
             provider=serving,
-            mobile_standard_batch=local_preview,
-            local_preview=True if local_preview else None,
+            **preview_status_fields(self, local_preview),
             reason=f'fallback_from_{selected}' if fell_back else None,
         )
 
@@ -1175,9 +1246,12 @@ class ListenSessionRuntime:
         edge_token = current_listen_edge.set(getattr(self.request, 'listen_edge', False))
         demand_token = current_demand.set(None)
         policy_token = current_listen_policy.set(None)
+        self._receive_scheduled = False
         try:
             await self._run()
         finally:
+            if (early := getattr(self, 'early_packets', None)) is not None:
+                await early.close()
             # Also a session that ended before _teardown (prepare's 1013 refusal): the registry is process-wide.
             unregister_listen_session(self)
             current_listen_policy.reset(policy_token)
@@ -1185,6 +1259,10 @@ class ListenSessionRuntime:
             current_listen_edge.reset(edge_token)
             current_routing_cohort.reset(cohort_token)
             current_recovery_enabled.reset(token)
+            if not self._receive_scheduled:
+                archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
+                if archive is not None and getattr(archive, 'durable', False) is True:
+                    archive.finish_idle_writers()
 
     async def _run(self) -> None:
         if not await self._admit() or not await self._bootstrap():
@@ -1234,8 +1312,21 @@ class ListenSessionRuntime:
             )
             if not self.use_custom_stt:
                 self._no_audio_observation = ListenNoAudioObservation()
+            # Do not advertise phone-file routing until empty cleanup is fenced.
+            if self.local_preview_batch:
+                cid = self.state.current_conversation_id
+                if not cid or not await self.persistence.call(
+                    quiet_finalization.arm,
+                    self.request.uid,
+                    cid,
+                    self.conversation_creation_timeout,
+                    mobile_preview=True,
+                ):
+                    self.local_preview_batch = False
+                    restore_non_preview_path(self.receiver)
             await self._start_pusher()
             receive_task = self.task_supervisor.create_task(self.receiver.receive_data(), name='receive')
+            self._receive_scheduled = True
             background.extend(
                 [
                     self.task_supervisor.create_lifetime_task(self._heartbeat(), name='heartbeat'),
@@ -1457,6 +1548,12 @@ class ListenSessionRuntime:
             await self.conversations.drain_rotations()  # per-row errors are contained; leftovers keep their quiet check
         conversation_id = self.state.current_conversation_id
         if conversation_id and not owner_persistence_blocked:
+            archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
+            if archive is not None and getattr(archive, 'hold', False) is True:
+                # An error close cancels the receiver before its audio is stored.
+                closing = self.receiver.shutdown_deadline
+                bound = None if closing is None else closing + receiver_module.SHUTDOWN_CLEANUP_SECONDS
+                await archive.leave(within=None if bound is None else bound - replay_delivery.clock())
             try:
                 if self.is_multi_channel:
                     await self.persistence.call(redis_db.remove_in_progress_conversation_id, self.request.uid)
@@ -1478,6 +1575,7 @@ class ListenSessionRuntime:
                                 conversation_id,
                                 self.conversation_creation_timeout,
                                 requires_byok=bool(get_byok_keys()),
+                                **({'mobile_preview': True} if getattr(self, 'local_preview_batch', False) else {}),
                             )
                         except Exception as error:
                             logger.error('Quiet disconnect check persistence failed type=%s', type(error).__name__)

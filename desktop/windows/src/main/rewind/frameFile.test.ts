@@ -1,14 +1,20 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, mkdir, open, rm, symlink, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import {
   MAX_REWIND_FRAME_BYTES,
   isRewindFramePath,
   isRewindFrameSizeAllowed,
+  readAccountFrame,
   readRewindFrame,
   removeRewindFrame
 } from './frameFile'
+import { rewindAccountDir, rewindFramePath, rewindRoot } from './paths'
+import { setRewindAccount } from './rewindAccount'
+
+const h = vi.hoisted(() => ({ userData: '' }))
+vi.mock('electron', () => ({ app: { getPath: () => h.userData } }))
 
 describe('Rewind frame file boundary', () => {
   const root = join('safe', 'rewind')
@@ -33,7 +39,9 @@ describe('Rewind frame file boundary', () => {
     await Promise.all([mkdir(frameRoot), mkdir(outside)])
     await writeFile(join(outside, '1.jpg'), Buffer.from('jpeg'))
     await symlink(outside, linked, process.platform === 'win32' ? 'junction' : 'dir')
-    await expect(readRewindFrame(frameRoot, join(linked, '1.jpg'))).rejects.toThrow('invalid frame path')
+    await expect(readRewindFrame(frameRoot, join(linked, '1.jpg'))).rejects.toThrow(
+      'invalid frame path'
+    )
   })
 
   it('caps frame bytes before preview or ingest', async () => {
@@ -47,7 +55,9 @@ describe('Rewind frame file boundary', () => {
     const handle = await open(frame, 'w')
     await handle.truncate(MAX_REWIND_FRAME_BYTES + 1)
     await handle.close()
-    await expect(readRewindFrame(frameRoot, frame)).rejects.toThrow('frame exceeds preview size limit')
+    await expect(readRewindFrame(frameRoot, frame)).rejects.toThrow(
+      'frame exceeds preview size limit'
+    )
   })
 
   it('reads a bounded JPEG from the canonical frame root', async () => {
@@ -74,7 +84,36 @@ describe('Rewind frame file boundary', () => {
 
     await removeRewindFrame(frameRoot, valid)
     await expect(readRewindFrame(frameRoot, valid)).rejects.toThrow()
-    await expect(removeRewindFrame(frameRoot, join(linked, '1.jpg'))).rejects.toThrow('invalid frame path')
+    await expect(removeRewindFrame(frameRoot, join(linked, '1.jpg'))).rejects.toThrow(
+      'invalid frame path'
+    )
     expect(await readRewindFrame(outside, join(outside, '1.jpg'))).toEqual(Buffer.from('jpeg'))
+  })
+
+  it("reads this account's frames and the older shared ones, and no other", async () => {
+    h.userData = await mkdtemp(join(tmpdir(), 'omi-rewind-account-'))
+    tempPaths.push(h.userData)
+    const put = async (path: string): Promise<string> => {
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, 'jpeg')
+      return path
+    }
+    const root = rewindRoot()
+    const mine = await put(rewindFramePath('a', 1000))
+    const shared = await put(join(root, '2027-01-01', '1.jpg'))
+    const other = await put(rewindFramePath('b', 1000))
+    const erased = await put(join(root, '.trash-1', 'account-1', '2027-01-01', '1.jpg'))
+    // Windows gives a long name a short alias; a link stands in for it here.
+    await symlink(rewindAccountDir('b'), join(root, 'ACCOUN~1'), 'junction')
+    const alias = other.replace(rewindAccountDir('b'), join(root, 'ACCOUN~1'))
+
+    setRewindAccount('a')
+    expect(await readAccountFrame(mine)).toEqual(Buffer.from('jpeg'))
+    expect(await readAccountFrame(shared)).toEqual(Buffer.from('jpeg'))
+    for (const path of [other, erased, alias, join(root, '1.jpg')]) {
+      await expect(readAccountFrame(path)).rejects.toThrow()
+    }
+    setRewindAccount(null)
+    await expect(readAccountFrame(mine)).rejects.toThrow('invalid frame path')
   })
 })

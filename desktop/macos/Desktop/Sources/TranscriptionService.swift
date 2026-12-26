@@ -96,7 +96,7 @@ class TranscriptionService: @unchecked Sendable {
   // MARK: - Properties
 
   private let apiKey: String
-  private var webSocketTask: URLSessionWebSocketTask?
+  private(set) var webSocketTask: URLSessionWebSocketTask?
   /// Main-actor owned; see attachClientState().
   private var clientStateSubscription: AnyCancellable?
   private var urlSession: URLSession?
@@ -173,6 +173,8 @@ class TranscriptionService: @unchecked Sendable {
   var reconnectAttempts = 0
   let maxReconnectAttempts = 10
   private var reconnectTask: Task<Void, Never>?
+  /// Fetches the token and opens the socket for the current connection attempt.
+  private(set) var connectTask: Task<Void, Never>?
 
   // Watchdog: detect stale connections where WebSocket dies silently
   private var watchdogTask: Task<Void, Never>?
@@ -205,6 +207,8 @@ class TranscriptionService: @unchecked Sendable {
     let sendCompletionQueueForTesting = DispatchQueue(label: "TranscriptionService.sendCompletionForTesting")
     /// Test seam: when set, `connect()` calls this instead of fetching auth and opening a socket.
     var connectHookForTesting: (() -> Void)?
+    /// Test seam: replaces the auth token fetch that precedes opening a socket.
+    var authHeaderForTesting: (@Sendable () async throws -> String)?
     /// Test seam: replaces the exponential reconnect backoff delay.
     var reconnectDelayOverrideForTesting: TimeInterval?
   #endif
@@ -336,6 +340,8 @@ class TranscriptionService: @unchecked Sendable {
     // `isConnected`: a connected stop must still send on this socket.
     let unsent = discardBufferedAudio ? Data() : flushOrTakePendingAudio()
     shouldReconnect = false
+    connectTask?.cancel()
+    connectTask = nil
     reconnectTask?.cancel()
     reconnectTask = nil
     watchdogTask?.cancel()
@@ -683,6 +689,14 @@ class TranscriptionService: @unchecked Sendable {
 
   // MARK: - Private Methods (Connection)
 
+  private func authHeaderForConnect() async throws -> String {
+    #if DEBUG
+      if let authHeaderForTesting { return try await authHeaderForTesting() }
+    #endif
+    let authService = await MainActor.run { AuthService.shared }
+    return try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
+  }
+
   private func connect() {
     #if DEBUG
       if let hook = connectHookForTesting {
@@ -698,15 +712,25 @@ class TranscriptionService: @unchecked Sendable {
       return
     }
     // Always use Firebase auth for Python backend
-    Task { [weak self] in
+    connectTask = Task { [weak self] in
       guard let self = self else { return }
       do {
-        let authService = await MainActor.run { AuthService.shared }
-        let authHeader = try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
-        self.connectToBackend(authHeader: authHeader)
+        let authHeader = try await self.authHeaderForConnect()
+        await MainActor.run {
+          // `stop()` also runs on the main actor, possibly while the token was being fetched.
+          guard self.shouldReconnect else { return }
+          self.connectToBackend(authHeader: authHeader)
+        }
+      } catch AuthError.notSignedIn {
+        guard self.shouldReconnect else { return }
+        logError("TranscriptionService: Failed to get auth token", error: AuthError.notSignedIn)
+        self.onError?(TranscriptionError.connectionFailed(AuthError.notSignedIn))
       } catch {
+        guard self.shouldReconnect else { return }
+        // Offline, the token refresh fails before the socket is even tried. That is the
+        // same outage as an unreachable socket and gets the same reconnect budget.
         logError("TranscriptionService: Failed to get auth token", error: error)
-        self.onError?(TranscriptionError.connectionFailed(error))
+        self.cleanupAndReconnect()
       }
     }
   }

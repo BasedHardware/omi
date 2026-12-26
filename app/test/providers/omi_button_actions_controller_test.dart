@@ -13,13 +13,20 @@ import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/device_onboarding_provider.dart';
+import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/capture/capture_external_actions.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/models.dart' show buttonServiceUuid, buttonTriggerCharacteristicUuid;
+import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+
+import '../support/recording_analytics.dart';
 
 class _TestEnvFields implements EnvFields {
   @override
@@ -49,6 +56,7 @@ class _NoSocketCaptureProvider extends CaptureProvider {
     super.speakerHaptic,
     super.deviceConnectionLoader,
     super.inProgressConversationLoader,
+    super.processInProgressConversation,
   });
 
   @override
@@ -67,6 +75,30 @@ class _NoSocketCaptureProvider extends CaptureProvider {
     // buildHeaders → AuthService.isSignedIn → FirebaseAuth, none of which are
     // testable without platform plugins.
     return null;
+  }
+}
+
+class _SlowUnmute extends _NoSocketCaptureProvider {
+  _SlowUnmute({super.deviceConnectionLoader});
+
+  final block = Completer<void>();
+  bool muted = true;
+  int toggles = 0;
+
+  @override
+  bool get isPaused => muted;
+
+  @override
+  Future<void> resumeDeviceRecording({CaptureMuteSource source = CaptureMuteSource.other}) async {
+    toggles++;
+    muted = false;
+    await block.future;
+  }
+
+  @override
+  Future<void> pauseDeviceRecording({CaptureMuteSource source = CaptureMuteSource.other}) async {
+    toggles++;
+    muted = true;
   }
 }
 
@@ -91,6 +123,11 @@ class _ButtonLink implements DeviceConnection {
 
 class _RecordingCaptureExternalActions extends NoopCaptureExternalActions {
   int sendCount = 0;
+  int finishes = 0;
+
+  @override
+  void onLiveFinalized() => finishes++;
+
   void Function()? firstChunk;
 
   @override
@@ -100,6 +137,7 @@ class _RecordingCaptureExternalActions extends NoopCaptureExternalActions {
     required Future<void> Function() onNoSpeech,
     required BleAudioCodec codec,
     required bool playResponseAudio,
+    String? source,
   }) async {
     sendCount++;
     firstChunk = onFirstChunkRecived;
@@ -185,7 +223,8 @@ void main() {
     provider.dispose();
   });
 
-  test('disabled Omi actions still deliver tutorial button events', () {
+  test('disabled Omi actions still deliver tutorial button events in Ask Omi mode', () async {
+    await SharedPreferencesUtil().saveDoubleTapAction(3);
     final onboarding = DeviceOnboardingProvider()..startOnboarding();
     final provider = _NoSocketCaptureProvider(speakerHaptic: (_, __) async => true);
     provider.deviceOnboardingProvider = onboarding;
@@ -285,6 +324,81 @@ void main() {
     provider.dispose();
   });
 
+  Future<RecordingAnalytics> recordAnalytics() async {
+    AnalyticsManager.resetForTesting();
+    addTearDown(AnalyticsManager.resetForTesting);
+    final analytics = RecordingAnalytics();
+    AnalyticsManager.configure(analytics.adapter);
+    await AnalyticsManager.init();
+    return analytics;
+  }
+
+  test('a missing button listener reports only the configured question gesture', () async {
+    final analytics = await recordAnalytics();
+    final transport = NativeBleTransport('TEST-ID');
+    addTearDown(transport.dispose);
+    void tap(int state) => BleBridge.instance.onCharacteristicValueUpdated(
+          transport.deviceId,
+          buttonServiceUuid,
+          buttonTriggerCharacteristicUuid,
+          Uint8List.fromList([state, 0, 0, 0, 9]),
+        );
+
+    tap(2);
+    await SharedPreferencesUtil().saveDoubleTapAction(3);
+    tap(1);
+    tap(3);
+    await AnalyticsManager.flushPending(force: true);
+    expect(analytics.names, isNot(contains('Pendant Voice Question Dropped')));
+    tap(2);
+    await AnalyticsManager.flushPending(force: true);
+    analytics.expectSingle('Pendant Voice Question Dropped', {'reason': 'no_button_listener'});
+  });
+
+  test('Ask Omi only responds to double taps while idle and recording', () async {
+    await SharedPreferencesUtil().saveDoubleTapAction(3);
+    final analytics = await recordAnalytics();
+    final actions = _RecordingCaptureExternalActions();
+    final link = _ButtonLink();
+    addTearDown(link.events.close);
+    final provider = _NoSocketCaptureProvider(
+      deviceConnectionLoader: (_) async => link,
+      externalActions: actions,
+      audioCodecLoader: (_) async => BleAudioCodec.opus,
+      processInProgressConversation: () async => null,
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    await provider.streamButton('test-id');
+
+    for (final state in [1, 3]) {
+      link.events.add([state, 0, 0, 0]);
+      expect(provider.hasVoiceCommandSessionForTesting, isFalse);
+      expect(link.pulses, isEmpty);
+    }
+    link.events.add([2, 0, 0, 0, 9]);
+    expect(provider.hasVoiceCommandSessionForTesting, isTrue);
+    expect(link.pulses, [2]);
+    provider.addVoiceCommandBytesForTesting(<int>[1, 2, 3]);
+    for (final state in [1, 3, 5]) {
+      link.events.add([state, 0, 0, 0]);
+      expect(provider.hasVoiceCommandSessionForTesting, isTrue);
+      expect(link.pulses, [2]);
+      expect(actions.sendCount, 0);
+    }
+    link.events.add([2, 0, 0, 0]);
+    expect(link.pulses, [2, 1]);
+    await Future<void>.delayed(Duration.zero);
+    expect(provider.hasVoiceCommandSessionForTesting, isFalse);
+    expect(actions.sendCount, 1);
+    expect(actions.finishes, 0);
+    expect(provider.isPaused, isFalse);
+    expect(provider.isConversationMarkedForStarring, isFalse);
+    await AnalyticsManager.flushPending(force: true);
+    expect(analytics.names, isNot(contains('Pendant Voice Question Dropped')));
+    expect(analytics.names, isNot(contains('Omi Double Tap')));
+  });
+
   test('modern single-tap release does not immediately submit the voice question', () async {
     final actions = _RecordingCaptureExternalActions();
     final provider = _NoSocketCaptureProvider(
@@ -307,6 +421,48 @@ void main() {
     expect(provider.hasVoiceCommandSessionForTesting, isFalse);
     expect(actions.sendCount, 1);
     provider.dispose();
+  });
+
+  test('each double tap pulses immediately while a repeated Finish stays suppressed', () async {
+    final link = _ButtonLink();
+    addTearDown(link.events.close);
+    final actions = _RecordingCaptureExternalActions();
+    final provider = _NoSocketCaptureProvider(
+      deviceConnectionLoader: (_) async => link,
+      externalActions: actions,
+      processInProgressConversation: () async => null,
+    );
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    await provider.streamButton('test-id');
+
+    link.events.add([2, 0, 0, 0]);
+    expect(link.pulses, [1]);
+    await Future<void>.delayed(Duration.zero);
+    link.events.add([2, 0, 0, 0]);
+    expect(link.pulses, [1, 1]);
+    await Future<void>.delayed(Duration.zero);
+    expect(actions.finishes, 1);
+  });
+
+  test('busy mute does not acknowledge an ignored toggle', () async {
+    final link = _ButtonLink();
+    addTearDown(link.events.close);
+    final provider = _SlowUnmute(deviceConnectionLoader: (_) async => link);
+    addTearDown(provider.dispose);
+    provider.updateRecordingDevice(_device(DeviceType.omi));
+    SharedPreferencesUtil().doubleTapAction = 1;
+    await provider.streamButton('test-id');
+
+    link.events.add([2, 0, 0, 0]);
+    await Future<void>.delayed(Duration.zero);
+    expect(provider.muted, isFalse);
+    link.events.add([2, 0, 0, 0]);
+    provider.block.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(link.pulses, [1]);
+    expect(provider.toggles, 1);
+    expect(provider.muted, isFalse);
   });
 
   test('a temporary listener miss on resume does not silence the connected button', () async {
@@ -336,7 +492,7 @@ void main() {
       actions.firstChunk!();
     }
     expect(actions.sendCount, 3);
-    expect(link.pulses, List.filled(6, 1));
+    expect(link.pulses, [2, 1, 2, 1, 2, 1]);
     expect(lookups, 4, reason: 'presses use the notifying link without a fresh connection lookup');
     provider.updateRecordingDevice(null);
     link.events.add([1, 0, 0, 0]);
@@ -357,7 +513,7 @@ void main() {
     provider.updateRecordingDevice(_device(DeviceType.omi));
     provider.handleButtonEventForTesting('test-id', 1);
     provider.handleButtonEventForTesting('test-id', 1);
-    expect(pulses, [1, 1]);
+    expect(pulses, [2, 1]);
     expect(actions.sendCount, 0);
   });
 
@@ -379,10 +535,10 @@ void main() {
     provider.updateRecordingDevice(_device(DeviceType.omi));
 
     provider.handleButtonEventForTesting('test-id', 1);
-    expect(pulses, [1]);
+    expect(pulses, [2]);
     provider.addVoiceCommandBytesForTesting(<int>[1, 2, 3]);
     provider.handleButtonEventForTesting('test-id', 1);
-    expect(pulses, [1, 1]);
+    expect(pulses, [2, 1]);
     expect(actions.sendCount, 0);
 
     codec.complete(BleAudioCodec.opus);
@@ -390,7 +546,7 @@ void main() {
     expect(actions.sendCount, 1);
     stopWrite.complete(true);
     actions.firstChunk!();
-    expect(pulses, [1, 1]);
+    expect(pulses, [2, 1]);
   });
 
   test('legacy long-press release still submits the voice question', () async {
@@ -439,9 +595,9 @@ void main() {
     provider.endVoiceCommandSessionForTesting('test-id', autoSubmitted: true);
     await Future<void>.delayed(Duration.zero);
     expect(actions.sendCount, 1);
-    expect(pulses, [1]);
+    expect(pulses, [2]);
     actions.firstChunk!();
-    expect(pulses, [1, 2]);
+    expect(pulses, [2, 2]);
 
     now = now.add(const Duration(milliseconds: 500));
     provider.handleButtonEventForTesting('test-id', 1);
