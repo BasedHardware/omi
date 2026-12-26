@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -35,13 +36,23 @@ func (s *Store) RetrySecondErrors(ctx context.Context, conn *pgx.Conn) error {
 	if err != nil {
 		return err
 	}
+	var used float64
+	if len(pieces) > 0 {
+		if err := conn.QueryRow(ctx, usedSecondsSQL).Scan(&used); err != nil {
+			return err
+		}
+	}
 	for _, k := range pieces {
+		if used >= secondErrorLimit {
+			break
+		}
 		p := RecoveryPiece{UID: k.UID, Key: k.Key, extra: true}
 		outcome, err := s.Recover(ctx, conn, &p, true)
 		if err != nil {
 			return err
 		}
 		if outcome == RecoverySent {
+			used += p.Seconds
 			continue
 		}
 		_, err = conn.Exec(ctx, `UPDATE session_chunks SET
@@ -55,13 +66,15 @@ func (s *Store) RetrySecondErrors(ctx context.Context, conn *pgx.Conn) error {
 	return nil
 }
 
+const usedSecondsSQL = `SELECT COALESCE(sum(seconds),0) FROM session_second_error_budget
+ WHERE opened_at>statement_timestamp()-interval '24 hours'`
+
 // The anonymous debit survives erasure of the chunk. Serialize before the
 // sum so even concurrent callers read the last committed debit. The debit,
 // final mark and retake all roll back if reopening loses the row.
 const budgetSQL = `INSERT INTO session_second_error_budget (opened_at,seconds)
  SELECT statement_timestamp(),$1::float8
- WHERE (SELECT COALESCE(sum(seconds),0) FROM session_second_error_budget
- WHERE opened_at>statement_timestamp()-interval '24 hours')+$1::float8 <= $2`
+ WHERE (` + usedSecondsSQL + `)+$1::float8 <= $2`
 
 var errNoReopen = errors.New("piece unavailable or over budget")
 
@@ -79,6 +92,8 @@ func reserveFinal(ctx context.Context, tx pgx.Tx, seconds float64) error {
 	return err
 }
 
+var errFinalRefused = errors.New("final send no longer allowed")
+
 const checkFinalSQL = `SELECT s.conversation_id,c.capture_start_s,c.capture_end_s
  FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
  WHERE c.uid=$1 AND c.chunk_key=$2 AND c.state='reserved' AND c.lease_until>statement_timestamp()
@@ -88,24 +103,28 @@ const checkFinalSQL = `SELECT s.conversation_id,c.capture_start_s,c.capture_end_
 // POST. An unavailable authority cannot authorize this last send.
 func (s *Store) checkFinal(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) error {
 	if !s.SecondError {
-		return session.ErrPrivacyPending
+		return errFinalRefused
 	}
 	p := RecoveryPiece{UID: a.Tenant(), Key: string(key), extra: true}
 	err := s.pool.QueryRow(ctx, checkFinalSQL, p.UID, key).Scan(&p.conversation, &p.start, &p.end)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errFinalRefused
+	}
 	if err != nil {
-		return errors.Join(session.ErrPrivacyPending, err)
+		return err
 	}
-	if seen, err := s.ownerSees(ctx, a, &p); err != nil || seen != RecoverySendable {
-		return errors.Join(session.ErrPrivacyPending, err)
+	seen, err := s.ownerSees(ctx, a, &p)
+	if errors.Is(err, docstore.ErrOwnerDeleting) || err == nil && seen != RecoverySendable {
+		return errFinalRefused
 	}
-	return nil
+	return err
 }
 
 // RegisterFinalTry counts grants and terminal transitions, never claim polls.
 func (s *Store) RegisterFinalTry(reg *prometheus.Registry) {
 	reached := prometheus.NewCounter(prometheus.CounterOpts{Name: "omi_go_batch_extra_try_total", Help: "Pieces granted a final send after two vendor errors."})
-	outcomes := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_extra_try_outcomes_total", Help: "Outcomes of final vendor sends after two errors."}, []string{"outcome"})
-	for _, v := range []string{"words", "no_words", "failed_again"} {
+	outcomes := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_go_batch_extra_try_outcomes_total", Help: "Outcomes of final vendor tries after two errors."}, []string{"outcome"})
+	for _, v := range []string{"words", "no_words", "failed_again", "before_grant"} {
 		outcomes.WithLabelValues(v)
 	}
 	reg.MustRegister(reached, outcomes)

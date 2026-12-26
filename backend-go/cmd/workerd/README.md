@@ -63,6 +63,33 @@ Run `workerd migrate` with the migrator's Postgres URL before starting the worke
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
 the worker Deployment.
 
+## Final try after two vendor errors
+
+The leader checks up to 32 due uploads each minute, or 46,080 pieces per day.
+A full rolling 24-hour budget stops the pass before any more Firestore reads.
+Each piece can read five documents for visibility and policy (owner deletion
+marker, owner, legal hold, conversation and claiming card), at most 230,400
+per day. The deletion check also reads a card and tombstone for up to three
+bindings over at most 16 hops. That gives a worst case of 4,654,080 document
+reads per day **plus** one per distinct uncached overlapping claim marker
+per check. Claim fan-out has no fixed limit in this reader. These are logical
+reads for this pass only, excluding transport retries and vendor dispatch.
+
+A final try refused before the grant counts as `before_grant` in
+`omi_go_batch_extra_try_outcomes_total`. The piece stays failed and its
+audio still counts against the rolling budget.
+
+For rollback, set `GO_BATCH_CHUNK_RECOVERY=off` on all workers first. Keep
+the current workers running until this read-only query returns zero, then
+roll back. Older workers can reopen finished notes when flushing late words.
+
+```sql
+SELECT count(*) AS remaining
+FROM session_chunks c JOIN sessions s USING (uid, session_id)
+WHERE c.metadata->>'vendor_resend' = 'second_error'
+  AND (c.state IN ('pending', 'reserved') OR c.result_revision > s.flushed);
+```
+
 ## Session BYOK funding
 
 With intake enabled, the production chart references apid's existing Redis host, port
@@ -525,8 +552,9 @@ chunk with no attempt or resend left; its row keeps the cause as `failure_reason
 around each vendor send. `send_blocked` is speech of a deleted card that is not cut from
 its recording yet, `span_overlap` a chunk that a cut covers in part, `span_unknown` a cut
 that cannot be compared with the chunk because its bounds or the capture clock are not
-usable, and `invalid_binding` a broken merge chain. These chunks wait and are asked about
-again. `unavailable` is a check that could not be read.
+usable, and `invalid_binding` a broken merge chain. Ordinary sends wait for another check.
+For a final try, `send_blocked` also includes a definitive policy or binding refusal.
+The worker drops any reply immediately. `unavailable` is a check that could not be read.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and

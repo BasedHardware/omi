@@ -10,6 +10,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/speech"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -229,11 +230,17 @@ func TestSecondErrorLiveFences(t *testing.T) {
 func TestSecondErrorRollingBudget(t *testing.T) {
 	f := twoErrors(t)
 	f.exec("INSERT INTO session_second_error_budget SELECT now()-interval '23 hours',7200 FROM generate_series(1,5)")
+	read := f.gpu.store.ReadDeletion
+	f.gpu.store.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) {
+		t.Fatal("read deletion markers with a full budget")
+		return false, nil
+	}
 	for range 2 {
 		f.dueNow()
 		f.retryDue()
 		f.want(session.Failed, session.Soniox)
 	}
+	f.gpu.store.ReadDeletion = read
 	f.exec("UPDATE session_second_error_budget SET opened_at=now()-interval '25 hours'")
 	f.dueNow()
 	f.retryDue()
@@ -277,5 +284,108 @@ func TestSecondErrorWordsLeaveFinishedNotesAlone(t *testing.T) {
 	}
 	if q.conversation(q.sid)["structured"].(map[string]any)["title"] != "Original" {
 		t.Fatal("rewrote notes")
+	}
+}
+
+func TestSecondErrorIndependentFinalRead(t *testing.T) {
+	f := twoErrors(t)
+	f.retryDue()
+	// Simulate a successful deletion read returning just as its deadline expires.
+	f.gpu.store.ReadDeletion = func(ctx context.Context, _ docstore.Live, _ []docstore.DeletionBinding) (bool, error) {
+		<-ctx.Done()
+		return false, nil
+	}
+	v := &countingVendor{words: heardWords()}
+	if !f.vendor(session.Modulate, v) || v.sends != 1 {
+		t.Fatal("deletion deadline consumed final read")
+	}
+	f.want(session.Complete, session.Modulate)
+}
+
+func TestSecondErrorLostBeforeGrant(t *testing.T) {
+	f := twoErrors(t)
+	reg := prometheus.NewRegistry()
+	f.gpu.store.RegisterFinalTry(reg)
+	f.retryDue()
+	f.gpu.store.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) {
+		return false, context.DeadlineExceeded
+	}
+	v := &countingVendor{}
+	if !f.vendor(session.Modulate, v) || v.sends != 0 {
+		t.Fatal("expected a refusal before grant")
+	}
+	f.want(session.Failed, session.Modulate)
+	var seconds float64
+	if err := f.pool.QueryRow(t.Context(), "SELECT sum(seconds) FROM session_second_error_budget").Scan(&seconds); err != nil || seconds != 10 {
+		t.Fatalf("debit %v %v", seconds, err)
+	}
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range families {
+		if family.GetName() == "omi_go_batch_extra_try_total" && family.Metric[0].GetCounter().GetValue() != 0 {
+			t.Fatal("counted a grant")
+		}
+		if family.GetName() == "omi_go_batch_extra_try_outcomes_total" {
+			for _, m := range family.Metric {
+				if m.Label[0].GetValue() == "before_grant" && m.GetCounter().GetValue() == 1 {
+					return
+				}
+			}
+		}
+	}
+	t.Fatal("missing before_grant outcome")
+}
+
+func TestSecondErrorRefusedAfterReply(t *testing.T) {
+	for _, reason := range []string{"seal", "storage", "hold", "deleted"} {
+		t.Run(reason, func(t *testing.T) {
+			f := twoErrors(t)
+			f.retryDue()
+			ctx := t.Context()
+			leases, err := f.gpu.claimVendor(ctx, session.Modulate)
+			if err != nil || len(leases) != 1 {
+				t.Fatalf("claim %v %v", leases, err)
+			}
+			held := leases[0]
+			f.tenant(func(a queue.Admitting) error {
+				if ok, err := f.gpu.authorizeVendor(ctx, ctx, ctx, a, held); err != nil || !ok {
+					t.Fatalf("grant %v %v", ok, err)
+				}
+				switch reason {
+				case "seal":
+					f.exec("INSERT INTO session_engine_seals(uid,sealed_through) VALUES ('owner',1)")
+				case "deleted":
+					f.card("shown", map[string]any{"deleted": true})
+				case "storage":
+					_, err = f.db.Raw.Doc("users/owner").Set(ctx, map[string]any{"private_cloud_sync_enabled": false})
+				case "hold":
+					_, err = f.db.Raw.Doc("legal_holds/owner").Set(ctx, map[string]any{"schema_version": "legal_hold.v1", "issuer": "admin", "active": true})
+				}
+				if err != nil {
+					return err
+				}
+				reads := 0
+				f.gpu.store.ReadDeletion = func(context.Context, docstore.Live, []docstore.DeletionBinding) (bool, error) {
+					reads++
+					if reads > 1 {
+						t.Fatal("retried a lasting refusal")
+					}
+					return false, nil
+				}
+				released := false
+				ok, err := f.gpu.replyAllowed(ctx, a, held, speech.Transcript{Utterances: heardWords(), Release: func() { released = true }})
+				if ok || !released || reads != 1 {
+					t.Fatalf("allowed %v released %v reads %d error %v", ok, released, reads, err)
+				}
+				return err
+			})
+			f.want(session.Failed, session.Modulate)
+			var dropped bool
+			if err := f.pool.QueryRow(ctx, "SELECT paid AND result IS NULL FROM session_chunks").Scan(&dropped); err != nil || !dropped {
+				t.Fatalf("reply not dropped: %v", err)
+			}
+		})
 	}
 }

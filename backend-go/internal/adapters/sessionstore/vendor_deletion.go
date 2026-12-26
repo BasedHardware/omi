@@ -28,11 +28,11 @@ const uploadBindingSQL = `WITH c AS MATERIALIZED (SELECT uid,session_id,capture_
 // the lease was granted. No SQL connection is held during the document read.
 // A handle asks only whether its whole upload is deleted, so a cut inside one
 // chunk is a no. That chunk still cannot be sent: its own check refuses it.
-func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
+func (s *Store) CheckVendorDeletion(caller context.Context, a queue.Admitting, key session.IdempotencyKey, handle string) error {
 	if err := a.Err(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+	ctx, cancel := context.WithTimeout(caller, 350*time.Millisecond)
 	defer cancel()
 	query, arg := chunkBindingSQL, string(key)
 	if handle != "" {
@@ -87,7 +87,9 @@ func (s *Store) CheckVendorDeletion(ctx context.Context, a queue.Admitting, key 
 		return session.ErrDeleted
 	}
 	if extra && handle == "" {
-		return s.checkFinal(ctx, a, key)
+		finalCtx, stop := context.WithTimeout(caller, 2*time.Second)
+		defer stop()
+		return s.checkFinal(finalCtx, a, key)
 	}
 	return nil
 }
@@ -147,7 +149,9 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 	if stage == AfterReply {
 		s.observeResent(settledAudio{l.Chunk.Route, l.Chunk.CaptureEnd - l.Chunk.CaptureStart, false}, true)
 	}
-	if extra && stage != BeforeGrant {
+	if extra && stage == BeforeGrant {
+		s.finalOutcome("before_grant", 1)
+	} else if extra {
 		s.finalOutcome("failed_again", 1)
 	}
 	if (deleted || extra) && charged != "" {
@@ -187,7 +191,7 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 		outcome = "span_overlap"
 	case errors.Is(err, docstore.ErrSpanUnknown):
 		outcome = "span_unknown"
-	case errors.Is(err, docstore.ErrSendBlocked):
+	case errors.Is(err, docstore.ErrSendBlocked), errors.Is(err, errFinalRefused):
 		outcome = "send_blocked"
 	case errors.Is(err, docstore.ErrPath):
 		outcome = "invalid_binding"
@@ -211,5 +215,5 @@ func (s *Store) CheckVendorSend(ctx context.Context, a queue.Admitting, key sess
 // soon. Its reply holds audio that may be deleted, so nobody should wait on it.
 func UnsettledDeletion(err error) bool {
 	return errors.Is(err, docstore.ErrSpanOverlap) || errors.Is(err, docstore.ErrSpanUnknown) || errors.Is(err, docstore.ErrPath) ||
-		errors.Is(err, docstore.ErrSendBlocked)
+		errors.Is(err, docstore.ErrSendBlocked) || errors.Is(err, errFinalRefused)
 }
