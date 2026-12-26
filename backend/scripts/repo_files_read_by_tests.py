@@ -11,8 +11,9 @@ import ast
 
 def named_paths(source: str) -> tuple[set[str], set[str]]:
     """(files, directories) a module joins from literals. A directory is one that is joined with a variable."""
-    tree = ast.parse(source)
     names: dict[str, str] = {}
+    files: set[str] = set()
+    folders: set[str] = set()
 
     def joined(node: ast.expr) -> str | None:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -25,15 +26,37 @@ def named_paths(source: str) -> tuple[set[str], set[str]]:
                 return right if left is None else f'{left}/{right}'
         return None
 
-    joins = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.BinOp):
-            path = joined(node.value)
+    class Reader(ast.NodeVisitor):
+        def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+            nonlocal names
+            outer = names
+            names = outer.copy()
+            self.generic_visit(node)
+            names = outer
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_arg(self, node: ast.arg) -> None:
+            names.pop(node.arg, None)
+
+        def visit_Assign(self, node: ast.Assign) -> None:
+            # Resolve the right side before replacing a binding, including root = root / 'lib'.
+            self.visit(node.value)
+            path = joined(node.value) if isinstance(node.value, (ast.BinOp, ast.Name)) else None
             for target in node.targets:
-                if path and isinstance(target, ast.Name):
-                    names[target.id] = path
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            joins.append(node)
-    files = {path for node in joins if (path := joined(node))}
-    folders = {path for node in joins if joined(node.right) is None and (path := joined(node.left)) and '/' in path}
+                if isinstance(target, ast.Name):
+                    if path:
+                        names[target.id] = path
+                    else:
+                        names.pop(target.id, None)
+
+        def visit_BinOp(self, node: ast.BinOp) -> None:
+            if isinstance(node.op, ast.Div):
+                if path := joined(node):
+                    files.add(path)
+                elif joined(node.right) is None and (parent := joined(node.left)) and '/' in parent:
+                    folders.add(parent)
+            self.generic_visit(node)
+
+    Reader().visit(ast.parse(source))
     return files, folders

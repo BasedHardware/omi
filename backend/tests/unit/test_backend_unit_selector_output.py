@@ -149,6 +149,49 @@ def test_a_path_counts_as_read_only_when_a_test_joins_it():
     assert folders == {'docs/api'}
 
 
+def test_path_bindings_are_local_and_joins_use_the_binding_at_the_read():
+    files, _ = named_paths(
+        "repo = BACKEND_DIR.parent\n"
+        "scripts = repo / 'scripts'\n"
+        "def temporary(tmp_path):\n"
+        "    repo = tmp_path / 'repo'\n"
+        "    scripts = repo / 'tools'\n"
+        "    (scripts / 'sample.sh').read_text()\n"
+        "async def real():\n"
+        "    (repo / 'desktop/macos/scripts/swift-test-suites.sh').read_text()\n"
+        "    (scripts / 'pre_push_ci_prediction.py').read_text()\n"
+        "    folder = repo / 'tools'\n"
+        "    (folder / 'first.sh').read_text()\n"
+        "    folder = BACKEND_DIR.parent\n"
+        "    (folder / 'contracts/example.json').read_text()\n"
+    )
+    assert {
+        'repo/tools/sample.sh',
+        'desktop/macos/scripts/swift-test-suites.sh',
+        'scripts/pre_push_ci_prediction.py',
+        'tools/first.sh',
+        'contracts/example.json',
+    } <= files
+    assert 'tools/contracts/example.json' not in files
+
+
+@pytest.mark.parametrize('max_hops', [2, None], ids=['pr', 'merge-group'])
+def test_workflow_contract_sees_repository_paths_across_functions(selector, max_hops):
+    tests = selector['all_tests']
+    select = selector['tests_for_changed_paths']
+    for path in ('desktop/macos/scripts/swift-test-suites.sh', 'scripts/pre_push_ci_prediction.py'):
+        selected, _ = select([path], tests, max_hops=max_hops)
+        assert SELECTED_TEST in selected, path
+
+
+@pytest.mark.parametrize('max_hops', [2, None], ids=['pr', 'merge-group'])
+def test_selector_helper_changes_run_every_test(selector, max_hops):
+    tests = selector['all_tests']
+    changed = ['backend/scripts/repo_files_read_by_tests.py']
+    selected, _ = selector['tests_for_changed_paths'](changed, tests, max_hops=max_hops)
+    assert set(selected) == set(tests)
+
+
 @pytest.mark.parametrize(
     'source',
     [

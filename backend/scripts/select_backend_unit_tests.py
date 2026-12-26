@@ -74,6 +74,7 @@ FULL_RUN_PATHS = (
     'backend/tests/conftest.py',
     'backend/tests/unit/conftest.py',
     'backend/scripts/select_backend_unit_tests.py',
+    'backend/scripts/repo_files_read_by_tests.py',
     'backend/scripts/backend_import_graph.py',
 )
 
