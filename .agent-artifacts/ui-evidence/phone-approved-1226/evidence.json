@@ -182,6 +182,27 @@
       "description": "After: a goal that still cannot load says so in one small note (widget render, invented data)",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "027-mobile-ios-paused-home-today.png",
+      "platform": "mobile-ios",
+      "description": "Home with a paused Omi: today, and the control half of the test (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "028-mobile-ios-paused-home-resume.png",
+      "platform": "mobile-ios",
+      "description": "Home with a paused Omi in the test half: Resume (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "029-mobile-ios-paused-home-resume-dark.png",
+      "platform": "mobile-ios",
+      "description": "The same, dark (widget render, invented data)",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
