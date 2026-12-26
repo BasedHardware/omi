@@ -601,13 +601,26 @@ a Go term.
 | `omi_batch_pipeline_vendor_attempt_audio_seconds_total` | `provider` (modulate, soniox), `outcome` (ok, empty_validated, abandoned) | Capture seconds of paid vendor attempts when they end. `abandoned` is a paid attempt that failed or whose authorization expired, also when the chunk then goes to the other vendor. A refused send that was never paid and a resumed Soniox job add nothing. |
 | `omi_batch_pipeline_completed_audio_seconds_total` | `outcome` (success, silence, no_recoverable_speech) | Seconds of chunks the GPU completed. Python's counter covers its GPU worker's own queue and never the units that worker leases from workerd. Vendor completions and silence found at admission add nothing. |
 | `omi_batch_pipeline_correctness_audio_seconds_total` | `event` (admitted, failed) | Seconds of newly inserted chunks, and of chunks that failed on a settle, a terminal GPU failure or an expired paid reservation. Not counted: privacy fences, allowance expiry and engine seals. |
-| `omi_go_batch_held_audio_seconds`, `omi_go_batch_held_audio_truncated` | none | Leader only. Seconds parked for allowance or funding; a lower bound while truncated is 1 (500,000 rows read). |
+| `omi_go_batch_held_audio_seconds`, `omi_go_batch_held_audio_truncated` | none | Leader only. Seconds parked for allowance or funding; a lower bound while truncated is 1 (500,000 rows read). Read every 10 minutes, also after a failure, and withdrawn after 30 minutes without a good read. |
 | `omi_go_batch_oldest_age_seconds` | `stage` (unpublished_session, ready_chunk, held_chunk) | Leader only. Age of the oldest session the publisher owes, oldest claimable pending chunk, and oldest held chunk. 0 when none waits. |
-| `omi_go_batch_age_observed_at_seconds`, `omi_go_batch_age_samples_total{outcome}` | | Leader only. Time of the last good age sample, and attempts. The age series disappear after three minutes without a sample. |
+| `omi_go_batch_age_observed_at_seconds`, `omi_go_batch_age_samples_total{outcome}` | | Leader only. Time of the last good age sample, and attempts. The ready and held ages disappear after three minutes without a sample; the unpublished age comes from the 10-minute backlog sample and disappears after 30. |
 | `omi_go_batch_sampler_leader` | none | 1 on the one replica holding the Postgres advisory lock (keys 1651733353, 1) that runs the custody and age passes. |
 | `omi_go_batch_custody_passes_total` | `outcome` (ok, error) | Custody passes. Leader only. |
-| `omi_go_batch_custody_last_success_timestamp_seconds`, `omi_go_batch_custody_pass_duration_seconds` | none | Last good pass. The two owner gauges above are withdrawn 15 minutes after it. |
+| `omi_go_batch_custody_last_success_timestamp_seconds`, `omi_go_batch_custody_pass_duration_seconds` | none | Last good pass. The two owner gauges above are withdrawn 75 minutes after it. |
 
-`CustodyCounts` walks outstanding chunks and unlinked sessions in pages of 5,000 rows by index,
-merging owner sets, and fails with an error beyond 1,200 pages (six million rows) instead of
-undercounting. The age queries are index range reads that stop at their first match.
+`CustodyCounts` runs every 30 minutes, also after a failed pass. It walks outstanding chunks in pages
+of 5,000 rows by index, then the owners of sessions without a conversation in pages of 500, stopping
+at an owner's first session that counts. It fails with an error beyond 1,200 pages instead of
+undercounting. The age queries are index range reads that stop at their first match. The route
+counts come from the partial index of each state, one read per route.
+
+Fleet samples and what reads them. Before adding a sample, run EXPLAIN on a table of millions of
+chunks: these run on the primary, beside admission.
+
+| Sample | Every | Served for | Read by |
+| --- | --- | --- | --- |
+| `omi_go_batch_route_{pending,reserved,oldest_runnable_age_seconds,active_leases}` | 1 min | 3 min | alerts `omi-go-batch-route-oldest-runnable-stuck` and `omi-go-batch-route-age-missing` (age); their ticket text (pending, leases) |
+| `omi_go_batch_oldest_age_seconds{stage=~"ready_chunk\|held_chunk"}` | 30 s | 3 min | no alert or dashboard in this repository |
+| `omi_go_batch_unpublished_sessions_over_1h` | 1 min | until the process ends | no alert or dashboard in this repository |
+| `omi_go_batch_oldest_age_seconds{stage="unpublished_session"}`, `omi_go_batch_held_audio_{seconds,truncated}` | 10 min | 30 min | no alert or dashboard in this repository |
+| the two custody owner gauges | 30 min | 75 min | no alert or dashboard in this repository |

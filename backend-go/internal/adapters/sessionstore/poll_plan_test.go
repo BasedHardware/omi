@@ -79,7 +79,7 @@ func TestSessionPollPlans(t *testing.T) {
 	}
 	pgtest.CheckPlan(t, s.pool, "vendor", claimSQL(false, 1, 0), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
 	pgtest.CheckPlan(t, s.pool, "agedVendor", claimSQL(false, 1, agedClassCount), session.Soniox, 1, 10.0, time.Minute.Microseconds(), 1, 3)
-	pgtest.CheckPlan(t, s.pool, "routeDepth", routeDepthSQL, 5, DefaultMaxAttempts)
+	pgtest.CheckPlan(t, s.pool, "routeDepth", routeDepthSQL, 5, DefaultMaxAttempts, computeRoutes)
 	pgtest.CheckPlan(t, s.pool, "receipt", replayReceiptSQL, session.Soniox)
 	pgtest.CheckPlan(t, s.pool, "recovery", replayReceiptSQL, "")
 	// Session 63 has an authorized Soniox reservation for owner 64.
@@ -91,11 +91,14 @@ func TestSessionPollPlans(t *testing.T) {
 
 	// Production shape: the oldest pending chunks are parked. The age probe must not walk them.
 	_, err = s.pool.Exec(ctx, `UPDATE session_chunks SET allowance_deadline=now()+interval '6 days'
- WHERE state='pending' AND received_at<to_timestamp(3000); ANALYZE session_chunks`)
+ WHERE state='pending' AND received_at<to_timestamp(3000)`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.pool.Query(ctx, "EXPLAIN "+routeDepthSQL, 5, DefaultMaxAttempts)
+	if _, err = s.pool.Exec(ctx, "VACUUM ANALYZE session_chunks"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.pool.Query(ctx, "EXPLAIN "+routeDepthSQL, 5, DefaultMaxAttempts, computeRoutes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +106,37 @@ func TestSessionPollPlans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := strings.Join(plan, "\n"); !strings.Contains(text, "session_claim_lane") || strings.Contains(text, "session_unprocessed_age") {
+	text := strings.Join(plan, "\n")
+	if !strings.Contains(text, "session_claim_lane") || strings.Contains(text, "session_unprocessed_age") {
 		t.Fatalf("the age probe must read the claim lane:\n%s", text)
+	}
+	for _, index := range []string{"session_chunks_pull", "session_compute_reclaim"} {
+		if !strings.Contains(text, "Index Only Scan using "+index) {
+			t.Errorf("the counts must come from %s alone:\n%s", index, text)
+		}
+	}
+	// The counts read by state add up to one read of every outstanding chunk.
+	want := map[session.Route]RouteDepth{}
+	rows, err = s.pool.Query(ctx, `SELECT route,count(*) FILTER (WHERE state='pending'),count(*) FILTER (WHERE state='reserved'),
+		count(*) FILTER (WHERE lease_until>statement_timestamp()),0::float8 FROM session_chunks
+		WHERE state IN ('pending','reserved') AND route IS NOT NULL GROUP BY route`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := pgx.CollectRows(rows, pgx.RowToStructByPos[RouteDepth])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range full {
+		want[d.Route] = d
+	}
+	got, err := s.RouteDepths(ctx, 5)
+	if err != nil || len(got) != 2 || len(want) != 2 {
+		t.Fatalf("depths = %+v, %v; want both routes of %+v", got, err, want)
+	}
+	for _, d := range got {
+		if d.OldestSeconds = 0; d != want[d.Route] || d.Reserved == 0 || d.LiveLeases == 0 {
+			t.Errorf("depth = %+v, want %+v", d, want[d.Route])
+		}
 	}
 }

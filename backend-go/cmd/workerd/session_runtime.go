@@ -106,7 +106,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	store.Plans = &sessionstore.PlanReader{Docs: docs, Clock: clock.System{}}
 	store.Copies = objects
 	ops, intakes, invalid, steps, paidReleases := registerSessionMetrics(registry, store)
-	sampler, custody, ages, custodyFailures, err := registerSamplers(registry, store, cfg)
+	sampler, custody, ages, custodyFailures, err := registerSamplers(registry, store, privacy, cfg)
 	if err != nil {
 		closeRuntime()
 		return nil, err
@@ -174,10 +174,10 @@ func newAmbientText(registry *prometheus.Registry) prometheus.Histogram {
 }
 
 // registerSamplers exports the leader-gated fleet samples and the audio counters.
-func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, cfg config) (*leader, *custodyCollector, *ageCollector, *prometheus.CounterVec, error) {
+func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, privacy sessionprivacy.Store, cfg config) (*leader, *custodyCollector, *ageCollector, *prometheus.CounterVec, error) {
 	sampler := &leader{dsn: cfg.databaseURL}
 	custody := newCustodyCollector(store, clock.System{}, sampler)
-	ages := newAgeCollector(store, sampler, cfg.policy.MaxAttempts)
+	ages := newAgeCollector(store, privacy, sampler, cfg.policy.MaxAttempts)
 	failures := newCustodyFailures()
 	registry.MustRegister(custody, ages, sampler.collector(), failures)
 	if err := store.RegisterAudioEvents(registry); err != nil {
