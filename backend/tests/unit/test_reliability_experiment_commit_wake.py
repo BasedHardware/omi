@@ -22,6 +22,8 @@ from routers import batch_pipeline as routes
 from utils.batch_pipeline import commit_wake
 from utils.batch_pipeline.compute_client import ComputeClient
 
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
+
 EXPERIMENT = 'commit_wake'
 SERVING = 'https://serving.test'
 BACKEND = Path(__file__).resolve().parents[2]
@@ -942,9 +944,7 @@ def test_the_decorated_sweep_keeps_its_origin_only_while_it_runs():
 def test_the_new_series_pass_every_cloud_run_metrics_profile(profile):
     import re
 
-    import yaml
-
-    config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
+    config = load_cloud_run_gmp(BACKEND / 'deploy' / profile)
     keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
     names = ['omi_batch_pipeline_commit_wake_total']
     for histogram in ('commit_wake_start', 'commit_to_text', 'ready_to_text'):

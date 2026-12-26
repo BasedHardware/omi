@@ -75,6 +75,7 @@ type Window struct {
 	PCM           []byte
 	// TimelineV2 selects clock_source server_projected; otherwise arrival_estimate.
 	TimelineV2 bool
+	Framed     bool
 }
 
 // Validate refuses a window Python would refuse, and a name segment that could address a
@@ -120,25 +121,42 @@ func (w Window) PCMSHA256() string {
 	return hex.EncodeToString(digest[:])
 }
 
-// Capture is the capture metadata commit_capture records for an unframed PCM16 window:
+// Capture is the capture metadata commit_capture records for a PCM16 window:
 // CapturePack.encoded() with PCM preserved, then commit_pcm_window's fields, then the
-// custody schema. pushd never transcodes to FLAC, which Python also skips whenever its
-// optional encoder is unavailable, busy or disabled.
-func (w Window) Capture() []JSONMember {
-	samples := len(w.PCM) / 2
+// custody schema. The PCM digest always covers the original samples.
+func (w Window) Capture() []JSONMember { return w.EncodedCapture(false) }
+
+// EncodedCapture records the stored codec while retaining the digest of the original PCM.
+func (w Window) EncodedCapture(flac bool) []JSONMember {
+	codec, format := "pcm16", "pcm16le"
+	if flac {
+		codec, format = "flac", "flac"
+	}
+	end := w.Start + float64(len(w.PCM)/2)/float64(w.SampleRate)
+	count, gaps := int64(1), int64(0)
+	if w.Framed && len(w.Frames) > 0 {
+		count = int64(len(w.Frames))
+		last := w.Frames[len(w.Frames)-1]
+		end = last.Start + float64(last.Samples)/float64(w.SampleRate)
+		for _, f := range w.Frames {
+			if f.GapBefore {
+				gaps++
+			}
+		}
+	}
 	clockSource := "arrival_estimate"
 	if w.TimelineV2 {
 		clockSource = "server_projected"
 	}
-	return []JSONMember{
-		{"codec", JStr("pcm16")},
+	capture := []JSONMember{
+		{"codec", JStr(codec)},
 		{"sample_rate", JInt(int64(w.SampleRate))},
 		{"channels", JInt(1)},
-		{"format", JStr("pcm16le")},
+		{"format", JStr(format)},
 		{"capture_start", JFloat(w.Start)},
-		{"capture_end", JFloat(w.Start + float64(samples)/float64(w.SampleRate))},
-		{"sequence_count", JInt(1)},
-		{"gap_count", JInt(0)},
+		{"capture_end", JFloat(end)},
+		{"sequence_count", JInt(count)},
+		{"gap_count", JInt(gaps)},
 		{"conversation_id", JOptStr(w.ConversationID)},
 		{"pcm_sha256", JStr(w.PCMSHA256())},
 		{"capture_session_id", JStr(w.SourceRoot)},
@@ -148,6 +166,10 @@ func (w Window) Capture() []JSONMember {
 		{"consent_state", JStr("private_cloud_sync_enabled")},
 		{"custody_schema", JStr(CustodySchema)},
 	}
+	if w.Framed {
+		capture = append(capture, JSONMember{"frame_schema", JStr("audio_frames_v1")})
+	}
+	return capture
 }
 
 // ManifestSupplied is the metadata commit_capture passes when archiving a manifest.

@@ -11,12 +11,13 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
 from google.api_core.exceptions import Aborted
 
 from database import conversations_v3 as store, conversations_v3_commit_cost as commit_cost
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from utils.conversations.v3 import Conflict
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 
 def exhausted():
@@ -144,7 +145,7 @@ def test_only_the_live_builder_goes_through_the_meter():
 
 
 def test_the_counters_leave_backend_sync_where_the_builder_runs():
-    config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+    config = load_cloud_run_gmp(Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml')
     keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
     for name in (
         'omi_conversations_v3_builder_commit_total',

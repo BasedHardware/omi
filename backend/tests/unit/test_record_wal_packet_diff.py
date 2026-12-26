@@ -16,7 +16,6 @@ from types import SimpleNamespace
 
 import prometheus_client
 import pytest
-import yaml
 
 from config import record_wal_packet_diff as packet_diff_config
 from config.batch_pipeline import Priority
@@ -39,6 +38,8 @@ from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet
 from utils.batch_pipeline.source_audio import MAGIC as RECORD_MAGIC
 from utils.other.audio_frame_table import FRAME_SCHEMA
 from utils.other.raw_audio import WAL_FORMAT
+
+from scripts.attach_cloud_run_gmp_sidecar import load_cloud_run_gmp
 
 TICKS = 960  # 20 ms at 48 kHz
 
@@ -1266,9 +1267,7 @@ async def test_shadow_counts_matched_partial_unmatched_separately_and_exports_sc
     backend_dir = Path(__file__).resolve().parents[2]
     exported = prometheus_client.generate_latest().decode()
     for profile_name in ('cloud_run_gmp_sync.yaml', 'cloud_run_gmp_backend_sync.yaml'):
-        rules = yaml.safe_load((backend_dir / 'deploy' / profile_name).read_text())['spec']['endpoints'][0][
-            'metricRelabeling'
-        ]
+        rules = load_cloud_run_gmp(backend_dir / 'deploy' / profile_name)['spec']['endpoints'][0]['metricRelabeling']
         matched_names = set()
         for line in exported.splitlines():
             if not line.startswith('omi_record_wal_handoff_packet_diff_') or line.startswith('#'):
