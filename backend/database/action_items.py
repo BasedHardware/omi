@@ -2223,7 +2223,7 @@ class FirestoreActionItems:
                 {'result_digest': digest, 'entity': 'action_items', 'entity_id': str(result), 'result': result},
             )
 
-    def stage_write(self, operation: str, action_item_id: str, payload: dict[str, Any]) -> None:
+    def stage_write(self, operation: str, action_item_id: str, payload: dict[str, Any] | None = None) -> None:
         """Stage an already-read, validated task in an externally owned transaction.
 
         Candidates/refresh/workstream coordinators own all reads before writes;
@@ -2231,7 +2231,7 @@ class FirestoreActionItems:
         """
         if self.transaction is None:
             raise ValueError('stage_write requires an externally owned transaction')
-        if operation not in ('create', 'set', 'update'):
+        if operation not in ('create', 'set', 'update', 'delete'):
             raise ValueError('invalid task write operation')
         ref = (
             self.client.collection('users')
@@ -2239,8 +2239,15 @@ class FirestoreActionItems:
             .collection(action_items_collection)
             .document(action_item_id)
         )
+        if operation == 'delete':
+            self._transaction_write(self.transaction, operation, ref)
+            self._post_commit(lambda: _purge_proactivity_source(self.space_id, action_item_id))
+            return
         self._transaction_write(
-            self.transaction, operation, ref, _prepare_action_item_for_write(payload, partial=operation == 'update')
+            self.transaction,
+            operation,
+            ref,
+            _prepare_action_item_for_write(payload or {}, partial=operation == 'update'),
         )
 
     def read_snapshot(self, action_item_id: str):

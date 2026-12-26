@@ -63,6 +63,8 @@ def _build_fakes() -> dict[str, ModuleType]:
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
     refresh.count_left_alone = lambda *a, **k: None
+    refresh.drop_known = lambda *a, **k: None
+    refresh.found_no_record = lambda *a, **k: False
     add('utils.conversations.action_item_refresh', refresh)
 
     vector_db = add("database.vector_db", AutoMockModule("database.vector_db"))

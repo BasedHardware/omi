@@ -45,7 +45,7 @@ def _offline_process_conversation(uid: str, _language: str, conversation: Any, *
     return conversation
 
 
-def _offline_extract_memories(_uid: str, _conversation: Any) -> None:
+def _offline_extract_memories(_uid: str, _conversation: Any, **_kwargs: Any) -> None:
     _record({'event': 'memory_extraction_skipped'})
 
 
