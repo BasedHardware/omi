@@ -1,10 +1,11 @@
 import Foundation
 @preconcurrency import UserNotifications
 
-/// Says that Omi is signed out while recording goes on.
+/// Says that Omi is signed out while recording is switched on.
 ///
-/// An expired or revoked session leaves recording running on purpose, but only the main window
-/// asks for a new sign-in, and it is usually closed. A sign-out the person chose never notifies.
+/// An expired or revoked session leaves a running recording on this Mac on purpose, and after a
+/// restart nothing records at all. Only the main window asks for a new sign-in, and it is usually
+/// closed. A sign-out the person chose never notifies.
 @MainActor
 final class SignedOutRecordingNotice {
   static let shared = SignedOutRecordingNotice()
@@ -15,7 +16,7 @@ final class SignedOutRecordingNotice {
     uuid: (0x5D, 0x1C, 0x7A, 0x54, 0x1B, 0x0E, 0x4B, 0x52, 0x9A, 0x35, 0x6C, 0x1E, 0x0B, 0x7F, 0x2A, 0x10))
   /// Short enough for the floating bar's card, which cuts off longer lines.
   static let title = "Signed out"
-  static let message = "Recordings stay on this Mac until you sign in."
+  static let message = "Sign in so Omi can save your recordings."
   static let repeatInterval: TimeInterval = 24 * 60 * 60
 
   private let defaults: UserDefaults
@@ -35,7 +36,7 @@ final class SignedOutRecordingNotice {
   /// Called on every pass of the upload retry timer, which keeps running while signed out.
   func check(
     phase: AuthSessionPhase = AuthState.shared.sessionPhase,
-    isRecording: Bool = AppState.current?.isTranscribing ?? false,
+    recordingIsOn: Bool = SignedOutRecordingNotice.recordingIsOn,
     now: Date = Date()
   ) {
     let lastShown = defaults.object(forKey: .signedOutRecordingNoticeShownAt) as? Date
@@ -45,10 +46,14 @@ final class SignedOutRecordingNotice {
       withdraw()
       return
     }
-    guard phase == .needsReauth, isRecording else { return }
+    guard phase == .needsReauth, recordingIsOn else { return }
     if let lastShown, abs(now.timeIntervalSince(lastShown)) < Self.repeatInterval { return }
     defaults.set(now, forKey: .signedOutRecordingNoticeShownAt)
     deliver()
+  }
+
+  private static var recordingIsOn: Bool {
+    AssistantSettings.shared.audioRecordingMode != .off || AppState.current?.isTranscribing == true
   }
 
   /// The main window shows the sign-in screen for as long as the session is over.

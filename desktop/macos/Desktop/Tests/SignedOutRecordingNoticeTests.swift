@@ -26,21 +26,21 @@ final class SignedOutRecordingNoticeTests: XCTestCase {
 
   func testEndedSessionNotifiesOnceAndThenOnceADay() {
     let notice = makeNotice()
-    notice.check(phase: .needsReauth, isRecording: true, now: start)
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start)
     XCTAssertEqual(delivered, 1)
-    notice.check(phase: .needsReauth, isRecording: true, now: start.addingTimeInterval(60))
-    notice.check(phase: .needsReauth, isRecording: true, now: start.addingTimeInterval(86_399))
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start.addingTimeInterval(60))
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start.addingTimeInterval(86_399))
     XCTAssertEqual(delivered, 1)
-    notice.check(phase: .needsReauth, isRecording: true, now: start.addingTimeInterval(86_400))
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start.addingTimeInterval(86_400))
     XCTAssertEqual(delivered, 2)
   }
 
   func testRestartingTheAppDoesNotRepeatTheNotice() {
-    makeNotice().check(phase: .needsReauth, isRecording: true, now: start)
+    makeNotice().check(phase: .needsReauth, recordingIsOn: true, now: start)
     let relaunched = makeNotice()
-    relaunched.check(phase: .signedOut, isRecording: true, now: start.addingTimeInterval(5))
-    relaunched.check(phase: .restoring, isRecording: true, now: start.addingTimeInterval(6))
-    relaunched.check(phase: .needsReauth, isRecording: true, now: start.addingTimeInterval(60))
+    relaunched.check(phase: .signedOut, recordingIsOn: true, now: start.addingTimeInterval(5))
+    relaunched.check(phase: .restoring, recordingIsOn: true, now: start.addingTimeInterval(6))
+    relaunched.check(phase: .needsReauth, recordingIsOn: true, now: start.addingTimeInterval(60))
     XCTAssertEqual(delivered, 1)
     XCTAssertEqual(withdrawn, 0)
   }
@@ -48,23 +48,23 @@ final class SignedOutRecordingNoticeTests: XCTestCase {
   func testOnlyAnEndedSessionWithRecordingOnNotifies() {
     let notice = makeNotice()
     for phase in [AuthSessionPhase.signedOut, .restoring, .recoveryRequired, .authenticated] {
-      notice.check(phase: phase, isRecording: true, now: start)
+      notice.check(phase: phase, recordingIsOn: true, now: start)
     }
-    notice.check(phase: .needsReauth, isRecording: false, now: start)
+    notice.check(phase: .needsReauth, recordingIsOn: false, now: start)
     XCTAssertEqual(delivered, 0)
-    notice.check(phase: .needsReauth, isRecording: true, now: start.addingTimeInterval(60))
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start.addingTimeInterval(60))
     XCTAssertEqual(delivered, 1)
   }
 
   func testSigningInWithdrawsTheNoticeAndTheNextEndNotifiesAgain() {
     let notice = makeNotice()
-    notice.check(phase: .authenticated, isRecording: true, now: start)
+    notice.check(phase: .authenticated, recordingIsOn: true, now: start)
     XCTAssertEqual(withdrawn, 0)
-    notice.check(phase: .needsReauth, isRecording: true, now: start)
-    notice.check(phase: .authenticated, isRecording: true, now: start.addingTimeInterval(120))
-    notice.check(phase: .authenticated, isRecording: true, now: start.addingTimeInterval(180))
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start)
+    notice.check(phase: .authenticated, recordingIsOn: true, now: start.addingTimeInterval(120))
+    notice.check(phase: .authenticated, recordingIsOn: true, now: start.addingTimeInterval(180))
     XCTAssertEqual(withdrawn, 1)
-    notice.check(phase: .needsReauth, isRecording: true, now: start.addingTimeInterval(240))
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start.addingTimeInterval(240))
     XCTAssertEqual(delivered, 2)
   }
 
