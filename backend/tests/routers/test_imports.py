@@ -197,11 +197,27 @@ class _FakeConversationsCollection:
         return _FakeConversationsQuery(self._store, [filter])
 
 
+class _EmptyEditJournal:
+    """No conversation here has an edit; the live query has its own emulator proof."""
+
+    def where(self, *, filter):
+        assert (filter.field_path, filter.op_string) == ('conversation_ids', 'array_contains_any')
+        return self
+
+    def select(self, fields):
+        return self
+
+    def stream(self):
+        return []
+
+
 class _FakeUserDoc:
     def __init__(self, store):
         self._store = store
 
     def collection(self, name):
+        if name == 'review_changes':
+            return _EmptyEditJournal()
         assert name == 'conversations'
         return _FakeConversationsCollection(self._store)
 
