@@ -194,18 +194,26 @@ class CandidateTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "app_ar.arb"):
             prepare(missing, [wrong_locale])
 
-    def test_omits_only_the_wal_custody_document(self):
-        doc = "app/lib/services/wals/CUSTODY.md"
-        base = self.commit(doc, "store documentation")
-        doc_only = self.commit(doc, "docs alone")
-        with self.assertRaisesRegex(ValueError, "No Dart runtime change"):
-            prepare(base, [doc_only])
-        Path(doc).write_text("updated documentation")
-        git("add", doc)
-        fix = self.commit("app/lib/services/wals/CUSTODY.dart")
-        tree = prepare(base, [fix])["tree"]
-        self.assertEqual(git("show", f"{tree}:{doc}"), b"store documentation\n")
-        self.assertEqual(git("show", f"{tree}:app/lib/services/wals/CUSTODY.dart"), b"added\n")
+    def test_omits_only_the_two_guides_under_the_app_source(self):
+        for doc in ("app/lib/services/wals/CUSTODY.md", "app/lib/services/capture/CAPTURE_POLICY.md"):
+            with self.subTest(doc=doc):
+                base = self.commit(doc, "store documentation")
+                doc_only = self.commit(doc, "docs alone")
+                with self.assertRaisesRegex(ValueError, "No Dart runtime change"):
+                    prepare(base, [doc_only])
+                Path(doc).write_text("updated documentation")
+                git("add", doc)
+                dart = doc.removesuffix(".md") + ".dart"
+                fix = self.commit(dart)
+                tree = prepare(base, [fix])["tree"]
+                self.assertEqual(git("show", f"{tree}:{doc}"), b"store documentation\n")
+                self.assertEqual(git("show", f"{tree}:{dart}"), b"added\n")
+                other = str(Path(doc).with_name("OTHER.md"))
+                Path(other).write_text("unsupported")
+                git("add", other)
+                mixed = self.commit("app/lib/start.dart", doc)
+                with self.assertRaisesRegex(ValueError, "unsupported path"):
+                    prepare(base, [mixed])
 
     def test_omits_the_records_a_fix_must_change(self):
         records = (
