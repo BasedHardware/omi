@@ -25,6 +25,7 @@ import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/capture/capture_seams.dart';
+import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/experiments/home_sample_conversation_gate.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -64,16 +65,21 @@ class _WalService implements IWalService {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-ServerConversation _row(String id, {ConversationTileState tile = ConversationTileState.done, bool hidden = false}) {
-  final start = clock.now().subtract(const Duration(minutes: 1));
+ServerConversation _row(String id,
+    {ConversationTileState tile = ConversationTileState.done,
+    bool hidden = false,
+    DateTime? endedBy,
+    DateTime? from,
+    DateTime? to}) {
+  final start = from ?? clock.now().subtract(const Duration(minutes: 1));
   return ServerConversation(
     id: id,
     createdAt: start,
     startedAt: start,
-    finishedAt: start.add(const Duration(seconds: 25)),
+    finishedAt: to ?? start.add(const Duration(seconds: 25)),
     status: tile == ConversationTileState.live ? ConversationStatus.in_progress : ConversationStatus.completed,
     structured: Structured('Title $id', 'Overview', emoji: '💬', category: 'other'),
-    v3: ConversationV3Fields(kind: 'conversation', tileState: tile, homeHidden: hidden),
+    v3: ConversationV3Fields(kind: 'conversation', tileState: tile, homeHidden: hidden, manualCutAt: endedBy),
   );
 }
 
@@ -84,6 +90,10 @@ class _World {
   Completer<void>? held;
   String uid = 'new-1';
   bool foreground = true;
+
+  /// The server keeps an End whose conversation it does not have yet, at this instant.
+  bool storesEnd = false;
+  DateTime? storedEndAt;
 
   /// Reads of the recent rows only: what Home's tick spends.
   int recentReads = 0;
@@ -118,7 +128,11 @@ class _World {
     authBoundary: CaptureAuthBoundary(isSignedIn: () => false, refreshIdToken: () async => null),
     inProgressConversationLoader: () async {},
     localSegmentStore: LocalSegmentStore.disabled(),
-    processInProgressConversation: () async => null,
+    processInProgressOutcome: () async {
+      if (!storesEnd) return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
+      storedEndAt = clock.now();
+      return InProgressProcessOutcome(absence: ProcessAbsence.notFound, endStoredAt: storedEndAt);
+    },
     externalActions: ProviderCaptureExternalActions(
       conversationProvider: conversations,
       messageProvider: _messages,
@@ -203,15 +217,24 @@ void main() {
     });
   }
 
-  testWidgets('never listed: Home stops after a fixed number of reads and the sample stays', (tester) async {
-    final world = _World();
-    await world.endInSetup(tester);
-    await world.openHome(tester);
-    await _wait(tester, const Duration(minutes: 30));
-    expect(world.recentReads, 40);
-    expect(_sample, findsOneWidget);
-    await world.close(tester);
-  });
+  for (final (name, rows) in [
+    ('nothing', () => <ServerConversation>[]),
+    ('hidden rows only', () => [_row('hidden', hidden: true)]),
+  ]) {
+    testWidgets('never listed, Home has $name: 40 reads for each End, then none, and the sample stays', (tester) async {
+      final world = _World()..rows = rows();
+      await world.endInSetup(tester);
+      await world.openHome(tester);
+      await _wait(tester, const Duration(minutes: 30));
+      expect(world.recentReads, 40);
+
+      await world.endInSetup(tester);
+      await _wait(tester, const Duration(minutes: 30));
+      expect(world.recentReads, 80);
+      expect(_sample, findsOneWidget);
+      await world.close(tester);
+    });
+  }
 
   testWidgets('in the background nothing is read; the row comes up after the return', (tester) async {
     final world = _World();
@@ -264,6 +287,22 @@ void main() {
     expect(_sample, findsOneWidget);
     await world.close(tester);
   });
+
+  for (final (next, reads) in [('new-2', 0), ('new-1', 40)]) {
+    testWidgets('signed out, then $next signs in: $reads reads', (tester) async {
+      final world = _World();
+      await world.endInSetup(tester);
+      world.uid = SharedPreferencesUtil().uid = '';
+      expect(world.v3.firstRecordingEndedAt, isNull);
+      expect(world.v3.takeFirstRecordingRead(), isFalse);
+
+      world.uid = SharedPreferencesUtil().uid = next;
+      await world.openHome(tester);
+      await _wait(tester, const Duration(minutes: 30));
+      expect(world.recentReads, reads);
+      await world.close(tester);
+    });
+  }
 
   testWidgets('a person without a recording keeps the sample, and Home reads nothing extra', (tester) async {
     final world = _World();
@@ -330,4 +369,71 @@ void main() {
       await world.close(tester);
     });
   }
+
+  // Home has rows and is open and untouched. "Finishing up…" gives up two minutes after the End, and
+  // the server lists that End's conversation only later.
+  group('an End on Home, listed after Finishing up… has gone', () {
+    final finishing = find.byKey(const Key('home_finishing'));
+
+    Future<_World> endOnHome(WidgetTester tester) async {
+      final world = _World()
+        ..storesEnd = true
+        ..rows = [_row('older')];
+      await world.openHome(tester);
+      await world.capture.forceProcessingCurrentConversation(manualFinish: true);
+      await tester.pump();
+      await tester.pump();
+      expect(finishing, findsOneWidget);
+      await _wait(tester, const Duration(minutes: 2, seconds: 5));
+      expect(finishing, findsNothing);
+      expect(_shown(tester), ['older']);
+      return world;
+    }
+
+    // As the server lists it: with the End's instant, or, seen on 2026-12-26 for one that came three
+    // minutes later, without it, going on at the End and with its last words after it.
+    for (final marked in [true, false]) {
+      testWidgets('its row comes up alone (marked with the End: $marked)', (tester) async {
+        final world = await endOnHome(tester);
+        await _wait(tester, const Duration(seconds: 55));
+
+        // Another conversation in between is not the one this End closed.
+        final end = world.storedEndAt!;
+        final other = _row('other', endedBy: end.subtract(const Duration(minutes: 1)));
+        world.rows = [other, ...world.rows];
+        await _wait(tester, const Duration(seconds: 15));
+        expect(_shown(tester), contains('other'));
+
+        final ended = _row('ended',
+            endedBy: marked ? end : null,
+            from: end.subtract(const Duration(seconds: 95)),
+            to: end.add(Duration(seconds: marked ? -10 : 15)));
+        world.rows = [ended, ...world.rows];
+        await _wait(tester, const Duration(seconds: 15));
+        expect(_shown(tester), contains('ended'));
+
+        final reads = world.recentReads;
+        await _wait(tester, const Duration(minutes: 5));
+        expect(world.recentReads, reads, reason: 'found: Home stops looking');
+        await world.close(tester);
+      });
+    }
+
+    testWidgets('never listed: Home stops after a fixed number of reads', (tester) async {
+      final world = await endOnHome(tester);
+      final reads = world.recentReads;
+      await _wait(tester, const Duration(minutes: 30));
+      expect(world.recentReads - reads, inInclusiveRange(39, 40));
+      await world.close(tester);
+    });
+
+    testWidgets('another account does not look for it', (tester) async {
+      final world = await endOnHome(tester);
+      world.uid = 'new-2';
+      final reads = world.recentReads;
+      await _wait(tester, const Duration(minutes: 5));
+      expect(world.recentReads, reads);
+      await world.close(tester);
+    });
+  });
 }

@@ -292,19 +292,19 @@ class _ConversationsPageState extends State<ConversationsPage>
 
   /// The setup ends the first recording before Home exists, so no live row closes here to say it is
   /// coming, and the server can list it minutes later. While Home has no row at all it looks on its
-  /// tick, a fixed number of times.
+  /// tick, a fixed number of times. With rows, it looks only for a stored End's own conversation.
   bool _firstRecordingDue() {
     final v3 = _v3;
     final hasRow = _hasConversationRow;
-    if (v3?.firstRecordingEndedAt == null || hasRow == null || _isBootstrapping) return false;
-    if (hasRow) {
-      v3!.firstRecordingFound();
+    if (v3 == null || v3.firstRecordingEndedAt == null || hasRow == null || _isBootstrapping) return false;
+    if (hasRow && !v3.awaitsLateEnd(context.read<ConversationProvider>().conversations)) {
+      v3.firstRecordingFound();
       return false;
     }
     // A second read would drop the answer of a slow one still under way.
     return _quietReads == 0 &&
         !context.read<ConversationProvider>().conversationsLoadFailed &&
-        v3!.takeFirstRecordingRead();
+        v3.takeFirstRecordingRead();
   }
 
   /// Re-reads the rows that can be changing (created since the earliest recent pending row, the

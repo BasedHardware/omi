@@ -231,13 +231,11 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   bool _matchesFinish(Iterable<ServerConversation> rows) => rows.any(_matchesFinishRow);
 
   /// The conversation a stored End closed carries that End's instant, whatever recordings it was made from.
-  bool _closedByStoredEnd(ServerConversation row) {
-    final sent = _finishCutAt;
+  bool _closedByStoredEnd(ServerConversation row) => _finishAccepted && _closedAt(row, _finishCutAt);
+
+  static bool _closedAt(ServerConversation row, DateTime? sent) {
     final closedAt = row.v3?.manualCutAt;
-    return _finishAccepted &&
-        sent != null &&
-        closedAt != null &&
-        closedAt.difference(sent).abs() <= const Duration(milliseconds: 2);
+    return sent != null && closedAt != null && closedAt.difference(sent).abs() <= const Duration(milliseconds: 2);
   }
 
   bool _matchesFinishRow(ServerConversation row) =>
@@ -268,7 +266,9 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
       if (_finishAccepted) {
         // Only a stored End with no conversation yet keeps this timer after acceptance. None came: the
         // row goes, and Home reads its list once in case the conversation is there under another id.
+        // The server can still be at it: Home then looks for the one that End closed on its tick.
         _reconcileOnHome = true;
+        _lateEndAt = _finishCutAt;
         _clearManualFinish();
       } else {
         _finishExpired = true;
@@ -385,7 +385,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     if (rows != null) unawaited(rows().catchError((Object _) {}));
   }
 
-  // --- The first recording, ended before Home could see it ---
+  // --- An ended recording the server lists late: the setup's first one, or a stored End's ---
 
   /// Reads Home may spend on finding it: ten minutes of its 15 s tick, on screen.
   static const firstRecordingReads = 40;
@@ -393,7 +393,22 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
   DateTime? _endedAt;
   int _firstRecordingReadsLeft = 0;
 
-  /// When this phone last ended a recording that Home, with no row of its own yet, still looks for.
+  /// The stored End whose conversation had not come when its Finishing up… row went.
+  DateTime? _lateEndAt;
+
+  /// Whether that End's conversation is still missing from [rows]. One that lands late can come without
+  /// the End's instant: then it is the one that was going on at it.
+  bool awaitsLateEnd(Iterable<ServerConversation> rows) {
+    final end = _lateEndAt;
+    if (end == null) return false;
+    return !rows.any((row) =>
+        row.v3?.recording != true &&
+        row.v3?.tileState != ConversationTileState.live &&
+        (_closedAt(row, end) ||
+            ((row.startedAt ?? row.createdAt).isBefore(end) && row.finishedAt?.isAfter(end) == true)));
+  }
+
+  /// When this phone last ended a recording that Home still looks for.
   DateTime? get firstRecordingEndedAt => _owner == _uid() ? _endedAt : null;
 
   /// This phone sent an End, on any screen.
@@ -403,14 +418,14 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     _firstRecordingReadsLeft = firstRecordingReads;
   }
 
-  /// Home has a row: there is nothing to look for.
-  void firstRecordingFound() => _endedAt = null;
+  /// Home has the row: there is nothing to look for.
+  void firstRecordingFound() => _endedAt = _lateEndAt = null;
 
   /// Takes one of the reads left for the first recording; false when there is none to look for.
   bool takeFirstRecordingRead() {
     if (firstRecordingEndedAt == null) return false;
     if (_firstRecordingReadsLeft-- > 0) return true;
-    _endedAt = null;
+    firstRecordingFound();
     return false;
   }
 
@@ -498,7 +513,7 @@ class ConversationsV3Provider extends ChangeNotifier with WidgetsBindingObserver
     _clearManualFinish();
     _owner = uid;
     _endTitles.clear();
-    _endedAt = null;
+    firstRecordingFound();
     _live = null;
     _reading = null;
   }
