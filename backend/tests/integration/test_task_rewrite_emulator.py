@@ -511,7 +511,9 @@ def test_a_republished_card_keeps_deletions_and_edits(person):
     assert field >= estimate_firestore_value_bytes(receipt)
     assert size - without == len('action_item_refresh') + 1 + estimate_firestore_value_bytes(receipt)
     conversations_v3.commit_projection(person.uid, token, {}, {'c': card}, [row], {}, firestore_client=person.client)
-    assert person.ref.get().to_dict().get('action_item_refresh') == receipt
+    stored = person.ref.get().to_dict()
+    assert stored.get('action_item_refresh') == receipt
+    assert '_v3_task_receipt_bytes' not in stored and '_v3_revision' not in stored
     person.notes('Call the plumber', 'Pay rent')
     assert person.said() == ['Ask Kim']
 
@@ -833,6 +835,10 @@ def test_full_card_retries_without_replacing_removal_history(person, monkeypatch
     assert rejected and stored['action_item_refresh'] == prior
     assert not stored.get('task_capture_pending_job_id')
     assert person.said() == ['Pay rent']
+    if trigger == 'second finish':
+        committed = person.rows()
+        write()
+        assert person.rows() == committed
 
 
 def test_reword_only_invalidates_the_list_after_commit(person, monkeypatch):
