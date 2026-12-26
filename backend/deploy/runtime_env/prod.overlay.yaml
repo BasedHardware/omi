@@ -2659,11 +2659,14 @@ overlay:
           # RAMP_STEP_25K, weekday-matched Firestore stop +$50/day. Rollback: RATE back to '15000'.
           # Closed 2026-12-16 (SCA-8765 stop rule): guard 02:25Z tripped firestore_gt_100_over_baseline
           # (+$119.46/day over $622.31/day). Reopen: STATE back to open after a new GO.
+          # Reopened for the first paid accounts, transcripts only (SCA-10452): allowlist_only, RATE 1000.
+          # Owner digests are set live by Release (live_only.yaml carries them); with none, nothing is released.
+          # Rollback: STATE closed, or remove OWNER_KEYS from the serving revision.
           BATCH_PIPELINE_BACKLOG_RELEASE_WRITER: {value: enabled, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: closed, category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '25000', category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_STATE: {value: open, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_RATE_PER_HOUR: {value: '1000', category: config}
           BATCH_PIPELINE_BACKLOG_RELEASE_REACH_SECONDS: {value: '0', category: config}
-          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: all, category: config}
+          BATCH_PIPELINE_BACKLOG_RELEASE_MODE: {value: allowlist_only, category: config}
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}

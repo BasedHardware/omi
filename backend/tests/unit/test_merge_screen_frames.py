@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 from google.api_core.exceptions import Forbidden, NotFound, PreconditionFailed, ServiceUnavailable
 
-from database import _client, action_items, conversation_tombstones, legal_holds
+from database import _client, action_item_refresh, action_items, conversation_tombstones, legal_holds
 from database import screen_frames as frames_db
 from models.screen_frame import ScreenFrameGround
 from tests.unit.fixtures.strict_firestore_transaction import (
@@ -314,6 +314,7 @@ def world(monkeypatch):
         (merge.conversations_db, '_delete_conversation_search_index'),
         (action_items, 'get_action_items_by_conversation'),
         (action_items, 'delete_action_items_for_conversation'),
+        (action_item_refresh, 'undo_merge'),
     ):
         monkeypatch.setattr(module, name, MagicMock())
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', world.record_deletion)
@@ -863,19 +864,19 @@ def test_deleting_the_merged_conversation_deletes_moved_pictures_and_those_still
 def test_a_rolled_back_merge_target_takes_its_own_pictures_with_it(world):
     world.frame('merged', 'late')
     world.frame('donor', 'a')
-    assert merge.cleanup_failed_merge_target(UID, 'merged')
+    assert merge.cleanup_failed_merge_target(UID, 'merged', ['donor'])
     assert world.files_of('merged') == [] and world.files_of('donor') == _pair('a')
     world.row('merged')
     world.frame('merged', 'late')
     world.hold()
-    assert not merge.cleanup_failed_merge_target(UID, 'merged')
+    assert not merge.cleanup_failed_merge_target(UID, 'merged', ['donor'])
     assert world.files_of('merged') == _pair('late') and world.get('merged')
 
 
 def test_a_rollback_finishes_when_storage_refuses_to_delete_a_picture(world):
     world.frame('merged', 'late')
     world.refused_buckets = {BUCKET}
-    assert merge.cleanup_failed_merge_target(UID, 'merged')
+    assert merge.cleanup_failed_merge_target(UID, 'merged', ['donor'])
     assert world.get('merged') is None and world.frames('merged') == {}
     assert world.recorded_paths() == storage.screen_frame_object_paths(UID, 'merged', 'late')
     world.refused_buckets = set()

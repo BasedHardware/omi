@@ -18293,4 +18293,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get freshTrialReminder => 'We herinneren je eraan voordat je proefperiode afloopt.';
+
+  @override
+  String get doubleTapAskOmi => 'Vraag Omi (enkele tik uitgeschakeld)';
 }

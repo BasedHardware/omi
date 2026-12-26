@@ -38,7 +38,7 @@ from utils.observability.fallback import record_fallback
 from utils.other.list_budget import ListReadBudget, budgeted_document_get, budgeted_stream_iter
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.firestore_index_registry import MCP_DAILY_RECORDINGS_QUERY
-from database.conversation_sources import visible_records
+from database.conversation_sources import shared_summary_source_gone, visible_records
 from models.pre_pairing_quarantine import QUARANTINE_FIELD, is_pre_pairing_quarantined, utc_datetime
 import logging
 from ._client import db, get_firestore_client
@@ -139,13 +139,16 @@ def create_daily_summary(uid: str, summary_data: Dict[str, Any]) -> str:
     return summary_data['id']
 
 
-def get_daily_summary(uid: str, summary_id: str, *, for_delete: bool = False) -> Optional[Dict[str, Any]]:
+def get_daily_summary(
+    uid: str, summary_id: str, *, for_delete: bool = False, public: bool = False
+) -> Optional[Dict[str, Any]]:
     """
     Get a single daily summary by ID.
 
     Args:
         uid: User ID
         summary_id: Summary document ID
+        public: For the link that anyone can open. Also None if a source conversation is hidden or no longer stored
 
     Returns:
         Summary data dict or None if not found
@@ -157,6 +160,8 @@ def get_daily_summary(uid: str, summary_id: str, *, for_delete: bool = False) ->
     if getattr(doc, "exists", False):
         raw: object = doc.to_dict()
         if isinstance(raw, dict) and not _is_hidden_daily_summary(raw):
+            if public:
+                return None if shared_summary_source_gone(uid, raw, client=db) else cast(Dict[str, Any], raw)
             if for_delete or visible_records(uid, [raw], client=db, summaries=True):
                 return cast(Dict[str, Any], raw)
     return None
