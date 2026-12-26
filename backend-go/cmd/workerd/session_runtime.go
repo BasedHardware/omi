@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -408,9 +409,38 @@ func (s *sessionRuntime) tick(ctx context.Context, logger *slog.Logger, operatio
 			return
 		case <-ticker.C:
 			if err := pass(ctx); err != nil && ctx.Err() == nil {
-				logger.Warn("session log pass failed", "operation", operation)
+				logger.Warn("session log pass failed", "operation", operation, "error_class", errorClass(err))
 			}
 		}
+	}
+}
+
+// errorClass names the innermost error type (and a Postgres SQLSTATE) without the message, so the log
+// never carries an id or row data. It descends errors.Join and other multi-errors to their first leaf.
+func errorClass(err error) string {
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return fmt.Sprintf("%T/%s", pg, pg.Code)
+	}
+	for {
+		if next := errors.Unwrap(err); next != nil {
+			err = next
+			continue
+		}
+		var multi interface{ Unwrap() []error }
+		if !errors.As(err, &multi) {
+			return fmt.Sprintf("%T", err)
+		}
+		var next error
+		for _, candidate := range multi.Unwrap() {
+			if candidate != nil {
+				next = candidate
+				break
+			}
+		}
+		if next == nil {
+			return fmt.Sprintf("%T", err)
+		}
+		err = next
 	}
 }
 

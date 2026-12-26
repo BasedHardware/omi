@@ -740,10 +740,13 @@ def sealed_receipts(uid, epoch, after, *, early=False):
         or not isinstance(reply.get('receipts'), list)
         or len(reply['receipts']) > 100
     ):
-        raise GoAdmissionUnavailable('session seal receipt mismatch')
+        raise GoAdmissionUnavailable(
+            'session seal receipt mismatch',
+            reason=AdmissionFailure.MISSING if reply is None else AdmissionFailure.RECEIPT_MISMATCH,
+        )
     if not reply['drained']:
         if reply['receipts']:
-            raise GoAdmissionUnavailable('session seal receipt mismatch')
+            raise GoAdmissionUnavailable('session seal receipt mismatch', reason=AdmissionFailure.RECEIPT_MISMATCH)
         raise GoEpochDraining('Go Batch custody still draining')
     receipts = []
     for row in reply['receipts']:
@@ -752,12 +755,12 @@ def sealed_receipts(uid, epoch, after, *, early=False):
             or not isinstance(row.get('content_id'), str)
             or not isinstance(row.get('handle'), str)
         ):
-            raise GoAdmissionUnavailable('session seal receipt malformed')
+            raise GoAdmissionUnavailable('session seal receipt malformed', reason=AdmissionFailure.RECEIPT_MISMATCH)
         content_id, handle = row['content_id'], row['handle']
         if not re.fullmatch(r'[a-f0-9]{64}', content_id) or content_id <= after or not is_handle(handle):
-            raise GoAdmissionUnavailable('session seal receipt malformed')
+            raise GoAdmissionUnavailable('session seal receipt malformed', reason=AdmissionFailure.RECEIPT_MISMATCH)
         if type(row.get('cancelled')) is not bool:
-            raise GoAdmissionUnavailable('session seal receipt malformed')
+            raise GoAdmissionUnavailable('session seal receipt malformed', reason=AdmissionFailure.RECEIPT_MISMATCH)
         receipts.append((content_id, handle, row['cancelled']))
         after = content_id
     return receipts
