@@ -605,16 +605,30 @@ void main() {
     });
   }
 
-  for (final shortfall in [-1, 1]) {
+  for (final shortfall in [-1024, 1]) {
     test('without a warning only reclaim the recording shortfall: $shortfall bytes', () async {
+      final data = Uint8List(2048);
       final rows = [_row(1), _row(2)];
-      await seed(rows, files: true);
+      await seed([for (final row in rows) row..custodyDigest = confirmedDigest(data)]);
+      for (final row in rows) {
+        File('${dir.path}/${row.filePath}').writeAsBytesSync(data);
+      }
       final sync = await startLedger(now: () => _sweepDay, freeBytes: (512 << 20) - shortfall);
       AudioCleanupNotice.instance = AudioCleanupNotice(lifecycle: () => AppLifecycleState.resumed);
       SharedPreferencesUtil()
         ..unlimitedLocalStorageEnabled = false
         ..localAudioRetention = 'recent';
       await sync.applySyncedCopyRetention();
+      expect(rows.every(onDisk), isTrue, reason: 'idle phone');
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      sync.setDeviceInfo('omi-1', 'Omi');
+      sync.onFrameCaptured(WalFrame(payload: [1, 2], syncKey: FrameSyncKey.fromIndex(1)));
+      if (shortfall > 0) {
+        await expectLater(sync.sealForRouteChange(), throwsStateError);
+      } else {
+        await sync.sealForRouteChange();
+      }
+      await sync.retentionSweepInFlightForTesting;
       expect(rows.where(onDisk).length, shortfall > 0 ? 1 : 2);
     });
   }

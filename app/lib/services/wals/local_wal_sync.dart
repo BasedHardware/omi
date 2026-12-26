@@ -2188,23 +2188,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         }
 
         if (!await _checkStorageAdmission(
+          recording: wal,
           bytes: data.length,
           admittedGeneration: generation,
           failClosedOnUnknownSpace: false,
         )) {
-          if (_isCurrent(generation) &&
-              wal.device == _deviceId &&
-              wal.ownerUid == SharedPreferencesUtil().uid &&
-              _retentionRisk?.reason == 'disk_reserve') {
-            _refusedRecordingWrite = (row: WeakReference(wal), bytes: data.length);
-          }
           if (_isPendantWal(wal)) {
             _pendantBlockedByStorage = true;
             _setPendantStorageBackpressure(true);
           }
           break;
         }
-        if (identical(_refusedRecordingWrite?.row.target, wal)) _refusedRecordingWrite = null;
         final file = File(filePath);
         if (writeId != null && !retryReceiptlessFile) _liveWalWrites.add(fileName);
         var receiptlessWrite = retryReceiptlessFile || writeId == null;
@@ -2666,12 +2660,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   void releaseStorageAdmission(int bytes) => _releaseAdmission(bytes);
 
   Future<bool> _checkStorageAdmission({
+    Wal? recording,
     required int bytes,
     required int admittedGeneration,
     required bool failClosedOnUnknownSpace,
   }) {
     return _enqueueAdmission(
       () => _checkStorageAdmissionLocked(
+        recording: recording,
         bytes: bytes,
         admittedGeneration: admittedGeneration,
         failClosedOnUnknownSpace: failClosedOnUnknownSpace,
@@ -2809,7 +2805,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       _reportSpeechRetention(rows, 'recent_audio', 0, sizeOf);
       return 0;
     }
-    final allowed = await _warnBeforeCleanup(doomed, generation, free: free);
+    final allowed = await _warnBeforeCleanup(doomed, generation);
     if (!_isCurrent(generation)) return 0;
     doomed.removeWhere((wal) => !allowed.contains(wal));
     if (doomed.isEmpty) return 0;
@@ -3026,12 +3022,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   }
 
   /// Low disk frees retained audio at once rather than at the next sweep.
-  void _maybeFreeRetainedAudio(int? freeBytes) {
+  void _maybeFreeRetainedAudio(int? freeBytes, {bool recordingBlocked = false}) {
     if (freeBytes == null || freeBytes >= LocalAudioRetention.lowDiskFloorBytes) return;
     if (SharedPreferencesUtil().unlimitedLocalStorageEnabled) return;
     final last = _lastLowDiskRetentionAt;
     final now = _now();
-    if (last != null && now.difference(last) < const Duration(minutes: 10)) return;
+    if (!recordingBlocked && last != null && now.difference(last) < const Duration(minutes: 10)) return;
     _lastLowDiskRetentionAt = now;
     _lowDiskRelief = true; // May read cold history even in the background (wal_working_set.dart).
     unawaited(_removeExpiredSyncedCopies().catchError((Object _) => 0).whenComplete(() => _lowDiskRelief = false));
@@ -3285,7 +3281,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final rows = [..._retiredWals, ..._foreignWals, ..._wals];
     final expired = rows.where(pastAge).toList();
     if (expired.isNotEmpty) {
-      final allowed = await _warnBeforeCleanup(expired, generation, free: free);
+      final allowed = await _warnBeforeCleanup(expired, generation);
       if (!_isCurrent(generation)) return 0;
       expired.removeWhere((wal) => !allowed.contains(wal));
     }

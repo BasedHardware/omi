@@ -78,38 +78,16 @@ extension _FreeDiskBytes on LocalWalSyncImpl {
 extension CaptureStorageNotice on LocalWalSyncImpl {
   // Only automatic removal of confirmed recordings waits. Playback cache
   // eviction and an explicit request to clear storage are separate operations.
-  Future<Set<Wal>> _warnBeforeCleanup(List<Wal> copies, int generation, {int? free}) async {
-    final allowed = HashSet<Wal>.identity();
-    final waiting = copies.where((wal) => !wal.playbackCopy).toList();
-    allowed.addAll(copies.where((wal) => wal.playbackCopy));
-    if (waiting.isEmpty) return allowed;
+  Future<Set<Wal>> _warnBeforeCleanup(List<Wal> copies, int generation) async {
+    if (copies.every((wal) => wal.playbackCopy)) return copies.toSet();
     final cutoff = AudioCleanupNotice.instance.warnedThrough();
-    if (cutoff != null) {
-      allowed.addAll(waiting.where((wal) => wal.syncedAt <= cutoff));
-      waiting.removeWhere(allowed.contains);
-    }
-    if (waiting.isEmpty) return allowed;
-    free ??= await _freeDiskBytes();
-    if (free == null || !_isCurrent(generation)) return allowed;
-    // Without notice reclaim only the shortfall for recording, in the
-    // existing policy's order. An unrelated transfer cannot create a deficit.
-    final required = requiredFrameSpace(0);
-    if (free >= required) return allowed;
-    final sizes = await _probeCopies(copies, generation);
-    final measured = await _freeDiskBytes();
-    if (!_isCurrent(generation) || measured == null) return allowed;
-    var needed = requiredFrameSpace(0) - measured;
-    for (final wal in allowed) {
-      needed -= sizes[wal] ?? 0;
-    }
-    for (final wal in waiting) {
-      if (needed <= 0) break;
-      final bytes = sizes[wal] ?? 0;
-      if (bytes <= 0) continue;
-      allowed.add(wal);
-      needed -= bytes;
-    }
-    return allowed;
+    final allowed = copies.toList();
+    await _limitEarlyRemoval(
+      allowed,
+      (wal) => !wal.playbackCopy && (cutoff == null || wal.syncedAt > cutoff),
+      generation,
+    );
+    return HashSet<Wal>.identity()..addAll(allowed);
   }
 
   Future<bool> _belowAfterWrites(int threshold) async {
@@ -186,7 +164,47 @@ extension FreeDiskProbeTesting on LocalWalSyncImpl {
 }
 
 extension _WalStorageAdmission on LocalWalSyncImpl {
+  bool _stillRecording(({WeakReference<Wal> row, int bytes})? pending) {
+    final row = pending?.row.target;
+    return row != null &&
+        pending == _refusedRecordingWrite &&
+        !_stopIngressClosed &&
+        row.device == _deviceId &&
+        row.ownerUid == SharedPreferencesUtil().uid &&
+        row.data.isNotEmpty &&
+        _isTrackedWal(row);
+  }
+
+  int _recordingDeficit(int? free) {
+    final pending = _refusedRecordingWrite;
+    if (free == null || !_stillRecording(pending)) return 0;
+    return minFreeDiskReserveBytes + pending!.bytes - free;
+  }
+
+  // A cap, a low-space observation or a transfer reservation alone cannot
+  // shorten retention. Count regular expirations before spending any more.
+  Future<void> _limitEarlyRemoval(List<Wal> copies, bool Function(Wal) early, int generation) async {
+    if (!copies.any(early)) return;
+    if (!_stillRecording(_refusedRecordingWrite)) {
+      copies.removeWhere(early);
+      return;
+    }
+    final sizes = await _probeCopies(copies, generation);
+    var needed = _recordingDeficit(await _freeDiskBytes());
+    for (final wal in copies) {
+      if (!early(wal)) needed -= sizes[wal] ?? 0;
+    }
+    copies.removeWhere((wal) {
+      if (!early(wal)) return false;
+      final size = sizes[wal] ?? 0;
+      if (size <= 0 || needed <= 0) return true;
+      needed -= size;
+      return false;
+    });
+  }
+
   Future<bool> _checkStorageAdmissionLocked({
+    Wal? recording,
     required int bytes,
     required int admittedGeneration,
     required bool failClosedOnUnknownSpace,
@@ -198,7 +216,17 @@ extension _WalStorageAdmission on LocalWalSyncImpl {
     var unknownSpaceDiagnostic = false;
     final free = await _freeDiskBytes();
     if (!_isCurrent(admittedGeneration)) return false;
-    _maybeFreeRetainedAudio(free);
+    final blocked = recording != null &&
+        recording.device == _deviceId &&
+        recording.ownerUid == SharedPreferencesUtil().uid &&
+        free != null &&
+        free < minFreeDiskReserveBytes + bytes;
+    if (blocked) {
+      _refusedRecordingWrite = (row: WeakReference(recording), bytes: bytes);
+    } else if (recording != null) {
+      _refusedRecordingWrite = null;
+    }
+    _maybeFreeRetainedAudio(free, recordingBlocked: blocked);
     if (free == null) {
       if (failClosedOnUnknownSpace) {
         blockReason = 'disk_space_unknown';
