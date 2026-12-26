@@ -63,6 +63,7 @@ from database.legal_holds import (
     DestructiveGateTakeover,
     assert_destructive_gate_still_ours,
     assert_no_destructive_operation_transaction,
+    current_destructive_operation_token,
     DestructiveOperationInProgress,
     LegalHoldAuthorityUnavailable,
     destructive_operation_gate,
@@ -4457,7 +4458,7 @@ class MemoryService:
                     "historical_materialization": True,
                     "lifecycle": "grandfathered_long_term",
                     # Extraction and an edit look alike in the new row without this.
-                    "person_edited": record.memory.edited,
+                    "person_edited": record.memory.edited or record.memory.manually_added,
                 },
                 "manually_added": bool(payload.get("manually_added")),
                 "user_asserted": bool(payload.get("manually_added")),
@@ -4931,17 +4932,20 @@ class MemoryService:
             ):
                 current.append(record)
                 continue
+            gated = _EXPLICIT_DELETION_ACTIVE.get()
+            gate_token = current_destructive_operation_token(uid, kind="explicit_memory_deletion") if gated else None
             purge_stale_review_conflicts_for_memories(
                 uid,
                 [memory.id],
-                revalidate_gate=_EXPLICIT_DELETION_ACTIVE.get(),
+                revalidate_gate=gated,
                 reason="person_memory_kept",
                 db_client=self.db_client,
                 include_legacy_commits=True,
             )
             invalidate_kg_for_memory_retraction(uid, [memory.id], db_client=self.db_client)
-            _revalidate_explicit_deletion(uid, db_client=self.db_client)
-            memories_db.detach_conversation(uid, memory.id, conversation_id, firestore_client=self.db_client)
+            memories_db.detach_conversation(
+                uid, memory.id, conversation_id, gate_token=gate_token, firestore_client=self.db_client
+            )
             evidence = [entry for entry in memory.evidence if entry.source_id != conversation_id]
             current.append(
                 replace(record, memory=memory.model_copy(update={"conversation_id": None, "evidence": evidence}))

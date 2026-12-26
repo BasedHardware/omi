@@ -11,6 +11,8 @@ from database import memories
 from database import memory_source_index as msi
 from utils.memory import memory_service as service_mod
 from database import owner_data_registry
+from database.legal_holds import LegalHoldAuthorityUnavailable
+from tests.unit.fixtures.canonical_memory_fakes import _FakeTransaction
 
 UID = 'index-owner'
 INDEX_PATH = ('users', UID, 'memory_state', msi.DOC)
@@ -86,6 +88,19 @@ class _Collection:
         return _Ref(self.db, self.path + (name,))
 
 
+class _Transaction(_FakeTransaction):
+    def _begin(self, retry_id=None):
+        super()._begin(retry_id)
+        self.updates = []
+
+    def update(self, ref, data):
+        self.updates.append((ref, data))
+
+    def _commit(self):
+        for ref, data in self.updates:
+            ref.update(data)
+
+
 class _Db:
     def __init__(self):
         self.docs = {}
@@ -97,6 +112,9 @@ class _Db:
 
     def collection(self, name):
         return _Collection(self, (name,))
+
+    def transaction(self):
+        return _Transaction(self)
 
     @staticmethod
     def write_option(*, last_update_time):
@@ -225,16 +243,18 @@ def test_detaching_a_kept_row_removes_the_conversation_and_what_was_extracted_fr
         'memory_id': 'conv-old',
         'headline': 'Lives in Boston',
         'arguments': {'city': 'Boston'},
+        'capture_device_ids': ['pendant-1'],
         'evidence': [
             {'evidence_id': 'ev-1', 'source_type': 'conversation', 'source_id': 'conv-old'},
             {'evidence_id': 'ev-2', 'source_type': 'conversation', 'source_id': 'conv-other'},
         ],
     }
 
-    memories.detach_conversation(UID, 'legacy-1', 'conv-old', firestore_client=world.db)
+    memories.detach_conversation(UID, 'legacy-1', 'conv-old', gate_token=None, firestore_client=world.db)
 
     row = world.db.docs[path]
     assert row['content'] == 'I live in Brooklyn'
+    assert row['capture_device_ids'] == ['pendant-1']  # the other conversation still backs the row
     assert [entry['evidence_id'] for entry in row['evidence']] == ['ev-2']
     assert 'conv-old' not in str(row) and 'Boston' not in str(row)
 
@@ -244,13 +264,25 @@ def test_detaching_a_kept_row_leaves_its_link_to_another_conversation(world):
     world.db.docs[path] = {
         'id': 'legacy-1',
         'conversation_id': 'conv-other',
+        'capture_device_ids': ['pendant-1'],
         'evidence': [{'evidence_id': 'ev-1', 'source_type': 'conversation', 'source_id': 'conv-old'}],
     }
 
-    memories.detach_conversation(UID, 'legacy-1', 'conv-old', firestore_client=world.db)
+    memories.detach_conversation(UID, 'legacy-1', 'conv-old', gate_token=None, firestore_client=world.db)
 
     assert world.db.docs[path]['conversation_id'] == 'conv-other'
     assert world.db.docs[path]['evidence'] == []
+    assert world.db.docs[path]['capture_device_ids'] == []
+
+
+def test_detaching_without_the_deletion_gate_writes_nothing(world):
+    path = ('users', UID, 'memories', 'legacy-1')
+    world.db.docs[path] = {'id': 'legacy-1', 'conversation_id': 'conv-old'}
+
+    with pytest.raises(LegalHoldAuthorityUnavailable):
+        memories.detach_conversation(UID, 'legacy-1', 'conv-old', gate_token='lost', firestore_client=world.db)
+
+    assert world.db.docs[path]['conversation_id'] == 'conv-old'
 
 
 def test_detaching_a_kept_encrypted_row_keeps_it_encrypted(world):
@@ -267,7 +299,7 @@ def test_detaching_a_kept_encrypted_row_keeps_it_encrypted(world):
     }
     world.db.docs[path] = memories._encrypt_memory_data(plain, UID)
 
-    memories.detach_conversation(UID, 'legacy-1', 'conv-old', firestore_client=world.db)
+    memories.detach_conversation(UID, 'legacy-1', 'conv-old', gate_token=None, firestore_client=world.db)
 
     row = world.db.docs[path]
     assert 'Brooklyn' not in str(row) and 'conv-other' not in str(row)

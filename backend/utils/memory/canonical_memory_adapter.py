@@ -32,7 +32,7 @@ from database.firestore_index_registry import (
     UNIVERSAL_CANONICAL_RELEASED_PENDING_QUERY,
 )
 from database.review_queue import purge_stale_review_conflicts_for_memories
-from database.person_memories import detach_person_memory, person_wrote
+from database.person_memories import detach_person_memory, person_wrote, require_detach_admitted
 from utils.client_device import DeviceScopeRequest
 from utils.memory.device_scope_filter import filter_items_by_device_scope
 from utils.memory.canonical_lineage import (
@@ -3180,6 +3180,7 @@ def refine_canonical_memory(
                 "user_review": True,
                 "processing_history": processing_history[-10:],
                 "review_correction": copy.deepcopy(arg_changes),
+                "person_edited": replacement_content != (item.content or "") or person_wrote(item),
             }
         )
         return (
@@ -3419,7 +3420,7 @@ def resolve_canonical_memory_review(
                 "review_resolution_id": review_id,
                 "review_decision": decision,
                 "review_correction": correction_audit if decision == "correct" else None,
-                "person_edited": decision == "correct" or person_wrote(current),
+                "person_edited": replacement_content != (current.content or "").strip() or person_wrote(current),
             }
         )
         logical: Payload = {
@@ -3945,38 +3946,39 @@ def _keep_person_memories(uid: str, conversation_id: str, *, db_client: Any, cla
         for item in fetch_authoritative_product_memory_items_for_source(uid, conversation_id, db_client=db_client)
         if item.status != MemoryItemStatus.tombstoned and _item_sourced_from_conversation(item, conversation_id)
     ]
-    kept = [item.memory_id for item in cohort if person_wrote(item)]
+    kept = [item for item in cohort if person_wrote(item)]
     if not kept:
         return
-    # Before the detach commits: these records hold the text the person replaced, and the
-    # detach writes the search update that must survive.
-    purge_stale_review_conflicts_for_memories(
-        uid,
-        kept,
-        revalidate_gate=claim_destructive_gate,
-        reason="person_memory_kept",
-        db_client=db_client,
-        include_legacy_commits=True,
-    )
     gate_token = (
         current_destructive_operation_token(uid, kind="explicit_memory_deletion") if claim_destructive_gate else None
     )
     remaining = {item.memory_id: item for item in cohort}
-    for memory_id in kept:
-        remaining.pop(memory_id)
-        try:
+    try:
+        require_detach_admitted(uid, kept, db_client=db_client)
+        # Before the detach commits: these records hold the text the person replaced, and the
+        # detach writes the search update that must survive.
+        purge_stale_review_conflicts_for_memories(
+            uid,
+            [item.memory_id for item in kept],
+            revalidate_gate=claim_destructive_gate,
+            reason="person_memory_kept",
+            db_client=db_client,
+            include_legacy_commits=True,
+        )
+        for item in kept:
+            remaining.pop(item.memory_id)
             detach_person_memory(
                 uid,
-                memory_id,
+                item.memory_id,
                 conversation_id,
-                still_cited={evidence.evidence_id for item in remaining.values() for evidence in item.evidence},
+                still_cited={evidence.evidence_id for other in remaining.values() for evidence in other.evidence},
                 gate_token=gate_token,
                 db_client=db_client,
             )
-        except WriterAdmissionError as exc:
-            raise ConversationReplacementConflictError("memory writer is changing during deletion") from exc
-        except DestructiveOperationInProgress as exc:
-            raise account_gate_busy_http_exception() from exc
+    except WriterAdmissionError as exc:
+        raise ConversationReplacementConflictError("memory writer is changing during deletion") from exc
+    except DestructiveOperationInProgress as exc:
+        raise account_gate_busy_http_exception() from exc
 
 
 def _retract_conversation_sourced_memories_under_gate(

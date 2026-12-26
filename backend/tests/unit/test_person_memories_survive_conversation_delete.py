@@ -83,7 +83,7 @@ def _edited(adapter, db, *, evidence_id: str = "ev_edited", **fields) -> str:
     return memory_id
 
 
-def _accept_in_review(adapter, db, memory_id: str) -> None:
+def _resolve_in_review(adapter, db, memory_id: str, decision: str = "accept", correction: dict | None = None) -> None:
     row = db.docs[_path(memory_id)]
     waiting = {"tier": "archive", "processing_state": "processed", "expires_at": None}
     db.docs[_path(memory_id)] = {**row, **waiting, "promotion": {**(row["promotion"] or {}), "route": "review"}}
@@ -100,7 +100,7 @@ def _accept_in_review(adapter, db, memory_id: str) -> None:
     )
     db.docs[f"users/{UID}/memory_review_queue/{review['review_id']}"] = review
     adapter.resolve_canonical_memory_review(
-        UID, memory_id, review_id=review["review_id"], decision="accept", db_client=db
+        UID, memory_id, review_id=review["review_id"], decision=decision, correction=correction, db_client=db
     )
 
 
@@ -144,7 +144,7 @@ def test_the_wording_the_person_replaced_is_erased(adapter, db):
 
     _delete(adapter, db)
 
-    assert db.docs[_path(edited)]["promotion"] == {"user_review": True}
+    assert db.docs[_path(edited)]["promotion"] == {"user_review": True, "person_edited": True}
     assert not [path for path, data in db.docs.items() if OLD_TEXT in str(data)]
 
 
@@ -159,7 +159,7 @@ def test_kept_memory_is_sent_to_search_again(adapter, db):
 
 def test_a_memory_the_person_only_accepted_is_erased(adapter, db):
     memory_id = _extracted(adapter, db, OLD_TEXT, evidence_id="ev_accepted")
-    _accept_in_review(adapter, db, memory_id)
+    _resolve_in_review(adapter, db, memory_id)
     assert db.docs[_path(memory_id)]["user_asserted"] is True  # the same mark an edit leaves
 
     assert _delete(adapter, db)["retracted_memory_ids"] == [memory_id]
@@ -168,11 +168,95 @@ def test_a_memory_the_person_only_accepted_is_erased(adapter, db):
 
 def test_an_edited_memory_accepted_later_stays(adapter, db):
     memory_id = _edited(adapter, db)
-    _accept_in_review(adapter, db, memory_id)
+    _resolve_in_review(adapter, db, memory_id)
 
     _delete(adapter, db)
 
     assert db.docs[_path(memory_id)]["content"] == NEW_TEXT
+
+
+@pytest.mark.parametrize("stored_before_this_change", [False, True])
+@pytest.mark.parametrize(
+    "fix",
+    [
+        lambda adapter, db, memory_id, change: adapter.refine_canonical_memory(UID, memory_id, change, db_client=db),
+        lambda adapter, db, memory_id, change: _resolve_in_review(
+            adapter,
+            db,
+            memory_id,
+            "correct",
+            {"content": change["content"]} if "content" in change else {"arg_changes": change},
+        ),
+    ],
+    ids=["refine", "review"],
+)
+def test_a_correction_keeps_the_memory_only_when_it_changed_the_words(adapter, db, fix, stored_before_this_change):
+    reworded = _extracted(adapter, db, OLD_TEXT, evidence_id="ev_reworded")
+    details_only = _extracted(adapter, db, "User likes tea", evidence_id="ev_details")
+    fix(adapter, db, reworded, {"content": NEW_TEXT})
+    fix(adapter, db, details_only, {"drink": "green tea"})
+    if stored_before_this_change:
+        for memory_id in (reworded, details_only):
+            db.docs[_path(memory_id)]["promotion"].pop("person_edited")
+
+    assert _delete(adapter, db)["retracted_memory_ids"] == [details_only]
+    assert db.docs[_path(reworded)]["content"] == NEW_TEXT
+
+
+def test_nothing_that_can_be_matched_to_the_deleted_text_is_left(adapter, db):
+    edited = _edited(adapter, db, capture_device_ids=["pendant-1"], primary_capture_device="pendant-1")
+    row = db.docs[_path(edited)]
+    row.update(arguments={"city": "Boston"}, predicate="lives_in")
+    row["promotion"].update(review_resolution_id="review-of-old-text", admission_receipt={"output_content_hash": "old"})
+    old_head = db.docs[f"users/{UID}/memory_state/apply_control"]["head_commit_id"]
+
+    _delete(adapter, db)
+
+    row = db.docs[_path(edited)]
+    assert (row["capture_device_ids"], row["primary_capture_device"]) == ([], None)
+    assert (row["arguments"], row["predicate"]) == ({}, None)
+    assert not {"review_resolution_id", "admission_receipt"} & set(row["promotion"])
+    written = [
+        data
+        for path, data in db.docs.items()
+        if path.startswith((f"users/{UID}/memory_outbox/", f"users/{UID}/memory_operations/"))
+        and row["ledger_commit_id"] in (data.get("commit_id"), data.get("committed_head_commit_id"))
+    ]
+    assert len(written) == 3  # the operation and its two search updates
+    assert old_head not in str(written)
+
+
+def test_a_processed_edit_can_still_become_long_term(adapter, db):
+    from models.memory_admission import (
+        REQUIRED_PROCESSING_RECEIPT_VERSION,
+        REQUIRED_PROCESSOR_ID,
+        REQUIRED_PROCESSOR_VERSION,
+        valid_required_processing_receipt,
+    )
+
+    edited = _edited(adapter, db)
+    row = db.docs[_path(edited)]
+    submission = row["promotion"]["submission"]
+    row["promotion"]["processing_receipt"] = {
+        "receipt_version": REQUIRED_PROCESSING_RECEIPT_VERSION,
+        "processor_id": REQUIRED_PROCESSOR_ID,
+        "processor_version": REQUIRED_PROCESSOR_VERSION,
+        "decision": "durable_required",
+        "source_submission_id": submission["submission_id"],
+        "input_hash": submission["content_hash"],
+        "output_hash": submission["content_hash"],
+        "input_item_revision": row["item_revision"] - 1,
+        "output_item_revision": row["item_revision"],
+        "rationale": f"Replaces: {OLD_TEXT}",
+    }
+
+    _delete(adapter, db)
+
+    row = db.docs[_path(edited)]
+    assert valid_required_processing_receipt(
+        content=row["content"], item_revision=row["item_revision"], promotion=row["promotion"]
+    )
+    assert OLD_TEXT not in str(row)
 
 
 def test_an_edited_memory_the_person_rejected_is_erased(adapter, db):
@@ -256,11 +340,12 @@ def test_deletion_waits_while_the_account_moves_between_writers(adapter, db):
     edited = _edited(adapter, db)
     control = db.docs[f"users/{UID}/memory_state/apply_control"]
     control.update(writer_mode=WriterMode.transitioning_to_ledger.value, writer_transition_owner="migration-1")
-    before = dict(db.docs[_path(edited)])
+    db.docs[f"users/{UID}/memory_commits/old"] = {"mutations": [{"memory_id": edited}]}
+    before = {path: str(data) for path, data in db.docs.items() if not path.startswith("legal_hold")}
 
     with pytest.raises(adapter.ConversationReplacementConflictError):
         _delete(adapter, db)
-    assert db.docs[_path(edited)] == before
+    assert {path: str(data) for path, data in db.docs.items() if not path.startswith("legal_hold")} == before
 
 
 def _old_record(memory_id: str, **fields):

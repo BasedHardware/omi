@@ -4442,6 +4442,7 @@ FIELD_SITES = {
             'REQUIRED_PROMOTION_STATUS_PENDING',
             (
                 'attempt_count',
+                'person_edited',
                 'processing_history',
                 'processing_status',
                 'processor_id',

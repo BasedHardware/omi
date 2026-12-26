@@ -25,12 +25,21 @@ from models.memory_contracts import deterministic_contract_id
 from models.memory_evidence import ArtifactPreservationState, MemoryEvidence, SourceState
 from models.memory_operations import MemoryOperation, MemoryOperationType
 from models.memory_promotion import PromotionGraphPlan, build_memory_graph_assertion
-from models.product_memory import MemoryItem, MemoryItemStatus
+from models.product_memory import MemoryItem, MemoryItemStatus, MemoryKind
 from utils.observability.queue_flow_transaction import track_queue_transaction
 
 # Audit fields that can repeat or fingerprint the text the conversation produced.
 _SOURCE_TEXT_FIELDS = frozenset(
-    {'processing_history', 'submission_history', 'review_correction', 'reconciliation', 'basis_for_memory', 'rationale'}
+    {
+        'processing_history',
+        'submission_history',
+        'review_correction',
+        'review_resolution_id',
+        'admission_receipt',
+        'reconciliation',
+        'basis_for_memory',
+        'rationale',
+    }
 )
 
 
@@ -43,8 +52,15 @@ def person_wrote(item: MemoryItem) -> bool:
         return True
     if (promotion.get('submission') or {}).get('source_surface') == 'memory_edit':
         return True
-    # Accepting a suggestion sets the same mark, but the words are still the conversation's.
-    return item.user_asserted and promotion.get('reason') != 'canonical_review_accept'
+    # Accepting a suggestion, or correcting only its details, sets the same mark,
+    # but the words are still the conversation's.
+    reason, correction = promotion.get('reason'), promotion.get('review_correction') or {}
+    accepted = promotion.get('review_decision') == 'accept' or reason == 'canonical_review_accept'
+    if accepted or 'person_edited' in promotion:
+        return False
+    if reason == 'manual_review_refinement':
+        return 'content' in correction
+    return item.user_asserted and not correction.get('arg_changes')
 
 
 def _cites(evidence: MemoryEvidence, conversation_id: str) -> bool:
@@ -78,6 +94,11 @@ def _detached(
         for key, value in (item.promotion or {}).items()
         if key not in _SOURCE_TEXT_FIELDS and conversation_id not in json.dumps(value, default=str)
     }
+    if item.promotion is not None:
+        promotion['person_edited'] = True
+    # The receipt stays: it hashes the person's text and admits it to long-term memory.
+    if isinstance(promotion.get('processing_receipt'), dict):
+        promotion['processing_receipt'] = {**promotion['processing_receipt'], 'rationale': ''}
     updates: dict[str, Any] = {
         'evidence': evidence,
         'content_hash': content_hash,
@@ -89,6 +110,14 @@ def _detached(
         'source_commit_id': commit_id,
         'source_commit_sequence': control.commit_sequence,
     }
+    if promotion.get('required') and 'processing_receipt' not in promotion:
+        # Until the edit is processed these can only describe the earlier wording.
+        updates.update(subject_entity_id=None, predicate=None, arguments={})
+    if own is not None:
+        updates.update(capture_device_ids=[], primary_capture_device=None)
+        if item.kind != MemoryKind.fact:
+            # Only the line is the person's; a document's body or a trigger's condition is not.
+            updates.update(kind=MemoryKind.fact, body=None, trigger_condition={})
     assertions: List[Any] = []
     if item.graph_ready and isinstance(promotion.get('graph_plan'), dict):
         assertion = build_memory_graph_assertion(
@@ -105,13 +134,25 @@ def _detached(
         assertions.append(assertion)
         updates.update(graph_assertion_id=assertion.assertion_id, graph_plan_hash=assertion.graph_plan_hash)
     elif item.graph_ready:
-        promotion.pop('admission_receipt', None)
         updates.update(graph_ready=False, kg_extracted=False, graph_assertion_id=None, graph_plan_hash=None)
     updates['promotion'] = promotion if item.promotion is not None else None
     detached = parse_payload_strict(
         MemoryItem, item.model_copy(update=updates).model_dump(mode='python'), document_path=path
     )
     return detached, own, assertions
+
+
+def _require_admitted(control: MemoryControlState, item: MemoryItem) -> None:
+    ledger = item.ledger_schema_version == 'knowledge_ledger.v1'
+    require_writer_admitted(control, MemoryWriterClass.ledger if ledger else MemoryWriterClass.compatibility)
+
+
+def require_detach_admitted(uid: str, items: Iterable[MemoryItem], *, db_client: Any) -> None:
+    """Refuse before anything is erased while the account moves between writers."""
+    ref = db_client.document(MemoryCollections(uid=uid).memory_apply_control_state)
+    control = store.read_model(ref=ref, transaction=None, model=MemoryControlState, label='memory control')
+    for item in items:
+        _require_admitted(control, item)
 
 
 @track_queue_transaction(store.transactional)
@@ -146,14 +187,9 @@ def _detach_transaction(
     removed = [entry.evidence_id for entry in item.evidence if _cites(entry, conversation_id)]
     if item.uid != uid or not removed or not person_wrote(item):
         return False
-    require_writer_admitted(
-        control,
-        (
-            MemoryWriterClass.ledger
-            if item.ledger_schema_version == 'knowledge_ledger.v1'
-            else MemoryWriterClass.compatibility
-        ),
-    )
+    _require_admitted(control, item)
+    # The old head digests content; keeping it would let a guess be checked after the deletion.
+    parent = control if gate_token is None else control.model_copy(update={'head_commit_id': ''})
     operation = MemoryOperation.new(
         uid=uid,
         operation_type=MemoryOperationType.user_mutation,
@@ -163,7 +199,7 @@ def _detach_transaction(
         logical_payload={'decision': 'update', 'target_memory_id': memory_id},
         account_generation=control.account_generation,
         source_generation=control.source_generation,
-        observed_head_commit_id=control.head_commit_id,
+        observed_head_commit_id=parent.head_commit_id or None,
     )
     commit_id = (
         control.next_commit_id(operation.operation_id)
@@ -174,7 +210,7 @@ def _detach_transaction(
     detached, own, assertions = _detached(
         item, conversation_id, commit_id=commit_id, control=advanced, now=datetime.now(timezone.utc)
     )
-    events = memory_item_outbox_events([detached], operation, control, advanced, commit_id)
+    events = memory_item_outbox_events([detached], operation, parent, advanced, commit_id)
     store.write_apply_result(
         transaction=transaction,
         db_client=db_client,
