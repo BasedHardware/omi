@@ -105,14 +105,16 @@ sound itself is kept:
 
 | Sound | What happens |
 |---|---|
-| Upload | `POST /v2/sync-local-files` answers the capacity pause (429, `backfill_capacity`, `Retry-After: 86400`, or 60 while the list is unread) before it stores anything. The phone keeps the file. It tries again after a day, and after each start of the app, because the pause lives in the app's memory: that try sends up to five minutes of sound, which the server throws away. The part of an iPhone that uploads while the phone is locked does not know the pause and tries each new file up to nine times. No try is counted against a file, but a file that is older than `SYNC_BACKFILL_MAX_AGE_SECONDS` (60 days) when the owner comes off the list is refused for good. |
+| Upload | `POST /v2/sync-local-files` answers the capacity pause (429, `backfill_capacity`, `Retry-After: 86400`, or 60 while the list is unread) before it stores anything. The phone keeps the file. It tries again after a day, and after each start of the app, because the pause lives in the app's memory: that try sends up to five minutes of sound, which the server throws away. The part of an iPhone that uploads while the phone is locked does not know the pause and tries each new file up to nine times. No try is counted against a file, but a file that was recorded more than `SYNC_BACKFILL_MAX_AGE_SECONDS` (60 days) ago when the owner comes off the list is refused for good. |
 | Live session | Nothing is sent to a recogniser. The sound goes to the held store, as past a spent allowance, and no release sends it on while the owner is listed. An open session that is not checked at each packet (its sound goes to the queue, or no spending check applied when it started) is closed with 1013 within ten seconds and reconnects into the held store. |
 | Piece already in the Python queue | Waits with `server_text_off`; its attempt is given back. |
 | Piece already in the Go queue | Goes back to `pending` for an hour with its attempt. Its copy in `session-staging/` is still deleted 14 days after the upload, so decide before then. |
 | Voice message, dictation, live words, realtime voice | The request is refused (503, or WebSocket close 1008), and an open socket is closed at the next sound. A realtime voice session that a computer has already opened with its token goes straight to the provider and ends by itself. |
+| Video attached to a chat | The upload succeeds without the words of the clip, now and later, and the app does not say so. The clip's sound is not kept here. |
 
 A process in production that has not read the list yet holds every owner's sound until its first good read.
-Right before each request with sound, the sender checks the owner once more. `omi_server_text_unnamed_total` counts
+Right before each request with sound, the sender checks the owner once more; an open session on our own live model has
+the ten-second check instead. `omi_server_text_unnamed_total` counts
 requests that name no owner, and `omi_server_text_list_reads_total{outcome="unbound"}` checks made in a process that
 never bound the list, where nobody is stopped. Both must stay 0 before anyone is listed. Steps: [rollout cohorts](runbooks/rollout-cohorts.md#no-server-text).
 What changed where: [change note](listen_pusher_pipeline/changes/2026-12-26-no-server-text.md).

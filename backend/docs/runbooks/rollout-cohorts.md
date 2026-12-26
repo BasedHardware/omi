@@ -143,7 +143,8 @@ operator's explicit approval each time.
    sessions within a minute, and phones upload again within a day or once the app is reopened, so run it only once the owner has agreed to
    that. Held live sound follows the normal held-audio rules. A piece whose recovery was running when the owner was
    listed can end as `failed_held`: its sound is kept, and it needs a new recovery.
-   Ask the owner again before their stop is 60 days old: the server then refuses the oldest files on the phone for good.
+   Ask the owner again before the oldest file on their phone was recorded 60 days ago, which can be soon after listing:
+   the server then refuses that file for good. These uploads leave no record here, so ask the owner how old it is.
 
 **Never roll back below this build while anyone is listed.** Older code does not know the list and sends their waiting
 pieces, new uploads and live sound to a recogniser. Fix forward. The list holds at most 499 owners: at 500 its reads
