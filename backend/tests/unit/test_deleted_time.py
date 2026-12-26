@@ -78,6 +78,18 @@ def test_any_other_word_stops_the_process(monkeypatch, word):
         runpy.run_path(rule.__file__)
 
 
+@pytest.mark.parametrize('off', ['off', '', None])
+@pytest.mark.parametrize('stored_cuts', [None, True, [], [{'start': NOW, 'end': NOW}]])
+def test_off_does_not_even_look_at_a_leftover_mark(monkeypatch, off, stored_cuts):
+    monkeypatch.delenv('DELETED_TIME_ENABLED', raising=False)
+    if off is not None:
+        monkeypatch.setenv('DELETED_TIME_ENABLED', off)
+    asked = []
+    recording = Mock(get=lambda field: asked.append(field) or stored_cuts)
+    assert rule.cut_spans(recording) is stored_cuts
+    assert asked == ['deleted_spans']
+
+
 def row(**change: Any) -> dict:
     return {'start': None, 'end': NOW, 'set_at': NOW, **change}
 
