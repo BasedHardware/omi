@@ -94,6 +94,7 @@ from utils.observability.transcription import (
 )
 from utils.pusher import PusherCircuitBreakerOpen
 from utils.live_speaker_suggestions import emit_speaker_suggestion as emit_live_speaker_suggestion
+from utils.stt import server_text
 from utils.stt.streaming import get_stt_service_for_language
 import utils.stt.replay_delivery as replay_delivery
 from utils.stt.live_failure import terminate_live_stt_backoff
@@ -825,6 +826,13 @@ class ListenSessionRuntime:
             logger.warning('Listen heartbeat send after close type=%s', type(error).__name__)
         return self.state.active
 
+    def _sends_past_the_list(self) -> bool:
+        """Whether this session was admitted without the check that stops its sound at each packet."""
+        if getattr(self, 'server_batch_only', False):
+            return True
+        receiver = getattr(self, 'receiver', None)
+        return receiver is not None and not self.use_custom_stt and receiver.cap_admission is None
+
     async def _heartbeat(self) -> None:
         while self.state.active:
             telemetry_call(getattr(self, 'receiver', None), 'lane_meter', 'flush')
@@ -838,6 +846,10 @@ class ListenSessionRuntime:
                     audio_received_at=self.state.last_audio_received_time,
                 )
             if not await self._send_ping():
+                break
+            if self._sends_past_the_list() and server_text.refused(self.request.uid):
+                # This session's sound goes to the queue or to a recogniser. The next one goes to the held store.
+                await self.conversations.reconnect_for_capture_policy()
                 break
             if self.state.last_activity_time and time.time() - self.state.last_activity_time > 90:
                 self.state.close_code = 1001
@@ -981,7 +993,7 @@ class ListenSessionRuntime:
         ladder_session = False
         if admission is not None:
             await admission.refresh(force=bool(invalidated), subscription=subscription)
-            if getattr(self.receiver, 'cap_paused', False) and admission.managed:
+            if getattr(self.receiver, 'cap_paused', False) and admission.managed and not admission.text_off:
                 if await self.receiver.initialize_stt() and not getattr(self.receiver, 'cap_paused', False):
                     self.receiver.note_deferred_stream_opened()
                     self.receiver.ensure_live_demand_routing()

@@ -246,7 +246,7 @@ abstract class AppLocalizations {
   /// Message for delete confirmation dialog
   ///
   /// In en, this message translates to:
-  /// **'This also deletes its memories, tasks, and audio files.'**
+  /// **'Its tasks, audio and memories are deleted too, except memories you wrote or edited.'**
   String get deleteConversationMessage;
 
   /// Confirm button label
@@ -18564,7 +18564,7 @@ abstract class AppLocalizations {
   /// Message of the confirm dialog for deleting several selected conversations
   ///
   /// In en, this message translates to:
-  /// **'This also deletes their memories, tasks, and audio files.'**
+  /// **'Their tasks, audio and memories are deleted too, except memories you wrote or edited.'**
   String get deleteConversationsMessage;
 
   /// Undo toast after deleting several conversations

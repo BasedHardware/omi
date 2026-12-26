@@ -3,7 +3,7 @@
 import yaml
 
 from config import go_audio_saver, go_batch
-from tests.unit.test_record_seal_sweeper_deploy import BACKEND, render
+from tests.unit.test_record_seal_sweeper_deploy import BACKEND, CHART, render
 
 NAME = 'go-playback-saver'
 ENABLE = ('--set', 'audioSaver.enabled=true')
@@ -28,11 +28,16 @@ def test_opt_in_and_rollback():
 
 
 def test_a_trial_is_one_pod_that_nothing_starts_again():
-    trial = (*ENABLE, '--set', 'audioSaver.stopUsd=2')
-    docs = documents(*trial)
-    assert ('Deployment', NAME) not in docs
+    trial = ('-f', str(CHART / 'prod_audio_saver_trial_values.yaml'))
+    docs = documents(*trial, '-s', 'templates/audio-saver.yaml')
+    # What the trial applies: nothing of the GPU workers.
+    assert set(docs) == {
+        ('PriorityClass', 'prod-omi-batch-pipeline-worker-audio-saver'),
+        ('Job', NAME),
+        ('PodMonitoring', NAME),
+    }
     spec = docs['Job', NAME]['spec']
-    assert spec['backoffLimit'] == 0 and 'parallelism' not in spec
+    assert spec['backoffLimit'] == 0 and spec['activeDeadlineSeconds'] == 4 * 3600 and 'parallelism' not in spec
     pod = spec['template']['spec']
     assert pod.pop('restartPolicy') == 'Never'
     pod['containers'][0]['env'].remove({'name': 'GO_BATCH_AUDIO_SAVER_STOP_USD', 'value': '2'})

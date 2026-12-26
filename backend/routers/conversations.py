@@ -2907,7 +2907,7 @@ def _delete_conversation_under_gate(
 
     if cascade:
         # Commit intent before retraction or cleanup; failures must never undo this guard.
-        conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
+        cascade_sources = conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=expected_exists)
         # Prompt vectors are derived evidence; purge immediately after intent.
         delete_owner_prompt_embedding_cache(uid, conversation_id)
 
@@ -2916,9 +2916,11 @@ def _delete_conversation_under_gate(
         # Any real memory still raises instead of being orphaned by conversation deletion.
         # Preserve the post-intent retraction check: an earlier emptiness hint
         # could miss a canonical commit that won immediately before the gate.
-        if not retraction_can_be_skipped(uid, conversation_id, memory_service=memory_service, db_client=db_client):
+        if not retraction_can_be_skipped(
+            uid, conversation_id, memory_service=memory_service, db_client=db_client, cascade_sources=cascade_sources
+        ):
             try:
-                memory_service.retract_conversation_memories(uid, conversation_id)
+                memory_service.retract_conversation_memories(uid, conversation_id, cascade_sources=cascade_sources)
             except ConversationReplacementConflictError as error:
                 logger.exception('event=conversation_delete outcome=retraction_conflict')
                 # Concurrent same-account memory writes kept winning the

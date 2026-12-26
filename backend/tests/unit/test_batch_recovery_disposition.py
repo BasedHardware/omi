@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import traceback
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -54,7 +55,11 @@ def test_async_soniox_boundary_logs_type_and_preserves_failure(monkeypatch, capl
     if broken_logging:
         monkeypatch.setattr(disposition.logger, 'warning', Mock(side_effect=RuntimeError('logging failed')))
     with caplog.at_level(logging.WARNING), pytest.raises(disposition.RecoveryFailure) as raised:
-        asyncio.run(recognizers.second_transcribe_async(object(), b'input', object(), second_chance=True))
+        asyncio.run(
+            recognizers.second_transcribe_async(
+                SimpleNamespace(owner_id='owner'), b'input', object(), second_chance=True
+            )
+        )
     failure = raised.value
     assert (failure.stage, failure.reason, str(failure)) == ('provider', 'provider_failed', 'provider_failed')
     assert failure.__cause__ is None and failure.__suppress_context__

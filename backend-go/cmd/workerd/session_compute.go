@@ -36,14 +36,18 @@ type sessionGPU struct {
 	shutdownCall time.Duration
 }
 
+const serverTextCheckTimeout = 5 * time.Second
+
 func (s sessionGPU) Pull(ctx context.Context, request batch.PullRequest) ([]batchLeaseWire, error) {
 	packed, err := s.store.ClaimGPU(ctx, request.Limit, request.BackfillSlots, request.MaxItemSeconds+0.5/16000, s.lease, s.attemptCap())
-	if err != nil {
+	if err != nil || len(packed) == 0 {
 		return nil, err
+	}
+	if waiting, checkErr := s.waitsForServerText(ctx, packed); waiting || checkErr != nil {
+		return nil, checkErr
 	}
 	leases, unreadable, err := deliverSessionLeases(packed)
 	if err != nil {
-		// The caller gets an error, so no worker will ever report on any of these.
 		return nil, errors.Join(err, s.undeliver(ctx, packed, unreadable))
 	}
 	return leases, nil
@@ -438,4 +442,22 @@ func (s sessionGPU) attemptCap() int {
 		return s.maxAttempts
 	}
 	return sessionstore.DefaultMaxAttempts
+}
+
+// waitsForServerText puts a claim back when its owner's sound may not be recognised.
+// A claim holds one session, so all of its leases have one owner. The claim is already saved, so the
+// worker giving up on this pull must not end the check: the chunks would stay reserved with nobody on them.
+func (s sessionGPU) waitsForServerText(ctx context.Context, packed []sessionstore.Lease) (waits bool, err error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), serverTextCheckTimeout)
+	defer cancel()
+	err = s.queue.Tenant(ctx, packed[0].Chunk.UID, func(sc *queue.Scope) error {
+		a := sc.Admitting()
+		cause := s.store.CheckServerText(ctx, a, "gpu")
+		if cause == nil {
+			return nil
+		}
+		waits = true
+		return s.store.HoldGPU(ctx, a, packed, cause)
+	})
+	return waits, err
 }

@@ -47,6 +47,8 @@ from database.legal_holds import (
     assert_destructive_operation_transaction,
     assert_legal_hold_inactive_transaction,
     assert_no_destructive_operation_transaction,
+    current_destructive_operation_token,
+    destructive_gate_active,
     external_write_fence,
 )
 from database import short_term_memories as short_term_db
@@ -54,6 +56,7 @@ from ._client import get_firestore_client
 from models.memories import confidence_fields_for_evidence, merge_evidence_sets
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils import encryption
+from utils.metrics import MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL
 from utils.other.list_budget import (
     ListReadBudget,
     ListReadBudgetExhausted,
@@ -1410,13 +1413,14 @@ def detach_conversation(
     """Unlink a row the person wrote or edited from a conversation that is being deleted."""
     database = _get_db(firestore_client)
     memory_ref = database.collection(users_collection).document(uid).collection(memories_collection).document(memory_id)
-    _detach_conversation_transaction(database.transaction(), database, memory_ref, uid, conversation_id, gate_token)
+    if _detach_conversation_transaction(database.transaction(), database, memory_ref, uid, conversation_id, gate_token):
+        MEMORY_KEPT_ON_CONVERSATION_DELETION_TOTAL.inc()
 
 
 @transactional
 def _detach_conversation_transaction(
     transaction: Any, database: Any, memory_ref: Any, uid: str, conversation_id: str, gate_token: Optional[str]
-) -> None:
+) -> bool:
     if gate_token is None:
         assert_legal_hold_inactive_transaction(transaction, database, uid=uid)
         assert_no_destructive_operation_transaction(transaction, database, uid=uid)
@@ -1426,15 +1430,21 @@ def _detach_conversation_transaction(
         )
     doc_snapshot = memory_ref.get(transaction=transaction)
     if not doc_snapshot.exists:
-        return
+        return False
     stored = _prepare_memory_for_read(_typed_doc(doc_snapshot), uid) or {}
+    original = cast(List[Any], stored.get('evidence') or [])
     evidence = [
         entry
-        for entry in cast(List[Any], stored.get('evidence') or [])
+        for entry in original
         if not isinstance(entry, dict)
         or conversation_id
         not in (cast(Dict[str, Any], entry).get('source_id'), cast(Dict[str, Any], entry).get('conversation_id'))
     ]
+    if len(evidence) == len(original) and conversation_id not in (
+        stored.get('conversation_id'),
+        stored.get('memory_id'),
+    ):
+        return False
     erased = _EXTRACTED_FIELDS if evidence else {**_EXTRACTED_FIELDS, **_DEVICE_FIELDS}
     update_payload: Dict[str, Any] = {
         **{field: empty for field, empty in erased.items() if field in stored},
@@ -1445,6 +1455,7 @@ def _detach_conversation_transaction(
     if stored.get('data_protection_level') == 'enhanced':
         update_payload = _encrypt_memory_data(update_payload, uid)
     transaction.update(memory_ref, update_payload)
+    return True
 
 
 def recompute_evidence(uid: str, memory_id: str, *, firestore_client: Any = None) -> List[Dict[str, Any]]:
@@ -1497,7 +1508,19 @@ def delete_memory(uid: str, memory_id: str, *, firestore_client: Any = None) -> 
     user_ref = database.collection(users_collection).document(uid)
     memories_ref = user_ref.collection(memories_collection)
     memory_ref = memories_ref.document(memory_id)
-    memory_ref.delete()
+    if destructive_gate_active(uid, kind='explicit_memory_deletion'):
+        token = current_destructive_operation_token(uid, kind='explicit_memory_deletion')
+        _delete_memory_transaction(database.transaction(), database, memory_ref, uid, token)
+    else:
+        memory_ref.delete()
+
+
+@transactional
+def _delete_memory_transaction(transaction: Any, database: Any, ref: Any, uid: str, token: str) -> None:
+    assert_destructive_operation_transaction(
+        transaction, database, uid=uid, kind='explicit_memory_deletion', token=token
+    )
+    transaction.delete(ref)
 
 
 @_historical_scan_write_without_new_sources

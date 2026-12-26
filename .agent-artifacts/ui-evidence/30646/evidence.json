@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-account-and-sign-out.png",
+      "platform": "mobile-ios",
+      "description": "iPhone 16 Pro, build of 4a3943c47ee, local server and a disposable account. The offer without a close button, the Account sheet, the sign-out question, signed out, and the hold ending behind the open sheet.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-delete-account.png",
+      "platform": "mobile-ios",
+      "description": "iPhone 16 Pro, build of 4a3943c47ee, local server and a disposable account. The same offer, then the three deletion steps to the end: reason, confirmation, DELETE typed, back at sign-in.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-offer-with-close-button.png",
+      "platform": "mobile-ios",
+      "description": "iPhone 16 Pro, build of 4a3943c47ee, local server and a disposable account. An offer with a close button has no Account, and the close button still leads on.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

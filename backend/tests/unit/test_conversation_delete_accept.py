@@ -541,6 +541,31 @@ def test_held_cascade_delete_is_hidden_and_retained_until_release_then_erased(pl
     _advance(plane, 3600)
     outcomes, _ = _drain_erasures(plane, cascade)
     assert 'erased' in outcomes and cascade.erased == ['c1']
+    assert _tombstone(plane, 'c1')['legal_hold_deferred'] is False
+
+
+@pytest.mark.parametrize('stop', ['failure', 'new_hold'])
+def test_released_source_keeps_its_deferral_until_the_erasure_commits(plane, cascade, monkeypatch, stop):
+    _hold(plane)
+    with TestClient(cascade.app) as client:
+        assert client.delete('/v1/conversations/c1?cascade=true').status_code == 204
+    _hold(plane, active=False)
+    _advance(plane, purge_jobs.HOLD_RECHECK_SECONDS)
+
+    def interrupted(*args, **kwargs):
+        if stop == 'failure':
+            raise RuntimeError('audio unavailable')
+        plane.docs.pop(_conversation_path('c1'))
+        _hold(plane)
+
+    monkeypatch.setattr(conversations, 'erase_accepted_conversation', interrupted)
+    if stop == 'failure':
+        with pytest.raises(RuntimeError, match='audio unavailable'):
+            _drain_erasures(plane, cascade, passes=1)
+    else:
+        assert _drain_erasures(plane, cascade, passes=1)[0] == ['held']
+    assert _tombstone(plane, 'c1')['legal_hold_deferred'] is True
+    assert _erasure(plane, 'c1') is not None
 
 
 def test_held_non_cascade_delete_is_hidden_retained_and_arms_no_erasure(plane, cascade):
