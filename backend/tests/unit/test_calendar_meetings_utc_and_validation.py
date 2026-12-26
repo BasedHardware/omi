@@ -336,3 +336,15 @@ def test_list_meetings_limit_zero_returns_empty(monkeypatch):
     items = calendar_db.list_meetings('uid-1', limit=0)
     assert items == []
     assert calls == [('limit', 0)]
+
+
+def test_reconcile_request_strips_padded_live_event_ids_and_source():
+    now = datetime.now(timezone.utc)
+    req = calendar_router.ReconcileDeviceMeetingsRequest(
+        calendar_source='  ios_calendar  ',
+        window_start=now,
+        window_end=now + timedelta(days=1),
+        live_event_ids=['  keep  ', 'also-keep'],
+    )
+    assert req.calendar_source == 'ios_calendar'
+    assert req.live_event_ids == ['keep', 'also-keep']
