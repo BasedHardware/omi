@@ -391,9 +391,10 @@ class PendantJournal {
         } else if (outcome == JournalOutcome.conflict) {
           store.conflicted(gap);
         } else if (store.isPending(gap)) {
-          final partial = outcome == JournalOutcome.partial;
-          if (partial && store.sendRest(gap)) continue;
-          store.failed(gap, host.now(), counted: !partial);
+          if (outcome == JournalOutcome.partial && store.sendRest(gap)) continue;
+          // A 409 is an answer: the piece was not stored, so the attempt is not used up.
+          final answered = outcome == JournalOutcome.partial || outcome == JournalOutcome.pending;
+          store.failed(gap, host.now(), counted: !answered);
           return;
         }
       }

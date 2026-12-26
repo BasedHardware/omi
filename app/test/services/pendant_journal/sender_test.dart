@@ -141,7 +141,6 @@ void main() {
   for (final (name, status, body) in [
     ('busy', 429, {'detail': 'rate_limited'}),
     ('failing', 503, null),
-    ('undecided', 409, {'detail': 'unverified_neighbour'}),
     ('answering with something else', 200, {'type': 'unexpected'}),
   ]) {
     test('a server that is $name leaves the audio and the cut for a later round', () async {
@@ -210,6 +209,23 @@ void main() {
       },
       2
     ),
+    ('pending', {'status': 'pending'}, 2),
+    (
+      'pending under detail',
+      {
+        'detail': {'status': 'pending'}
+      },
+      2
+    ),
+    ('with a word this version does not know', {'detail': 'unverified_neighbour'}, 2),
+    (
+      'with a status this version does not know',
+      {
+        'detail': {'status': 'something_new', 'events': []}
+      },
+      2
+    ),
+    ('without an object', 'gateway', 2),
     ('frame_conflict', {'detail': 'frame_conflict'}, 1),
     (
       'frame_conflict as an object',
@@ -335,6 +351,29 @@ void main() {
             expect(await journal.evidence('owner-a', journalRoot, 0, 6049, 1), isNull);
             expect(await journal.evidence('owner-a', journalRoot, 0, 0, 50), isNotNull);
             expect(await journal.evidence('owner-a', journalRoot, 0, 6050, 50), isNotNull);
+          });
+    });
+
+    test('409 frame_conflict: kept as not stored, then uploaded the ordinary way once the recording ends', () async {
+      final attempts = <Object?>[];
+      await sending(
+          (gap, _) {
+            attempts.add(gap['attempt']);
+            return (409, {'detail': 'frame_conflict'});
+          },
+          6000,
+          () async {
+            await settleRounds();
+            await phone.syncAll();
+            expect(attempts, [0, 0], reason: 'each piece is offered once');
+            expect(uploaded, isEmpty);
+            expect(await journal.evidence('owner-a', journalRoot, 0, 0, 6100), isNotNull);
+
+            journal.disconnect(controller, keepSending: true);
+            await settleRounds();
+            await phone.syncAll();
+            expect(attempts, [0, 0]);
+            expect(sentFrames(), audio(50, 6050));
           });
     });
 

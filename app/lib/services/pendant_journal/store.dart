@@ -48,7 +48,7 @@ class JournalGap {
 
 class PendantJournalStore {
   /// What happens to a frame without a receipt. A receipt can still arrive in every state.
-  static const _undecided = 0, _cut = 1, _refused = 2, _held = 3, _offline = 4;
+  static const _undecided = 0, _cut = 1, _refused = 2, _held = 3, _offline = 4, _conflicting = 5;
 
   static const pieceFrames = 3000; // 60 s, the server's limit per request.
   static const offlineFrames = 6000; // A shorter refused stretch is counted, never sent as a recording.
@@ -317,6 +317,10 @@ class PendantJournalStore {
   void decide(String owner, int nowMs) => _transaction(() {
         for (final row in _sql('SELECT id,closed FROM sources WHERE owner=? ORDER BY id').select([owner])) {
           _decideMissing(row['id'], row['closed'] == 1, nowMs - receiptWaitMs);
+          if (row['closed'] == 1) {
+            _sql('UPDATE frames SET state=$_refused WHERE source=? AND state=$_conflicting AND stored=0')
+                .execute([row['id']]);
+          }
           _decideRefused(row['id']);
         }
       });
@@ -397,9 +401,10 @@ class PendantJournalStore {
       if (first == null) return;
       final end = _runEnd(source, _refused, first);
       from = end;
-      // A neighbouring piece may still be refused and lengthen this stretch.
-      final open = _sql('SELECT 1 FROM frames WHERE source=? AND frame IN (?,?) AND stored=0 AND state=$_cut')
-          .select([source, first - 1, end]).isNotEmpty;
+      // A neighbouring piece may still be refused, now or when the recording ends, and lengthen this stretch.
+      final open =
+          _sql('SELECT 1 FROM frames WHERE source=? AND frame IN (?,?) AND stored=0 AND state IN ($_cut,$_conflicting)')
+              .select([source, first - 1, end]).isNotEmpty;
       if (!open) _setState(source, first, end, end - first >= offlineFrames ? _offline : _held);
     }
   }
@@ -435,9 +440,10 @@ class PendantJournalStore {
   void closed(JournalGap gap) =>
       _transaction(() => _endPiece(gap.id, gap._row['source'], gap.first, gap._row['end_frame'], 'closed', _refused));
 
-  /// The server holds other bytes at a position of this piece. Its frames stay here and are never offered again.
-  void conflicted(JournalGap gap) =>
-      _transaction(() => _endPiece(gap.id, gap._row['source'], gap.first, gap._row['end_frame'], 'conflict', _held));
+  /// The server holds other bytes at a position of this piece, so it is not offered again. Its frames count as
+  /// refused once the recording has ended; until then a receipt can still prove them.
+  void conflicted(JournalGap gap) => _transaction(
+      () => _endPiece(gap.id, gap._row['source'], gap.first, gap._row['end_frame'], 'conflict', _conflicting));
 
   /// Replaces a piece the server holds in part by its frames without a receipt, at the same attempt and between
   /// the same neighbours. False when no frame of it was confirmed, so asking again at once would change nothing.
@@ -483,14 +489,12 @@ class PendantJournalStore {
   // ---- Account --------------------------------------------------------------------------------------
 
   /// Whether a finished recording of [owner] still waits for a decision or an answer.
-  bool hasWork(String owner) =>
-      _sql('''SELECT EXISTS(SELECT 1 FROM sources s WHERE owner=? AND (
+  bool hasWork(String owner) => _sql('''SELECT EXISTS(SELECT 1 FROM sources s WHERE owner=? AND (
       EXISTS(SELECT 1 FROM gap_pieces WHERE source=s.id AND status='pending') OR
       EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0 AND state=$_offline) OR
       EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0 AND state=$_refused) OR
-      (closed=1 AND EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0 AND state=$_undecided)))) AS n''')
-          .select([owner]).single['n'] ==
-      1;
+      (closed=1 AND EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0 AND state IN ($_undecided,$_conflicting)))))
+      AS n''').select([owner]).single['n'] == 1;
 
   int pendingFrames(String owner) =>
       _sql('SELECT count(*) AS n FROM sources s JOIN frames f ON s.id=f.source WHERE s.owner=? AND f.stored=0')

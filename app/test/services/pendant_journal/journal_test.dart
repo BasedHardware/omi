@@ -207,19 +207,35 @@ void main() {
       expect((store.nextGap(_owner, later)!.first, store.nextGap(_owner, later)!.toJson()['attempt']), (100, 0));
     });
 
-    test('that conflicts on the server is never offered again and never evicted or handed on', () {
-      record(0, 6500);
-      store.applyReceipt(_owner, journalEvent([(0, 100)]));
-      store.applyReceipt(_owner, journalEvent([(6400, 6500)]));
-      store.decide(_owner, later);
-      for (var gap = store.nextGap(_owner, later); gap != null; gap = store.nextGap(_owner, later)) {
-        store.conflicted(gap);
+    test('that conflicts on the server waits for the end of the recording, then counts as refused', () {
+      for (final (epoch, frames, handedOn) in [(0, 6000, 6000), (1, 5999, 0)]) {
+        final source = journalSource(epoch: epoch);
+        final id = record(0, frames + 200, source: source);
+        store.applyReceipt(_owner, journalEvent([(0, 100)], source: source));
+        store.applyReceipt(_owner, journalEvent([(frames + 100, frames + 200)], source: source));
+        store.decide(_owner, later);
+        for (var gap = store.nextGap(_owner, later); gap != null; gap = store.nextGap(_owner, later)) {
+          store.conflicted(gap);
+        }
+        store.decide(_owner, later * 2);
+        expect(store.nextGap(_owner, later * 2), isNull);
+        expect(store.nextOffline(_owner), isNull);
+        expect(store.hasWork(_owner), isFalse);
+        expect(store.evidence(_owner, journalRoot, epoch, 0, frames + 200), isNotNull);
+
+        store.closeSource(id);
+        expect(store.hasWork(_owner), isTrue);
+        store.decide(_owner, later * 2);
+        var taken = 0;
+        for (var run = store.nextOffline(_owner); run != null; run = store.nextOffline(_owner)) {
+          taken += run.packets.length;
+          store.release(run);
+        }
+        expect(taken, handedOn);
+        expect(store.nextGap(_owner, later * 2), isNull);
+        expect(store.hasWork(_owner), isFalse);
       }
-      store.decide(_owner, later * 2);
-      expect(store.nextGap(_owner, later * 2), isNull);
-      expect(store.nextOffline(_owner), isNull);
-      expect(store.pendingFrames(_owner), 6300);
-      expect(store.hasWork(_owner), isFalse);
+      expect(store.pendingFrames(_owner), 5999, reason: 'the shorter stretch stays');
     });
 
     void refuse(int frames) {

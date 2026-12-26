@@ -19,6 +19,10 @@ enum JournalOutcome {
   /// It did not use the piece and never will.
   closed,
 
+  /// It has not decided, or answers a reason this version does not know. The piece is offered again later.
+  pending,
+
+  /// No answer. The server may hold the piece.
   unknown,
 }
 
@@ -28,6 +32,7 @@ class JournalTransport {
   JournalTransport(this.endpoint, this.token, this.allowed);
 
   static const JournalAnswer _unknown = (outcome: JournalOutcome.unknown, receipts: []);
+  static const JournalAnswer _pending = (outcome: JournalOutcome.pending, receipts: []);
   static const JournalAnswer _closed = (outcome: JournalOutcome.closed, receipts: []);
   static const _maxReply = 4 * 1024 * 1024; // A receipt names every frame of its pack.
 
@@ -64,16 +69,23 @@ class JournalTransport {
     }
     // 422 refuses these exact bytes and neighbours, which no retry can change.
     if (response.statusCode == HttpStatus.unprocessableEntity) return _closed;
-    if (response.statusCode != HttpStatus.ok && response.statusCode != HttpStatus.conflict) return _unknown;
+    if (response.statusCode == HttpStatus.conflict) return _refusal(body.takeBytes());
+    if (response.statusCode != HttpStatus.ok) return _unknown;
     final reply = jsonDecode(utf8.decode(body.takeBytes()));
     if (reply is! Map<String, dynamic>) return _unknown;
-    if (response.statusCode == HttpStatus.conflict) return _refusal(reply);
     final receipt = AudioCustodyEvent.parse(reply);
     return receipt == null ? _unknown : (outcome: JournalOutcome.stored, receipts: [receipt]);
   }
 
   /// A 409 names its reason at the top level or under `detail`, as a word or as an object.
-  static JournalAnswer _refusal(Map<String, dynamic> reply) {
+  static JournalAnswer _refusal(List<int> answer) {
+    final Object? reply;
+    try {
+      reply = jsonDecode(utf8.decode(answer));
+    } on FormatException {
+      return _pending;
+    }
+    if (reply is! Map<String, dynamic>) return _pending;
     final detail = reply['detail'];
     final body = detail is Map<String, dynamic> ? detail : reply;
     final events = body['events'];
@@ -88,7 +100,7 @@ class JournalTransport {
                 if (AudioCustodyEvent.parse(event) case final receipt?) receipt
           ],
         ),
-      _ => _unknown,
+      _ => _pending,
     };
   }
 
