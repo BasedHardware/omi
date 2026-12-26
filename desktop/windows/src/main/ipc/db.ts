@@ -20,7 +20,7 @@ import {
   type RecoveryStatus
 } from './dbRecovery'
 import { captureError } from '../sentry'
-import { wipeUserDataOn } from './dbWipe'
+import { startedBeforeWipe, wipeUserDataOn } from './dbWipe'
 import {
   deleteRewindRowsOn,
   heldImagePathsOn,
@@ -793,6 +793,7 @@ const LOCAL_CONVERSATION_COLUMNS =
   'sync_state AS syncState, segments_json AS segmentsJson, cloud_id AS cloudId, sync_attempts AS syncAttempts, sync_error AS syncError'
 
 export function insertLocalConversation(c: LocalConversation): void {
+  if (startedBeforeWipe(c)) return
   cachedStmt(
     get(),
     'INSERT OR REPLACE INTO local_conversation (id, started_at, ended_at, transcript, created_at, kind, messages, title, sync_state, segments_json, cloud_id, sync_attempts, sync_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -1645,14 +1646,8 @@ export function pruneHeldRewindRows(file: string, cutoffTs: number): void {
 
 export function deleteRewindFramesOlderThan(cutoffTs: number): RewindFrame[] {
   const d = get()
-  const select = cachedStmt(
-    d,
-    `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`
-  )
-  const del = cachedStmt(
-    d,
-    'DELETE FROM rewind_frames WHERE ts < ?'
-  )
+  const select = cachedStmt(d, `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`)
+  const del = cachedStmt(d, 'DELETE FROM rewind_frames WHERE ts < ?')
   const pruneOlderThan = d.transaction((cutoff: number) => {
     const doomed = select.all(cutoff) as RewindFrame[]
     del.run(cutoff)
