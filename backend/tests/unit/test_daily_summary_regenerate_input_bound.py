@@ -4,6 +4,7 @@ from types import ModuleType
 from unittest.mock import patch
 
 import pytest
+from fastapi import HTTPException
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-fake-for-unit-tests')
 os.environ.setdefault(
@@ -101,8 +102,11 @@ def _regenerate(users_router, day):
     ):
         summaries_db.get_daily_summary.return_value = {'id': 's1', 'date': '2026-09-01'}
         notif_db.get_user_time_zone.return_value = 'UTC'
-        convs_db.get_conversations.return_value = [{'id': c.id} for c in day] + [{'id': 'q', 'v3_quiet_repair': True}]
+        rows = [{'id': c.id} for c in day] + [{'id': 'q', 'v3_quiet_repair': True}]
+        convs_db.get_conversations.side_effect = lambda *_args, limit=100, **_kwargs: rows[:limit]
         users_router.regenerate_daily_summary('s1', uid='u1', x_app_platform='ios')
+        # The result replaces the stored recap, so the read may not leave a conversation out.
+        assert convs_db.get_conversations.call_args.kwargs['complete'] is True
     return seen['ids']
 
 
@@ -120,6 +124,14 @@ def test_regenerate_keeps_a_normal_day_whole():
     day = [_conversation(i, 2_000) for i in range(4)]
 
     assert _regenerate(users_router, day) == ['c0', 'c1', 'c2', 'c3']
+
+
+def test_regenerate_reads_a_day_of_more_than_100_conversations_whole():
+    import routers.users as users_router
+
+    day = [_conversation(i, 10) for i in range(130)]
+
+    assert len(_regenerate(users_router, day)) == 130
 
 
 class _Stop(Exception):
@@ -147,13 +159,16 @@ def test_web_generate_recap_bounds_a_heavy_day():
     ):
         notif_db.get_user_time_zone.return_value = 'UTC'
         notif_db.get_all_tokens.return_value = ['token']
-        convs_db.get_conversations.return_value = [{'id': c.id} for c in day]
+        convs_db.get_conversations.side_effect = lambda *_args, limit=100, **_kwargs: seen.update(limit=limit) or [
+            {'id': c.id} for c in day
+        ]
         with pytest.raises(_Stop):
             users_router.test_daily_summary(
                 users_router.TestDailySummaryRequest(date='2026-09-01'), uid='u1', x_app_platform='web'
             )
 
     assert seen['ids'] == ['c2', 'c3']
+    assert seen['limit'] == users_router.recap_window.MAX_ROWS
 
 
 def test_regenerate_records_a_truncated_day_like_the_scheduled_job():
@@ -174,3 +189,27 @@ def test_regenerate_records_nothing_for_a_normal_day():
         _regenerate(users_router, [_conversation(i, 2_000) for i in range(4)])
 
     recorded.assert_not_called()
+
+
+def test_regenerate_can_be_retried_at_once_after_an_empty_day():
+    import routers.users as users_router
+
+    cache = {}
+    with patch.object(users_router, 'enforce_chat_quota'), patch.object(
+        users_router, 'daily_summaries_db'
+    ) as summaries_db, patch.object(users_router, 'notification_db') as notif_db, patch.object(
+        users_router, 'conversations_db'
+    ) as convs_db, patch.object(
+        users_router, 'get_generic_cache', side_effect=cache.get
+    ), patch.object(
+        users_router, 'set_generic_cache', side_effect=lambda key, data, ttl: cache.update({key: data})
+    ), patch.object(
+        users_router, 'delete_generic_cache', side_effect=cache.pop, create=True
+    ):
+        summaries_db.get_daily_summary.return_value = {'id': 's1', 'date': '2026-09-01'}
+        notif_db.get_user_time_zone.return_value = 'UTC'
+        convs_db.get_conversations.return_value = []
+        for _ in range(2):
+            with pytest.raises(HTTPException) as refused:
+                users_router.regenerate_daily_summary('s1', uid='u1', x_app_platform='ios')
+            assert refused.value.status_code == 400

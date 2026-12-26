@@ -54,7 +54,9 @@ Lane B needs to provide a bounded drain and fenced handback API before enabling 
 | `RECONCILE_MAX_ATTEMPTS` | 20 | 1–1000000 attempts |
 | `GO_BATCH_SESSION_BYOK` | `on` | `on` or `off`. Kill switch for session admissions whose signed owner proof claims BYOK funding; `off` refuses them with 403 |
 | `GO_BATCH_KEEP_STAGED_AUDIO` | `on` | `on` or `off`. Settled chunks keep their staged source audio until the bucket lifecycle or a privacy purge removes it; `off` deletes it at settlement |
-| `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `on` or `off`. A published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
+| `GO_BATCH_AUDIO_SAVER_KEY` | unset | Separate key of at least 32 bytes for the ownerless audio claim and the three owner-scoped audio routes only. Required for pull. |
+| `GO_BATCH_SAVE_SESSION_AUDIO` | `on` | `pull` leases up to 64 owed sessions at a time to the saver, and sends a task only for those it hands back. With `on`, a published session asks Python to save its playable audio, one save at a time, again 15 minutes after a save that never answered. `off` asks for nothing: sessions stay owed and are asked for once it is on again. `omi_go_batch_session_audio_unsaved` counts them either way |
+| `GO_BATCH_REPEAT_CHECK_ENABLED` | `on` | `on` or `off`. A metered iPhone file waits to be counted until its owner's live recordings can show it is a repeat; `off` counts new files at settlement. Files already waiting still resolve |
 
 Run `workerd migrate` with the migrator's Postgres URL before starting the worker against a
 new schema. Use the [dev Helm chart](../../deploy/workerd) to render the migration Job and
@@ -99,7 +101,7 @@ the chunk row as cost evidence. GPU leases label it `funding: byok`.
 | Shutdown stops vendor claims and lets running calls finish and settle within the two `SHUTDOWN_SECONDS` phases. Lease expiry recovers a call that outlasts them. | `TestVendorCallFinishesAndSettlesAfterShutdownStarts`, `TestShutdownClaimsNothingFromAFreedSlot` |
 | Soniox cleanup follows the committed transcript. Expiry and replay settle it once without another send. | `TestVendorReceiptSurvivesRelease` |
 | Each Soniox file and transcription path is durable in `soniox_staging` before cleanup is armed; a pass that never releases is swept every 30 s. | `TestSonioxStagingIsDurableBeforeCleanup`, `TestSonioxSweepRemovesStrandedCopies` in speech |
-| A settled chunk, completed or failed, keeps its staged audio and object reference. Conversation deletion, account erasure and a policy refusal still remove it. | `TestSettledChunkKeepsStagedAudioUntilPurged`, `TestRevokedJournalLosesStagedAudioAtSettlement`, `TestReplayedReceiptKeepsStagedAudio` |
+| A settled chunk, completed or failed, keeps its staged audio and object reference. Conversation deletion and account erasure still remove it. | `TestSettledChunkKeepsStagedAudioUntilPurged`, `TestReplayedReceiptKeepsStagedAudio` |
 | Reserved vendor sends use the managed key and refuse owner keys before any request, without leaking a key | `TestReservedSendsUseTheManagedCredential`, `TestReservedSendsRefuseOwnerKeysWithoutNetworkOrLeak` in speech |
 | A Modulate chunk names its language to Velma-2 only when batch Parakeet cannot serve it and the owner's `single_language_mode` is exactly true (Python #28989). The preference read is fenced, answers from its last transaction attempt, is bounded at 750 ms, and fails open to auto-detect on `omi_fallback_total{component="stt_prerecorded"}`; Soniox chunks never read it. A deleting owner's chunk is neither authorized nor sent, and counts no fallback. | `TestLanguageGateMirrorsPythonSingleLanguageHint`, `TestLanguageGateDoesNotCountAnEndedCall`, `TestVendorSendsGatedLanguageHint`, `TestVendorSendsNothingForADeletingOwner`, `TestSingleLanguageNeedsExplicitTrue` and `TestSingleLanguageAnswersFromTheLastAttempt` in sessionstore |
 
@@ -322,6 +324,12 @@ conversation are spaced by how long it has waited, from 30 seconds to 15
 minutes. This applies to external uploads. A shutdown starts no new attempt and
 lets the current one finish within its four seconds.
 
+An owner in the `no-server-text` cohort gets no recogniser, neither the GPU nor a vendor
+([rules](../../../backend/docs/stt-cap-dispatch.md#owners-without-server-text)). The owner's membership is
+read after a GPU claim and before each vendor send. The chunk then returns to `pending` with its attempt, for
+up to an hour, or about 30 seconds on the GPU when the membership cannot be read. A reply to sound that had
+already left is kept. `omi_session_server_text_checks_total{recogniser,outcome}` counts the checks.
+
 Settlement refuses a result publication could not read. A stored one is left out
 of its session, keeps its row in Postgres and counts on
 `omi_session_firestore_operations_total{path="flush",operation="skipped_result"}`,
@@ -342,6 +350,14 @@ possible merged sources and more than 64 retained markers keep the text hidden.
 The check stops after 25 days because tombstones are kept for 30. The session keeps its
 old attempt when it reopens, so after a rollback an older worker leaves it waiting
 and a newer one can still publish it.
+
+An upload can name a live conversation that no longer exists. The server removes one
+that stayed empty and leaves no tombstone. After an hour without new audio the upload
+gets its own conversation, unless a tombstone or purge notice names the missing one or
+the recording is older than 25 days, when a tombstone may have expired. A manual merge
+removes its sources without tombstones, so the upload also waits if the owner deleted a
+merged conversation since the recording began, or if a deletion record can't rule that
+out. A match saved by device keeps waiting.
 
 `omi_go_batch_unpublished_sessions_over_1h{step}` counts sessions whose finished
 text has waited over an hour: `create` has no conversation yet, `update` has one
@@ -396,6 +412,8 @@ one back on request, set its `already_recorded` to `0`: the next release takes i
 The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
+For each listed owner the query checks once whether all work through the sealed epoch has settled.
+A drained epoch excludes expired chunks through that epoch. The release still checks ownership under lock.
 The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded"}`, 410 for an erased owner
 or one being deleted (final: Python stops retrying) and 503 for a store or storage error. `omi_go_batch_paid_release_total{state}` counts the answers.
 `"dry_run": true` answers the same, rolls the release back and is not counted.
@@ -403,6 +421,7 @@ or one being deleted (final: Python stops retrying) and 503 for a store or stora
 | Rule | Test |
 | --- | --- |
 | Unpaid answers `unpaid`; a dry run answers without releasing; paid releases once; a retried key releases nothing; an owner being deleted or erased is 410 and keeps its parked rows; malformed bodies are 422; no proof is 401 | `TestSessionPaidReleaseRouteReleasesOnlyAfterThePlanIsPaid` |
+| A sealed owner with many expired chunks advances the cursor within a bounded block budget. Retry resumes from the last completed page | `TestCoverDueSkew` in sessionstore |
 | Covered: expired audio reopens once; racing calls charge once; a finite allowance releases oldest first within its limit; every fence holds | `TestCoveredReleaseReopensExpiredAudioOnce`, `TestConcurrentCoveredReleasesChargeOnce`, `TestFiniteCoverReleasesOldestFirstWithinTheLimit`, `TestAudioStaysClosedBehindEveryFence` |
 | Expired audio needs its exact stored copy, read again under the lock; a storage error commits nothing and the same key succeeds later | `TestPaidReleaseReopensOnlyAudioTheBucketStillHas`; `TestExpiredAudioWithoutItsCopyStaysClosed`, `TestStorageFailureLeavesTheReleaseToRetry`, `TestExpiredAudioIsCheckedAgainUnderTheLock` and `TestExpiredCopyLookupsAreBoundedPerCall` in sessionstore |
 | Audio whose words a live recording already has is set aside, not released or charged; a gap, more than 10 s of new audio, more new than repeated audio, another phone or source, an Android or unknown phone, a recording whose words are not all proven and a guessed time are not repeats | `TestReleaseSetsAsideOnlyAudioAConversationHolds`, `TestAudioOfAnUnknownTimeOrPhoneIsNotCompared`, `TestAFileWithMoreNewThanRepeatedAudioIsReleased` in sessionstore |
@@ -451,7 +470,7 @@ is `{"version":1,"pieces":[{"key","state","conversation_id","capture_start","cap
 plus `result` when `results` is true. It only reads. An erased owner answers `{"version":1,"gone":true}`.
 
 `ready`: its words are in the conversation and its staged audio is still there. `refused`: the owner, the session
-or the conversation was deleted or is being purged, or cloud sync was off. `expired`: the audio was deleted, or its
+or the conversation was deleted or is being purged, or cloud sync is or was off. `expired`: the audio was deleted, or its
 deletion is scheduled. The last two answer with nothing but the key and the state. A piece that is unknown, belongs
 to someone else, was withheld or is not written yet is left out. Results stop at 4 MiB but always include the first
 one, so the caller asks again for the rest. Python checks privacy, deletion and cloud sync in Firestore as well.
@@ -501,6 +520,12 @@ compute reports. Expiry and privacy fences can also reduce depth.
 `omi_go_batch_interrupted_chunks_total{route,cause,outcome}` counts vendor sends
 without a transcript and grants whose worker was lost. `outcome="failed"` is a
 chunk with no attempt or resend left; its row keeps the cause as `failure_reason`.
+`omi_session_vendor_deletion_checks_total{stage,outcome}` counts the deletion checks
+around each vendor send. `send_blocked` is speech of a deleted card that is not cut from
+its recording yet, `span_overlap` a chunk that a cut covers in part, `span_unknown` a cut
+that cannot be compared with the chunk because its bounds or the capture clock are not
+usable, and `invalid_binding` a broken merge chain. These chunks wait and are asked about
+again. `unavailable` is a check that could not be read.
 
 Use **max** across workerd replicas for the database-wide gauges under
 `omi_go_batch_route_`. Compare `pending` plus `reserved` with arrival and

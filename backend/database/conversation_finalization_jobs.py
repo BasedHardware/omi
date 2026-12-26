@@ -14,6 +14,7 @@ import socket
 from hashlib import sha256
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal, Mapping, NotRequired, TypedDict
+from uuid import uuid4
 
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
@@ -25,8 +26,13 @@ from config.firestore_read_levers import lever_enabled
 from config.account_cutover import cutover_enforcement_enabled
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
+from config.policy.kill_switches import kill_switch
 from config.refactor_modes import cohort_configured
 from database import conversations as conversations_db
+from database.go_conversation_purge import GO_SESSION_BINDING
+from utils.batch_pipeline import empty_transcription
+from utils.sync import capture_end
+from utils.conversations.fragment_visibility import is_relevance_discarded
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database import account_cutover as account_cutover_db
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
@@ -1072,6 +1078,7 @@ def _claim_finalization_job_txn(
     projection_collection: Any | None = None,
     count_worker_claim: bool = False,
     account_deletion_collection: Any | None = None,
+    claim_id: str | None = None,
 ) -> FinalizationClaim:
     snapshot = job_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
@@ -1120,21 +1127,23 @@ def _claim_finalization_job_txn(
         and now >= job['sync_revision_not_before']
     ):
         return _claim_result('not_actionable')
-    if status == 'leased':
+    # A commit whose reply was lost runs this again: the lease it finds is its own.
+    ours = status == 'leased' and claim_id is not None and job.get('lease_claim_id') == claim_id
+    if status == 'leased' and not ours:
         lease_expires_at = job.get('lease_expires_at')
         if isinstance(lease_expires_at, datetime) and lease_expires_at > now:
             return _claim_result('leased')
     if status not in ('queued', 'leased'):
         return _claim_result('not_actionable')
 
-    lease_epoch = int(job.get('lease_epoch') or 0) + 1
+    lease_epoch = int(job.get('lease_epoch') or 0) + (0 if ours else 1)
     lease_expires_at = now + timedelta(seconds=lease_seconds)
     # Keep the failed-processing count separate from worker claims: a live
     # pusher session handoff is not a failed attempt. Each accepted Cloud Tasks claim
     # consumes one durable worker slot, including a worker killed before it can
     # write a failure. The transaction and lease fence make duplicates free.
     attempt_count = int(job.get('attempt_count') or 0)
-    worker_claim_count = int(job.get('worker_claim_count') or 0) + (1 if count_worker_claim else 0)
+    worker_claim_count = int(job.get('worker_claim_count') or 0) + (1 if count_worker_claim and not ours else 0)
     if count_worker_claim:
         attempt_count = max(attempt_count, worker_claim_count - 1)
 
@@ -1147,6 +1156,7 @@ def _claim_finalization_job_txn(
             # A lease epoch fences a worker that resumes after another worker
             # has reclaimed its expired lease. Terminal writes must present it.
             'lease_epoch': lease_epoch,
+            'lease_claim_id': claim_id,
             'lease_counts_worker_attempt': count_worker_claim,
             'sync_revision_waiting': False,
             **({'worker_claim_count': worker_claim_count} if count_worker_claim else {}),
@@ -1196,6 +1206,7 @@ def claim_finalization_job(
         client.collection(FINALIZATION_PROJECTION_COLLECTION),
         count_worker_claim,
         client.collection('account_deletions'),
+        uuid4().hex,
     )
     if claim['status'] not in {'claimed', 'missing'}:
         record_queue_rows('conversation_finalization', 'noop')
@@ -2082,6 +2093,7 @@ def _mark_finalization_dead_letter_txn(
     failure_code: str = 'final_attempt_failed',
     time_zone_for_uid: Callable[[str], str | None] | None = None,
     calendar_probe: Callable[[Mapping[str, Any]], bool | None] | None = None,
+    firestore_client: Any = None,
 ) -> bool:
     begin_terminal_transaction_attempt()
     snapshot = job_ref.get(transaction=transaction)
@@ -2105,6 +2117,7 @@ def _mark_finalization_dead_letter_txn(
         failure_code,
         time_zone_for_uid,
         calendar_probe,
+        firestore_client=firestore_client,
     )
 
 
@@ -2112,13 +2125,14 @@ def _dead_letter_finalization_job(
     transaction: Any,
     job_ref: Any,
     job: Mapping[str, Any],
-    retry_count: int,
+    retry_count: int | None,
     now: datetime,
     conversation_ref_for_job: Callable[[str, str], Any] | None,
     projection_collection: Any | None,
     failure_code: str,
     time_zone_for_uid: Callable[[str], str | None] | None,
     calendar_probe: Callable[[Mapping[str, Any]], bool | None] | None = None,
+    firestore_client: Any = None,
 ) -> bool:
     """Shared terminal write; caller must transactionally fence lease or stale replay."""
     conversation_ref = None
@@ -2145,22 +2159,56 @@ def _dead_letter_finalization_job(
         and isinstance(uid, str)
         and isinstance(conversation, Mapping)
         and python_owns_finalization(conversation)
-        and conversation.get('status') == 'processing'
+        and conversation.get('status') in {'processing', 'completed'}
         and not conversation.get('discarded')
         and conversation.get('finalization_job_id') == job_ref.id
         and conversation.get('finalization_revision') == job.get('finalization_revision')
     ):
-        # Computed before the first write: it may read the photos child
-        # collection inside this transaction.
-        conversation_updates = dead_letter_conversation_updates(
-            uid, conversation, conversation_ref, transaction, failure_code, time_zone_for_uid, calendar_probe
-        )
-    if conversation_updates is not None and isinstance(uid, str) and isinstance(conversation, Mapping):
-        from database.processing_attention import create_in_transaction
+        from database import processing_attention
 
-        create_in_transaction(
-            transaction, uid, conversation_ref, dict(conversation), conversation_updates, failure_code, now
-        )
+        attention = None
+        if conversation.get('status') == 'processing':
+            conversation_updates = dead_letter_conversation_updates(
+                uid, conversation, conversation_ref, transaction, failure_code, time_zone_for_uid, calendar_probe
+            )
+            attention = processing_attention.read_for_creation(transaction, conversation_ref, conversation)
+        refusals = failure_code, job.get('privacy_outcome'), job.get('last_failure_code')
+        # Last reads: enlist Finish's own job before either terminal. A transient failure leaves replay in charge.
+        if (
+            kill_switch('FINALIZATION_DEAD_LETTER_AUDIO_HANDOFF_ENABLED')
+            and not job.get('requires_byok')
+            and BATCH_PRIVACY_BLOCKED not in (*refusals, conversation.get('finalization_failure_code'))
+            and not (conversation_updates or {}).get('discarded')
+            and server_batch.has_audio(conversation)
+            and capture_allowed(conversation, conversation)
+            and not is_relevance_discarded(conversation)
+            and not empty_transcription.terminal(conversation)
+            and not capture_end.units_landed(conversation)
+            and RETAINED_AT not in conversation
+            and not (conversation.get(GO_SESSION_BINDING) or conversation.get('sync_merged_into'))
+            and not conversations_db.is_soft_deleted(conversation)
+        ):
+            try:
+                register = sealed_native_registration(firestore_client, uid, conversation_id, closing_capture=False)
+                registered = register(transaction, {**conversation, 'id': conversation_id})
+                if registered and conversation.get('recording') and conversation_updates is not None:
+                    # Settled as an ordinary Finish: a failed recording would close the cards its words belong to.
+                    settled = {'finalization_status': 'completed', 'summary_retryable': False}
+                    conversation_updates, attention = conversation_updates | settled, None
+            except BatchPrivacyBlocked:
+                pass  # A refusal is terminal. Never retry a denied registration.
+        if attention is not None and conversation_updates is not None:
+            processing_attention.create_in_transaction(
+                transaction,
+                uid,
+                conversation_ref,
+                dict(conversation),
+                conversation_updates,
+                failure_code,
+                now,
+                missing_ref=attention,
+            )
+    attempts = max(int(job.get('attempt_count') or 0), retry_count or 0)
     transaction.update(
         job_ref,
         {
@@ -2171,10 +2219,8 @@ def _dead_letter_finalization_job(
             'terminal_outcome': 'failure',
             'lease_expires_at': now,
             'reconcile_after_at': firestore.DELETE_FIELD,
-            'task_retry_count': retry_count,
-            # Callers pass the inclusive terminal attempt. An exhausted crash
-            # claim did no processing, so do not invent another failure here.
-            'attempt_count': max(int(job.get('attempt_count') or 0), retry_count),
+            # A sweep retiring a queued job did not make another attempt.
+            **({'task_retry_count': retry_count, 'attempt_count': attempts} if retry_count is not None else {}),
             'last_failure_code': failure_code,
         },
     )
@@ -2222,6 +2268,7 @@ def mark_finalization_dead_letter(
             failure_code,
             lambda uid: user_time_zone(client, uid),
             calendar_probe,
+            client,
         )
     if closed:
         stop_quiet_checks_for_job(job_id, firestore_client=client)
@@ -2239,6 +2286,7 @@ def _terminalize_exhausted_requeued_job_txn(
     conversation_ref_for_job: Callable[[str, str], Any] | None = None,
     projection_collection: Any | None = None,
     time_zone_for_uid: Callable[[str], str | None] | None = None,
+    firestore_client: Any = None,
 ) -> bool:
     """Terminalize exactly the scanned requeue-exhausted queued row.
 
@@ -2270,64 +2318,18 @@ def _terminalize_exhausted_requeued_job_txn(
         # Committed fanout is successful work; the replay/claim paths converge
         # it instead of dead-lettering, exactly as the dead-letter transaction.
         return False
-    conversation_ref = None
-    conversation = None
-    uid = job.get('uid')
-    conversation_id = job.get('conversation_id')
-    if (
-        conversation_ref_for_job is not None
-        and isinstance(uid, str)
-        and uid
-        and isinstance(conversation_id, str)
-        and conversation_id
-    ):
-        # Read the bound conversation before the first transaction write, so
-        # its terminal commits atomically with the job's.
-        conversation_ref = conversation_ref_for_job(uid, conversation_id)
-        conversation_snapshot = conversation_ref.get(transaction=transaction)
-        conversation = conversation_snapshot.to_dict() if getattr(conversation_snapshot, 'exists', False) else None
-    conversation_updates: dict[str, Any] | None = None
-    if (
-        conversation_ref is not None
-        and isinstance(uid, str)
-        and isinstance(conversation, Mapping)
-        and python_owns_finalization(conversation)
-        and conversation.get('status') == 'processing'
-        and not conversation.get('discarded')
-        and conversation.get('finalization_job_id') == job_ref.id
-        and conversation.get('finalization_revision') == job.get('finalization_revision')
-    ):
-        conversation_updates = dead_letter_conversation_updates(
-            uid, conversation, conversation_ref, transaction, failure_code, time_zone_for_uid
-        )
-    if conversation_updates is not None and isinstance(uid, str) and isinstance(conversation, Mapping):
-        from database.processing_attention import create_in_transaction
-
-        create_in_transaction(
-            transaction, uid, conversation_ref, dict(conversation), conversation_updates, failure_code, now
-        )
-    transaction.update(
+    return _dead_letter_finalization_job(
+        transaction,
         job_ref,
-        {
-            'status': 'dead_letter',
-            'updated_at': now,
-            'terminal_at': now,
-            'expires_at': now + FINALIZATION_HISTORY_TTL,
-            'terminal_outcome': 'failure',
-            'lease_expires_at': now,
-            'reconcile_after_at': firestore.DELETE_FIELD,
-            'last_failure_code': failure_code,
-        },
+        job,
+        None,
+        now,
+        conversation_ref_for_job,
+        projection_collection,
+        failure_code,
+        time_zone_for_uid,
+        firestore_client=firestore_client,
     )
-    # A queued source row: decrement queued (the abandonment precedent's
-    # conditional source decrement), not the dead-letter transaction's
-    # leased=-1 path, which would corrupt the shard counts here.
-    if failure_code != 'recovery_structure_unavailable':
-        stage_queue_rows(transaction, 'finalization_dead_letters', 'parked')
-    _record_projection_delta(transaction, projection_collection, job, queued=-1, dead_letter=1, failure=1)
-    if conversation_updates is not None:
-        transaction.update(conversation_ref, conversation_updates)
-    return True
 
 
 def terminalize_exhausted_requeued_job(
@@ -2354,6 +2356,7 @@ def terminalize_exhausted_requeued_job(
             lambda uid, conversation_id: _conversation_ref(client, uid, conversation_id),
             client.collection(FINALIZATION_PROJECTION_COLLECTION),
             lambda uid: user_time_zone(client, uid),
+            client,
         )
     if closed:
         stop_quiet_checks_for_job(job_id, firestore_client=client)
@@ -2693,6 +2696,7 @@ def _claim_finalization_replay_txn(
     max_attempts: int | None = None,
     time_zone_for_uid: Callable[[str], str | None] | None = None,
     terminal_owner_allowed: Callable[[Any, Mapping[str, Any]], bool] | None = None,
+    firestore_client: Any = None,
 ) -> FinalizationIntent:
     begin_terminal_transaction_attempt()
     snapshot = job_ref.get(transaction=transaction)
@@ -2824,6 +2828,7 @@ def _claim_finalization_replay_txn(
             projection_collection,
             'durable_attempts_exhausted',
             time_zone_for_uid,
+            firestore_client=firestore_client,
         )
         return _intent_from_job(job_ref.id, {**job, 'status': 'dead_letter'}, created=True)
 
@@ -2925,6 +2930,7 @@ def claim_finalization_replay(
             max_attempts,
             lambda uid: user_time_zone(client, uid),
             lambda txn, job: _replay_terminal_owner_allowed(txn, job, client),
+            client,
         )
     if intent['created'] and intent['status'] == 'dead_letter':
         stop_quiet_checks_for_job(job_id, firestore_client=client)

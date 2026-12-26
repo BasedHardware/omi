@@ -357,6 +357,127 @@ void main() {
         await cleanUp([for (var i = 0; i < 3; i++) _sent(recorded, uploaded, bytes: 900 * _mb)]), everyElement(isTrue));
   });
 
+  /// Finished without proof that the server holds the sound, [daysAgo] days ago.
+  Map<String, Wal> unproven(int daysAgo) {
+    final time = now.subtract(Duration(days: daysAgo));
+    Wal row(Map<String, dynamic> fields) => Wal.fromJson({
+          ..._sent(time, time, bytes: 900 * _mb).toJson()
+            ..remove('custody_sha256')
+            ..remove('last_diagnostic_receipt')
+            ..remove('audio_evidence'),
+          'uploaded_at': 0,
+          'conversation_id': 'conversation',
+          ...fields,
+        });
+    return {
+      'matched by its transcript': row({'audio_evidence': WalAudioEvidence.transcriptOnly.wireName}),
+      'marked by an older app': row({}),
+      'marked by an older app after a failed upload': row({'uploaded_at': _at(time)}),
+      'marked by an older app, no conversation': row({'conversation_id': null}),
+      'transcribed on the phone': row({'on_device_only': true}),
+    };
+  }
+
+  const floor = LocalAudioRetention.uploadWindowFloorBytes;
+
+  group('the keep rule itself, also where another condition already keeps the file', () {
+    bool keeps(Wal wal, int? space) => LocalAudioRetention.keepsUploadWindow(wal, _at(now), space);
+
+    test('no proof of the sound: kept at any age and however full the phone is', () {
+      now = DateTime.utc(2027, 4, 1);
+      for (final MapEntry(key: name, value: wal) in unproven(90).entries) {
+        for (final space in [50 * 1024 * _mb, floor, floor - 1, 0, null]) {
+          expect(keeps(wal, space), isTrue, reason: '$name, $space bytes free');
+        }
+        expect(LocalAudioRetention.existingInstallEligible(wal, _at(now)), isFalse, reason: name);
+      }
+      expect(unproven(1)['transcribed on the phone']!.onDeviceOnly, isTrue);
+    });
+
+    test('proven audio, playback copies and recordings still waiting are not its business', () {
+      now = DateTime.utc(2027, 4, 1);
+      final unsent = unproven(90)['marked by an older app']!..syncedAt = 0;
+      final playback = Wal.fromJson({...unproven(90)['marked by an older app']!.toJson(), 'playback_copy': true});
+      expect(playback.playbackCopy, isTrue);
+      for (final wal in [_sent(recorded, uploaded), playback, unsent]) {
+        expect(keeps(wal, null), isFalse);
+      }
+      expect(LocalAudioRetention.existingInstallEligible(_sent(recorded, uploaded), _at(now)), isTrue);
+    });
+
+    test('a proven recording of the window: until January 31 and down to 768 MB, in every clean-up', () {
+      final wal = _sent(recorded, uploaded);
+      now = DateTime.utc(2027, 1, 30, 23, 59, 59);
+      expect([
+        for (final space in [floor, null, floor - 1]) keeps(wal, space)
+      ], [
+        true,
+        true,
+        false
+      ]);
+      expect(LocalAudioRetention.existingInstallEligible(wal, _at(now)), isFalse);
+      now = DateTime.utc(2027, 1, 31);
+      expect(keeps(wal, floor), isFalse);
+      expect(LocalAudioRetention.existingInstallEligible(wal, _at(now)), isTrue);
+    });
+  });
+
+  for (final (name, setting) in [
+    ('7-day', SharedPreferencesUtil.localAudioRecent),
+    ('30-day', ''),
+    ('upgraded installs', null),
+  ]) {
+    test('$name clean-up: audio without proof of the sound is never freed', () async {
+      SharedPreferencesUtil().localAudioRetention = setting ?? '';
+      if (setting == null) SharedPreferencesUtil().autoRemoveSyncedCopies = false;
+      now = DateTime.utc(2027, 4, 1);
+      // Past the age, past 60 days, over the 2 GB cap, and down to a full phone.
+      for (final space in [50 * 1024 * _mb, 1024 * _mb, floor, floor - 1, 0, null]) {
+        free = space;
+        final rows = [
+          for (final days in [90, 45, 31]) ...unproven(days).values
+        ];
+        final proven = before();
+        if (setting != null) {
+          await (await phone([...rows, proven])).enforceSyncedCopyRetentionForTesting();
+        } else {
+          for (final wal in [...rows, proven]) {
+            File('${docs.path}/${wal.filePath}').writeAsBytesSync(_audio);
+          }
+          // This one runs only in an app opened normally, with its remote switch on.
+          final ledger = LocalWalSyncImpl(CustodyListener(),
+              now: () => now,
+              freeDiskBytes: () async => free,
+              loadWals: () async => [...rows, proven],
+              persistWals: (_) async {},
+              existingRetentionOff: () async => false)
+            ..start();
+          await ledger.walReady;
+          await ledger.applySyncedCopyRetention();
+          await ledger.stop();
+        }
+        expect([for (final wal in rows) onPhone(wal)], everyElement(isTrue), reason: '$space bytes free');
+        expect(onPhone(proven), isFalse, reason: '$space bytes free');
+      }
+    });
+  }
+
+  test('a full phone refuses new audio, says so, and starts again once there is space', () async {
+    now = DateTime.utc(2027, 4, 1);
+    free = minFreeDiskReserveBytes - 1;
+    final rows = unproven(90).values.toList();
+    final ledger = await phone(rows);
+    Future<bool> record() => ledger.ensureStorageAdmission(bytes: 1, admittedGeneration: ledger.sessionGeneration);
+    expect(await record(), isFalse);
+    // Home, the live screen and Activity show "Phone storage full" from this.
+    expect((ledger.retentionRisk!.reason, ledger.retentionRisk!.refusesAudio), ('disk_reserve', true));
+    await ledger.enforceSyncedCopyRetentionForTesting();
+    expect([for (final wal in rows) onPhone(wal)], everyElement(isTrue));
+    free = 50 * 1024 * _mb;
+    expect(await record(), isTrue);
+    expect(ledger.retentionRisk, isNull);
+  });
+
   group('a person\'s own delete works as before', () {
     final deletes = <String, Future<void> Function(LocalWalSyncImpl phone, Wal wal)>{
       'one recording': (phone, wal) => phone.deleteWal(wal),

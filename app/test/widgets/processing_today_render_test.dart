@@ -727,8 +727,8 @@ void main() {
                     })))));
     await _capture(tester, boundary, '002-mobile-ios-activity-$wait-before-tap');
     expect(find.text('Try Again'), findsNothing);
-    expect(find.textContaining('Not transcribed yet'), findsOneWidget);
-    expect(find.textContaining("Couldn't transcribe"), findsNothing);
+    expect(find.textContaining('Not transcribed yet'), wait == 'failed' ? findsNothing : findsOneWidget);
+    expect(find.textContaining("Couldn't transcribe"), wait == 'failed' ? findsOneWidget : findsNothing);
     expect(attempts, 0);
     expect(TranscriptionPendingConversations.contains(wait), isFalse);
     await tester.pumpWidget(const SizedBox());
@@ -736,7 +736,7 @@ void main() {
   }
 
   for (final wait in ['overdue', 'failed']) {
-    evidenceTest('an Activity row the server marks $wait says not transcribed yet before any tap',
+    evidenceTest('an Activity row the server marks $wait says its transcription status before any tap',
         (tester) => expectTranscriptionNotice(tester, wait));
   }
   evidenceTest('a failed Activity row waiting for transcription shows waiting with no retry', (tester) async {

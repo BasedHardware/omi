@@ -184,6 +184,20 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "(sum(max_over_time(omi_sync_second_audio_disagreements_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])) or vector(0)) + (sum(max_over_time(omi_sync_second_audio_stop_failed_total{project_id=\"based-hardware\",cluster=\"__run__\",job=\"omi-cloud-run-application-metrics\",namespace=~\"backend-sync|backend-sync-backfill\"}[10m])) or vector(0))",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_sync_second_audio_disagreements_total",
+        "omi_sync_second_audio_stop_failed_total"
+      ],
+      "owner_title": "Backend-sync - unsafe audio agreement or failed stop",
+      "owner_uid": "omi-second-audio-disagreement",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_capture_retry_cap_total{outcome=\"quarantine\"}[30m])) or vector(0)",
       "file": "alerts/backlog-state-machine.json",
       "issues": [],
@@ -856,6 +870,20 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(omi_batch_pipeline_privacy_post_window_overdue_seconds{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_overdue_seconds{project_id=\"based-hardware\"})) or (time() - max(max_over_time(omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds{project_id=\"based-hardware\"}[2d]) > 0)) or vector(0)",
+      "file": "alerts/batch-privacy-late-sweep.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_overdue_observed_at_seconds",
+        "omi_batch_pipeline_privacy_post_window_overdue_seconds"
+      ],
+      "owner_title": "Delayed erasure of a deleted conversation is over 24 hours late",
+      "owner_uid": "omi-bpp-delayed-erasure-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "((max(time() - omi_batch_pipeline_metrics_refreshed_at_seconds{namespace=\"prod-omi-backend\"}) >= bool 900) or vector(1)) + (count(count by (priority) (omi_batch_pipeline_oldest_age_seconds{namespace=\"prod-omi-backend\"} != omi_batch_pipeline_oldest_age_seconds{namespace=\"prod-omi-backend\"})) or vector(0)) + (count(count by (priority) (omi_batch_pipeline_retry_age_seconds{namespace=\"prod-omi-backend\"} != omi_batch_pipeline_retry_age_seconds{namespace=\"prod-omi-backend\"})) or vector(0))",
       "file": "alerts/batch-queue-safety.json",
       "issues": [],
@@ -1222,6 +1250,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_soniox_connected_seconds_total{fallback_reason=\"display_only\"}[1h]))",
+      "file": "alerts/display-only-live-words.json",
+      "issues": [],
+      "metrics": [
+        "omi_soniox_connected_seconds_total"
+      ],
+      "owner_title": "Display-only live words exceeded hourly provider budget",
+      "owner_uid": "omi-display-only-live-words",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "time() - max(omi_error_class_last_fired_timestamp_seconds) < 900",
       "file": "alerts/error-classes.json",
       "issues": [],
@@ -1393,14 +1434,40 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(increase(omi_go_batch_session_audio_tasks_total{job=\"prod-omi-workerd\",outcome=\"overdue\"}[1h])) or vector(0)",
+      "expression": "max(omi_go_batch_session_audio_oldest_owed_seconds{job=\"prod-omi-workerd\"}) or vector(0)",
       "file": "alerts/go-batch.json",
       "issues": [],
       "metrics": [
-        "omi_go_batch_session_audio_tasks_total"
+        "omi_go_batch_session_audio_oldest_owed_seconds"
       ],
       "owner_title": "Go Batch recordings have gone a day without playable audio",
       "owner_uid": "omi-go-session-audio-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "( sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) / sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"stored|present|no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"stored|present|no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) ) and sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=~\"no_retained_text|conflict|staged_missing|row_sync_off\"}[6h])) >= 100 or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_session_audio_chunks_total"
+      ],
+      "owner_title": "Go Batch saves are leaving speech without playable audio",
+      "owner_uid": "omi-go-session-audio-unsaved-share",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_go_session_audio_chunks_total{cluster=\"__run__\",outcome=\"conflict\"}[30m]) or increase(omi_go_session_audio_chunks_total{namespace=\"prod-omi-backend\",job=\"go-playback-saver\",outcome=\"conflict\"}[30m])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_session_audio_chunks_total"
+      ],
+      "owner_title": "Go Batch found no free name for a piece",
+      "owner_uid": "omi-go-session-audio-conflict",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -1414,6 +1481,46 @@
       ],
       "owner_title": "Audio erasure owed by a playable-audio save is overdue",
       "owner_uid": "omi-go-session-audio-purge-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_go_batch_route_chunks_total{job=\"prod-omi-workerd\",route=\"gpu\",outcome=\"failed\"}[1h])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_route_chunks_total"
+      ],
+      "owner_title": "Go Batch leaves audio untranscribed after a GPU failure",
+      "owner_uid": "omi-go-batch-gpu-chunks-left-failed",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(sum(increase(omi_go_batch_gpu_handover_total{job=\"prod-omi-workerd\",outcome=~\"modulate|no_speech\"}[1h])) / (sum(increase(omi_go_batch_route_chunks_total{job=\"prod-omi-workerd\",route=\"gpu\",outcome=\"admitted\"}[1h])) > 5000)) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_gpu_handover_total",
+        "omi_go_batch_route_chunks_total"
+      ],
+      "owner_title": "Go Batch GPU fails far more audio than usual",
+      "owner_uid": "omi-go-batch-gpu-handover-share-high",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(increase(omi_go_batch_gpu_handover_total{job=\"prod-omi-workerd\",outcome=~\"reopened|hold_expired\"}[1h])) or vector(0)",
+      "file": "alerts/go-batch.json",
+      "issues": [],
+      "metrics": [
+        "omi_go_batch_gpu_handover_total"
+      ],
+      "owner_title": "Phones are sending far more failed audio again",
+      "owner_uid": "omi-go-batch-reopened-chunks-surge",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -2478,6 +2585,19 @@
       ],
       "owner_title": "Live audio - received but never stored",
       "owner_uid": "omi-live-audio-not-stored",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(omi_listen_audio_hold_after_close_oldest_seconds{job=\"backend-listen-metrics\"}) >= bool 180 or vector(0)",
+      "file": "alerts/pusher.json",
+      "issues": [],
+      "metrics": [
+        "omi_listen_audio_hold_after_close_oldest_seconds"
+      ],
+      "owner_title": "Live audio - save still pending after disconnect",
+      "owner_uid": "omi-listen-audio-after-close",
       "panel": null,
       "pointer": "/data/0/model/expr",
       "scope": "normalized-omi-consumer-source-review"
@@ -4466,24 +4586,6 @@
         "title": "Playback repair markers"
       },
       "pointer": "/panels/22/panels/2/targets/1/expr",
-      "scope": "normalized-omi-consumer-source-review"
-    },
-    {
-      "expression": "sum by (outcome) (increase(omi_playback_index_derive_total[$__interval]))",
-      "file": "dashboards/general/batch-stuck-census.json",
-      "issues": [
-        "dashboard variables/macros require explicit expansion before shadow"
-      ],
-      "metrics": [
-        "omi_playback_index_derive_total"
-      ],
-      "owner_title": "Pipeline queues",
-      "owner_uid": "omi-batch-stuck-census",
-      "panel": {
-        "id": 123,
-        "title": "Playback index derives per hour, by outcome"
-      },
-      "pointer": "/panels/22/panels/3/targets/0/expr",
       "scope": "normalized-omi-consumer-source-review"
     },
     {
@@ -7633,7 +7735,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 494
+    "query_consumers": 501
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

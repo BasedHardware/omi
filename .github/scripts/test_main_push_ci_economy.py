@@ -23,10 +23,11 @@ Two workflows keep deliberate exceptions and are asserted as such:
 
 Backend unit tests still trigger on schedule, manual dispatch, or the merge
 queue, and guard the ref collapse with ``github.event_name == 'push'`` so those
-events do not share the main-push group. Its merge groups use their exact head
+events do not share the main-push group; a manual run on a branch shares that
+branch's PR group instead. Its merge groups use their exact head
 SHA so groups stay independent of each other and main pushes. A cancelled push
 check fails ``scripts/pre_push_ci_verified.py``. Backend hermetic E2E no longer
-triggers on push, so its non-PR events keep per-run groups.
+triggers on push; its scheduled and main runs keep per-run groups.
 
 Every workflow in COLLAPSE_WORKFLOW_GROUPS also isolates its nightly
 ``workflow_call`` runs (unique ``nightly-{run_id}``) from the push group.
@@ -47,6 +48,13 @@ sys.path.insert(0, str(REPO_ROOT / ".github/actions/ci-tier"))
 from backend_unit_scope import covers  # noqa: E402
 
 PR_CANCEL = "${{ github.event_name == 'pull_request' }}"
+# SCA-9202: manual runs on non-main branches use their own `dispatch-<ref>`
+# group so a newer dispatch cancels the older one while PR runs share a group
+# only with PR runs and can never be cancelled or evicted by a dispatch.
+BRANCH_DISPATCH = "github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'"
+BRANCH_KEY = "(" + BRANCH_DISPATCH + " && format('dispatch-{0}', github.ref_name))"
+PR_KEY = "github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)"
+BRANCH_CANCEL = "${{ github.event_name == 'pull_request' || (" + BRANCH_DISPATCH + " && inputs.nightly_main_sha == '') }}"
 NIGHTLY_SUFFIX = "${{ inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal' }}"
 
 # workflow file -> expected concurrency group expression for workflows that
@@ -61,7 +69,7 @@ COLLAPSE_WORKFLOW_GROUPS = {
 # The backend-unit-tests workflow also triggers on schedule, dispatch or
 # merge_group; its push key must be guarded so other events keep per-run groups.
 COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS = {
-    "backend-unit-tests.yml": "backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || (github.event_name == 'push' && github.ref) || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
+    "backend-unit-tests.yml": "backend-unit-tests-${{ " + PR_KEY + " || (github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)) || (github.event_name == 'push' && github.ref) || " + BRANCH_KEY + " || format('run-{0}', github.run_id) }}-" + NIGHTLY_SUFFIX,
 }
 
 PUSH_RANGE_WORKFLOW_GROUPS = {
@@ -253,7 +261,8 @@ class MainPushCICollapseContractTests(unittest.TestCase):
                 concurrency = doc.get("concurrency")
                 self.assertIsInstance(concurrency, dict, f"{name}: workflow-level concurrency required")
                 self.assertEqual(expected_group, concurrency.get("group"), f"{name}: concurrency group changed")
-                self.assertEqual(PR_CANCEL, concurrency.get("cancel-in-progress"), (
+                cancel = BRANCH_CANCEL if name in COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS else PR_CANCEL
+                self.assertEqual(cancel, concurrency.get("cancel-in-progress"), (
                     f"{name}: cancel-in-progress must be false on main pushes; unconditional "
                     "'true' lets a newer main merge cancel the running run"
                 ))
@@ -292,7 +301,7 @@ class MainPushCICollapseContractTests(unittest.TestCase):
             "github.event_name == 'merge_group' && format('merge-group-{0}', github.event.merge_group.head_sha)",
             concurrency["group"],
         )
-        self.assertEqual(PR_CANCEL, concurrency["cancel-in-progress"])
+        self.assertEqual(BRANCH_CANCEL, concurrency["cancel-in-progress"])
         self.assertIn("github.event_name == 'push' && github.ref", concurrency["group"])
 
     def test_backend_unit_guardrails_leave_main_pushes_to_the_merge_group(self):
@@ -360,12 +369,11 @@ class MainPushCICollapseContractTests(unittest.TestCase):
         workflow = load_workflow("backend-hermetic-e2e.yml")
         group = workflow["concurrency"]["group"]
         expected = (
-            "backend-hermetic-e2e-${{ github.event_name == 'pull_request' && "
-            "format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}-"
+            "backend-hermetic-e2e-${{ " + PR_KEY + " || " + BRANCH_KEY + " || format('run-{0}', github.run_id) }}-"
             + NIGHTLY_SUFFIX
         )
         self.assertEqual(expected, group)
-        self.assertEqual(PR_CANCEL, workflow["concurrency"]["cancel-in-progress"])
+        self.assertEqual(BRANCH_CANCEL, workflow["concurrency"]["cancel-in-progress"])
 
     def test_path_filtered_workflows_mirror_their_internal_filters(self):
         for name, minimum in PUSH_PATH_MIRRORS.items():
@@ -401,7 +409,17 @@ class MainPushCICollapseContractTests(unittest.TestCase):
         self.assertNotIn("pull_request", on)
         concurrency = doc["concurrency"]
         self.assertIn("(github.event_name == 'push' && github.sha)", concurrency["group"])
-        self.assertEqual(PR_CANCEL, concurrency["cancel-in-progress"])
+        # Manual runs on main or release/* can be release evidence: never shared, never cancelled.
+        dispatch = BRANCH_DISPATCH + " && !startsWith(github.ref_name, 'release/')"
+        self.assertIn(
+            "(" + dispatch + " && format('branch-{0}', github.ref_name)) || format('run-{0}', github.run_id) }}-"
+            + NIGHTLY_SUFFIX,
+            concurrency["group"],
+        )
+        self.assertEqual(
+            "${{ github.event_name == 'pull_request' || (" + dispatch + " && inputs.nightly_main_sha == '') }}",
+            concurrency["cancel-in-progress"],
+        )
         self.assertEqual(
             "${{ always() && (github.event_name != 'pull_request' || !cancelled()) }}",
             doc["jobs"]["mobile-release-eligibility"]["if"],

@@ -32,6 +32,7 @@ export function InlineVoiceRecorder({
   const audioChunksRef = useRef<Blob[]>([]);
   const streamRef = useRef<MediaStream | null>(null);
   const durationIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const isMountedRef = useRef(true);
 
   // Check if browser supports recording
   const isSupported =
@@ -42,7 +43,9 @@ export function InlineVoiceRecorder({
 
   // Cleanup on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (durationIntervalRef.current) {
         clearInterval(durationIntervalRef.current);
       }
@@ -61,7 +64,7 @@ export function InlineVoiceRecorder({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!isCurrentSession()) {
+      if (!isMountedRef.current || !isCurrentSession()) {
         stream.getTracks().forEach((track) => track.stop());
         return;
       }

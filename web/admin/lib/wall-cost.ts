@@ -40,10 +40,10 @@ export const SAAS_AS_OF = "2026-10-16";
 /** Non-GCP infra (Modal, AWS, Runpod, …) run-rate fallback, read 2026-10-23
  * read-only from the Mercury ledger (`mercury_vendor_spend_daily`, category
  * `infra_non_gcp`, 2026-07-04..2026-10-20) with the SaaS cadence treatment:
- * monthly cloud bills (Cloudflare, Hetzner) run at ≈ $114/mo; the once-a-year
- * Modal compute wire ($12,000 on 2026-01-08, the 13-month read-only check
- * recorded in the finops README) predates the ledger and amortizes ÷12 to
- * $1,000/mo through 2027-01-07. The `stripe_fees` vendor is excluded — its
+ * monthly cloud bills (Cloudflare, Hetzner), plus the once-a-year
+ * Modal compute wire (2026-01-08, the 13-month read-only check
+ * recorded in the finops README) predates the ledger and amortizes ÷12
+ * through 2027-01-07. The `stripe_fees` vendor is excluded — its
  * cash is the measured Stripe fee line. Replaced per day by the FinOps
  * `mercury_infra_non_gcp_daily` run rate once that table has complete fresh
  * rows whose annual history is complete; while the producer still labels a
@@ -52,9 +52,8 @@ export const SAAS_AS_OF = "2026-10-16";
  * `allInCost`. */
 export const INFRA_MONTHLY_USD = 1114;
 export const INFRA_AS_OF = "2026-10-23";
-/** Soniox console, October 2026 (read 2026-10-16): ≈ $174/day; the KB
- * transcription-cost note's ≈ $204/day agrees in order. The FinOps
- * `stt_vendor_low` model (~$10K/mo) overstated it and is no longer used.
+/** Soniox console, October 2026 (read 2026-10-16). The FinOps
+ * `stt_vendor_low` model overstated it and is no longer used.
  * A measured FinOps line replaces this dated fallback on its own day. */
 export const STT_MONTHLY_USD = 5300;
 export const STT_AS_OF = "2026-10-16";
@@ -93,14 +92,13 @@ export const FEES_UNAVAILABLE_REASON =
 export const MODULATE_UNAVAILABLE_REASON =
   "Modulate modelled STT unavailable: the Prometheus modulate audio-seconds series or the committed rate-card price is missing";
 /** Mercury STT cash is invoiced spend for vendors with no usage feed
- * (Modulate ~$0.6k/mo). Soniox Mercury cash is prepaid auto-recharge
- * (ledger 2026-08..10: near-daily $100–$700 top-ups), never a daily rate, so
+ * (Modulate). Soniox Mercury cash is prepaid auto-recharge
+ * (near-daily top-ups), never a daily rate, so
  * it reconciles monthly against the measured usage line and is never added
  * to a day. Deepgram cash counts only on days without any measured line. */
 const DAYS_PER_MONTH = 365.25 / 12;
 /** A GCP service-day is a one-time incident when it exceeds its trailing
- * 14-day median by both $500 and 2× (e.g. the 2026-09-07 Coldline migration:
- * Cloud Storage $13,967 against ~$200/day). Only the excess is excluded. */
+ * 14-day median by both $500 and 2× (e.g. the 2026-09-07 Coldline migration). Only the excess is excluded. */
 export const ONE_TIME = { lookbackDays: 14, minExcessUsd: 500, multiple: 2 };
 
 export interface BillingDay {
@@ -491,12 +489,12 @@ export function modulateReconciliation(
  * constant outright only once it is a complete measurement. While the
  * producer labels the day partial the run rate is a FLOOR: the cadence
  * treatment amortizes only charges the ledger holds, so an annual bill posted
- * before the ledger starts (the 2026-01-08 Modal wire, ≈$1,000/mo) contributes
+ * before the ledger starts (the 2026-01-08 Modal wire) contributes
  * nothing, and a vendor's first-seen charge is an ambiguous one-off ÷12 — it
  * cannot overcount the complete figure. The dated constant was read from the
  * same ledger plus that known wire, so the day shows max(measured, constant),
- * still labelled partial: never the ≈$114/mo visible slice in place of the
- * $1,114/mo the evidence supports (Luna r2 P1), while a measured run rate
+ * still labelled partial: never the visible slice in place of the
+ * figure the evidence supports (Luna r2 P1), while a measured run rate
  * that rises above the constant is used at once instead of hidden behind it.
  * Both partial reasons floor — `uncategorized_above_threshold` can hide an
  * unmatched annual infra wire just as a short ledger does. Once the producer
@@ -638,7 +636,7 @@ export const VARIABLE_MARGIN_RUN_DAYS = 7;
 /** Rendered sparkline length in days. */
 export const VARIABLE_MARGIN_SERIES_DAYS = 60;
 /** Stripe-fee fallback while no measured line exists: the 50%-margin baseline
- * table (2026-10-23), ≈$3.2K/mo. A labelled dated estimate exactly like the
+ * table (2026-10-23). A labelled dated estimate exactly like the
  * STT console constant — replaced per day by the measured fee table, then by
  * the Mercury `stripe_fees` cash run rate, never a silent zero. */
 export const STRIPE_FEES_MONTHLY_USD = 3200;

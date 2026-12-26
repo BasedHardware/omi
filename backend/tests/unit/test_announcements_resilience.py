@@ -292,10 +292,6 @@ def test_custom_firestore_client_injection(fake_client):
     assert fetched is not None
     assert fetched.id == "ann_injected"
 
-    all_ann = announcements_db.get_all_announcements(firestore_client=fake_client)
-    assert len(all_ann) == 1
-    assert all_ann[0].id == "ann_injected"
-
 
 def test_announcement_create_preserves_an_existing_announcement(fake_client, monkeypatch):
     app = FastAPI()
@@ -311,3 +307,43 @@ def test_announcement_create_preserves_an_existing_announcement(fake_client, mon
         assert client.post('/v1/announcements', json=duplicate, headers=headers).status_code == 409
 
     assert fake_client.store[('announcements', 'fixture')]['content'] == original['content']
+
+
+def test_pending_sends_declared_fields_only(monkeypatch):
+    stored = Announcement(
+        id='fixture',
+        type=AnnouncementType.ANNOUNCEMENT,
+        created_at=datetime(2026, 12, 26, tzinfo=timezone.utc),
+        targeting=Targeting(trigger=TriggerType.IMMEDIATE, platforms=['ios'], test_uids=['caller', 'other']),
+        content={
+            'title': 't',
+            'body': 'b',
+            'days': 30,
+            'internal': 'no',
+            'cta': {'text': 'go', 'action': 'a', 'internal': 'no'},
+            'steps': [{'title': 's', 'description': 'd', 'internal': 'no'}, 'no'],
+            'changes': [{'title': 'c', 'description': 'd', 'icon': None, 'internal': 'no'}],
+        },
+    )
+    app = FastAPI()
+    app.include_router(announcements_router.router)
+    app.dependency_overrides[announcements_router.auth_endpoints.get_current_user_uid] = lambda: 'caller'
+    monkeypatch.setattr(announcements_router, 'get_pending_announcements', lambda **_: [stored])
+    monkeypatch.setattr(announcements_router.maintenance_notice, 'notice_for_uid', lambda uid: None)
+    monkeypatch.setattr(announcements_router.free_history_notice, 'notice_for', lambda *_: None)
+
+    with TestClient(app) as client:
+        query = {'app_version': '1.0.5', 'platform': 'ios', 'trigger': 'app_launch'}
+        (item,) = client.get('/v1/announcements/pending', params=query).json()
+
+    assert item['content'] == {
+        'title': 't',
+        'body': 'b',
+        'days': 30,
+        'cta': {'text': 'go', 'action': 'a'},
+        'steps': [{'title': 's', 'description': 'd'}],
+        'changes': [{'title': 'c', 'description': 'd', 'icon': None}],
+    }
+    sent = {k: v for k, v in item['targeting'].items() if v is not None}
+    assert sent == {'platforms': ['ios'], 'trigger': 'immediate'}
+    assert stored.targeting.test_uids == ['caller', 'other']  # Administrators still read the stored record.

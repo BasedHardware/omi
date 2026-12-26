@@ -239,6 +239,7 @@ def save_user_preference_tool(
                     subject_entity_id=prior.subject_entity_id,
                     curation_weight=prior.curation_weight,
                     visibility=prior.visibility,
+                    sensitivity_labels=prior.sensitivity_labels,
                     user_asserted=user_stated,
                     db_client=firestore_client,
                 )

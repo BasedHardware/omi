@@ -16,8 +16,6 @@ the GPU language barrier and fenced recovery path. Ledger custody and duplicate
 fences are unchanged. Live vendor retirement still requires its separate
 language-quality and durable capture eligibility checks.
 
-Prepare draining/dark env sets with `scripts.rollout.legacy_env`, which forces
-`BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED=false` on each Cloud Run entry.
 Serve the cohort-aware implementation everywhere before setting a partial
 mode/percent; rollback remains a single `legacy_sync=on` write. Operational
 preconditions and the C9 holds are in [the legacy-dark runbook](../runbooks/legacy-dark.md).
@@ -86,6 +84,19 @@ worker; processing jobs remain cancelled while the owning worker atomically reco
 and clears the boolean.
 A crashed worker or failed acknowledgement can leave the boolean true; clients must not infer
 settlement from elapsed time. See the [rollout and verification note](changes/2026-12-10-import-cancellation-settlement.md).
+
+## Archive result metadata
+
+`SYNC_ARCHIVE_FOLLOWUP_ENABLED` defaults on. Registration precedes the private upload. The phone's
+`conversation_id` is a hint. Only the matching completed server job can confirm a recording alias.
+Projection records pending deliveries in `sync_archive_links` with its result. Joined member receipts
+retain `archive_total_segments` for job-wide silence counters when speech could not be recovered.
+The worker follows redirects and writes `final_conversation_ids` as a JSON array. An empty array means
+confirmed empty output. Missing evidence stays pending. `final_conversation_ids_uncertain` distinguishes
+shared or uncertain attribution, legacy results and incomplete output. Retries recheck owner authority,
+generation and metageneration. Turning the switch off pauses registration, result bookkeeping and delivery
+while preserving existing rows for replay.
+See the [rollout and verification note](changes/2026-12-25-sync-archive-results.md).
 
 ## Signed phone original retention
 
@@ -417,6 +428,13 @@ An old progress timestamp alone cannot fail an active worker, override standby, 
 completed result. Inline coordinators retain terminal-write authority. See the
 [two-lane sync runbook](../runbooks/sync-two-lane.md) for recovery and retained-audio limits.
 
+On the Python route, authentication and Python batch status reads share
+`SYNC_STATUS_READ_DEADLINE_SECONDS` from request arrival (default 8 seconds, 0 disables both limits).
+An auth timeout returns 503 with `auth_deadline_exceeded` and `Retry-After: 1`.
+After authentication, an expired batch read returns 200 with `processing` and a 3-second poll hint.
+A transient Firestore transport failure during the status transaction returns 503 with
+`Retry-After: 10`. None of these responses acknowledges audio custody.
+
 ### Sync backfill handler-budget deferral (Cloud Run request timeout)
 
 `backend-sync-backfill` runs each Cloud Tasks sync job inside one `POST /v2/sync-jobs/run` request. Stale sequencer epochs and no-op
@@ -560,10 +578,6 @@ or out-of-range values preserve 86400. Neither rewrites existing Redis entries, 
 Backfill ownership and expired-head retirement are defined in [the two-lane runbook](../runbooks/sync-two-lane.md#expired-head-retirement-train-1). Under `SYNC_BACKFILL_RETIRE_EXPIRED_AT_CLAIM`, Redis-absent unbound waiting work is retired transactionally before dispatch, with a bounded loop and a per-job run lock. Dispatching owners are reconciled under the same guard; running/bound work remains protected. Retirement emits `sync_backfill_expired_retired` and never counts as completed transcription or deletes client audio. Flutter/macOS retain queued WAL audio for completion or 404-triggered re-upload.
 
 Backfill admission transactionally creates or repairs its sequencer owner. Completion and retirement transactionally park empty owners outside the hot reconcile query while retaining their fencing epochs; admission wakes them atomically. The bounded pending reconcile scan self-heals legacy missing owners over a configurable window (default 30 minutes), honors the staggered deadline before claiming or retiring waiting work, and meters `sync_backfill_owner_repaired`. The operator-only dry-run/apply procedure is in [backfill owner repair](../runbooks/sync-two-lane.md#backfill-owner-repair).
-
-### Bounded backfill preparation
-
-The per-owner sequencer can warm a bounded prefix of staged-audio downloads while its head runs. Execution remains serial, including adjacent recordings, assignment, merge and billing. `SYNC_BACKFILL_OWNER_CONCURRENCY_ENABLED=off` stops preparation and ignores cached bytes; the default width is 2 only with at least 8 pending jobs. Generation validation protects deletion and replacement. Queue limits and backfill maxScale are unchanged. Bounds, fairness and throughput limits are in [bounded owner preparation](../runbooks/sync-owner-concurrency.md).
 
 ### Sync VAD segment cache
 
@@ -881,6 +895,10 @@ clamped to 60..1800, `0` withdraws it) is sent to phones as `end_silence_seconds
 `X-Omi-Upload-Trace: sealed=<epoch>;first=<epoch>;gate=<label>;attempts=<n>` on `/v2/sync-local-files` is measurement only:
 `omi_sync_seal_to_accept_seconds{gate}` records how long the batch's oldest file waited on the phone and which gate held it. A malformed
 header is ignored. The trace's `in_flight` label applies to a WAL that became ready during an active transfer pass.
+`returned=<n>` follows: n of the files had been lost from the phone's list and were found again. An app that counts them sends 0 too.
+`omi_sync_returned_recordings_total{outcome,platform,build_band}` adds n when the batch pipeline accepts the upload: `new` when it
+admits it, also without speech, and `repeat` when it answers from what it has: the same upload again or, for an iOS account on the
+Python engine, sound that other uploads had brought whole. The few answers that end before the pipeline are not counted.
 
 These optional headers label latency and never control admission, processing priority, or custody:
 
@@ -1020,9 +1038,8 @@ server admission timestamp and wait the existing orphan age bound.
 
 ### Historical batch projection
 
-`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats results
-marked `backlog_release` as historical. The [release cutoff](changes/2026-12-23-held-release.md)
-separates this mark from the token debit. Projection also applies the historical age rule to trusted
+`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats a metered
+release (`backlog_release` on the result) as historical regardless of its clock or age. Projection also applies the historical age rule to trusted
 batch capture starts. Surviving speech sets the tier on the canonical row in the assignment transaction.
 A v3 recording still reaches the builder. A stretch with historical speech skips the model outline,
 and cards containing that speech retain the tier. Existing notes remain readable. The owner can
@@ -1030,6 +1047,17 @@ request missing notes through the capped historical summary endpoint. Disable th
 closing release. It stops new stamping and leaves stored tiers intact.
 
 A builder can load an ordinary recording just before a historical append. Each paid v3 outline attempt checks the current tier inside its existing lease transaction, before debiting an attempt. This costs one masked read per distinct source in that group per attempted route. A missing or historical source invalidates the pass. A pass already authorized before the append can finish only on its earlier speech. The projection commit rejects a changed tier. A known historical group skips admission entirely. Rollout order: [released batch speech stays transcript-only](changes/2026-12-17-batch-historical-only.md).
+
+### Release of held provider speech
+
+The gate releases only accounts it names: `allowlist_only`, at most 10 accounts while open, an empty list releases
+nothing. The account must be on a paid plan ([plan lookup](changes/2026-12-23-held-release.md)). The committer then takes the next piece, in capture order, that passes every check in
+`utils/batch_pipeline/backlog_release_checks.py`. A refused piece is passed over and keeps its row and its stored
+input; one refused for a reason that can pass is judged again later. A check that cannot be read refuses and passes nothing
+over. Released pieces are marked transcript-only. An open gate is `schema_version` 3, which older committers read as
+closed. Close the gate before rolling back.
+The unmetered legacy path (meter off and the legacy switch on) has no list and stays off.
+[Checks, limits and how to stop](changes/2026-12-25-named-account-release.md).
 
 ### Server-held backfill custody
 
@@ -1043,7 +1071,9 @@ To stop, set `stopped=1` there (create if absent), then remove the override. Eac
 
 ## Held audio replay acknowledgement
 
-[Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves the conversation, then validates all jobs in one transaction before releasing holds. A competing settlement returns 409. Retry unchanged until all IDs succeed. Fully linked replays return the original conversation.
+Only the held WAV GET has a [90-second minimum](changes/2026-12-25-held-wav-preparation.md) to finish authorization and prepare the response. Flutter's 120-second attempt includes the transfer.
+
+[Audio downloads](changes/2026-12-22-held-audio-download-timeout.md) preserve custody. Optional manifest [failure counts](changes/2026-12-19-held-replay.md) omit IDs. POST saves a new conversation before settling jobs. [Rejoins](changes/2026-12-24-held-rejoin.md) update an unchanged, completed, unmarked owner row and settle all jobs atomically. A deleted target returns 404. A competing edit or retention marker returns 409. A retry needs matching job and conversation receipts.
 
 ### V3 paid outline replay
 

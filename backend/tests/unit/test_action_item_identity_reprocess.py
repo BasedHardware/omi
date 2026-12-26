@@ -1,12 +1,11 @@
 """Reprocessing a conversation must not send its unchanged tasks to the user's task app again.
 
-``_write_action_items`` replaces a conversation's tasks on every reprocess (smart-merge
-survivor refresh, user reprocess, sync update, server recovery). It recreated them under
-fresh ids, and the only duplicate guard is the ``exported`` marker looked up by id, so
-every reprocess created the same tasks again in Todoist/Asana/... Apple Reminders keeps
-that behavior on purpose (a second reminder per reprocess; see the module docstring).
+``_write_action_items`` rewrites a conversation's tasks on every reprocess (smart-merge
+survivor refresh, user reprocess, sync update, server recovery). It once recreated them
+under fresh ids, and the only duplicate guard is the ``exported`` marker looked up by id,
+so every reprocess created the same tasks again in Todoist/Asana/Apple Reminders/...
 
-These tests run the real replace writer, the real ``database.action_items`` functions on
+These tests run the real writer and its real ``database`` functions on
 an in-memory Firestore that evaluates the production filters and projection, and the
 real ``utils.task_sync`` delivery with a fake task app. Nothing reaches a network.
 """
@@ -28,17 +27,17 @@ os.environ.setdefault(
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
 )
 
+import database.action_item_refresh as refresh_db
 import database.action_items as action_items_db
+import database.space_store as space_store
 import database.vector_db as vector_db
+from config.action_item_identity_key import identity_key
 from utils import task_sync
 from utils.conversations import action_item_identity, process_conversation, smart_merge
-from utils.conversations.action_item_identity import identity_key, plan_replacement
 from utils.conversations.processing_trigger import PROCESSING_MODES, ProcessingTrigger
 
 UID = 'uid-identity'
 DUE = datetime(2026, 10, 9, 17, tzinfo=timezone.utc)
-_REAL_CREATE_BATCH = action_items_db.create_action_items_batch
-_REAL_CANONICAL_FIELDS = process_conversation.conversation_capture.canonical_conversation_fields
 
 
 # --------------------------------------------------------------------------- in-memory Firestore
@@ -52,6 +51,7 @@ class _Snapshot:
         if data is not None and fields is not None:
             data = {name: data[name] for name in fields if name in data}
         self._data = dict(data) if data is not None else None
+        self.create_time, self.update_time = ref._store.times.get(ref.path, (0, 0))
 
     def to_dict(self) -> Optional[Dict[str, Any]]:
         return dict(self._data) if self._data is not None else None
@@ -65,19 +65,21 @@ class _Ref:
     def collection(self, name: str) -> '_Query':
         return _Query(self._store, f'{self.path}/{name}')
 
-    def get(self, transaction=None) -> _Snapshot:
+    def get(self, field_paths=None, transaction=None) -> _Snapshot:
         self._store.events.append(('get', self.path, transaction is not None))
         return _Snapshot(self, self._store.docs.get(self.path))
 
     def set(self, data: Dict[str, Any]) -> None:
         self._store.events.append(('set', self.path, dict(data)))
         self._store.docs[self.path] = dict(data)
+        self._store.touch(self.path, created=True)
 
     def update(self, patch: Dict[str, Any]) -> None:
         self._store.events.append(('update', self.path, dict(patch)))
         if self.path not in self._store.docs:
             raise NotFound(self.path)
         self._store.docs[self.path].update(patch)
+        self._store.touch(self.path)
 
     def delete(self) -> None:
         self._store.events.append(('delete', self.path))
@@ -151,8 +153,13 @@ class _Batch:
 class TaskFirestore:
     def __init__(self):
         self.docs: Dict[str, Dict[str, Any]] = {}
+        self.times: Dict[str, tuple] = {}  # path -> (create_time, update_time)
         self.minted = 0
         self.events: List[tuple] = []
+
+    def touch(self, path: str, created: bool = False) -> None:
+        now = datetime.now(timezone.utc)
+        self.times[path] = (now if created else self.times[path][0], now)
 
     def mint(self) -> str:
         self.minted += 1
@@ -225,23 +232,20 @@ class World:
         self.vector_error: Optional[BaseException] = None
         self.events: List[tuple] = []  # ordered seam calls, for first-processing parity
         self.reminders: List[tuple] = []
-        self.creates: List[Dict[str, Any]] = []
 
         monkeypatch.setattr(action_items_db, 'db', self.store)
         monkeypatch.setattr(action_items_db, 'get_firestore_client', _no_real_firestore)
         monkeypatch.setattr(action_items_db.firestore, 'transactional', lambda fn: fn)
+        for module in (refresh_db, space_store):
+            monkeypatch.setattr(module, 'get_firestore_client', lambda: self.store)
+        ids = SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=self.store.mint()))
+        monkeypatch.setattr(refresh_db, 'uuid', ids)
         monkeypatch.setattr(action_items_db, 'bump_action_items_list_version', lambda uid: None)
 
-        def create(uid, data, **kwargs):
-            self.creates.append(kwargs)
-            ids = _REAL_CREATE_BATCH(uid, data, **kwargs)
-            self.events.append(('create', [dict(row) for row in data], sorted(kwargs)))
-            return ids
-
-        monkeypatch.setattr(action_items_db, 'create_action_items_batch', create)
-
         pc = process_conversation
-        monkeypatch.setattr(pc.conversation_capture, 'canonical_conversation_fields', lambda *a, **k: {})
+        monkeypatch.setattr(
+            pc.conversation_capture, 'canonical_conversation_fields', lambda *a, **k: {'source': 'conversation'}
+        )
         monkeypatch.setattr(pc, 'emit_product_event', lambda **k: self.events.append(('event', k['event'])))
         monkeypatch.setattr(pc, 'delete_action_item_vectors_batch', lambda uid, ids: self.events.append(('unvec', ids)))
         monkeypatch.setattr(pc, 'upsert_action_item_vectors_batch', self._upsert_vectors)
@@ -283,6 +287,8 @@ class World:
             self.queue.pop(0)()
 
     def process(self, conversation_id, items) -> None:
+        self.store.docs.setdefault(f'users/{UID}/conversations/{conversation_id}', {'id': conversation_id})
+        self.store.times.setdefault(f'users/{UID}/conversations/{conversation_id}', (0, 0))
         process_conversation._save_action_items(UID, _conversation(conversation_id, items))
 
     def ids(self, conversation_id='conv-1') -> Dict[str, str]:
@@ -342,6 +348,20 @@ def test_n_reprocesses_with_llm_casing_and_punctuation_noise_still_deliver_once(
     assert sorted(world.ids().values()) == first_ids
 
 
+@pytest.mark.parametrize('app', ['todoist', 'google_tasks', 'asana', 'clickup'])
+def test_a_reprocess_keeps_the_link_to_the_task_in_the_app(world, app):
+    """The export marker alone keeps the task from being sent again, so a lost link would never come back."""
+    world.default_app = app
+    world.process('conv-1', [_item(BUDGET)])
+    [task_id] = world.store.tasks()
+    # What a newer server keeps with the link, this one has to leave as it is.
+    world.store.docs[f'users/{UID}/action_items/{task_id}']['external_seen'] = {'title': BUDGET, 'done': False}
+    world.process('conv-1', [_item(BUDGET), _item(NOTES)])
+    row = world.store.tasks()[task_id]
+    assert (row['exported'], row['export_platform'], row['external_task_id']) == (True, app, 'ext-1')
+    assert row['external_seen'] == {'title': BUDGET, 'done': False}
+
+
 def test_already_exported_tasks_are_left_out_of_delivery_on_reprocess(world, monkeypatch):
     """The per-id guard would skip them too, but only after one read and one provider lookup each."""
     world.process('conv-1', [_item(BUDGET), _item(VENUE)])
@@ -359,15 +379,26 @@ def test_already_exported_tasks_are_left_out_of_delivery_on_reprocess(world, mon
     assert world.external == [BUDGET, VENUE, NOTES]
 
 
-def test_reworded_and_new_tasks_are_sent_and_dropped_tasks_are_deleted(world):
+def test_reworded_and_new_tasks_are_sent_and_exported_ones_stay(world):
     world.process('conv-1', [_item(BUDGET), _item(VENUE), _item(NOTES)])
     reworded_budget = 'Send the revised budget to Maria'
     world.process('conv-1', [_item(reworded_budget), _item(VENUE), _item('Order the projector')])
 
     # A materially different wording is a different task: it is delivered. VENUE is not.
-    assert world.external == [BUDGET, VENUE, NOTES, reworded_budget, 'Order the projector']
-    # Tasks the new extraction dropped are deleted from Omi, as before; their task-app copy is untouched.
-    assert sorted(world.ids()) == sorted([reworded_budget, VENUE, 'Order the projector'])
+    sent = [BUDGET, VENUE, NOTES, reworded_budget, 'Order the projector']
+    assert world.external == sent
+    # The task app may hold changes Omi has not seen, so a task it already has is never removed.
+    assert sorted(world.ids()) == sorted(sent)
+
+
+def test_without_a_task_app_the_dropped_tasks_are_deleted(world):
+    world.default_app = None
+    world.process('conv-1', [_item(BUDGET), _item(VENUE), _item(NOTES)])
+    venue = world.ids()[VENUE]
+    world.process('conv-1', [_item(VENUE), _item('Order the projector')])
+
+    assert sorted(world.ids()) == sorted([VENUE, 'Order the projector'])
+    assert world.ids()[VENUE] == venue
 
 
 def test_a_reprocess_that_extracts_nothing_leaves_the_existing_tasks_alone(world):
@@ -485,243 +516,33 @@ def test_smart_merge_survivor_refresh_does_not_resend_exported_tasks(world, monk
     assert {k: v for k, v in world.ids('survivor').items() if k != NOTES} == exported_ids
 
 
-# --------------------------------------------------------------------------- first processing
-
-
-def _scrub(value):
-    """Wall-clock stamps differ between two runs; everything else must not."""
-    if isinstance(value, datetime):
-        return value if value == DUE else 'now'
-    if isinstance(value, dict):
-        return {key: _scrub(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return type(value)(_scrub(item) for item in value)
-    return value
-
-
-def _first_processing_trace(monkeypatch):
-    world = World(monkeypatch)
-    world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE), _item(BUDGET)])
-    return _scrub((world.events, world.reminders, world.external, world.creates, world.store.docs, world.store.events))
-
-
-def test_first_processing_is_identical_with_the_flag_on_and_off(monkeypatch):
-    trace = _first_processing_trace(monkeypatch)
-    events = trace[0]
-    assert [event[0] for event in events].index('deliver_queued') < [event[0] for event in events].index('vectors')
-
-
-def _process_and_reprocess_trace(monkeypatch):
-    world = World(monkeypatch)
-    world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE)])
-    world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE), _item(NOTES)])
-    trace = (world.events, world.reminders, world.external, world.creates, world.store.docs, world.store.events)
-    return world, _scrub(trace)
-
-
-def test_a_planner_error_falls_back_to_the_kill_switch_plan_and_still_writes_the_tasks(monkeypatch, caplog):
-    original_plan = action_item_identity._plan
-
-    def recreate(conversation_id, items, prior_rows, trigger=None):
-        return action_item_identity._unchanged(list(items))
-
-    monkeypatch.setattr(action_item_identity, '_plan', recreate)
-    _, off = _process_and_reprocess_trace(monkeypatch)
-    monkeypatch.setattr(action_item_identity, '_plan', original_plan)
-
-    def broken(description):
-        raise RuntimeError('synthetic planner defect')
-
-    monkeypatch.setattr(action_item_identity, 'identity_key', broken)
-    with caplog.at_level(logging.INFO, logger=action_item_identity.__name__):
-        world, failed = _process_and_reprocess_trace(monkeypatch)
-
-    # First processing and the reprocess both match a fresh-id replace call for call.
-    assert failed == off
-    assert sorted(data['description'] for data in world.store.tasks('conv-1').values()) == sorted(
-        [BUDGET, VENUE, NOTES]
-    )
-    assert world.external == [BUDGET, VENUE, BUDGET, VENUE, NOTES]  # today's behavior, not a lost write
-    errors = [r.getMessage() for r in caplog.records if 'planner_error' in r.getMessage()]
-    assert errors == ['event=action_item_identity outcome=planner_error cause=RuntimeError'] * 2
-    assert not any(text in caplog.text for text in (BUDGET, VENUE, NOTES, 'synthetic planner defect'))
-
-
 # --------------------------------------------------------------------------- Apple Reminders + reminders
 
 
-def test_apple_reminders_reprocess_keeps_todays_fresh_id_and_second_push(world):
-    """A kept link would let the next last-writer-wins sync overwrite the user's Reminders edit."""
+@pytest.mark.parametrize('callback_arrived', [True, False])
+def test_a_task_linked_to_apple_reminders_is_never_replaced_or_pushed_twice(world, callback_arrived):
+    """Only the phone knows what the person changed in Reminders, so the row waits for its next sync."""
     world.default_app = 'apple_reminders'
     world.process('conv-1', [_item(BUDGET, DUE)])
-    world.client_marks_apple_exported()
     budget_id = world.ids()[BUDGET]
+    if callback_arrived:
+        world.client_marks_apple_exported()
+    before = dict(world.store.tasks()[budget_id])
+    world.process('conv-1', [_item(BUDGET, DUE + timedelta(days=1)), _item(VENUE)])
 
-    world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE)])
-
-    new_budget_id = world.ids()[BUDGET]
-    assert new_budget_id != budget_id and budget_id not in world.store.tasks()
-    assert world.apple_pushes == [[budget_id], [new_budget_id, world.ids()[VENUE]]]
-    fresh = world.store.tasks()[new_budget_id]
-    assert not {'exported', 'export_platform', 'export_date', 'apple_reminder_id'} & set(fresh)
-    # Omi's local notification is cancelled; the old Apple copy is left alone, as on main.
-    assert ('reconcile', budget_id) in [(kind, k['action_item_id']) for kind, k in world.reminders]
-    assert ('schedule', new_budget_id) in [(kind, k['action_item_id']) for kind, k in world.reminders]
+    assert world.store.tasks()[budget_id] == before
+    assert world.apple_pushes == [[budget_id], [world.ids()[VENUE]]]
+    assert not [k for kind, k in world.reminders if kind == 'reconcile']
 
 
-def test_pending_apple_push_cannot_link_its_old_copy_to_the_reprocessed_row(world):
-    world.default_app = 'apple_reminders'
-    world.process('conv-1', [_item(BUDGET, DUE)])
-    old_id = world.ids()[BUDGET]
-    assert world.store.tasks()[old_id]['sync_requested'] is True
-    # Apple created the old copy, but its markExportedBatch callback is delayed.
-    world.process('conv-1', [_item(BUDGET, DUE + timedelta(days=1))])
-    new_id = world.ids()[BUDGET]
-    assert new_id != old_id
-    result = action_items_db.batch_sync_update_action_items(
-        UID,
-        [
-            {
-                'id': old_id,
-                'data': {'exported': True, 'export_platform': 'apple_reminders', 'apple_reminder_id': 'old-ek'},
-            }
-        ],
-    )
-    assert result.missing_ids == [old_id] and result.updated_ids == []
-    assert 'apple_reminder_id' not in world.store.tasks()[new_id]
-    assert world.apple_pushes == [[old_id], [new_id]]
-    assert ('reconcile', old_id) in [(kind, k['action_item_id']) for kind, k in world.reminders]
-
-
-@pytest.mark.parametrize(
-    'marker',
-    [
-        {'export_platform': 'apple_reminders'},
-        {'export_platform': 'apple_reminders', 'apple_reminder_id': ''},
-        {'export_platform': 'todoist', 'apple_reminder_id': 'ek-multi', 'exported': True},
-        {'export_platform': 'asana', 'sync_requested': True, 'exported': True},
-        {'sync_requested': True},
-    ],
-)
-def test_apple_states_recreate_without_carrying_stale_markers(world, marker):
-    world.default_app = 'apple_reminders'
-    world.process('conv-1', [_item(BUDGET, DUE)])
-    old_id = world.ids()[BUDGET]
-    action_items_db.update_action_item(UID, old_id, {**marker, 'completed': True})
-    if (
-        marker.get('export_platform') == 'asana'
-        and marker.get('sync_requested') is True
-        and marker.get('exported') is True
-    ):
-        # Model a legacy row written before #21530 cleared the flag on every
-        # export; update_action_item now correctly clears it for cloud exports.
-        world.store.tasks()[old_id]['sync_requested'] = True
-    world.process('conv-1', [_item(BUDGET, DUE)])
-    new_id = world.ids()[BUDGET]
-    assert new_id != old_id and old_id not in world.store.tasks()
-    row = world.store.tasks()[new_id]
-    assert not {'exported', 'export_platform', 'apple_reminder_id'} & row.keys()
-    assert row['completed'] is False  # main also resets completion to the extraction
-    assert world.apple_pushes == [[old_id], [new_id]]
-
-
-@pytest.mark.parametrize('platform', [None, '', 'apple_reminders_backup', 'apple', 'asana'])
-def test_non_apple_export_platforms_keep_identity(platform):
-    prior = [_row('cloud', BUDGET, exported=True, export_platform=platform, sync_requested=False)]
-    plan = plan_replacement('c', [{'description': BUDGET}], prior)
-    assert plan.document_ids == ['cloud'] and plan.outcomes == ['skipped_already_exported']
-
-
-def test_same_description_apple_and_cloud_rows_only_reuse_the_cloud_identity():
-    prior = [
-        _row('apple', BUDGET, exported=True, apple_reminder_id='ek', due_at=DUE),
-        _row('cloud', BUDGET, exported=True, export_platform='asana', due_at=DUE),
-    ]
-    plan = plan_replacement('c', [{'description': BUDGET, 'due_at': DUE}] * 2, prior)
-    assert plan.document_ids == ['cloud', None]
-    assert plan.outcomes == ['skipped_already_exported', 'new']
-    assert plan.reused_ids == {'cloud'}
-
-
-@pytest.mark.parametrize('error_type', [RuntimeError, TypeError, ValueError, AssertionError])
-def test_late_planner_error_has_flag_off_fields_and_does_not_mutate_inputs(monkeypatch, error_type):
-    items = [{'description': BUDGET, 'due_at': DUE, 'provenance': [{'source': 'synthetic'}]}]
-    prior = [_row('cloud', BUDGET, exported=True, export_platform='asana')]
-    snapshot = deepcopy((items, prior))
-    calls = []
-    monkeypatch.setattr(action_item_identity, 'record_fallback', lambda **kw: calls.append(kw))
-
-    def fail_after_matching(plan, count, shadow):
-        assert plan.document_ids == ['cloud'] and plan.outcomes == ['skipped_already_exported']
-        raise error_type('synthetic late failure')
-
-    monkeypatch.setattr(action_item_identity, '_emit', fail_after_matching)
-    failed = plan_replacement('c', items, prior)
-    assert failed == action_item_identity._unchanged(items) and (items, prior) == snapshot
-    assert failed.create_kwargs() == {} and failed.reused_ids == frozenset()
-    assert failed.deliverable(items) == items
-    assert calls == [
-        dict(component='other', from_mode='identity_preserve', to_mode='recreate', reason='other', outcome='degraded')
-    ]
-
-
-@pytest.mark.parametrize('error_type', [KeyboardInterrupt, SystemExit, asyncio.CancelledError])
-def test_planner_does_not_swallow_process_exit_or_async_cancellation(monkeypatch, error_type):
-    def cancelled(*args):
-        raise error_type()
-
-    monkeypatch.setattr(action_item_identity, '_plan', cancelled)
-    with pytest.raises(error_type):
-        plan_replacement('c', [{'description': BUDGET}], [])
-
-
-def test_task_write_failure_after_planning_still_escapes(world, monkeypatch):
+def test_task_write_failure_still_escapes(world, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError('synthetic create failure')
 
-    monkeypatch.setattr(action_items_db, 'create_action_items_batch', broken)
+    monkeypatch.setattr(action_items_db.FirestoreActionItems, 'create_batch', broken)
     with pytest.raises(RuntimeError, match='synthetic create failure'):
         world.process('conv-1', [_item(BUDGET)])
     assert not world.external
-
-
-@pytest.mark.parametrize(
-    'apple_marker',
-    [
-        {'exported': True, 'export_platform': 'apple_reminders', 'apple_reminder_id': 'ek-1'},
-        {'exported': True, 'export_platform': 'apple_reminders'},  # markExported without an id
-        {'apple_reminder_id': 'ek-1'},
-    ],
-)
-def test_apple_linked_rows_never_lend_identity_while_cloud_exports_do(apple_marker):
-    prior = [
-        _row('apple-row', 'Call mom', due_at=DUE, **apple_marker),
-        _row('asana-row', 'Pay rent', exported=True, export_platform='asana', export_date=DUE),
-    ]
-    items = [{'description': 'Call mom', 'due_at': DUE}, {'description': 'Pay rent'}]
-    plan = plan_replacement('c', items, prior)
-
-    assert plan.outcomes == ['new', 'skipped_already_exported']
-    assert plan.document_ids == [None, 'asana-row']
-    assert plan.items[0] == items[0]  # no marker fields carried onto the Apple item
-    assert 'apple-row' not in plan.kept_reminders and 'asana-row' in plan.kept_reminders
-
-
-def test_a_kept_task_reschedules_its_reminder_in_one_message_and_dropped_ones_cancel(world):
-    world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE, DUE)])
-    ids = world.ids()
-    world.reminders.clear()
-    later = DUE + timedelta(days=1)
-
-    world.process('conv-1', [_item(BUDGET, later), _item(NOTES, later)])
-
-    reconciles = {k['action_item_id']: k for kind, k in world.reminders if kind == 'reconcile'}
-    schedules = [k['action_item_id'] for kind, k in world.reminders if kind == 'schedule']
-    # Kept id: no separate cancel that FCM could deliver after the new schedule; one update instead.
-    assert reconciles[ids[BUDGET]]['completed'] is False and reconciles[ids[BUDGET]]['due_at'] == later
-    # Dropped id: cancelled as before. New id: scheduled as before.
-    assert reconciles[ids[VENUE]]['completed'] is True
-    assert schedules == [world.ids()[NOTES]]
 
 
 # --------------------------------------------------------------------------- the identity rule
@@ -783,83 +604,6 @@ def test_material_symbols_never_borrow_an_exported_identity(world, left, right):
     assert world.external == [left, right]
 
 
-@pytest.mark.parametrize('description', [None, '', '   ', '...', '!?', 42])
-def test_empty_or_non_text_descriptions_never_share_an_identity(description):
-    prior = [{'id': 'old', 'conversation_id': 'c', 'description': description, 'exported': True}]
-    plan = plan_replacement('c', [{'description': description}], prior)
-    assert identity_key(description) == ''
-    assert plan.document_ids is None and plan.outcomes == ['new']
-
-
-def _row(task_id, description, conversation_id='c', **extra):
-    return {'id': task_id, 'conversation_id': conversation_id, 'description': description, **extra}
-
-
-def test_duplicate_tasks_in_one_conversation_pair_one_to_one_and_never_collide():
-    prior = [_row('a1', 'Call mom'), _row('a2', 'Call mom', exported=True)]
-
-    both = plan_replacement('c', [{'description': 'Call mom'}, {'description': 'call mom.'}], prior)
-    assert sorted(both.document_ids) == ['a1', 'a2']
-    assert sorted(both.outcomes) == ['reused_identity', 'skipped_already_exported']
-
-    # One survivor of two prior duplicates takes the exported row, so nothing is re-sent.
-    one = plan_replacement('c', [{'description': 'Call mom'}], prior)
-    assert one.document_ids == ['a2'] and one.outcomes == ['skipped_already_exported']
-
-    # Two new duplicates against one prior row: one keeps it, the other is a new task.
-    grown = plan_replacement('c', [{'description': 'Call mom'}, {'description': 'Call mom'}], prior[1:])
-    assert grown.document_ids == ['a2', None] and grown.outcomes == ['skipped_already_exported', 'new']
-
-
-def test_duplicates_with_different_due_dates_keep_their_own_rows():
-    monday, friday = DUE, DUE + timedelta(days=4)
-    prior = [_row('mon', 'Call mom', due_at=monday), _row('fri', 'Call mom', due_at=friday.isoformat())]
-    plan = plan_replacement(
-        'c', [{'description': 'Call mom', 'due_at': friday}, {'description': 'Call mom', 'due_at': monday}], prior
-    )
-    assert plan.document_ids == ['fri', 'mon']
-
-
-def test_a_changed_due_date_is_still_the_same_task():
-    prior = [_row('t', 'Call mom', due_at=DUE, exported=True, export_platform='todoist')]
-    plan = plan_replacement('c', [{'description': 'Call mom', 'due_at': DUE + timedelta(days=1)}], prior)
-    assert plan.document_ids == ['t'] and plan.outcomes == ['skipped_already_exported']
-    assert plan.items[0]['due_at'] == DUE + timedelta(days=1)
-
-
-def test_rows_from_another_conversation_are_never_matched():
-    prior = [_row('other', 'Call mom', conversation_id='elsewhere', exported=True)]
-    plan = plan_replacement('c', [{'description': 'Call mom'}], prior)
-    assert plan.document_ids is None and plan.outcomes == ['new']
-
-
-def test_only_the_export_marker_is_carried_forward():
-    prior = [
-        _row(
-            't',
-            'Call mom',
-            exported=True,
-            export_platform='asana',
-            export_date=DUE,
-            apple_reminder_id=None,
-            completed=True,
-            goal_id='g1',
-            sort_order=7,
-            created_at=DUE,
-        )
-    ]
-    plan = plan_replacement('c', [{'description': 'Call mom', 'completed': False}], prior)
-    assert plan.items == [
-        {
-            'description': 'Call mom',
-            'completed': False,
-            'exported': True,
-            'export_platform': 'asana',
-            'export_date': DUE,
-        }
-    ]
-
-
 def test_create_action_items_batch_reserves_given_ids_and_mints_the_rest(world):
     ids = action_items_db.create_action_items_batch(
         UID,
@@ -870,71 +614,33 @@ def test_create_action_items_batch_reserves_given_ids_and_mints_the_rest(world):
     assert world.store.tasks()['kept-id']['description'] == 'a'
 
 
-def test_duplicate_pairing_reserves_due_matches_before_exported_fallback():
-    prior = [
-        _row('exported', 'Call mom', exported=True, due_at=DUE),
-        _row('other', 'Call mom', due_at=DUE + timedelta(days=1)),
-    ]
-    plan = plan_replacement(
-        'c',
-        [{'description': 'Call mom', 'due_at': DUE + timedelta(days=2)}, {'description': 'Call mom', 'due_at': DUE}],
-        prior,
-    )
-    assert plan.document_ids == ['other', 'exported']
-
-
-def test_duplicate_pairing_prefers_oldest_after_due_and_export_state():
-    plan = plan_replacement(
-        'c',
-        [{'description': 'Call mom'}],
-        [_row('a-new', 'Call mom', created_at=DUE), _row('z-old', 'Call mom', created_at=DUE - timedelta(days=1))],
-    )
-    assert plan.document_ids == ['z-old']
-
-
-def test_due_pairing_does_not_round_distinct_instants_into_one():
-    early, late = DUE + timedelta(microseconds=100), DUE + timedelta(microseconds=200)
-    plan = plan_replacement(
-        'c',
-        [{'description': 'Call mom', 'due_at': late}, {'description': 'Call mom', 'due_at': early}],
-        [_row('a-early', 'Call mom', due_at=early), _row('z-late', 'Call mom', due_at=late)],
-    )
-    assert plan.document_ids == ['z-late', 'a-early']
-
-
 def test_long_descriptions_are_not_truncated_for_identity():
     prefix = 'Synthetic detail ' * 600
     assert identity_key(prefix + 'alpha') != identity_key(prefix + 'beta')
 
 
-def test_identical_emoji_only_tasks_keep_distinct_ids():
-    plan = plan_replacement('c', [{'description': '💻'}, {'description': '💻'}], [_row('a', '💻'), _row('b', '💻')])
-    assert plan.document_ids == ['a', 'b']
-
-
 # --------------------------------------------------------------------------- telemetry
 
 
-def test_telemetry_is_bounded_and_carries_no_ids_or_text(monkeypatch, caplog):
+def test_telemetry_is_bounded_and_carries_no_ids_or_text(world, monkeypatch, caplog):
     counted: Dict[str, float] = {}
 
     class _Counter:
         def labels(self, *, outcome):
             return SimpleNamespace(inc=lambda amount=1: counted.__setitem__(outcome, counted.get(outcome, 0) + amount))
 
+    world.default_app = None
+    world.process('conv-1', [_item('Call mom'), _item('Pay rent'), _item('Send the tax form')])
+    ids = world.ids()
+    action_items_db.update_action_item(UID, ids['Call mom'], {'completed': True})
     monkeypatch.setattr(action_item_identity, 'OMI_ACTION_ITEM_IDENTITY_TOTAL', _Counter())
-    prior = [_row('secret-id-1', 'Call mom', exported=True), _row('secret-id-2', 'Pay rent')]
     with caplog.at_level(logging.INFO, logger=action_item_identity.__name__):
-        plan_replacement(
-            'c', [{'description': 'Call mom'}, {'description': 'Pay rent'}, {'description': 'Buy milk'}], prior
-        )
-        plan_replacement('c', [{'description': 'Call mom'}], prior)
+        world.process('conv-1', [_item('Call mom'), _item('Pay rent'), _item('Buy milk')])
 
-    assert counted == {'skipped_already_exported': 2, 'reused_identity': 1, 'new': 1}
-    assert set(counted) <= set(action_item_identity.OUTCOMES)
-    text = caplog.text
-    assert 'event=action_item_identity' in text
-    assert not any(secret in text for secret in ('secret-id', 'Call mom', 'Pay rent', 'Buy milk'))
+    assert counted == {'reused_identity': 1, 'new': 1, 'kept': 1, 'replaced': 1}
+    messages = ' '.join(r.getMessage() for r in caplog.records if r.name == action_item_identity.__name__)
+    assert 'event=action_item_identity' in messages
+    assert not any(secret in messages for secret in (*ids, *ids.values(), 'Buy milk'))
 
 
 @pytest.mark.parametrize(

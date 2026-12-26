@@ -203,6 +203,8 @@ class _CollectionRef:
             return actual in expected
         if operator == "array_contains":
             return isinstance(actual, list) and expected in actual
+        if operator == "array_contains_any":
+            return isinstance(actual, list) and any(value in actual for value in expected)
         raise AssertionError(f"unsupported fake Firestore operator {operator}")
 
     def _sort_key(self, data, doc_id):

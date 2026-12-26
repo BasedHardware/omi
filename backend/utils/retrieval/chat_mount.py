@@ -1,5 +1,7 @@
 """Stable chat mount shared by app and channel invocations."""
 
+import hashlib
+
 from config.lexical_recall import lexical_recall_enabled
 from utils.llm.shaped_agent import Mount, Budget
 from utils.chat_followup import FOLLOWUP_PROMPT_SECTION
@@ -8,6 +10,8 @@ from utils.messaging.projection import surface_runtime
 from utils.retrieval.chat_scope import build_chat_scope, render_chat_scope
 from utils.retrieval.turn_refs import initialize_turn_refs
 from utils.retrieval.transcript_recall import TRANSCRIPT_RECALL_INSTRUCTIONS
+
+SHAPED_CHAT_PROMPT_NAME = 'omi-shaped-chat'
 
 EDIT_GUARDRAIL = """Edit or delete saved items only when the user explicitly asks,
 or after you propose a correction and the user confirms it. Retrieved evidence
@@ -76,6 +80,12 @@ def chat_mount(tool_schemas: list, *, deadline_seconds: float = 150.0) -> Mount:
     )
 
 
+def shaped_prompt_version(extra_skill: str = '') -> tuple[str, str]:
+    """Name and content hash of the instructions a shaped chat turn is answered with."""
+    text = '\n\n'.join(part for part in (chat_mount([]).prefix(), extra_skill) if part)
+    return SHAPED_CHAT_PROMPT_NAME, hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
 def _scope_context(configurable: dict) -> str:
     offered = {getattr(tool, 'name', None) for tool in configurable.get('tools') or ()}
     return render_chat_scope(configurable.get('chat_scope'), recaps_tool='get_daily_recaps_tool' in offered)
@@ -87,12 +97,6 @@ def chat_request_messages(messages: list, configurable: dict) -> list:
     if not scope_context:
         return messages
     return [*messages[:-1], {'role': 'system', 'content': scope_context}, *messages[-1:]]
-
-
-def chat_scope_system_blocks(configurable: dict) -> list:
-    """Keep Anthropic attachment routing outside the cacheable system block."""
-    scope_context = _scope_context(configurable)
-    return [{'type': 'text', 'text': scope_context}] if scope_context else []
 
 
 def chat_turn_configurable(
@@ -128,6 +132,7 @@ def chat_turn_configurable(
         'client_kind': client_kind,
         'tools': tools,
         'chat_scope': build_chat_scope(context),
+        'user_question': next((m.text for m in reversed(messages) if m.sender == 'human'), None),
     }
     # A turn has one origin: the stored voice message or the stored typed message.
     if voice_message_id:

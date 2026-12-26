@@ -144,6 +144,21 @@ func TestRecoveredChunkIsMeteredOnce(t *testing.T) {
 	}
 }
 
+// A piece that failed gave its reserved seconds back. A rescue takes them again, or they would be used twice.
+func TestRecoveredChunkReservesItsSecondsAgain(t *testing.T) {
+	f := newHandoverFixture(t)
+	f.failAsOldWorker(session.Modulate)
+	f.exec(`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"free_period":"2026-12","free_reserved":7,"free_settled":true}'`)
+	f.exec(`INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds) VALUES ('owner','monthly:2026-12','2026-12','processing',5)`)
+	f.reopen(1)
+	var seconds float64
+	var settled bool
+	if err := f.pool.QueryRow(t.Context(), `SELECT r.seconds,c.metadata ? 'free_settled' FROM session_audio_reservations r,session_chunks c
+ WHERE r.request_key='monthly:2026-12'`).Scan(&seconds, &settled); err != nil || seconds != 12 || settled {
+		t.Fatalf("reserved %v, settled %t: %v; want 12 and false", seconds, settled, err)
+	}
+}
+
 // liveClaim is a live recording with one card that claims this many seconds of it.
 func liveClaim(seconds int64) map[string]any {
 	start := int64(handoverKeyStart)

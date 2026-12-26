@@ -73,6 +73,7 @@ from utils.batch_pipeline import projection_drain_diagnostics as drain_diagnosti
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem, projection_speech_spans
 from utils.batch_pipeline import artifact_missing
 from utils.batch_pipeline.errors import error_site_field
+from utils.batch_pipeline.projection_errors import projection_exception_transient
 from utils.batch_pipeline.correctness_metrics import record_labels
 from utils.batch_pipeline.metrics import (
     PROJECTION_FINISH_COMPLETED,
@@ -94,6 +95,7 @@ from utils.batch_pipeline.projection_segments import (
 )
 from utils.batch_pipeline.realtime_webhooks import dispatch_batch_realtime_webhooks
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
+from utils.conversations.v3 import quiet_server
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
@@ -189,42 +191,6 @@ def fence_reason_field(error: BaseException) -> str:
 # once a head has failed for this long it takes the held disposition so the
 # chain can advance (audio retained; a reviewed redrive owns the unit).
 PROJECTION_HEAD_RETRY_SECONDS = 24 * 3600.0
-
-
-def projection_exception_transient(error: BaseException) -> bool:
-    """Whether a failing step is infrastructure contention, not content poison.
-
-    Keeps the exception taxonomy's declared retryable kinds waiting (#23946):
-    storage/authorization OSErrors (PermissionError included) wait for the
-    sweep, under this rule's durable bound, never a first-failure hold.
-    A deletion holding the account gate is a wait too (SCA-10493): each retry
-    meets the privacy fences again, so data that is really deleted stays refused.
-    """
-    from database.firestore_transaction_retry import FirestoreContentionExhausted
-    from database.legal_holds import DestructiveOperationInProgress
-    from google.api_core import exceptions as api_exceptions
-
-    if isinstance(
-        error,
-        (ConnectionError, TimeoutError, OSError, FirestoreContentionExhausted, DestructiveOperationInProgress),
-    ):
-        return True
-    if isinstance(
-        error,
-        (
-            api_exceptions.Aborted,
-            api_exceptions.BadGateway,
-            api_exceptions.DeadlineExceeded,
-            api_exceptions.ServiceUnavailable,
-            api_exceptions.TooManyRequests,
-            api_exceptions.ResourceExhausted,
-            api_exceptions.InternalServerError,
-            api_exceptions.GatewayTimeout,
-        ),
-    ):
-        return True
-    # google-cloud-firestore's exhausted commit retry: contention, not content.
-    return type(error) is ValueError and isinstance(error.__cause__, api_exceptions.Aborted)
 
 
 def payload_contract_violation(error: BaseException) -> bool:
@@ -1003,6 +969,7 @@ class Projector:
             '_batch_replace_live': {
                 'start': item.capture_at,
                 'end': item.capture_at + item.duration_seconds,
+                **({'preserve_existing': True} if binding.partial_record else {}),
                 # Masked speech must not serve as evidence that the source recording was silent.
                 'terminal_empty_outcome': (
                     None if item.live_receipt_overlap_samples else (session.entry.get('result') or {}).get('outcome')
@@ -1217,6 +1184,7 @@ class Projector:
                     else:
                         stamp_idle_contributor(incoming, job, self.clock)
                     ambient.stamp_clock(incoming, job)
+                    incoming['_batch_held_accepted_at'] = quiet_server.upload_kept_since(job, binding, self.clock())
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
                     if binding.record_origin:

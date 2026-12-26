@@ -112,7 +112,7 @@
       "env": "BUCKET_PRIVATE_CLOUD_SYNC",
       "project": "based-hardware",
       "note": "2026-11-24: private-sync prod matches the live merged/playback cache Delete rules. SCA-4225 adds only the 128 KiB floor for the Coldline transition. The historical noncurrent .opus.enc Delete and existing-stock Archive proposals are absent. The new-empty-bucket canonical-forward policy is separate.",
-      "protected_prefixes": ["chunks/", "record-wal/"],
+      "protected_prefixes": ["chunks/", "raw-live/", "record-wal/"],
       "holds": ["source_audio"],
       "ceiling": {"soft_delete_seconds_max": 0, "retain_until_user_deletes": ["audio-outbox/", "chunks/", "raw-live/", "record-wal/"],
                   "max_age_days": {"merged/": 3, "playback/": 30}, "noncurrent_cleanup": true,

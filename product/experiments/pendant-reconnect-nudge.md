@@ -19,9 +19,8 @@ if it shows nothing — and that reconnection reduces subscription cancellation.
 ## Why randomized
 
 The 2026-11-25 churn-journey read (`omi-workspace data/run-2026-11-25-churn-journeys/README.md`)
-found that 78% of paying stoppers still open the app in the week after they stop,
-only 9–12% of them visit a device screen, and cancellers cancel a median of 14 days
-after they stop. Pendant drop-off is therefore correlated with the same latent
+found that most paying stoppers still open the app in the week after they stop, few of them
+visit a device screen, and cancellers cancel some time after they stop. The rates are private. Pendant drop-off is therefore correlated with the same latent
 engagement that predicts cancellation, so an unrandomized rollout would produce a
 significant and meaningless number. The 50% holdout is what makes the estimate causal.
 
@@ -114,8 +113,7 @@ Two-proportion, two-sided α=0.05, power 0.80, 50/50:
 | 25% | +10 pp | 326 | 652 |
 | 10% | +5 pp | 683 | 1,366 |
 
-At ~100 eligible enrollments per week, the middle rows are 7–11 weeks plus 7 days of
-maturation. Stated plainly: a single in-app row cannot plausibly move 30-day
+The baselines above are planning scenarios. Add 7 days of maturation to enrolment. Stated plainly: a single in-app row cannot plausibly move 30-day
 cancellation by a detectable amount. Cancellation is reported because the goal needs
 its direction and CI, not because a 30-day readback at this volume can confirm it.
 

@@ -14,8 +14,10 @@ from typing import Any, Callable
 
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from config.action_item_reminder_policy import action_item_reminder_lifecycle_allows_delivery
-from database import action_item_refresh as refresh_db
+from database import action_item_refresh as refresh_db, action_items as action_items_db
 from utils.conversations.action_item_extraction import filter_extracted_items
+from utils.conversations.action_item_identity import follow_notes
+from utils.conversations.export_marker import may_send_tasks
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.summary_delivery import late_reminder_passed
 from utils.executors import postprocess_executor, submit_with_context
@@ -51,21 +53,33 @@ def count_left_alone(uid: str, conversation: Any, items: list[dict]) -> None:
         logger.warning('event=action_item_identity mode=late_count outcome=error type=%s', type(error).__name__)
 
 
+_REFRESHING = (ProcessingTrigger.SMART_MERGE, ProcessingTrigger.SYNC_UPDATE)
+
+
 def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vectors: Callable) -> bool:
-    if trigger not in (ProcessingTrigger.SMART_MERGE, ProcessingTrigger.SYNC_UPDATE):
+    if trigger not in (*_REFRESHING, ProcessingTrigger.MERGE):
         return False
-    if not action_item_refresh_preserve_enabled():
+    # Always on for a manual merge: the other writer would repeat the tasks its owner brought along.
+    merged = trigger is ProcessingTrigger.MERGE
+    if not merged and not action_item_refresh_preserve_enabled():
         _emit({'disabled': 1})
         return False
-    result = refresh_db.reconcile(
-        uid,
-        conversation.id,
-        filter_extracted_items(uid, items),
-        expected_revision=getattr(conversation, 'sync_content_revision', None),
-    )
+    try:
+        result = refresh_db.reconcile(
+            uid,
+            conversation.id,
+            filter_extracted_items(uid, items),
+            expected_revision=getattr(conversation, 'sync_content_revision', None),
+            merged=merged,
+        )
+    except refresh_db.RefreshConversationUnavailable:
+        if merged:
+            return True  # Deleted by now, so it gets none.
+        raise
     if result is None:
-        return False
+        return merged  # A merge without tasks has nothing to write either.
     _emit(result['counts'])
+    follow_notes(uid, conversation, result.get('notes'))
     # Read persisted rows at claim, after vectors. Never enqueue before durable task creation.
     # Vector payload uses current state on retry, not a possibly edited extraction.
     pending = result['pending']
@@ -81,6 +95,8 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
 
 
 def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) -> None:
+    if not may_send_tasks(uid, conversation_id):  # This may have waited long in the pool.
+        return
     rows = [
         row
         for row in refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows])
@@ -114,3 +130,36 @@ def transfer_donor(uid: str, donor_id: str, survivor_id: str) -> None:
     result = refresh_db.reconcile(uid, survivor_id, [], expected_revision=None, donor_id=donor_id)
     if result is not None:
         _emit(result['counts'])
+
+
+def carry_touched(uid: str, source_id: str, target_id: str, *, removing: bool = False) -> tuple[list[dict], list[dict]]:
+    """Keep what the owner did with a source's tasks through a manual merge.
+
+    Returns the merged notes' own copies of them, now hidden, and the source's other tasks, with ``removing`` deleted.
+    Both still have reminders and vectors.
+    """
+    moved, copies, rest = refresh_db.carry_touched(uid, source_id, target_id, removing=removing)
+    for row in moved:
+        if row.get('completed') and not row.get('deleted'):  # The merged notes may list it as open.
+            action_items_db.mirror_completion_to_conversation(uid, row['id'], True, row)
+    return copies, rest
+
+
+def drop_known(uid: str, conversation: Any) -> None:
+    """Leave out of the notes in hand what a task the conversation has, or had, already says."""
+    items = conversation.structured.action_items
+    if not items:
+        return
+    said = [
+        {
+            'description': item.description,
+            'provenance': [{'transcript_segment_ids': getattr(item, 'source_segment_ids', None) or []}],
+        }
+        for item in items
+    ]
+    try:
+        new = refresh_db.are_new(uid, conversation.id, said)
+    except Exception as error:  # A repeated suggestion is better than a lost one.
+        logger.warning('event=action_item_identity mode=merge outcome=error type=%s', type(error).__name__)
+        return
+    conversation.structured.action_items = [item for item, is_new in zip(items, new) if is_new]

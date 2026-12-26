@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GET, POST } from '@/app/api/proxy/[...path]/route';
+import { GET, POST, PUT } from '@/app/api/proxy/[...path]/route';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -54,6 +54,21 @@ describe('authenticated proxy handler', () => {
       expect(forwarded.get('X-Omi-Recording-Detail')).toBe(expected);
     },
   );
+
+  it('forwards a PUT with its body', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const body = JSON.stringify({ url: 'https://a.test/new' });
+    await PUT(
+      new Request('https://app.example.com/api/proxy/v1/users/developer/webhook/w', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer test-token' },
+        body,
+      }),
+    );
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/v1\/users\/developer\/webhook\/w$/);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'PUT', body });
+  });
 
   it('forwards the export stream and its download headers before upstream EOF', async () => {
     let upstream!: ReadableStreamDefaultController<Uint8Array>;

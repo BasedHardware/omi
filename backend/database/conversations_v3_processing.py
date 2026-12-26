@@ -26,12 +26,14 @@ from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
+    conversation_tombstoned,
     require_active_account,
     require_conversation_not_tombstoned,
 )
 from database.conversation_processing_result import cleared_native_visibility
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
+from utils.conversations.home_step import PROCESS_STARTED_FIELD
 from utils.conversations import quality_levers, summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
@@ -92,7 +94,11 @@ def _claim_finalization_finish(tx, collection, stamp, now):
 def _live_scope(row):
     # Older fingerprints omit this input entirely and must miss even when a
     # previously applied correction has since been removed.
-    return {**{key: row.get(key) for key in _LIVE_INPUT_SCOPE}, 'user_corrections': row.get('user_corrections') or []}
+    # A missing cloud sync flag becomes on when a Go upload's audio is saved. No prompt reads it, so that is no change.
+    synced = row.get('private_cloud_sync_enabled')
+    scope = {key: row.get(key) for key in _LIVE_INPUT_SCOPE}
+    scope['private_cloud_sync_enabled'] = True if synced is None else synced
+    return {**scope, 'user_corrections': row.get('user_corrections') or []}
 
 
 def _live_summary_fingerprint(row):
@@ -269,6 +275,9 @@ def store_summary(uid, cid, token, revision, structured, covers, *, live_input=N
             raise Conflict('summary_transcript_pending')
         if not permits_native_source(tx, client, uid, current, repairs=repairs):
             return _STALE_NATIVE_SOURCE
+        if current.get('user_overview'):
+            # The user's own summary stands alone: shared pages show sections first.
+            patch['structured'].update(overview=current['user_overview'], sections=[])
         if current.get('title_locked'):
             # A stale or compound locked title may take the first settling notes title (retitle.polishes).
             patch['structured']['title'] = quality_levers.synthesized_title(
@@ -384,6 +393,8 @@ def settle_processing(
     a row that does not carry it yet; nothing but measurement reads it. None writes nothing.
     ``end_tapped_at`` is the tap instant that request carried, stamped only together with it.
 
+    A skipped pass that names its ``content_hash`` settles only that content.
+
     ``memory_hash`` is set when this pass left memory extraction out for its own stage
     (utils/conversations/v3/handoff.py): the settle then arms ``v3_memory_pending`` for the content the
     pass read, in the same transaction that marks the summary done. None (always, unless the account's
@@ -439,7 +450,7 @@ def settle_processing(
         if not skipped and not row.get('deleted') and not permits_native_source(tx, client, uid, row, repairs=repairs):
             return _STALE_NATIVE_SOURCE
         absorbed_landing = False
-        if not skipped and not row.get('deleted') and row.get('sync_content_revision') != revision:
+        if (not skipped or content_hash) and not row.get('deleted') and row.get('sync_content_revision') != revision:
             decoded = store.decode_row(uid, snapshot)
             if not content_hash or processing_hash(decoded) != content_hash:
                 if tail_words is None or not tail_absorbed(row, revision):
@@ -492,7 +503,10 @@ def settle_processing(
                 'v3_process_pending': False,
                 'v3_process_attempts': 0,
                 **({'v3_process_retry_after': None} if row.get('v3_process_retry_after') else {}),
+                **({PROCESS_STARTED_FIELD: None} if row.get(PROCESS_STARTED_FIELD) else {}),
                 'tile_state': 'done',
+                # Nothing else completes a discarded row whose pass was skipped.
+                **({'status': 'completed'} if skipped and content_hash and row.get('discarded') else {}),
                 'v3_process_failed': False,
                 'v3_process_failure_reason': None,
                 'summary_retryable': False,
@@ -1102,12 +1116,15 @@ def refund_processing_attempt(uid, row, token, *, firestore_client=None):
 
 
 def begin_processing(uid, row, token, *, force=False, backfill_prior=None, firestore_client=None):
-    """Claim one processing pass: True when it began, TERMINAL when the row is already exhausted.
+    """Claim one processing pass: True when it began, TERMINAL when the row is exhausted or marked deleted.
 
     False means the row cannot be processed right now (missing, deleted or locked). The budget
     counts consecutive attempts on one content fingerprint: `settle_processing` clears it on
     success, so only a run of failures can reach the terminal outcome. Backfill callers can
     capture the fields changed by this attempt so a blocked admission can restore them.
+
+    ``PROCESS_STARTED_FIELD`` is when this run of claims began. Home times the wait from it. A claim
+    that repeats on the same content keeps it, so a stuck row still fails; settling or failing clears it.
     """
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(row['id'])
@@ -1129,6 +1146,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
             return False
+        if conversation_tombstoned(tx, client, uid, row['id']):
+            tx.update(ref, {'v3_process_pending': False, 'tile_state': 'done', 'summary_retryable': False})
+            return 'terminal'
         # A queued worker may have read before repair or before a user explicitly retried.
         if bool(current.get('v3_quiet_repair')) != bool(row.get('v3_quiet_repair')):
             return False
@@ -1156,6 +1176,11 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             tx.update(ref, exhausted)
             failed_row.update({'id': row['id'], 'backfilled': current.get('backfilled'), **exhausted})
             return 'failed' if not current.get('v3_process_failed') else 'terminal'
+        claimed_again = (
+            not force
+            and isinstance(current.get(PROCESS_STARTED_FIELD), datetime)
+            and current.get('v3_process_fingerprint') == fingerprint
+        )
         patch = {
             'v3_process_fingerprint': fingerprint,
             'v3_process_attempts': attempts + 1,
@@ -1167,6 +1192,7 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             'tile_state': 'writing',
             'status': 'processing',
             'v3_process_pending': True,
+            **({} if claimed_again else {PROCESS_STARTED_FIELD: datetime.now(timezone.utc)}),
         }
         if backfill_prior is not None:
             backfill_prior.clear()
@@ -1193,6 +1219,7 @@ def failure_patch(*, retryable=True, reason='processing'):
         'v3_process_pending': False,
         'v3_process_failed': True,
         'v3_process_failure_reason': reason,
+        PROCESS_STARTED_FIELD: None,
     }
 
 

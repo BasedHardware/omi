@@ -164,3 +164,20 @@ async def hand_off_voice_prompt(uid: str, agent: LeadAgent, message_id: str, tex
         start_background_task(
             deliver_voice_prompt(uid, agent, message_id, text, created_at), name='voice_inbox:webhook'
         )
+
+
+async def move_pending_prompts(uid: str, old_key_id: str, new_key_id: str) -> None:
+    """Give the last hour's undelivered prompts of a replaced Lead Agent to the new one."""
+    agent = await run_blocking(db_executor, resolve_lead_agent, uid)
+    if agent is None or agent.key_id != new_key_id:
+        return
+    moved = await run_blocking(
+        db_executor, voice_inbox_db.reassign_recent_pending, uid, old_key_id, agent.key_id, agent.name
+    )
+    if not moved:
+        return
+    current_key_id, _ = await run_blocking(db_executor, lead_agent_db.read_stored_lead_agent, uid)
+    if current_key_id != new_key_id:
+        return
+    for message in moved:
+        await hand_off_voice_prompt(uid, agent, message['id'], message['text'], message['created_at'])

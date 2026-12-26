@@ -25,3 +25,5 @@ intake:
   chunkRecovery: "count"
   # SCA-10741: also matches the running Deployment. Playback saving stays paused.
   saveSessionAudio: "off"
+  # The key alone opens four routes to the saver. Saving stays off.
+  audioSaverSecret: "go-playback-saver"

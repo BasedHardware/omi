@@ -491,7 +491,7 @@ void main() {
       final content = find.byType(StorefrontPlansContent);
       final route = ModalRoute.of(tester.element(content))! as OmiSheetRoute<void>;
       expect(route.enableDrag, isTrue);
-      expect(route.showDragHandle, isTrue);
+      expect(route.hasDragHandle, isTrue);
       expect(tester.getTopLeft(content).dy, lessThan(568 * 0.2));
       for (final key in ['storefront_price_operator', 'storefront_buy_operator']) {
         final control = find.byKey(Key(key));

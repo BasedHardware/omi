@@ -121,7 +121,7 @@ class _PrimaryLanguagePickerState extends State<_PrimaryLanguagePicker> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return Column(
+    final form = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -189,5 +189,6 @@ class _PrimaryLanguagePickerState extends State<_PrimaryLanguagePicker> {
         const SizedBox(height: OmiSpacing.xs),
       ],
     );
+    return SingleChildScrollView(primary: false, child: form);
   }
 }

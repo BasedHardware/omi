@@ -26,6 +26,8 @@ class AudioPollingConfig {
   // Most audio one request carries. A backlog kept through an outage drains oldest first in
   // requests of this size, instead of as one upload past the provider's size limit.
   final Duration maxRequestAudio;
+  // How long stop() waits, in all, for the provider to answer for the last words.
+  final Duration stopDrainLimit;
 
   const AudioPollingConfig({
     this.bufferDuration = const Duration(seconds: 3),
@@ -34,6 +36,7 @@ class AudioPollingConfig {
     this.transcoder,
     this.maxBufferBytes = 19200000,
     this.maxRequestAudio = const Duration(seconds: 60),
+    this.stopDrainLimit = const Duration(seconds: 10),
   });
 }
 
@@ -145,7 +148,8 @@ class PurePollingSocket implements IPureSocket {
   }
 
   final List<Uint8List> _audioFrames = [];
-  bool _isProcessing = false;
+  // The request that is out, if any. One at a time.
+  Future<bool>? _running;
   LocalSttFailure? localFailure;
   DateTime? _nextRecoveryProbe;
   int _connectionGeneration = 0;
@@ -234,23 +238,32 @@ class PurePollingSocket implements IPureSocket {
   int get _totalBufferBytes => _frameBytes + (_retry?.frames.fold<int>(0, (sum, frame) => sum + frame.length) ?? 0);
 
   /// Sends the oldest buffered audio once. Returns true only when the provider accepted it.
-  /// [force] skips the wait a failure set; the timer never forces.
-  Future<bool> _flushBuffer({bool force = false}) async {
-    if ((_audioFrames.isEmpty && _retry == null) || _status != PurePollingStatus.connected) {
+  /// [force] skips the wait a failure set; the timer never forces. [last] says no more audio is
+  /// coming, so a piece too small to be worth a request of its own goes out too.
+  Future<bool> _flushBuffer({bool force = false, bool last = false}) async {
+    if ((_audioFrames.isEmpty && _retry == null) || _status != PurePollingStatus.connected || _running != null) {
       return false;
     }
 
-    if (_totalBufferBytes < config.minBufferSizeBytes || _isProcessing) {
-      return false;
-    }
+    if (_totalBufferBytes < config.minBufferSizeBytes && !(last && _tailIsAudible)) return false;
 
     final nextAttemptAt = _nextAttemptAt;
     if (!force && nextAttemptAt != null && _now().isBefore(nextAttemptAt)) return false;
 
+    return _running = _sendOldest().whenComplete(() => _running = null);
+  }
+
+  /// Providers refuse audio shorter than a tenth of a second. Formats with no source clock are sent.
+  bool get _tailIsAudible {
+    if (_retry != null) return true;
+    final seconds = _sourceSeconds(_audioFrames);
+    return seconds == 0 || seconds >= 0.1;
+  }
+
+  Future<bool> _sendOldest() async {
     if (localFailure != null) {
       if (!localFailure!.canProbeRecovery || sttProvider is! RecoverableLocalSttProvider) return false;
       if (_nextRecoveryProbe != null && DateTime.now().isBefore(_nextRecoveryProbe!)) return false;
-      _isProcessing = true;
       final recoveryGeneration = _connectionGeneration;
       try {
         _nextRecoveryProbe = DateTime.now().add(const Duration(seconds: 30));
@@ -260,11 +273,8 @@ class PurePollingSocket implements IPureSocket {
         onConnected();
       } catch (_) {
         return false;
-      } finally {
-        _isProcessing = false;
       }
     }
-    _isProcessing = true;
     final generation = _connectionGeneration;
 
     final retry = _retry;
@@ -280,7 +290,6 @@ class PurePollingSocket implements IPureSocket {
         audioData = config.transcoder!.transcodeFrames(frames);
       } catch (e, trace) {
         Logger.debug("[Polling] Transcoding error: $e");
-        _isProcessing = false;
         onError(e, trace);
         return false;
       }
@@ -367,8 +376,6 @@ class PurePollingSocket implements IPureSocket {
       // transient outage is invisible and a real one just keeps buffering
       // until the endpoint comes back.
       return false;
-    } finally {
-      _isProcessing = false;
     }
   }
 
@@ -475,13 +482,20 @@ class PurePollingSocket implements IPureSocket {
   }
 
   @override
-  Future disconnect() async {
-    _bufferFlushTimer?.cancel();
+  Future disconnect() => _drainAndClose(joinRunning: false);
 
-    // One last attempt for what is buffered, a bounded request at a time, stopping at a failure.
-    while ((_audioFrames.isNotEmpty || _retry != null) && !_isProcessing) {
-      if (!await _flushBuffer(force: true)) break;
+  /// One last attempt for what is buffered, a bounded request at a time, stopping at a failure.
+  /// [joinRunning] first lets the request that is out finish: it holds words said just before Stop.
+  /// The whole wait shares one [AudioPollingConfig.stopDrainLimit]; closing drops any later answer.
+  Future<void> _drainAndClose({required bool joinRunning}) async {
+    _bufferFlushTimer?.cancel();
+    var expired = false;
+    Future<void> drain() async {
+      if (joinRunning) await _running;
+      while (!expired && await _flushBuffer(force: true, last: true)) {}
     }
+
+    await drain().timeout(config.stopDrainLimit, onTimeout: () => expired = true);
     onDeviceUsage?.flush();
 
     _connectionGeneration++;
@@ -493,8 +507,7 @@ class PurePollingSocket implements IPureSocket {
   @override
   Future stop() async {
     DebugLogManager.logEvent('polling_socket_stopping', {'service_id': config.serviceId ?? 'Polling'});
-    await disconnect();
-    _bufferFlushTimer?.cancel();
+    await _drainAndClose(joinRunning: true);
     _audioFrames.clear();
     _frameBytes = 0;
     _retry = null;

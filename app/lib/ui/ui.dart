@@ -11,8 +11,10 @@
 /// | A row's long-press menu | `showOmiRowMenu(context, title:, actions:)` |
 /// | A text action | `OmiButton` (`.secondary`, `.destructive`, `.tertiary`; `size: OmiButtonSize.compact`) |
 /// | An icon-only action | `OmiIconButton(icon:, label:, onPressed:)` / `OmiIconButton.filled` |
+/// | Text with an action beside it | `OmiActionRow(child:, action:)` — the action goes below at large text sizes |
 /// | A spinner | `OmiSpinner` |
 /// | Live / background-work state on a glyph | `OmiLiveDot` (the accent while live, grey otherwise), `OmiActivityRing` (activity ring, no text; never around a device image) |
+/// | Words naming work still running ("Writing summary…") | `OmiLightSweepText`; `OmiLoop` for a placeholder that breathes |
 /// | Empty / failed / first-load page body | `OmiEmptyState`, `OmiErrorState`, `OmiLoadingState` |
 /// | Settings | `OmiSettingsGroup` of `OmiSettingsRow` / `OmiSettingsRow.toggle`, `OmiSectionHeader`, `OmiSwitch` |
 /// | Search | `OmiSearchField(placeholder:)` |
@@ -31,11 +33,13 @@
 /// (white in dark mode, black in light mode).
 library;
 
+export 'components/omi_action_row.dart';
 export 'components/omi_button.dart';
 export 'components/omi_date_filter_chip.dart';
 export 'components/omi_edit_sheet.dart';
 export 'components/omi_filter_chip.dart';
 export 'components/omi_level_meter.dart';
+export 'components/omi_light_sweep.dart';
 export 'components/omi_live_indicators.dart';
 export 'components/omi_locked_preview.dart';
 export 'components/omi_icon_button.dart';
@@ -45,6 +49,7 @@ export 'components/omi_cross_fade.dart';
 export 'components/omi_load_more_failed.dart';
 export 'components/omi_partial_notice.dart';
 export 'components/omi_permission_row.dart';
+export 'components/omi_readable_width.dart';
 export 'components/omi_row_menu.dart';
 export 'components/omi_search_field.dart';
 export 'components/omi_settings.dart';
@@ -58,6 +63,7 @@ export 'feedback/omi_setting_write.dart';
 export 'format/omi_date_format.dart';
 export 'format/omi_duration.dart';
 export 'format/speaker_names.dart';
+export 'navigation/omi_panes.dart';
 export 'omi_fresh.dart';
 export 'omi_fresh_cards.dart';
 export 'omi_fresh_pendant.dart';

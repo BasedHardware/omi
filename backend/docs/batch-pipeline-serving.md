@@ -254,7 +254,9 @@ Inside the cohort, selection reads `BATCH_VENDOR_ROUTE_TABLE` (schema in
 (`config/stt_provider_policy.py`), skips unhealthy vendors, sends the GPU floor share
 (`gpu_floor_percent`, a stable owner bucket independent of the ramp) to GPU wherever GPU is
 capable, then takes the cheapest (or, for an ordered table, the first) remaining route that is not
-failover-only. `failover_only` is a per-table choice. Since 2026-12-18 (`ja-modulate-1218`, SCA-3656) the
+failover-only. `failover_only` is a per-table choice. Since 2026-12-25 (`he-soniox-1225`) Hebrew (`he`) starts on
+Soniox too, for uploads and for native recordings (`record_provider.TABLE_ROUTED_LANGUAGES`; other native
+recordings Parakeet cannot serve still start on Modulate, whatever their row says). Since 2026-12-18 (SCA-3656) the
 prod table starts CJK and code-switched audio (`und`, which is how `multi`/unknown units reach vendor selection,
 plus `zh`, `ko`, `yue`, `vi`, `th`) on Soniox, while Japanese (`ja`) joins every other language Parakeet cannot
 serve on Modulate (the provider stage's strict-VAD speech floor applies to both vendors). Until then

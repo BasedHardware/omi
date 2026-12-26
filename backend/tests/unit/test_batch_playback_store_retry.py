@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from google.api_core.exceptions import PreconditionFailed, ServiceUnavailable
+from google.api_core.exceptions import Forbidden, PreconditionFailed, ServiceUnavailable, Unauthorized
 from pydub import AudioSegment
 
 from database import conversations as conversations_db
@@ -117,8 +117,8 @@ def _finish(projector, receipt=RECEIPT):
 
 @pytest.mark.parametrize(
     'error',
-    [ServiceUnavailable('gcs 503'), TimeoutError('slow')],
-    ids=['gcs_503', 'timeout'],
+    [ServiceUnavailable('gcs 503'), TimeoutError('slow'), Forbidden('gcs 403'), Unauthorized('gcs 401')],
+    ids=['gcs_503', 'timeout', 'gcs_403', 'gcs_401'],
 )
 def test_transient_upload_failure_keeps_receipt_persisted(world, error):
     # Before the fix the warning swallowed this, no chunk existed and the receipt settled ready.

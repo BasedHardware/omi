@@ -323,3 +323,53 @@ def test_failed_transcript_mutation_cannot_be_confirmed_as_success(monkeypatch, 
     )
     assert response.status_code == status
     assert response.json().get('status') != 'Ok'
+
+
+def test_a_correction_can_be_undone_alone_after_another_line_was_corrected(monkeypatch):
+    from database import review_changes, review_store
+
+    database = install_store(
+        monkeypatch,
+        UID,
+        CONVERSATION_ID,
+        {
+            'data_protection_level': 'standard',
+            'updated_at': datetime(2026, 1, 1, tzinfo=timezone.utc),
+            'structured': {'title': 'Workshop'},
+            'transcript_segments': [
+                {'id': 'one', 'start': 0, 'end': 1, 'text': 'First line'},
+                {'id': 'two', 'start': 1, 'end': 2, 'text': 'Second line'},
+            ],
+        },
+    )
+    path = ('users', UID, 'conversations', CONVERSATION_ID)
+
+    def edit(segment_id, text):
+        result = conversations_db.update_conversation_segment_text(
+            UID, CONVERSATION_ID, segment_id, text, firestore_client=database
+        )
+        assert result == 'ok'
+        rows = database.rows[('users', UID, 'transcript_corrections', CONVERSATION_ID)]
+        return review_store.decode_doc(UID, rows)['source'][-1]['change_id']
+
+    def texts():
+        return [segment['text'] for segment in read(database, UID, CONVERSATION_ID)['transcript_segments']]
+
+    first, second = edit('one', 'First fixed'), edit('two', 'Second fixed')
+    edited_at = database.rows[path]['updated_at']
+    # A row stored before corrections named their source was still made by hand.
+    overlay = ('users', UID, 'transcript_corrections', CONVERSATION_ID)
+    rows = review_store.decode_doc(UID, database.rows[overlay])['source']
+    del rows[-1]['source']
+    database.rows[overlay] = review_store.encode_doc(UID, {'source': rows})
+
+    review_changes.set_undone(UID, first, True)
+
+    assert texts() == ['First line', 'Second fixed']
+    assert database.rows[path]['updated_at'] > edited_at  # clients must refetch, not see an older stamp
+    assert database.rows[path]['has_user_transcript_corrections'] is True
+    review_changes.set_undone(UID, second, True)
+    assert texts() == ['First line', 'Second line']
+    assert 'has_user_transcript_corrections' not in database.rows[path]
+    review_changes.set_undone(UID, first, False)
+    assert texts() == ['First fixed', 'Second line']

@@ -51,6 +51,8 @@ void main() {
           ]),
         ),
       ),
+      // The panel needs none; the default onboarding provider cannot be disposed without the services.
+      includeDefaultProviders: false,
     );
     expect(find.text(_l10n.pairingNewDeviceHint), findsOneWidget);
     await captureRenderFrame(tester, '001-mobile-ios-connect-new-device-hint');

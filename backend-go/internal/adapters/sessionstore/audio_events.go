@@ -90,6 +90,28 @@ func (s *Store) RegisterAudioEvents(reg *prometheus.Registry) error {
 			vendor.WithLabelValues(e.Vendor, e.VendorOutcome).Add(e.Seconds)
 		}
 	}
+	return s.registerRepeatChecks(reg)
+}
+
+func (s *Store) registerRepeatChecks(reg *prometheus.Registry) error {
+	decisions, err := registerOnce(reg, prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "omi_go_batch_repeat_checks_total", Help: "Pending file speech checks at usage publication.",
+	}, []string{"outcome"}))
+	if err != nil {
+		return err
+	}
+	dropped, err := registerOnce(reg, prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "omi_go_batch_repeat_seconds_total", Help: "Speech seconds excluded because a live recording already has the audio.",
+	}))
+	if err != nil {
+		return err
+	}
+	s.observeRepeat = func(outcome string, seconds float64) {
+		decisions.WithLabelValues(outcome).Inc()
+		if outcome == "repeat" {
+			dropped.Add(seconds)
+		}
+	}
 	return nil
 }
 

@@ -65,6 +65,8 @@ describe('MemoriesPrefetcher', () => {
     });
 
     expect(mocks.getMemories).toHaveBeenCalledTimes(1);
+    // What it reads is saved, so it never asks for owner-only rows.
+    expect(mocks.getMemories).toHaveBeenCalledWith({ limit: 25, offset: 0 });
     expect(mocks.cacheMemories).toHaveBeenCalledWith([{ id: 'memory-owner-a' }], {
       ownerId: 'owner-a',
       backendScope: 'https://backend-a',

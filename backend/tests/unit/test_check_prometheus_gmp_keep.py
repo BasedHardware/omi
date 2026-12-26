@@ -1,5 +1,8 @@
 """Fixtures for scripts/check_prometheus_gmp_keep.py (677ea960cc6, #26329, #25145 class)."""
 
+import contextlib
+import io
+import re
 import sys
 import tempfile
 import textwrap
@@ -185,6 +188,58 @@ class PrometheusGmpKeepTest(unittest.TestCase):
             {metric.name for metric in found},
         )
         self.assertEqual({'Gauge'}, {metric.kind for metric in found})
+
+    def _redundant(self, regex: str) -> list[str]:
+        return check.redundant_keep_branches({'sync.yaml': [('keep', re.compile(regex))]})
+
+    def test_finite_alternation_covered_by_wildcard_fails(self):
+        # The branch #30536 added next to an existing omi_sync_.*.
+        archive = 'sync_archive_(waiting_rows|oldest_seconds|overdue_rows|deleted_total)'
+        for regex in (f'omi_(sync_.*|{archive})', f'(process_resident_memory_bytes|omi_({archive}|sync_.*))'):
+            self.assertEqual(
+                [
+                    f"sync.yaml: keep branch 'omi_{archive}' is already covered by 'omi_sync_.*' — "
+                    "already covered, don't edit cloud_run_gmp_*.yaml"
+                ],
+                self._redundant(regex),
+            )
+
+    def test_literal_covered_by_wildcard_fails(self):
+        problems = self._redundant('omi_(speaker_evidence_confident_owner_total|speaker_evidence_.*)')
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("'omi_speaker_evidence_confident_owner_total' is already covered by 'omi_speaker", problems[0])
+
+    def test_duplicate_or_equal_branch_is_reported_once(self):
+        for regex in ('omi_(a_total|b_total|a_total)', 'omi_(sync_.*|a_total|sync_.*)', 'omi_a_(x|y)|omi_a_(y|x)'):
+            self.assertEqual(1, len(self._redundant(regex)), regex)
+
+    def test_non_redundant_branches_pass(self):
+        # Partial overlap, an optional suffix the wildcard misses, a narrower wildcard and an over-cap branch.
+        over_cap = '_'.join(['(a|b|c)'] * 4)
+        for regex in (
+            'omi_(sync_.*|syncer_total|batch_(a|b)_total)',
+            'omi_a_.*|omi_[ab]_x',
+            'omi_(people_.*|people(_seconds)?)',
+            'omi_(sync_.*|sync_archive_.*)',
+            f'omi_(z_.*|z_{over_cap})',
+        ):
+            self.assertEqual([], self._redundant(regex), regex)
+
+    def test_check_flag_reports_kept_and_dropped_names(self):
+        root = Path(tempfile.mkdtemp())
+        for path in check.SYNC_FAMILY_PROFILES:
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(PROFILE, encoding='utf-8')
+        out = io.StringIO()
+        names = ['omi_sync_foo_total', 'omi_nope_total', 'omi_batch_pipeline_noisy_seconds_sum']
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(0, check.main(['--root', str(root), '--check', *names]))
+        lines = out.getvalue().splitlines()
+        self.assertEqual(9, len(lines), lines)
+        for path, line in zip(check.SYNC_FAMILY_PROFILES, lines):
+            self.assertEqual(f"{path}: omi_sync_foo_total already covered by 'omi_sync_.*' — don't edit", line)
+        self.assertTrue(all('omi_nope_total dropped (no keep branch matches)' in line for line in lines[3:6]), lines)
+        self.assertTrue(all('noisy_seconds_sum dropped by drop rule' in line for line in lines[6:]), lines)
 
 
 if __name__ == '__main__':

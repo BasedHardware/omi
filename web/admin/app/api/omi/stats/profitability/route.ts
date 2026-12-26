@@ -121,7 +121,7 @@ function cacheKey(
 
 // Legacy-path fallback per-user infra cost, used ONLY when infra costs come
 // back as `estimated` (no billing data). Calibrated against the team's Apr
-// projection ($57K/mo ÷ 30 days ÷ ~10K DAU). In billing mode nothing is filled
+// projection. In billing mode nothing is filled
 // from these: an unmeasurable cost-per-user is reported as null.
 const DEFAULT_DESKTOP_COST = 0.2;
 const DEFAULT_MOBILE_COST = 0.2;

@@ -32,9 +32,7 @@ extension _LiveWalReceiptReplay on LocalWalSyncImpl {
         after = prefs.getString(_scanCursorKey);
       } catch (_) {/* A missing cursor starts at the first page. */}
       replay = await LiveWalReceipt.recover(documents,
-          knownBasenames: _liveWalReservedNames(),
-          deletedOwners: (await readDeletedAccountUids()).toSet(),
-          after: after);
+          knownBasenames: _liveWalReservedNames(), deletedOwners: await readErasableAccountUids(), after: after);
     } catch (_) {
       _emitLiveWalReceipt(WalWriteReceiptResult.scanUnavailable);
       return;

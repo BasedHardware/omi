@@ -80,6 +80,24 @@ def test_failed_plan_changes_and_nonrenewal_invoices_are_not_payment_issues(bill
     )
 
 
+def test_declined_scheduled_switch_is_a_renewal_and_offers_no_monthly_plan():
+    # Shape of a sandbox subscription whose card failed when its scheduled yearly plan started.
+    subscription, invoice = _stripe_sub(schedule='sub_sched_1'), _invoice(billing_reason='subscription_update')
+
+    issue = billing_recovery.payment_issue_from_stripe('uid-1', subscription, invoice)
+
+    assert issue == PaymentIssue(status='past_due', plan=PlanType.unlimited_v2)
+    assert billing_recovery.notification_copy(issue)[0] == 'Payment declined'
+    assert billing_recovery.monthly_switch.refusal(subscription, invoice) == 'scheduled_change'
+
+
+@pytest.mark.parametrize('billing_reason', ['subscription_create', 'manual', None])
+def test_a_schedule_does_not_make_other_invoices_a_renewal(billing_reason):
+    subscription, invoice = _stripe_sub(schedule='sub_sched_1'), _invoice(billing_reason=billing_reason)
+
+    assert billing_recovery.payment_issue_from_stripe('uid-1', subscription, invoice) is None
+
+
 @pytest.mark.parametrize('status', ['active', 'trialing', 'canceled', 'incomplete', 'incomplete_expired', 'paused'])
 def test_other_statuses_are_not_payment_issues(status):
     assert billing_recovery.payment_issue_from_stripe('uid-1', _stripe_sub(status=status), _invoice()) is None

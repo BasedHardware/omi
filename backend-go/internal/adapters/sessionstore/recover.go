@@ -229,10 +229,11 @@ func (s *Store) recoverPiece(ctx context.Context, conn *pgx.Conn, a queue.Admitt
 			return lockErr
 		}
 		tag, updateErr := tx.Exec(ctx, recoverSQL, p.UID, p.Key, p.object.Generation, p.object.URI)
-		if tag.RowsAffected() > 0 {
-			outcome = RecoverySent
+		if updateErr != nil || tag.RowsAffected() == 0 {
+			return updateErr
 		}
-		return updateErr
+		outcome = RecoverySent
+		return retake(ctx, tx, p.UID, p.Key)
 	})
 	if err != nil {
 		return RecoveryUnknown, err

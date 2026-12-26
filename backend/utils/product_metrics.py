@@ -163,14 +163,22 @@ _release_builds: set[str] = set()
 _release_builds_lock = threading.Lock()
 
 
-def release_build_band(request: object | None, platform: str, *, floors: Mapping[str, int], max_exact: int) -> str:
+def release_build_band(
+    request: object | None,
+    platform: str,
+    *,
+    floors: Mapping[str, int],
+    max_exact: int,
+    seen: set[str] | None = None,
+) -> str:
     """Exact recent release build, ``older``, ``other`` or ``unknown`` (SCA-4753).
 
     A build at or above its platform's floor keeps its exact number until the
     process has seen ``max_exact`` distinct exact builds; later ones share
     ``other``. Builds below the floor are ``older``. A floor only lets more
     builds through as releases ship, so a stale floor degrades to ``other``
-    rather than to an allowlist that matches nothing.
+    rather than to an allowlist that matches nothing. A caller that few builds
+    reach brings its own ``seen``, so the others do not take its places.
     """
     try:
         headers = _headers_mapping(request)
@@ -188,12 +196,13 @@ def release_build_band(request: object | None, platform: str, *, floors: Mapping
     if build < floor:
         return 'older'
     candidate = str(build)
+    seen = _release_builds if seen is None else seen
     with _release_builds_lock:
-        if candidate in _release_builds:
+        if candidate in seen:
             return candidate
-        if len(_release_builds) >= max_exact:
+        if len(seen) >= max_exact:
             return 'other'
-        _release_builds.add(candidate)
+        seen.add(candidate)
     return candidate
 
 

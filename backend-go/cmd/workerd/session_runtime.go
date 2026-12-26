@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 
 	"sync"
 	"time"
@@ -113,10 +114,10 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	gpu := sessionGPU{logger: logger, queue: q, store: store, objects: objects, lease: cfg.policy.Lease, maxAttempts: cfg.policy.MaxAttempts, language: newLanguageGate(sessionstore.PreferenceReader{Docs: docs}, registry)}
 	ambientText := newAmbientText(registry)
-	writer := batchconv.SessionWriter{Docs: docs, CheckJournal: sessionstore.CheckJournal, Codec: codec, Clock: clock.System{},
+	writer := batchconv.SessionWriter{Docs: docs, Codec: codec, Clock: clock.System{},
 		ObserveAmbientText: ambientText.Observe,
 		Count:              func(path, op string, n int) { ops.WithLabelValues(path, op).Add(float64(n)) },
-		PartsEnabled:       s.parts,
+		PartsEnabled:       s.parts.admits,
 	}
 	privacy.DiscardProvisional = writer.ProvisionalCleanup(q)
 	vendors := sessionVendors(s, registry, &gpu, sampler, logger, store)
@@ -124,7 +125,8 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
-		nativeRecord:   s.nativeRecord,
+		nativeRecord: s.nativeRecord,
+		saverKey:     []byte(s.saverKey), pullAudio: s.pullAudio,
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },
@@ -133,9 +135,6 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	compute := batchComputeEndpoint{compute: gpu,
 		caller: authorizeBatchCompute(validator.Validate, s.audience, s.subject)}
 	mux := http.NewServeMux()
-	if s.namespace == "batch_pipeline_prod" {
-		edge.journalBucket = s.bucket
-	}
 	edge.mount(mux)
 	mux.Handle(batchComputePath, compute.routes())
 	privacyAuth := batchComputeEndpoint{
@@ -150,7 +149,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		closeRuntime()
 		return nil, err
 	}
-	outbox.Observe = registerBatchCandidates(registry)
+	configureSummaryMeasurement(store, &outbox, registry, logger)
 	writer.WakeV3 = v3Waker(outbox, steps)
 	closeWakes, err := openReceiptWakes(ctx, cfg, store, registry, logger)
 	if err != nil {
@@ -159,7 +158,13 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 	}
 	records := &recordPublisher{writer: batchconv.RecordWriter{SessionWriter: writer}, logger: logger, publicationSchedule: newPublicationSchedule(registry)}
 	return &sessionRuntime{chunkRecovery: s.chunkRecovery, handler: mux, store: store, steps: steps, privacy: privacy, purger: purger, custody: custody, ages: ages, writer: writer, records: records,
-		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
+		nativeRecord: s.nativeRecord, gpu: gpu, vendors: vendors, vendorConcurrency: s.vendorConcurrency, sonioxConcurrency: s.sonioxConcurrency, outbox: outbox, audio: openAudioTasks(s.saveAudio, s.pullAudio, registry, outbox, store), close: func() { closeWakes(); sampler.Close(ctx); closeRuntime() }}, nil
+}
+
+func configureSummaryMeasurement(store *sessionstore.Store, outbox *batchfollow.SessionOutbox, registry *prometheus.Registry, logger *slog.Logger) {
+	store.SummaryRevision = readSummaryRevision(os.DirFS("/var/run/workerd-summary"), logger)
+	outbox.MeasureSummary = store.SummaryRevision != ""
+	outbox.Observe = registerBatchCandidates(registry)
 }
 
 func newAmbientText(registry *prometheus.Registry) prometheus.Histogram {
@@ -187,6 +192,7 @@ func registerSamplers(registry *prometheus.Registry, store *sessionstore.Store, 
 
 func sessionVendors(s sessionConfig, registry *prometheus.Registry, gpu *sessionGPU, sampler *leader, logger *slog.Logger, staging speech.SonioxStaging) map[session.Route]sessionVendor {
 	gpu.store.ObserveDeletion = newDeletionMetrics(registry)
+	gpu.store.ObserveServerText = newServerTextMetrics(registry)
 	var count429 map[session.Route]func()
 	if s.routeMetrics {
 		count429 = registerRoutes(registry, gpu, sampler)
@@ -249,9 +255,11 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.New("could not open session Postgres pool")
 	}
 	store := sessionstore.New(pool, q)
+	store.DisableRepeatCheck = cfg.session.disableRepeatCheck
 	store.DisableAmbientIdleOnly = cfg.session.disableAmbientIdleOnly
 	store.SecondTranscriber = cfg.session.secondTranscriber
 	store.KeepStagedAudio = cfg.session.keepStagedAudio
+	cfg.session.parts.log(logger)
 	if stall := cfg.postFenceStall; stall > 0 {
 		store.AfterFence = func(ctx context.Context, handle string) {
 			slog.Warn("go_batch_fault_post_fence_stall", "handle", handle, "stall", stall)
@@ -281,6 +289,9 @@ func openSessionStores(ctx, startup context.Context, cfg config, q *queue.Store,
 		return nil, sessionprivacy.Store{}, nil, nil, errors.Join(err, docs.Close())
 	}
 	store.ReadDeletion = deletions.Deleted
+	store.ReadServerTextOff = func(ctx context.Context, live docstore.Live) (bool, error) {
+		return deletions.ServerTextOff(ctx, live, cfg.identityStage)
+	}
 	closeRuntime := func() {
 		if closeErr := deletions.Close(); closeErr != nil {
 			logger.Warn("could not close session deletion reader")
@@ -372,6 +383,7 @@ func (s *sessionRuntime) run(ctx context.Context, logger *slog.Logger) {
 	}
 	group.Go(func() { s.tick(ctx, logger, "compute_expiry", 15*time.Second, s.expireCompute) })
 	group.Go(func() { s.tick(ctx, logger, "reopen_hidden", time.Minute, s.store.ReopenHidden) })
+	group.Go(func() { s.tick(ctx, logger, "overdue_speech", 5*time.Minute, s.store.ResolveOverdueSpeech) })
 	if soniox, ok := s.vendors[session.Soniox].(*speech.ReservedSoniox); ok {
 		group.Go(func() { s.tick(ctx, logger, "soniox_staging", 30*time.Second, soniox.SweepStaging) })
 	}
@@ -457,4 +469,16 @@ func newDeletionMetrics(registry *prometheus.Registry) func(string, string) {
 	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_vendor_deletion_checks_total", Help: "Deletion checks by boundary and outcome, including discarded provider replies."}, []string{"stage", "outcome"})
 	registry.MustRegister(checks)
 	return func(stage, outcome string) { checks.WithLabelValues(stage, outcome).Inc() }
+}
+
+func newServerTextMetrics(registry *prometheus.Registry) func(string, string) {
+	checks := prometheus.NewCounterVec(prometheus.CounterOpts{Name: "omi_session_server_text_checks_total",
+		Help: "Checks before sound reaches a recogniser whether its owner allows server text, by recogniser and outcome."}, []string{"recogniser", "outcome"})
+	for _, recogniser := range []string{"gpu", "vendor"} {
+		for _, outcome := range []string{"allow", "off", "unavailable"} {
+			checks.WithLabelValues(recogniser, outcome)
+		}
+	}
+	registry.MustRegister(checks)
+	return func(recogniser, outcome string) { checks.WithLabelValues(recogniser, outcome).Inc() }
 }

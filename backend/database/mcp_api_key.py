@@ -11,7 +11,7 @@ import database.redis_db as redis_db
 import database.api_key_cache as api_key_cache
 from database.mcp_auth_read import mcp_auth_client, mcp_auth_rpc_options, mcp_auth_stream
 from database._client import get_firestore_client
-from database.lead_agent import clear_lead_agent_for_deleted_key, voice_inbox_summary
+from database.lead_agent import voice_inbox_summary
 from database.api_key_metadata import (
     MCP_API_KEY_AUTH_CONTEXT_VERSION,
     ApiKeyAuthLookupResult,
@@ -337,7 +337,6 @@ def delete_mcp_key(user_id: str, key_id: str) -> None:
             # Delete the key first: an auth batch requires this document to
             # exist, so grant repair cannot commit after this deletion.
             key_ref.delete()
-            clear_lead_agent_for_deleted_key(user_id, key_id, firestore_client=firestore_client)
             _delete_mcp_memory_grant(
                 user_id,
                 key_id,

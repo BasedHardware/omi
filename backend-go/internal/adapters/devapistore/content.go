@@ -22,21 +22,6 @@ func (s *Store) point(ctx context.Context, call apix.Call, path ...string) (deve
 	return result, err
 }
 
-// Profile returns the released user-profile projection.
-func (s *Store) Profile(ctx context.Context, call apix.Call) (developer.Document, error) {
-	user, err := s.point(ctx, call)
-	if err != nil {
-		return nil, err
-	}
-	profile := objectField(user, "ai_user_profile")
-	if textField(profile, "profile_text") == "" {
-		return developer.Document{"profile": nil, "message": "No profile has been generated for this user yet."}, nil
-	}
-	return developer.Document{
-		"profile_text": profile["profile_text"], "generated_at": profile["generated_at"], "data_sources_used": profile["data_sources_used"],
-	}, nil
-}
-
 // People lists visible profiles without audio links or embeddings.
 func (s *Store) People(ctx context.Context, call apix.Call) ([]developer.Document, error) {
 	var people []developer.Document

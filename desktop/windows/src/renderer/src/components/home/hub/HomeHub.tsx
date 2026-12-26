@@ -100,7 +100,8 @@ export function HomeHub(): React.JSX.Element {
       if ((!text.trim() && getPendingAttachments().length === 0) || chat.sending) return
       setInput('')
       dispatch({ type: 'submitted' })
-      void chat.send(text)
+      // Not sent: put the words back, unless something new was typed meanwhile.
+      void chat.send(text, { onRefused: () => setInput((now) => now || text) })
     },
     [chat, dispatch]
   )

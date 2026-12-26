@@ -10,6 +10,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/utils/firmware_update_hold.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 void main() {
@@ -37,6 +38,15 @@ void main() {
     expect(prefs.getBool('showShortConversations'), isTrue);
   });
 
+  test('a pendant that refused an update is still not offered it after sign out', () async {
+    await (await FirmwareUpdateHold.load()).hold(deviceId: 'AA:BB', version: '3.0.26');
+    await clearPreferencesForSignOut();
+    await SharedPreferencesUtil.init();
+    final pendant = BtDevice(id: 'AA:BB', name: 'Omi', type: DeviceType.omi, rssi: -40, firmwareRevision: '3.0.21');
+    expect(await FirmwareUpdateHold.heldFor(pendant, '3.0.26'), isTrue);
+    expect(FirmwareUpdateHold.mayOffer(pendant, '3.0.27'), isFalse);
+  });
+
   test('sign out clears account-scoped values', () async {
     await clearPreferencesForSignOut();
     final prefs = await SharedPreferences.getInstance();
@@ -44,6 +54,23 @@ void main() {
     expect(prefs.getString('givenName'), isNull);
     expect(prefs.getBool('onboardingCompleted'), isNull);
   });
+
+  for (final (name, wipe) in [
+    ('sign out', clearPreferencesForSignOut),
+    ('a full clear', () => SharedPreferencesUtil().clear()),
+  ]) {
+    test('$name deletes memories not sent yet and keeps the server cancels still owed', () async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList('pendingMemories:user-123', ['{"id":"draft"}']);
+      await prefs.setStringList('pendingMemories:another-user', ['{"id":"other"}']);
+      await prefs.setStringList(SharedPreferencesUtil.walServerCancelTombstonesKey, ['{"job_id":"job-1"}']);
+
+      await wipe();
+      await prefs.reload();
+      expect(prefs.getKeys().where((key) => key.startsWith('pendingMemories')), isEmpty);
+      expect(prefs.getStringList(SharedPreferencesUtil.walServerCancelTombstonesKey), ['{"job_id":"job-1"}']);
+    });
+  }
 
   test('sign out keeps the migrated installation reconnect cap and clears account enrollment', () async {
     final prefs = await SharedPreferences.getInstance();

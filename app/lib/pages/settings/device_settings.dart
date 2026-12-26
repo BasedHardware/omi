@@ -216,6 +216,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
         return context.l10n.deviceOnboardingMuteUnmute;
       case 2:
         return context.l10n.starConversation;
+      case 3:
+        return context.l10n.doubleTapAskOmi;
       default:
         return context.l10n.endConversation;
     }
@@ -224,7 +226,11 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   Future<void> _pickDoubleTapAction() async {
     final action = await showDoubleTapActionSheet(context, current: SharedPreferencesUtil().doubleTapAction);
     if (action == null || !mounted) return;
-    setState(() => SharedPreferencesUtil().doubleTapAction = action);
+    final prefs = SharedPreferencesUtil();
+    if (prefs.doubleTapAsks != (action == 3)) {
+      _maybeProvider<CaptureProvider>(context, listen: false)?.cancelActiveVoiceSession();
+    }
+    setState(() => prefs.doubleTapAction = action);
   }
 
   Future<void> _findDevice(DeviceProvider provider) async {
@@ -301,6 +307,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
               latestFirmwareDetails: provider.latestOmiGlassFirmwareDetails,
             )
           : FirmwareUpdate(device: provider.pairedDevice),
+      fullWindow: true,
     );
   }
 
@@ -312,7 +319,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
       confirmLabel: context.l10n.rollBack,
     );
     if (!confirmed || !mounted) return;
-    routeToPage(context, FirmwareUpdate(device: provider.pairedDevice, isRollback: true));
+    routeToPage(context, FirmwareUpdate(device: provider.pairedDevice, isRollback: true), fullWindow: true);
   }
 
   Future<void> _openChargingHelp(DeviceProvider provider) async {
@@ -359,7 +366,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   }
 
   void _leaveConnect() {
-    if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+    if (mounted && Navigator.of(context).canPop()) omiPop(context);
   }
 
   // Forget and unpair. Neither can be undone, so both confirm every time (ux-contract §4).
@@ -375,7 +382,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
   }
 
   void _leavePage() {
-    if (mounted && Navigator.of(context).canPop()) Navigator.of(context).pop();
+    if (mounted && Navigator.of(context).canPop()) omiPop(context);
   }
 
   Future<void> _forgetDevice(DeviceProvider provider) async {
@@ -526,7 +533,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.graduationCap),
             title: l10n.deviceTutorial,
-            onTap: () => routeToPage(context, const InteractiveDeviceOnboardingWrapper(allowExit: true)),
+            onTap: () =>
+                routeToPage(context, const InteractiveDeviceOnboardingWrapper(allowExit: true), fullWindow: true),
           ),
         // Ray-Ban Meta: on-demand photo capture. The Meta AI app manages its firmware, so the
         // update rows are hidden for it.
@@ -708,6 +716,9 @@ class _DeviceSettingsState extends State<DeviceSettings> {
             connectedDevice: connected,
             listening: connected != null && deviceStreaming && !devicePaused,
             paused: connected != null && deviceStreaming && devicePaused,
+            pausePending: devicePaused && context.select<CaptureProvider?, bool>((c) => c?.pausePending ?? false),
+            resumePending: devicePaused &&
+                context.select<CaptureProvider?, bool>((c) => (c?.pausePending ?? false) && c!.resumePending),
           ),
           const SizedBox(height: OmiSpacing.xl),
           _liveSections(

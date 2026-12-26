@@ -86,7 +86,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
           leading: OmiBackButton(
             onPressed: () {
               provider.clear();
-              Navigator.pop(context);
+              omiPop(context);
             },
           ),
         ),
@@ -97,8 +97,10 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
               Expanded(
                 child: isGenerating
                     ? _buildGenerationProgressView(provider)
-                    : Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                    : Center(
+                        child: SingleChildScrollView(
+                            child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
                             context.l10n.trySomethingLike,
@@ -133,7 +135,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                             ),
                           ],
                         ],
-                      ),
+                      ))),
               ),
               // The step list is the one progress surface while generating; the input bar would
               // repeat it with a second shimmer and spinner.
@@ -486,7 +488,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                       color: OmiColors.onAccent,
                       fillColor: OmiColors.accent,
                       diameter: 32,
-                      onPressed: provider.isLoading ? null : () => provider.regenerateIcon(),
+                      onPressed: provider.isLoading ? null : () => _regenerateIcon(provider),
                     ),
                   ),
                 ],
@@ -698,6 +700,11 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
     PlatformManager.instance.analytics.aiAppGeneratorAppGenerated(success: provider.hasGeneratedApp);
   }
 
+  Future<void> _regenerateIcon(AiAppGeneratorProvider provider) async {
+    final generated = await provider.regenerateIcon();
+    if (!generated && mounted && provider.errorMessage != null) OmiFeedback.error(context, provider.errorMessage!);
+  }
+
   Future<void> _submitApp(AiAppGeneratorProvider provider) async {
     final appId = await provider.submitGeneratedApp();
     // The error text lives on the prompt view; the reader is on the generated view here.
@@ -709,7 +716,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
       // Get the app and navigate to detail page (same as normal app creation flow)
       App? app = await context.read<AppProvider>().getAppFromId(appId);
       if (app != null && mounted && context.mounted) {
-        Navigator.pop(context); // Close AI generator page
+        omiPop(context); // Close AI generator page
         routeToPage(context, AppDetailPage(app: app));
       }
     }

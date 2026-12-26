@@ -424,12 +424,6 @@ class ProjectionSession:
             if settling_deletion:
                 # Every input passed: the refusing deletion was an output, never proof for this row.
                 raise DeletedTargetRefused('privacy disposition requires a source deletion tombstone')
-        # After the account guard, so an account-level reason still wins: a revoked journal
-        # generation settles as RECORDING_PRIVACY_CHANGED, a hold reason.
-        if self.job.get('journal_generation') is not None:
-            from database.pendant_journal_intake import check_journal_generation
-
-            check_journal_generation(self.client, transaction, self.binding.owner_id, self.job['journal_generation'])
         for output in sorted(outputs):
             try:
                 self.guard(transaction, [output])
@@ -631,7 +625,7 @@ class ProjectionSession:
         repeat_only = assigned.get('_sync_lineage_repeat_only', False)
         historical = all(historical_tier.is_historical(row) and not row.get('idle_backlog') for row, _ in outputs)
         silent = (self.job.get('speech_redrive') or {}).get('silent') is True
-        if silent and assigned.get('id') and not superseded:
+        if silent and assigned.get('id') and not superseded and not repeat_only:
             # Same assignment transaction: even a previously queued enrichment
             # must observe the silent revision. A later normal append gets a new
             # revision and resumes its ordinary derived effects.

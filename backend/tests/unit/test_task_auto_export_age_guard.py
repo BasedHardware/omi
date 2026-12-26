@@ -6,7 +6,6 @@ where they cannot be taken back. The age is the conversation's own time, not the
 """
 
 import os
-from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -19,6 +18,7 @@ os.environ.setdefault(
 )
 
 from config.action_item_identity import AUTO_EXPORT_AGE_GUARD_ENV, CREATION_AGE_GUARD_ENV
+from tests.unit.fixtures.task_rewrite import stub_rewrite
 from utils.conversations import action_item_refresh as refresh
 from utils.conversations import process_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -67,19 +67,17 @@ def writer(monkeypatch):
     monkeypatch.setattr(w, 'sync_action_item_reminder', MagicMock(), raising=False)
     created = []
 
-    def create(uid, data, document_ids=None):
+    def create(uid, data):
         created.append(len(data))
         return ['t1']
 
-    monkeypatch.setattr(w.action_items_db, 'create_action_items_batch', create)
-    monkeypatch.setattr(w.action_items_db, 'delete_action_items_for_conversation', MagicMock())
-    monkeypatch.setattr(w.action_items_db, 'get_action_items_by_conversation', lambda uid, cid, **kw: [])
+    stub_rewrite(monkeypatch, w, create)
     monkeypatch.setattr(
         w.action_items_db,
         'get_action_items_by_ids',
         lambda uid, ids: [{'id': i, 'description': 'Send the budget', 'completed': False} for i in ids],
     )
-    monkeypatch.setattr(w, 'submit_with_context', lambda executor, fn, *args: fn(*args))
+    monkeypatch.setattr(w, 'submit_with_context', lambda executor, fn, *args, **kwargs: fn(*args, **kwargs))
     exports = Recorded()
 
     async def export(uid, items):
@@ -110,14 +108,9 @@ def test_first_processing_exports_only_conversations_that_ended_within_3_days(wr
     assert skipped('process_conversation') == before + (0 if exported else 1)
 
 
-@pytest.mark.parametrize('after_persist', [False, True])
-def test_both_first_processing_delivery_orders_skip_old_conversations(writer, monkeypatch, after_persist):
-    plan = process_conversation.plan_replacement
-
-    def planned(*args, **kwargs):
-        return replace(plan(*args, **kwargs), deliver_after_persist=after_persist)
-
-    monkeypatch.setattr(process_conversation, 'plan_replacement', planned)
+@pytest.mark.parametrize('replaced', [[], [{'id': 't0', 'due_at': None}]])
+def test_both_delivery_orders_skip_old_conversations(writer, monkeypatch, replaced):
+    stub_rewrite(monkeypatch, process_conversation, lambda uid, rows: ['t1'], removed=replaced)
     process_conversation._write_action_items('uid-1', conversation(finished_at=OLD))
     assert writer == []
     process_conversation._write_action_items('uid-1', conversation(finished_at=RECENT))
@@ -162,11 +155,9 @@ def test_automatic_processing_creates_no_tasks_for_conversations_that_ended_over
 ):
     monkeypatch.delenv(CREATION_AGE_GUARD_ENV, raising=False)
     monkeypatch.setattr(process_conversation, 'preserve_refresh_tasks', lambda *a, **k: False)
-    deleted = process_conversation.action_items_db.delete_action_items_for_conversation
     before = created_skips(trigger)
     process_conversation._write_action_items('uid-1', conversation(**times), trigger)
-    assert writer.created == ([1] if created else [])
-    assert deleted.called is created  # a skipped conversation's existing tasks are never replaced
+    assert writer.created == ([1] if created else [])  # a skipped conversation's existing tasks are never replaced
     assert created_skips(trigger) == before + (0 if created else 1)
 
 
