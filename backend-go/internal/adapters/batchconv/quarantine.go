@@ -18,6 +18,8 @@ const (
 	quarantineSkewMargin   = 15 * time.Minute
 	quarantineRetention    = 30 * 24 * time.Hour
 	deviceKeyHashLength    = 32
+	// Support confirmed that the account's early recordings are its owner's own.
+	confirmedField = "early_recordings_confirmed_at"
 )
 
 func isPrePairingQuarantined(row map[string]any) bool {
@@ -145,7 +147,7 @@ func slicesSortedKeys(m map[string]any) []string {
 }
 
 func shouldQuarantineUntrustedCapture(row session.Session, policy map[string]any) bool {
-	if !row.Metadata.UntrustedCapture {
+	if !row.Metadata.UntrustedCapture || !parsePolicyTime(policy[confirmedField]).IsZero() {
 		return false
 	}
 	anchor := resolvePairingAnchor(policy, row.Metadata.ClientDeviceID)

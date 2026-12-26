@@ -8,6 +8,8 @@ from typing import Any
 
 from database._client import get_firestore_client
 from models.pre_pairing_quarantine import (
+    CONFIRMED_FIELD,
+    CONFIRMED_START,
     DEVICE_KEY_HASH_LENGTH,
     QUARANTINE_EXPIRES_FIELD,
     QUARANTINE_FIELD,
@@ -22,6 +24,8 @@ from models.pre_pairing_quarantine import (
 )
 
 __all__ = [
+    'CONFIRMED_FIELD',
+    'CONFIRMED_START',
     'DEVICE_KEY_HASH_LENGTH',
     'QUARANTINE_EXPIRES_FIELD',
     'QUARANTINE_FIELD',
@@ -123,7 +127,8 @@ def resolve_pairing_anchor(
     """Resolve the owner's earliest safe capture anchor when untrusted recordings exist.
 
     Returns ``None`` with zero Firestore reads when ``recordings`` is provided and
-    contains no ``capture_time_trust == 'untrusted'`` rows.
+    contains no ``capture_time_trust == 'untrusted'`` rows. ``CONFIRMED_START`` when
+    Support confirmed that the account's early recordings are its owner's own.
     """
     if not uid:
         return None
@@ -134,6 +139,8 @@ def resolve_pairing_anchor(
     snapshot = client.collection('users').document(uid).get()
     user_data = snapshot.to_dict() if getattr(snapshot, 'exists', False) else None
     if isinstance(user_data, Mapping):
+        if utc_datetime(user_data.get(CONFIRMED_FIELD)) is not None:
+            return CONFIRMED_START
         candidates = _candidate_device_keys(recordings, device_key)
         if candidates:
             device_anchor = _device_paired_at(user_data, candidates)

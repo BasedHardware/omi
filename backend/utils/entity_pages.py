@@ -20,6 +20,7 @@ from database import transcript_multipart
 from database.firestore_read_scope import request_read_budget
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
 from models.memory_apply import ApplyStatus, WriterAdmissionError, WriterMode
+from models.pre_pairing_quarantine import QUARANTINE_FIELD
 from models.product_memory import LedgerWriteReason, MemorySubjectScope
 from models.review import EntityRef, ReviewItem
 from utils.memory.canonical_memory_adapter import (
@@ -260,6 +261,8 @@ def _entity_page_conversation_page(uid: str) -> dict[str, dict]:
         'status',
         'discarded',
         'deleted',
+        QUARANTINE_FIELD,
+        'home_hidden_reason',
         'relevance_decision',
         'sync_relevance_user_kept',
         'has_photos',

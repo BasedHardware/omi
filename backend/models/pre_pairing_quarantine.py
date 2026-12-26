@@ -14,6 +14,10 @@ QUARANTINE_HOLD_FIELD = 'pre_pairing_quarantine_hold'
 SKEW_MARGIN = timedelta(minutes=15)
 RETENTION_DAYS = 30
 DEVICE_KEY_HASH_LENGTH = 32
+# On ``users/{uid}``: when Support confirmed that the account's early recordings are its owner's own.
+CONFIRMED_FIELD = 'early_recordings_confirmed_at'
+# The pairing date of such an account. No recording is older, so none of its recordings counts as early.
+CONFIRMED_START = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 
 def _field(row: Mapping[str, Any] | Any, key: str) -> Any:

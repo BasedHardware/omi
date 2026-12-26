@@ -212,6 +212,10 @@ BODY_DIGEST = {
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.deletion_requests.marked_uids': 'a036016114963cd1826bbc79fe06c2b8b053e9f0c1f568d5a6102c6fded4b581',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
+    'utils.support.early_recordings._count': '52a0355754dde09995f5d1fa1a94231dfbd721427a0a8b07558303329b35cfaf',
+    'utils.support.early_recordings._marked': '7b55cae49b8038cfb6441e81e5a149ae0f4940f01a0391843afd1de8e04f6322',
+    'utils.support.early_recordings._opened': '34d50dedddfa83eaa6d71c25377f45dedff9834e1ca810244f524f3be34890f6',
+    'utils.support.early_recordings._pages': '02fe176f653178babedc0f621161806a2c5a86fc49f3e8623641bfec8b499f63',
     'utils.support.held_uploads._held_ledger_rows': '1288c3ab0c5cb26aebe0c23476e79e2dc7051817fbf3689a356ce6b09adb3a51',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
     'utils.support.holds._held_deferred_deletes': '612a521045553ef1b02d1eb81aac37a3c63a75c598ce5e99484c007c7c87e878',
@@ -5374,6 +5378,15 @@ for _key, _reason in (
         'Support operator CLI `hold status/release` only: one account\'s deleted_conversations tombstones, '
         'paged by document id (built-in __name__ order, start_after, limit) up to a fixed cap; held_deferred '
         'filtered in Python.',
+    ),
+    *(
+        (
+            f'utils.support.early_recordings.{name}',
+            'Support operator CLI and API `early-recordings` only: one account\'s conversations with a single '
+            'equality filter on a boolean mark (automatic single-field index, no order_by, no composite index), '
+            'field-masked.',
+        )
+        for name in ('_count', '_marked', '_opened', '_pages')
     ),
     (
         'utils.support.held_uploads._held_ledger_rows',

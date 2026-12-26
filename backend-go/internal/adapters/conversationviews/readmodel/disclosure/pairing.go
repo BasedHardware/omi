@@ -41,6 +41,9 @@ func (c *Cards) anchor(row map[string]any) (time.Time, error) {
 		}
 		c.user = user
 	}
+	if _, confirmed := instant(c.user["early_recordings_confirmed_at"]); confirmed {
+		return time.Unix(0, 0).UTC(), nil // CONFIRMED_START: Support confirmed the early recordings are the owner's own.
+	}
 	pendants := as[map[string]any](c.user["paired_pendants"])
 	var device []any
 	for _, name := range []string{"client_device_id", "device_key", "capture_device_key"} {

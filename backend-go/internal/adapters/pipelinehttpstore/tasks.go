@@ -16,6 +16,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/api/pipelinehttp"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 func linked(tx *docstore.Tx, parent docstore.Ref, id string) (bool, error) {
@@ -182,7 +183,7 @@ func (s Store) cursor(scope string, doc docstore.ScanRow) (string, error) {
 
 func (s Store) scan(uid, scope, cursor string) (docstore.GroupScan, error) {
 	q := docstore.GroupScan{Collection: "conversations", Orders: []docstore.ScanOrder{{Field: "created_at", Descending: true}}, DocumentIDDescending: true, Limit: 101,
-		Fields: strings.Fields("created_at started_at finished_at status structured.title structured.overview structured.category starred folder_id visibility source language discarded deleted is_locked user_title dream_duplicate_of sync_bridge_pending sync_merged_into")}
+		Fields: strings.Fields("created_at started_at finished_at status structured.title structured.overview structured.category starred folder_id visibility source language discarded deleted is_locked user_title dream_duplicate_of sync_bridge_pending sync_merged_into pre_pairing_quarantined home_hidden_reason")}
 	if cursor == "" {
 		return q, nil
 	}
@@ -206,7 +207,7 @@ func (s Store) scan(uid, scope, cursor string) (docstore.GroupScan, error) {
 }
 
 func visible(m row, q page) bool {
-	if m["deleted"] == true || m["is_locked"] == true || m["sync_bridge_pending"] == true || text(m["dream_duplicate_of"]) != "" || text(m["sync_merged_into"]) != "" {
+	if playback.Quarantined(m) || m["deleted"] == true || m["is_locked"] == true || m["sync_bridge_pending"] == true || text(m["dream_duplicate_of"]) != "" || text(m["sync_merged_into"]) != "" {
 		return false
 	}
 	if m["status"] != "completed" && m["status"] != "processing" || !q.Discarded && m["discarded"] == true {
@@ -236,7 +237,7 @@ func project(doc docstore.ScanRow, q page) row {
 	if !strings.Contains(strings.ToLower(text(structured["title"])+" "+text(structured["overview"])), query) {
 		return nil
 	}
-	for _, k := range []string{"user_title", "deleted", "dream_duplicate_of", "sync_bridge_pending", "sync_merged_into"} {
+	for _, k := range []string{"user_title", "deleted", "dream_duplicate_of", "sync_bridge_pending", "sync_merged_into", "pre_pairing_quarantined", "home_hidden_reason"} {
 		delete(m, k)
 	}
 	m["id"] = path.Base(doc.Path)

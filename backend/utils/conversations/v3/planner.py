@@ -28,6 +28,7 @@ from utils.conversations.v3.late_absorb import ABSORB_REACH, absorb_unowned
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.admission import user_curated, home_hide_reason
 from utils.conversations.pre_pairing_quarantine import (
+    CONFIRMED_START,
     QUARANTINE_EXPIRES_FIELD,
     QUARANTINE_FIELD,
     QUARANTINE_HOLD_FIELD,
@@ -1187,7 +1188,7 @@ def build(
     )
     if all_untrusted and (
         should_quarantine_derived(row, contributing_sources, quarantine_anchor)
-        or (is_pre_pairing_quarantined(existing) and not manual_end)
+        or (is_pre_pairing_quarantined(existing) and not manual_end and quarantine_anchor != CONFIRMED_START)
     ):
         stamp_quarantine(row, now=quarantine_now or datetime.now(timezone.utc), existing=existing)
     else:

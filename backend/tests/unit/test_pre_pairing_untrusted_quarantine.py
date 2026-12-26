@@ -546,6 +546,35 @@ def test_quarantine_gate_triggers_and_preserves_legitimate_wals():
     assert is_pre_pairing_quarantined(row_manual) is False
 
 
+def test_no_recording_of_a_confirmed_account_is_marked_or_stays_marked():
+    paired = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+    recording = _recording('r-pre', paired - timedelta(days=2), untrusted=True)
+    db = _FakeFirestore(users={'owner-synth': {'first_device_paired_at': paired}})
+
+    def anchor():
+        return pre_pairing_quarantine.resolve_pairing_anchor(
+            'owner-synth', recordings={'r-pre': recording}, firestore_client=db
+        )
+
+    def build(existing=None):
+        return planner.build(
+            'owner-synth',
+            _window_for([recording]),
+            {'r-pre': recording},
+            existing=existing,
+            quarantine_anchor=anchor(),
+            quarantine_now=paired,
+        )
+
+    marked = build()
+    assert is_pre_pairing_quarantined(marked) and is_pre_pairing_quarantined(build(marked))
+    db.users['owner-synth']['early_recordings_confirmed_at'] = paired
+    opened = build(marked)
+    assert not is_pre_pairing_quarantined(opened) and QUARANTINE_EXPIRES_FIELD not in opened
+    assert opened.get('home_hidden_reason') != QUARANTINE_REASON
+    assert not is_pre_pairing_quarantined(build())
+
+
 def test_reconcile_quarantined_group_skips_outline_and_summary_llm_calls(monkeypatch):
     from utils.conversations.v3 import service as v3_service
 

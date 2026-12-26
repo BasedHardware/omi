@@ -4,6 +4,8 @@ package chatreadstore
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/playback"
 )
 
 // Row is a stored document. No Firestore paths leave the snapshot.
@@ -141,7 +143,7 @@ func (s Snapshot) attach(rows []Row, key, collection string) error {
 			if err := s.load(cache, collection, id); err != nil {
 				return err
 			}
-			if doc := cache[id]; doc != nil {
+			if doc := cache[id]; doc != nil && !playback.Quarantined(doc) {
 				linked = append(linked, doc)
 			}
 		}

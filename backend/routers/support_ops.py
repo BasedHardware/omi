@@ -31,7 +31,7 @@ from utils.conversations import media_disclosure
 from database.support_actions import ActionContext, ActionRecord
 from models.conversation_enums import ConversationStatus
 from utils.batch_pipeline.owner_cancel import CancelDisabled
-from utils.support import account, dsar_export, held_uploads, holds, retention, transcription_credit
+from utils.support import account, dsar_export, early_recordings, held_uploads, holds, retention, transcription_credit
 from utils.support_api_auth import OperatorContext, SupportCaller, get_operator_context, get_support_caller
 from utils.support_trace import project_support_trace
 
@@ -72,6 +72,7 @@ _SEGMENT_FIELDS = ('id', 'text', 'speaker', 'speaker_id', 'is_user', 'person_id'
 _COMMAND_ERRORS = (
     holds.HoldCommandError,
     transcription_credit.CreditCommandError,
+    early_recordings.EarlyRecordingsCommandError,
     dsar_export.DsarExportError,
     retention.RetentionCheckError,
     held_uploads.HeldUploadError,
@@ -124,6 +125,10 @@ class CreditGrantBody(_Body):
 
 class CreditRevokeBody(_Body):
     grant_id: str = Field(min_length=1, max_length=200)
+
+
+class EarlyRecordingsBody(_Body):
+    pass
 
 
 class HeldUploadCancelBody(_Body):
@@ -640,6 +645,54 @@ def credit_revoke(
         'transcription-credit revoke',
         {'uid': _uid(uid), 'grant': body.grant_id},
         transcription_credit.revoke,
+        apply=body.apply,
+        attributes={'approval_id': approval_id},
+    )
+
+
+@router.get('/early-recordings/{uid}')
+def early_recordings_status(
+    uid: str,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    return run_action(caller, operator, 'early-recordings status', {'uid': _uid(uid)}, early_recordings.status)
+
+
+@router.post('/early-recordings/{uid}/confirm')
+def early_recordings_confirm(
+    uid: str,
+    body: EarlyRecordingsBody,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    approval_id = _approval(body, required=True)
+    return run_action(
+        caller,
+        operator,
+        'early-recordings confirm',
+        {'uid': _uid(uid)},
+        early_recordings.confirm,
+        apply=body.apply,
+        attributes={'approval_id': approval_id},
+    )
+
+
+@router.post('/early-recordings/{uid}/undo')
+def early_recordings_undo(
+    uid: str,
+    body: EarlyRecordingsBody,
+    caller: SupportCaller = Depends(get_support_caller),
+    operator: OperatorContext = Depends(get_operator_context),
+) -> dict[str, Any]:
+    # Undoing only closes recordings again, so it needs no approval; one given is recorded.
+    approval_id = _approval(body, required=False)
+    return run_action(
+        caller,
+        operator,
+        'early-recordings undo',
+        {'uid': _uid(uid)},
+        early_recordings.undo,
         apply=body.apply,
         attributes={'approval_id': approval_id},
     )
