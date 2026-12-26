@@ -267,6 +267,8 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
       AnalyticsManager.shared.notificationWillPresent(notificationId: notificationId, title: title)
       // Show banner and badge; only include .sound if the notification has a sound attached.
       var options: UNNotificationPresentationOptions = [.banner, .badge]
+      // The person may be away, so this one also stays in Notification Center.
+      if notificationId == SignedOutRecordingNotice.notificationID.uuidString { options.insert(.list) }
       if notification.request.content.sound != nil {
         options.insert(.sound)
       }

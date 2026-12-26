@@ -8,6 +8,7 @@ final class SignedOutRecordingNoticeTests: XCTestCase {
   private var suite = ""
   private var delivered = 0
   private var withdrawn = 0
+  private var canShow = true
   private let start = Date(timeIntervalSince1970: 1_800_000_000)
 
   override func setUp() async throws {
@@ -21,7 +22,12 @@ final class SignedOutRecordingNoticeTests: XCTestCase {
 
   private func makeNotice() -> SignedOutRecordingNotice {
     SignedOutRecordingNotice(
-      defaults: defaults, deliver: { self.delivered += 1 }, withdraw: { self.withdrawn += 1 })
+      defaults: defaults,
+      deliver: { shown in
+        guard self.canShow else { return }
+        self.delivered += 1
+        shown()
+      }, withdraw: { self.withdrawn += 1 })
   }
 
   func testEndedSessionNotifiesOnceAndThenOnceADay() {
@@ -66,6 +72,71 @@ final class SignedOutRecordingNoticeTests: XCTestCase {
     XCTAssertEqual(withdrawn, 1)
     notice.check(phase: .needsReauth, recordingIsOn: true, now: start.addingTimeInterval(240))
     XCTAssertEqual(delivered, 2)
+  }
+
+  func testANoticeThatCouldNotBeShownIsTriedAgainAndDoesNotUseUpTheDay() {
+    let notice = makeNotice()
+    canShow = false
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start)
+    canShow = true
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start.addingTimeInterval(60))
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start.addingTimeInterval(120))
+    XCTAssertEqual(delivered, 1)
+  }
+
+  func testSigningInAlsoWithdrawsANoticeThatStillWaits() {
+    let notice = makeNotice()
+    canShow = false
+    notice.check(phase: .needsReauth, recordingIsOn: true, now: start)
+    notice.check(phase: .authenticated, recordingIsOn: true, now: start.addingTimeInterval(60))
+    notice.check(phase: .authenticated, recordingIsOn: true, now: start.addingTimeInterval(120))
+    XCTAssertEqual(withdrawn, 1)
+  }
+
+  func testNothingRecordsBeforeSetupIsFinished() {
+    let isOn = SignedOutRecordingNotice.recordingIsOn(setupFinished:mode:isRecording:)
+    XCTAssertFalse(isOn(false, .always, false))
+    XCTAssertTrue(isOn(true, .always, false))
+    XCTAssertTrue(isOn(true, .off, true))
+    XCTAssertFalse(isOn(true, .off, false))
+  }
+
+  func testWithdrawingRemovesTheCardWhetherItShowsOrWaits() throws {
+    let manager = FloatingControlBarManager.shared
+    let previousWindow = manager.window
+    let saved = [DefaultsKey.authUserId, .automationOwnerOverride].map {
+      ($0, UserDefaults.standard.object(forKey: $0))
+    }
+    let window = FloatingControlBarWindow(
+      contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    defer {
+      manager.resetOwnerProjection()
+      manager.window = previousWindow
+      window.close()
+      for (key, value) in saved { UserDefaults.standard.set(value, forKey: key) }
+    }
+    UserDefaults.standard.removeObject(forKey: .automationOwnerOverride)
+    UserDefaults.standard.set("owner-a", forKey: .authUserId)
+    manager.window = window
+    manager.resetOwnerProjection()
+    let show = {
+      manager.showNotification(
+        ownerID: "owner-a", title: SignedOutRecordingNotice.title,
+        message: SignedOutRecordingNotice.message, assistantId: SignedOutRecordingNotice.assistantID,
+        sound: .none, kind: .general, action: .openSignIn,
+        notificationID: SignedOutRecordingNotice.notificationID)
+    }
+
+    XCTAssertEqual(show(), .presented)
+    manager.withdrawNotification(SignedOutRecordingNotice.notificationID)
+    XCTAssertNil(window.state.currentNotification)
+
+    window.state.showingAIConversation = true
+    XCTAssertEqual(show(), .queued)
+    manager.withdrawNotification(SignedOutRecordingNotice.notificationID)
+    window.state.showingAIConversation = false
+    manager.flushQueuedNotificationsIfPossible()
+    XCTAssertNil(window.state.currentNotification)
   }
 
   func testOpeningTheNoticeLeadsToSignIn() {

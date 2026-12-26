@@ -20,12 +20,15 @@ final class SignedOutRecordingNotice {
   static let repeatInterval: TimeInterval = 24 * 60 * 60
 
   private let defaults: UserDefaults
-  private let deliver: @MainActor () -> Void
+  private let deliver: @MainActor (_ shown: @escaping () -> Void) -> Void
   private let withdraw: @MainActor () -> Void
+  /// A card can still wait in the floating bar's queue when the person signs in again.
+  private var wasSent = false
 
   init(
     defaults: UserDefaults = .standard,
-    deliver: @escaping @MainActor () -> Void = SignedOutRecordingNotice.deliverNotification,
+    deliver: @escaping @MainActor (_ shown: @escaping () -> Void) -> Void =
+      SignedOutRecordingNotice.deliverNotification,
     withdraw: @escaping @MainActor () -> Void = SignedOutRecordingNotice.withdrawNotification
   ) {
     self.defaults = defaults
@@ -33,7 +36,8 @@ final class SignedOutRecordingNotice {
     self.withdraw = withdraw
   }
 
-  /// Called on every pass of the upload retry timer, which keeps running while signed out.
+  /// Called on every pass of the upload retry timer, which keeps running while signed out. A
+  /// notice that could not be shown is tried again on the next pass.
   func check(
     phase: AuthSessionPhase = AuthState.shared.sessionPhase,
     recordingIsOn: Bool = SignedOutRecordingNotice.recordingIsOn,
@@ -41,19 +45,30 @@ final class SignedOutRecordingNotice {
   ) {
     let lastShown = defaults.object(forKey: .signedOutRecordingNoticeShownAt) as? Date
     if phase == .authenticated {
-      guard lastShown != nil else { return }
+      guard lastShown != nil || wasSent else { return }
+      wasSent = false
       defaults.removeObject(forKey: .signedOutRecordingNoticeShownAt)
       withdraw()
       return
     }
     guard phase == .needsReauth, recordingIsOn else { return }
     if let lastShown, abs(now.timeIntervalSince(lastShown)) < Self.repeatInterval { return }
-    defaults.set(now, forKey: .signedOutRecordingNoticeShownAt)
-    deliver()
+    wasSent = true
+    deliver { [defaults] in defaults.set(now, forKey: .signedOutRecordingNoticeShownAt) }
   }
 
   private static var recordingIsOn: Bool {
-    AssistantSettings.shared.audioRecordingMode != .off || AppState.current?.isTranscribing == true
+    recordingIsOn(
+      setupFinished: UserDefaults.standard.bool(forKey: .hasCompletedOnboarding),
+      mode: AssistantSettings.shared.audioRecordingMode,
+      isRecording: AppState.current?.isTranscribing == true)
+  }
+
+  /// The recording setting has a value before setup is finished, but nothing records yet.
+  static func recordingIsOn(setupFinished: Bool, mode: AssistantSettings.AudioRecordingMode, isRecording: Bool)
+    -> Bool
+  {
+    setupFinished && (mode != .off || isRecording)
   }
 
   /// The main window shows the sign-in screen for as long as the session is over.
@@ -63,7 +78,7 @@ final class SignedOutRecordingNotice {
 
   /// A banner stays in Notification Center until it is seen. Without macOS permission the
   /// floating bar's own card is the only surface left.
-  private static func deliverNotification() {
+  private static func deliverNotification(shown: @escaping () -> Void) {
     guard let ownerID = RuntimeOwnerIdentity.currentOwnerId() else { return }
     UserNotificationCallbackBridge.authorizationStatus { status in
       NotificationService.shared.sendNotification(
@@ -75,6 +90,7 @@ final class SignedOutRecordingNotice {
         action: .openSignIn,
         deliveryMode: NotificationPermissionPolicy.isGranted(status) ? .systemBannerOnly : .standard,
         respectFrequency: false,
+        onPresented: shown,
         notificationID: notificationID)
     }
   }
@@ -82,5 +98,6 @@ final class SignedOutRecordingNotice {
   private static func withdrawNotification() {
     UNUserNotificationCenter.current().removeDeliveredNotifications(
       withIdentifiers: [notificationID.uuidString])
+    FloatingControlBarManager.shared.withdrawNotification(notificationID)
   }
 }
