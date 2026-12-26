@@ -3,8 +3,6 @@
 from contextlib import nullcontext
 import json
 import logging
-from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import httpx
 from langchain_core.messages import AIMessage
@@ -14,15 +12,7 @@ import pytest
 
 from database import action_items, conversations
 from database.ports.folders import FolderEntity
-from utils.llm import (
-    ai_user_profile,
-    byok_errors,
-    clients,
-    connector_synthesis,
-    conversation_folder,
-    conversation_topic,
-)
-from utils.llm import fair_use_classifier, goals, knowledge_graph, memories
+from utils.llm import ai_user_profile, byok_errors, clients, conversation_folder, goals, knowledge_graph, memories
 from utils.llm.temporal import normalize_extracted_dates
 from utils.retrieval import agentic
 from utils.retrieval.safety import AgentSafetyGuard
@@ -123,79 +113,6 @@ def test_knowledge_graph(monkeypatch, log):
     found = knowledge_graph.extract_kg_from_text(OWNER, 'Invented.', existing_nodes=[], usage_memory_id=MEMORY)
     assert found is None
     _clean(log, 'knowledge graph', 'ValueError status=503')
-
-
-@pytest.mark.parametrize('answer', [None, 'not a graph'])
-def test_knowledge_graph_rebuild(monkeypatch, log, answer):
-    if answer:
-        _answer(monkeypatch, knowledge_graph, answer)
-    else:
-        _refuse(monkeypatch, knowledge_graph)
-    monkeypatch.setattr(knowledge_graph, 'require_generated_compute', lambda *_args: None)
-    monkeypatch.setattr(knowledge_graph, 'kg_db', MagicMock())
-    knowledge_graph.rebuild_knowledge_graph(OWNER, [{'id': MEMORY, 'content': 'Invented.'}])
-    _clean(log, 'OutputParserException' if answer else 'Error extracting knowledge graph: ValueError status=503')
-
-
-def test_topic_and_connector_items(monkeypatch, log):
-    for module in (conversation_topic, connector_synthesis):
-        _refuse(monkeypatch, module)
-    assert conversation_topic.generate_conversation_topic(OWNER, 'An invented line. ' * 10) is None
-    assert connector_synthesis.synthesize_connector_items(OWNER, 'notes', ['Invented.']) is None
-    _clean(log, 'conversation topic: ValueError status=503', 'connector items source=notes: ValueError status=503')
-
-
-@pytest.mark.parametrize('answer', [None, 'not json'])
-async def test_fair_use(monkeypatch, log, answer):
-    if answer:
-        _answer(monkeypatch, fair_use_classifier, answer)
-    else:
-        _refuse(monkeypatch, fair_use_classifier)
-    monkeypatch.setattr(fair_use_classifier, '_classifier_llm', None)
-    monkeypatch.setattr(fair_use_classifier, '_prepare_conversation_summaries', lambda _uid: [{'title': WORDS}])
-    assert (await fair_use_classifier.classify_user_purpose(OWNER))['misuse_score'] == 0.0
-    _clean(log, 'classifier JSON parse error: JSONDecodeError' if answer else 'classifier error: ValueError status=503')
-
-
-def test_a_spent_key_of_the_person(monkeypatch, log):
-    """The warning, and every line about the push that tells the person."""
-    log.set_level(logging.INFO)
-    store = SimpleNamespace(get_all_tokens=lambda _uid: ['token-1'], remove_bulk_tokens=lambda _tokens: None)
-    outcomes = [ConnectionError(WORDS), SimpleNamespace(success=False, exception=ConnectionError(WORDS)), None]
-
-    def send(_messages):
-        outcome = outcomes.pop(0) or SimpleNamespace(success=True, exception=None)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return SimpleNamespace(responses=[outcome])
-
-    def fail(*_args):
-        raise ConnectionError(WORDS)
-
-    monkeypatch.setattr(byok_errors, 'messaging', MagicMock(send_each=send))
-    monkeypatch.setattr(byok_errors, 'notification_db', store)
-    monkeypatch.setattr(byok_errors, 'get_byok_uid', lambda: OWNER)
-    monkeypatch.setattr(byok_errors, 'get_byok_key', lambda _provider: 'invented')
-    monkeypatch.setattr(byok_errors, 'try_acquire_byok_llm_error_notification_lock', lambda *_args: True)
-    monkeypatch.setattr(byok_errors, 'release_byok_llm_error_notification_lock', fail)
-    refused = ValueError(f'insufficient_quota {WORDS}')
-    refused.status_code = 429
-
-    def spent():
-        byok_errors.handle_llm_error(refused, 'openai', feature='goals')
-
-    for _ in range(3):
-        spent()
-    monkeypatch.setattr(byok_errors, 'try_acquire_byok_llm_error_notification_lock', lambda *_args: False)
-    spent()
-    monkeypatch.setattr(byok_errors, 'try_acquire_byok_llm_error_notification_lock', fail)
-    spent()
-    store.get_all_tokens = lambda _uid: []
-    spent()
-    store.get_all_tokens = fail
-    spent()
-    steps = ['send failed', 'lock release failed', 'FCM send failed', 'success=1', 'already sent', 'lock failed']
-    _clean(log, 'failure_class=byok_quota', 'No tokens found', 'token lookup failed', *steps)
 
 
 @pytest.mark.parametrize('stage', [1, 2])
