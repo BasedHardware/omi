@@ -19,7 +19,8 @@ const noActiveChunks = `NOT EXISTS(SELECT 1 FROM session_chunks c WHERE c.uid=s.
 const heardOnCopy = `COALESCE(c.metadata->'gpu_heard_generation'=to_jsonb(c.object_generation),false)`
 const deferredOnCopy = `COALESCE(c.metadata->'gpu_deferred_generation'=to_jsonb(c.object_generation),false)`
 const retriedEmptyGPU = `(c.kind='native_record' AND COALESCE(c.route,'')='gpu' AND c.result IS NULL
- AND (c.attempts>1 OR ` + heardOnCopy + ` OR ` + deferredOnCopy + `
+ AND (c.attempts>1 OR (c.object_generation IS NULL AND COALESCE(c.metadata ?| ARRAY['gpu_heard_generation','gpu_deferred_generation'],false))
+ OR ` + heardOnCopy + ` OR ` + deferredOnCopy + `
  OR COALESCE(c.metadata->'speech_detected_no_text'='true'::jsonb,false)))`
 
 // A successful native result has text or a settlement revision for silence.

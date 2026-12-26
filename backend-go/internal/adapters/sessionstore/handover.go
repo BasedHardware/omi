@@ -39,11 +39,6 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 	var sid string
 	uid := a.Tenant()
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if moved == nil {
-			if err := lockRecording(ctx, tx, uid, key, token); err != nil {
-				return err
-			}
-		}
 		err := tx.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
 		route=CASE WHEN $6::jsonb IS NULL THEN c.route ELSE 'modulate' END,
@@ -65,7 +60,8 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		if err != nil || moved != nil || sid == "" {
 			return err
 		}
-		return keepRecording(ctx, tx, uid, sid)
+		_, err = keepRecording(ctx, tx, uid, sid)
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil

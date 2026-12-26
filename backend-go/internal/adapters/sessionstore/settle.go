@@ -108,9 +108,6 @@ func (s *Store) SettleWithRetry(ctx context.Context, a queue.Admitting, key sess
 	uid := a.Tenant()
 	var handles []string
 	err := pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := lockEmptyRecording(ctx, tx, uid, key, token, result); err != nil {
-			return err
-		}
 		updated, err := s.settle(ctx, tx, uid, key, token, result, &handles, &route, &charged, &audio, &retry)
 		changed = updated
 		return err
@@ -178,11 +175,6 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 	if err != nil {
 		return false, err
 	}
-	if *retry != "" {
-		if err = keepRecording(ctx, tx, uid, sid); err != nil {
-			return false, err
-		}
-	}
 	// A BYOK chunk keeps its own speech_seconds and paid mark as cost evidence,
 	// but owner_usage meters platform funding only. A chunk is metered once, when
 	// it completes: the owner never pays for a failed or repeated send.
@@ -197,6 +189,12 @@ func (s *Store) settle(ctx context.Context, tx pgx.Tx, uid string, key session.I
 				return false, writeErr
 			}
 		}
+	}
+	// Follow the same order for both siblings: part, owner usage, session.
+	// Before commit the publisher still sees a reserved part.
+	if *retry != "" {
+		_, err = keepRecording(ctx, tx, uid, sid)
+		return true, err
 	}
 	// Native silence replaces provisional text and can complete a sealed Finish.
 	if publish && !result.Failed {

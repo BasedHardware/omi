@@ -13,21 +13,11 @@ import (
 // A zero-revision session with no active leases is discarded by either
 // publisher. Keep a clean revision to bind later parts to this recording.
 // It acknowledges no chunk, publishes nothing and cannot promote Finish.
-func keepRecording(ctx context.Context, tx pgx.Tx, uid, sid string) error {
-	_, err := tx.Exec(ctx, `UPDATE sessions SET revision=1,flushed=1
+func keepRecording(ctx context.Context, tx pgx.Tx, uid, sid string) (bool, error) {
+	tag, err := tx.Exec(ctx, `UPDATE sessions SET revision=1,flushed=1
         WHERE uid=$1 AND session_id=$2 AND kind='native_record' AND revision=0
           AND deleted_at IS NULL AND closed_at IS NULL AND empty_at IS NULL`, uid, sid)
-	return err
-}
-
-// Take the recording before the part, including when an empty publisher
-// has already selected this recording and is about to check it again.
-func lockRecording(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string) error {
-	_, err := tx.Exec(ctx, `SELECT FROM sessions s JOIN session_chunks c USING(uid,session_id)
-        WHERE c.uid=$1 AND c.chunk_key=$2 AND c.reservation=$3 AND c.state='reserved'
-         AND c.kind='native_record' AND c.route='gpu' AND s.deleted_at IS NULL
-        FOR NO KEY UPDATE OF s`, uid, key, token)
-	return err
+	return tag.RowsAffected() == 1, err
 }
 
 type emptyDiscarder interface {
@@ -81,13 +71,6 @@ func (s *Store) discardEmpty(ctx context.Context, a queue.Admitting, id string, 
 	return tx.Commit(ctx)
 }
 
-func lockEmptyRecording(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result) error {
-	if result.Payload != nil || result.Failed {
-		return nil
-	}
-	return lockRecording(ctx, tx, uid, key, token)
-}
-
 // An older pod can settle a final GPU failure without a revision.
 // Preserve that session for the next part of the same recording.
 func keepUnresolvedRecording(ctx context.Context, tx pgx.Tx, row session.Session) (bool, error) {
@@ -101,5 +84,5 @@ func keepUnresolvedRecording(ctx context.Context, tx pgx.Tx, row session.Session
 	if err != nil || !pending {
 		return false, err
 	}
-	return true, keepRecording(ctx, tx, row.UID, row.ID)
+	return keepRecording(ctx, tx, row.UID, row.ID)
 }
