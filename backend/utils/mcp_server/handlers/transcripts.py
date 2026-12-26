@@ -93,9 +93,9 @@ def search_transcripts(
                 cursor=cursor,
                 start_date=start_dt,
                 end_date=end_dt,
+                not_before=history_cutoff,
                 budget=budget,
                 owner_view=True,
-                **({'not_before': history_cutoff} if history_cutoff is not None else {}),
             )
         except InvalidTranscriptCursor as exc:
             raise ToolExecutionError(

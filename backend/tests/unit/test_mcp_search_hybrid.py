@@ -235,7 +235,9 @@ def test_a_snippet_segment_index_is_where_an_offset_read_starts(indexes, monkeyp
 def scan(monkeypatch):
     state = {'rows': [], 'exhausted': True, 'unreadable': 0, 'error': None, 'calls': []}
 
-    def read_page(uid, query, *, cursor=None, start_date=None, end_date=None, budget=None, owner_view=False):
+    def read_page(
+        uid, query, *, cursor=None, start_date=None, end_date=None, not_before=None, budget=None, owner_view=False
+    ):
         assert owner_view
         state['calls'].append({'cursor': cursor, 'query': query})
         if state['error']:
