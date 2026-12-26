@@ -591,12 +591,15 @@ def _erase_unpublished_gap(uid: str, cid: str, path: str, *, expired: bool) -> N
         recording = _read_row(client, uid, cid) or {}
         if (
             recording.get('status') == 'in_progress'
+            and recording.get('private_cloud_sync_enabled') is True
             and not any(
                 recording.get(k) for k in ('server_batch_audio_closed', 'deleted', 'discarded', 'sync_merged_into')
             )
             and not _tombstoned(client, uid, cid)
         ):
-            return
+            owner = client.collection('users').document(uid).get(field_paths=['private_cloud_sync_enabled'])
+            if (owner.to_dict() or {}).get('private_cloud_sync_enabled') is True:
+                return
     for name in (path.replace('raw-live/', 'audio-outbox/', 1), path):
         blob = bucket.get_blob(name, timeout=10, retry=None)
         if blob and (blob.metadata or {}).get('gap_intake') == 'pendant_journal_v1':

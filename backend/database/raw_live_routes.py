@@ -36,6 +36,19 @@ def committed_receipts(uid, cid, *, limit, timeout):
     ]
 
 
+def pending_route_ids(uid, cid, *, limit, transaction=None, firestore_client=None):
+    """Listen reserves before uploading. Look up only the IDs of unpublished regional routes."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    return {
+        snapshot.id
+        for snapshot in route_collection(client, uid)
+        .where(filter=firestore.FieldFilter('pending_for', '==', cid))
+        .select(())
+        .limit(limit)
+        .stream(transaction=transaction, timeout=10, retry=FIRESTORE_NO_RETRY)
+    }
+
+
 def committed_and_pending_routes(uid, cid, *, limit, timeout):
     """One read for both sets. A route without a receipt was reserved regionally and never published."""
     either = firestore.Or(

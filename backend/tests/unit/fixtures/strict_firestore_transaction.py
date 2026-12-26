@@ -581,14 +581,14 @@ class StrictFirestoreIdQuery:
         result._limit = count
         return result
 
-    def stream(self, *, transaction: StrictFirestoreTransaction | None = None):
+    def stream(self, *, transaction: StrictFirestoreTransaction | None = None, timeout=None, retry=None):
         if not self._filters or self._projection is None or self._limit is None:
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         if transaction is not None:
             if transaction._database is not self._database:
                 raise ForeignTransactionError('Firestore transaction and query must belong to the same store')
             transaction._assert_read_allowed()
-        elif self._projection != ('conversation_id',):
+        elif self._projection != ('conversation_id',) and self._path[-1] != 'raw_live_routes':
             raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
         rows = []
         for path, value in sorted(self._database.rows.items()):

@@ -102,7 +102,8 @@ def world(monkeypatch):
     w.objects = lambda: [b for b in bucket.list_blobs('') if '/gap-' in b.name]
     w.jobs = lambda: [p[1] for p in db.rows if p[0] == jobs.SESSION_AUDIO_COLLECTION]
     yield w
-    assert all('pending_for' not in row for row in db.rows.values())
+    # Only the live writer reserves routes. The gap writer must publish in one transaction.
+    assert all('pending_for' not in row for row in db.rows.values() if '/gap-' in row.get('path', ''))
 
 
 @pytest.mark.parametrize(
@@ -254,7 +255,7 @@ def test_two_phones_retry_after_close_and_recut_across_hour(world, monkeypatch, 
 
     monkeypatch.setattr(gaps, '_publish', racing)
     result = world.post().json()
-    assert replies == [{'detail': 'frame_conflict'} if conflicting else result]
+    assert replies == [{'status': 'pending'} if conflicting else result]
     assert len(world.objects()) == 2 and not world.jobs()
     assert len([row for row in world.db.rows.values() if '/gap-' in row.get('path', '')]) == 1
     world.db.rows[CID]['status'] = 'completed'
@@ -348,7 +349,7 @@ def test_failed_publisher_leaves_verified_retry_generations_intact(world, monkey
     assert world.post().json() == result.json()
 
 
-@pytest.mark.parametrize('reason', ['tombstone', 'closed', 'deleted', 'consent', 'generation', 'lost'])
+@pytest.mark.parametrize('reason', ['tombstone', 'closed', 'deleted', 'consent', 'generation', 'pending', 'lost'])
 def test_publish_race(world, monkeypatch, reason):
     publish = gaps._publish
 
@@ -363,6 +364,9 @@ def test_publish_race(world, monkeypatch, reason):
             world.db.rows[CID[:2]]['private_cloud_sync_enabled'] = False
         elif reason == 'generation':
             gaps.assert_batch_write_allowed.side_effect = gaps.BatchPrivacyBlocked()
+        elif reason == 'pending':
+            path = 'raw-live/owner/cid/0/0/in-flight'
+            world.db.rows[gaps.route_ref(world.db, 'owner', path).path] = dict(path=path, pending_for='cid')
         publish(*args)
         raise TimeoutError
 
@@ -374,11 +378,13 @@ def test_publish_race(world, monkeypatch, reason):
         assert response.status_code == 200 and not world.jobs()
         return
     assert response.status_code in (403, 409) and len(world.jobs()) == 1
+    if reason == 'pending':
+        assert response.json() == {'status': 'pending'}
     assert not any('/gap-' in row.get('path', '') for row in world.db.rows.values())
     for blob in world.objects():
         blob.metageneration = 1
     jobs.run(world.jobs()[0], 0, erase=go_session_audio.erase_saved_audio)
-    assert len(world.objects()) == (2 if reason in ('consent', 'generation') else 0)
+    assert len(world.objects()) == (2 if reason in ('generation', 'pending') else 0)
 
 
 def crash(world, monkeypatch):
@@ -472,9 +478,104 @@ def test_enhanced_and_manifest_limit(world, monkeypatch):
         patch.setattr(gaps, 'MAX_MANIFEST_BYTES', 10)
         assert world.post().status_code == 422
         assert len(world.objects()) == 1 and len(world.jobs()) == 1
+    pending = world.post()
+    assert pending.status_code == 409 and pending.json() == {'status': 'pending'}
+    world.objects()[0].time_created = jobs._now() - jobs.PASSES[0]
     result = world.post().json()
     assert all(
         b.name.endswith('.bin.enc') and b.data != gaps.encryption.decrypt_audio_file(b.data, 'owner')
         for b in world.objects()
     )
     assert world.post().json() == result
+
+
+@pytest.mark.parametrize('scope', ['recording', 'account'])
+@pytest.mark.parametrize('setting', [False, None])
+def test_first_purge_pass_erases_unpublished_gap_after_sync_off(world, monkeypatch, scope, setting):
+    job = crash(world, monkeypatch)
+    row = world.db.rows[CID if scope == 'recording' else CID[:2]]
+    if setting is None:
+        del row['private_cloud_sync_enabled']
+    else:
+        row['private_cloud_sync_enabled'] = setting
+    world.db.rows[(jobs.SESSION_AUDIO_COLLECTION, job)]['armed_at'] -= jobs.PASSES[0]
+    jobs.run(job, 0, erase=go_session_audio.erase_saved_audio)
+    assert not world.objects() and world.jobs() == [job]
+
+
+def test_pending_route_is_retryable_without_upload(world):
+    body = gaps.Gap(**world.body)
+    media, _, _ = gaps._pack(body, body.before_receipt.end_ts)
+    root = hashlib.sha256(f'gap-root:{ROOT}:1'.encode()).hexdigest()[:32]
+    path = f'raw-live/owner/cid/0/0/{root}/gap-10/{hashlib.sha256(media).hexdigest()}.bin'
+    ref = gaps.route_ref(world.db, 'owner', path)
+    world.db.rows[ref.path] = dict(path=path, bucket=world.bucket.name, conversation_id='cid', pending_for='cid')
+    try:
+        response = world.post()
+        assert response.status_code == 409 and response.json() == {'status': 'pending'}
+        assert not world.objects() and not world.jobs()
+    finally:
+        del world.db.rows[ref.path]
+
+
+@pytest.mark.parametrize('indexed', [False, True])
+def test_disjoint_pack_never_reads_manifest(world, indexed):
+    stored = world.post().json()['receipt']
+    blob = world.bucket.blob(stored['path'])
+    if not indexed:
+        blob.metadata = {'gap_count': '0'}
+    # Any attempt to fetch the irrelevant manifest fails the request.
+    world.bucket.blob(stored['manifest_path']).data = None
+    assert world.post(first_frame=80).status_code == 200
+
+
+@pytest.mark.parametrize('kind', ['reserved', 'unindexed', 'overlap', 'disjoint'])
+def test_ordinary_listen_pending(world, kind):
+    path = f'raw-live/owner/cid/0/0/{"c"*32}/0/live.bin'
+    ref = gaps.route_ref(world.db, 'owner', path)
+    world.db.rows[ref.path] = dict(path=path, bucket=world.bucket.name, conversation_id='cid', pending_for='cid')
+    if kind != 'reserved':
+        blob = world.bucket.blob(path)
+        if kind != 'unindexed':
+            blob.metadata = dict(
+                receipt_root=ROOT,
+                receipt_epoch='1',
+                receipt_first='11' if kind == 'overlap' else '40',
+                receipt_count='1',
+            )
+        blob.upload_from_string(b'live', if_generation_match=0)
+    response = world.post()
+    if kind == 'disjoint':
+        assert response.status_code == 200
+    else:
+        assert response.status_code == 409 and response.json() == {'status': 'pending'}
+        assert not world.objects() and not world.jobs()
+
+
+@pytest.mark.parametrize('change', ['clock', 'source', 'digest', 'generation'])
+def test_recover_unpublished_manifest_on_winning_clock(world, monkeypatch, change):
+    crash(world, monkeypatch)
+    manifest = next(blob for blob in world.objects() if blob.name.startswith('audio-outbox/'))
+    stored = json.loads(manifest.data)
+    if change == 'source':
+        stored['frames'][0]['source']['source_frame'] += 1
+    elif change == 'digest':
+        stored['frames'][0]['sha256'] = '0' * 64
+    elif change == 'generation':
+        stored['media']['generation'] = '999'
+    if change != 'clock':
+        manifest.data = json.dumps(stored).encode()
+        manifest.stored_metadata['sha256'] = hashlib.sha256(manifest.data).hexdigest()
+    edge = dict(**anchor(world, 9, 3599.965), end_ts=3599.985, end_frame=10)
+    response = world.post(before_receipt=edge)
+    assert len(world.objects()) == 2
+    if change != 'clock':
+        assert response.status_code == 409 and response.json()['detail'] == 'custody_digest_mismatch'
+        assert not any('/gap-' in row.get('path', '') for row in world.db.rows.values())
+        return
+    assert response.status_code == 200
+    event = response.json()
+    assert event['frames'] == stored['frames']
+    assert event['receipt']['start'] == stored['capture']['capture_start']
+    assert event['receipt']['manifest_sha256'] == hashlib.sha256(manifest.data).hexdigest()
+    assert world.post().json() == event

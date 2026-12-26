@@ -28,6 +28,8 @@ def journal_gaps(body: gaps.Gap, uid: str = Depends(auth.get_current_user_uid)):
         raise HTTPException(403, 'disabled')
     try:
         return gaps.accept(uid, body)
+    except gaps.Pending:
+        return JSONResponse({'status': 'pending'}, status_code=409)
     except gaps.Closed:
         return JSONResponse({'status': 'closed'}, status_code=409)
     except (BatchPrivacyBlocked, DestructiveOperationInProgress) as exc:

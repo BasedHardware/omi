@@ -6,6 +6,7 @@ import hashlib
 import json
 import struct
 import time
+from datetime import datetime, timezone
 from typing import Annotated
 
 from cryptography.exceptions import InvalidTag
@@ -20,7 +21,7 @@ from config.record_wal_storage import raw_live_regional_bucket
 from database import conversation_tombstones, legal_holds, session_audio_purge_jobs, users
 from database._client import get_firestore_client
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
-from database.raw_live_routes import route_ref
+from database.raw_live_routes import pending_route_ids, route_ref
 from utils import encryption
 from utils.capture.shared_receipts import ID, ROOT, pack_index
 from utils.other import storage
@@ -35,6 +36,10 @@ Ordinal = Annotated[int, Field(ge=0, le=2**53 - 1)]
 Timestamp = Annotated[float, Field(ge=0, le=360000000000, allow_inf_nan=False)]
 SCHEMA = 'audio_custody_v1'
 IO = {'timeout': 10, 'retry': None}
+
+
+class Pending(Exception):
+    pass
 
 
 class Closed(Exception):
@@ -145,6 +150,8 @@ def _published(client, uid, cid, bucket, path):
         return None
     if row.get('bucket') != bucket.name:
         raise HTTPException(409, 'private_bucket_unsupported')
+    if row.get('pending_for') == cid and row.get('path') == path and not row.get('receipt'):
+        raise Pending
     receipt = row.get('receipt') or {}
     if (
         row.get('published_for') != cid
@@ -241,6 +248,26 @@ def _overlaps(meta, body):
     return first < body.first_frame + len(body.frames) and first + count > body.first_frame
 
 
+def _outside_window(meta, receipt, start, end):
+    # Never discard an ordinal candidate on clock evidence. Unindexed packs have no
+    # such proof. Allow the full accepted skew and never infer a gapped pack's end from samples.
+    if 'receipt_root' in meta:
+        return False
+    try:
+        left = float(receipt.get('start', meta.get('capture_start')))
+        if left > end + 1:
+            return True
+        if 'capture_end' in meta:
+            right = float(meta['capture_end'])
+        elif meta.get('gap_count') == '0':
+            right = left + int(receipt['samples']) / int(receipt['sample_rate'])
+        else:
+            return False
+        return left < right < start - 1
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return False
+
+
 def _matches(body, frames, rows):
     seen = set()
     for row in rows:
@@ -264,12 +291,20 @@ def _matches(body, frames, rows):
     return len(seen)
 
 
+def _check_listen_reservations(client, uid, cid, disjoint, tx=None):
+    # Listen reserves before uploading media. An unseen reservation has no safe bounds.
+    pending = pending_route_ids(uid, cid, limit=len(disjoint) + 1, transaction=tx, firestore_client=client)
+    if pending - disjoint:
+        raise Pending
+
+
 def _lookup(client, uid, body, bucket, path, start, end, frames):
     cid = body.conversation_id
     deadline = time.monotonic() + 10
     prior = None
     partial = {}
     competing_upload = False
+    disjoint = set()
     receipt = _published(client, uid, cid, bucket, path)
     if receipt:
         rows, _ = _table(bucket, uid, receipt, deadline)
@@ -280,13 +315,26 @@ def _lookup(client, uid, body, bucket, path, start, end, frames):
         prefix = f'raw-live/{uid}/{cid}/{hour}/0/'
         for blob in bucket.list_blobs(prefix=prefix, page_size=512, timeout=io_timeout(deadline), retry=None):
             meta = blob.metadata or {}
-            if blob.name == path or not _overlaps(meta, body):
+            if blob.name == path:
+                # A complete pair can be verified and published via create-only retry. Give a
+                # media-only upload until the first purge pass before recovering a stalled writer.
+                if not prior:
+                    created = getattr(blob, 'time_created', None)
+                    if (
+                        not created or datetime.now(timezone.utc) - created < session_audio_purge_jobs.PASSES[0]
+                    ) and not bucket.blob(path.replace('raw-live/', 'audio-outbox/', 1)).exists(**IO):
+                        raise Pending
+                continue
+            if not _overlaps(meta, body) or _outside_window(meta, {}, start, end):
+                disjoint.add(route_ref(client, uid, blob.name).id)
                 continue
             receipt = _published(client, uid, cid, bucket, blob.name)
             if not receipt:
                 # Avoid creating a competing orphan while a different cut is in flight.
                 if meta.get('gap_intake') == 'pendant_journal_v1':
                     competing_upload = True
+                continue
+            if _outside_window(meta, receipt, start, end):
                 continue
             if receipt.get('generation') != str(blob.generation):
                 raise HTTPException(409, 'unverified_receipt')
@@ -302,12 +350,13 @@ def _lookup(client, uid, body, bucket, path, start, end, frames):
                 partial[blob.name] = _event(body, receipt, rows)
     # Scan every candidate first so a conflicting packet always wins over a partial match.
     if prior:
-        return prior
+        return prior, disjoint
     if partial:
         raise HTTPException(409, {'status': 'partial', 'events': list(partial.values())})
     if competing_upload:
-        raise HTTPException(409, 'frame_conflict')
-    return None
+        raise Pending
+    _check_listen_reservations(client, uid, cid, disjoint)
+    return None, disjoint
 
 
 def _open(user, cid, tx=None):
@@ -320,6 +369,28 @@ def _open(user, cid, tx=None):
         raise BatchPrivacyBlocked('recording_privacy_changed')
 
 
+def _reuse_manifest(blob, uid, generation, expected):
+    # A retry may project a different clock. Reconstruct the expected document on the
+    # winning clock and require an exact match, including media generation and all packet hashes.
+    raw = blob.download_as_bytes(if_generation_match=generation, **IO)
+    try:
+        if blob.name.endswith('.enc'):
+            raw = encryption.decrypt_audio_file(raw, uid)
+        stored = json.loads(raw)
+        start = stored['capture']['capture_start']
+        wanted = json.loads(expected)
+        for i, frame in enumerate(wanted['frames']):
+            frame['start'] = start + i * 0.02
+        wanted['capture'].update(capture_start=start, capture_end=wanted['frames'][-1]['start'] + 0.02)
+        wanted['capture_end_checkpoint'] = wanted['frames'][-1]
+        if stored == wanted and _digest(raw) == blob.metadata.get('sha256'):
+            validate_frames(stored['frames'], 16000)
+            return raw
+    except (InvalidTag, ValueError, KeyError, TypeError, OverflowError):
+        pass
+    raise HTTPException(409, 'custody_digest_mismatch')
+
+
 def _put(bucket, uid, path, raw, meta):
     encrypted = path.endswith('.enc')
     data = encryption.encrypt_audio_chunk(raw, uid) if encrypted else raw
@@ -328,23 +399,29 @@ def _put(bucket, uid, path, raw, meta):
         raise HTTPException(422, 'manifest_too_large')
     blob = bucket.blob(path)
     blob.metadata = provenance(raw, dict(meta, encrypted=str(encrypted).lower(), gap_intake='pendant_journal_v1'))
+    existing = False
     with storage.owner_storage_write_gate(uid, bucket):
         try:
             blob.upload_from_string(data, content_type='application/octet-stream', if_generation_match=0, **IO)
         except PreconditionFailed:
+            existing = True
             blob.reload(**IO)
         if not blob.generation:
             raise RuntimeError('missing upload generation')
     generation = int(blob.generation)
     blob.reload(if_generation_match=generation, **IO)
-    if generation <= 0 or (blob.metadata or {}).get('sha256') != _digest(raw):
-        raise HTTPException(409, 'custody_digest_mismatch')
     if manifest and (blob.size is None or blob.size > MAX_MANIFEST_BYTES):
         raise HTTPException(422, 'manifest_too_large')
-    return str(generation)
+    if generation <= 0 or not blob.metadata:
+        raise HTTPException(409, 'custody_digest_mismatch')
+    if blob.metadata.get('sha256') != _digest(raw):
+        if not (existing and manifest):
+            raise HTTPException(409, 'custody_digest_mismatch')
+        raw = _reuse_manifest(blob, uid, generation, raw)
+    return str(generation), raw
 
 
-def _publish(client, uid, bucket, receipt, privacy, protection, body):
+def _publish(client, uid, bucket, receipt, privacy, protection, disjoint, body):
     cid = receipt['conversation_id']
     user = client.collection('users').document(uid)
     ref = route_ref(client, uid, receipt['path'])
@@ -357,7 +434,11 @@ def _publish(client, uid, bucket, receipt, privacy, protection, body):
         prefix = f'raw-live/{uid}/{cid}/{hour}/0/{root}/gap-'
         for blob in bucket.list_blobs(prefix=prefix, **IO):
             if blob.name != receipt['path'] and _overlaps(blob.metadata or {}, body):
-                raise HTTPException(409, 'frame_conflict')
+                other = _published(client, uid, cid, bucket, blob.name)
+                if not other:
+                    raise Pending
+                if not _outside_window(blob.metadata or {}, other, start, start + len(body.frames) * 0.02):
+                    raise HTTPException(409, 'frame_conflict')
 
     @firestore.transactional
     def commit(tx):
@@ -378,7 +459,10 @@ def _publish(client, uid, bucket, receipt, privacy, protection, body):
             if row is not None:
                 if row.get('published_for') == cid and row.get('receipt') == receipt:
                     return
+                if row.get('pending_for') == cid and not row.get('receipt'):
+                    raise Pending
                 raise HTTPException(409, 'route_conflict')
+            _check_listen_reservations(client, uid, cid, disjoint, tx)
             # A delayed purge of a crashed attempt can finish before this retry acquires the fence.
             # Recheck both current generations while the transaction excludes that purge.
             for prefix in ('', 'manifest_'):
@@ -428,7 +512,7 @@ def accept(uid, body):
     suffix = '.enc' if protection == 'enhanced' else ''
     key = f'{uid}/{cid}/{int(start//3600)}/0/{root}/gap-{body.first_frame}/{digest}.bin{suffix}'
     path, manifest_path = f'raw-live/{key}', f'audio-outbox/{key}'
-    prior = _lookup(client, uid, body, bucket, path, start, end, frames)
+    prior, disjoint = _lookup(client, uid, body, bucket, path, start, end, frames)
     if prior:
         return prior
     _open(client.collection('users').document(uid), cid)
@@ -437,7 +521,7 @@ def accept(uid, body):
     # purge worker can erase unpublished objects. Failed requests leave their job owed.
     obligation = session_audio_purge_jobs.owe(uid, cid, gap_path=path)
     try:
-        generation = _put(bucket, uid, path, raw, meta)
+        generation, _ = _put(bucket, uid, path, raw, meta)
         media = dict(bucket=bucket.name, path=path, generation=generation, sha256=digest)
         payload = json.dumps(
             dict(schema=SCHEMA, media=media, capture=meta, frames=frames, capture_end_checkpoint=frames[-1]),
@@ -446,19 +530,22 @@ def accept(uid, body):
             allow_nan=False,
         ).encode()
         manifest_meta = dict(format='audio-custody-manifest-v1', custody_schema=SCHEMA, conversation_id=cid)
-        version = _put(bucket, uid, manifest_path, payload, manifest_meta)
+        version, stored = _put(bucket, uid, manifest_path, payload, manifest_meta)
+        if stored != payload:
+            frames = json.loads(stored)['frames']
+            start = frames[0]['start']
         receipt = AudioReceipt(
             **media,
             manifest_path=manifest_path,
             manifest_generation=version,
-            manifest_sha256=_digest(payload),
+            manifest_sha256=_digest(stored),
             pcm_sha256=None,
             conversation_id=cid,
             start=start,
             samples=len(frames) * 320,
             sample_rate=16000,
         ).to_dict()
-        _publish(client, uid, bucket, receipt, privacy, protection, body)
+        _publish(client, uid, bucket, receipt, privacy, protection, disjoint, body)
     except Exception as error:
         # A lost Commit response may already have transferred custody. An unavailable read leaves the job owed.
         prior = _published(client, uid, cid, bucket, path)

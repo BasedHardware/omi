@@ -5584,6 +5584,15 @@ for _entry in (
         },
     ),
     DriverEntry(
+        'database.raw_live_routes.pending_route_ids',
+        base={'uid': UID, 'cid': 'conv-1'},
+        domains={'transaction': [None, ref_transaction()]},
+        neutrals={
+            'limit': (2, 'one disjoint pack and one overflow sentinel'),
+            'firestore_client': (None, 'default client supplied by the driver harness'),
+        },
+    ),
+    DriverEntry(
         'database.raw_live_routes.committed_and_pending_routes',
         base={'uid': UID, 'cid': 'conv-1'},
         neutrals={
