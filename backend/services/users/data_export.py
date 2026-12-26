@@ -133,7 +133,9 @@ def _export_marker_ids(uid: str) -> Iterator[str]:
             return
 
 
-def _export_card(uid: str, conv: JsonRecord, audio: ExportAudio | None) -> tuple[Disclosure, str | None, bool]:
+def _export_card(
+    uid: str, conv: JsonRecord, audio: ExportAudio | None, affected_sources: set[str]
+) -> tuple[Disclosure, str | None, bool]:
     visible = disclose(uid, conv, strict=audio is None)
     restricted = visible.row is not conv
     reason = None
@@ -154,13 +156,16 @@ def _export_card(uid: str, conv: JsonRecord, audio: ExportAudio | None) -> tuple
         if view is conv:
             audio.resolve_merges(cid, redirects)
         return Disclosure(view, visible.incomplete or view is None), None, restricted
-    card = read_card(uid, cid, candidate, firestore_client=conversations_db.db)
+    verified_targets: set[str] = set()
+    card = read_card(uid, cid, candidate, firestore_client=conversations_db.db, verified_targets=verified_targets)
     if card.view is not None and card.omission is not None:
         reason = _OMISSION_REASONS[card.omission]
         restricted = True
     # A local gap still counts even if the source is intentionally withheld.
     if card.view is None and card.omission != 'withheld':
         reason = _OMISSION_REASONS.get(card.omission or 'invalid', _OMISSION_REASONS['invalid'])
+    if reason is not None:
+        affected_sources.update(verified_targets)
     return Disclosure(card.view, reason is not None), reason, restricted
 
 
@@ -290,7 +295,7 @@ def _export_photo_manifest(
     photo: Mapping[str, Any],
     *,
     require_bytes: bool = True,
-    issues: Counter[str] | None = None,
+    missing_images: set[str] | None = None,
 ) -> JsonRecord:
     """Return a portable photo manifest, including durable bytes when present.
 
@@ -332,12 +337,15 @@ def _export_photo_manifest(
         # Only the account API can describe a missing object in an explicitly incomplete file.
         # The private job must still stop before publishing an archive.
         check_portability_read()
+        if missing_images is not None and storage_id in missing_images:
+            result['bytes_unavailable_reason'] = 'missing_object'
+            return result
         try:
             payload = download_frame_request_pixels(uid, storage_id)
         except NotFound:
-            if issues is None:
+            if missing_images is None:
                 raise
-            issues['An image file could not be found.'] += 1
+            missing_images.add(storage_id)
             result['bytes_unavailable_reason'] = 'missing_object'
             return result
         if not payload:
@@ -447,9 +455,12 @@ def _iter_user_data_export_from_spool(
     omitted: set[str] = set()
     uncertain_recordings: set[str] = set()
     affected_sources: set[str] = set()
+    missing_images: set[str] | None = set() if audio is None else None
 
     def explanations() -> str:
         counts = issues.copy()
+        if missing_images:
+            counts['An image file could not be found.'] = len(missing_images)
         if unmatched := len(uncertain_recordings - affected_sources):
             counts['Some recording intervals could not be verified.'] += unmatched
         fields = []
@@ -588,7 +599,7 @@ def _iter_user_data_export_from_spool(
                 continue
             elif isinstance(conv_id, str) and conv_id:
                 claim_status_cache[conv_id] = 'active'
-            visible, reason, reduced = read(lambda: _export_card(uid, conv, audio))
+            visible, reason, reduced = read(lambda: _export_card(uid, conv, audio, affected_sources))
             incomplete |= visible.incomplete
             restricted |= reduced
             if audio is None and reason is not None:
@@ -754,9 +765,7 @@ def _iter_user_data_export_from_spool(
     if memories_spool is None:
         photo_source = iter_portability_guarded(conversations_db.iter_all_conversation_photos(uid))
         photo_rows = (
-            _export_photo_manifest(
-                uid, str(conversation_id), photo, require_bytes=False, issues=issues if audio is None else None
-            )
+            _export_photo_manifest(uid, str(conversation_id), photo, require_bytes=False, missing_images=missing_images)
             for conversation_id, photo in photo_source
             if isinstance(photo, Mapping)
             and str(conversation_id) not in quarantined_conv_ids
@@ -788,7 +797,7 @@ def _iter_user_data_export_from_spool(
                 photo_spool.write("    ")
                 _dump(
                     _export_photo_manifest(
-                        uid, str(conversation_id), photo, require_bytes=False, issues=issues if audio is None else None
+                        uid, str(conversation_id), photo, require_bytes=False, missing_images=missing_images
                     ),
                     photo_spool,
                     indent=4,
@@ -846,7 +855,7 @@ def _iter_user_data_export_from_spool(
                             "content_type": request.get("content_type"),
                             "created_at": request.get("created_at"),
                         },
-                        issues=issues if audio is None else None,
+                        missing_images=missing_images,
                     )
                 yield request
         finally:
@@ -872,7 +881,7 @@ def _iter_user_data_export_from_spool(
         yield ',\n  "recording_redactions": {"applied": true}'
     if fields := explanations():
         yield ',\n' + fields
-    if incomplete or issues:
+    if incomplete or issues or missing_images:
         if audio is not None:
             audio.complete = False
         yield ',\n  "export_complete": false\n}\n'

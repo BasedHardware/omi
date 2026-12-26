@@ -627,6 +627,29 @@ def test_missing_stored_image_is_a_permanent_gap_without_a_retry(fake_db, monkey
     assert 'export_manifest' in payload
 
 
+@pytest.mark.parametrize('streaming', [True, False])
+@pytest.mark.parametrize('same_file', [True, False])
+def test_missing_image_is_counted_once_per_object_across_sections(fake_db, monkeypatch, streaming, same_file):
+    photo = {'id': 'photo', 'storage_id': 'first'}
+    fake_db.photos = [_photo_doc(UID, 'parent', 'photo', photo)]
+    fake_db.collections['frame_requests'] = [
+        {
+            'id': 'frame',
+            'conversation_id': 'parent',
+            'state': 'attached',
+            'storage_id': 'first' if same_file else 'second',
+        }
+    ]
+    fetch = MagicMock(side_effect=data_export.NotFound('unavailable'))
+    monkeypatch.setattr(data_export, 'download_frame_request_pixels', fetch)
+    result = json.loads(_export_body(streaming))
+    assert result['export_complete'] is False
+    assert result['export_issues'] == {'An image file could not be found.': 1 if same_file else 2}
+    assert fetch.call_count == (1 if same_file else 2)
+    assert result['conversation_photo_manifest'][0]['bytes_unavailable_reason'] == 'missing_object'
+    assert result['frame_requests'][0]['image_manifest']['bytes_unavailable_reason'] == 'missing_object'
+
+
 def test_slow_marker_scan_retries_only_the_unfinished_page(fake_db, monkeypatch):
     page_size = data_export._export_iterators.MARKER_PAGE_SIZE
     now = [0.0]

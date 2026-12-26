@@ -493,6 +493,31 @@ def test_pending_recording_is_not_counted_twice_with_its_card(export_env, order)
     assert ('Some recording intervals could not be verified.' in result['export_issues']) == (order == 'source-only')
 
 
+@pytest.mark.parametrize('streaming', [True, False])
+@pytest.mark.parametrize('source_first', [True, False])
+@pytest.mark.parametrize('reciprocal', [True, False])
+def test_pending_merge_target_counts_with_card_only_for_verified_lineage(
+    export_env, streaming, source_first, reciprocal
+):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    card = dict(_doc('card', started_at=start, quarantined=False), v3_recording_ids=['donor'])
+    target = dict(
+        _doc('target', started_at=start, recording=True, quarantined=False),
+        sync_merged_from=['donor' if reciprocal else 'unrelated'],
+        v3_audio_purge_pending=True,
+        capture_time_trust='trusted',
+    )
+    donor = dict(card, id='donor', recording=True, deleted=True, sync_merged_into='target')
+    rows = [target, card] if source_first else [card, target]
+    export_env(start, {'donor': donor, 'target': target}, rows)
+    read = data_export.iter_user_data_export_streaming if streaming else data_export.iter_user_data_export
+    result = json.loads(''.join(read('owner-synth')))
+    assert result['conversations'] == []
+    assert result['export_complete'] is False
+    assert sum(result['export_issues'].values()) == (1 if reciprocal else 2)
+    assert 'export_omissions' not in result
+
+
 @pytest.mark.parametrize('fields', [dict(v3_audio_purge_pending=True), dict(owner_uid='other', deleted=True)])
 def test_unconfirmed_exclusion_still_marks_the_file_incomplete(export_env, fields):
     start = datetime(2026, 12, 18, tzinfo=timezone.utc)

@@ -2589,7 +2589,8 @@ def export_all_user_data(
 
     A complete stream ends with export_complete=true. A successful non-streaming file may omit that
     field. export_omissions counts deliberate exclusions. With export_complete=false, export_issues
-    counts unverified conversations by reason. Never silently treat this as a complete download.
+    counts affected conversations and missing image files by reason. Each missing file counts
+    once even if several sections reference it. Never treat an incomplete file as a full download.
     If export_error is present, discard the file and retry after retry_after_seconds.
     """
     headers = {

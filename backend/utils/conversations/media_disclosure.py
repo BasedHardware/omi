@@ -478,7 +478,7 @@ class _WithheldMerge(ValueError):
 
 
 def _resolve_source(
-    uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]
+    uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source], *, verified_targets: set[str] | None = None
 ) -> tuple[dict[str, Any] | None, bool, bool]:
     """Follow only same-owner merge donors with reciprocal live lineage.
 
@@ -515,6 +515,9 @@ def _resolve_source(
             lineage = source.get('sync_merged_from')
             if not isinstance(lineage, list) or not all(_valid_id(x) for x in lineage) or not seen.issubset(lineage):
                 raise ValueError
+            # Deduplicate export issues even for a withheld target. This never authorizes audio redirects.
+            if verified_targets is not None and source.get('recording') is True:
+                verified_targets.add(rid)
             if blocked or source.get('deleted'):
                 if _confirmed_exclusion(uid, rid, sources[rid]):
                     raise _WithheldMerge
@@ -585,6 +588,7 @@ def read_card(
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
     page: _Page | None = None,
+    verified_targets: set[str] | None = None,
 ) -> CardRead:
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
@@ -616,7 +620,9 @@ def read_card(
         unconfirmed_removal = False
         for rid in dict.fromkeys(ids):
             try:
-                source, blocked, gone = _resolve_source(uid, rid, client, user, sources)
+                source, blocked, gone = _resolve_source(
+                    uid, rid, client, user, sources, verified_targets=verified_targets
+                )
             except _WithheldMerge:
                 all_excluded = all(other == rid or _confirmed_exclusion(uid, other, sources[other]) for other in ids)
                 raise
