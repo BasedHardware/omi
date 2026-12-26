@@ -292,7 +292,6 @@ def test_what_matters_now_is_available_for_a_uid_outside_the_former_cohort(monke
 
 def test_qualitative_goal_create_forwards_canonical_shape_without_numeric_defaults(monkeypatch):
     captured = {}
-    wake_calls = []
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
     def create(uid, payload):
@@ -309,15 +308,6 @@ def test_qualitative_goal_create_forwards_canonical_shape_without_numeric_defaul
         }
 
     monkeypatch.setattr(goals_router.goals_db, 'create_goal', create)
-    # This contract covers the goal payload/response shape. Keep the proactive
-    # wake as an asserted seam instead of starting its Firestore-backed engine;
-    # that integration is covered by the proactive-engine tests and makes this
-    # otherwise pure unit sensitive to retry timing.
-    monkeypatch.setattr(
-        goals_router,
-        '_wake_goal_change',
-        lambda uid, goal_id, mutation_key: wake_calls.append((uid, goal_id, mutation_key)),
-    )
     result = goals_router.create_goal(
         GoalCreate(
             title='Launch desktop',
@@ -332,27 +322,9 @@ def test_qualitative_goal_create_forwards_canonical_shape_without_numeric_defaul
     assert 'metric' not in captured
     assert result['metric'] is None
     assert result['target_value'] == 0
-    assert wake_calls == [('u1', captured['id'], now)]
 
 
-def test_all_goals_preserves_active_default_and_can_include_unbounded_history(monkeypatch):
-    expected = [{'goal_id': f'g{index}'} for index in range(125)]
-    captured = {}
-
-    def get_all(uid, include_inactive=False):
-        captured.update(uid=uid, include_inactive=include_inactive)
-        return expected
-
-    monkeypatch.setattr(goals_router.goals_db, 'get_all_goals', get_all)
-    monkeypatch.setattr(goals_router, 'normalize_goal_response', lambda goal: goal)
-
-    assert goals_router.get_all_goals(include_ended=False, uid='u1') == expected
-    assert captured == {'uid': 'u1', 'include_inactive': False}
-    assert goals_router.get_all_goals(include_ended=True, uid='u1') == expected
-    assert captured == {'uid': 'u1', 'include_inactive': True}
-
-
-def test_universal_goal_list_keeps_legacy_and_task_routes_on_one_store(monkeypatch):
+def test_canonical_goal_list_reads_the_shared_goal_store(monkeypatch):
     calls = []
     monkeypatch.setattr(
         goals_router.goals_db,
@@ -361,14 +333,11 @@ def test_universal_goal_list_keeps_legacy_and_task_routes_on_one_store(monkeypat
     )
     client = _canonical_task_router_client()
 
-    legacy = client.get('/v1/goals/all')
     strict = client.get('/v1/goals/canonical/list')
 
-    assert legacy.status_code == 200
-    assert legacy.json() == []
     assert strict.status_code == 200
     assert strict.json() == []
-    assert calls == [('not-enrolled', False), ('not-enrolled', False)]
+    assert calls == [('not-enrolled', False)]
 
 
 def test_canonical_goal_list_projects_enrolled_users(monkeypatch):

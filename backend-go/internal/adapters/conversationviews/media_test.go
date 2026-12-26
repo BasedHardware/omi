@@ -1,0 +1,76 @@
+package conversationviews
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"google.golang.org/api/option"
+	"google.golang.org/api/storage/v1"
+
+	"github.com/BasedHardware/omi/backend-go/internal/api/conversations"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
+)
+
+type shareIndexStub string
+
+func (s shareIndexStub) Get(_ context.Context, key string) (string, bool, error) {
+	return string(s), key == "memories-visibility:note", nil
+}
+
+func TestSharedIndexCannotKeepARevokedShareVisible(t *testing.T) {
+	t.Parallel()
+	b := docstoretest.Open(t)
+	store := New(b.Store, crypt.New("")).WithMedia(shareIndexStub(ownerID), nil)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthNone}})
+	seedDetail(t, b, "note", map[string]any{"visibility": "public"})
+	if _, err := store.Shared(t.Context(), call, "note"); err != nil {
+		t.Fatal(err)
+	}
+	seedDetail(t, b, "note", map[string]any{"visibility": "private"})
+	if row, err := store.Shared(t.Context(), call, "note"); row.ID != "" || !errors.Is(err, conversations.ErrPrivate) {
+		t.Fatalf("revoked share returned an unexpected result: %+v, %v", row, err)
+	}
+}
+
+func TestRecordingMetadataPath(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/b/fixture/o/owner/note.wav" || r.URL.Query().Get("fields") != "name" {
+			t.Errorf("unexpected metadata request %s %s", r.Method, r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, err := w.Write([]byte(`{"name":"owner/note.wav"}`))
+		if err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	service, err := storage.NewService(t.Context(), option.WithEndpoint(server.URL+"/"), option.WithoutAuthentication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket := RecordingBucket{Storage: service, Bucket: "fixture"}
+	if ok, err := bucket.Exists(t.Context(), "owner", "note"); err != nil || !ok {
+		t.Errorf("exists %t %v", ok, err)
+	}
+}
+
+func TestPhotoProtection(t *testing.T) {
+	t.Parallel()
+	fields := map[string]any{"created_at": "2026-01-01T00:00:00Z", "data_protection_level": "standard"}
+	if _, err := decodePhoto(fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["data_protection_level"] = "enhanced"
+	if _, err := decodePhoto(fields); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("protected photo: %v", err)
+	}
+}

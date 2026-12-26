@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Only the generated API client changes here. The screens that use it ship in a separate change with their own changelog entry."
+}

@@ -59,7 +59,6 @@ def _make_client():
     chat_db.update_chat_session = MagicMock()
     chat_db.delete_chat_session = MagicMock()
     chat_db.update_message_rating = MagicMock()
-    chat_db.get_message_count = MagicMock(return_value=0)
 
     llm_usage_db = _install_module('database.llm_usage')
     llm_usage_db.record_chat_quota_question = MagicMock(return_value=True)
@@ -74,8 +73,11 @@ def _make_client():
     # account_cutover import chain, so stub it before the router import.
     product_metrics = _install_module('utils.product_metrics', ModuleType('utils.product_metrics'))
     product_metrics.extract_app_build = MagicMock(return_value='unknown')
+    product_metrics.release_build_band = MagicMock(return_value='unknown')
     product_metrics.record_product_event = MagicMock()
+    product_metrics.sanitize_app_build = MagicMock(return_value='unknown')
 
+    _install_module('utils.other.chat_file')
     chat_utils = _install_module('utils.chat', ModuleType('utils.chat'))
     chat_utils.initial_message_util = MagicMock()
     llm_clients = _install_module('utils.llm.clients', ModuleType('utils.llm.clients'))
@@ -84,6 +86,9 @@ def _make_client():
     auth = _install_module('utils.other.endpoints', ModuleType('utils.other.endpoints'))
     auth.get_current_user_uid = lambda: 'test-uid'
     auth.with_rate_limit = lambda func, _policy: func
+
+    chat_file = _install_module('utils.other.chat_file', ModuleType('utils.other.chat_file'))
+    chat_file.delete_session_files = MagicMock()
 
     sys.modules.pop('routers.chat_sessions', None)
     spec = importlib.util.spec_from_file_location('routers.chat_sessions', BACKEND_DIR / 'routers' / 'chat_sessions.py')
@@ -103,7 +108,7 @@ def _cleanup(saved):
         sys.modules[name] = module
 
 
-def test_desktop_human_message_records_quota_once_after_persistence_acceptance():
+def test_desktop_human_message_persistence_does_not_record_quota():
     client, module, saved = _make_client()
     try:
         response = client.post(
@@ -125,14 +130,7 @@ def test_desktop_human_message_records_quota_once_after_persistence_acceptance()
             message_source='desktop_chat',
             journal_revision=None,
         )
-        module.llm_usage_db.record_chat_quota_question.assert_called_once_with(
-            'test-uid',
-            idempotency_key='desktop_messages:client-msg-1',
-            source='desktop_messages',
-            message_id='client-msg-1',
-            chat_session_id=None,
-            platform='macos',
-        )
+        module.llm_usage_db.record_chat_quota_question.assert_not_called()
     finally:
         _cleanup(saved)
 
@@ -228,7 +226,7 @@ def test_desktop_reconcile_rejects_invalid_owner_scoped_cursor():
         _cleanup(saved)
 
 
-def test_desktop_duplicate_human_message_retries_idempotent_quota_record():
+def test_desktop_duplicate_human_message_does_not_record_quota():
     client, module, saved = _make_client()
     try:
         module.chat_db.save_message.return_value = {
@@ -253,14 +251,7 @@ def test_desktop_duplicate_human_message_retries_idempotent_quota_record():
             message_source='desktop_chat',
             journal_revision=None,
         )
-        module.llm_usage_db.record_chat_quota_question.assert_called_once_with(
-            'test-uid',
-            idempotency_key='desktop_messages:client-msg-1',
-            source='desktop_messages',
-            message_id='client-msg-1',
-            chat_session_id=None,
-            platform=None,
-        )
+        module.llm_usage_db.record_chat_quota_question.assert_not_called()
     finally:
         _cleanup(saved)
 

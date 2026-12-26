@@ -128,12 +128,17 @@ class TestDailySummaryGates:
         request = users_router.CreateDailySummaryRequest(date='2026-08-20')
         with patch.object(users_router, 'enforce_chat_quota', side_effect=_quota_402()) as gate, patch.object(
             users_router, 'notification_db'
-        ) as notif_db:
+        ) as notif_db, patch.object(users_router, 'daily_summaries_db') as summaries_db, patch.object(
+            users_router, 'generate_daily_summary_on_demand'
+        ) as generate:
+            notif_db.get_user_time_zone.return_value = 'UTC'
+            summaries_db.get_daily_summary_by_date.return_value = None
             with pytest.raises(HTTPException) as exc_info:
                 users_router.create_user_daily_summary(request, uid='u1', x_app_platform='macos')
             assert exc_info.value.status_code == 402
             gate.assert_called_once_with('u1', platform='macos')
-            notif_db.get_user_time_zone.assert_not_called()
+            # A stored recap is looked up first (it costs nothing), but nothing is generated.
+            generate.assert_not_called()
 
     def test_regenerate_daily_summary_allowed_proceeds(self):
         import routers.users as users_router
@@ -282,6 +287,45 @@ async def _passthrough_run_blocking(_executor, fn, *args, **kwargs):
 
 
 class TestOmniRelayGate:
+    @pytest.mark.parametrize('fence, code', [('deletion', 4005), ('cutover', 4006), ('plane', 1013)])
+    def test_account_admission_precedes_byok_quota_and_provider(self, monkeypatch, fence, code):
+        from fastapi import WebSocketException
+        import routers.omni_relay as relay
+        from utils.other import endpoints
+
+        ws = _fake_websocket()
+        ws.url.path = '/v1/omni/relay'
+        monkeypatch.setattr(relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface', lambda _: None)
+        monkeypatch.setattr(endpoints, 'run_blocking', _passthrough_run_blocking)
+        monkeypatch.setattr(endpoints, '_verify_ws_auth', lambda authz, *_: 'u1')
+        monkeypatch.setattr(
+            endpoints, 'get_user_deletion_wipe_status', lambda uid: 'pending_deletion' if fence == 'deletion' else None
+        )
+        monkeypatch.setattr(endpoints, 'cutover_enforcement_enabled', lambda: True)
+        cutover = MagicMock(side_effect=WebSocketException(code=4006, reason='cutover') if fence == 'cutover' else None)
+        monkeypatch.setattr(endpoints, 'enforce_account_cutover_ws_access', cutover)
+        monkeypatch.setattr(endpoints.directory_routing, 'routing_off', lambda: False)
+        plane = MagicMock(side_effect=WebSocketException(code=1013, reason='directory_routing_unavailable'))
+        monkeypatch.setattr(endpoints, '_resolve_request_plane_ws', plane)
+        with patch.object(endpoints, 'validate_byok_websocket_keys') as validate, patch.object(
+            relay, 'get_chat_quota_snapshot'
+        ) as quota, patch.object(relay.websockets, 'connect') as connect:
+            asyncio.run(relay.omni_relay(ws))
+        ws.close.assert_awaited_once()
+        assert ws.close.await_args.kwargs['code'] == code
+        ws.accept.assert_not_awaited()
+        validate.assert_not_called()
+        quota.assert_not_called()
+        connect.assert_not_called()
+        if fence == 'deletion':
+            cutover.assert_not_called()
+        else:
+            cutover.assert_called_once_with('u1', path=ws.url.path, headers=ws.headers)
+        if fence == 'plane':
+            plane.assert_called_once_with('u1')
+        else:
+            plane.assert_not_called()
+
     def test_relay_closes_for_free_user_past_cap(self):
         import routers.omni_relay as relay
         from models.users import PlanType
@@ -289,22 +333,14 @@ class TestOmniRelayGate:
         ws = _fake_websocket()
         with patch.object(relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface'), patch.object(
             relay, 'run_blocking', _passthrough_run_blocking
-        ), patch.object(relay, '_verify_ws_auth', return_value='u1'), patch.object(
-            relay, 'extract_byok_from_websocket', return_value={}
+        ), patch.object(relay, 'get_current_user_uid_ws_listen', return_value='u1'), patch.object(
+            relay, 'get_byok_keys', return_value={}
         ), patch.object(
-            relay, 'is_trial_paywalled', return_value=False
-        ), patch.object(
-            # Explicit: the module-level AutoMock of database.users does not reach
-            # `relay.users_db` when routers.omni_relay was already imported by
-            # another test file in this process, and the real one reads Firestore.
-            relay.users_db,
-            'is_byok_active',
-            return_value=False,
+            relay.users_db, 'is_byok_active', return_value=False
         ), patch.object(
             relay, 'get_chat_quota_snapshot', return_value={'plan': PlanType.basic, 'allowed': False}
         ) as snapshot:
             asyncio.run(relay.omni_relay(ws))
-            relay.is_trial_paywalled.assert_called_once_with('u1', 'desktop', required_byok_provider='gemini')
             snapshot.assert_called_once_with('u1', 'desktop')
             ws.close.assert_awaited_once_with(code=1008, reason='quota_exceeded')
             ws.accept.assert_not_awaited()
@@ -317,12 +353,8 @@ class TestOmniRelayGate:
         ws = _fake_websocket(provider='gemini')
         with patch.object(relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface'), patch.object(
             relay, 'run_blocking', _passthrough_run_blocking
-        ), patch.object(relay, '_verify_ws_auth', return_value='u1'), patch.object(
-            relay, 'extract_byok_from_websocket', return_value={'gemini': 'sk-user'}
-        ), patch.object(
-            relay, 'validate_byok_websocket_keys', return_value=({'gemini': 'sk-user'}, None)
-        ), patch.object(
-            relay, 'is_trial_paywalled', return_value=False
+        ), patch.object(relay, 'get_current_user_uid_ws_listen', return_value='u1'), patch.object(
+            relay, 'get_byok_keys', return_value={'gemini': 'sk-user'}
         ), patch.object(
             relay.users_db, 'is_byok_active', return_value=True
         ), patch.object(
@@ -331,7 +363,6 @@ class TestOmniRelayGate:
             relay, 'get_chat_quota_snapshot'
         ) as snapshot:
             asyncio.run(relay.omni_relay(ws))
-            relay.is_trial_paywalled.assert_called_once_with('u1', 'desktop', required_byok_provider='gemini')
             snapshot.assert_not_called()
             ws.close.assert_awaited_once()
             assert ws.close.await_args.kwargs.get('code') == 1011
@@ -346,19 +377,14 @@ class TestOmniRelayGate:
         ws = _fake_websocket(provider='gemini')
         with patch.object(relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface'), patch.object(
             relay, 'run_blocking', _passthrough_run_blocking
-        ), patch.object(relay, '_verify_ws_auth', return_value='u1'), patch.object(
-            relay, 'extract_byok_from_websocket', return_value={'deepgram': 'dg-user'}
-        ), patch.object(
-            relay, 'validate_byok_websocket_keys', return_value=({'deepgram': 'dg-user'}, None)
-        ), patch.object(
-            relay, 'is_trial_paywalled', return_value=False
+        ), patch.object(relay, 'get_current_user_uid_ws_listen', return_value='u1'), patch.object(
+            relay, 'get_byok_keys', return_value={'deepgram': 'dg-user'}
         ), patch.object(
             relay.users_db, 'is_byok_active', return_value=True
         ), patch.object(
             relay, 'get_chat_quota_snapshot', return_value={'plan': PlanType.basic, 'allowed': False}
         ) as snapshot:
             asyncio.run(relay.omni_relay(ws))
-            relay.is_trial_paywalled.assert_called_once_with('u1', 'desktop', required_byok_provider='gemini')
             snapshot.assert_called_once_with('u1', 'desktop')
             ws.close.assert_awaited_once_with(code=1008, reason='quota_exceeded')
 
@@ -369,10 +395,8 @@ class TestOmniRelayGate:
         ws = _fake_websocket(provider='unsupported-provider')
         with patch.object(relay, 'raise_if_gateway_feature_mode_blocks_direct_model_surface'), patch.object(
             relay, 'run_blocking', _passthrough_run_blocking
-        ), patch.object(relay, '_verify_ws_auth', return_value='u1'), patch.object(
-            relay, 'extract_byok_from_websocket', return_value={}
-        ), patch.object(
-            relay, 'is_trial_paywalled', return_value=False
+        ), patch.object(relay, 'get_current_user_uid_ws_listen', return_value='u1'), patch.object(
+            relay, 'get_byok_keys', return_value={}
         ), patch.object(
             relay.users_db, 'is_byok_active', return_value=False
         ), patch.object(

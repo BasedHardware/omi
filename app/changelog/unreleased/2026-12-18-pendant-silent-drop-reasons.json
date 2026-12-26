@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Telemetry only: pendant taps that end without a voice request now report a drop reason. No user-visible change."
+}

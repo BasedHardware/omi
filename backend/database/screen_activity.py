@@ -3,7 +3,7 @@ from typing import List, Dict, Any, Optional, Tuple, Union, cast
 
 from google.cloud import firestore
 
-from models.screen_activity import ScreenActivityCoverage
+from models.screen_activity import ScreenActivityCoverage, ScreenDeviceCoverage
 
 from ._client import data_plane_db as db
 import logging
@@ -79,7 +79,9 @@ def upsert_screen_activity(uid: str, rows: List[Dict[str, Any]]) -> int:
     # Firestore batch limit is 500; cap chunks at 499 operations to avoid boundary overflow
     for i in range(0, len(deduped_rows), 499):
         chunk = deduped_rows[i : i + 499]
+        stored = _stored_rows(collection_ref, [doc_id for doc_id, _ in chunk])
         batch = db.batch()
+        pending = 0
         for doc_id, row in chunk:
             doc_data: Dict[str, Any] = {
                 'timestamp': str(row.get('timestamp') or ''),
@@ -102,11 +104,40 @@ def upsert_screen_activity(uid: str, rows: List[Dict[str, Any]]) -> int:
             retention = row.get('deviceRetentionSeconds')
             if isinstance(retention, int) and retention > 0:
                 doc_data['deviceRetentionSeconds'] = retention
+            written += 1
+            if _same_row(stored.get(doc_id), doc_data):
+                continue  # A re-sent row: the replace would bill a write that changes nothing.
             batch.set(collection_ref.document(doc_id), doc_data)
-        batch.commit()
-        written += len(chunk)
+            pending += 1
+        if pending:
+            batch.commit()
 
     return written
+
+
+def _stored_rows(collection_ref: Any, doc_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Current documents for one chunk, in one batched read.
+
+    Desktop sync re-sends rows it already uploaded: about 89% of these replaces changed
+    nothing (``omi_firestore_noop_writes_by_caller_total``, 24 h to 2026-12-17T21:52Z).
+    One read costs a sixth of one write, so the read pays for itself above a 17% no-op rate.
+    """
+    refs = [collection_ref.document(doc_id) for doc_id in doc_ids]
+    stored: Dict[str, Dict[str, Any]] = {}
+    for snapshot in db.get_all(refs):
+        if getattr(snapshot, 'exists', False):
+            stored[str(snapshot.id)] = snapshot.to_dict() or {}
+    return stored
+
+
+def _same_row(stored: Optional[Dict[str, Any]], doc_data: Dict[str, Any]) -> bool:
+    """Whether replacing ``stored`` with ``doc_data`` changes nothing: same keys, same scalar values and types."""
+    if stored is None or stored.keys() != doc_data.keys():
+        return False
+    return all(
+        type(value) in (str, int, bool, float) and type(stored[key]) is type(value) and stored[key] == value
+        for key, value in doc_data.items()
+    )
 
 
 def get_screen_activity(
@@ -197,6 +228,37 @@ def get_screen_activity_page(
     return results[:limit], len(results) > limit
 
 
+def observed_device_coverage(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Observed bounds are not acknowledgements of complete capture or sync."""
+    devices: Dict[str, Dict[str, Any]] = {}
+    moments: Dict[str, Tuple[str, str]] = {}
+    for row in rows:
+        device = str(row.get('clientDeviceId') or row.get('deviceName') or 'unknown')
+        stamp = row.get('timestamp')
+        if not isinstance(stamp, str) or not stamp:
+            continue
+        try:
+            stamp_key = normalize_screen_activity_timestamp(stamp)
+        except ValueError:
+            continue
+        bounds = devices.setdefault(
+            device,
+            {
+                'device_id': device,
+                'first_observed_at': stamp,
+                'last_observed_at': stamp,
+                'synced_through': None,
+            },
+        )
+        first, last = moments.setdefault(device, (stamp_key, stamp_key))
+        if stamp_key < first:
+            bounds['first_observed_at'] = stamp
+        if stamp_key > last:
+            bounds['last_observed_at'] = stamp
+        moments[device] = (min(first, stamp_key), max(last, stamp_key))
+    return [devices[key] for key in sorted(devices)]
+
+
 def get_screen_activity_summary(
     uid: str,
     start_date: Optional[DateInput] = None,
@@ -230,6 +292,16 @@ def get_screen_activity_summary(
         first_observed_at=rows[0].get('timestamp') if rows else None,
         last_observed_at=rows[-1].get('timestamp') if rows else None,
     )
+
+    coverage.devices = [
+        ScreenDeviceCoverage(
+            device_id=device['device_id'],
+            first_observed_at=device['first_observed_at'],
+            last_observed_at=device['last_observed_at'],
+            synced_through=None,
+        )
+        for device in observed_device_coverage(rows)
+    ]
 
     apps: Dict[str, Dict[str, Any]] = {}
     for row in rows:

@@ -352,7 +352,7 @@ import XCTest
     XCTAssertTrue(voiceServiceSource.contains("cachedOrSynthesizedBackgroundAgentKickoffAudio"))
     XCTAssertTrue(voiceServiceSource.contains("DesktopLocalProfile.applicationSupportURL()"))
     XCTAssertFalse(voiceServiceSource.contains(".appendingPathComponent(\"Omi\", isDirectory: true)"))
-    XCTAssertTrue(voiceServiceSource.contains("CredentialHealthManager.shared.canUseBYOK"))
+    XCTAssertFalse(voiceServiceSource.contains("CredentialHealthManager.shared.canUseBYOK"))
     XCTAssertTrue(voiceServiceSource.contains("CredentialHealthManager.shared.recordProviderFailure"))
     XCTAssertTrue(voiceServiceSource.contains("context: \"openai_tts\""))
   }
@@ -1208,7 +1208,6 @@ import XCTest
     XCTAssertTrue(agentSource.contains("func markViewed(pillID: UUID)"))
     XCTAssertTrue(agentSource.contains("scheduleViewedExpiration(for: pill)"))
     XCTAssertTrue(agentSource.contains("private func trimForNewPillIfNeeded()"))
-    XCTAssertTrue(agentSource.contains(".filter({ $0.status == .done && $0.id != activeChatPillID })"))
     XCTAssertTrue(viewSource.contains("manager.markViewed(pillID: pill.id)"))
     XCTAssertTrue(viewSource.contains("if displayStatus.isFinished"))
     XCTAssertTrue(viewSource.contains("manager.dismiss(pillID: pill.id)"))
@@ -1251,15 +1250,26 @@ import XCTest
     )
   }
 
-  func testTrimForNewPillSkipsActiveChatPill() throws {
-    let source = try agentPillSource()
+  func testTrimForNewPillRemovesOnlyFinishedPillsThatAreNotOnScreen() {
+    func pill(_ status: AgentPill.Status, _ completedAt: TimeInterval) -> AgentPill {
+      let pill = AgentPill(query: "q", model: "m")
+      pill.status = status
+      pill.completedAt = Date(timeIntervalSince1970: completedAt)
+      return pill
+    }
+    let running = (0..<3).map { _ in pill(.running, 0) }
+    let failed = pill(.failed("x"), 1)
+    let newer = pill(.done, 3)
+    let older = pill(.done, 2)
+    let viewed = pill(.done, 1)
+    let pills = running + [failed, newer, older, viewed]
 
-    // Both the done/finished trim filters and the last-resort fallback must
-    // skip the pill the user is actively viewing, so the active chat doesn't
-    // disappear/revert to stale/blank content when a new pill is spawned.
-    XCTAssertTrue(source.contains("$0.status == .done && $0.id != activeChatPillID"))
-    XCTAssertTrue(source.contains("$0.status.isFinished && $0.id != activeChatPillID"))
-    XCTAssertTrue(source.contains("if let victimID = pills.first(where: { $0.id != activeChatPillID })?.id {"))
+    XCTAssertEqual(AgentPillsManager.pillsToTrim(pills, limit: 8, activeChatPillID: viewed.id), [])
+    XCTAssertEqual(AgentPillsManager.pillsToTrim(pills, limit: 7, activeChatPillID: viewed.id), [older.id])
+    XCTAssertEqual(
+      AgentPillsManager.pillsToTrim(pills, limit: 1, activeChatPillID: viewed.id),
+      [older.id, newer.id, failed.id])
+    XCTAssertEqual(AgentPillsManager.pillsToTrim(running, limit: 1, activeChatPillID: nil), [])
   }
 
   func testRealtimeHubGlowUsesSharedVoicePlaybackService() throws {
@@ -1464,8 +1474,10 @@ import XCTest
         && apiSource.contains("throw CredentialHealthError.requiresLogin"),
       "Definitive session 401 after retry must invalidate and require login")
     XCTAssertTrue(
-      apiSource.contains("} catch AuthError.notSignedIn {\n      await invalidateSessionAfterUnauthorized"),
-      "Only definitive not-signed-in refresh failures should invalidate and require login")
+      apiSource.contains(
+        "} catch AuthError.notSignedIn {\n      try validateExpectedOwner(authPolicy)\n"
+          + "      await invalidateSessionAfterUnauthorized"),
+      "Only definitive not-signed-in refresh failures of the current session should invalidate and require login")
     XCTAssertTrue(
       hubSource.contains("self.releaseMint(generation: mintGeneration, ownerScope: ownerScope)")
         && hubSource.contains(
@@ -1487,8 +1499,8 @@ import XCTest
           "DesktopDiagnosticsManager.shared.recordRealtimeProviderCloseResolution(\n        closeAttemptID: closeAttemptID,"
         )
         && hubSource.contains(
-          "if shouldCaptureProviderCloseToSentry {\n        logError(reportingPlan.sentryMessage)"),
-      "Credential close reporting must record the bounded recovery decision before Sentry captures its attachment")
+          "if isActionableProviderClose {\n        logError(reportingPlan.boundedErrorMessage)"),
+      "Credential close reporting must record the bounded recovery decision before the actionable-close error log")
     XCTAssertTrue(
       hubSource.contains("func shouldFailoverToAlternate(for failureClass: CredentialFailureClass?) -> Bool"),
       "Provider switching must be centralized and limited to stable credential/quota failures")
@@ -1977,26 +1989,12 @@ import XCTest
     XCTAssertFalse(source.contains("Copy table"))
   }
 
-  func testNonProductionBundlesDoNotInstallNativeSentryHandlers() throws {
+  func testOmiAppNoLongerInitializesSentry() throws {
     let source = try omiAppSource()
-    let loggerSource = try loggerSource()
 
-    XCTAssertTrue(source.contains("options.enableAutoSessionTracking = !isDev"))
-    XCTAssertTrue(source.contains("options.enableCrashHandler = !isDev"))
-    XCTAssertTrue(source.contains("options.enableAppHangTracking = !isDev"))
-    XCTAssertTrue(source.contains("options.enableWatchdogTerminationTracking = !isDev"))
-    XCTAssertTrue(source.contains("options.appHangTimeoutInterval = isDev ? 0 : 3.0"))
-    XCTAssertTrue(source.contains("guard !AnalyticsManager.isDevBuild else { return }"))
-    XCTAssertTrue(source.contains("let breadcrumb = Breadcrumb(level: .info, category: \"lifecycle\")"))
-    XCTAssertTrue(source.contains("breadcrumb.message = \"App Terminating\""))
-    XCTAssertFalse(source.contains("SentrySDK.capture(message: \"App Terminating\")"))
     XCTAssertFalse(
-      loggerSource.contains("breadcrumb.message = message"),
-      "free-form local log messages must not be sent as Sentry breadcrumbs")
-    XCTAssertTrue(
-      loggerSource.contains("writeIncidentDiagnosticsAttachment("),
-      "actionable errors must send bounded redacted diagnostics instead")
-    XCTAssertTrue(loggerSource.contains("guard !isDevBuild else { return }"))
+      source.contains("SentrySDK"),
+      "Sentry has been removed; OmiApp must not initialize or touch it")
   }
 
   func testFloatingVoicePlaybackIgnoresStaleBargeInCallbacks() throws {
@@ -2027,6 +2025,57 @@ import XCTest
     XCTAssertTrue(source.contains("frameAnimationToken += 1"))
     XCTAssertTrue(source.contains("pendingFrameAnimationTarget = frame"))
     XCTAssertTrue(source.contains("private static func framesEquivalent(_ lhs: NSRect, _ rhs: NSRect) -> Bool"))
+  }
+
+  /// Replaces `testTypedSendDelegatesResponseSizingToWindow`, which was retired with
+  /// `AskAIInputView` when main's typed-send rewrite landed. That test was the only thing
+  /// pinning the quiet-answer latch, and the wake-word feature depends on it: a typed
+  /// question must present the response panel, while a wake-word answer stays in the notch.
+  ///
+  /// Everything pinned here lives in `FloatingControlBarWindow.swift` now, so this survives
+  /// the view-layer churn that killed the previous pin.
+  // omi-test-quality: source-inspection -- static contract: the one-shot quiet-answer latch
+  // is armed and consumed only at the shared typed/wake-word dispatch boundary.
+  func testQuietAnswerLatchContractSurvivesTheTypedSendRewrite() throws {
+    let windowSource = try floatingControlBarWindowSource()
+
+    // Defaulting to true is what keeps an ordinary typed send presenting the panel.
+    XCTAssertTrue(windowSource.contains("func beginVisibleMainQuery("))
+    XCTAssertTrue(
+      windowSource.contains(
+        "_ message: String, fromVoice: Bool, animated: Bool = true, presentsSurface: Bool = true"))
+
+    // beginVisibleMainQuery may only ever *set* quiet. It runs twice per query, so clearing
+    // here would let the second call undo the first and reopen the panel mid-answer.
+    XCTAssertTrue(windowSource.contains("if !presentsSurface { state.answersQuietly = true }"))
+
+    // The one-shot latch: armed by the wake word, consumed by the visible path.
+    // Request-scoped (`QuietSurfaceLatch`): a request rejected before presenting
+    // releases only its own arm, and an older request can never consume a newer one's.
+    XCTAssertTrue(windowSource.contains("private static var quietSurface = QuietSurfaceLatch()"))
+    XCTAssertTrue(windowSource.contains("Self.quietSurface.arm(request.id)"))
+    XCTAssertTrue(windowSource.contains("let presentsSurface = Self.quietSurface.presentsSurface(for: request?.id)"))
+
+    // Every exit that abandons the query has to release its own request's arm, or an
+    // abandoned wake-word command quiets the next typed question instead. This includes
+    // both submission APIs, their synchronous guard exits, the asynchronous owner
+    // recheck, and `.voiceOnly`.
+    XCTAssertEqual(windowSource.components(separatedBy: "Self.quietSurface.release(request?.id)").count - 1, 8)
+
+    // A typed question is never quiet, whatever a preceding wake-word answer left behind.
+    // Both onSendQuery wirings must reset it — the default one installed at setup and the
+    // one re-wired in openAIInputWithQuery.
+    XCTAssertTrue(windowSource.contains("barWindow.state.answersQuietly = false"))
+    XCTAssertTrue(windowSource.contains("window.state.answersQuietly = false"))
+
+    // The quiet answer's own presentation sites stay closed for the whole query. Both the
+    // streaming sink and the completion tail present `.mainResponse` on their own; presenting
+    // against a quiet-blocked resize left an open conversation flag on an island-sized
+    // window (notifications suppressed, hover menu dead, surface floor deferred) long after
+    // the answer settled. Exactly these two sites carry the guard.
+    XCTAssertEqual(
+      windowSource.components(separatedBy: "if !barWindow.state.showingAIResponse, !barWindow.state.answersQuietly {")
+        .count - 1, 2)
   }
 
   private func agentPillSource() throws -> String {

@@ -1,154 +1,44 @@
-import os
-import sys
+import logging
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import ANY, MagicMock
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import DeadlineExceeded
 import pytest
 
-os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
-os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
-
-BACKEND_DIR = Path(__file__).resolve().parents[2]
-
-
-class _AutoMockModule(ModuleType):
-    def __getattr__(self, name):
-        if name.startswith('__') and name.endswith('__'):
-            raise AttributeError(name)
-        mock = MagicMock()
-        setattr(self, name, mock)
-        return mock
-
-
-def _ensure_package_path(name, path):
-    module = sys.modules.get(name)
-    if module is None or not hasattr(module, '__path__'):
-        module = ModuleType(name)
-        sys.modules[name] = module
-    module.__path__ = [str(path)]
-    if '.' in name:
-        parent_name, attr_name = name.rsplit('.', 1)
-        parent = sys.modules.get(parent_name)
-        if parent is not None:
-            setattr(parent, attr_name, module)
-    return module
-
-
-def _drop_stale_module(name, expected_file):
-    module = sys.modules.get(name)
-    if module is None:
-        return
-    module_file = getattr(module, '__file__', None)
-    try:
-        module_path = Path(module_file).resolve() if module_file else None
-    except TypeError:
-        module_path = None
-    if module_path == expected_file.resolve():
-        return
-    sys.modules.pop(name, None)
-    if '.' in name:
-        parent_name, attr_name = name.rsplit('.', 1)
-        parent = sys.modules.get(parent_name)
-        if parent is not None and getattr(parent, attr_name, None) is module:
-            delattr(parent, attr_name)
-
-
-_stubs = [
-    'ulid',
-    'pinecone',
-    'typesense',
-    'opuslib',
-    'pydub',
-    'pusher',
-    'modal',
-    'database._client',
-    'database.redis_db',
-    'database.conversations',
-    'database.memories',
-    'database.action_items',
-    'database.folders',
-    'database.users',
-    'database.user_usage',
-    'database.vector_db',
-    'database.chat',
-    'database.apps',
-    'database.goals',
-    'database.notifications',
-    'database.mem_db',
-    'database.mcp_api_key',
-    'database.daily_summaries',
-    'database.fair_use',
-    'database.auth',
-    'database.knowledge_graph',
-    'database.dev_api_key',
-    'firebase_admin',
-    'firebase_admin.messaging',
-    'firebase_admin.auth',
-    'firebase_admin.credentials',
-    'firebase_admin.firestore',
-    'google.cloud.firestore',
-    'google.cloud.firestore_v1',
-    'utils.other.storage',
-    'utils.stt.pre_recorded',
-    'utils.stt.vad',
-    'utils.fair_use',
-    'utils.subscription',
-    'utils.conversations.process_conversation',
-    'utils.conversations.location',
-    'utils.notifications',
-    'utils.apps',
-    'utils.llm.memories',
-    'utils.llm.chat',
-    'utils.llm.knowledge_graph',
-]
-for _mod_name in _stubs:
-    if _mod_name not in sys.modules:
-        sys.modules[_mod_name] = _AutoMockModule(_mod_name)
-
-sys.modules['database._client'].document_id_from_seed = MagicMock(return_value='memory-id')
-sys.modules['database.vector_db'].upsert_memory_vectors_batch = MagicMock()
-sys.modules['firebase_admin.auth'].InvalidIdTokenError = type('InvalidIdTokenError', (Exception,), {})
-sys.modules['utils.apps'].update_personas_async = MagicMock()
-
-_endpoints = sys.modules.get('utils.other.endpoints')
-if _endpoints is None:
-    _endpoints = ModuleType('utils.other.endpoints')
-    sys.modules['utils.other.endpoints'] = _endpoints
-_endpoints.get_current_user_uid = lambda: 'uid1'
-_endpoints.with_rate_limit = lambda dependency, _policy: dependency
-_endpoints.with_rate_limit_context = lambda dependency, _policy: dependency
-_endpoints.check_api_key_rate_limit = MagicMock()
-_endpoints.get_user = MagicMock()
-
-_ensure_package_path('models', BACKEND_DIR / 'models')
-_ensure_package_path('routers', BACKEND_DIR / 'routers')
-_ensure_package_path('utils', BACKEND_DIR / 'utils')
-_ensure_package_path('utils.conversations', BACKEND_DIR / 'utils' / 'conversations')
-_drop_stale_module('models.conversation', BACKEND_DIR / 'models' / 'conversation.py')
-_drop_stale_module('models.conversation_enums', BACKEND_DIR / 'models' / 'conversation_enums.py')
-_drop_stale_module('models.dev_api_key', BACKEND_DIR / 'models' / 'dev_api_key.py')
-_drop_stale_module('models.folder', BACKEND_DIR / 'models' / 'folder.py')
-_drop_stale_module('models.geolocation', BACKEND_DIR / 'models' / 'geolocation.py')
-_drop_stale_module('models.memories', BACKEND_DIR / 'models' / 'memories.py')
-_drop_stale_module('models.structured', BACKEND_DIR / 'models' / 'structured.py')
-_drop_stale_module('models.transcript_segment', BACKEND_DIR / 'models' / 'transcript_segment.py')
-_drop_stale_module('routers.developer', BACKEND_DIR / 'routers' / 'developer.py')
-_drop_stale_module('utils.conversations.render', BACKEND_DIR / 'utils' / 'conversations' / 'render.py')
-
-import database.conversations as conversations_db  # noqa: E402
-from database.firestore_read_metrics import FirestoreReadSite  # noqa: E402
-import routers.developer as developer  # noqa: E402
-import utils.task_intelligence.proactive_engine as proactive_engine  # noqa: E402
-import utils.conversations.meeting_receipt as meeting_receipt  # noqa: E402
-from models.conversation import Conversation, CreateConversation  # noqa: E402
-from models.conversation_enums import ConversationStatus  # noqa: E402
-from utils.conversations.meeting_treatment import meeting_treatment_verdict  # noqa: E402
+import database.conversations as conversations_db
+from database.conversation_markers import ConversationMarkersUnavailable
+from database.firestore_read_metrics import FirestoreReadSite
+import routers.developer as developer
+import utils.conversations.meeting_receipt as meeting_receipt
+from models.conversation import Conversation, CreateConversation
+from models.structured import Structured
+from models.conversation_enums import ConversationStatus
+from utils.conversations.meeting_treatment import meeting_treatment_verdict
+from utils.llm.gateway_error_contract import conversation_processing_http_exception
+from utils.other.raise_site import raise_site_of
+from utils.conversations.transcript_hash import transcript_sha256_for_binding
+from utils.llm import conversation_processing as notes
 
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def segment_api_app():
+    app = FastAPI()
+    app.include_router(developer.router)
+    app.dependency_overrides[developer.get_current_user_uid] = lambda: 'uid1'
+    app.dependency_overrides[developer.get_uid_with_conversations_from_segments_write] = lambda: 'uid1'
+    return app
+
+
+@pytest.fixture
+def segment_api_client(segment_api_app):
+    """Keep fresh router/auth setup outside the request's fast-unit CPU budget."""
+    with TestClient(segment_api_app) as client:
+        yield client
 
 
 @pytest.fixture(autouse=True)
@@ -158,6 +48,7 @@ def _passthrough_resolve_geolocation(monkeypatch):
     # which would fail CreateConversation validation. Patch it to a passthrough so the geolocation flows
     # through unchanged, matching production for the None / already-resolved cases these tests exercise.
     monkeypatch.setattr(developer, 'resolve_geolocation', lambda g: g)
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
 
     def record_receipt(uid, conversation, **_kwargs):
         external_data = (
@@ -168,26 +59,13 @@ def _passthrough_resolve_geolocation(monkeypatch):
         if source != 'desktop' or external_data.get('conversation_role') != 'meeting':
             return None
         verdict = meeting_treatment_verdict(conversation)
-        if verdict.eligible:
-            conversation_id = conversation['id'] if isinstance(conversation, dict) else conversation.id
-            structured = (
-                conversation.get('structured') if isinstance(conversation, dict) else conversation.structured
-            ) or {}
-            title = structured.get('title') if isinstance(structured, dict) else structured.title
-            proactive_engine.persist_capture_arrival_intent(
-                uid,
-                conversation_id=conversation_id,
-                summary=title or '',
-                is_desktop_meeting=True,
-                recommended_action_items=[],
-            )
         return {
             'status': 'recorded',
             'meeting_treatment_eligible': verdict.eligible,
             'meeting_treatment_reason': verdict.reason,
         }
 
-    monkeypatch.setattr(developer, 'record_and_persist_finalized_meeting_receipt', record_receipt)
+    monkeypatch.setattr(developer, 'record_finalized_meeting_receipt', record_receipt)
 
 
 def _segment():
@@ -228,7 +106,7 @@ def _eligible_meeting_request(**overrides):
 def test_no_client_session_id_preserves_create_conversation_path(monkeypatch):
     captured = {}
 
-    def _process(uid, language, conversation):
+    def _process(uid, language, conversation, **kwargs):
         captured['uid'] = uid
         captured['language'] = language
         captured['conversation'] = conversation
@@ -250,22 +128,52 @@ def test_no_client_session_id_preserves_create_conversation_path(monkeypatch):
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', claim)
     monkeypatch.setattr(developer, 'process_conversation', _process)
 
-    arrival = MagicMock()
-    monkeypatch.setattr(proactive_engine, 'persist_capture_arrival_intent', arrival)
     response = developer._create_conversation_from_segments('uid1', _eligible_meeting_request())
 
     assert response.id == 'random-process-id'
     assert isinstance(captured['conversation'], CreateConversation)
-    assert captured['conversation'].external_data == {'conversation_role': 'meeting'}
+    assert captured['conversation'].external_data == {
+        'conversation_role': 'meeting',
+        'capture_evidence': {
+            'version': 1,
+            'capability': 'unknown',
+            'coverage': 'unknown',
+            'origin': 'from_segments',
+            'reason': 'missing',
+        },
+    }
     conversations_db.get_conversation.assert_not_called()
     claim.assert_not_called()
-    arrival.assert_called_once_with(
-        'uid1',
-        conversation_id='random-process-id',
-        summary='Design review',
-        is_desktop_meeting=True,
-        recommended_action_items=[],
-    )
+
+
+def test_from_segments_runs_as_client_finalize_not_capture_end(monkeypatch):
+    # A client-uploaded, already-final transcript must run now, not be swallowed by the
+    # freemium desktop capture-time deferral (which stores a title-only placeholder and
+    # skips enrichment entirely — BasedHardware/omi#19705).
+    captured = {}
+
+    def _process(_uid, _language, conversation, **kwargs):
+        captured.update(kwargs)
+        return Conversation(
+            id='processed',
+            created_at=NOW,
+            started_at=conversation.started_at,
+            finished_at=conversation.finished_at,
+            source=conversation.source,
+            language=conversation.language,
+            structured={'title': 'Real summary'},
+            transcript_segments=conversation.transcript_segments,
+            external_data=None,
+            status=ConversationStatus.completed,
+        )
+
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock())
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(developer, 'process_conversation', _process)
+
+    developer._create_conversation_from_segments('uid1', _request())
+
+    assert captured.get('trigger') is developer.ProcessingTrigger.CLIENT_FINALIZE
 
 
 def test_client_session_id_uses_stable_conversation_id(monkeypatch):
@@ -276,7 +184,7 @@ def test_client_session_id_uses_stable_conversation_id(monkeypatch):
     persisted = MagicMock()
     monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', persisted)
 
-    def _process(uid, language, conversation):
+    def _process(uid, language, conversation, **kwargs):
         captured['conversation'] = conversation
         conversation.status = ConversationStatus.completed
         return conversation
@@ -302,6 +210,183 @@ def test_client_session_id_uses_stable_conversation_id(monkeypatch):
     persisted.assert_called_once()
 
 
+@pytest.mark.parametrize('source', ['workflow', 'external_integration', None])
+@pytest.mark.parametrize('client_session_id', [None, 'integration-segments-session'])
+@pytest.mark.parametrize('path', ['/v1/conversations/from-segments', '/v1/dev/user/conversations/from-segments'])
+def test_from_segments_keeps_transcript_shape_for_integration_sources(
+    monkeypatch, source, client_session_id, path, segment_api_client
+):
+    captured = []
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
+    monkeypatch.setattr(
+        developer,
+        'resolve_client_device_from_request',
+        lambda _request: SimpleNamespace(client_device_id=None, platform=None),
+    )
+
+    def process(_uid, _language, conversation, *, trigger):
+        assert trigger is developer.ProcessingTrigger.CLIENT_FINALIZE
+        captured.append(conversation)
+        return Conversation(
+            **conversation.model_dump(exclude={'id', 'created_at', 'structured', 'status'}),
+            id='integration-segments-result',
+            created_at=NOW,
+            structured={'title': 'Synthetic summary'},
+            status=ConversationStatus.completed,
+        )
+
+    monkeypatch.setattr(developer, 'process_conversation', process)
+    response = segment_api_client.post(
+        path, json=_request(source=source, client_session_id=client_session_id).model_dump(mode='json')
+    )
+
+    assert response.status_code == 200
+    assert len(captured) == 1
+    conversation = captured[0]
+    # The user route gives every upload a retry identity; the developer API keeps its own.
+    keyed = client_session_id or path == '/v1/conversations/from-segments'
+    assert isinstance(conversation, Conversation if keyed else CreateConversation)
+    assert conversation.source.value == (source or 'phone')
+    assert conversation.transcript_segments[0].text == _segment()['text']
+    assert not hasattr(conversation, 'text_source')
+
+
+@pytest.mark.parametrize('alias', ['client_session_id', 'client_conversation_id', 'session_id', 'client_id'])
+@pytest.mark.parametrize('blank', ['', ' ', '   ', ' \t\n '])
+def test_blank_client_session_id_gets_server_derived_retry_identity(monkeypatch, alias, blank, segment_api_client):
+    # A blank id under any accepted alias must not 422 the upload. Clients that
+    # persisted a blank id resend identical bytes on every retry, so a 422 here
+    # strands the only copy of the transcript (BasedHardware/omi#15500;
+    # ~16k 422s/day against this validator measured 2026-10). And it must not
+    # take the unkeyed create path either: a lost 200 followed by the retry
+    # would fork a duplicate conversation (Luna review of #23886). The server
+    # derives a stable id from the recording's own facts, so retries dedupe
+    # like any keyed upload.
+    captured = []
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
+    monkeypatch.setattr(
+        developer,
+        'resolve_client_device_from_request',
+        lambda _request: SimpleNamespace(client_device_id=None, platform=None),
+    )
+
+    def process(_uid, _language, conversation, *, trigger):
+        captured.append(conversation)
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+    monkeypatch.setattr(developer, 'process_conversation', process)
+    body = _request().model_dump(mode='json')
+    body.pop('client_session_id', None)
+    body[alias] = blank
+    response = segment_api_client.post('/v1/conversations/from-segments', json=body)
+
+    assert response.status_code == 200, response.text
+    assert len(captured) == 1
+    # The derived id puts the upload on the keyed idempotency path.
+    assert isinstance(captured[0], Conversation)
+    derived = captured[0].external_data['from_segments_client_session_id']
+    assert derived.startswith('derived:')
+    assert response.json()['id'] == developer._from_segments_conversation_id('uid1', derived)
+
+
+def test_sent_blank_flag_distinguishes_sent_blank_from_absent():
+    # Only a blank string that was actually sent derives an identity; an omitted
+    # field (or an explicit null) keeps the public create path unchanged.
+    blank = developer.CreateConversationFromTranscriptRequest.model_validate(
+        {**_request_data(), 'client_session_id': ' '}
+    )
+    assert blank.client_session_id is None
+    assert blank.sent_blank_client_session_id is True
+
+    absent = developer.CreateConversationFromTranscriptRequest.model_validate(_request_data())
+    assert absent.client_session_id is None
+    assert absent.sent_blank_client_session_id is False
+
+    nulled = developer.CreateConversationFromTranscriptRequest.model_validate(
+        {**_request_data(), 'client_session_id': None}
+    )
+    assert nulled.client_session_id is None
+    assert nulled.sent_blank_client_session_id is False
+
+
+def test_byte_identical_blank_id_retry_returns_first_conversation(monkeypatch):
+    # The stuck cohort's retry shape: identical bytes, the first attempt's 200
+    # lost while its row landed. The derived id makes the retry an idempotency
+    # hit instead of a duplicate conversation.
+    rows = {}
+    processed = []
+
+    def get(_uid, conversation_id, **_kwargs):
+        return rows.get(conversation_id)
+
+    def process(_uid, _language, conversation, **kwargs):
+        processed.append(conversation)
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+    monkeypatch.setattr(conversations_db, 'get_conversation', get)
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
+    monkeypatch.setattr(developer, 'process_conversation', process)
+
+    first = developer._create_conversation_from_segments('uid1', _request(client_session_id=''))
+    rows[first.id] = {'id': first.id, 'status': 'completed', 'discarded': False}
+    second = developer._create_conversation_from_segments('uid1', _request(client_session_id=''))
+
+    assert second.id == first.id
+    assert second.status == 'completed'
+    assert len(processed) == 1
+
+
+def test_blank_id_different_recordings_stay_separate(monkeypatch):
+    # Different recording facts derive different ids, so two distinct blank-id
+    # uploads still create two conversations.
+    processed = []
+
+    def process(_uid, _language, conversation, **kwargs):
+        processed.append(conversation)
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
+    monkeypatch.setattr(developer, 'process_conversation', process)
+
+    first = developer._create_conversation_from_segments('uid1', _request(client_session_id=''))
+    second = developer._create_conversation_from_segments(
+        'uid1',
+        _request(
+            client_session_id=' ',
+            started_at=NOW + timedelta(hours=1),
+            finished_at=NOW + timedelta(hours=1, seconds=2),
+        ),
+    )
+
+    assert first.id != second.id
+    assert len(processed) == 2
+
+
+def test_client_session_id_with_content_still_strips_and_dedupes(monkeypatch):
+    # The blank-id leniency must not weaken the contract for real ids: a padded
+    # id still normalizes to its stripped value and keeps the idempotency path.
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock())
+    claim = MagicMock()
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', claim)
+    monkeypatch.setattr(developer, 'process_conversation', MagicMock())
+
+    body = _request().model_dump(mode='json')
+    body['client_session_id'] = '  local-session-1  '
+    request = developer.CreateConversationFromTranscriptRequest.model_validate(body)
+
+    assert request.client_session_id == 'local-session-1'
+
+
 def test_client_session_id_persists_when_processor_returns_without_saving(monkeypatch):
     expected_id = developer._from_segments_conversation_id('uid1', 'local-session-1')
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
@@ -309,7 +394,7 @@ def test_client_session_id_persists_when_processor_returns_without_saving(monkey
     persisted = MagicMock()
     monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', persisted)
 
-    def _process(_uid, _language, conversation):
+    def _process(_uid, _language, conversation, **kwargs):
         conversation.status = ConversationStatus.completed
         return conversation
 
@@ -323,20 +408,18 @@ def test_client_session_id_persists_when_processor_returns_without_saving(monkey
     assert persisted.call_args.args[1]['id'] == expected_id
 
 
-def test_completed_desktop_meeting_persists_exact_conversation_arrival(monkeypatch):
+def test_completed_desktop_meeting_preserves_treatment_projection(monkeypatch):
     expected_id = developer._from_segments_conversation_id('uid1', 'meeting-session-1')
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
     monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
 
-    def _process(_uid, _language, conversation):
+    def _process(_uid, _language, conversation, **kwargs):
         conversation.status = ConversationStatus.completed
         conversation.structured.title = 'Design review'
         return conversation
 
     monkeypatch.setattr(developer, 'process_conversation', _process)
-    arrival = MagicMock()
-    monkeypatch.setattr(proactive_engine, 'persist_capture_arrival_intent', arrival)
 
     response = developer._create_conversation_from_segments(
         'uid1', _eligible_meeting_request(client_session_id='meeting-session-1')
@@ -344,22 +427,15 @@ def test_completed_desktop_meeting_persists_exact_conversation_arrival(monkeypat
 
     assert response.id == expected_id
     assert response.meeting_treatment_eligible is True
-    arrival.assert_called_once_with(
-        'uid1',
-        conversation_id=expected_id,
-        summary='Design review',
-        is_desktop_meeting=True,
-        recommended_action_items=[],
-    )
 
 
-def test_real_2026_08_19_from_segments_shape_writes_exactly_one_durable_conversation_link(monkeypatch):
+def test_real_from_segments_shape_records_audit_without_posting_to_chat(monkeypatch):
     expected_id = developer._from_segments_conversation_id('uid1', 'production-session-1588')
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
     monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock(return_value=True))
 
-    def _process(_uid, _language, conversation):
+    def _process(_uid, _language, conversation, **kwargs):
         conversation.status = ConversationStatus.completed
         conversation.structured.title = 'Hardware startup collaboration'
         return conversation
@@ -373,16 +449,13 @@ def test_real_2026_08_19_from_segments_shape_writes_exactly_one_durable_conversa
             'meeting_treatment_reason': 'eligible',
         }
     )
-    intent = SimpleNamespace(intent_id='turn_cfi_production_shape')
-    persist = MagicMock(return_value=intent)
     mark = MagicMock(return_value=True)
     monkeypatch.setattr(meeting_receipt.jobs_db, 'record_meeting_receipt', record)
-    monkeypatch.setattr(meeting_receipt, 'persist_capture_arrival_intent', persist)
     monkeypatch.setattr(meeting_receipt.jobs_db, 'mark_meeting_receipt_intent_persisted', mark)
     monkeypatch.setattr(
         developer,
-        'record_and_persist_finalized_meeting_receipt',
-        meeting_receipt.record_and_persist_finalized_meeting_receipt,
+        'record_finalized_meeting_receipt',
+        meeting_receipt.record_finalized_meeting_receipt,
     )
 
     request = _eligible_meeting_request(
@@ -403,14 +476,8 @@ def test_real_2026_08_19_from_segments_shape_writes_exactly_one_durable_conversa
 
     assert response.id == expected_id
     assert response.meeting_treatment_eligible is True
-    persist.assert_called_once_with(
-        'uid1',
-        conversation_id=expected_id,
-        summary='Hardware startup collaboration',
-        is_desktop_meeting=True,
-        recommended_action_items=[],
-    )
-    mark.assert_called_once_with('job-production-shape', 'turn_cfi_production_shape')
+    record.assert_called_once()
+    mark.assert_not_called()
 
 
 def test_postprocess_arrival_adapter_failure_does_not_fail_creation(monkeypatch):
@@ -420,13 +487,13 @@ def test_postprocess_arrival_adapter_failure_does_not_fail_creation(monkeypatch)
     persisted = MagicMock()
     monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', persisted)
 
-    def _process(_uid, _language, conversation):
+    def _process(_uid, _language, conversation, **kwargs):
         conversation.status = ConversationStatus.completed
         conversation.structured.title = 'Design review'
         return conversation
 
     monkeypatch.setattr(developer, 'process_conversation', _process)
-    monkeypatch.setattr(developer, 'record_and_persist_finalized_meeting_receipt', MagicMock(return_value=None))
+    monkeypatch.setattr(developer, 'record_finalized_meeting_receipt', MagicMock(return_value=None))
 
     response = developer._create_conversation_from_segments(
         'uid1', _request(client_session_id='meeting-session-1', conversation_role='meeting')
@@ -436,12 +503,12 @@ def test_postprocess_arrival_adapter_failure_does_not_fail_creation(monkeypatch)
     persisted.assert_called_once()
 
 
-def test_client_session_id_retry_returns_existing_without_processing(monkeypatch):
+def test_client_session_id_alias_replays_completed_without_processing(monkeypatch):
     expected_id = developer._from_segments_conversation_id('uid1', 'local-session-1')
     monkeypatch.setattr(
         conversations_db,
         'get_conversation',
-        MagicMock(return_value={'id': expected_id, 'status': 'processing', 'discarded': False}),
+        MagicMock(return_value={'id': expected_id, 'status': 'completed', 'discarded': False}),
     )
     process = MagicMock()
     monkeypatch.setattr(developer, 'process_conversation', process)
@@ -449,12 +516,12 @@ def test_client_session_id_retry_returns_existing_without_processing(monkeypatch
     response = developer._create_conversation_from_segments('uid1', _request(session_id='local-session-1'))
 
     assert response.id == expected_id
-    assert response.status == 'processing'
+    assert response.status == 'completed'
     assert response.discarded is False
     process.assert_not_called()
 
 
-def test_completed_desktop_meeting_retry_repairs_missing_arrival(monkeypatch):
+def test_completed_desktop_meeting_retry_preserves_treatment_without_chat_arrival(monkeypatch):
     expected_id = developer._from_segments_conversation_id('uid1', 'meeting-session-1')
     monkeypatch.setattr(
         conversations_db,
@@ -478,8 +545,6 @@ def test_completed_desktop_meeting_retry_repairs_missing_arrival(monkeypatch):
     )
     process = MagicMock()
     monkeypatch.setattr(developer, 'process_conversation', process)
-    arrival = MagicMock()
-    monkeypatch.setattr(proactive_engine, 'persist_capture_arrival_intent', arrival)
 
     response = developer._create_conversation_from_segments(
         'uid1', _eligible_meeting_request(client_session_id='meeting-session-1')
@@ -488,20 +553,13 @@ def test_completed_desktop_meeting_retry_repairs_missing_arrival(monkeypatch):
     assert response.id == expected_id
     assert response.meeting_treatment_eligible is True
     process.assert_not_called()
-    arrival.assert_called_once_with(
-        'uid1',
-        conversation_id=expected_id,
-        summary='Design review',
-        is_desktop_meeting=True,
-        recommended_action_items=[],
-    )
 
 
 def test_short_desktop_meeting_stays_ordinary_conversation(monkeypatch):
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock())
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock())
 
-    def _process(_uid, _language, conversation):
+    def _process(_uid, _language, conversation, **kwargs):
         return Conversation(
             id='short-meeting',
             created_at=NOW,
@@ -516,14 +574,11 @@ def test_short_desktop_meeting_stays_ordinary_conversation(monkeypatch):
         )
 
     monkeypatch.setattr(developer, 'process_conversation', _process)
-    arrival = MagicMock()
-    monkeypatch.setattr(proactive_engine, 'persist_capture_arrival_intent', arrival)
 
     response = developer._create_conversation_from_segments('uid1', _request(conversation_role='meeting'))
 
     assert response.status == 'completed'
     assert response.meeting_treatment_eligible is False
-    arrival.assert_not_called()
 
 
 def test_completed_ambient_retry_cannot_reclassify_conversation_as_meeting(monkeypatch):
@@ -543,17 +598,13 @@ def test_completed_ambient_retry_cannot_reclassify_conversation_as_meeting(monke
         ),
     )
     monkeypatch.setattr(developer, 'process_conversation', MagicMock())
-    arrival = MagicMock()
-    monkeypatch.setattr(proactive_engine, 'persist_capture_arrival_intent', arrival)
 
     developer._create_conversation_from_segments(
         'uid1', _request(client_session_id='ambient-session-1', conversation_role='meeting')
     )
 
-    arrival.assert_not_called()
 
-
-def test_client_session_id_concurrent_claim_loser_returns_existing_without_processing(monkeypatch):
+def test_client_session_id_concurrent_claim_loser_retries_without_processing(monkeypatch):
     expected_id = developer._from_segments_conversation_id('uid1', 'local-session-1')
     monkeypatch.setattr(
         conversations_db,
@@ -564,10 +615,11 @@ def test_client_session_id_concurrent_claim_loser_returns_existing_without_proce
     process = MagicMock()
     monkeypatch.setattr(developer, 'process_conversation', process)
 
-    response = developer._create_conversation_from_segments('uid1', _request(client_session_id='local-session-1'))
+    with pytest.raises(HTTPException) as error:
+        developer._create_conversation_from_segments('uid1', _request(client_session_id='local-session-1'))
 
-    assert response.id == expected_id
-    assert response.status == 'processing'
+    assert error.value.status_code == 503
+    assert raise_site_of(error.value) == 'from_segments_processing_in_flight'
     process.assert_not_called()
 
 
@@ -583,7 +635,7 @@ def test_client_session_id_stale_claim_is_deleted_and_reprocessed(monkeypatch):
         },
     }
     delete = MagicMock()
-    process = MagicMock(side_effect=lambda _uid, _language, conversation: conversation)
+    process = MagicMock(side_effect=lambda _uid, _language, conversation, **kwargs: conversation)
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=stale_claim))
     monkeypatch.setattr(conversations_db, 'delete_conversation', delete)
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
@@ -595,6 +647,148 @@ def test_client_session_id_stale_claim_is_deleted_and_reprocessed(monkeypatch):
     assert response.id == expected_id
     delete.assert_called_once_with('uid1', expected_id)
     process.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ('failure', 'raise_site'),
+    [('provider', 'conversation_processing_retryable'), ('notes_dependency', 'conversation_processing_retryable')],
+)
+@pytest.mark.parametrize(('platform', 'source'), [('ios', 'phone'), ('macos', 'desktop')])
+def test_retryable_cut_retains_claim_and_fast_retry_returns_completed(
+    monkeypatch, segment_api_client, caplog, failure, raise_site, platform, source
+):
+    row = {}
+    session = 'ondevice-provider-timeout'
+
+    def create(_uid, payload, *, idempotent):
+        assert idempotent and not row
+        row.update(payload)
+        return True
+
+    def rollback(_uid, conversation_id):
+        assert row['status'] == ConversationStatus.processing
+        assert row['id'] == conversation_id
+        row['status'] = ConversationStatus.in_progress
+        return True
+
+    def admit(_uid, conversation_id, *, extra_updates):
+        assert row['status'] == ConversationStatus.in_progress
+        assert row['id'] == conversation_id
+        row['status'] = ConversationStatus.processing
+        row['external_data']['from_segments_claimed_at'] = extra_updates['external_data.from_segments_claimed_at']
+        return True
+
+    def process(_uid, _language, conversation, **kwargs):
+        if processor.call_count == 1:
+            if failure == 'provider':
+                raise TimeoutError('synthetic provider timeout')
+            try:
+                notes.get_conversation_notes(MagicMock())
+            except Exception as error:
+                raise conversation_processing_http_exception(error) from error
+        assert conversation.transcript_segments[0].text == _segment()['text']
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+    claim = MagicMock(side_effect=create)
+    processor = MagicMock(side_effect=process)
+    delete = MagicMock()
+    if failure == 'notes_dependency':
+        monkeypatch.setattr(notes, 'route_for_uid', lambda _uid: 'new')
+        monkeypatch.setattr(
+            notes,
+            '_shaped_conversation_notes_steps',
+            MagicMock(side_effect=DeadlineExceeded('synthetic notes timeout')),
+        )
+    admit = MagicMock(side_effect=admit)
+    monkeypatch.setattr(conversations_db, 'get_conversation', lambda *_args, **_kwargs: dict(row) or None)
+    monkeypatch.setattr(conversations_db, 'delete_conversation', delete)
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', claim)
+    monkeypatch.setattr(developer.lifecycle_service, 'rollback_processing_admission', rollback)
+    monkeypatch.setattr(developer.lifecycle_service, 'admit_processing', admit)
+    monkeypatch.setattr(
+        developer.lifecycle_service, 'persist_processed_conversation', lambda _uid, row_data: row.update(row_data)
+    )
+    monkeypatch.setattr(developer, 'process_conversation', processor)
+
+    path = '/v1/conversations/from-segments'
+    headers = {'X-App-Platform': platform}
+    first = segment_api_client.post(
+        path, headers=headers, json=_request(source=source, client_session_id=session).model_dump(mode='json')
+    )
+    assert first.status_code == 503
+    assert first.headers['Retry-After'] == '2'
+    assert row['status'] == ConversationStatus.in_progress
+    attributions = [
+        (record.raise_site, record.failure_class)
+        for record in caplog.records
+        if getattr(record, 'event', None) == 'from_segments_503'
+    ]
+    assert attributions == [(raise_site, 'timeout')]
+    assert not any('synthetic' in record.getMessage() or record.exc_info for record in caplog.records)
+
+    replay = _request(
+        source=source, client_session_id=session, transcript_segments=[{**_segment(), 'text': 'retry payload'}]
+    )
+    retry = segment_api_client.post(path, headers=headers, json=replay.model_dump(mode='json'))
+    assert retry.status_code == 200
+    assert retry.json()['id'] == row['id']
+    assert retry.json()['status'] == 'completed'
+    claim.assert_called_once()
+    admit.assert_called_once()
+    assert processor.call_count == 2
+    delete.assert_not_called()
+
+
+@pytest.mark.parametrize(('platform', 'source'), [('ios', 'phone'), ('macos', 'desktop')])
+def test_stale_claim_reuses_transcript_and_fences_takeover(monkeypatch, segment_api_client, platform, source):
+    session = 'ondevice-stale-claim'
+    request = _request(source=source, client_session_id=session)
+    conversation_id = developer._from_segments_conversation_id('uid1', session)
+    old = datetime.now(timezone.utc) - timedelta(minutes=25)
+    metadata = {'from_segments_client_session_id': session, 'from_segments_claimed_at': old}
+    row = {
+        'id': conversation_id,
+        'created_at': request.started_at,
+        'started_at': request.started_at,
+        'finished_at': request.finished_at,
+        'source': source,
+        'status': 'processing',
+        'structured': {},
+        'transcript_segments': [_segment()],
+        'processing_admitted_at': old,
+        'external_data': metadata,
+    }
+    reclaim = MagicMock(return_value=False)
+    delete = MagicMock()
+    processor = MagicMock()
+    monkeypatch.setattr(conversations_db, 'get_conversation', lambda *_args, **_kwargs: dict(row))
+    monkeypatch.setattr(conversations_db, 'delete_conversation', delete)
+    monkeypatch.setattr(developer.lifecycle_service, 'reclaim_stale_processing', reclaim)
+    monkeypatch.setattr(developer, 'process_conversation', processor)
+
+    def upload():
+        return segment_api_client.post(
+            '/v1/conversations/from-segments',
+            json=request.model_dump(mode='json'),
+            headers={'X-App-Platform': platform},
+        )
+
+    assert upload().status_code == 503
+    reclaim.assert_called_once_with(
+        'uid1',
+        conversation_id,
+        expected_fields={'processing_admitted_at': old, 'external_data': metadata},
+        extra_updates={'external_data.from_segments_claimed_at': ANY},
+    )
+    processor.assert_not_called()
+    delete.assert_not_called()
+
+    # Only now: with no wait, the first upload can answer before its worker reaches the claim.
+    monkeypatch.setattr(developer, 'FROM_SEGMENTS_RESPONSE_WAIT_SECONDS', 0.0)
+    row['processing_admitted_at'] = datetime.now(timezone.utc)
+    assert upload().status_code == 503
+    reclaim.assert_called_once()  # A fresh heartbeat wins even with an old claim timestamp.
 
 
 def test_client_session_id_claim_is_released_when_processing_fails(monkeypatch):
@@ -615,7 +809,26 @@ def test_client_session_id_claim_is_released_when_processing_fails(monkeypatch):
     delete.assert_called_once_with('uid1', expected_id)
 
 
-def test_from_segments_returns_byok_rate_limit_and_releases_idempotent_claim(monkeypatch):
+@pytest.mark.parametrize('path', ['/v1/conversations/from-segments', '/v1/dev/user/conversations/from-segments'])
+def test_an_unreadable_deletion_marker_keeps_the_upload_for_its_retry(monkeypatch, segment_api_client, path):
+    delete, rollback = MagicMock(), MagicMock(return_value=True)
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    monkeypatch.setattr(conversations_db, 'delete_conversation', delete)
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(developer.lifecycle_service, 'rollback_processing_admission', rollback)
+    monkeypatch.setattr(
+        developer, 'process_conversation', MagicMock(side_effect=ConversationMarkersUnavailable('synthetic'))
+    )
+
+    response = segment_api_client.post(path, json=_request(client_session_id='marker-outage').model_dump(mode='json'))
+
+    assert response.status_code == 503 and response.headers['Retry-After'] == '2'
+    rollback.assert_called_once_with('uid1', developer._from_segments_conversation_id('uid1', 'marker-outage'))
+    delete.assert_not_called()
+
+
+@pytest.mark.parametrize('headers', [{}, {'X-App-Platform': 'macos'}], ids=['default', 'macos'])
+def test_from_segments_returns_byok_rate_limit_and_releases_idempotent_claim(monkeypatch, headers):
     """Typed processing errors retain the existing idempotent cleanup path."""
     expected_id = developer._from_segments_conversation_id('uid1', 'byok-rate-limited-session')
     delete = MagicMock()
@@ -643,8 +856,10 @@ def test_from_segments_returns_byok_rate_limit_and_releases_idempotent_claim(mon
 
     app = FastAPI()
     app.include_router(developer.router)
+    app.dependency_overrides[developer.get_current_user_uid] = lambda: 'uid1'
     response = TestClient(app).post(
         '/v1/conversations/from-segments',
+        headers=headers,
         json=_request(client_session_id='byok-rate-limited-session').model_dump(mode='json'),
     )
 
@@ -658,7 +873,7 @@ def test_from_segments_returns_byok_rate_limit_and_releases_idempotent_claim(mon
 
 
 def test_client_session_id_atomic_claim_winner_processes_once(monkeypatch):
-    process = MagicMock(side_effect=lambda _uid, _language, conversation: conversation)
+    process = MagicMock(side_effect=lambda _uid, _language, conversation, **kwargs: conversation)
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
     monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
@@ -692,7 +907,7 @@ def test_from_segments_renews_processing_lease_during_live_processing(monkeypatc
     monkeypatch.setattr(developer.lifecycle_service.jobs_db, 'renew_processing_lease', fake_renew)
     monkeypatch.setattr(developer.lifecycle_service, '_processing_lease_renewal_interval', lambda: 0.001)
 
-    def blocking_process(_uid, _language, conversation):
+    def blocking_process(_uid, _language, conversation, **kwargs):
         assert lease_renewed.wait(timeout=5.0), 'lease not renewed during from-segments processing'
         conversation.status = ConversationStatus.completed
         return conversation
@@ -705,6 +920,99 @@ def test_from_segments_renews_processing_lease_during_live_processing(monkeypatc
     developer._create_conversation_from_segments('uid1', _request(client_session_id='local-session-lease'))
 
     assert lease_renewed.is_set()
+
+
+def _upload_with_bad_segments(**overrides):
+    segments = [
+        {'text': 'early', 'speaker': 'SPEAKER_00', 'is_user': True, 'start': -0.4, 'end': 0.6},
+        {'text': 'instant', 'speaker': 'SPEAKER_01', 'is_user': False, 'start': 2.0, 'end': 2.0},
+        {'text': '   ', 'speaker': 'SPEAKER_01', 'is_user': False, 'start': 3.0, 'end': 4.0},
+        {'text': 'fine', 'speaker': 'SPEAKER_00', 'is_user': True, 'start': 5.0, 'end': 6.5},
+        {'text': 'backwards', 'speaker': 'SPEAKER_00', 'is_user': True, 'start': 9.0, 'end': 8.0},
+    ]
+    body = _request(transcript_segments=segments, client_session_id='stuck-recording').model_dump(mode='json')
+    return {**body, **overrides}
+
+
+@pytest.fixture
+def captured_uploads(monkeypatch):
+    captured = []
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
+    monkeypatch.setattr(
+        developer,
+        'resolve_client_device_from_request',
+        lambda _request: SimpleNamespace(client_device_id=None, platform=None),
+    )
+
+    def process(_uid, _language, conversation, **_kwargs):
+        captured.append(conversation)
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+    monkeypatch.setattr(developer, 'process_conversation', process)
+    return captured
+
+
+def test_first_party_upload_lands_when_some_segments_are_unusable(captured_uploads, segment_api_client, caplog):
+    """Devices hold the only copy and resend the same bytes, so one bad segment kept a recording out for weeks."""
+    with caplog.at_level(logging.WARNING, logger='routers.developer_segments'):
+        response = segment_api_client.post('/v1/conversations/from-segments', json=_upload_with_bad_segments())
+
+    assert response.status_code == 200, response.text
+    conversation = captured_uploads[0]
+    assert [(s.text, s.start, s.end) for s in conversation.transcript_segments] == [
+        ('early', 0.0, 0.6),
+        ('instant', 2.0, 2.1),
+        ('fine', 5.0, 6.5),
+        ('backwards', 9.0, 9.1),
+    ]
+    assert conversation.created_at == conversation.started_at == NOW
+    line = next(r.getMessage() for r in caplog.records if 'from_segments_repaired' in r.getMessage())
+    assert 'segments=5 kept=4 end_not_after_start=2 negative_start=1 empty_text=1 finished_at=0' in line
+    assert 'instant' not in line and 'uid1' not in line and 'stuck-recording' not in line
+
+
+def test_first_party_upload_recalculates_an_end_that_is_not_after_the_start(captured_uploads, segment_api_client):
+    response = segment_api_client.post(
+        '/v1/conversations/from-segments', json=_upload_with_bad_segments(finished_at=NOW.isoformat())
+    )
+
+    assert response.status_code == 200, response.text
+    assert captured_uploads[0].started_at == NOW
+    assert captured_uploads[0].finished_at == NOW + timedelta(seconds=9.1)
+
+
+def test_upload_without_any_text_is_still_refused(captured_uploads, segment_api_client):
+    blank = [{**_segment(), 'text': ' '}]
+    response = segment_api_client.post(
+        '/v1/conversations/from-segments', json=_upload_with_bad_segments(transcript_segments=blank)
+    )
+
+    assert response.status_code == 422
+    assert captured_uploads == []
+
+
+def test_public_api_still_reports_an_unusable_segment(captured_uploads, segment_api_client):
+    response = segment_api_client.post('/v1/dev/user/conversations/from-segments', json=_upload_with_bad_segments())
+
+    assert response.status_code == 422
+    assert captured_uploads == []
+
+
+def test_repair_keeps_capture_ranges_aligned_and_leaves_valid_uploads_alone():
+    valid = _request()
+    assert developer.developer_segments.repair_segments(valid, 'desktop_macos') is valid
+
+    request = _request(
+        transcript_segments=[{**_segment(), 'text': ''}, _segment()],
+        capture_key={'capture_root': 'root'},
+        capture_segment_ranges=[{'start': 0, 'end': 10}, {'start': 10, 'end': 20}],
+    )
+    repaired = developer.developer_segments.repair_segments(request, 'desktop_macos')
+    assert [r.start for r in repaired.capture_segment_ranges] == [10]
+    assert len(repaired.transcript_segments) == 1
 
 
 def test_from_segments_rejects_timezone_naive_timestamps_with_422():
@@ -801,9 +1109,10 @@ def test_product_creation_metric_through_http(monkeypatch, platform, client_kind
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
     monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
-    monkeypatch.setattr(developer, 'process_conversation', lambda _uid, _language, conversation: conversation)
+    monkeypatch.setattr(developer, 'process_conversation', lambda _uid, _language, conversation, **kwargs: conversation)
     app = FastAPI()
     app.include_router(developer.router)
+    app.dependency_overrides[developer.get_current_user_uid] = lambda: 'uid1'
     route = '/v1/conversations/from-segments'
     if developer_auth:
         app.dependency_overrides[developer.get_uid_with_conversations_from_segments_write] = lambda: 'uid1'
@@ -859,13 +1168,13 @@ def test_failed_creation_does_not_record_product_metric(monkeypatch):
     record.assert_not_called()
 
 
-def test_s1_lineage_piggybacks_on_existing_from_segments_claim_and_flag_off_is_identical(monkeypatch):
+def test_s1_lineage_piggybacks_on_existing_from_segments_claim(monkeypatch):
     claim = MagicMock(return_value=True)
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', claim)
     monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
 
-    def _process(_uid, _language, conversation):
+    def _process(_uid, _language, conversation, **kwargs):
         conversation.status = ConversationStatus.completed
         return conversation
 
@@ -879,14 +1188,10 @@ def test_s1_lineage_piggybacks_on_existing_from_segments_claim_and_flag_off_is_i
         'units': [{'id': '42', 'start_ms': 0, 'end_ms': 1500}],
     }
     request = _request(client_session_id='local-session-1', capture_evidence=lineage)
-    monkeypatch.delenv('CAPTURE_EVIDENCE_V1_DARK_WRITE', raising=False)
-    developer._create_conversation_from_segments('uid1', request)
-    assert 'capture_evidence' not in claim.call_args.args[1]['external_data']
 
-    monkeypatch.setenv('CAPTURE_EVIDENCE_V1_DARK_WRITE', '1')
     developer._create_conversation_from_segments('uid1', request)
     assert claim.call_args.args[1]['external_data']['capture_evidence'] == lineage
-    assert claim.call_count == 2  # no new Firestore claim/write operation
+    assert claim.call_count == 1  # no new Firestore claim/write operation
 
     mismatched = _request(client_session_id='local-session-1', capture_evidence={**lineage, 'capture_root': 'foreign'})
     developer._create_conversation_from_segments('uid1', mismatched)
@@ -904,3 +1209,377 @@ def test_s1_lineage_piggybacks_on_existing_from_segments_claim_and_flag_off_is_i
     )
     developer._create_conversation_from_segments('uid1', oversized)
     assert claim.call_args.args[1]['external_data']['capture_evidence']['reason'] == 'overflow'
+
+
+def test_deleted_session_ack_skips_existing_row_and_processing(monkeypatch):
+    cid = developer._from_segments_conversation_id('uid1', 'deleted-session')
+    lookup = MagicMock(return_value=True)
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lookup)
+    read = MagicMock()
+    process = MagicMock()
+    monkeypatch.setattr(conversations_db, 'get_conversation', read)
+    monkeypatch.setattr(developer, 'process_conversation', process)
+    response = developer._create_conversation_from_segments('uid1', _request(client_session_id='deleted-session'))
+    assert response.model_dump() == {
+        'id': cid,
+        'status': 'deleted',
+        'discarded': True,
+        'meeting_treatment_eligible': False,
+    }
+    lookup.assert_called_once_with('uid1', cid)
+    read.assert_not_called()
+    process.assert_not_called()
+
+
+@pytest.mark.parametrize('path', ['/v1/conversations/from-segments', '/v1/dev/user/conversations/from-segments'])
+def test_deleted_ack_through_both_http_entrypoints(monkeypatch, path):
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lambda uid, cid: True)
+    monkeypatch.setattr(
+        developer,
+        'resolve_client_device_from_request',
+        lambda request: SimpleNamespace(client_device_id=None, platform=None),
+    )
+    process = MagicMock()
+    monkeypatch.setattr(developer, 'process_conversation', process)
+    app = FastAPI()
+    app.include_router(developer.router)
+    app.dependency_overrides[developer.get_current_user_uid] = lambda: 'uid1'
+    app.dependency_overrides[developer.get_uid_with_conversations_from_segments_write] = lambda: 'uid1'
+    payload = _request(client_session_id='deleted-session').model_dump(mode='json')
+    for _ in range(2):
+        response = TestClient(app).post(path, json=payload)
+        assert response.status_code == 200
+        assert response.json()['status'] == 'deleted'
+        assert response.json()['id'] == developer._from_segments_conversation_id('uid1', 'deleted-session')
+    process.assert_not_called()
+
+
+def test_deleted_ack_also_matches_raw_session_id_tombstone(monkeypatch):
+    """A live conversation deleted elsewhere is tombstoned under its raw ws doc id
+    (== client_conversation_id alias), not the derived uuid5 — the create guard
+    must check both identities."""
+    seen = []
+
+    def lookup(uid, key):
+        seen.append(key)
+        return key == 'raw-ws-doc-id'
+
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lookup)
+    read = MagicMock()
+    process = MagicMock()
+    monkeypatch.setattr(conversations_db, 'get_conversation', read)
+    monkeypatch.setattr(developer, 'process_conversation', process)
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', MagicMock(return_value=None))
+    response = developer._create_conversation_from_segments('uid1', _request(client_session_id='raw-ws-doc-id'))
+    assert response.status == 'deleted'
+    assert response.id == developer._from_segments_conversation_id('uid1', 'raw-ws-doc-id')
+    assert 'raw-ws-doc-id' in seen and developer._from_segments_conversation_id('uid1', 'raw-ws-doc-id') in seen
+    read.assert_not_called()
+    process.assert_not_called()
+
+
+def test_pre_persist_tombstone_check_suppresses_delete_race_winner(monkeypatch):
+    """A delete committing while processing runs must win: the final persist is
+    preceded by a re-check (both identities), and a hit returns the deleted ack,
+    purges the processing row, and never reaches the final persist."""
+    cid = developer._from_segments_conversation_id('uid1', 'race-session')
+    # The tombstone appears only AFTER processing started (the delete committed
+    # in that window), so admission passes and the pre-persist re-check fires.
+    tombstoned = {'after_process': False}
+
+    def lookup(uid, key):
+        return tombstoned['after_process'] and key in (cid, 'race-session')
+
+    monkeypatch.setattr('utils.conversations.deleted_upload.assert_account_deletion_permitted', lambda _uid: None)
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lookup)
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    persisted = MagicMock()
+    purged = []
+
+    def fake_process(uid, language, obj, **kwargs):
+        # The delete commits while processing runs.
+        tombstoned['after_process'] = True
+        conv = Conversation(
+            id=cid,
+            created_at=obj.created_at,
+            started_at=obj.started_at,
+            finished_at=obj.finished_at,
+            language=obj.language,
+            source=obj.source,
+            structured=Structured(),
+        )
+        return conv
+
+    monkeypatch.setattr(developer, 'process_conversation', fake_process)
+    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', persisted)
+    # The admission path's create-if-absent must stay hermetic: stub the whole
+    # admission so the race window is simulated without Firestore.
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', MagicMock(return_value=True))
+    monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', MagicMock(return_value={}))
+    monkeypatch.setattr(conversations_db, 'delete_conversation', lambda uid, key: purged.append(key))
+    response = developer._create_conversation_from_segments('uid1', _request(client_session_id='race-session'))
+    assert response.status == 'deleted'
+    persisted.assert_not_called()
+    assert purged == [cid]
+
+
+def test_tombstone_lookup_failure_never_admits_processing(monkeypatch):
+    monkeypatch.setattr(
+        developer.conversation_tombstones, 'is_deleted', MagicMock(side_effect=RuntimeError('unavailable'))
+    )
+    process = MagicMock()
+    monkeypatch.setattr(developer, 'process_conversation', process)
+    with pytest.raises(RuntimeError, match='unavailable'):
+        developer._create_conversation_from_segments('uid1', _request(client_session_id='session'))
+    process.assert_not_called()
+
+
+def _calendar_meeting():
+    return {
+        'calendar_event_id': 'evt-42',
+        'title': 'Weekly sync with Acme',
+        'participants': [{'name': 'Ana', 'email': 'ana@acme.com'}],
+        'start_time': NOW.isoformat(),
+        'duration_minutes': 30,
+        'notes': 'Agenda: roadmap',
+    }
+
+
+def test_unknown_folder_id_is_rejected_before_processing(monkeypatch):
+    get_folder = MagicMock(return_value=None)
+    monkeypatch.setattr(developer.folders_db, 'get_folder', get_folder)
+    process = MagicMock()
+    monkeypatch.setattr(developer, 'process_conversation', process)
+
+    with pytest.raises(HTTPException) as exc:
+        developer._create_conversation_from_segments('uid1', _request(folder_id='not-mine'))
+
+    assert exc.value.status_code == 422
+    get_folder.assert_called_once_with('uid1', 'not-mine')
+    process.assert_not_called()
+
+
+def test_folder_and_calendar_reach_create_conversation(monkeypatch, segment_api_client):
+    captured = {}
+    monkeypatch.setattr(developer.folders_db, 'get_folder', MagicMock(return_value={'id': 'folder-1'}))
+    refresh = MagicMock()
+    monkeypatch.setattr(developer.folders_db, 'update_folder_conversation_count', refresh)
+    monkeypatch.setattr(
+        developer,
+        'resolve_client_device_from_request',
+        lambda _request: SimpleNamespace(client_device_id=None, platform=None),
+    )
+
+    def process(_uid, _language, conversation, *, trigger):
+        assert trigger is developer.ProcessingTrigger.CLIENT_FINALIZE
+        captured['conversation'] = conversation
+        return Conversation(
+            **conversation.model_dump(exclude={'calendar_meeting_context'}),
+            id='with-folder',
+            created_at=NOW,
+            structured={'title': 'Weekly sync'},
+            status=ConversationStatus.completed,
+        )
+
+    monkeypatch.setattr(developer, 'process_conversation', process)
+    body = _request().model_dump(mode='json')
+    body.update(folder_id='folder-1', calendar_meeting_context=_calendar_meeting())
+    response = segment_api_client.post('/v1/dev/user/conversations/from-segments', json=body)
+
+    assert response.status_code == 200, response.text
+    conversation = captured['conversation']
+    assert isinstance(conversation, CreateConversation)
+    assert conversation.folder_id == 'folder-1'
+    context = conversation.calendar_meeting_context
+    assert context.title == 'Weekly sync with Acme'
+    assert context.participants[0].email == 'ana@acme.com'
+    assert context.start_time == NOW
+    assert context.calendar_source == 'developer_api'
+    refresh.assert_called_once_with('uid1', 'folder-1')
+
+
+def test_folder_and_calendar_reach_idempotent_conversation(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(developer.folders_db, 'get_folder', MagicMock(return_value={'id': 'folder-1'}))
+    refresh = MagicMock()
+    monkeypatch.setattr(developer.folders_db, 'update_folder_conversation_count', refresh)
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    claim = MagicMock(return_value=True)
+    monkeypatch.setattr(developer.lifecycle_service, 'create_processing_conversation', claim)
+    monkeypatch.setattr(developer.lifecycle_service, 'persist_processed_conversation', MagicMock())
+
+    def process(_uid, _language, conversation, *, trigger):
+        assert trigger is developer.ProcessingTrigger.CLIENT_FINALIZE
+        captured['conversation'] = conversation
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+    monkeypatch.setattr(developer, 'process_conversation', process)
+
+    developer._create_conversation_from_segments(
+        'uid1',
+        _request(client_session_id='session-1', folder_id='folder-1', calendar_meeting_context=_calendar_meeting()),
+    )
+
+    assert claim.call_args.args[1]['folder_id'] == 'folder-1'
+    conversation = captured['conversation']
+    assert conversation.folder_id == 'folder-1'
+    stored = conversation.external_data['calendar_meeting_context']
+    assert stored['title'] == 'Weekly sync with Acme'
+    assert stored['calendar_source'] == 'developer_api'
+    refresh.assert_called_once_with('uid1', 'folder-1')
+
+
+def test_without_folder_id_ai_assignment_stays_in_charge(monkeypatch):
+    captured = {}
+    get_folder = MagicMock()
+    refresh = MagicMock()
+    monkeypatch.setattr(developer.folders_db, 'get_folder', get_folder)
+    monkeypatch.setattr(developer.folders_db, 'update_folder_conversation_count', refresh)
+
+    def process(_uid, _language, conversation, *, trigger):
+        assert trigger is developer.ProcessingTrigger.CLIENT_FINALIZE
+        captured['conversation'] = conversation
+        return Conversation(
+            **conversation.model_dump(exclude={'calendar_meeting_context'}),
+            id='no-folder',
+            created_at=NOW,
+            structured={'title': 'Chat'},
+            status=ConversationStatus.completed,
+        )
+
+    monkeypatch.setattr(developer, 'process_conversation', process)
+
+    developer._create_conversation_from_segments('uid1', _request())
+
+    assert captured['conversation'].folder_id is None
+    assert captured['conversation'].calendar_meeting_context is None
+    get_folder.assert_not_called()
+    refresh.assert_not_called()
+
+
+def _late_request(folder_id=None, calendar_context=None):
+    return SimpleNamespace(folder_id=folder_id, calendar_meeting_context=calendar_context)
+
+
+def _calendar_context(title='Standup'):
+    from models.calendar_context import CalendarMeetingContext
+
+    context = CalendarMeetingContext(
+        calendar_event_id='event-1',
+        title=title,
+        participants=[],
+        start_time=NOW,
+        duration_minutes=30,
+        calendar_source='developer_api',
+    )
+    return SimpleNamespace(to_context=lambda: context)
+
+
+def test_idempotent_hit_binds_folder_the_retry_carries(monkeypatch):
+    """A retried upload must land in the folder it names, not stay in the AI-assigned one."""
+    existing = {'id': 'conv-1', 'folder_id': None, 'external_data': {}}
+    writes = []
+    refreshes = []
+    monkeypatch.setattr(
+        conversations_db, 'update_conversation', lambda uid, cid, data: writes.append((uid, cid, data)) or True
+    )
+    monkeypatch.setattr(
+        developer.folders_db, 'update_folder_conversation_count', lambda uid, fid: refreshes.append(fid)
+    )
+    monkeypatch.setattr(developer.folders_db, 'get_folder', MagicMock(return_value={'id': 'folder-2'}))
+
+    updated = developer._apply_late_from_segments_context('uid1', existing, _late_request(folder_id='folder-2'))
+
+    assert writes == [('uid1', 'conv-1', {'folder_id': 'folder-2'})]
+    assert refreshes == ['folder-2']
+    assert updated['folder_id'] == 'folder-2'
+
+
+def test_idempotent_hit_moves_folder_and_refreshes_both_counts(monkeypatch):
+    """Changing the folder on a retry must refresh the folder it left as well as the one it enters."""
+    existing = {'id': 'conv-1', 'folder_id': 'folder-1', 'external_data': {}}
+    refreshes = []
+    monkeypatch.setattr(conversations_db, 'update_conversation', lambda uid, cid, data: True)
+    monkeypatch.setattr(
+        developer.folders_db, 'update_folder_conversation_count', lambda uid, fid: refreshes.append(fid)
+    )
+    monkeypatch.setattr(developer.folders_db, 'get_folder', MagicMock(return_value={'id': 'folder-2'}))
+
+    developer._apply_late_from_segments_context('uid1', existing, _late_request(folder_id='folder-2'))
+
+    assert sorted(refreshes) == ['folder-1', 'folder-2']
+
+
+def test_idempotent_hit_stores_calendar_context_once(monkeypatch):
+    """The meeting block must reach the stored row, and a second retry must not rewrite it."""
+    existing = {'id': 'conv-1', 'folder_id': None, 'external_data': {'keep': 'me'}}
+    writes = []
+    monkeypatch.setattr(conversations_db, 'update_conversation', lambda uid, cid, data: writes.append(data) or True)
+
+    updated = developer._apply_late_from_segments_context(
+        'uid1', existing, _late_request(calendar_context=_calendar_context())
+    )
+
+    assert len(writes) == 1
+    # Dotted write: the retry must not replace the map a concurrent writer owns.
+    stored = writes[0]['external_data.calendar_meeting_context']
+    assert stored['title'] == 'Standup'
+    assert updated['external_data']['keep'] == 'me'
+    assert updated['external_data']['calendar_meeting_context']['title'] == 'Standup'
+
+    # The row now carries the context, so a later retry is a no-op.
+    writes.clear()
+    developer._apply_late_from_segments_context('uid1', updated, _late_request(calendar_context=_calendar_context()))
+    assert writes == []
+
+
+def test_idempotent_hit_skips_a_folder_deleted_between_attempts(monkeypatch):
+    """A folder that no longer exists must not be written back as a dangling reference."""
+    existing = {'id': 'conv-1', 'folder_id': 'folder-1', 'external_data': {}}
+    writes = []
+    monkeypatch.setattr(conversations_db, 'update_conversation', lambda uid, cid, data: writes.append(data) or True)
+    monkeypatch.setattr(developer.folders_db, 'get_folder', MagicMock(return_value=None))
+
+    updated = developer._apply_late_from_segments_context('uid1', existing, _late_request(folder_id='folder-gone'))
+
+    assert writes == []
+    assert updated['folder_id'] == 'folder-1'
+
+
+def test_idempotent_hit_without_new_context_writes_nothing(monkeypatch):
+    existing = {'id': 'conv-1', 'folder_id': 'folder-1', 'external_data': {'calendar_meeting_context': {'title': 'x'}}}
+    writes = []
+    monkeypatch.setattr(conversations_db, 'update_conversation', lambda uid, cid, data: writes.append(data) or True)
+
+    developer._apply_late_from_segments_context('uid1', existing, _late_request(folder_id='folder-1'))
+
+    assert writes == []
+
+
+def test_http_continuation_chunk_is_refused_and_never_processed(monkeypatch, segment_api_client):
+    """Chunked continuation uploads are retired: the 409 the server gave while the mode was off."""
+    processed = MagicMock()
+    monkeypatch.setattr(developer, 'process_conversation', processed)
+    monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
+    for index in range(2):
+        body = _request(
+            client_session_id='synthetic-continuation',
+            chunk_index=index,
+            chunk_count=2,
+            finished_at=NOW + timedelta(hours=1),
+        ).model_dump(mode='json')
+        reply = segment_api_client.post('/v1/conversations/from-segments', json=body)
+        assert reply.status_code == 409
+        assert reply.json()['detail'] == 'Continuation uploads are not enabled'
+    processed.assert_not_called()
+
+
+def test_continuation_chunk_for_a_deleted_conversation_still_acknowledges_deletion(monkeypatch):
+    monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lambda uid, cid: True)
+    request = _request(
+        client_session_id='deleted-session', chunk_index=0, chunk_count=2, finished_at=NOW + timedelta(hours=1)
+    )
+    response = developer._create_conversation_from_segments('uid1', request)
+    assert response.status == 'deleted'
+    assert response.id == developer._from_segments_conversation_id('uid1', 'deleted-session')

@@ -76,7 +76,7 @@ actor MemoryAssistant: ProactiveAssistant {
     // Flash-Lite: vision-capable, off the Vertex PT reservation, and measurably more
     // prompt-compliant than Flash on this lane (see ModelQoS.Gemini.lightweight).
     self.geminiClient = try GeminiClient(
-      apiKey: apiKey, model: ModelQoS.Gemini.lightweight, workload: .extraction)
+      apiKey: apiKey, model: ModelQoS.Gemini.lightweight, lane: .memory, workload: .extraction)
     self.extractionOverride = nil
     self.durabilityPipeline = MemoryAssistantDurabilityPipeline(
       runner: MemoryAssistantProductionDurability(operations: MemoryAssistantLiveDurabilityOperations())
@@ -228,19 +228,19 @@ actor MemoryAssistant: ProactiveAssistant {
 
     // Check confidence threshold
     guard memory.confidence >= threshold else {
-      log("Memory: [\(confidencePercent)% < \(Int(threshold * 100))%] Filtered: \"\(memory.content)\"")
+      log("Memory: [\(confidencePercent)% < \(Int(threshold * 100))%] Filtered")
       await recordAnalysisOutcome(.filteredLowConfidence, confidence: memory.confidence, ownerID: ownerID)
       return
     }
 
     let subjectGateEnabled = await MainActor.run { NegativeFeedbackRemediationFeature.isEnabled }
     if subjectGateEnabled, !MemoryAdmissionGate.admits(memory) {
-      log("Memory: subject-admission refused: \"\(memory.content)\"")
+      log("Memory: subject-admission refused")
       await recordAnalysisOutcome(.filteredSubjectAdmission, confidence: memory.confidence, ownerID: ownerID)
       return
     }
 
-    log("Memory: [\(confidencePercent)% conf.] [\(memory.category.rawValue)] \"\(memory.content)\"")
+    log("Memory: [\(confidencePercent)% conf.] [\(memory.category.rawValue)]")
 
     // Add to previous memories (keep last 20 for deduplication context)
     previousMemories.insert(memory, at: 0)
@@ -368,6 +368,7 @@ actor MemoryAssistant: ProactiveAssistant {
   // MARK: - Analysis
 
   func processFrame(_ frame: CapturedFrame) async {
+    let session = RecordingOwnerScope.authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     guard let ownerID = RuntimeOwnerIdentity.currentOwnerId() else { return }
     let enabled = await isEnabled
     guard enabled else {
@@ -377,7 +378,10 @@ actor MemoryAssistant: ProactiveAssistant {
 
     log("Memory: Analyzing frame from \(frame.appName)...")
     do {
-      guard let result = try await extractMemories(from: frame.jpegData, appName: frame.appName) else {
+      let extracted = try await RecordingOwnerScope.$authorization.withValue(session) {
+        try await extractMemories(from: frame.jpegData, appName: frame.appName)
+      }
+      guard let result = extracted else {
         log("Memory: Analysis returned no result")
         await recordAnalysisOutcome(.analysisFailed, ownerID: ownerID)
         return

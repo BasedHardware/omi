@@ -5,11 +5,14 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/sync_backlog_fleet_gate.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-class _FlagAdapter implements AnalyticsAdapter, AnalyticsIdentityAdapter, AnalyticsFeatureFlagAdapter {
+class _FlagAdapter
+    implements AnalyticsAdapter, AnalyticsIdentityAdapter, AnalyticsFeatureFlagAdapter, AnalyticsBooleanFlagAdapter {
   bool _initialized = false;
+  bool cachedBoolean = false;
   final settles = <Completer<String>>[];
   final flagReads = <Completer<bool>>[];
   final payloadReads = <Completer<Object?>>[];
@@ -37,9 +40,32 @@ class _FlagAdapter implements AnalyticsAdapter, AnalyticsIdentityAdapter, Analyt
   }
 
   @override
+  bool isBooleanFeatureEnabledCached(String key) => cachedBoolean;
+
+  @override
+  Future<bool> isBooleanFeatureEnabled(String key) async => isBooleanFeatureEnabledCached(key);
+
+  @override
   Future<Object?> getFeatureFlagPayload(String key) {
     final completer = Completer<Object?>();
     payloadReads.add(completer);
+    return completer.future;
+  }
+
+  final variantReads = <Completer<String?>>[];
+  final reloads = <Completer<bool>>[];
+
+  @override
+  Future<bool> reloadFeatureFlags() {
+    final completer = Completer<bool>();
+    reloads.add(completer);
+    return completer.future;
+  }
+
+  @override
+  Future<String?> getFeatureFlagVariant(String key) {
+    final completer = Completer<String?>();
+    variantReads.add(completer);
     return completer.future;
   }
 
@@ -209,5 +235,74 @@ void main() {
     adapter.flagReads.single.completeError(StateError('sdk unavailable'));
 
     expect(await read, isFalse);
+  });
+
+  test('an experiment exposure is sent once per identity and arm, and again for a new identity', () async {
+    final adapter = _FlagAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'control'), isFalse,
+        reason: 'nothing to attribute to before an identity settles');
+
+    await settleIdentity(adapter, 'user-a');
+    expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'control'), isTrue);
+    expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'control'), isFalse);
+    expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'outline'), isTrue);
+
+    await settleIdentity(adapter, 'user-b');
+    expect(AnalyticsManager().recordFeatureFlagExposure('paywall-variant', 'control'), isTrue,
+        reason: 'a different account is exposed in its own right');
+  });
+
+  test('a failed flag reload is reported as false even when a stale flag reads enabled', () async {
+    final adapter = _FlagAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    await settleIdentity(adapter, 'user-a');
+
+    final reload = AnalyticsManager().reloadFeatureFlags();
+    adapter.reloads.single.complete(false);
+    expect(await reload, isFalse);
+
+    final read = AnalyticsManager().isFeatureEnabled('onboarding-webview');
+    adapter.flagReads.single.complete(true);
+    expect(await read, isTrue, reason: 'the stale value is still readable; callers must not read after a false reload');
+  });
+
+  test('the sync backlog gate requires a successful reload even when its cached flag was enabled', () async {
+    final adapter = _FlagAdapter()..cachedBoolean = true;
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    await settleIdentity(adapter, 'user-a');
+    expect(SyncBacklogFleetGate.cached, isTrue);
+
+    final failed = SyncBacklogFleetGate.refresh();
+    adapter.reloads.last.complete(false);
+    expect(await failed, isFalse);
+
+    final enabled = SyncBacklogFleetGate.refresh();
+    adapter.reloads.last.complete(true);
+    expect(await enabled, isTrue);
+
+    final disabled = SyncBacklogFleetGate.refresh();
+    adapter.cachedBoolean = false;
+    adapter.reloads.last.complete(true);
+    expect(await disabled, isFalse);
+  });
+
+  test('a reload that errors or outlives an identity switch is false', () async {
+    final adapter = _FlagAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+    await settleIdentity(adapter, 'user-a');
+
+    final errored = AnalyticsManager().reloadFeatureFlags();
+    adapter.reloads.last.completeError(StateError('offline'));
+    expect(await errored, isFalse);
+
+    final slow = AnalyticsManager().reloadFeatureFlags();
+    await settleIdentity(adapter, 'user-b');
+    adapter.reloads.last.complete(true);
+    expect(await slow, isFalse, reason: "A's answer arrived after B settled");
   });
 }

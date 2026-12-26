@@ -400,7 +400,7 @@ struct DailyRecapPage: View {
     Task { @MainActor in
       defer { isOpeningLink = false }
       do {
-        let conversation = try await APIClient.shared.getConversation(id: id)
+        let conversation = try await APIClient.shared.openSourceConversation(id: id)
         guard
           let valid = ChatFirstConversationLinkPolicy.validatedConversation(
             conversation, requestedID: id)

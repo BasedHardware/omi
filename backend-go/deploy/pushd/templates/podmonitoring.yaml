@@ -1,0 +1,38 @@
+{{- if and .Values.enabled .Values.podMonitoring.enabled }}
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  targetLabels:
+    fromPod:
+      - {from: service_name, to: service_name}
+  selector:
+    matchLabels:
+      {{- include "pushd.labels" . | nindent 6 }}
+  endpoints:
+    - {port: http, path: /metrics, interval: 15s}
+{{- if eq .Values.custody "live" }}
+---
+# Pusher alerts query the cluster Prometheus. GMP above uses a separate datasource.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ .Release.Name }}-custody
+  labels:
+    release: {{ .Values.environment }}-omi-kube-prometheus-stack
+spec:
+  jobLabel: app.kubernetes.io/name
+  selector:
+    matchLabels:
+      {{- include "pushd.labels" . | nindent 6 }}
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          action: keep
+          regex: omi_live_audio_unreceipted_sessions_total
+{{- end }}
+{{- end }}

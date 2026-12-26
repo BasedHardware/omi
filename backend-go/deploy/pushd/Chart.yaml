@@ -1,0 +1,5 @@
+apiVersion: v2
+name: pushd
+description: Go listen→pusher WebSocket server (shadow), replacing prod-omi-pusher
+type: application
+version: 0.1.0

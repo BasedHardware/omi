@@ -1,3 +1,11 @@
+// The shared HTTP layer for backend API calls (OAuth exchange is separate): auth header with a
+// five-minute expiry buffer and forced refresh, the standard request headers,
+// and the raw call path with retry and clock-skew handling.
+//
+// Token refresh and 401 retry are centralized here because per-caller token
+// handling produced divergent auth behavior, and while a custom API base URL
+// override is active the credential headers are stripped -- an override is a
+// hard boundary for Authorization and account-generation headers.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -7,20 +15,29 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart';
 
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/http/api_edge_throttle_telemetry.dart';
 import 'package:omi/backend/http/clock_skew_detector.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
+import 'package:omi/backend/http/streaming_error.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/utils/app_channel.dart';
+import 'package:omi/utils/id_token_claims.dart';
 import 'package:omi/utils/jwt_expiry.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/utils/storefront_region.dart';
 
 class ApiClient {
   static const Duration requestTimeoutRead = Duration(seconds: 30);
   static const Duration requestTimeoutWrite = Duration(seconds: 300);
+
+  static const Duration streamSetupTimeout = Duration(seconds: 60);
+  static const Duration streamInactivityTimeout = Duration(seconds: 60);
+  static const Duration streamTotalTimeout = Duration(seconds: 180);
 
   static void dispose() {
     HttpPoolManager.instance.dispose();
@@ -35,15 +52,38 @@ class AuthTokenUnavailableException implements Exception {
   String toString() => 'AuthTokenUnavailableException(${result.runtimeType})';
 }
 
+// A connection that dies mid-request reaches callers as a bare
+// http.ClientException: dart:io rewraps the socket error as
+// HttpException(<OS error text>), so the SocketException type and errno are
+// gone. iOS reports a network switch under an open upload as EADDRNOTAVAIL
+// ("Can't assign requested address", errno 49): the socket's local address
+// left with the old network.
+const _droppedConnectionMessages = [
+  "can't assign requested address", // EADDRNOTAVAIL (iOS)
+  'cannot assign requested address', // EADDRNOTAVAIL (Android)
+  'operation timed out', // ETIMEDOUT (iOS)
+  'connection timed out', // ETIMEDOUT (Android)
+  'no route to host', // EHOSTUNREACH
+  'broken pipe', // EPIPE
+  'read failed', // dart:io socket read error
+  'write failed', // dart:io socket write error
+  'bad_record_mac', // TLS record damaged in transit
+];
+
 // Normal-mode connectivity failures on mobile (no network, DNS failure,
 // connection reset, TLS handshake during reconnect, request timeout, OS abort
-// when the app backgrounds mid-upload). Reporting these to Crashlytics drowns
-// out real signal — caller logs them locally and either returns null or
-// rethrows for the upstream sync state machine.
+// when the app backgrounds mid-upload, a network switch under an open
+// connection). Reporting these to Crashlytics drowns out real signal — caller
+// logs them locally and either returns null or rethrows for the upstream sync
+// state machine.
 bool isTransientNetworkError(Object e) {
   if (e is SocketException) return true;
   if (e is HandshakeException) return true;
   if (e is TimeoutException) return true;
+  if (e is http.ClientException) {
+    final message = e.message.toLowerCase();
+    if (_droppedConnectionMessages.any(message.contains)) return true;
+  }
   final text = e is http.ClientException ? e.message : e.toString();
   final lower = text.toLowerCase();
   return text.contains('SocketException') ||
@@ -59,12 +99,68 @@ bool isTransientNetworkError(Object e) {
       lower.contains('software caused connection abort');
 }
 
-Future<String> getAuthHeader({bool expireTerminalSession = true}) async {
-  if (!AuthService.instance.isSignedIn()) {
-    throw AuthTokenUnavailableException(const AuthTokenMissingUser());
+Future<String> getAuthHeader({
+  bool expireTerminalSession = true,
+  AuthSessionSnapshot? sessionSnapshot,
+  AuthService? authService,
+  bool Function()? canSend,
+}) async {
+  final service = authService ?? AuthService.instance;
+  void ensureCurrentOwner() {
+    if (canSend?.call() == false) throw AuthTokenUnavailableException(const AuthTokenMissingUser());
   }
 
-  final storedToken = SharedPreferencesUtil().authToken;
+  ensureCurrentOwner();
+  if (sessionSnapshot != null) {
+    if (!service.isSessionSnapshotCurrent(sessionSnapshot)) {
+      throw AuthTokenUnavailableException(const AuthTokenMissingUser());
+    }
+    // Capture before awaiting refresh so a later session cannot substitute its
+    // token. The post-await snapshot check below binds either result to this
+    // same session.
+    final storedToken = SharedPreferencesUtil().authToken;
+    final refreshResult = await service.refreshIdToken();
+    ensureCurrentOwner();
+    if (!service.isSessionSnapshotCurrent(sessionSnapshot)) {
+      throw AuthTokenUnavailableException(const AuthTokenMissingUser());
+    }
+    switch (refreshResult) {
+      case AuthTokenSuccess(:final token):
+        return 'Bearer $token';
+      case AuthTokenMissingToken():
+        if (expireTerminalSession) {
+          await service.expireSession(const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingToken));
+        }
+        throw AuthTokenUnavailableException(refreshResult);
+      case AuthTokenTerminalFailure(:final code):
+        if (expireTerminalSession) {
+          await service.expireSession(
+            AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.terminalTokenFailure, code: code),
+          );
+        }
+        throw AuthTokenUnavailableException(refreshResult);
+      case AuthTokenTransientFailure():
+        final expiry = jwtExpiry(storedToken);
+        if (storedToken.isNotEmpty &&
+            !_signedForAnother(service, storedToken) &&
+            expiry != null &&
+            expiry.isAfter(DateTime.now().add(const Duration(minutes: 5)))) {
+          return 'Bearer $storedToken';
+        }
+        throw AuthTokenUnavailableException(refreshResult);
+      case _:
+        throw AuthTokenUnavailableException(refreshResult);
+    }
+  }
+
+  if (!service.isSignedIn()) {
+    throw AuthTokenUnavailableException(const AuthTokenMissingUser());
+  }
+  final account = service.signingUid;
+
+  final savedToken = SharedPreferencesUtil().authToken;
+  // During an account switch the saved token can still be the previous account's. It counts as missing.
+  final storedToken = _signedForAnother(service, savedToken) ? '' : savedToken;
   // The token's own exp outranks the cached copy: #11694 saw clients present a
   // three-day-dead token because the cached expiry had advanced without it.
   final expiry =
@@ -76,7 +172,10 @@ Future<String> getAuthHeader({bool expireTerminalSession = true}) async {
       (expiry.isBefore(DateTime.now().add(const Duration(minutes: 5))) && expiry.isAfter(DateTime.now())));
 
   if (!hasAuthToken || !isExpirationDateValid) {
-    final refreshResult = await AuthService.instance.refreshIdToken();
+    final refreshResult = await service.refreshIdToken();
+    ensureCurrentOwner();
+    // The request belongs to the account that started it, whoever is signed in after the refresh.
+    if (service.signingUid != account) throw AuthTokenUnavailableException(const AuthTokenMissingUser());
     switch (refreshResult) {
       case AuthTokenSuccess(:final token):
         SharedPreferencesUtil().authToken = token;
@@ -85,27 +184,28 @@ Future<String> getAuthHeader({bool expireTerminalSession = true}) async {
         if (expiry.isBefore(DateTime.now())) {
           // Preserve a still-valid token during transient refresh trouble, but
           // never reuse one whose expiration has already passed.
-          SharedPreferencesUtil().authToken = '';
+          SharedPreferencesUtil().dropExpiredAuthToken();
         }
         break;
       case AuthTokenMissingUser():
         throw AuthTokenUnavailableException(refreshResult);
       case AuthTokenMissingToken():
         if (expireTerminalSession) {
-          await AuthService.instance.expireSession(
+          await service.expireSession(
             const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingToken),
           );
         }
         throw AuthTokenUnavailableException(refreshResult);
       case AuthTokenTerminalFailure(:final code):
         if (expireTerminalSession) {
-          await AuthService.instance.expireSession(
+          await service.expireSession(
             AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.terminalTokenFailure, code: code),
           );
         }
         throw AuthTokenUnavailableException(refreshResult);
     }
-    hasAuthToken = SharedPreferencesUtil().authToken.isNotEmpty;
+    final savedNow = SharedPreferencesUtil().authToken;
+    hasAuthToken = savedNow.isNotEmpty && !_signedForAnother(service, savedNow);
     if (!hasAuthToken) throw AuthTokenUnavailableException(refreshResult);
   }
 
@@ -123,20 +223,40 @@ Future<Map<String, String>> buildHeaders({
   String? url,
   String? method,
   bool forWebSocket = false,
+  AuthSessionSnapshot? sessionSnapshot,
+  AuthService? authService,
+  bool Function()? canSend,
 }) async {
+  final effectiveAuthCheck = shouldHonorRequestedOmiAuth(
+    requested: requireAuthCheck,
+    customBackendActive: Env.hasApiBaseUrlOverride,
+    url: url,
+  );
   final headers = <String, String>{
     'X-Request-Start-Time': (DateTime.now().millisecondsSinceEpoch / 1000).toString(),
     'X-App-Platform': PlatformManager.instance.platform,
     'X-Device-Id-Hash': PlatformManager.instance.deviceIdHash,
     'X-App-Version': PlatformManager.instance.appVersion,
+    'X-Omi-Plan-Identity': '1',
     'X-App-Build': PlatformManager.instance.appBuild,
+    appChannelHeader: currentAppChannel().wire,
+    if (storefrontRegion() case final region?) storefrontRegionHeader: region,
     ...fromHeaders,
   };
+
+  // `fromHeaders` is used by older callers and may itself contain credentials.
+  // Treat the override as a hard boundary for every header source, including
+  // multipart/custom callers. Official Omi destinations remain explicitly
+  // trusted while an override is active.
+  if (Env.hasApiBaseUrlOverride && (url == null || !shouldAttachOmiCredentials(url))) {
+    headers.removeWhere(
+        (name, _) => name.toLowerCase() == 'authorization' || name.toLowerCase() == 'x-account-generation');
+  }
 
   if (shouldAttachAccountGenerationHeader(
     url: url,
     method: method,
-    requireAuthCheck: requireAuthCheck,
+    requireAuthCheck: effectiveAuthCheck,
     forWebSocket: forWebSocket,
   )) {
     final accountGeneration = AccountCutoverRuntime.instance.control.accountGeneration;
@@ -147,10 +267,15 @@ Future<Map<String, String>> buildHeaders({
     }
   }
 
-  if (requireAuthCheck) {
+  if (effectiveAuthCheck) {
     // Authenticated requests must never degrade into anonymous traffic. A
     // typed exception stops the request before it reaches the network.
-    headers['Authorization'] = await getAuthHeader(expireTerminalSession: expireTerminalSession);
+    headers['Authorization'] = await getAuthHeader(
+      expireTerminalSession: expireTerminalSession,
+      sessionSnapshot: sessionSnapshot,
+      authService: authService,
+      canSend: canSend,
+    );
   }
 
   return headers;
@@ -168,8 +293,11 @@ String normalizeOmiApiUrlForHostMatch(String url) {
 }
 
 bool _isRequiredAuthCheck(String url) {
-  // Agent VM endpoints always hit prod even when app uses dev
-  if (url.contains('api.omi.me')) return true;
+  if (shouldAttachOmiCredentials(url)) return true;
+  // A runtime override is a separate trust boundary. Never send the user's
+  // Omi credential to it, even when it happens to share a path with the
+  // configured API base URL.
+  if (Env.hasApiBaseUrlOverride) return false;
   final base = Env.apiBaseUrl;
   if (base != null && base.isNotEmpty) {
     final normalizedUrl = normalizeOmiApiUrlForHostMatch(url);
@@ -179,6 +307,28 @@ bool _isRequiredAuthCheck(String url) {
     }
   }
   return false;
+}
+
+/// Omi credentials are scoped to Omi-owned product API authorities. Hostname
+/// parsing avoids substring matches such as `api.omi.me.attacker.example`.
+/// A debug hermetic journey may additionally trust its registered loopback
+/// fixture; that registry stays empty for user-configured overrides.
+@visibleForTesting
+bool shouldAttachOmiCredentials(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || uri.host.isEmpty) return false;
+  if (Env.debugTrustedFixtureAuthority(uri)) return true;
+  if (!{'https', 'wss'}.contains(uri.scheme.toLowerCase())) return false;
+  return {'api.omi.me', 'api.omiapi.com'}.contains(uri.host.toLowerCase());
+}
+
+/// Central guard for callers that historically requested auth unconditionally.
+/// A custom backend remains credential-free, while explicit calls to an
+/// official Omi authority (such as the agent VM) retain authentication.
+bool shouldHonorRequestedOmiAuth({required bool requested, required bool customBackendActive, String? url}) {
+  if (!requested) return false;
+  if (!customBackendActive) return true;
+  return url != null && shouldAttachOmiCredentials(url);
 }
 
 const _mutatingHttpMethods = {'POST', 'PUT', 'PATCH', 'DELETE'};
@@ -207,8 +357,16 @@ Future<http.StreamedResponse> makeRawApiCall({
   bool signOutOn401 = true,
   Future<void>? abortTrigger,
   Duration timeout = const Duration(minutes: 5),
+  AuthSessionSnapshot? sessionSnapshot,
+  AuthService? authService,
+  Future<http.StreamedResponse> Function(http.Request request)? sendStreaming,
 }) async {
-  final requireAuthCheck = _isRequiredAuthCheck(url);
+  final service = authService ?? AuthService.instance;
+  final send = sendStreaming ?? (request) => HttpPoolManager.instance.sendStreaming(request, timeout: timeout);
+  if (sessionSnapshot != null && !service.isSessionSnapshotCurrent(sessionSnapshot)) {
+    return _authUnavailableStreamedResponse();
+  }
+  final requireAuthCheck = _isRequiredAuthCheck(url) || sessionSnapshot != null;
   try {
     var builtHeaders = await buildHeaders(
       requireAuthCheck: requireAuthCheck,
@@ -216,32 +374,73 @@ Future<http.StreamedResponse> makeRawApiCall({
       expireTerminalSession: signOutOn401,
       url: url,
       method: method,
+      sessionSnapshot: sessionSnapshot,
+      authService: service,
     );
+    if (sessionSnapshot != null && !service.isSessionSnapshotCurrent(sessionSnapshot)) {
+      return _authUnavailableStreamedResponse();
+    }
     var request = _buildStreamingRequest(url, builtHeaders, body, method, abortTrigger);
-    var response = await HttpPoolManager.instance.sendStreaming(request, timeout: timeout);
+    var response = await send(request);
+    if (sessionSnapshot != null && !service.isSessionSnapshotCurrent(sessionSnapshot)) {
+      await _discardStaleResponse(response);
+      return _authUnavailableStreamedResponse();
+    }
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
         firstResponse: response,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         disposeUnauthorizedResponse: _drainStreamedResponse,
+        disposeStaleResponse: _discardStaleResponse,
         expireTerminalSession: signOutOn401,
+        authService: service,
+        sessionSnapshot: sessionSnapshot,
         replay: () async {
+          if (sessionSnapshot != null && !service.isSessionSnapshotCurrent(sessionSnapshot)) {
+            throw AuthTokenUnavailableException(const AuthTokenMissingUser());
+          }
           builtHeaders = await buildHeaders(
             requireAuthCheck: true,
             fromHeaders: headers,
             expireTerminalSession: signOutOn401,
             url: url,
             method: method,
+            sessionSnapshot: sessionSnapshot,
+            authService: service,
           );
+          if (sessionSnapshot != null && !service.isSessionSnapshotCurrent(sessionSnapshot)) {
+            throw AuthTokenUnavailableException(const AuthTokenMissingUser());
+          }
           request = _buildStreamingRequest(url, builtHeaders, body, method, abortTrigger);
-          return HttpPoolManager.instance.sendStreaming(request, timeout: timeout);
+          return send(request);
         },
       );
       if (response.statusCode == 401) return _authUnavailableStreamedResponse();
     }
+    if (requireAuthCheck && response.statusCode == HttpStatus.forbidden) {
+      // The fence is in the body; read it once and hand the caller an
+      // equivalent response.
+      final materialized = await _materializeErrorResponse(response);
+      if (sessionSnapshot != null && !service.isSessionSnapshotCurrent(sessionSnapshot)) {
+        return _authUnavailableStreamedResponse();
+      }
+      await _expireSessionIfAccountDeleted(materialized.statusCode, materialized.body,
+          sentAuthorization: builtHeaders['Authorization'], authService: service);
+      return http.StreamedResponse(
+        Stream<List<int>>.value(materialized.bodyBytes),
+        materialized.statusCode,
+        contentLength: materialized.bodyBytes.length,
+        request: response.request,
+        headers: materialized.headers,
+        reasonPhrase: materialized.reasonPhrase,
+      );
+    }
     return response;
   } on AuthTokenUnavailableException catch (e) {
-    await _handleAuthUnavailable(e, expireTerminalSession: signOutOn401);
+    if (sessionSnapshot == null || service.isSessionSnapshotCurrent(sessionSnapshot)) {
+      await _handleAuthUnavailable(e, expireTerminalSession: signOutOn401);
+    }
     Logger.debug('Authenticated raw request blocked before send: ${e.result.runtimeType}');
     return _authUnavailableStreamedResponse();
   }
@@ -261,6 +460,17 @@ http.Request _buildStreamingRequest(
     request.body = body;
   }
   return request;
+}
+
+Future<void> _discardStaleResponse(http.StreamedResponse response) async {
+  try {
+    final subscription = response.stream.listen(null, onError: (Object _, StackTrace __) {});
+    // Discarded bodies need no connection-reuse drain. Cancel immediately,
+    // and bound provider cleanup so a stalled stream cannot hold the caller.
+    await subscription.cancel().timeout(const Duration(seconds: 1));
+  } catch (e) {
+    Logger.debug('Failed to cancel stale response: ${e.runtimeType}');
+  }
 }
 
 Future<void> _drainStreamedResponse(http.StreamedResponse response) async {
@@ -292,9 +502,55 @@ Future<http.Response> _materializeErrorResponse(http.StreamedResponse response) 
   }
 }
 
+/// The backend's deleted-account fence (`enforce_account_deletion_http_access`):
+/// every request of an account whose deletion wipe is pending or failed is
+/// answered 403 with this `detail.code`; WebSockets close with
+/// [accountDeletionWebSocketCloseCode]. Nothing the app can do with that
+/// account succeeds, so the session is terminal and the user goes back to
+/// sign-in instead of being walked into dead-end prompts (the forced
+/// language sheet whose save then fails).
+const String accountDeletionInProgressCode = 'account_deletion_in_progress';
+
+/// Both codes of that fence. The first is a deletion that can still be undone.
+const Set<String> accountDeletionCodes = {'account_pending_deletion', accountDeletionInProgressCode};
+const int accountDeletionWebSocketCloseCode = 4005;
+
+/// The wipe status carried by a deleted-account 403 body, or null when
+/// [body] is any other response.
+String? accountDeletionStatusOf(String body) {
+  if (body.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map) return null;
+    final detail = decoded['detail'];
+    if (detail is! Map || detail['code'] != accountDeletionInProgressCode) return null;
+    return detail['status']?.toString() ?? '';
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Expires the session (once; [AuthService.expireSession] is idempotent) when
+/// a 403 is the deleted-account fence. Any other 403 is left to the caller, and so is one that
+/// answers a request ([sentAuthorization]) of an account no longer signed in.
+Future<void> _expireSessionIfAccountDeleted(int statusCode, String body,
+    {required String? sentAuthorization, AuthService? authService, void Function()? beforeExpire}) async {
+  if (statusCode != HttpStatus.forbidden) return;
+  final status = accountDeletionStatusOf(body);
+  if (status == null) return;
+  beforeExpire?.call();
+  final service = authService ?? AuthService.instance;
+  if (_signedForAnother(service, sentAuthorization)) return;
+  Logger.debug('Account deletion in progress (wipe status: $status): expiring the session');
+  await service.expireSession(
+    AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.accountDeleted, code: status),
+  );
+}
+
 Future<void> _handleAuthUnavailable(
   AuthTokenUnavailableException exception, {
   required bool expireTerminalSession,
+  AuthService? authService,
 }) async {
   if (!expireTerminalSession) return;
   final event = switch (exception.result) {
@@ -306,25 +562,58 @@ Future<void> _handleAuthUnavailable(
       ),
     _ => null,
   };
-  if (event != null) await AuthService.instance.expireSession(event);
+  if (event != null) await (authService ?? AuthService.instance).expireSession(event);
 }
 
+/// Whether [token], or a header that carries it, was issued to an account other than the one signed in now.
+bool _signedForAnother(AuthService service, String? token) {
+  final account = idTokenAccount((token ?? '').replaceFirst('Bearer ', ''));
+  if (account == null) return false;
+  final signedIn = service.signingUid;
+  return signedIn != null && signedIn != account;
+}
+
+/// [sentAuthorization] is the header of the first try. The repeat is signed by whoever is signed in
+/// by then, so it goes out only while that is still the same account.
 @visibleForTesting
 Future<T> refreshAndReplayAfter401<T>({
   required T firstResponse,
+  required String? sentAuthorization,
   required int Function(T response) statusCode,
   required Future<T> Function() replay,
   required bool expireTerminalSession,
   Future<void> Function(T response)? disposeUnauthorizedResponse,
+  Future<void> Function(T response)? disposeStaleResponse,
   AuthService? authService,
   void Function(AuthTokenResult refresh)? onAuthRefresh,
+  AuthSessionSnapshot? sessionSnapshot,
+  bool Function()? canSend,
 }) async {
   final service = authService ?? AuthService.instance;
+  bool snapshotChanged() => sessionSnapshot != null && !service.isSessionSnapshotCurrent(sessionSnapshot);
+  bool sessionChanged() =>
+      snapshotChanged() || canSend?.call() == false || _signedForAnother(service, sentAuthorization);
+  Future<void> expireIfCurrent(AuthSessionExpiredEvent event) async {
+    if (expireTerminalSession && !sessionChanged()) await service.expireSession(event);
+  }
+
   await disposeUnauthorizedResponse?.call(firstResponse);
+  if (sessionChanged()) {
+    service.recordAuthenticatedRequest401(recovered: false, outcome: 'session_changed');
+    return firstResponse;
+  }
   final refresh = await service.refreshIdToken();
+  if (sessionChanged()) {
+    service.recordAuthenticatedRequest401(recovered: false, outcome: 'session_changed');
+    return firstResponse;
+  }
   onAuthRefresh?.call(refresh);
   switch (refresh) {
     case AuthTokenSuccess():
+      if (sessionChanged()) {
+        service.recordAuthenticatedRequest401(recovered: false, outcome: 'session_changed');
+        return firstResponse;
+      }
       late T replayed;
       try {
         replayed = await replay();
@@ -332,14 +621,19 @@ Future<T> refreshAndReplayAfter401<T>({
         service.recordAuthenticatedRequest401(recovered: false, outcome: 'replay_failed');
         rethrow;
       }
+      if (snapshotChanged()) {
+        service.recordAuthenticatedRequest401(recovered: false, outcome: 'session_changed');
+        await (disposeStaleResponse ?? disposeUnauthorizedResponse)?.call(replayed);
+        return firstResponse;
+      }
       final recovered = statusCode(replayed) != 401;
       if (!recovered) await disposeUnauthorizedResponse?.call(replayed);
       service.recordAuthenticatedRequest401(
         recovered: recovered,
         outcome: recovered ? 'refresh_succeeded' : 'backend_rejected_refreshed_token',
       );
-      if (!recovered && expireTerminalSession) {
-        await service.expireSession(
+      if (!recovered) {
+        await expireIfCurrent(
           const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.backendRejectedRefreshedToken),
         );
       }
@@ -349,23 +643,17 @@ Future<T> refreshAndReplayAfter401<T>({
       return firstResponse;
     case AuthTokenMissingUser():
       service.recordAuthenticatedRequest401(recovered: false, outcome: 'missing_user');
-      if (expireTerminalSession) {
-        await service.expireSession(const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingUser));
-      }
+      await expireIfCurrent(const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingUser));
       return firstResponse;
     case AuthTokenMissingToken():
       service.recordAuthenticatedRequest401(recovered: false, outcome: 'missing_token');
-      if (expireTerminalSession) {
-        await service.expireSession(const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingToken));
-      }
+      await expireIfCurrent(const AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.missingToken));
       return firstResponse;
     case AuthTokenTerminalFailure(:final code):
       service.recordAuthenticatedRequest401(recovered: false, outcome: 'terminal_token_failure');
-      if (expireTerminalSession) {
-        await service.expireSession(
-          AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.terminalTokenFailure, code: code),
-        );
-      }
+      await expireIfCurrent(
+        AuthSessionExpiredEvent(reason: AuthSessionExpirationReason.terminalTokenFailure, code: code),
+      );
       return firstResponse;
   }
 }
@@ -383,26 +671,43 @@ Future<http.Response> sendUncaughtApiCall({
   required String method,
   Duration? timeout,
   int? retries,
+  bool retryServerErrors = true,
   bool signOutOn401 = true,
+  bool shareGet = true,
   ApiExecutionSeams? execution,
+  bool Function()? canSend,
   void Function(AuthTokenResult refresh)? onAuthRefresh,
 }) async {
+  void ensureCurrentOwner() {
+    if (canSend != null && !canSend()) throw AuthTokenUnavailableException(const AuthTokenMissingUser());
+  }
+
+  ensureCurrentOwner();
   if (execution != null) {
     var builtHeaders = await execution.headers(ApiRequest(url: url, method: method, headers: headers, body: body));
+    ensureCurrentOwner();
     var response = await execution.transport(ApiRequest(url: url, method: method, headers: builtHeaders, body: body));
     if (response.statusCode == 401) {
+      ensureCurrentOwner();
       response = await refreshAndReplayAfter401(
         firstResponse: response,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         expireTerminalSession: signOutOn401,
         authService: execution.auth,
+        canSend: canSend,
         onAuthRefresh: onAuthRefresh,
         replay: () async {
           builtHeaders = await execution.headers(ApiRequest(url: url, method: method, headers: headers, body: body));
+          ensureCurrentOwner();
           return execution.transport(ApiRequest(url: url, method: method, headers: builtHeaders, body: body));
         },
       );
     }
+    await _expireSessionIfAccountDeleted(response.statusCode, response.body,
+        sentAuthorization: builtHeaders['Authorization'],
+        authService: execution.auth,
+        beforeExpire: ensureCurrentOwner);
     return response;
   }
 
@@ -413,22 +718,31 @@ Future<http.Response> sendUncaughtApiCall({
     expireTerminalSession: signOutOn401,
     url: url,
     method: method,
+    canSend: canSend,
   );
 
   final effectiveTimeout = timeout ?? (method == 'GET' ? ApiClient.requestTimeoutRead : ApiClient.requestTimeoutWrite);
   final effectiveRetries = retries ?? 1;
 
   http.Response response = await HttpPoolManager.instance.send(
-    () => _buildRequest(url, builtHeaders, body, method),
+    () {
+      ensureCurrentOwner();
+      return _buildRequest(url, builtHeaders, body, method);
+    },
     timeout: effectiveTimeout,
     retries: effectiveRetries,
+    retryServerErrors: retryServerErrors,
+    shareGet: shareGet,
   );
 
   if (requireAuthCheck && response.statusCode == 401) {
+    ensureCurrentOwner();
     response = await refreshAndReplayAfter401(
       firstResponse: response,
+      sentAuthorization: builtHeaders['Authorization'],
       statusCode: (value) => value.statusCode,
       expireTerminalSession: signOutOn401,
+      canSend: canSend,
       onAuthRefresh: onAuthRefresh,
       replay: () async {
         builtHeaders = await buildHeaders(
@@ -437,19 +751,32 @@ Future<http.Response> sendUncaughtApiCall({
           expireTerminalSession: signOutOn401,
           url: url,
           method: method,
+          canSend: canSend,
         );
         return HttpPoolManager.instance.send(
-          () => _buildRequest(url, builtHeaders, body, method),
+          () {
+            ensureCurrentOwner();
+            return _buildRequest(url, builtHeaders, body, method);
+          },
           timeout: effectiveTimeout,
           retries: 0,
+          shareGet: shareGet,
         );
       },
     );
+  }
+  if (requireAuthCheck) {
+    await _expireSessionIfAccountDeleted(response.statusCode, response.body,
+        sentAuthorization: builtHeaders['Authorization'], beforeExpire: ensureCurrentOwner);
   }
 
   _checkClockSkewResponse(response);
   return response;
 }
+
+/// A caller that owns bounded diagnostics can distinguish null responses
+/// without receiving an exception containing a URL or a response body.
+enum ApiNoResponse { authUnavailable, timeout, connection, unexpected }
 
 Future<http.Response?> makeApiCall({
   required String url,
@@ -458,7 +785,12 @@ Future<http.Response?> makeApiCall({
   required String method,
   Duration? timeout,
   int? retries,
+  bool retryServerErrors = true,
   bool signOutOn401 = true,
+  bool shareGet = true,
+  ApiExecutionSeams? execution,
+  bool Function()? canSend,
+  void Function(ApiNoResponse)? onNoResponse,
 }) async {
   try {
     return await sendUncaughtApiCall(
@@ -468,16 +800,28 @@ Future<http.Response?> makeApiCall({
       method: method,
       timeout: timeout,
       retries: retries,
+      retryServerErrors: retryServerErrors,
       signOutOn401: signOutOn401,
+      shareGet: shareGet,
+      execution: execution,
+      canSend: canSend,
     );
   } on AuthTokenUnavailableException catch (e) {
-    await _handleAuthUnavailable(e, expireTerminalSession: signOutOn401);
+    await _handleAuthUnavailable(e,
+        expireTerminalSession: signOutOn401 && (canSend?.call() ?? true), authService: execution?.auth);
+    onNoResponse?.call(ApiNoResponse.authUnavailable);
     Logger.debug('Authenticated HTTP request blocked before send: ${e.result.runtimeType}');
     return null;
   } catch (e, stackTrace) {
-    Logger.debug('HTTP request failed: $e, $stackTrace');
-    if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+    Logger.debug('HTTP request failed: ${e.runtimeType}, $stackTrace');
+    if (onNoResponse != null) {
+      onNoResponse(e is TimeoutException
+          ? ApiNoResponse.timeout
+          : isTransientNetworkError(e) || e is http.ClientException
+              ? ApiNoResponse.connection
+              : ApiNoResponse.unexpected);
+    } else if (!isTransientNetworkError(e)) {
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     return null;
   }
@@ -532,7 +876,10 @@ Future<http.StreamedResponse> _sendMultipartWithProgress(
     ),
   );
 
-  final streamedRequest = http.StreamedRequest(request.method, request.url);
+  final abortTrigger = request is http.Abortable ? (request as http.Abortable).abortTrigger : null;
+  final streamedRequest = abortTrigger == null
+      ? http.StreamedRequest(request.method, request.url)
+      : http.AbortableStreamedRequest(request.method, request.url, abortTrigger: abortTrigger);
   streamedRequest.headers.addAll(request.headers);
   streamedRequest.contentLength = totalBytes;
 
@@ -546,9 +893,13 @@ Future<http.StreamedResponse> _sendMultipartWithProgress(
     cancelOnError: true,
   );
 
-  final future = HttpPoolManager.instance.sendStreaming(streamedRequest);
-  future.whenComplete(subscription.cancel);
-  return future;
+  try {
+    return await HttpPoolManager.instance.sendStreaming(streamedRequest);
+  } finally {
+    // Keep cleanup on the caller's future so a handled send failure does not
+    // also escape through an unobserved whenComplete future.
+    await subscription.cancel();
+  }
 }
 
 Future<http.MultipartRequest> _buildMultipartRequest({
@@ -558,16 +909,34 @@ Future<http.MultipartRequest> _buildMultipartRequest({
   required Map<String, String> fields,
   required String fileFieldName,
   required String method,
+  Future<void>? abortTrigger,
+  Map<String, File> namedFiles = const {},
+  Map<String, List<int>> wireBytes = const {},
 }) async {
-  var request = http.MultipartRequest(method, Uri.parse(url));
+  // Abortable when a trigger is supplied: an abandoned POST (setup deadline
+  // expired) must not keep running server-side, or a user retry submits the
+  // same turn twice. http 1.6 exposes this via AbortableMultipartRequest.
+  var request = abortTrigger == null
+      ? http.MultipartRequest(method, Uri.parse(url))
+      : http.AbortableMultipartRequest(method, Uri.parse(url), abortTrigger: abortTrigger);
   request.headers.addAll(headers);
   request.fields.addAll(fields);
 
   for (var file in files) {
+    final replacement = wireBytes[file.path];
+    if (replacement != null) {
+      request.files.add(http.MultipartFile.fromBytes(fileFieldName, replacement, filename: basename(file.path)));
+      continue;
+    }
     var stream = http.ByteStream(file.openRead());
     var length = await file.length();
     var multipartFile = http.MultipartFile(fileFieldName, stream, length, filename: basename(file.path));
     request.files.add(multipartFile);
+  }
+  for (var entry in namedFiles.entries) {
+    var length = await entry.value.length();
+    var stream = http.ByteStream(entry.value.openRead());
+    request.files.add(http.MultipartFile(entry.key, stream, length, filename: basename(entry.value.path)));
   }
 
   return request;
@@ -575,15 +944,38 @@ Future<http.MultipartRequest> _buildMultipartRequest({
 
 typedef UploadProgressCallback = void Function(int bytesSent, int totalBytes, double speedKBps);
 
+/// The upload send has a header timeout, but the body read had none: a socket
+/// that dies after the headers would hold the upload lane (and its transfer
+/// pass) forever. Bodies here are small JSON acknowledgements.
+const multipartBodyReadTimeout = Duration(minutes: 2);
+
+Future<http.Response> _readMultipartBody(http.StreamedResponse response) =>
+    http.Response.fromStream(response).timeout(multipartBodyReadTimeout);
+
 Future<http.Response> makeMultipartApiCall({
   required String url,
   required List<File> files,
   Map<String, String> headers = const {},
+  Map<String, String> Function()? headersAtSend,
   Map<String, String> fields = const {},
   String fileFieldName = 'files',
   String method = 'POST',
   UploadProgressCallback? onUploadProgress,
+  Future<void>? abortTrigger,
+  Map<String, File> namedFiles = const {},
+  Map<String, List<int>> wireBytes = const {},
+  void Function() Function(int bytes)? onAttemptBody,
 }) async {
+  Future<http.Response> send(http.MultipartRequest request) async {
+    if (headersAtSend != null) request.headers.addAll(headersAtSend());
+    final finish = onAttemptBody?.call(request.contentLength);
+    try {
+      return await _readMultipartBody(await _sendMultipartWithProgress(request, onUploadProgress));
+    } finally {
+      finish?.call();
+    }
+  }
+
   try {
     final bool requireAuthCheck = _isRequiredAuthCheck(url);
     Map<String, String> builtHeaders = await buildHeaders(
@@ -600,14 +992,17 @@ Future<http.Response> makeMultipartApiCall({
       fields: fields,
       fileFieldName: fileFieldName,
       method: method,
+      abortTrigger: abortTrigger,
+      namedFiles: namedFiles,
+      wireBytes: wireBytes,
     );
 
-    var streamedResponse = await _sendMultipartWithProgress(request, onUploadProgress);
-    var response = await http.Response.fromStream(streamedResponse);
+    var response = await send(request);
 
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
         firstResponse: response,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         expireTerminalSession: true,
         replay: () async {
@@ -619,11 +1014,17 @@ Future<http.Response> makeMultipartApiCall({
             fields: fields,
             fileFieldName: fileFieldName,
             method: method,
+            abortTrigger: abortTrigger,
+            namedFiles: namedFiles,
+            wireBytes: wireBytes,
           );
-          streamedResponse = await _sendMultipartWithProgress(request, onUploadProgress);
-          return http.Response.fromStream(streamedResponse);
+          return send(request);
         },
       );
+    }
+    if (requireAuthCheck) {
+      await _expireSessionIfAccountDeleted(response.statusCode, response.body,
+          sentAuthorization: builtHeaders['Authorization']);
     }
 
     _checkClockSkewResponse(response);
@@ -633,9 +1034,9 @@ Future<http.Response> makeMultipartApiCall({
     Logger.debug('Authenticated multipart request blocked before send: ${e.result.runtimeType}');
     return http.Response('', 401, reasonPhrase: 'Authentication unavailable');
   } catch (e, stackTrace) {
-    Logger.debug('Multipart HTTP request failed: $e, $stackTrace');
+    Logger.debug('Multipart HTTP request failed: ${e.runtimeType}, $stackTrace');
     if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     rethrow;
   }
@@ -673,11 +1074,13 @@ Future<http.Response> makeMultipartApiCallUnpooled({
     HttpPoolManager.stampRequestTime(request);
 
     var streamedResponse = await client.send(request).timeout(const Duration(minutes: 10));
-    var response = await http.Response.fromStream(streamedResponse);
+    ApiEdgeThrottleTelemetry.instance.observe(request, streamedResponse);
+    var response = await _readMultipartBody(streamedResponse);
 
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
         firstResponse: response,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         expireTerminalSession: true,
         replay: () async {
@@ -692,9 +1095,14 @@ Future<http.Response> makeMultipartApiCallUnpooled({
           );
           HttpPoolManager.stampRequestTime(request);
           streamedResponse = await client.send(request).timeout(const Duration(minutes: 10));
-          return http.Response.fromStream(streamedResponse);
+          ApiEdgeThrottleTelemetry.instance.observe(request, streamedResponse);
+          return _readMultipartBody(streamedResponse);
         },
       );
+    }
+    if (requireAuthCheck) {
+      await _expireSessionIfAccountDeleted(response.statusCode, response.body,
+          sentAuthorization: builtHeaders['Authorization']);
     }
 
     _checkClockSkewResponse(response);
@@ -704,9 +1112,9 @@ Future<http.Response> makeMultipartApiCallUnpooled({
     Logger.debug('Authenticated unpooled multipart request blocked before send: ${e.result.runtimeType}');
     return http.Response('', 401, reasonPhrase: 'Authentication unavailable');
   } catch (e, stackTrace) {
-    Logger.debug('Unpooled multipart HTTP request failed: $e, $stackTrace');
+    Logger.debug('Unpooled multipart HTTP request failed: ${e.runtimeType}, $stackTrace');
     if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     rethrow;
   } finally {
@@ -714,75 +1122,36 @@ Future<http.Response> makeMultipartApiCallUnpooled({
   }
 }
 
-Stream<String> makeStreamingApiCall({
-  required String url,
-  Map<String, String> headers = const {},
-  String body = '',
-  String method = 'POST',
-}) async* {
+class ApiStreamingSeams {
+  const ApiStreamingSeams({required this.transport, this.headers, this.auth});
+
+  final Future<http.StreamedResponse> Function(http.BaseRequest request) transport;
+  final Future<Map<String, String>> Function(ApiRequest request)? headers;
+  final AuthService? auth;
+}
+
+Stream<String> _sseBlocks(Stream<List<int>> byteStream) async* {
+  final iterator = StreamIterator(byteStream.transform(utf8.decoder));
+  final totalExpired = Completer<bool>();
+  var expired = false;
+  final totalTimer = Timer(ApiClient.streamTotalTimeout, () {
+    expired = true;
+    if (!totalExpired.isCompleted) totalExpired.complete(false);
+  });
+  // Stateful SSE parser: buffer partial data across TCP reads and only
+  // emit complete events delimited by \n\n.  The previous 1024-byte
+  // heuristic failed when TCP segments split an SSE line at arbitrary
+  // byte boundaries (see issue #6284).
+  var remainder = '';
   try {
-    final requireAuthCheck = _isRequiredAuthCheck(url);
-    var builtHeaders = await buildHeaders(
-      requireAuthCheck: requireAuthCheck,
-      fromHeaders: headers,
-      url: url,
-      method: method,
-    );
-
-    var request = http.Request(method, Uri.parse(url));
-    request.headers.addAll(builtHeaders);
-
-    if (body.isNotEmpty) {
-      request.headers['Content-Type'] = 'application/json';
-      request.body = body;
-    }
-
-    var streamedResponse = await HttpPoolManager.instance.sendStreaming(request);
-
-    if (requireAuthCheck && streamedResponse.statusCode == 401) {
-      streamedResponse = await refreshAndReplayAfter401(
-        firstResponse: streamedResponse,
-        statusCode: (value) => value.statusCode,
-        disposeUnauthorizedResponse: _drainStreamedResponse,
-        expireTerminalSession: true,
-        replay: () async {
-          builtHeaders = await buildHeaders(requireAuthCheck: true, fromHeaders: headers, url: url, method: method);
-          request = http.Request(method, Uri.parse(url));
-          request.headers.addAll(builtHeaders);
-          if (body.isNotEmpty) {
-            request.headers['Content-Type'] = 'application/json';
-            request.body = body;
-          }
-          return HttpPoolManager.instance.sendStreaming(request);
-        },
-      );
-      if (streamedResponse.statusCode == 401) return;
-    }
-
-    if (streamedResponse.statusCode != 200) {
-      // Materialize error responses so clock-skew detection sees the JSON body;
-      // streamed responses previously bypassed _checkClockSkewResponse().
-      final errorResponse = await _materializeErrorResponse(streamedResponse);
-      _checkClockSkewResponse(errorResponse);
-      Logger.error('Streaming request failed: ${errorResponse.statusCode}');
-      if (errorResponse.statusCode == 402) {
-        try {
-          final body = errorResponse.body;
-          yield 'error:402:$body';
-        } catch (_) {
-          yield 'error:402:{}';
-        }
-      }
-      return;
-    }
-
-    // Stateful SSE parser: buffer partial data across TCP reads and only
-    // emit complete events delimited by \n\n.  The previous 1024-byte
-    // heuristic failed when TCP segments split an SSE line at arbitrary
-    // byte boundaries (see issue #6284).
-    var remainder = '';
-    await for (var data in streamedResponse.stream.transform(utf8.decoder)) {
-      remainder += data;
+    while (true) {
+      if (expired) throw TimeoutException('stream exceeded total bound');
+      final next = iterator.moveNext().timeout(ApiClient.streamInactivityTimeout);
+      next.ignore();
+      final hasNext = await Future.any<bool>([next, totalExpired.future]);
+      if (expired) throw TimeoutException('stream exceeded total bound');
+      if (!hasNext) break;
+      remainder += iterator.current;
       var parts = remainder.split('\n\n');
       // Last element is either empty (if data ended with \n\n) or
       // an incomplete fragment — keep it in the remainder.
@@ -793,19 +1162,172 @@ Stream<String> makeStreamingApiCall({
         }
       }
     }
-
     // Flush any trailing data that wasn't terminated by \n\n
     if (remainder.isNotEmpty) {
       yield remainder;
     }
+  } catch (e) {
+    throw _classifyStreamError(e);
+  } finally {
+    totalTimer.cancel();
+    await iterator.cancel();
+  }
+}
+
+ChatStreamException _classifyStreamError(Object e) {
+  if (e is TimeoutException) return const ChatStreamException(ChatStreamFailureClass.timeout);
+  // The setup-deadline abort fires exactly when the wait expired, so it is the
+  // timeout failure, not an unknown client error.
+  if (e is http.RequestAbortedException) return const ChatStreamException(ChatStreamFailureClass.timeout);
+  if (isTransientNetworkError(e)) return const ChatStreamException(ChatStreamFailureClass.offline);
+  return classifyChatStreamFailure(e);
+}
+
+Stream<String> _streamErrorOrThrow(
+  http.StreamedResponse response, {
+  void Function(http.Response response)? onErrorResponse,
+}) async* {
+  try {
+    // Materialize error responses so clock-skew detection sees the JSON body;
+    // streamed responses previously bypassed _checkClockSkewResponse().
+    final errorResponse = await _materializeErrorResponse(response).timeout(ApiClient.streamSetupTimeout);
+    _checkClockSkewResponse(errorResponse);
+    onErrorResponse?.call(errorResponse);
+    Logger.error('Streaming request failed: ${errorResponse.statusCode}');
+    if (errorResponse.statusCode == 401) {
+      throw const ChatStreamException(ChatStreamFailureClass.notSignedIn, statusCode: 401);
+    }
+    if (errorResponse.statusCode == 402) {
+      try {
+        yield 'error:402:${errorResponse.body}';
+      } catch (_) {
+        yield 'error:402:{}';
+      }
+      return;
+    }
+    if (errorResponse.statusCode == 404) {
+      try {
+        final error = jsonDecode(errorResponse.body);
+        if (error is Map && error['detail'] == 'live_recap_unavailable') {
+          throw const ChatStreamException(ChatStreamFailureClass.server,
+              statusCode: 404, detail: 'live_recap_unavailable');
+        }
+      } on FormatException {
+        // Other 404 responses keep the normal streaming failure classification.
+      }
+    }
+    throw ChatStreamException(ChatStreamFailureClass.server, statusCode: errorResponse.statusCode);
+  } catch (e) {
+    throw e is ChatStreamException ? e : _classifyStreamError(e);
+  }
+}
+
+Stream<String> makeStreamingApiCall({
+  required String url,
+  Map<String, String> headers = const {},
+  String body = '',
+  String method = 'POST',
+  ApiStreamingSeams? seams,
+  Future<void>? cancelSignal,
+  bool Function()? canDispatch,
+  // The whole refusal (status, headers, body) before it becomes a ChatStreamException, for a caller
+  // that reads typed error details.
+  void Function(http.Response response)? onErrorResponse,
+}) async* {
+  // Setup-deadline abort (same rationale as the multipart variant): the POST
+  // must die with the wait, or a retry can submit the chat turn twice. Armed
+  // before the try so the error handlers can cancel it.
+  final setupAbort = Completer<void>();
+  final setupAbortTimer = Timer(ApiClient.streamSetupTimeout, () {
+    if (!setupAbort.isCompleted) setupAbort.complete();
+  });
+  // The caller's stop aborts the request at any point, including mid-body, so
+  // the server sees the disconnect and stops generating.
+  cancelSignal?.then((_) {
+    if (!setupAbort.isCompleted) setupAbort.complete();
+  });
+  try {
+    final requireAuthCheck = _isRequiredAuthCheck(url);
+    final apiRequest = ApiRequest(url: url, method: method, headers: headers, body: body);
+    final send = seams?.transport ??
+        (request) => HttpPoolManager.instance.sendStreaming(request, timeout: ApiClient.streamSetupTimeout);
+    Future<Map<String, String>> requestHeaders() => seams?.headers != null
+        ? seams!.headers!(apiRequest)
+        : buildHeaders(
+            requireAuthCheck: requireAuthCheck,
+            fromHeaders: headers,
+            url: url,
+            method: method,
+            authService: seams?.auth,
+          );
+
+    var builtHeaders = await requestHeaders().timeout(ApiClient.streamSetupTimeout);
+
+    http.Request buildRequest() {
+      final request = http.AbortableRequest(method, Uri.parse(url), abortTrigger: setupAbort.future);
+      request.headers.addAll(builtHeaders);
+      if (body.isNotEmpty) {
+        request.headers['Content-Type'] = 'application/json';
+        request.body = body;
+      }
+      return request;
+    }
+
+    Future<http.StreamedResponse> sendCurrentRequest() {
+      if (canDispatch?.call() == false) {
+        throw const ChatStreamException(ChatStreamFailureClass.notSignedIn);
+      }
+      return send(buildRequest()).timeout(ApiClient.streamSetupTimeout);
+    }
+
+    var streamedResponse = await sendCurrentRequest();
+
+    AuthTokenResult? observedRefresh;
+    if (requireAuthCheck && streamedResponse.statusCode == 401) {
+      streamedResponse = await refreshAndReplayAfter401(
+        firstResponse: streamedResponse,
+        sentAuthorization: builtHeaders['Authorization'],
+        statusCode: (value) => value.statusCode,
+        disposeUnauthorizedResponse: _drainStreamedResponse,
+        expireTerminalSession: true,
+        authService: seams?.auth,
+        onAuthRefresh: (refresh) => observedRefresh = refresh,
+        replay: () async {
+          builtHeaders = await requestHeaders().timeout(ApiClient.streamSetupTimeout);
+          return sendCurrentRequest();
+        },
+      ).timeout(ApiClient.streamSetupTimeout);
+      if (streamedResponse.statusCode == 401 && observedRefresh is AuthTokenTransientFailure) {
+        throw const ChatStreamException(ChatStreamFailureClass.offline, statusCode: 401);
+      }
+    }
+
+    if (streamedResponse.statusCode != 200) {
+      setupAbortTimer.cancel();
+      yield* _streamErrorOrThrow(streamedResponse, onErrorResponse: onErrorResponse);
+      return;
+    }
+
+    // Headers arrived: the setup deadline no longer applies. Cancel before the
+    // body streams so the abort cannot kill a healthy long-lived SSE read
+    // (inactivity/total stream timeouts govern that phase).
+    setupAbortTimer.cancel();
+    yield* _sseBlocks(streamedResponse.stream);
   } on AuthTokenUnavailableException catch (e) {
+    setupAbortTimer.cancel();
     await _handleAuthUnavailable(e, expireTerminalSession: true);
     Logger.debug('Authenticated streaming request blocked before send: ${e.result.runtimeType}');
+    throw ChatStreamException(
+      e.result is AuthTokenTransientFailure ? ChatStreamFailureClass.offline : ChatStreamFailureClass.notSignedIn,
+    );
   } catch (e, stackTrace) {
-    Logger.error('Streaming request error: $e');
-    if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+    setupAbortTimer.cancel();
+    final failure = _classifyStreamError(e);
+    Logger.error('Streaming request error: ${failure.kind} status=${failure.statusCode}');
+    if (!isTransientNetworkError(e) && e is! ChatStreamException && e is! TimeoutException) {
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
+    throw failure;
   }
 }
 
@@ -815,90 +1337,97 @@ Stream<String> makeMultipartStreamingApiCall({
   Map<String, String> headers = const {},
   Map<String, String> fields = const {},
   String fileFieldName = 'files',
+  ApiStreamingSeams? seams,
+  Future<void>? abort,
 }) async* {
+  // Setup-deadline abort: without this, the timeout below abandons the wait
+  // but the POST keeps running and can still reach the server — a retry then
+  // submits the same chat turn twice. The trigger aborts the in-flight
+  // request as soon as the deadline passes. Armed before the try so the
+  // error handlers can cancel it.
+  final setupAbort = Completer<void>();
+  final setupAbortTimer = Timer(ApiClient.streamSetupTimeout, () {
+    if (!setupAbort.isCompleted) setupAbort.complete();
+  });
   try {
     final bool requireAuthCheck = _isRequiredAuthCheck(url);
-    Map<String, String> builtHeaders = await buildHeaders(
-      requireAuthCheck: requireAuthCheck,
-      fromHeaders: headers,
-      url: url,
-      method: 'POST',
-    );
+    final apiRequest = ApiRequest(url: url, method: 'POST', headers: headers, body: '');
+    final send = seams?.transport ??
+        (request) => HttpPoolManager.instance.sendStreaming(request, timeout: ApiClient.streamSetupTimeout);
+    Future<Map<String, String>> requestHeaders() => seams?.headers != null
+        ? seams!.headers!(apiRequest)
+        : buildHeaders(
+            requireAuthCheck: requireAuthCheck,
+            fromHeaders: headers,
+            url: url,
+            method: 'POST',
+            authService: seams?.auth,
+          );
 
-    var request = await _buildMultipartRequest(
-      url: url,
-      files: files,
-      headers: builtHeaders,
-      fields: fields,
-      fileFieldName: fileFieldName,
-      method: 'POST',
-    );
+    Map<String, String> builtHeaders = await requestHeaders().timeout(ApiClient.streamSetupTimeout);
 
-    var response = await HttpPoolManager.instance.sendStreaming(request);
+    Future<http.MultipartRequest> buildRequest() => _buildMultipartRequest(
+          url: url,
+          files: files,
+          headers: builtHeaders,
+          fields: fields,
+          fileFieldName: fileFieldName,
+          method: 'POST',
+          // A caller's abort (for example a total response deadline) also ends the
+          // request mid-body, so a stalled stream cannot keep the turn running.
+          abortTrigger: abort == null ? setupAbort.future : Future.any([setupAbort.future, abort]),
+        );
 
+    var response = await send(await buildRequest()).timeout(ApiClient.streamSetupTimeout);
+
+    AuthTokenResult? observedRefresh;
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
         firstResponse: response,
+        sentAuthorization: builtHeaders['Authorization'],
         statusCode: (value) => value.statusCode,
         disposeUnauthorizedResponse: _drainStreamedResponse,
         expireTerminalSession: true,
+        authService: seams?.auth,
+        onAuthRefresh: (refresh) => observedRefresh = refresh,
         replay: () async {
-          builtHeaders = await buildHeaders(requireAuthCheck: true, fromHeaders: headers, url: url, method: 'POST');
-          request = await _buildMultipartRequest(
-            url: url,
-            files: files,
-            headers: builtHeaders,
-            fields: fields,
-            fileFieldName: fileFieldName,
-            method: 'POST',
-          );
-          return HttpPoolManager.instance.sendStreaming(request);
+          builtHeaders = await requestHeaders().timeout(ApiClient.streamSetupTimeout);
+          return send(await buildRequest()).timeout(ApiClient.streamSetupTimeout);
         },
-      );
-      if (response.statusCode == 401) return;
+      ).timeout(ApiClient.streamSetupTimeout);
+      if (response.statusCode == 401 && observedRefresh is AuthTokenTransientFailure) {
+        throw const ChatStreamException(ChatStreamFailureClass.offline, statusCode: 401);
+      }
     }
 
     if (response.statusCode != 200) {
-      // Materialize error responses so clock-skew detection sees the JSON body;
-      // streamed responses previously bypassed _checkClockSkewResponse().
-      final errorResponse = await _materializeErrorResponse(response);
-      _checkClockSkewResponse(errorResponse);
-      Logger.error('Multipart streaming request failed: ${errorResponse.statusCode}');
-      if (errorResponse.statusCode == 402) {
-        try {
-          final body = errorResponse.body;
-          yield 'error:402:$body';
-        } catch (_) {
-          yield 'error:402:{}';
-        }
-      }
+      setupAbortTimer.cancel();
+      yield* _streamErrorOrThrow(response);
       return;
     }
 
-    // Stateful SSE parser: see makeStreamingApiCall for rationale (issue #6284).
-    var remainder = '';
-    await for (var data in response.stream.transform(utf8.decoder)) {
-      remainder += data;
-      var parts = remainder.split('\n\n');
-      remainder = parts.removeLast();
-      for (var part in parts) {
-        if (part.isNotEmpty) {
-          yield part;
-        }
-      }
-    }
+    // Headers arrived: the setup deadline no longer applies (see
+    // makeStreamingApiCall). The inactivity/total stream timeouts govern the
+    // body phase.
+    setupAbortTimer.cancel();
 
-    if (remainder.isNotEmpty) {
-      yield remainder;
-    }
+    // Stateful SSE parser: see makeStreamingApiCall for rationale (issue #6284).
+    yield* _sseBlocks(response.stream);
   } on AuthTokenUnavailableException catch (e) {
+    setupAbortTimer.cancel();
     await _handleAuthUnavailable(e, expireTerminalSession: true);
     Logger.debug('Authenticated multipart streaming request blocked before send: ${e.result.runtimeType}');
+    throw ChatStreamException(
+      e.result is AuthTokenTransientFailure ? ChatStreamFailureClass.offline : ChatStreamFailureClass.notSignedIn,
+    );
   } catch (e, stackTrace) {
-    Logger.error('Multipart streaming request error: $e');
-    if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': 'POST'});
+    setupAbortTimer.cancel();
+    final failure = _classifyStreamError(e);
+    Logger.error('Multipart streaming request error: ${failure.kind} status=${failure.statusCode}');
+    if (!isTransientNetworkError(e) && e is! ChatStreamException && e is! TimeoutException) {
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': 'POST'});
     }
+    throw failure;
   }
 }
 
@@ -923,7 +1452,6 @@ dynamic extractContentFromResponse(
     return data['choices'][0]['message']['content'];
   } else {
     Logger.debug('Error fetching data: ${response?.statusCode}');
-    // TODO: handle error, better specially for script migration
     PlatformManager.instance.crashReporter.reportCrash(
       Exception('Error fetching data: ${response?.statusCode}'),
       StackTrace.current,

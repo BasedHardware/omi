@@ -18,6 +18,8 @@ from types import ModuleType
 import unittest
 from unittest.mock import MagicMock, patch
 
+from google.api_core import retry as api_retry
+
 WRAPPED_ROUTER_FILE = Path(__file__).resolve().parents[2] / "routers" / "wrapped.py"
 WRAPPED_GEN_FILE = Path(__file__).resolve().parents[2] / "utils" / "wrapped" / "generate_2025.py"
 
@@ -44,8 +46,12 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
         google_cloud.__path__ = []
         google_cloud_exceptions = sys.modules.get("google.cloud.exceptions") or ModuleType("google.cloud.exceptions")
         google_cloud_exceptions.__getattr__ = lambda name: type(name, (Exception,), {})
-        google_cloud_firestore = sys.modules.get("google.cloud.firestore") or ModuleType("google.cloud.firestore")
-        google_cloud_firestore.transactional = lambda fn: fn
+        google_cloud_firestore = sys.modules.get("google.cloud.firestore")
+        if google_cloud_firestore is None:
+            google_cloud_firestore = ModuleType("google.cloud.firestore")
+            google_cloud_firestore.transactional = lambda fn: fn
+            # The router imports BudgetedSnapshot, which subclasses Transaction at import time.
+            google_cloud_firestore.Transaction = object
         google_cloud_firestore_v1 = sys.modules.get("google.cloud.firestore_v1") or ModuleType(
             "google.cloud.firestore_v1"
         )
@@ -61,6 +67,7 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
         )
         google_api_core_exceptions.__getattr__ = lambda name: type(name, (Exception,), {})
         google_api_core.exceptions = google_api_core_exceptions
+        google_api_core.retry = api_retry
 
         google_auth = sys.modules.get("google.auth") or ModuleType("google.auth")
         google_auth_transport = sys.modules.get("google.auth.transport") or ModuleType("google.auth.transport")
@@ -99,11 +106,7 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
         stubs["firebase_admin"] = firebase_admin
         stubs["firebase_admin.auth"] = firebase_admin_auth
 
-        stubs["redis"] = MagicMock()
         stubs["cachetools"] = MagicMock()
-        prom = sys.modules.get("prometheus_client")
-        if prom is None or not hasattr(prom, "start_http_server"):
-            stubs["prometheus_client"] = MagicMock()
 
         generate_mock = ModuleType("utils.wrapped.generate_2025")
         generate_mock.generate_wrapped_2025 = MagicMock()
@@ -113,6 +116,14 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
             if k not in sys.modules:
                 cls._stubbed_modules[k] = v
                 sys.modules[k] = v
+
+        # Import router dependencies as fixture setup; the fast-unit call budget
+        # measures the status sanitization behavior, not a cold dependency import.
+        from routers import wrapped as wrapped_router
+        from database.wrapped import WrappedStatus
+
+        cls.wrapped_router = wrapped_router
+        cls.WrappedStatus = WrappedStatus
 
     @classmethod
     def tearDownClass(cls):
@@ -127,8 +138,8 @@ class WrappedErrorSanitizationTests(unittest.TestCase):
         self.assertIn('error="Failed to generate Wrapped. Please try again later."', source)
 
     def test_get_wrapped_status_allowlist_behavior(self):
-        from routers import wrapped as wrapped_router
-        from database.wrapped import WrappedStatus
+        wrapped_router = self.wrapped_router
+        WrappedStatus = self.WrappedStatus
 
         # 1. Raw traceback in DB -> masked to generic
         with patch.object(

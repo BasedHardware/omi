@@ -11,6 +11,7 @@ class BootRecovery {
   static const _countKey = 'boot.failure_count';
   static const _stageKey = 'boot.failure_stage';
   static const _timeKey = 'boot.failure_at_ms';
+  static const _enteredKey = 'boot.recovery_entered';
   static const schemaKey = 'boot.schema_version';
   static const window = Duration(minutes: 10);
 
@@ -53,6 +54,23 @@ class BootRecovery {
     await prefs.remove(_stageKey);
     await prefs.remove(_timeKey);
     safeModeActive = false;
+  }
+
+  /// Analytics does not run in recovery mode, so the next full start reports it with [reportRecovery].
+  /// Neither may fail: a lost report must not keep the recovery screen or the app away.
+  Future<void> recoveryEntered(String stage) async {
+    try {
+      await prefs.setString(_enteredKey, stage);
+    } catch (_) {}
+  }
+
+  Future<void> reportRecovery(void Function(String stage) report) async {
+    try {
+      final stage = prefs.get(_enteredKey);
+      if (stage is! String) return;
+      report(stage);
+      await prefs.remove(_enteredKey);
+    } catch (_) {}
   }
 
   /// A process killed after any stage has no Dart catch. Count an unclosed boot once.

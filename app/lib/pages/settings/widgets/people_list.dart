@@ -24,6 +24,14 @@ bool matchesPeopleFilter(Person p, PeopleFilter filter) => switch (filter) {
       PeopleFilter.notHeard => p.conversationCount != null && p.lastHeardAt == null,
     };
 
+/// The rows shown for a query and filter, shared by the list and its selection toolbar.
+List<Person> visiblePeople(Iterable<Person> people, String query, PeopleFilter filter) {
+  final q = query.trim().toLowerCase();
+  return people
+      .where((p) => (q.isEmpty || p.name.toLowerCase().contains(q)) && matchesPeopleFilter(p, filter))
+      .toList();
+}
+
 /// Clean Up is offered as a banner once this many unpinned people are Unverified.
 const int kCleanUpBannerMinimum = 3;
 
@@ -42,7 +50,7 @@ Future<bool> confirmAndDeletePeople(BuildContext context, PeopleProvider provide
             ? l10n.deletePersonNamedTitle(single.name)
             : l10n.deletePersonTitle,
     message: single == null
-        ? l10n.deletePeopleMessage
+        ? '${l10n.deletePeopleMessage}\n\n${targets.map((p) => p.name).join('\n')}'
         : single.pinned
             ? l10n.deletePinnedPersonMessage(single.name)
             : l10n.deletePersonConfirmation(single.name),
@@ -50,12 +58,17 @@ Future<bool> confirmAndDeletePeople(BuildContext context, PeopleProvider provide
     destructive: true,
   );
   if (!confirmed) return false;
+  // A bulk delete is one request per person: say it is under way until the result replaces this.
+  if (targets.length > 1 && context.mounted) OmiFeedback.progress(context, l10n.deleting);
   final deleted = await provider.deletePeople(targets.map((p) => p.id).toList(), allowPinned: single?.pinned == true);
   final ok = deleted == targets.length;
   ok ? OmiHaptics.success() : OmiHaptics.error();
   if (!context.mounted) return ok;
   if (!ok) {
-    OmiFeedback.error(context, l10n.somethingWentWrongTryAgain);
+    OmiFeedback.error(
+      context,
+      deleted > 0 ? l10n.peopleDeletePartial(deleted, targets.length) : l10n.somethingWentWrongTryAgain,
+    );
   } else if (targets.length > 1) {
     OmiFeedback.confirm(context, l10n.peopleDeletedToast(deleted));
   }
@@ -93,9 +106,13 @@ class PeopleList extends StatefulWidget {
     this.onCleanUp,
     this.onClearQuery,
     this.emptyAction,
+    this.filter,
+    this.onFilterChanged,
   });
 
   final String query;
+  final PeopleFilter? filter;
+  final ValueChanged<PeopleFilter>? onFilterChanged;
   final List<Widget> leading;
   final List<Widget> trailing;
 
@@ -114,7 +131,13 @@ class PeopleList extends StatefulWidget {
 }
 
 class _PeopleListState extends State<PeopleList> {
-  PeopleFilter _filter = PeopleFilter.all;
+  PeopleFilter _localFilter = PeopleFilter.all;
+  PeopleFilter get _filter => widget.filter ?? _localFilter;
+
+  void _setFilter(PeopleFilter filter) {
+    widget.onFilterChanged?.call(filter);
+    setState(() => _localFilter = filter);
+  }
 
   void _openPerson(Person person) => routeToPage(context, PersonDetailPage(personId: person.id));
 
@@ -154,12 +177,7 @@ class _PeopleListState extends State<PeopleList> {
     );
   }
 
-  List<Person> _visible(PeopleProvider provider) {
-    final q = widget.query.trim().toLowerCase();
-    return provider.people
-        .where((p) => (q.isEmpty || p.name.toLowerCase().contains(q)) && matchesPeopleFilter(p, _filter))
-        .toList();
-  }
+  List<Person> _visible(PeopleProvider provider) => visiblePeople(provider.people, widget.query, _filter);
 
   /// Heard people first (newest first), then those with no conversations, then by name.
   static int _byRecency(Person a, Person b) {
@@ -172,7 +190,7 @@ class _PeopleListState extends State<PeopleList> {
 
   void _clear() {
     widget.onClearQuery?.call();
-    setState(() => _filter = PeopleFilter.all);
+    _setFilter(PeopleFilter.all);
   }
 
   @override
@@ -214,6 +232,15 @@ class _PeopleListState extends State<PeopleList> {
         children: [
           ...widget.leading,
           _filters(provider),
+          if (provider.statsTruncated && people.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
+              child: Text(
+                l10n.peopleStatsIncomplete,
+                key: const Key('people_stats_incomplete'),
+                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+              ),
+            ),
           if (showBanner) _CleanUpBanner(count: unsure, onReview: widget.onCleanUp!),
           const SizedBox(height: OmiSpacing.xs),
           if (people.isEmpty)
@@ -261,14 +288,14 @@ class _PeopleListState extends State<PeopleList> {
             if (_filter != PeopleFilter.all && !useful.contains(_filter)) _filter,
           ])
             Padding(
-              padding: const EdgeInsets.only(right: OmiSpacing.xs),
+              padding: const EdgeInsetsDirectional.only(end: OmiSpacing.xs),
               child: OmiFilterChip(
                 key: Key('people_filter_${f.name}'),
                 label: labels[f]!,
                 count: counts[f],
                 semanticsLabel: '${labels[f]}, ${l10n.peopleCount(counts[f]!)}',
                 selected: _filter == f,
-                onSelected: () => setState(() => _filter = f),
+                onSelected: () => _setFilter(f),
               ),
             ),
         ],
@@ -473,7 +500,7 @@ class PersonRow extends StatelessWidget {
                     child: lead == null
                         ? const SizedBox.shrink()
                         : Padding(
-                            padding: const EdgeInsets.only(right: OmiSpacing.sm),
+                            padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
                             child: AnimatedSwitcher(duration: motion.quick, child: lead),
                           ),
                   ),
@@ -487,29 +514,31 @@ class PersonRow extends StatelessWidget {
                           children: [
                             // The name takes whatever the date leaves; it only truncates when it must.
                             Expanded(
-                              child: Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      person.name,
-                                      style: OmiType.body.copyWith(fontWeight: FontWeight.w500),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                              child: OmiActionRow(
+                                action: heard == null || selecting
+                                    ? null
+                                    : Text(
+                                        OmiDateFormat.of(context).dayHeader(heard),
+                                        style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
+                                      ),
+                                child: Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        person.name,
+                                        style: OmiType.body.copyWith(fontWeight: FontWeight.w500),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
-                                  ),
-                                  if (person.pinned && !selecting) ...[
-                                    const SizedBox(width: OmiSpacing.xxs),
-                                    Icon(Icons.push_pin, size: 13, color: OmiColors.textTertiary),
+                                    if (person.pinned && !selecting) ...[
+                                      const SizedBox(width: OmiSpacing.xxs),
+                                      Icon(Icons.push_pin, size: 13, color: OmiColors.textTertiary),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
                             ),
-                            const SizedBox(width: OmiSpacing.xs),
-                            if (heard != null && !selecting)
-                              Text(
-                                OmiDateFormat.of(context).dayHeader(heard),
-                                style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
-                              ),
                             if (!selecting) Icon(Icons.chevron_right, size: 20, color: OmiColors.textTertiary),
                           ],
                         ),
@@ -551,8 +580,8 @@ class PersonRow extends StatelessWidget {
       },
       background: Container(
         color: OmiColors.accent,
-        alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.only(left: OmiSpacing.lg),
+        alignment: AlignmentDirectional.centerStart,
+        padding: const EdgeInsetsDirectional.only(start: OmiSpacing.lg),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -566,8 +595,8 @@ class PersonRow extends StatelessWidget {
       ),
       secondaryBackground: Container(
         color: OmiColors.danger,
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: OmiSpacing.lg),
+        alignment: AlignmentDirectional.centerEnd,
+        padding: const EdgeInsetsDirectional.only(end: OmiSpacing.lg),
         child: Icon(Icons.delete_outline, color: OmiPalette.dark.textPrimary),
       ),
       child: row,

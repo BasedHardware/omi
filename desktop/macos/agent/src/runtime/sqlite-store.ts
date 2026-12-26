@@ -8,6 +8,7 @@ import {
   backendTurnPayloadHash,
 } from "./backend-turn-projection.js";
 import { conversationTurnFromRow } from "./conversation-turns.js";
+import { RETRYABLE_BACKEND_OUTBOX_CODES } from "./durable-queue.js";
 import type {
   AdapterBinding,
   AgentArtifact,
@@ -429,12 +430,8 @@ export class SqliteAgentStore implements AgentStore {
 
   constructor(options: SqliteAgentStoreOptions = {}) {
     const databasePath = options.databasePath ?? databasePathForStateDir(requiredStateDir(options.stateDir));
-    // The Swift JIT source projection preflight requires the agent state and
-    // SQLite files to be owner-only because the database can contain prompt
-    // material.  The default process umask on a developer Mac is commonly
-    // 022, which otherwise leaves new directories at 0755 and SQLite files at
-    // 0644.  Set a private umask before SQLite creates its WAL/SHM sidecars,
-    // and repair the existing directory/file modes on every open.
+    // Agent state can contain prompt material, so keep its directory, SQLite
+    // database, and sidecars owner-only even when the caller umask is permissive.
     process.umask(0o077);
     const isInMemory = databasePath === ":memory:";
     if (!isInMemory) {
@@ -780,6 +777,15 @@ export class SqliteAgentStore implements AgentStore {
         ).run(now);
       }
 
+      // Rows an earlier build gave up on after a short outage are still unsent user data.
+      const retryableCodes = RETRYABLE_BACKEND_OUTBOX_CODES.map(() => "?").join(", ");
+      for (const table of ["backend_turn_outbox", "backend_conversation_delete_outbox"]) {
+        this.db.prepare(
+          `UPDATE ${table}
+           SET status = 'retrying', attempt_count = 1, available_at_ms = ?, updated_at_ms = ?
+           WHERE status = 'failed' AND last_error_code IN (${retryableCodes})`,
+        ).run(now, now, ...RETRYABLE_BACKEND_OUTBOX_CODES);
+      }
       const requeuedBackendTurnOutboxIds = this.allRows(
         "SELECT turn_id FROM backend_turn_outbox WHERE status = 'delivering'",
       ).map((row) => text(row.turn_id));

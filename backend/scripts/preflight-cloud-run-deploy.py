@@ -19,11 +19,12 @@ import render_backend_runtime_env  # noqa: E402
 import repair_cloud_run_traffic  # noqa: E402
 from attach_cloud_run_gmp_sidecar import SIDECAR_NAME  # noqa: E402
 from runtime_env_validation.common import compute_project  # noqa: E402
+from runtime_env_capability_contracts import validate_voice_transcription_storage  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST = ROOT / 'backend/deploy/runtime_env.yaml'
 DEFAULT_REGION = 'us-central1'
-DEFAULT_SERVICES = ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration')
+DEFAULT_SERVICES = ('backend', 'backend-sync', 'backend-integration')
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,7 @@ def main() -> int:
     parser.add_argument('--check-secrets', action='store_true')
     parser.add_argument('--check-traffic', action='store_true')
     parser.add_argument('--repair-traffic', action='store_true')
+    parser.add_argument('--release-floor-check', help='Validate the exact revision before repairing traffic.')
     parser.add_argument('--wait-revision-ready', action='append', metavar='SERVICE=REVISION')
     parser.add_argument('--timeout-seconds', type=int, default=600)
     parser.add_argument('--poll-interval-seconds', type=float, default=5.0)
@@ -60,6 +62,27 @@ def main() -> int:
 
     services = tuple(args.services or DEFAULT_SERVICES)
     exit_code = 0
+
+    if 'backend' in services:
+        config = {'cloud_run': {'services': _cloud_run_service_configs(env=args.env, manifest_path=args.manifest)}}
+        for error in validate_voice_transcription_storage(args.env, config):
+            parser.error(error.message)
+
+    if args.check_secrets:
+        missing = check_rendered_secrets(
+            env=args.env,
+            manifest_path=args.manifest,
+            project=args.project,
+            services=services,
+        )
+        if missing:
+            for item in missing:
+                print(
+                    f'ERROR [secret/{item.env_name}]: required Secret Manager entry not found; check deployment manifest',
+                    file=sys.stderr,
+                )
+            return 1
+        print(f'secret preflight passed for {args.env}')
 
     if args.legacy_public_binding_services:
         try:
@@ -93,28 +116,13 @@ def main() -> int:
         else:
             print('development Cloud Run runtime-binding contract passed')
 
-    if args.check_secrets:
-        missing = check_rendered_secrets(
-            env=args.env,
-            manifest_path=args.manifest,
-            project=args.project,
-        )
-        if missing:
-            for item in missing:
-                print(
-                    f'ERROR [secret/{item.env_name}]: Secret Manager secret {item.secret_name!r} not found',
-                    file=sys.stderr,
-                )
-            exit_code = 1
-        else:
-            print(f'secret preflight passed for {args.env}')
-
     if args.check_traffic or args.repair_traffic:
         results = repair_cloud_run_traffic.repair_live(
             project=args.project,
             region=args.region,
             services=services,
             repair=args.repair_traffic,
+            release_floor_check=args.release_floor_check,
         )
         for result in results:
             print(repair_cloud_run_traffic._format_result(result))
@@ -402,7 +410,9 @@ def _observed_binding(entry: dict[str, Any]) -> str:
     return 'unsupported value source'
 
 
-def check_rendered_secrets(*, env: str, manifest_path: Path, project: str) -> list[SecretBinding]:
+def check_rendered_secrets(
+    *, env: str, manifest_path: Path, project: str, services: tuple[str, ...] | None = None
+) -> list[SecretBinding]:
     manifest = render_backend_runtime_env._load_yaml(manifest_path)
     environments = render_backend_runtime_env._as_config_dict(manifest['environments']) or {}
     env_config = render_backend_runtime_env._as_config_dict(environments[env]) or {}
@@ -411,7 +421,9 @@ def check_rendered_secrets(*, env: str, manifest_path: Path, project: str) -> li
 
     missing: list[SecretBinding] = []
     seen: set[tuple[str, str]] = set()
-    for raw_service_config in service_configs.values():
+    for service_name, raw_service_config in service_configs.items():
+        if services is not None and service_name not in services:
+            continue
         service_config = render_backend_runtime_env._as_config_dict(raw_service_config) or {}
         secret_entries = render_backend_runtime_env._as_config_dict(service_config.get('secrets')) or {}
         for env_name, raw_entry in secret_entries.items():

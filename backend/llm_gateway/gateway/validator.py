@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
+from llm_gateway.gateway.cache_policy import lane_service_tier
 from llm_gateway.gateway.errors import (
     GatewayCapabilityMismatchError,
     GatewayInvalidRequestError,
@@ -397,11 +398,7 @@ def _validate_reasoning_effort(value: object) -> None:
 def _validate_service_tier(value: object, lane: LaneConfig) -> None:
     if value != 'flex':
         raise GatewayInvalidRequestError('service_tier must be flex', param='service_tier')
-    if lane.lane_id not in {
-        'omi:auto:memory-conflict-flex',
-        'omi:auto:memory-l2-flex',
-        'omi:auto:x-memory-extraction-flex',
-    }:
+    if lane_service_tier(lane.lane_id) != 'caller_flex':
         raise GatewayCapabilityMismatchError(
             'Flex processing is only enabled for scheduled background memory work',
             param='service_tier',

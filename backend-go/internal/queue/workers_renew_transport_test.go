@@ -1,0 +1,64 @@
+package queue
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// A renew transport error must not cancel a live lease. Split from workers_test.go
+// so that file stays within the one-pass line limit.
+
+func TestRenewTransportErrorDoesNotCancelLiveLease(t *testing.T) {
+	t.Parallel()
+	ctx, s := workerStore(t)
+	var injected atomic.Bool
+	s.renewHook = func(context.Context, lease) error {
+		if injected.CompareAndSwap(false, true) {
+			return errors.New("statement timeout")
+		}
+		return nil
+	}
+	started := make(chan context.Context, 1)
+	release := make(chan struct{})
+	_, seen := run(t, ctx, s, funcHandler{work: func(work context.Context, _ *Run) Outcome {
+		started <- work
+		select {
+		case <-release:
+			return Done()
+		case <-work.Done():
+			return Abort()
+		}
+	}})
+	enqueue(t, ctx, s, demo("job", "tenant"))
+	var work context.Context
+	select {
+	case work = <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	// First renew is at Lease/3. Wait past that and the short retry.
+	select {
+	case <-work.Done():
+		t.Fatal("transport error cancelled a live lease")
+	case <-time.After(s.cfg.Lease):
+	}
+	if !injected.Load() {
+		t.Fatal("renew hook did not run")
+	}
+	job, err := s.Get(ctx, "job")
+	if err != nil || job.State != StateLeased || job.Attempts != 1 {
+		t.Fatalf("attempts moved after a transport error: %+v %v", job, err)
+	}
+	close(release)
+	eventually(t, ctx, "handler finishes on the same lease", finished(t, ctx, s, "job"))
+	job, err = s.Get(ctx, "job")
+	if err != nil || job.Attempts != 1 || job.Outcome == nil || *job.Outcome != TerminalSuccess {
+		t.Fatalf("after blip: %+v %v reports %v", job, err, seen.all())
+	}
+	if len(seen.all()) == 0 {
+		t.Fatal("transport error was not reported")
+	}
+}

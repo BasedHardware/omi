@@ -125,17 +125,62 @@ enum ConnectorImportOperations {
       )
       let rawImport = await GmailReaderService.shared.saveAsMemories(emails: emails)
       let synthesis = await GmailReaderService.shared.synthesizeFromEmails(emails: emails)
-      let memoryCount = rawImport.saved + synthesis.memories
-      return .success(
-        SyncResult(sourceCount: emails.count, memoryCount: memoryCount, newItems: emails.count),
-        message: "Imported \(emails.count.formatted()) emails and saved \(memoryCount.formatted()) memories."
-      )
+      return sourceImportOutcome(
+        sourceCount: emails.count,
+        rawImport: rawImport,
+        synthesizedMemories: synthesis.memories,
+        readVerb: "Imported",
+        sourceNoun: "emails")
     } catch let error as GmailReaderError {
       return .failure(message: error.localizedDescription, failureClass: Self.failureClass(for: error))
     } catch {
       return .failure(
         message: error.localizedDescription,
         failureClass: IntegrationConnectTelemetry.ErrorClass.fromMessage(error.localizedDescription))
+    }
+  }
+
+  /// Revoke the shared Google Calendar grant. A missing grant is already the
+  /// desired end state, so DELETE 404 is idempotent success rather than an
+  /// error that strands a locally connected import card.
+  @MainActor
+  static func disconnectCalendar(
+    performDelete: @escaping @MainActor () async throws -> Void
+  ) async -> Outcome {
+    do {
+      try await performDelete()
+      return calendarDisconnectSuccess()
+    } catch APIError.httpError(let statusCode, _) where statusCode == 404 {
+      return calendarDisconnectSuccess()
+    } catch {
+      return .failure(
+        message: "Couldn't disconnect Google Calendar. Check your connection and try again.",
+        failureClass: calendarDisconnectFailureClass(error))
+    }
+  }
+
+  private static func calendarDisconnectSuccess() -> Outcome {
+    .success(
+      SyncResult(sourceCount: nil, memoryCount: nil, newItems: nil),
+      message: "Google Calendar disconnected. Imported memories remain in Omi."
+    )
+  }
+
+  private static func calendarDisconnectFailureClass(_ error: Error) -> IntegrationConnectTelemetry.ErrorClass {
+    if let urlError = error as? URLError {
+      return urlError.code == .timedOut ? .timeout : .network
+    }
+    guard case APIError.httpError(let statusCode, _) = error else {
+      return IntegrationConnectTelemetry.ErrorClass.fromMessage(error.localizedDescription)
+    }
+    switch statusCode {
+    case 401: return .authentication
+    case 403: return .authorizationDenied
+    case 408: return .timeout
+    case 409: return .conflict
+    case 429: return .rateLimit
+    case 500...599: return .server
+    default: return .unknown
     }
   }
 
@@ -261,7 +306,7 @@ enum ConnectorImportOperations {
   private static func failureClass(for error: CalendarReaderError) -> IntegrationConnectTelemetry.ErrorClass {
     switch error {
     case .noBrowserFound: return .noBrowser
-    case .notSignedIn: return .notSignedIn
+    case .notSignedIn, .savedSelectionNeedsGrant: return .notSignedIn
     case .sessionExpired: return .sessionExpired
     case .cookieDecryptionFailed: return .decryptFailed
     case .configurationError: return .configuration
@@ -281,10 +326,9 @@ enum ConnectorImportOperations {
       )
       return await saveCalendarEvents(events, progress: progress)
     } catch let error as CalendarReaderError {
-      // Every `CalendarReaderError` means the browser-cookie reader found no
-      // usable Google session on this machine, and `readEvents` only reaches it
-      // when the account has no OAuth grant either. Both sources are exhausted,
-      // so "try again" is not advice — nothing about the machine has changed.
+      // These failures have no usable authorized read route. An explicit saved
+      // selection also forbids browser fallback after grant disconnection.
+      // Reconnecting is the recovery path, rather than repeating the same read.
       // Google's own consent screen is the one path that does not depend on
       // which browser is installed or whether its cookies can be decrypted.
       return await connectCalendarViaOAuth(progress: progress, cookieFailure: error)
@@ -362,11 +406,12 @@ enum ConnectorImportOperations {
     )
     let rawImport = await CalendarReaderService.shared.saveAsMemories(events: events, limit: 200)
     let synthesis = await CalendarReaderService.shared.synthesizeFromEvents(events: events)
-    let memoryCount = rawImport.saved + synthesis.memories
-    return .success(
-      SyncResult(sourceCount: events.count, memoryCount: memoryCount, newItems: events.count),
-      message: "Read \(events.count.formatted()) calendar events and saved \(memoryCount.formatted()) memories."
-    )
+    return sourceImportOutcome(
+      sourceCount: events.count,
+      rawImport: rawImport,
+      synthesizedMemories: synthesis.memories,
+      readVerb: "Read",
+      sourceNoun: "calendar events")
   }
 
   @MainActor
@@ -404,27 +449,54 @@ enum ConnectorImportOperations {
     )
     let rawImport = await AppleNotesReaderService.shared.saveAsMemories(notes: notes, limit: 200)
     let synthesis = await AppleNotesReaderService.shared.synthesizeFromNotes(notes: notes)
-    let memoryCount = rawImport.saved + synthesis.memories
+    return sourceImportOutcome(
+      sourceCount: notes.count,
+      rawImport: rawImport,
+      synthesizedMemories: synthesis.memories,
+      readVerb: "Imported",
+      sourceNoun: "notes")
+  }
+
+  /// Terminal outcome for a source connector that saves raw items and synthesized memories.
+  /// Every memory write failing with nothing synthesized is a failed import, not a success
+  /// that saved zero memories; zero source items or zero attempted writes stay a success.
+  static func sourceImportOutcome(
+    sourceCount: Int,
+    rawImport: (saved: Int, failed: Int),
+    synthesizedMemories: Int,
+    readVerb: String,
+    sourceNoun: String
+  ) -> Outcome {
+    let memoryCount = rawImport.saved + synthesizedMemories
+    if memoryCount == 0 && rawImport.failed > 0 {
+      return .failure(
+        message: "Read \(sourceCount.formatted()) \(sourceNoun), but Omi couldn't save any memories. "
+          + "Check your connection, then try again.",
+        failureClass: .unknown)
+    }
     return .success(
-      SyncResult(sourceCount: notes.count, memoryCount: memoryCount, newItems: notes.count),
-      message: "Imported \(notes.count.formatted()) notes and saved \(memoryCount.formatted()) memories."
+      SyncResult(sourceCount: sourceCount, memoryCount: memoryCount, newItems: sourceCount),
+      message: "\(readVerb) \(sourceCount.formatted()) \(sourceNoun) and saved \(memoryCount.formatted()) memories."
     )
   }
 
   @MainActor
   static func rescanLocalFiles() async -> Outcome {
+    let sessionEnded = Outcome.failure(message: "Indexing couldn't complete. Try again.")
+    guard let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return sessionEnded }
     let previousCount = await currentIndexedFileCount()
     AnalyticsManager.shared.onboardingChatToolUsed(
       tool: "scan_files",
       properties: ["surface": "import_connector_sheet"]
     )
-    let result = await ChatToolExecutor.scanLocalFiles()
+    let result = await ChatToolExecutor.scanLocalFiles(authorizationSnapshot: session)
 
     guard result.didCompleteSuccessfully, result.hasReadableUserFileTarget else {
       return .failure(message: localFilesFailureLine(for: result))
     }
 
     let updatedCount = await currentIndexedFileCount()
+    guard RuntimeOwnerIdentity.isAuthorizationCurrent(session) else { return sessionEnded }
     let newItems = max(updatedCount - previousCount, 0)
     return .success(
       SyncResult(sourceCount: updatedCount, memoryCount: nil, newItems: newItems),

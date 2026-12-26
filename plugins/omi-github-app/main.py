@@ -11,6 +11,7 @@ import time
 import secrets
 import html
 import json
+import asyncio
 from urllib.parse import quote, urlparse
 from fastapi import FastAPI, Request, HTTPException, Query
 try:
@@ -26,6 +27,36 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from dotenv import load_dotenv
 
 from simple_storage import SimpleUserStorage
+
+try:
+    from .github_settings_auth import (
+        COOKIE_MAX_AGE_SECONDS,
+        COOKIE_NAME,
+        require_settings_session,
+        session_matches,
+        session_value,
+    )
+except (ImportError, AttributeError):
+    from github_settings_auth import (
+        COOKIE_MAX_AGE_SECONDS,
+        COOKIE_NAME,
+        require_settings_session,
+        session_matches,
+        session_value,
+    )
+_PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+if _PLUGIN_DIR not in sys.path:
+    sys.path.insert(0, _PLUGIN_DIR)
+from omi_plugin_auth import (
+    clear_oauth,
+    finish_oauth,
+    page_account,
+    require_status,
+    session_uid,
+    signin_required_page,
+    start_oauth,
+    start_session,
+)
 from github_client import GitHubClient
 from issue_detector import ai_select_labels
 from models import ChatToolResponse
@@ -54,9 +85,6 @@ app = FastAPI(
     description="GitHub issue management via Omi chat tools",
     version="2.0.0"
 )
-
-# Store OAuth states temporarily (in production, use Redis or similar)
-oauth_states = {}
 
 
 # ============================================
@@ -477,7 +505,7 @@ async def tool_create_issue(request: Request):
         title = body.get("title")
         issue_body = body.get("body", "")
         repo = body.get("repo")
-        log(f"Request create_issue: uid={uid}, repo={repo}, title={title}")
+        log(f"Request create_issue: uid={uid}, repo={repo}")
 
         raw_labels = body.get("labels")
         if isinstance(raw_labels, str):
@@ -649,7 +677,7 @@ async def tool_list_issues(request: Request):
         if error:
             return ChatToolResponse(error=error)
 
-        result = github_client.list_issues(
+        result = await github_client.list_issues(
             access_token=user["access_token"],
             repo_full_name=repo_full_name,
             state=state,
@@ -867,7 +895,7 @@ async def tool_add_comment(request: Request):
 # ============================================
 
 @app.get("/")
-async def root(uid: str = Query(None)):
+async def root(request: Request, uid: str = Query(None), omi_token: str = Query(None)):
     """Root endpoint - Homepage with repo selection (mobile-first UI)."""
     if not uid:
         return {
@@ -881,6 +909,11 @@ async def root(uid: str = Query(None)):
             }
         }
 
+    # The page shows the account's GitHub identity, repositories and masked agent
+    # keys, so it needs a fresh Omi launch grant or this browser's session.
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("GitHub")
+
     # Get user info
     user = SimpleUserStorage.get_user(uid)
 
@@ -888,7 +921,7 @@ async def root(uid: str = Query(None)):
         # Not authenticated - show auth page
         safe_uid = html.escape(quote(str(uid or ""), safe=""), quote=True)
         auth_url = f"/auth?uid={safe_uid}"
-        return HTMLResponse(content=f"""
+        return start_session(HTMLResponse(content=f"""
         <html>
             <head>
                 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -954,7 +987,7 @@ async def root(uid: str = Query(None)):
                 </div>
             </body>
         </html>
-        """)
+        """), uid)
 
     # Authenticated - show repo selection page
     safe_uid = html.escape(quote(str(uid or ""), safe=""), quote=True)
@@ -990,7 +1023,7 @@ async def root(uid: str = Query(None)):
         privacy = "Private" if repo.get('private') else "Public"
         repo_options += f'<option value="{repo["full_name"]}" {selected_attr}>{repo["full_name"]} ({privacy})</option>'
 
-    return HTMLResponse(content=f"""
+    return start_session(HTMLResponse(content=f"""
     <html>
         <head>
             <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1323,23 +1356,27 @@ async def root(uid: str = Query(None)):
             </script>
         </body>
     </html>
-    """)
+    """), uid)
 
 
 @app.get("/auth")
-async def auth_start(uid: str = Query(..., description="User ID from OMI")):
+async def auth_start(
+    request: Request,
+    uid: str = Query(..., description="User ID from OMI"),
+    omi_token: str = Query(None),
+):
     """Start OAuth flow for GitHub authentication."""
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("GitHub")
     redirect_uri = os.getenv("OAUTH_REDIRECT_URL", "http://localhost:8000/auth/callback")
 
     try:
-        # Generate state parameter for CSRF protection
+        # A random state bound to this browser and account by a signed cookie.
         state = secrets.token_urlsafe(32)
-        oauth_states[state] = uid
-
-        # Get authorization URL
         auth_url = github_client.get_authorization_url(redirect_uri, state)
-
-        return RedirectResponse(url=auth_url)
+        response = RedirectResponse(url=auth_url)
+        start_oauth(response, uid, state)
+        return start_session(response, uid)
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -1374,10 +1411,11 @@ async def auth_callback(
             status_code=400
         )
 
-    # Verify state and get uid
-    uid = oauth_states.get(state)
+    # The account comes from the signed state cookie of the browser that started
+    # this flow, never from the state value or the query.
+    uid = finish_oauth(request, state)
     if not uid:
-        return HTMLResponse(
+        return clear_oauth(HTMLResponse(
             content=f"""
             <html>
                 <head>
@@ -1395,7 +1433,7 @@ async def auth_callback(
             </html>
             """,
             status_code=400
-        )
+        ))
 
     try:
         # Exchange code for access token
@@ -1405,6 +1443,36 @@ async def auth_callback(
         # Get user info
         user_info = github_client.get_user_info(access_token)
         github_username = user_info.get("login", "Unknown")
+
+        # A uid that already has a stored token may only be rebound by a browser
+        # holding its signed settings or Omi plugin session, or by re-authenticating
+        # the same GitHub identity; a different GitHub account cannot overwrite it.
+        existing_user = SimpleUserStorage.get_user(uid)
+        if existing_user and existing_user.get("access_token"):
+            stored_username = (existing_user.get("github_username") or "").casefold()
+            new_username = (github_username or "").casefold()
+            same_identity = (
+                bool(stored_username)
+                and stored_username != "unknown"
+                and stored_username == new_username
+            )
+            if not session_matches(request, uid) and session_uid(request) != uid and not same_identity:
+                return clear_oauth(HTMLResponse(
+                    content="""
+                    <html>
+                        <head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+                        <body>
+                            <div class="container">
+                                <div class="error-box" style="margin-top: 40px; padding: 40px 24px;">
+                                    <h2 style="font-size: 24px; margin-bottom: 12px;">Already Connected</h2>
+                                    <p style="margin-bottom: 0;">This Omi account is already linked to a different GitHub account. Open the GitHub app settings from Omi to reconnect.</p>
+                                </div>
+                            </div>
+                        </body>
+                    </html>
+                    """,
+                    status_code=403,
+                ))
 
         # Get user's repositories
         repos = github_client.list_user_repos(access_token)
@@ -1418,14 +1486,10 @@ async def auth_callback(
             available_repos=repos
         )
 
-        # Clean up state
-        if state in oauth_states:
-            del oauth_states[state]
-
         safe_username = html.escape(str(github_username), quote=True)
         safe_uid = html.escape(quote(str(uid or ""), safe=""), quote=True)
 
-        return HTMLResponse(
+        response = HTMLResponse(
             content=f"""
             <html>
                 <head>
@@ -1467,6 +1531,16 @@ async def auth_callback(
             </html>
             """
         )
+        response.set_cookie(
+            key=COOKIE_NAME,
+            value=session_value(uid),
+            max_age=COOKIE_MAX_AGE_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=True,
+            path="/",
+        )
+        return clear_oauth(response)
 
     except Exception as e:
         import traceback
@@ -1495,8 +1569,9 @@ async def auth_callback(
 
 
 @app.get("/setup-completed")
-async def check_setup(uid: str = Query(..., description="User ID from OMI")):
+async def check_setup(request: Request, uid: str = Query(..., description="User ID from OMI")):
     """Check if user has completed setup (authenticated with GitHub)."""
+    require_status(request, uid)
     is_authenticated = SimpleUserStorage.is_authenticated(uid)
     has_repo = SimpleUserStorage.has_selected_repo(uid)
 
@@ -1507,10 +1582,12 @@ async def check_setup(uid: str = Query(..., description="User ID from OMI")):
 
 @app.post("/update-repo")
 async def update_repo(
+    request: Request,
     uid: str = Query(...),
     repo: str = Query(...)
 ):
     """Update user's selected repository."""
+    require_settings_session(request, uid)
     try:
         user = SimpleUserStorage.get_user(uid)
         if not user:
@@ -1532,8 +1609,9 @@ async def update_repo(
 
 
 @app.post("/refresh-repos")
-async def refresh_repos(uid: str = Query(...)):
+async def refresh_repos(request: Request, uid: str = Query(...)):
     """Refresh user's repository list from GitHub."""
+    require_settings_session(request, uid)
     try:
         user = SimpleUserStorage.get_user(uid)
         if not user or not user.get("access_token"):
@@ -1559,10 +1637,12 @@ async def refresh_repos(uid: str = Query(...)):
 
 @app.post("/check-repo-access")
 async def check_repo_access(
+    request: Request,
     uid: str = Query(...),
     repo: str = Query(None)
 ):
     """Check authenticated user's permissions for a repository."""
+    require_settings_session(request, uid)
     try:
         user = SimpleUserStorage.get_user(uid)
         if not user or not user.get("access_token"):
@@ -1603,10 +1683,12 @@ async def check_repo_access(
 
 @app.post("/save-agent-provider")
 async def save_agent_provider(
+    request: Request,
     uid: str = Query(...),
     provider: str = Query(...)
 ):
     """Save user's agent provider selection."""
+    require_settings_session(request, uid)
     try:
         provider = provider.lower().strip()
         if provider not in PROVIDERS:
@@ -1627,11 +1709,13 @@ async def save_agent_provider(
 
 @app.post("/save-agent-key")
 async def save_agent_key(
+    request: Request,
     uid: str = Query(...),
     provider: str = Query(...),
     key: str = Query(...)
 ):
     """Save user's API key for an agent provider."""
+    require_settings_session(request, uid)
     try:
         provider = provider.lower().strip()
         if provider not in PROVIDERS:
@@ -1652,10 +1736,12 @@ async def save_agent_key(
 
 @app.post("/delete-agent-key")
 async def delete_agent_key(
+    request: Request,
     uid: str = Query(...),
     provider: str = Query(...)
 ):
     """Delete user's API key for an agent provider."""
+    require_settings_session(request, uid)
     try:
         provider = provider.lower().strip()
         if provider not in PROVIDERS:
@@ -1675,14 +1761,23 @@ async def test_agent(request: Request):
     """Send a direct test command to the selected agent provider."""
     try:
         body = await request.json()
-        uid = body.get("uid")
-        prompt = body.get("prompt")
+    except Exception as e:
+        log(f"Error reading agent test request: {e}")
+        return {"success": False, "error": "Failed to execute agent test"}
+
+    uid = body.get("uid")
+    prompt = body.get("prompt")
+    if not uid or not prompt:
+        return {"success": False, "error": "User ID and prompt are required"}
+
+    # Run outside the try so a missing or invalid session surfaces as 401/503
+    # instead of being reported as a generic agent-test failure.
+    require_settings_session(request, uid)
+
+    try:
         repo = body.get("repo")
         provider_override = body.get("provider")
         send_all = bool(body.get("all"))
-
-        if not uid or not prompt:
-            return {"success": False, "error": "User ID and prompt are required"}
 
         user = SimpleUserStorage.get_user(uid)
         if not user or not user.get("access_token"):
@@ -1855,7 +1950,7 @@ async def tool_code_feature(request: Request):
         owner, repo_name = repo_full_name.split('/')
         branch_name = f"{agent_provider}-agent-{int(time.time())}"
 
-        log(f"Running {provider_label} on {repo_full_name} to implement: {feature}")
+        log(f"Running {provider_label} on {repo_full_name} ({len(feature)} chars)")
 
         result = run_agent_provider(
             provider=agent_provider,

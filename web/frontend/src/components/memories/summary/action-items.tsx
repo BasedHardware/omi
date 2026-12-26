@@ -1,21 +1,26 @@
 import { ActionItems as ActionItemsType } from '@/src/types/memory.types';
-import { avatarToneIndex, participantInitials } from '@/src/lib/shared-note.mjs';
-import moment from 'moment';
+import {
+  avatarToneIndex,
+  participantInitials,
+  actionItemFacts,
+} from '@/src/lib/shared-note.mjs';
+import { presentableNoteText } from '@omi/note-shared/note-sources.mjs';
 
 interface ActionsItemsProps {
   items: ActionItemsType[];
+  knownIDs?: string[];
 }
 
-export default function ActionItems({ items }: ActionsItemsProps) {
+export default function ActionItems({ items, knownIDs = [] }: ActionsItemsProps) {
   return (
     <div>
       <h2 className="sn-h3">Action items</h2>
       <ul className="sn-actions">
         {items.map((item, index) => {
-          const owner = typeof item.owner_name === 'string' ? item.owner_name.trim() : '';
-          const context = typeof item.context === 'string' ? item.context.trim() : '';
-          const due = item.due_at ? moment(item.due_at) : null;
-          const dueLabel = due && due.isValid() ? due.format('MMM D, YYYY') : '';
+          const { owner, ownerKnown, context, due } = actionItemFacts(item);
+          // Owner and due share one line; context gets its own. An unknown owner or due
+          // date is left out rather than spelled "Unknown".
+          const hasMeta = ownerKnown || Boolean(due);
           return (
             <li
               key={index}
@@ -27,9 +32,9 @@ export default function ActionItems({ items }: ActionsItemsProps) {
               </span>
               <div className="sn-action-body">
                 <p className="sn-action-text">{item.description}</p>
-                {(owner || context || dueLabel) && (
+                {hasMeta && (
                   <div className="sn-action-meta">
-                    {owner && (
+                    {ownerKnown && (
                       <span className="sn-owner">
                         <span
                           className={`sn-avatar sn-avatar-${avatarToneIndex(owner)}`}
@@ -40,10 +45,22 @@ export default function ActionItems({ items }: ActionsItemsProps) {
                         {owner}
                       </span>
                     )}
-                    {context && <span className="sn-context">{context}</span>}
-                    {dueLabel && <span>Due {dueLabel}</span>}
+                    {due && (
+                      <time
+                        dateTime={due.iso}
+                        aria-label={
+                          due.certainty === 'tentative'
+                            ? `Tentatively due ${due.label}`
+                            : undefined
+                        }
+                      >
+                        Due {due.certainty === 'tentative' ? '~' : ''}
+                        {due.label}
+                      </time>
+                    )}
                   </div>
                 )}
+                {context && <p className="sn-context">{context}</p>}
               </div>
             </li>
           );

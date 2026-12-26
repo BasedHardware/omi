@@ -8,26 +8,95 @@ from datetime import datetime, timezone
 from typing import Any, List, Optional, Set
 
 import database.conversations as conversations_db
-import database.notifications as notification_db
 import database.users as users_db
 import database.vector_db as vector_db
+from config.lexical_recall import lexical_recall_enabled
+from config.llm_spend import pinecone_enabled
+from database.auth import get_user_name
 from models.conversation import Conversation
 from models.other import Person
+from utils.conversations import history_gate
 from utils.conversations.factory import deserialize_conversation
+from utils.conversations.mcp_transcript_search import (
+    ChatTranscriptSearch,
+    chat_transcript_coverage_note,
+    chat_transcript_excerpts,
+    merge_chat_conversation_ids,
+    search_chat_transcript_chunks,
+)
 from utils.conversations.render import conversations_to_string
+from utils.conversations.transcript_for_llm import owner_safe_transcript_segments
 from utils.conversations.search import (
     conversation_matches_date_range,
     keyword_search_conversation_ids,
-    merge_conversation_search_ids,
     parse_exact_conversation_reference,
 )
 from utils.retrieval.safety import safe_isoformat
+from utils.model_text import (
+    DisplayClock,
+    UNTRUSTED_LEGEND,
+    format_date,
+    lookup_failed,
+    none_found,
+    truncation_note,
+    untrusted_block,
+    withheld_note,
+)
+from utils.observability.fallback import record_fallback
+from utils.user_clock import clock_for_uid
+from utils.retrieval.lexical_recall import conversation_missing_words, keyword_result_header
+from utils.retrieval.tool_services.transcript_search import search_saved_transcripts_text
 import logging
 
 logger = logging.getLogger(__name__)
 
 
-def _append_conversation_source(source_sink: Optional[List[dict[str, Any]]], conversation: Conversation) -> None:
+KEYWORD_SEARCH_FAILED_NOTE = (
+    '\n\nThe keyword index could not be searched, so other matching conversations may be missing.'
+)
+
+
+def _date_scope(start_dt: Optional[datetime], end_dt: Optional[datetime], clock: DisplayClock) -> str:
+    if start_dt and end_dt:
+        return f"between {format_date(start_dt, clock)} and {format_date(end_dt, clock)}"
+    if start_dt:
+        return f"after {format_date(start_dt, clock)}"
+    if end_dt:
+        return f"before {format_date(end_dt, clock)}"
+    return "in the requested scope"
+
+
+def _withheld_notes(locked: int = 0, discarded: int = 0) -> str:
+    notes = [
+        withheld_note(
+            count=locked,
+            subject='conversations',
+            reason='locked on the current plan',
+            how_to_access='Upgrade your plan to access them.',
+        ),
+        withheld_note(count=discarded, subject='conversations', reason='discarded'),
+    ]
+    return '\n'.join(note for note in notes if note)
+
+
+def _owner_safe_rows(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    safe_rows: list[dict[str, Any]] = []
+    owner_notes: dict[str, str] = {}
+    for row in rows:
+        copied = dict(row)
+        safe_segments, note = owner_safe_transcript_segments(
+            [segment for segment in (row.get('transcript_segments') or []) if isinstance(segment, dict)]
+        )
+        copied['transcript_segments'] = safe_segments
+        safe_rows.append(copied)
+        if note and row.get('id'):
+            owner_notes[str(row['id'])] = note
+    return safe_rows, owner_notes
+
+
+def _append_conversation_source(
+    source_sink: Optional[List[dict[str, Any]]], conversation: Conversation, *, excerpt: Optional[str] = None
+) -> None:
     if source_sink is None:
         return
     structured = getattr(conversation, 'structured', None)
@@ -36,7 +105,9 @@ def _append_conversation_source(source_sink: Optional[List[dict[str, Any]]], con
             'kind': 'conversation',
             'source_id': conversation.id,
             'title': str(getattr(structured, 'title', None) or 'Conversation')[:160],
-            'preview': str(getattr(structured, 'overview', None) or '')[:600],
+            'preview': (
+                ' '.join(excerpt.split())[:600] if excerpt else str(getattr(structured, 'overview', None) or '')[:600]
+            ),
             'created_at': safe_isoformat(getattr(conversation, 'created_at', None)),
         }
     )
@@ -75,6 +146,7 @@ def get_conversations_text(
     if max_transcript_segments != -1:
         max_transcript_segments = min(max_transcript_segments, 1000)
     limit = min(limit, 5000)
+    display_clock = clock_for_uid(uid)
 
     # Parse dates
     start_dt = None
@@ -110,19 +182,17 @@ def get_conversations_text(
         logger.error(f"get_conversations_text error: {e}")
         return f"Error retrieving conversations: {e}"
 
-    # Filter locked
+    # Count withheld rows before any transcript or structured content is hydrated into a model object.
+    locked_count = 0
     if conversations_data:
+        conversations_data = history_gate.apply(uid, conversations_data)
+        locked_count = sum(1 for conversation in conversations_data if conversation.get('is_locked', False))
         conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
 
     if not conversations_data:
-        date_info = ""
-        if start_dt and end_dt:
-            date_info = f" between {start_dt.strftime('%Y-%m-%d')} and {end_dt.strftime('%Y-%m-%d')}"
-        elif start_dt:
-            date_info = f" after {start_dt.strftime('%Y-%m-%d')}"
-        elif end_dt:
-            date_info = f" before {end_dt.strftime('%Y-%m-%d')}"
-        return f"No conversations found{date_info}."
+        message = none_found('conversations', _date_scope(start_dt, end_dt, display_clock))
+        withheld = _withheld_notes(locked=locked_count)
+        return f"{message}\n{withheld}" if withheld else message
 
     # Load people for speaker names
     people: List[Person] = []
@@ -145,15 +215,28 @@ def get_conversations_text(
 
     # Convert to objects
     conversations: List[Conversation] = []
+    truncation_notes: dict[str, str] = {}
     for conv_data in conversations_data:
         try:
             conversation = deserialize_conversation(conv_data)
+            if include_transcript:
+                safe_segments, _ = owner_safe_transcript_segments(conversation.transcript_segments or [])
+                conversation.transcript_segments = safe_segments
             if (
                 max_transcript_segments != -1
                 and conversation.transcript_segments
                 and len(conversation.transcript_segments) > max_transcript_segments
             ):
+                total_segments = len(conversation.transcript_segments)
                 conversation.transcript_segments = conversation.transcript_segments[:max_transcript_segments]
+                note = truncation_note(
+                    shown=len(conversation.transcript_segments),
+                    total=total_segments,
+                    unit='transcript segments',
+                    how_to_get_more='Increase max_transcript_segments or set it to -1 for the full transcript.',
+                )
+                if note:
+                    truncation_notes[conversation.id] = note
             conversations.append(conversation)
         except Exception as e:
             logger.error(f"Error parsing conversation {conv_data.get('id')}: {e}")
@@ -162,13 +245,17 @@ def get_conversations_text(
     for conversation in conversations[:128]:
         _append_conversation_source(source_sink, conversation)
 
-    return conversations_to_string(
+    result = conversations_to_string(
         conversations,
         use_transcript=include_transcript,
         include_timestamps=include_timestamps,
         people=people,
-        tz=notification_db.get_user_time_zone(uid),
+        user_name=(get_user_name(uid, use_default=False) or 'User') if include_transcript else None,
+        clock=display_clock,
+        truncation_notes=truncation_notes,
     )
+    withheld = _withheld_notes(locked=locked_count)
+    return f"{withheld}\n\n{result}" if withheld else result
 
 
 def search_conversations_text(
@@ -181,6 +268,8 @@ def search_conversations_text(
     include_transcript: bool = True,
     include_timestamps: bool = False,
     source_sink: Optional[List[dict[str, Any]]] = None,
+    transcript_query: Optional[str] = None,
+    transcript_cursor: Optional[str] = None,
 ) -> str:
     """Hybrid keyword + semantic vector search for conversations, formatted as LLM-ready text."""
     exact_conversation_id = parse_exact_conversation_reference(query)
@@ -196,22 +285,42 @@ def search_conversations_text(
     if max_transcript_segments != -1:
         max_transcript_segments = min(max_transcript_segments, 1000)
     limit = min(limit, 20)
+    display_clock = clock_for_uid(uid)
 
     # Parse date filters to timestamps
     starts_at = None
     ends_at = None
+    start_dt = None
+    end_dt = None
     if start_date:
         try:
-            dt = parse_iso_date(start_date, 'start_date')
-            starts_at = int(dt.timestamp())
+            start_dt = parse_iso_date(start_date, 'start_date')
+            starts_at = int(start_dt.timestamp())
         except ValueError as e:
             return f"Error: Invalid start_date format: {e}"
     if end_date:
         try:
-            dt = parse_iso_date(end_date, 'end_date')
-            ends_at = int(dt.timestamp())
+            end_dt = parse_iso_date(end_date, 'end_date')
+            ends_at = int(end_dt.timestamp())
         except ValueError as e:
             return f"Error: Invalid end_date format: {e}"
+
+    if transcript_cursor is not None and transcript_query is None:
+        return 'Error: transcript_cursor requires the original transcript_query.'
+    if transcript_query is not None:
+        if not include_transcript:
+            return 'Error: direct transcript search requires include_transcript=true.'
+        return search_saved_transcripts_text(
+            uid,
+            transcript_query,
+            start_date=start_dt,
+            end_date=end_dt,
+            limit=limit,
+            cursor=transcript_cursor,
+            conversation_id=exact_conversation_id,
+            clock=display_clock,
+            source_sink=source_sink,
+        )
 
     # Guard one-sided date ranges: vector_db.query_vectors sets both $gte and $lte
     # when starts_at is provided, so we need to fill in the missing bound.
@@ -220,40 +329,90 @@ def search_conversations_text(
     if ends_at is not None and starts_at is None:
         starts_at = 0  # epoch
 
+    transcript_search = ChatTranscriptSearch([], False)
+    keyword_only = False
+    keyword_failed = False
+    history = history_gate.HistoryGate(uid)
+    history_note = '' if exact_conversation_id else history_gate.search_note(history.cutoff())
+
+    def coverage_note() -> str:
+        if exact_conversation_id:
+            return ''
+        note = ' ' + chat_transcript_coverage_note(transcript_search.searched)
+        if keyword_failed:
+            note += KEYWORD_SEARCH_FAILED_NOTE
+        return f'{note}\n{history_note}' if history_note else note
+
     try:
         if exact_conversation_id:
             conversation_ids = [exact_conversation_id]
         else:
-            # Hybrid search: keyword (Typesense, exact matches on title/overview — catches proper
-            # names that embeddings miss, see #5072) + semantic vector search, keyword hits first.
-            keyword_ids = keyword_search_conversation_ids(
-                uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at
+            if history_note:
+                starts_at = history.floor_timestamp(starts_at)
+                ends_at = ends_at or int(datetime.now(timezone.utc).timestamp()) + 86400
+            # Share the query embedding between summary and transcript vector namespaces.
+            try:
+                keyword_ids = keyword_search_conversation_ids(
+                    uid=uid, query=query, limit=limit, start_date=starts_at, end_date=ends_at, raise_on_error=True
+                )
+            except Exception as e:  # The other indexes may still answer.
+                logger.warning("search_conversations_text keyword search failed error_type=%s", type(e).__name__)
+                keyword_ids, keyword_failed = [], True
+                record_fallback(
+                    component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded', log=logger
+                )
+            index_available = getattr(vector_db, 'index', None) is not None and pinecone_enabled()
+            keyword_only = not index_available and lexical_recall_enabled()
+            query_vector = vector_db.embeddings.embed_query(query) if index_available else None
+            vector_ids = vector_db.query_vectors(
+                query=query,
+                uid=uid,
+                starts_at=starts_at,
+                ends_at=ends_at,
+                k=limit,
+                **({'query_vector': query_vector} if query_vector is not None else {}),
             )
-            vector_ids = vector_db.query_vectors(query=query, uid=uid, starts_at=starts_at, ends_at=ends_at, k=limit)
-            conversation_ids = merge_conversation_search_ids(keyword_ids, vector_ids)
+            transcript_search = search_chat_transcript_chunks(
+                uid,
+                query,
+                limit=limit,
+                starts_at=starts_at,
+                ends_at=ends_at,
+                query_vector=query_vector,
+                index_available=index_available,
+                search_transcript_chunks=vector_db.search_transcript_chunks,
+            )
+            conversation_ids = merge_chat_conversation_ids(
+                keyword_ids, transcript_search.conversation_ids, vector_ids, limit
+            )
 
+        if not conversation_ids and keyword_failed:
+            return lookup_failed('conversations')
         if not conversation_ids:
-            date_info = ""
-            if starts_at and ends_at:
-                date_info = " in the specified date range"
-            elif starts_at:
-                date_info = " after the specified start date"
-            elif ends_at:
-                date_info = " before the specified end date"
-            return f"No conversations found matching '{query}'{date_info}."
+            scope = f" {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
+            return none_found('conversations', f"matching query {query!r}{scope}") + coverage_note()
 
-        conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids)
+        conversations_data = conversations_db.get_conversations_by_id(uid, conversation_ids, include_discarded=True)
         if not conversations_data:
-            return f"No conversations found matching query: '{query}'"
+            scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
+            return none_found('conversations', f"matching query {query!r}{scope}") + coverage_note()
 
-        # Filter locked
-        conversations_data = [c for c in conversations_data if not c.get('is_locked', False)]
-        if exact_conversation_id:
-            conversations_data = [
-                c for c in conversations_data if conversation_matches_date_range(c, starts_at, ends_at)
-            ]
+        # Search indexes can contain stale date metadata; the hydrated document is authoritative.
+        conversations_data = [c for c in conversations_data if conversation_matches_date_range(c, starts_at, ends_at)]
+        conversations_data = history.rows(conversations_data)
+        # Count withheld metadata only; locked rows never become model-facing Conversation objects.
+        locked_count = sum(
+            1 for row in conversations_data if not row.get('discarded', False) and row.get('is_locked', False)
+        )
+        discarded_count = sum(1 for row in conversations_data if row.get('discarded', False))
+        conversations_data = [
+            c for c in conversations_data if not c.get('is_locked', False) and not c.get('discarded', False)
+        ]
         if not conversations_data:
-            return f"No conversations found matching query: '{query}'"
+            scope = f" in {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
+            message = none_found('conversations', f"matching query {query!r}{scope}")
+            withheld = _withheld_notes(locked_count, discarded_count)
+            return message + (f"\n{withheld}" if withheld else '') + coverage_note()
 
         # Load people
         people: List[Person] = []
@@ -276,32 +435,86 @@ def search_conversations_text(
 
         # Convert
         conversations: List[Conversation] = []
+        truncation_notes: dict[str, str] = {}
         for conv_data in conversations_data:
             try:
                 conversation = deserialize_conversation(conv_data)
+                if include_transcript:
+                    safe_segments, _ = owner_safe_transcript_segments(conversation.transcript_segments or [])
+                    conversation.transcript_segments = safe_segments
                 if (
                     max_transcript_segments != -1
                     and conversation.transcript_segments
                     and len(conversation.transcript_segments) > max_transcript_segments
                 ):
+                    total_segments = len(conversation.transcript_segments)
                     conversation.transcript_segments = conversation.transcript_segments[:max_transcript_segments]
+                    note = truncation_note(
+                        shown=len(conversation.transcript_segments),
+                        total=total_segments,
+                        unit='transcript segments',
+                        how_to_get_more='Increase max_transcript_segments or set it to -1 for the full transcript.',
+                    )
+                    if note:
+                        truncation_notes[conversation.id] = note
                 conversations.append(conversation)
             except Exception as e:
                 logger.error("Error parsing conversation search result: %s", type(e).__name__)
                 continue
 
-        for conversation in conversations[:128]:
-            _append_conversation_source(source_sink, conversation)
+        rendered_ids = {conversation.id for conversation in conversations}
+        excerpt_rows, excerpt_owner_notes = (
+            _owner_safe_rows([row for row in conversations_data if row.get('id') in rendered_ids])
+            if include_transcript
+            else ([], {})
+        )
+        transcript_excerpts = (
+            chat_transcript_excerpts(
+                excerpt_rows,
+                transcript_search,
+                clock=display_clock,
+            )
+            if include_transcript
+            else {}
+        )
 
-        match_kind = 'matching exactly' if exact_conversation_id else 'matching'
-        result = f"Found {len(conversations)} conversations {match_kind} '{query}':\n\n"
+        for conversation in conversations[:128]:
+            _append_conversation_source(source_sink, conversation, excerpt=transcript_excerpts.get(conversation.id))
+
+        result_header = (
+            f"Found {len(conversations)} conversations matching exactly '{query}':"
+            if exact_conversation_id
+            else (
+                keyword_result_header(query, len(conversations), conversation_missing_words(query, conversations_data))
+                if keyword_only
+                else f"{len(conversations)} nearest conversations for '{query}' "
+                "(semantic search returns the closest matches even when none is relevant; check before citing)"
+            )
+        )
+        result = result_header + '\n\n'
+        withheld = _withheld_notes(locked_count, discarded_count)
+        if withheld:
+            result = withheld + '\n\n' + result
         result += conversations_to_string(
             conversations,
             use_transcript=include_transcript,
             include_timestamps=include_timestamps,
             people=people,
-            tz=notification_db.get_user_time_zone(uid),
+            user_name=(get_user_name(uid, use_default=False) or 'User') if include_transcript else None,
+            clock=display_clock,
+            truncation_notes=truncation_notes,
         )
+        for cid, excerpt in transcript_excerpts.items():
+            owner_note = excerpt_owner_notes.get(cid)
+            result += (
+                f"\n\nVerbatim transcript excerpt from conversation {cid}:\n"
+                + (owner_note + '\n' if owner_note else '')
+                + untrusted_block('transcript', excerpt)
+            )
+        if transcript_excerpts and UNTRUSTED_LEGEND not in result:
+            result = f"{UNTRUSTED_LEGEND}\n{result}"
+        if not exact_conversation_id:
+            result += '\n\n' + coverage_note().strip()
         return result
 
     except Exception as e:

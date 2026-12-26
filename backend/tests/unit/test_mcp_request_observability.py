@@ -2,12 +2,12 @@
 
 Covers the 100% structured ``mcp_request`` log line (the PostHog-free request
 envelope), deterministic per-uid ``MCP Tool Call`` sampling, the daily
-``MCP Active`` Redis dedupe marker, the MCP-only ``POSTHOG_EVENTS_API_KEY``
-capture path, and the HTTP 400 contract for header-caused protocol errors.
+``MCP Active`` Redis dedupe marker, shared server capture, and the HTTP 400 contract for header-caused protocol errors.
 """
 
 import json
 import math
+import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -19,6 +19,8 @@ from fastapi.testclient import TestClient
 import utils.mcp_analytics as mcp_analytics
 import utils.mcp_server.transport as mcp_transport
 from routers import mcp_sse
+from utils import db_preflight
+from utils.executors import MonitoredThreadPoolExecutor
 from utils.mcp_scopes import MCP_FULL_ACCESS_SCOPES
 from utils.mcp_server.auth import MCPAuthContext
 from utils.mcp_server.versions import (
@@ -80,6 +82,23 @@ def _post(client, path, body, **headers):
 
 def _tool_call(name, arguments=None, msg_id=7):
     return _msg("tools/call", msg_id=msg_id, params={"name": name, "arguments": arguments or {}})
+
+
+@pytest.mark.parametrize("path", ["/v1/mcp", "/v1/mcp/sse"])
+def test_auth_completes_while_shared_db_is_stalled(client, authed, monkeypatch, path):
+    monkeypatch.delenv("MCP_AUTH_EXECUTOR", raising=False)
+    monkeypatch.setattr(db_preflight, "DB_PREFLIGHT_SECONDS", 1)
+    release = threading.Event()
+    with MonitoredThreadPoolExecutor("test_db", max_workers=1) as pool:
+        monkeypatch.setattr(mcp_transport, "db_executor", pool)
+        stalled = pool.submit(release.wait, 5)
+        try:
+            response = _post(client, path, _msg("ping"))
+            assert response.status_code == 200
+            assert response.json() == {"jsonrpc": "2.0", "id": 1, "result": {}}
+            assert not stalled.done()
+        finally:
+            release.set()
 
 
 class TestHeaderErrorStatusCodes:
@@ -150,6 +169,50 @@ class TestRequestObservability:
         record = json.loads(lines[0])
         assert record["message"] == mcp_analytics.MCP_REQUEST_LOG_MESSAGE == "mcp_request"
         return record
+
+    @pytest.mark.parametrize("wait_on_saturation", [True, False])
+    def test_saturated_auth_pool_is_retryable(self, client, monkeypatch, capsys, wait_on_saturation):
+        # run_blocking retries a full waiting pool until preflight expires. A direct
+        # ExecutorSaturatedError must give the same response.
+        monkeypatch.delenv("MCP_AUTH_EXECUTOR", raising=False)
+        monkeypatch.setattr(db_preflight, "DB_PREFLIGHT_SECONDS", 0.05)
+        release = threading.Event()
+        with (
+            MonitoredThreadPoolExecutor(
+                "test_auth", max_workers=1, max_queue_size=0, wait_on_saturation=wait_on_saturation
+            ) as pool,
+            patch.object(mcp_transport, "mcp_auth_executor", pool),
+            patch.object(mcp_transport, "authenticate_mcp_request") as authenticate,
+            patch.object(mcp_transport, "schedule_mcp_active"),
+        ):
+            pool.submit(release.wait, 5)
+            try:
+                response = _post(client, "/v1/mcp", _msg("ping"))
+            finally:
+                release.set()
+        authenticate.assert_not_called()
+        assert response.status_code == 503
+        assert response.headers["Retry-After"] == "30"
+        assert response.json() == {"detail": "MCP authentication is temporarily unavailable. Please retry shortly."}
+        record = self._read_log_line(capsys)
+        assert record["http_status"] == 503
+        assert record["auth_queue_ms"] == record["auth_ms"]
+        assert record["admission_ms"] == record["dispatch_ms"] == 0
+
+    @pytest.mark.parametrize(("worker_start", "expected_queue_ms"), [(1.0, 0), (1.125, 125)])
+    def test_auth_queue_time_ends_at_worker_start(self, client, capsys, worker_start, expected_queue_ms):
+        with (
+            patch.object(mcp_transport, "time") as clock,
+            patch.object(mcp_transport, "authenticate_mcp_request", return_value=None),
+            patch.object(mcp_transport, "schedule_mcp_active"),
+        ):
+            # Request start, auth worker start, auth completion, request completion.
+            clock.monotonic.side_effect = [1.0, worker_start, 1.5, 1.5]
+            response = _post(client, "/v1/mcp/sse", _msg("ping"))
+        assert response.status_code == 401
+        record = self._read_log_line(capsys)
+        assert record["auth_queue_ms"] == expected_queue_ms
+        assert record["auth_ms"] == 500
 
     def test_2026_notification_logs_accepted(self, client, authed):
         """A classified notification (notifications/initialized) is a handshake
@@ -244,6 +307,10 @@ class TestRequestObservability:
             "http_status",
             "path",
             "duration_ms",
+            "auth_ms",
+            "auth_queue_ms",
+            "admission_ms",
+            "dispatch_ms",
             "tool",
         }
         mcp_analytics.log_mcp_request(
@@ -395,18 +462,18 @@ class TestToolCallUserSampling:
 
 @pytest.fixture(autouse=True)
 def _reset_mcp_active_local_seen():
-    """The process-local uid/day cache survives across tests in one process."""
+    """The process-local uid/client/day cache survives across tests in one process."""
     with mcp_analytics._mcp_active_seen_lock:
-        mcp_analytics._mcp_active_seen_uids.clear()
+        mcp_analytics._mcp_active_seen_clients.clear()
         mcp_analytics._mcp_active_seen_day = None
     yield
     with mcp_analytics._mcp_active_seen_lock:
-        mcp_analytics._mcp_active_seen_uids.clear()
+        mcp_analytics._mcp_active_seen_clients.clear()
         mcp_analytics._mcp_active_seen_day = None
 
 
 class TestMcpActiveMarker:
-    """``MCP Active`` fires at most once per uid per UTC day behind a Redis
+    """``MCP Active`` fires at most once per uid/client per UTC day behind a Redis
     ``SET NX EX`` marker, and fails open when Redis is down."""
 
     def _properties(self):
@@ -421,7 +488,7 @@ class TestMcpActiveMarker:
         mcp_analytics.emit_mcp_active(uid="u1", **self._properties())
         args, kwargs = redis.r.set.call_args
         assert args[0].startswith("mcp:active:")
-        assert args[0].endswith(":u1")
+        assert args[0].endswith(":u1:claude_ai")
         assert kwargs == {"nx": True, "ex": 172800}
         distinct_id, event, properties = emit.call_args.args
         assert distinct_id == "u1"
@@ -475,7 +542,7 @@ class TestMcpActiveMarker:
 
 
 class TestMcpActiveLocalCache:
-    """The bounded process-local uid/day cache short-circuits the Redis NX
+    """The bounded process-local uid/client/day cache short-circuits the Redis NX
     claim at scheduling time and inside the worker; Redis stays authority."""
 
     def _properties(self):
@@ -532,7 +599,7 @@ class TestMcpActiveLocalCache:
         current["day"] = "20260729"
         mcp_analytics.emit_mcp_active(uid="u1", **self._properties())
         assert redis.r.set.call_count == 2
-        assert redis.r.set.call_args.args[0].endswith(":20260729:u1")
+        assert redis.r.set.call_args.args[0].endswith(":20260729:u1:claude_ai")
 
     def test_fifo_cap_evicts_oldest_entries(self, monkeypatch):
         redis = self._redis(monkeypatch)
@@ -566,88 +633,65 @@ class TestMcpActiveLocalCache:
 
         redis.r.set.side_effect = _set_then_roll
         mcp_analytics.emit_mcp_active(uid="u1", **self._properties())
-        assert redis.r.set.call_args.args[0].endswith(":20260728:u1")
+        assert redis.r.set.call_args.args[0].endswith(":20260728:u1:claude_ai")
         assert mcp_analytics._mcp_active_seen_day == "20260728"
         mcp_analytics.emit_mcp_active(uid="u1", **self._properties())
         assert redis.r.set.call_count == 2
-        assert redis.r.set.call_args.args[0].endswith(":20260729:u1")
+        assert redis.r.set.call_args.args[0].endswith(":20260729:u1:claude_ai")
 
+    def test_distinct_clients_emit_and_each_client_deduplicates_at_schedule(self, monkeypatch):
+        redis = self._redis(monkeypatch)
+        emit = MagicMock()
+        monkeypatch.setattr(mcp_analytics, 'emit_mcp_posthog_event', emit)
 
-class TestPostHogKeyScoping:
-    """``POSTHOG_EVENTS_API_KEY`` is scoped to MCP events only: generic capture
-    keeps the project/legacy key resolution and rollout decisions never touch
-    the events key."""
+        def immediate(executor, fn, **kwargs):
+            fn(**kwargs)
 
-    def _reset(self, monkeypatch):
-        import utils.integration_telemetry as it
+        submit = MagicMock(side_effect=immediate)
+        monkeypatch.setattr(mcp_analytics, 'submit_with_context', submit)
+        for client in ('claude_ai', 'cursor', 'claude_ai', 'cursor'):
+            mcp_analytics.schedule_mcp_active(uid='u1', **dict(self._properties(), client_name=client))
+        assert submit.call_count == redis.r.set.call_count == emit.call_count == 2
+        assert {call.args[0].rsplit(':', 1)[-1] for call in redis.r.set.call_args_list} == {'claude_ai', 'cursor'}
+        assert {call.args[2]['client_name'] for call in emit.call_args_list} == {'claude_ai', 'cursor'}
+        assert all(call.args[0] == 'u1' and call.args[1] == 'MCP Active' for call in emit.call_args_list)
+        assert all(call.kwargs == {'nx': True, 'ex': 172800} for call in redis.r.set.call_args_list)
 
-        monkeypatch.setattr(it, "_posthog_client", None)
-        monkeypatch.setattr(it, "_posthog_disabled", False)
-        monkeypatch.setattr(mcp_analytics, "_mcp_events_client", None)
-        monkeypatch.setattr(mcp_analytics, "_mcp_events_client_disabled", False)
-        for name in ("POSTHOG_EVENTS_API_KEY", "POSTHOG_PROJECT_API_KEY", "POSTHOG_API_KEY"):
-            monkeypatch.delenv(name, raising=False)
-        return it
+    def test_redis_deduplicates_each_client_across_local_cache_resets(self, monkeypatch):
+        redis = self._redis(monkeypatch)
+        claimed = set()
 
-    def test_generic_capture_prefers_project_key(self, monkeypatch):
-        it = self._reset(monkeypatch)
-        monkeypatch.setenv("POSTHOG_EVENTS_API_KEY", "events-key")
-        monkeypatch.setenv("POSTHOG_PROJECT_API_KEY", "project-key")
-        build = MagicMock(side_effect=lambda key: f"client:{key}")
-        monkeypatch.setattr(it, "_build_posthog_client", build)
-        assert it._get_posthog_client() == "client:project-key"
+        def claim(key, value, *, nx, ex):
+            assert nx is True and ex == 172800 and value == '1'
+            if key in claimed:
+                return None
+            claimed.add(key)
+            return True
 
-    def test_generic_capture_falls_back_to_legacy_key(self, monkeypatch):
-        it = self._reset(monkeypatch)
-        monkeypatch.setenv("POSTHOG_API_KEY", "legacy-key")
-        build = MagicMock(side_effect=lambda key: f"client:{key}")
-        monkeypatch.setattr(it, "_build_posthog_client", build)
-        assert it._get_posthog_client() == "client:legacy-key"
+        redis.r.set.side_effect = claim
+        emit = MagicMock()
+        monkeypatch.setattr(mcp_analytics, 'emit_mcp_posthog_event', emit)
+        for _ in range(2):
+            # Model an independent process/evicted local cache. Redis remains
+            # the authority, separately for each of the two client enums.
+            with mcp_analytics._mcp_active_seen_lock:
+                mcp_analytics._mcp_active_seen_clients.clear()
+            for name in ('claude_ai', 'cursor'):
+                mcp_analytics.emit_mcp_active(uid='u1', **dict(self._properties(), client_name=name))
+        assert len(claimed) == emit.call_count == 2
+        assert redis.r.set.call_count == 4
 
-    def test_generic_capture_ignores_events_key(self, monkeypatch):
-        """A non-MCP event never captures through the events key."""
-        it = self._reset(monkeypatch)
-        monkeypatch.setenv("POSTHOG_EVENTS_API_KEY", "events-key")
-        build = MagicMock(side_effect=lambda key: f"client:{key}")
-        monkeypatch.setattr(it, "_build_posthog_client", build)
-        assert it._get_posthog_client() is None
-        build.assert_not_called()
-
-    def test_mcp_capture_uses_events_key(self, monkeypatch):
-        self._reset(monkeypatch)
-        monkeypatch.setenv("POSTHOG_EVENTS_API_KEY", "events-key")
-        monkeypatch.setenv("POSTHOG_PROJECT_API_KEY", "project-key")
-        fake = MagicMock()
-        build = MagicMock(return_value=fake)
-        monkeypatch.setattr(mcp_analytics, "_build_mcp_events_client", build)
-        mcp_analytics.emit_mcp_posthog_event("u", "MCP Tool Call", {"tool": "get_memories"})
-        build.assert_called_once_with("events-key")
-        fake.capture.assert_called_once_with(
-            distinct_id="u", event="MCP Tool Call", properties={"tool": "get_memories"}
-        )
-
-    def test_mcp_capture_falls_back_to_generic_emit(self, monkeypatch):
-        """Without the events key, MCP events route through generic capture."""
-        self._reset(monkeypatch)
-        monkeypatch.setenv("POSTHOG_PROJECT_API_KEY", "project-key")
-        generic = MagicMock()
-        monkeypatch.setattr(mcp_analytics, "emit_posthog_event", generic)
-        mcp_analytics.emit_mcp_posthog_event("u", "MCP Active", {"client_name": "other"})
-        generic.assert_called_once_with("u", "MCP Active", {"client_name": "other"})
-
-    def test_decision_code_is_project_key_only(self, monkeypatch):
-        """The dead decisions helper is gone; jit_rollout builds its own client
-        from POSTHOG_PROJECT_API_KEY and never reads the events key."""
-        import utils.integration_telemetry as it
-        import utils.jit_rollout as jr
-
-        assert not hasattr(it, "get_posthog_client_for_decisions")
-        self._reset(monkeypatch)
-        monkeypatch.setenv("POSTHOG_EVENTS_API_KEY", "events-key")
-        provider = jr.PostHogJITFlagProvider.__new__(jr.PostHogJITFlagProvider)
-        provider._timeout_seconds = 1
-        # Only the events key is present: no decision client may be built.
-        assert provider._build_client() is None
+    @pytest.mark.parametrize('client', ['private-unbounded-client-name', {}, [], None, 123])
+    def test_unknown_clients_share_one_bounded_marker(self, monkeypatch, client):
+        redis = self._redis(monkeypatch)
+        emit = MagicMock()
+        monkeypatch.setattr(mcp_analytics, 'emit_mcp_posthog_event', emit)
+        for name in (client, 'another arbitrary private value'):
+            mcp_analytics.emit_mcp_active(uid='u1', **dict(self._properties(), client_name=name))
+        assert redis.r.set.call_count == emit.call_count == 1
+        assert redis.r.set.call_args.args[0].endswith(':u1:unknown')
+        assert emit.call_args.args[2]['client_name'] == 'unknown'
+        assert set(mcp_analytics._mcp_active_seen_clients) == {('u1', 'unknown')}
 
 
 class TestInitializeNegotiatedAnalytics:

@@ -16,7 +16,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from testing.import_isolation import load_module_fresh, stub_modules
+from database.batch_account_authority_schema import account_recording_policy_denies
+from testing.import_isolation import load_module_fresh, stub_import_gaps, stub_modules
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -50,6 +51,7 @@ def users():
             get_data_plane_firestore_client=MagicMock(),
             get_customer_firestore_client=MagicMock(),
             data_plane_db=MagicMock(),
+            run_transactional=MagicMock(),
         ),
         "database.firestore_cache": _module(
             "database.firestore_cache", CachePolicy=MagicMock(), get_or_fetch=MagicMock(), invalidate=MagicMock()
@@ -74,8 +76,11 @@ def users():
         "utils.subscription": _module("utils.subscription", get_default_basic_subscription=MagicMock()),
         "models.other": _module("models.other", Person=MagicMock()),
     }
+    users_path = str(BACKEND_DIR / "database" / "users.py")
+    # Name every import the hand-built stubs above stop serving, instead of an ImportError at setup.
+    assert stub_import_gaps("database.users", users_path, fakes) == []
     with stub_modules(fakes):
-        yield load_module_fresh("database.users", str(BACKEND_DIR / "database" / "users.py"))
+        yield load_module_fresh("database.users", users_path)
 
 
 def _db_for(to_dict_result):
@@ -169,3 +174,18 @@ def test_completed_onboarding_admission_returns_none_not_false(users):
     result = users.get_backend_onboarding_admission("uid1", firestore_client=client)
 
     assert result is None
+
+
+@pytest.mark.parametrize(
+    'setting,enabled',
+    [
+        ({}, True),
+        ({'private_cloud_sync_enabled': True}, True),
+        ({'private_cloud_sync_enabled': False}, False),
+        ({'private_cloud_sync_enabled': None}, False),
+    ],
+)
+def test_sync_account_default_matches_recording_policy(users, setting, enabled):
+    with patch.object(users, "db", _db_for(setting)):
+        assert users.get_user_private_cloud_sync_enabled("uid") is enabled
+    assert account_recording_policy_denies(setting) is not enabled

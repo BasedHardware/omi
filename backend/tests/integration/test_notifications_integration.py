@@ -153,6 +153,10 @@ class TestErrorHandling:
 class TestTokenManagement:
     """Test token management functionality"""
 
+    @pytest.fixture(autouse=True)
+    def no_grace_for_new_tokens(self, monkeypatch):
+        monkeypatch.setattr(notification_db, 'FRESH_TOKEN_GRACE', timedelta(0))
+
     def test_remove_bulk_tokens(self, test_user_id):
         """Test bulk token removal"""
         print(f"\n🗑️ Testing bulk token removal")
@@ -180,7 +184,7 @@ class TestTokenManagement:
         print("✅ Tokens saved successfully")
 
         # Remove tokens in bulk
-        notification_db.remove_bulk_tokens(test_tokens)
+        notification_db.remove_bulk_tokens(dict.fromkeys(test_tokens, 'NOT_FOUND'))
         print("Removed tokens in bulk")
 
         # Verify tokens were removed
@@ -207,7 +211,7 @@ class TestTokenManagement:
         print(f"Created {len(test_tokens)} test tokens")
 
         # Remove tokens in bulk (tests chunking logic)
-        notification_db.remove_bulk_tokens(test_tokens)
+        notification_db.remove_bulk_tokens(dict.fromkeys(test_tokens, 'NOT_FOUND'))
         print("Removed tokens in bulk with chunking")
 
         # Verify all tokens were removed
@@ -222,7 +226,7 @@ class TestTokenManagement:
         print(f"\n🗑️ Testing bulk token removal with empty list")
 
         # Should not crash
-        notification_db.remove_bulk_tokens([])
+        notification_db.remove_bulk_tokens({})
 
         print("✅ Handled empty list gracefully")
 

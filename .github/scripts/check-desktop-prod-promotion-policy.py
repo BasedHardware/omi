@@ -41,9 +41,9 @@ REQUIRED = (
 )
 
 ORDERED_STEPS = (
+    "Validate stable promotion request",
     "Verify live desktop-backend chat compatibility",
     "Report backend drift",
-    "Validate stable promotion request",
     "Fetch exact retained Beta manifest",
     "Read current pointers and capture workflow-owned CAS inputs",
     "Publish immutable stable repair installer",

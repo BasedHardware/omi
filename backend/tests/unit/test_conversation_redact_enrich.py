@@ -24,7 +24,10 @@ def _ensure_stub(name):
 
 # Stub database chain so render.py can import at module level without Firestore
 _ensure_stub("database")
-sys.modules["database"].__path__ = getattr(sys.modules["database"], "__path__", [])
+# Unstubbed submodules (database.fsr_cache_telemetry, reached via utils.metrics) load from the real package.
+sys.modules["database"].__path__ = getattr(sys.modules["database"], "__path__", None) or [
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "database")
+]
 for _sub in ["_client", "redis_db", "users", "folders", "auth"]:
     _ensure_stub(f"database.{_sub}")
 sys.modules["database._client"].db = MagicMock()
@@ -216,6 +219,21 @@ class TestRedactForIntegration:
         results = redact_conversations_for_integration(convs)
         assert results[0]['structured']['title'] == ''
         assert results[1]['structured']['title'] == "Test Title"
+
+    def test_strips_internal_audio_evidence_from_segments(self):
+        conv = _make_conv_dict(is_locked=False)
+        conv['transcript_segments'] = [
+            {
+                'text': 'hi',
+                'audio_capture_start': 1.0,
+                'audio_capture_end': 2.0,
+                'audio_source': {'type': 'sync', 'start': 1.0, 'end': 2.0},
+            }
+        ]
+        result = redact_conversation_for_integration(conv)
+        segment = result['transcript_segments'][0]
+        for field in ('audio_capture_start', 'audio_capture_end', 'audio_source'):
+            assert field not in segment
 
 
 class TestSerializeDatetimes:
