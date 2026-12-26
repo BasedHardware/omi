@@ -43,7 +43,9 @@ def notes(monkeypatch):
     monkeypatch.setattr(summary.store, 'decode_row', lambda uid, snap: dict(row))
     monkeypatch.setattr(summary.leases, 'acquire', acquire)
     monkeypatch.setattr(summary.leases, 'release', release)
-    monkeypatch.setattr(summary.writers, 'store_summary', lambda *args: lane.stored.append((args[2], args[4])))
+    monkeypatch.setattr(
+        summary.writers, 'store_summary', lambda *args, summary_input: lane.stored.append((args[2], args[4]))
+    )
     monkeypatch.setattr(summary, 'write', write)
     yield lane
     lane.finish.set()
