@@ -50,7 +50,7 @@ workerd).
 | `no_words` | The piece contributed no text | No |
 | `no_retained_text` | None of its text is in the conversation | With the session's next save |
 | `conflict` | Its name holds audio that is not proven to be the same or its first part. It is left alone | With the session's next save |
-| `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there. A save corrects an off that only an old summary wrote | With the session's next save |
+| `row_sync_off` | The conversation's own row has cloud sync off, so it could not be played there. A save corrects an off that only an old summary wrote. Also a conversation that is hidden as from before pairing | With the session's next save |
 | `unlisted_card` | The conversation is a manually merged v3 card, which lists no audio saved under itself | With the session's next save |
 | `staged_missing` | The staged copy is gone | No: nothing is left to save from |
 | `gone`, `sync_off`, `unsupported_protection` | The conversation was deleted, or the owner's current settings refuse a copy | No |
