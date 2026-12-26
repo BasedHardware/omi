@@ -457,6 +457,7 @@ def _add(entry: DriverEntry | CoveredByEntry | SkipEntry) -> None:
     if isinstance(entry, DriverEntry) and entry.function in set(_PORT_MOVED) | {
         'database.action_items.unlock_all_action_items',
         'database.action_item_refresh.reconcile',
+        'database.action_item_refresh.replace',
     }:
         entry = replace(entry, patchers=entry.patchers + (_task_ticket_redis,))
     old_key = entry.function
@@ -1611,7 +1612,12 @@ _add(
     DriverEntry(
         'database.transcript_search.read_transcript_search_page',
         base={'uid': UID, 'query': 'invoice'},
-        domains={'start_date': [None, T0], 'end_date': [None, T1], 'not_before': [None, T0]},
+        domains={
+            'start_date': [None, T0],
+            'end_date': [None, T1],
+            'not_before': [None, T0],
+            'owner_view': [False, True],
+        },
         neutrals={
             'cursor': _CURSOR,
             'budget': (
@@ -4486,6 +4492,21 @@ def _refresh_seed(client, combo, trial):
 
 _add(
     DriverEntry(
+        'database.action_item_refresh.replace',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'items': [{'description': 'Buy paint', 'completed': False}]},
+        setup=_refresh_seed,
+        patchers=(_redis_noop('database.action_items.bump_action_items_list_version'),),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.action_item_refresh.stage_rewrite',
+        covered_by=('database.action_item_refresh.replace',),
+        reason='transaction body shared with the first capture; needs an open store transaction',
+    )
+)
+_add(
+    DriverEntry(
         'database.action_item_refresh.reconcile',
         base={'uid': UID, 'conversation_id': 'conv-1', 'items': [], 'expected_revision': None},
         domains={'donor_id': [None, 'donor-1'], 'merged': [False, True]},
@@ -4529,19 +4550,12 @@ _add(
     )
 )
 _add(
-    DriverEntry(
-        'database.action_item_refresh.replaceable',
-        base={'uid': UID, 'conversation_id': 'conv-1'},
-    )
-)
-_add(
     CoveredByEntry(
         'database.action_item_refresh._membership',
         (
             'database.action_item_refresh.keeps_tasks',
             'database.action_item_refresh.has_unmatched',
             'database.action_item_refresh.are_new',
-            'database.action_item_refresh.replaceable',
         ),
         'One transactional snapshot of the conversation and its task rows; all callers run it.',
         expect_observed=False,

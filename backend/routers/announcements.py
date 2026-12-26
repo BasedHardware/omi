@@ -85,7 +85,7 @@ def get_pending_announcements_endpoint(
     history_notice = free_history_notice.notice_for(uid, platform, app_version)
     if history_notice is not None:
         announcements = [*announcements, history_notice]
-    return announcements
+    return [announcement.for_app() for announcement in announcements]
 
 
 class DismissAnnouncementRequest(BaseModel):
