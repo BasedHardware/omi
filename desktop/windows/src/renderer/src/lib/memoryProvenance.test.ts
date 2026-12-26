@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Memory } from '../hooks/useMemories'
-import { APP_INDEX_TAG } from './memoryCleanup'
-import { memorySource, memorySourceLabel } from './memoryProvenance'
+import { APP_INDEX_TAG, memorySource, memorySourceLabel } from './memoryProvenance'
 import { SCREEN_TAG } from './screenTag'
 
 function memory(overrides: Partial<Memory> = {}): Memory {

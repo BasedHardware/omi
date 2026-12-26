@@ -81,7 +81,11 @@ export function toastForExtractResult(r: PasteExtractResult): void {
   }
 }
 
-/** Write the reviewed memories via the batched import endpoint. */
-export async function importPasteMemories(memories: string[]): Promise<BatchImportTally> {
-  return postMemoriesBatched(memories)
+/** Write the reviewed memories via the batched import endpoint, for the account they were
+ *  pasted in only. */
+export async function importPasteMemories(
+  memories: string[],
+  sameOwner: () => boolean
+): Promise<BatchImportTally> {
+  return postMemoriesBatched(memories, sameOwner)
 }

@@ -1,11 +1,26 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ auth: { currentUser: null as { uid: string } | null } }))
-vi.mock('./firebase', () => ({ auth: h.auth }))
+const h = vi.hoisted(() => ({
+  auth: { currentUser: null as { uid: string } | null },
+  listener: (_user: { uid: string } | null): void => {}
+}))
+vi.mock('./firebase', () => ({
+  auth: h.auth,
+  onAuthStateChanged: (_auth: unknown, fn: typeof h.listener) => {
+    h.listener = fn
+    return () => {}
+  }
+}))
 
-import { LAST_UID_KEY } from './authTeardown'
-import { captureOwner, mountedOwner } from './ownerGuard'
+import { LAST_UID_KEY, reconcileAccountForSignIn } from './authTeardown'
+import {
+  captureOwner,
+  captureSession,
+  endSessions,
+  mountedOwner,
+  onAccountChange
+} from './ownerGuard'
 
 beforeEach(() => {
   localStorage.clear()
@@ -49,4 +64,125 @@ it('mountedOwner belongs to the first account it sees', () => {
   expect(sameOwner()).toBe(true)
   h.auth.currentUser = { uid: 'b' }
   expect(sameOwner()).toBe(false)
+})
+
+describe('captureSession', () => {
+  const signIn = (uid: string | null): void => {
+    h.auth.currentUser = uid ? { uid } : null
+    h.listener(h.auth.currentUser)
+  }
+  /** What useAuth does on a sign-in: wipe if needed, then name the account on this device. */
+  const prepare = (uid: string): Promise<void> => reconcileAccountForSignIn(uid)
+
+  it.each([null, 'b'])('ends for good when %s comes in between', async (between) => {
+    signIn('a')
+    await prepare('a')
+    const changed = vi.fn()
+    const off = onAccountChange(changed)
+    const session = captureSession()
+    expect(session()).toBe(true)
+    h.listener(h.auth.currentUser) // the same account again is no change
+    expect(session()).toBe(true)
+    expect(changed).not.toHaveBeenCalled()
+
+    signIn(between)
+    expect(session()).toBe(false)
+    signIn('a')
+    expect(session()).toBe(false)
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(captureSession()()).toBe(true)
+
+    off()
+    signIn(null)
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
+
+  it('sees the other account before its sign-in is announced', async () => {
+    signIn('a')
+    await prepare('a')
+    const session = captureSession()
+    h.auth.currentUser = { uid: 'b' }
+    expect(session()).toBe(false)
+  })
+
+  it('ends when another window names another account on this device', async () => {
+    signIn('a')
+    await prepare('a')
+    const session = captureSession()
+    localStorage.setItem(LAST_UID_KEY, 'b')
+    expect(session()).toBe(false)
+  })
+
+  it('does not start while a switch to B and back to A is still being worked off', async () => {
+    signIn('a')
+    await prepare('a')
+    let wiped = (): void => {}
+    vi.stubGlobal('window', {
+      omi: { wipeUserData: () => new Promise<void>((resolve) => (wiped = resolve)) }
+    })
+    signIn('b')
+    const toB = prepare('b')
+    await Promise.resolve()
+    signIn('a')
+    const backToA = prepare('a')
+    // Firebase and the stored uid both say A again, but B's turn comes first.
+    expect(localStorage.getItem(LAST_UID_KEY)).toBe('a')
+    const session = captureSession()
+    expect(session()).toBe(false)
+    wiped()
+    await toB
+    await vi.waitFor(() => expect(localStorage.getItem(LAST_UID_KEY)).toBe('b'))
+    expect(captureSession()()).toBe(false)
+    await vi.waitFor(() => {
+      wiped()
+      expect(localStorage.getItem(LAST_UID_KEY)).toBe('a')
+    })
+    await backToA
+    expect(session()).toBe(false) // what was asked too early stays refused
+    expect(captureSession()()).toBe(true)
+    vi.unstubAllGlobals()
+  })
+
+  it('ends when the person starts to sign out, and none begins until that is over', async () => {
+    signIn('a')
+    await prepare('a')
+    const changed = vi.fn()
+    const off = onAccountChange(changed)
+    const session = captureSession()
+    const over = endSessions()
+    expect(session()).toBe(false)
+    expect(changed).toHaveBeenCalledTimes(1)
+    expect(captureSession()()).toBe(false)
+    over()
+    expect(session()).toBe(false)
+    expect(captureSession()()).toBe(true)
+    off()
+  })
+})
+
+describe('endSessions', () => {
+  it('stays closed until every sign-out is over, and counts each once', async () => {
+    h.auth.currentUser = { uid: 'a' }
+    await reconcileAccountForSignIn('a')
+    const first = endSessions()
+    const second = endSessions()
+    first()
+    first()
+    expect(captureSession()()).toBe(false)
+    second()
+    expect(captureSession()()).toBe(true)
+  })
+
+  it('tells the other listeners when one fails, also once a failed sign-out is over', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const offBad = onAccountChange(() => {
+      throw new Error('broken')
+    })
+    const told = vi.fn()
+    const off = onAccountChange(told)
+    endSessions()()
+    expect(told).toHaveBeenCalledTimes(2)
+    offBad()
+    off()
+  })
 })

@@ -40,7 +40,10 @@ vi.mock('../lib/apiClient', () => ({
 }))
 
 // Signed-in by default; a test flips this to null to exercise the auth guard.
-const firebaseMock = { auth: { currentUser: { uid: 'u1' } as { uid: string } | null } }
+const firebaseMock = {
+  auth: { currentUser: { uid: 'u1' } as { uid: string } | null },
+  onAuthStateChanged: () => () => {}
+}
 vi.mock('../lib/firebase', () => firebaseMock)
 
 async function renderPage(): Promise<void> {

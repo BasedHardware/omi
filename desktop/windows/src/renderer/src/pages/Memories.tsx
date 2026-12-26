@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { Brain, Plus, Loader2, CheckSquare, Trash2, X, Search, Maximize2 } from 'lucide-react'
 import { useMemories, type Memory } from '../hooks/useMemories'
+import { useOwnFields } from '../hooks/useOwnFields'
 import { PageHeader } from '../components/layout/PageHeader'
 import { EmptyState } from '../components/ui/EmptyState'
 import { BrainGraph } from '../components/graph/LazyBrainGraph'
@@ -9,7 +10,6 @@ import { capGraph, DEFAULT_NODE_CAP } from '../lib/graphDisplay'
 import { useMemoryGraph } from '../hooks/useMemoryGraph'
 import { toast } from '../lib/toast'
 import { fetchAllMemories, deleteMemoriesPaced } from '../lib/memoriesBulk'
-import { isAppIndexMemory } from '../lib/memoryCleanup'
 import {
   categoryOf,
   filterMemories,
@@ -22,12 +22,15 @@ import { MemoryFilterBar } from '../components/memories/MemoryFilterBar'
 import { MemoryDetailSheet } from '../components/memories/MemoryDetailSheet'
 import { UndoDeleteToast } from '../components/memories/UndoDeleteToast'
 import { auth } from '../lib/firebase'
+import { captureSession, onAccountChange } from '../lib/ownerGuard'
 import { useThrottledWindowFocus } from '../lib/focusRefetch'
 
 // Cap how many cards render at once so a multi-thousand list stays responsive;
 // filtering/selection still operate on the full (filtered) set, not just what's
 // rendered.
 const RENDER_CAP = 400
+
+const ACCOUNT_NOT_READY = 'Your account is still being set up. Try again in a moment.'
 
 const emptyCategorySet = (): Set<MemoryCategory> => new Set<MemoryCategory>()
 
@@ -153,7 +156,7 @@ export function Memories(): React.JSX.Element {
   // live even while the user is on another tab, so an unthrottled one made every
   // alt-tab re-paginate the whole collection. See lib/focusRefetch.ts.
   useThrottledWindowFocus(() => {
-    if (auth.currentUser && !loading) void refresh()
+    if (auth.currentUser && !loading) void refresh().catch(() => {})
   })
 
   // Compose (add memory).
@@ -167,14 +170,23 @@ export function Memories(): React.JSX.Element {
   const [layer, setLayer] = useState<MemoryLayerFilter>('default')
 
   // Detail sheet + per-memory mutation busy flags.
-  const [detailMemory, setDetailMemory] = useState<Memory | null>(null)
+  // The open sheet keeps the session it was opened in: its buttons act for no other.
+  const [detail, setDetail] = useState<{ memory: Memory; sameOwner: () => boolean } | null>(null)
+  const openDetail = useCallback(
+    (memory: Memory) => setDetail({ memory, sameOwner: captureSession() }),
+    []
+  )
   const [togglingVis, setTogglingVis] = useState(false)
 
   // Undo-delete: a deleted memory is hidden locally and the server DELETE is
   // held for a countdown window. Committing (timeout or explicit dismiss) fires
   // the real delete; undo just clears the pending state. Only one delete is
-  // pending at a time — starting a second commits the first immediately.
-  const [pendingDelete, setPendingDelete] = useState<Memory | null>(null)
+  // pending at a time — starting a second commits the first immediately. It keeps
+  // the account that clicked delete, and is never sent for anyone else.
+  const [pendingDelete, setPendingDelete] = useState<{
+    memory: Memory
+    sameOwner: () => boolean
+  } | null>(null)
   // Ids whose server delete has already been committed, so a given memory fires
   // DELETE /v3/memories/<id> at most once. Guards two double-fire paths: the
   // undo toast's countdown elapsing within ~100ms of the user clicking its X
@@ -185,115 +197,190 @@ export function Memories(): React.JSX.Element {
   // Manage mode: load ALL memories, multi-select, and delete the selection.
   const [manage, setManage] = useState(false)
   const [all, setAll] = useState<Memory[] | null>(null)
+  // The account `all` was loaded for. A selection made in it counts for no other sign-in.
+  const allOwner = useRef<() => boolean>(() => false)
   const [loadingAll, setLoadingAll] = useState(false)
   const [manageFilter, setManageFilter] = useState('')
-  const [selected, setSelected] = useState<Set<string>>(new Set())
+  // By id, each with the row as it was when it was ticked: that text is what may be deleted,
+  // whatever the list shows later.
+  const [selected, setSelected] = useState<Map<string, Memory>>(new Map())
+  // Counts the loads of `all`, so that a slow one is dropped after Done or a newer Select.
+  const allLoad = useRef(0)
   const [deleting, setDeleting] = useState(false)
-  const [tally, setTally] = useState({ deleted: 0, failed: 0 })
+  const [tally, setTally] = useState({ deleted: 0, failed: 0, changed: 0, unclear: 0 })
   const stopRef = useRef({ stop: false }).current
+  // Leaving the page ends a run, because its Stop button is out of sight then. Other tabs
+  // only hide this page, so the route counts too. Set until the next confirmed run.
+  const leftPage = useRef(false)
+  useEffect(
+    () => () => {
+      leftPage.current = true
+    },
+    [pathname]
+  )
+
+  // Whatever is open, ticked or waiting for Undo belongs to the account it was chosen in.
+  // A sign-out or another account drops it, also when the same person comes back.
+  useEffect(
+    () =>
+      onAccountChange(() => {
+        setPendingDelete(null)
+        committedDeleteIds.current.clear()
+        setSaving(false)
+        setDetail(null)
+        setTogglingVis(false)
+        setSearch('')
+        setCategories(emptyCategorySet())
+        setLayer('default')
+        setManage(false)
+        setManageFilter('')
+        setAll(null)
+        allLoad.current++
+        setLoadingAll(false)
+        setSelected(new Map())
+        setDeleting(false)
+      }),
+    []
+  )
 
   const closeCompose = (): void => {
     setComposing(false)
     setDraft('')
   }
+  const ownDraft = useOwnFields(closeCompose)
 
   const save = async (): Promise<void> => {
     const text = draft.trim()
     if (!text || saving) return
+    const sameOwner = ownDraft()
+    if (!sameOwner) return
     setSaving(true)
     try {
-      await createMemory(text, { category: 'manual' })
+      await createMemory(text, { category: 'manual' }, sameOwner)
+      if (!sameOwner()) return
       toast('Memory created', { tone: 'info' })
       closeCompose()
     } catch (e) {
+      if (!sameOwner()) return
       toast('Could not create memory', { tone: 'error', body: (e as Error).message })
     } finally {
-      setSaving(false)
+      if (sameOwner()) setSaving(false)
     }
   }
 
-  const onEdit = async (id: string, content: string): Promise<void> => {
+  // Reflect a change in the open sheet without a refetch — otherwise the sheet keeps
+  // rendering the stale memory and the change looks like it reverted.
+  const changeDetail = (id: string, change: Partial<Memory>): void =>
+    setDetail((cur) =>
+      cur?.memory.id === id ? { ...cur, memory: { ...cur.memory, ...change } } : cur
+    )
+
+  const onEdit = async (id: string, content: string, sameOwner: () => boolean): Promise<void> => {
+    const ready = sameOwner()
     try {
-      await editMemory(id, content)
-      // Reflect the new content in the open sheet without a refetch — otherwise
-      // the sheet keeps rendering the stale detailMemory prop and the edit looks
-      // like it reverted. Mirrors onToggleVisibility below.
-      setDetailMemory((cur) => (cur && cur.id === id ? { ...cur, content } : cur))
+      if (!ready) throw new Error(ACCOUNT_NOT_READY)
+      await editMemory(id, content, sameOwner)
+      if (sameOwner()) changeDetail(id, { content })
     } catch (e) {
-      toast('Could not update memory', { tone: 'error', body: (e as Error).message })
+      if (!ready || sameOwner())
+        toast('Could not update memory', { tone: 'error', body: (e as Error).message })
       throw e
     }
   }
 
-  const onToggleVisibility = async (m: Memory): Promise<void> => {
+  const onToggleVisibility = async (m: Memory, sameOwner: () => boolean): Promise<void> => {
     if (togglingVis) return
+    if (!sameOwner()) {
+      toast('Could not change visibility', { tone: 'error', body: ACCOUNT_NOT_READY })
+      return
+    }
     setTogglingVis(true)
+    const visibility = m.visibility === 'public' ? 'private' : 'public'
     try {
-      await setMemoryVisibility(m.id, m.visibility === 'public' ? 'private' : 'public')
-      // Reflect the flip in the open sheet without a refetch.
-      setDetailMemory((cur) =>
-        cur && cur.id === m.id
-          ? { ...cur, visibility: m.visibility === 'public' ? 'private' : 'public' }
-          : cur
-      )
+      await setMemoryVisibility(m.id, visibility, sameOwner)
+      if (sameOwner()) changeDetail(m.id, { visibility })
     } catch (e) {
+      if (!sameOwner()) return
       toast('Could not change visibility', { tone: 'error', body: (e as Error).message })
     } finally {
-      setTogglingVis(false)
+      if (sameOwner()) setTogglingVis(false)
     }
   }
 
   // Commit a held delete to the server. Idempotent per id (see
   // committedDeleteIds). Clears the pending slot if it still points at this
-  // memory. Failures revert inside deleteMemory + surface a toast, and release
-  // the id so the delete can be retried.
-  const commitDelete = async (m: Memory): Promise<void> => {
+  // memory. Without a confirmed delete the row comes back (see deleteMemory), a toast
+  // says why, and the id is released so the delete can be tried again.
+  const commitDelete = async (m: Memory, sameOwner: () => boolean): Promise<void> => {
+    if (!sameOwner()) return
     if (committedDeleteIds.current.has(m.id)) return
     committedDeleteIds.current.add(m.id)
-    setPendingDelete((cur) => (cur?.id === m.id ? null : cur))
-    try {
-      await deleteMemory(m.id)
-    } catch (e) {
-      committedDeleteIds.current.delete(m.id)
-      toast('Could not delete memory', { tone: 'error', body: (e as Error).message })
-    }
+    setPendingDelete((cur) => (cur?.memory.id === m.id ? null : cur))
+    const { outcome, reason } = await deleteMemory(m, sameOwner)
+    if (outcome === 'deleted' || !sameOwner()) return
+    committedDeleteIds.current.delete(m.id)
+    if (outcome === 'changed')
+      toast('Memory not deleted', { tone: 'warn', body: 'It had changed or was already gone.' })
+    else if (outcome === 'unclear')
+      toast('Could not confirm the deletion', {
+        tone: 'warn',
+        body: 'There was no clear answer. The memory may have been deleted.'
+      })
+    else toast('Could not delete memory', { tone: 'error', body: reason })
   }
 
-  const requestDelete = (m: Memory): void => {
-    setDetailMemory(null)
+  const requestDelete = (m: Memory, sameOwner: () => boolean): void => {
+    setDetail(null)
+    if (!sameOwner()) {
+      toast('Could not delete memory', { tone: 'error', body: ACCOUNT_NOT_READY })
+      return
+    }
     // Starting a new delete commits any already-pending one right away. Commit
     // OUTSIDE the state updater — an updater must be pure, and StrictMode
     // double-invokes it in dev, which would fire the delete twice.
-    if (pendingDelete && pendingDelete.id !== m.id) void commitDelete(pendingDelete)
-    setPendingDelete(m)
+    if (pendingDelete && pendingDelete.memory.id !== m.id)
+      void commitDelete(pendingDelete.memory, pendingDelete.sameOwner)
+    setPendingDelete({ memory: m, sameOwner })
   }
 
   const undoDelete = (): void => setPendingDelete(null)
 
   const enterManage = async (): Promise<void> => {
-    setManage(true)
     if (all === null) {
+      const sameOwner = captureSession()
+      if (!sameOwner()) {
+        toast('Could not load all memories', { tone: 'error', body: ACCOUNT_NOT_READY })
+        return
+      }
+      const load = ++allLoad.current
+      setManage(true)
       setLoadingAll(true)
       try {
-        setAll(await fetchAllMemories())
+        const list = await fetchAllMemories({ canSend: sameOwner })
+        if (load !== allLoad.current || !sameOwner()) return
+        allOwner.current = sameOwner
+        setAll(list)
       } catch (e) {
+        if (load !== allLoad.current || !sameOwner()) return
         toast('Could not load all memories', { tone: 'error', body: (e as Error).message })
       } finally {
-        setLoadingAll(false)
+        if (load === allLoad.current) setLoadingAll(false)
       }
-    }
+    } else setManage(true)
   }
 
   const exitManage = (): void => {
     setManage(false)
-    setSelected(new Set())
+    allLoad.current++
+    setLoadingAll(false)
+    setSelected(new Map())
     setManageFilter('')
   }
 
   // Default-mode derived lists. Hide the memory whose delete is counting down so
   // the undo window feels immediate.
   const visibleBase = useMemo(
-    () => (pendingDelete ? memories.filter((m) => m.id !== pendingDelete.id) : memories),
+    () => (pendingDelete ? memories.filter((m) => m.id !== pendingDelete.memory.id) : memories),
     [memories, pendingDelete]
   )
   // Category counts reflect the current search + layer (but not the category
@@ -343,53 +430,78 @@ export function Memories(): React.JSX.Element {
     : manageSource
   const manageRendered = manageFiltered.slice(0, RENDER_CAP)
 
-  const toggleSel = (id: string): void =>
+  const toggleSel = (m: Memory): void =>
     setSelected((s) => {
-      const n = new Set(s)
-      if (n.has(id)) n.delete(id)
-      else n.add(id)
+      const n = new Map(s)
+      if (!n.delete(m.id)) n.set(m.id, m)
       return n
     })
-  const selectAllFiltered = (): void => setSelected(new Set(manageFiltered.map((m) => m.id)))
-  const selectJunk = (): void =>
-    setSelected(new Set(manageSource.filter(isAppIndexMemory).map((m) => m.id)))
-  const clearSel = (): void => setSelected(new Set())
+  const selectAllFiltered = (): void => setSelected(new Map(manageFiltered.map((m) => [m.id, m])))
+  const clearSel = (): void => setSelected(new Map())
 
   const deleteSelected = async (): Promise<void> => {
-    const ids = [...selected]
-    if (ids.length === 0 || deleting) return
+    const sameOwner = allOwner.current
+    if (selected.size === 0 || deleting || !sameOwner()) return
     if (
       !window.confirm(
-        `Delete ${ids.length} selected memories? The server allows ~60 deletes/hour, so this pauses when the limit is hit (you can stop and resume anytime). This cannot be undone.`
+        `Delete ${selected.size} selected ${selected.size === 1 ? 'memory' : 'memories'}? We check each memory again and skip it if its text differs from what you selected. Edits after that check can still be deleted. Stop or leave this page to prevent further delete requests for this selection. A request already sent may finish. If you only close the window, deleting goes on in the background. This cannot be undone.`
       )
     )
       return
     setDeleting(true)
     stopRef.stop = false
-    setTally({ deleted: 0, failed: 0 })
+    leftPage.current = false
+    setTally({ deleted: 0, failed: 0, changed: 0, unclear: 0 })
+    const picked = [...selected.values()]
     const res = await deleteMemoriesPaced(
-      ids,
-      (id, ok, t) => {
+      picked,
+      (id, outcome, t, now) => {
         setTally(t)
-        if (ok) {
-          setAll((prev) => (prev ?? []).filter((m) => m.id !== id))
-          setSelected((s) => {
-            const n = new Set(s)
-            n.delete(id)
-            return n
-          })
-        }
+        if (outcome === 'failed' || outcome === 'unclear' || !sameOwner()) return
+        const stays = outcome === 'changed' && now ? [now] : []
+        setAll((prev) => (prev ?? []).flatMap((m) => (m.id === id ? stays : [m])))
+        setSelected((s) => {
+          const n = new Map(s)
+          n.delete(id)
+          return n
+        })
       },
-      () => stopRef.stop
+      () => stopRef.stop || leftPage.current || !sameOwner()
     )
-    setDeleting(false)
-    toast(`Deleted ${res.deleted} of ${ids.length}`, {
-      tone: res.failed ? 'warn' : 'success',
-      body: res.failed
-        ? `${res.failed} failed${res.firstError ? ` — ${res.firstError}` : ''}.`
-        : undefined
+    if (sameOwner()) setDeleting(false)
+    const untouched = picked.length - res.deleted - res.failed - res.changed - res.unclear
+    const ended = !sameOwner()
+      ? ', the account was signed out or changed'
+      : stopRef.stop
+        ? ', you stopped'
+        : leftPage.current
+          ? ', you left the page'
+          : ''
+    const body = [
+      res.unclear && `${res.unclear} may have been deleted, there was no clear answer.`,
+      res.failed && `${res.failed} failed.`,
+      res.changed && `${res.changed} had changed or were already gone.`,
+      untouched && `${untouched} not tried${ended}.`,
+      res.firstError && `Reason: ${res.firstError}`
+    ]
+      .filter(Boolean)
+      .join(' ')
+    const title = res.deleted
+      ? `Deleted ${res.deleted} of ${picked.length}`
+      : res.unclear
+        ? 'No deletion was confirmed'
+        : 'Nothing was deleted'
+    toast(title, {
+      tone: res.firstError || res.unclear ? 'warn' : body ? 'info' : 'success',
+      body: body || undefined,
+      duration: body ? 10_000 : undefined
     })
-    await refresh()
+    if (!sameOwner()) return
+    try {
+      await refresh(sameOwner)
+    } catch (e) {
+      toast('Could not reload your memories', { tone: 'error', body: (e as Error).message })
+    }
   }
 
   const headerCount = manage
@@ -457,16 +569,9 @@ export function Memories(): React.JSX.Element {
           <input
             value={manageFilter}
             onChange={(e) => setManageFilter(e.target.value)}
-            placeholder="Filter by text (e.g. local projects include)…"
+            placeholder="Filter by text…"
             className="input-field max-w-xs flex-1 py-1.5 text-sm"
           />
-          <button
-            onClick={selectJunk}
-            className="btn-ghost px-3 py-1.5 text-sm"
-            disabled={deleting}
-          >
-            Select file-index junk
-          </button>
           <button
             onClick={selectAllFiltered}
             className="btn-ghost px-3 py-1.5 text-sm"
@@ -599,7 +704,7 @@ export function Memories(): React.JSX.Element {
               <textarea
                 autoFocus
                 value={draft}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => ownDraft() && setDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                     e.preventDefault()
@@ -659,7 +764,7 @@ export function Memories(): React.JSX.Element {
               <MemoryCard
                 key={m.id}
                 memory={m}
-                onOpen={setDetailMemory}
+                onOpen={openDetail}
               />
             ))}
           </ul>
@@ -678,7 +783,7 @@ export function Memories(): React.JSX.Element {
               return (
                 <li
                   key={m.id}
-                  onClick={() => toggleSel(m.id)}
+                  onClick={() => !deleting && toggleSel(m)}
                   className={`surface-card-interactive group cursor-pointer p-5 ${
                     isSel ? 'ring-2 ring-white/40' : ''
                   }`}
@@ -687,7 +792,8 @@ export function Memories(): React.JSX.Element {
                     <input
                       type="checkbox"
                       checked={isSel}
-                      onChange={() => toggleSel(m.id)}
+                      disabled={deleting}
+                      onChange={() => toggleSel(m)}
                       onClick={(e) => e.stopPropagation()}
                       className="mt-1.5 h-4 w-4 shrink-0"
                     />
@@ -717,16 +823,16 @@ export function Memories(): React.JSX.Element {
       </div>
 
       {/* Detail sheet */}
-      {detailMemory && (
+      {detail && (
         <MemoryDetailSheet
-          key={detailMemory.id}
-          memory={detailMemory}
-          onClose={() => setDetailMemory(null)}
-          onEdit={onEdit}
-          onToggleVisibility={onToggleVisibility}
-          onDelete={requestDelete}
+          key={detail.memory.id}
+          memory={detail.memory}
+          onClose={() => setDetail(null)}
+          onEdit={(id, content) => onEdit(id, content, detail.sameOwner)}
+          onToggleVisibility={(m) => onToggleVisibility(m, detail.sameOwner)}
+          onDelete={(m) => requestDelete(m, detail.sameOwner)}
           onOpenConversation={(id) => {
-            setDetailMemory(null)
+            setDetail(null)
             navigate(`/conversations/${id}`, { state: { userOpen: id } })
           }}
           togglingVisibility={togglingVis}
@@ -736,9 +842,9 @@ export function Memories(): React.JSX.Element {
       {/* Undo-delete countdown */}
       {pendingDelete && (
         <UndoDeleteToast
-          key={pendingDelete.id}
+          key={pendingDelete.memory.id}
           onUndo={undoDelete}
-          onCommit={() => void commitDelete(pendingDelete)}
+          onCommit={() => void commitDelete(pendingDelete.memory, pendingDelete.sameOwner)}
         />
       )}
     </div>

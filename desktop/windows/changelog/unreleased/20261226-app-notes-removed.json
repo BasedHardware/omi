@@ -1,0 +1,6 @@
+{
+  "changes": [
+    "Removed the clean-up of old app and file notes: it picked by wording and could pick real memories. You can still select and delete memories yourself on the Memories page.",
+    "Deleting on the Memories page, one memory or a selection, checks each memory again and skips it if its text differs from what you selected. Edits after that check can still be deleted. Stopping, leaving the page or signing out prevents further delete requests. A request already sent may finish."
+  ]
+}
