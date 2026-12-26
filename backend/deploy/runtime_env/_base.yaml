@@ -258,9 +258,6 @@ environment_shared:
         OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION:
           value: 'false'
           category: rollout
-        DESKTOP_UPDATE_POINTERS_MODE:
-          value: primary
-          category: rollout
         OMI_LLM_GATEWAY_FEATURE_MODE:
           value: gateway
           category: rollout
@@ -383,9 +380,6 @@ environment_shared:
           category: rollout
         ACCOUNT_CUTOVER_ENFORCEMENT:
           value: 'off'
-          category: rollout
-        DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE:
-          value: '0.01'
           category: rollout
         MODULATE_API_KEY:
           secret:
@@ -1219,9 +1213,6 @@ environment_shared:
           OMI_LLM_GATEWAY_ALLOW_DIRECT_MODEL_EXCEPTION:
             value: 'false'
             category: rollout
-          DESKTOP_UPDATE_POINTERS_MODE:
-            value: primary
-            category: rollout
           OMI_LLM_GATEWAY_FEATURE_MODE:
             value: gateway
             category: rollout
@@ -1259,9 +1250,6 @@ environment_shared:
             category: rollout
           DIRECTORY_ROUTING_MODE:
             value: 'off'
-            category: rollout
-          DESKTOP_UPDATE_RECONCILE_SAMPLE_RATE:
-            value: '0.01'
             category: rollout
           POSTHOG_HOST:
             category: telemetry
