@@ -13,8 +13,9 @@ final class SignedOutRecordingNotice {
   /// One fixed ID, so a repeated notice replaces the one still in Notification Center.
   nonisolated static let notificationID = UUID(
     uuid: (0x5D, 0x1C, 0x7A, 0x54, 0x1B, 0x0E, 0x4B, 0x52, 0x9A, 0x35, 0x6C, 0x1E, 0x0B, 0x7F, 0x2A, 0x10))
-  static let title = "Omi is signed out"
-  static let message = "Your recordings stay on this Mac until you sign in again."
+  /// Short enough for the floating bar's card, which cuts off longer lines.
+  static let title = "Signed out"
+  static let message = "Recordings stay on this Mac until you sign in."
   static let repeatInterval: TimeInterval = 24 * 60 * 60
 
   private let defaults: UserDefaults
