@@ -5,8 +5,10 @@ operation that refunds unused seconds. A failed Firestore write retries only the
 Comparison retries keep their attempt count, including when nothing was released.
 
 An unacknowledged settlement can be retried safely. If Redis stays unavailable, the
-reconciler reports a degraded fallback and still attempts Firestore. An unresolved same-day
-reservation covers a same-key retry. A genuinely lost answer still counts in full on replay.
+reconciler reports a degraded fallback and still attempts Firestore. After midnight, a pending
+step must pass the new day's cap before its single reservation moves to that day.
+A zero-chunk processing repeat restores the charge to the original day if its counter
+still exists. New releases count against today's allowance. A genuinely lost answer still counts in full on replay.
 The switch, daily limits and workerd eligibility checks are unchanged.
 
 On listing failure, correlate `go_cover_list` with `go_cover_review` to distinguish identity,

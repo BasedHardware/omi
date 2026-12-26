@@ -681,14 +681,15 @@ def test_continuation_and_firestore_failure_charge_the_step_once(workerd, monkey
     assert failed and workerd.fallbacks == ['degraded']
     assert workerd.redis[BOOKED] == 120
     workerd.reply['buyer'] = {'state': 'processing', 'chunks': 0, 'seconds': 0}
-    monkeypatch.setattr(go_paid_release.time, 'time', lambda: NOW + 60)
+    monkeypatch.setattr(go_paid_release.time, 'time', lambda: NOW + (DAY if comparison else 60))
     assert go_paid_release.reconcile() == 1
     assert workerd.redis[BOOKED] == 120
     assert len(workerd.calls) == 1
     assert writes == ([(NOW + 480, 2, 'next')] if comparison else [(NOW + 30, 0, 'next')]) * 2
 
 
-def test_unsettled_booking_survives_redis_outage_and_failed_defer(workerd, monkeypatch):
+@pytest.mark.parametrize('elapsed', [0, DAY])
+def test_unsettled_booking_survives_redis_outage_and_failed_defer(workerd, monkeypatch, elapsed):
     workerd.rows = [Snapshot('buyer')]
     workerd.reply['buyer'] = {'state': 'processing', 'chunks': 3, 'seconds': 120, 'over_limit': 1}
     original = workerd.redis.eval
@@ -710,9 +711,46 @@ def test_unsettled_booking_survives_redis_outage_and_failed_defer(workerd, monke
     monkeypatch.setattr(workerd.redis, 'eval', original)
     monkeypatch.setattr(go_paid_release.store, 'defer', defer)
     workerd.reply['buyer'] = {'state': 'processing', 'chunks': 0, 'seconds': 0}
+    tomorrow = f'go_cover_released:{int(NOW // DAY) + 1}'
+    workerd.redis[tomorrow] = go_paid_release.DAILY_SECONDS - 120
+    monkeypatch.setattr(go_paid_release.time, 'time', lambda: NOW + elapsed)
+    during = []
+    release = go_session.release_paid_held
+
+    def observe(*args, **kwargs):
+        during.append(workerd.redis[BOOKED] + workerd.redis[tomorrow])
+        return release(*args, **kwargs)
+
+    monkeypatch.setattr(go_session, 'release_paid_held', observe)
     assert go_paid_release.reconcile() == 1
+    assert during == [go_paid_release.DAILY_SECONDS - 120 + go_paid_release.CALL_SECONDS]
     assert workerd.redis[BOOKED] == go_paid_release.CALL_SECONDS
-    assert workerd.settled == [('again', 'buyer', 7200)]
+    assert workerd.redis[tomorrow] == go_paid_release.DAILY_SECONDS - 120
+    assert workerd.settled == [('again', 'buyer', elapsed + 7200)]
+    if elapsed:
+        workerd.rows = [Snapshot('new'), Snapshot('blocked')]
+        assert go_paid_release.reconcile() == 1
+        assert workerd.redis[tomorrow] == go_paid_release.DAILY_SECONDS
+        assert [call[0] for call in workerd.calls] == ['buyer', 'buyer', 'new']
+        assert workerd.settled[-1][:2] == ('defer', 'blocked')
+
+
+def test_pending_step_first_processed_after_midnight_uses_todays_cap(workerd, monkeypatch):
+    workerd.rows = [Snapshot('buyer', attempts=1)]
+    workerd.redis[BOOKED] = go_paid_release.CALL_SECONDS
+    workerd.redis['go_cover_continue:cover-release:buyer'] = BOOKED
+    today = f'go_cover_released:{int(NOW // DAY) + 1}'
+    monkeypatch.setattr(go_paid_release.time, 'time', lambda: NOW + DAY)
+    workerd.redis[today] = go_paid_release.DAILY_SECONDS
+    assert go_paid_release.reconcile() == 0
+    assert not workerd.calls
+    assert workerd.redis[BOOKED] == go_paid_release.CALL_SECONDS
+    workerd.redis[today] = go_paid_release.DAILY_SECONDS - 120
+    workerd.reply['buyer'] = {'state': 'processing', 'chunks': 3, 'seconds': 120, 'retry_comparison': True}
+    assert go_paid_release.reconcile() == 1
+    assert workerd.redis[BOOKED] == 0
+    assert workerd.redis[today] == go_paid_release.DAILY_SECONDS
+    assert workerd.settled[-1] == ('again', 'buyer', DAY + 480)
 
 
 def test_lost_go_answer_is_counted_in_full_once_on_retry(workerd):

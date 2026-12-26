@@ -137,10 +137,16 @@ local saved = redis.call('GET', KEYS[2])
 if saved == KEYS[1] then return 'reserved' end
 if saved and not string.find(saved, '^go_cover_released:') then return saved end
 if tonumber(redis.call('GET', KEYS[1]) or '0') >= tonumber(ARGV[1]) then return 'full' end
+-- A pending key may never have reached Go. Move its reservation under
+-- today's cap before asking. Supply the previous counter explicitly.
+if saved and saved ~= KEYS[3] then return saved end
+if saved and redis.call('EXISTS', saved) == 1 then
+    redis.call('DECRBY', KEYS[3], ARGV[2])
+end
 redis.call('INCRBY', KEYS[1], ARGV[2])
 redis.call('EXPIRE', KEYS[1], 172800)
 redis.call('SET', KEYS[2], KEYS[1], 'EX', ARGV[3])
-return 'reserved'
+return saved and 'moved' or 'reserved'
 """
 
 # Refund and receipt are one operation. Retrying an unacknowledged write
@@ -152,7 +158,13 @@ if ARGV[2] == '' then
 else
     redis.call('SET', KEYS[2], ARGV[2], 'EX', ARGV[3])
 end
-redis.call('INCRBY', KEYS[1], ARGV[1])
+-- A count-free repeat belongs to the original day. Do not recreate expired counters.
+if KEYS[3] then
+    redis.call('DECRBY', KEYS[1], ARGV[4])
+    if redis.call('EXISTS', KEYS[3]) == 1 then redis.call('INCRBY', KEYS[3], ARGV[4]) end
+else
+    redis.call('INCRBY', KEYS[1], ARGV[1])
+end
 return 1
 """
 
@@ -167,10 +179,26 @@ def _schedule(now: float, attempts: int, reply: dict | None) -> tuple[float, int
     return None
 
 
-def _settle_step(day: str, step: str, seconds: float, receipt: str) -> None:
+def _reserve_step(day: str, step: str) -> tuple[str, str | None]:
+    args = (DAILY_SECONDS, CALL_SECONDS, GIVE_UP_SECONDS)
+    saved = redis_db.r.eval(RESERVE_STEP, 2, day, step, *args)
+    if isinstance(saved, bytes):
+        saved = saved.decode()
+    if not saved.startswith('go_cover_released:'):
+        return saved, None
+    result = redis_db.r.eval(RESERVE_STEP, 3, day, step, saved, *args)
+    if isinstance(result, bytes):
+        result = result.decode()
+    return ('reserved', saved) if result == 'moved' else (result, None)
+
+
+def _settle_step(day: str, step: str, seconds: float, receipt: str, repeat_day: str | None = None) -> None:
+    keys = (day, step, repeat_day) if repeat_day else (day, step)
     for attempt in range(2):
         try:
-            redis_db.r.eval(SETTLE_STEP, 2, day, step, int(seconds) - CALL_SECONDS, receipt, GIVE_UP_SECONDS)
+            redis_db.r.eval(
+                SETTLE_STEP, len(keys), *keys, int(seconds) - CALL_SECONDS, receipt, GIVE_UP_SECONDS, CALL_SECONDS
+            )
             return
         except Exception as error:  # noqa: BLE001 - keep the reservation and still attempt Firestore
             if not attempt:
@@ -196,9 +224,7 @@ def reconcile(limit: int = 4) -> int:
         day = _released_key(now)
         step = f'go_cover_continue:{key}'
         try:
-            saved = redis_db.r.eval(RESERVE_STEP, 2, day, step, DAILY_SECONDS, CALL_SECONDS, GIVE_UP_SECONDS)
-            if isinstance(saved, bytes):
-                saved = saved.decode()
+            saved, previous_day = _reserve_step(day, step)
             if saved == 'full':
                 store.defer(snapshot, due_at=now + MAX_RETRY_WAIT_SECONDS, attempts=attempts - 1)
                 continue
@@ -206,10 +232,12 @@ def reconcile(limit: int = 4) -> int:
                 try:
                     reply = _answer_intent(uid, key)
                 except Exception:
-                    _settle_step(day, step, 0, '')
+                    if not previous_day:
+                        _settle_step(day, step, 0, '')
                     raise
                 schedule = _schedule(now, attempts, reply)
-                _settle_step(day, step, _released_seconds(reply), json.dumps(schedule))
+                repeat_day = previous_day if reply and _repeated(reply) else None
+                _settle_step(day, step, _released_seconds(reply), json.dumps(schedule), repeat_day)
                 state = reply['state'] if reply else 'nothing_owed'
                 logger.info('event=go_paid_release outcome=%s chunks=%d', state, reply['chunks'] if reply else 0)
             else:
