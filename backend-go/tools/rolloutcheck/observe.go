@@ -142,7 +142,7 @@ func (ev *evidence) assess(r *row, p policy) {
 			r.Metrics.warn("dynamic metric name")
 			continue
 		}
-		if !strings.HasPrefix(name, "omi_") {
+		if !strings.HasPrefix(name, "omi_") && (p.inherited == "" || !strings.HasPrefix(name, p.inherited)) {
 			r.Metrics.fail("missing omi_ prefix: " + name)
 		}
 	}
