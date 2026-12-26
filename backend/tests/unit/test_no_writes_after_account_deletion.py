@@ -202,6 +202,29 @@ def test_an_update_of_the_existing_row_is_refused_until_the_deletion_is_cancelle
     assert store.rows[('users', UID)] != row
 
 
+# A task app that is connected already: a list choice, and what a token refresh or a refused call found out.
+TASK_APP_UPDATES = {
+    'choice': lambda started: users.set_task_integration(UID, 'asana', {'project_gid': 'p'}),
+    'refreshed': lambda started: users.update_task_integration_sign_in(UID, 'asana', started, {'access_token': 'n'}),
+    'refused': lambda started: users.update_task_integration_sign_in(UID, 'asana', started, {'connected': False}),
+}
+
+
+@pytest.mark.parametrize('status', ['pending_deletion', *ERASING])
+@pytest.mark.parametrize('name', TASK_APP_UPDATES)
+def test_a_connected_task_app_is_left_alone_during_a_deletion(store, name, status):
+    users.set_task_integration(UID, 'asana', {'connected': True, 'access_token': 's', 'refresh_token': 'r'})
+    path = ('users', UID, 'task_integrations', 'asana')
+    before = dict(store.rows[path])
+    store.rows[('account_deletions', UID)] = {'wipe_status': status}
+    with pytest.raises(AccountUnavailable):
+        TASK_APP_UPDATES[name](before)
+    assert store.rows[path] == before
+    store.rows[('account_deletions', UID)] = {'wipe_status': 'cancelled'}
+    TASK_APP_UPDATES[name](before)
+    assert store.rows[path] != before
+
+
 def test_an_old_push_token_is_moved_only_for_an_open_account(store):
     moved = ('users', UID, 'fcm_tokens', 'unknown_default')
     store.rows[('users', UID)] = {'fcm_token': 'old'}

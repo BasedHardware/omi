@@ -510,6 +510,10 @@ class SendMap:
         provider_from, capture_from, length = span
         return capture_from + min(max(provider_sample - provider_from, 0), length)
 
+    def capture_start_at(self, provider_sample: int) -> Optional[int]:
+        """Capture start of the last accepted span at or before this point."""
+        return next((capture for first, capture, _ in reversed(self._spans) if first <= provider_sample), None)
+
     def capture_run_start(self, provider_sample: int) -> Optional[int]:
         """Stable start of the accepted capture run containing this point."""
         span = self._locate(provider_sample)
@@ -647,6 +651,50 @@ class ProviderEpochTranslator:
         self.wire_provider_samples: Optional[int] = None
         self._wire_race_intervals: Optional[deque[Tuple[int, int]]] = None
         self.wire_pending_from: Optional[int] = None
+        # [capture end, samples dropped up to there] of audio this provider never got.
+        self._dropped: List[List[int]] = []
+
+    def note_dropped(self, capture_start_sample: int, length_samples: int) -> None:
+        """The live tail discarded this capture: the provider clock runs on over the hole."""
+        end = capture_start_sample + length_samples
+        total = length_samples + (self._dropped[-1][1] if self._dropped else 0)
+        if self._dropped and self._dropped[-1][0] == capture_start_sample:
+            self._dropped[-1] = [end, total]
+            return
+        self._dropped.append([end, total])
+        if len(self._dropped) > MAX_SEND_SPANS:
+            self._dropped.pop(0)
+
+    def _dropped_before(self, provider_sample: int) -> int:
+        capture = self.send_map.capture_start_at(provider_sample)
+        return next((total for end, total in reversed(self._dropped) if capture is not None and end <= capture), 0)
+
+    def place_visible_times(
+        self,
+        segments: Sequence[Dict[str, Any]],
+        remap: Optional[Callable[[Any], None]] = None,
+        *,
+        wall_anchored: bool = False,
+    ) -> None:
+        """Clock-only visible times: replay stitch, or gate remap, then dropped audio.
+
+        ``remap`` reads provider times, so drops are added after it, by where each
+        segment starts. A ``wall_anchored`` gate re-anchors on arrival time and may
+        already include the drop, so there the capture position is a floor.
+        """
+        if self.replay_origin_sample is not None:
+            self.stitch_replayed_timestamps(segments)
+            return
+        rate = self.provider_sample_rate
+        starts = [int(float(segment['start']) * rate) for segment in segments] if self._dropped else []
+        if remap is not None:
+            remap(segments)
+        for segment, start in zip(segments, starts):
+            shift = self._dropped_before(start) / rate
+            if shift and wall_anchored:
+                shift = max(0.0, (self.send_map.map_sample(start) or 0) / rate - segment['start'])
+            segment['start'] += shift
+            segment['end'] += shift
 
     def invalidate_wire_from(self, first: int) -> None:
         """Discard unverified maps; delayed tokens cannot regain this suffix."""
@@ -697,6 +745,14 @@ class ProviderEpochTranslator:
             if isinstance(start, int) and isinstance(end, int) and end >= start:
                 segment['start'] = start / self.provider_sample_rate
                 segment['end'] = end / self.provider_sample_rate
+            elif self._dropped:
+                # A sentence across a drop has no capture window. Its provider time
+                # restarted at zero with this socket, so place its start alone.
+                first = self.send_map.map_sample(int(float(segment['start']) * self.provider_sample_rate))
+                if first is not None:
+                    shift = first / self.provider_sample_rate - segment['start']
+                    segment['start'] += shift
+                    segment['end'] += shift
 
     def set_validation_callback(self, callback: Callable[[str, Optional[Tuple[int, int]]], None]) -> None:
         self._on_validation = callback
