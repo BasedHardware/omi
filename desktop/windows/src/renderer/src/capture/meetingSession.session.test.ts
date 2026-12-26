@@ -1,3 +1,4 @@
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CaptureCommand, ListenMessage, ListenStartArgs } from '../../../shared/types'
 
@@ -29,6 +30,12 @@ vi.mock('./liveMicSession', () => ({
   onLiveMicSessionHealth: () => () => {}
 }))
 
+import { startedBeforeWipe, USER_DATA_TABLES, wipeUserDataOn } from '../../../main/ipc/dbWipe'
+import {
+  KEPT_RECORDING_SCHEMA,
+  keepUnsentRecordingsOn,
+  restoreKeptRecordingsOn
+} from '../../../main/ipc/keptRecordings'
 import { buildListenEndpoint } from '../../../main/ipc/omiListen'
 import { LAST_UID_KEY } from '../lib/authTeardown'
 import { startMeetingSession, type MeetingSessionHandle } from './meetingSession'
@@ -36,6 +43,7 @@ import { startMeetingSession, type MeetingSessionHandle } from './meetingSession
 const PAST_LAST_RETRY_MS = 10 * 60_000
 const user = (uid: string): User => ({ uid, getIdToken: vi.fn(async () => `token-${uid}`) })
 
+let lastUid: string
 let opened: ListenStartArgs[]
 let stoppedIds: string[]
 let messages: Set<(m: ListenMessage) => void>
@@ -70,6 +78,7 @@ async function start(): Promise<{
 
 beforeEach(() => {
   vi.useFakeTimers()
+  lastUid = 'a'
   opened = []
   stoppedIds = []
   messages = new Set()
@@ -78,7 +87,7 @@ beforeEach(() => {
   h.auth.currentUser = user('a')
   insertLocalConversation.mockClear()
   const captureEvents = new Set<(e: unknown) => void>()
-  vi.stubGlobal('localStorage', { getItem: (key: string) => (key === LAST_UID_KEY ? 'a' : null) })
+  vi.stubGlobal('localStorage', { getItem: (key: string) => (key === LAST_UID_KEY ? lastUid : null) })
   vi.stubGlobal('window', {
     omi: {
       insertLocalConversation,
@@ -147,7 +156,6 @@ it('names one conversation for the microphone on every reconnect', async () => {
 describe('a meeting ends with its session', () => {
   it.each([
     ['another account', (): void => signIn(user('b'))],
-    ['a sign-out', (): void => signIn(null)],
     [
       'the word of the main window',
       (): void => [...commands].forEach((fn) => fn({ type: 'auth-changed', uid: 'b' }))
@@ -198,5 +206,97 @@ describe('a meeting ends with its session', () => {
     await session.stop()
     expect(onError).not.toHaveBeenCalled()
     expect(insertLocalConversation).toHaveBeenCalledOnce()
+  })
+})
+
+describe('the session expires in the middle of a meeting', () => {
+  // Saving nothing here was wrong: the other side's text exists only on this computer, and
+  // its data still belongs to the same account until another one signs in.
+  let db: DatabaseSync
+  const texts = (): unknown[] =>
+    db.prepare('SELECT transcript FROM local_conversation').all().map((r) => r.transcript)
+  const FIRST = expect.stringMatching(/^Meeting \(Zoom\)[^]*first[^]*second$/)
+
+  beforeEach(() => {
+    db = new DatabaseSync(':memory:')
+    for (const t of USER_DATA_TABLES) {
+      if (t !== 'local_conversation') db.exec(`CREATE TABLE ${t} (id TEXT)`)
+    }
+    db.exec(`CREATE TABLE local_conversation (id TEXT PRIMARY KEY, started_at INTEGER,
+      transcript TEXT, kind TEXT NOT NULL DEFAULT 'recording', sync_state TEXT)`)
+    db.exec(KEPT_RECORDING_SCHEMA)
+    // As insertLocalConversation in db.ts does.
+    insertLocalConversation.mockImplementation(async (row) => {
+      const c = row as { id: string; startedAt: number; transcript: string }
+      if (startedBeforeWipe(c)) return
+      db.prepare(
+        "INSERT INTO local_conversation (id, started_at, transcript, sync_state) VALUES (?, ?, ?, 'local_only')"
+      ).run(c.id, c.startedAt, c.transcript)
+    })
+  })
+  afterEach(() => {
+    insertLocalConversation.mockImplementation(async () => {})
+    db.close()
+  })
+
+  async function meeting(): Promise<MeetingSessionHandle> {
+    const { session } = await started()
+    say('first')
+    await vi.advanceTimersByTimeAsync(1_000)
+    say('second')
+    return session
+  }
+
+  it.each([
+    ['this window', (): void => signIn(null)],
+    [
+      'the main window',
+      (): void => [...commands].forEach((fn) => fn({ type: 'auth-changed', uid: null }))
+    ]
+  ])('saves the other side once, when %s hears of it first', async (_, expire) => {
+    const session = await meeting()
+    const microphone = lanes('mic').at(-1)!
+    expire()
+    signIn(null)
+    await session.stop()
+    expect(texts()).toEqual([FIRST])
+    // The person's own side is the server's conversation; its lane was closed in order.
+    expect(microphone.clientConversationId).toBeTruthy()
+    expect(stoppedIds).toContain(microphone.sessionId)
+  })
+
+  it('also when the meeting is stopped before anybody noticed', async () => {
+    const session = await meeting()
+    signIn(null, false)
+    await session.stop()
+    expect(texts()).toEqual([FIRST])
+  })
+
+  it('hides it from another account and gives it back to its owner', async () => {
+    const session = await meeting()
+    signIn(null)
+    await session.stop()
+    wipeUserDataOn(db, () => keepUnsentRecordingsOn(db as never, 'a'))
+    restoreKeptRecordingsOn(db as never, 'b')
+    expect(texts()).toEqual([])
+    wipeUserDataOn(db, () => keepUnsentRecordingsOn(db as never, 'b'))
+    restoreKeptRecordingsOn(db as never, 'a')
+    expect(texts()).toEqual([FIRST])
+  })
+
+  it('saves nothing after a sign-out, which cleared the computer first', async () => {
+    const session = await meeting()
+    wipeUserDataOn(db)
+    signIn(null)
+    await session.stop()
+    expect(texts()).toEqual([])
+  })
+
+  it('saves nothing once the data belongs to another account', async () => {
+    const session = await meeting()
+    lastUid = 'b'
+    signIn(null)
+    await session.stop()
+    expect(insertLocalConversation).not.toHaveBeenCalled()
   })
 })
