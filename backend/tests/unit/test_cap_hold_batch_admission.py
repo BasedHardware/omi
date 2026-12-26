@@ -114,8 +114,9 @@ def held(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_admits_under_the_derived_identity_and_is_idempotent(held):
-    first = await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
-    second = await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
+    row = {'state': 'held', 'created_at': 1700000100.0}
+    first = await adapter.admit_held(UID, held.snapshot, row)
+    second = await adapter.admit_held(UID, held.snapshot, row)
     content_id = adapter.held_content_id(UID, 'hold-1')
     assert first == second == adapter.HeldAdmission('admitted', 'bp_' + content_id[:32])
     call = held.calls[0]
@@ -123,8 +124,16 @@ async def test_admits_under_the_derived_identity_and_is_idempotent(held):
     assert call['should_lock'] is False and 'byok_enabled' not in call
     assert call['vendor_table'] is False
     assert (call['conversation_id'], call['source'], call['lane']) == ('conv-1', 'omi', 'backfill')
+    assert call['backfill'].capture_facts() == {'hold_accepted_at': '2023-11-14T22:15:00+00:00'}
     assert held.calls[1]['content_id'] == content_id  # a retried sweep re-presents the same content
     assert held.directory.cleaned
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('created_at', [None, 0, 'yesterday'])
+async def test_a_held_file_without_a_usable_time_is_released_all_the_same(held, created_at):
+    result = await adapter.admit_held(UID, held.snapshot, {'state': 'held', 'created_at': created_at})
+    assert result.outcome == 'admitted' and held.calls[0]['backfill'].capture_facts() == {}
 
 
 @pytest.mark.asyncio

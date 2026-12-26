@@ -115,8 +115,9 @@ class Upload:
     def bind_capture(self, facts):
         """Upload-wide facts for the new conversation. Facts workerd would refuse never cost the audio."""
         encoded = _json_bytes(facts)
-        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict.
-            encoded = _json_bytes({'v3': True}) if facts.get('v3') else None
+        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict or a held file's time.
+            kept = {name: facts[name] for name in ('v3', 'hold_accepted_at') if facts.get(name)}
+            encoded = _json_bytes(kept) if kept else None
         self._capture = encoded
 
     def bind_journal(self, bucket, claim):
