@@ -168,15 +168,6 @@ def writing_summary() -> None:
         attempt.writing = True
 
 
-def dependency_error(error: Exception) -> bool:
-    from fastapi import HTTPException
-    from utils.enrichment.consumer import transient_dependency
-
-    return (
-        isinstance(error, HTTPException) and (error.status_code == 429 or error.status_code >= 500)
-    ) or transient_dependency(error)
-
-
 def settle_warming(old: dict, row: dict, started_at: float | None, due: float) -> float:
     """The caller fenced the lease. Its version can change when speech lands under the worker."""
     regular = old.get('tail_starts') or []

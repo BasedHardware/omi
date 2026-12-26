@@ -865,6 +865,13 @@ def _heartbeat(document_id: str, task_token: str, owner: str, context: Row) -> I
         worker.join(timeout=2)
 
 
+def _dependency_error(error: Exception) -> bool:
+    from utils.enrichment.consumer import transient_dependency
+    from utils.enrichment.retry_reason import dependency_failure
+
+    return dependency_failure(error) or transient_dependency(error)
+
+
 def run(document_id: str, task_token: str, process: Callable[[str, str, str], Any], *, now: float | None = None) -> str:
     started = time.time()
     current = started if now is None else now
@@ -1098,7 +1105,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
                     )
                 except Exception:
                     logger.exception('event=first_week_attempt_receipt outcome=unavailable')
-            if not attempt or attempt.writing or not tail_refresh.dependency_error(error):
+            if not attempt or attempt.writing or not _dependency_error(error):
                 raise
             process_context = {'defer_reason': tail_refresh.WARMING, 'defer_until': attempt.retry_at}
         finally:
