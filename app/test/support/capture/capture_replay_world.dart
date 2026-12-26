@@ -371,6 +371,9 @@ class CaptureReplayWorld {
   CalendarCaptureGapMonitor? calendarGapMonitor;
   Future<void> Function(String, bool)? deviceMuteWriter;
   Future<bool?> Function(String)? deviceMuteReader;
+
+  /// The phone's clock since it was switched on, which no change of date moves. Null when it has none.
+  late Duration? Function() bootClock = () => clock.now().difference(defaultStart);
   CaptureWedgeMonitor? captureWedgeMonitor;
   ConversationLocationCapture? conversationLocationCapture;
 
@@ -533,6 +536,7 @@ class CaptureReplayWorld {
       deviceConnectionLoader: (deviceId) async => await deviceConnectionOverride?.call(deviceId) ?? deviceConnection,
       deviceMuteWriter: deviceMuteWriter,
       deviceMuteReader: deviceMuteReader,
+      bootClock: () => bootClock(),
       omiCallState: omiCall,
       deleteDiscardedConversation: (id) async {
         discardDeletes.add(id);
@@ -714,6 +718,7 @@ class _ReplayCaptureController extends CaptureProvider {
     super.calendarGapMonitor,
     super.deviceMuteWriter,
     super.deviceMuteReader,
+    super.bootClock,
     super.captureWedgeMonitor,
     super.bleListeners,
   });
